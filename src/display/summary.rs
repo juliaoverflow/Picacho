@@ -1855,7 +1855,8 @@ impl MailApp {
     /// links and, confirmed by the model when it is loaded, its text. Only
     /// what was already found where the model is used: `found_parcels_for`
     /// starts it.
-    #[cfg(test)]
+    // Its tests (`local_ai_tests`) don't run on macOS, whose models are Core ML's.
+    #[cfg(all(test, not(target_os = "macos")))]
     pub(super) fn found_parcels(&self, m: &Mail) -> Rc<Vec<Parcel>> {
         match self.parcels_wanted(m) {
             Some((None, key)) => self.parcels_now(m, key),

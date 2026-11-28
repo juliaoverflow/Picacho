@@ -16,6 +16,8 @@ pub trait Scorer: Send + Sync {
 pub struct NativeModel {
     dim: usize,
     hidden: usize,
+    // macOS runs the Core ML models, whose thresholds are their own.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub threshold: f32,
     /// One row of `hidden` weights per feature.
     embedding: Vec<f32>,

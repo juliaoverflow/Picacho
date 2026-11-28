@@ -389,7 +389,8 @@ fn private_dir(dir: &std::path::Path) -> bool {
 
 /// How a message was handed over for printing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(any(target_os = "android", target_os = "ios", windows), allow(dead_code))]
+// macOS prints through `print_pdf_macos`, without these.
+#[cfg_attr(any(target_os = "android", target_os = "ios", target_os = "macos", windows), allow(dead_code))]
 pub enum Printed {
     /// The system's print dialog was shown (and printed, or was cancelled).
     Dialog,
@@ -408,7 +409,7 @@ pub enum Printed {
 /// - macOS: `print_pdf_macos`, on the main thread, shows AppKit's dialog;
 ///   this function only opens the PDF there.
 #[allow(unused_variables)]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 pub fn print_pdf(pdf_bytes: &[u8], title: &str) -> Result<Printed> {
     #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
     {
@@ -435,7 +436,7 @@ pub fn print_pdf(pdf_bytes: &[u8], title: &str) -> Result<Printed> {
 /// opening the PDF in Preview if PDFKit isn't available.
 #[cfg(target_os = "macos")]
 pub fn print_pdf_macos(pdf_bytes: &[u8], title: &str) -> Result<()> {
-    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::rc::{Allocated, Retained, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2::{msg_send, MainThreadMarker};
     use objc2_app_kit::{NSPrintInfo, NSPrintOperation};
@@ -452,7 +453,9 @@ pub fn print_pdf_macos(pdf_bytes: &[u8], title: &str) -> Result<()> {
         let cls = AnyClass::get(c"PDFDocument")?;
         let data = NSData::with_bytes(pdf_bytes);
         let doc: Option<Retained<AnyObject>> = unsafe {
-            let alloc: *mut AnyObject = msg_send![cls, alloc];
+            // `init…` takes the allocation itself (objc2 0.6's method
+            // families), not a raw pointer.
+            let alloc: Allocated<AnyObject> = msg_send![cls, alloc];
             msg_send![alloc, initWithData: &*data]
         };
         let doc = doc?;
