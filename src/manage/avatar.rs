@@ -27,7 +27,17 @@ impl Backend {
     /// `source` records where it came from ("custom", "preset", "google",
     /// "gravatar"); any but "google" stops the Google picture replacing it.
     pub fn set_avatar(&self, id: &str, bytes: &[u8], source: &str) -> Result<PathBuf> {
-        let image = image::load_from_memory(bytes).with_context(|| t!("manage-avatar-this-image-could-not-be-read"))?;
+        // Within limits of its own: a picture fetched for the account (Google,
+        // Gravatar) is a small file that may say it is any size.
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8_192);
+        limits.max_image_height = Some(8_192);
+        limits.max_alloc = Some(256 * 1024 * 1024);
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .with_context(|| t!("manage-avatar-this-image-could-not-be-read"))?;
+        reader.limits(limits);
+        let image = reader.decode().with_context(|| t!("manage-avatar-this-image-could-not-be-read"))?;
         let square = image.resize_to_fill(SIZE, SIZE, image::imageops::FilterType::Lanczos3);
         let dir = self.store.path.join("avatars");
         std::fs::create_dir_all(&dir)?;
