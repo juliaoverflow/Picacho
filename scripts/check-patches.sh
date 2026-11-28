@@ -13,6 +13,15 @@ if [ -n "$found" ]; then
     echo "Point them at a published git commit instead." >&2
     exit 1
 fi
+# Every git dependency is pinned to a commit: a branch or a repository's
+# default branch moves under the build.
+unpinned=$(grep -nE 'git[[:space:]]*=' Cargo.toml | grep -vE 'rev[[:space:]]*=[[:space:]]*"[0-9a-f]{40}"' || true)
+if [ -n "$unpinned" ]; then
+    echo "Cargo.toml has git dependencies without a pinned rev:" >&2
+    echo "$unpinned" >&2
+    echo "Use rev = \"<full commit hash>\" instead of a branch." >&2
+    exit 1
+fi
 # And the lockfile names no crate without a source but this one.
 outside=$(awk '
     /^\[\[package\]\]/ { if (name != "" && !source) print name; name = ""; source = 0 }

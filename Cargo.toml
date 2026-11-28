@@ -145,7 +145,7 @@ libloading = "0.8"
 x509-parser = "0.18"
 # Proton Mail without Bridge: Proton's API (SRP sign-in, keys, sync, send),
 # used directly by sync/proton.rs. Its IMAP/SMTP listeners are not started.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge" }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "24cf050968d127b29f35ffcc3d759a702ee3bd77" }
 webauthn-rs-proto = "=0.6.2"
 # The QR code a phone scans to sign in with its passkey.
 qrcode = { version = "0.14", default-features = false }
@@ -341,7 +341,7 @@ spellbook = "0.4"
 [target.'cfg(target_os = "android")'.dependencies]
 # GPUI's Android platform: the window, input, text and wgpu renderer.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122", default-features = false, features = ["vibration"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
 log = "0.4"
@@ -371,7 +371,7 @@ async-trait = "0.1"
 # GPUI's iOS platform: the UIKit window, touch and keyboard input, Core Text
 # and the wgpu (Metal) renderer. The Xcode host app is packaging/ios.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122", default-features = false, features = ["vibration"] }
 log = "0.4"
 # keyring's own Entry has no iOS store; credentials go to the app's
 # Keychain (Protected Data) through keyring-core directly (manage/store.rs).
@@ -389,6 +389,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 webauthn-authenticator-rs = { version = "0.6.2", features = ["ctap2", "cable"] }
 # Its `Token` trait, implemented for those keys.
 async-trait = "0.1"
+# S/MIME's OpenSSL (manage/smime.rs), built in: iOS has no system OpenSSL
+# to link, as on Android and Windows.
+openssl = { version = "0.10", features = ["vendored"] }
 
 # The app lock's Touch ID, Face ID or Optic ID (display/biometric.rs): the
 # LocalAuthentication framework, which answers on a queue of its own.
@@ -492,39 +495,40 @@ zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 [patch.crates-io]
 # Patched crates, one folder each with its patches and README:
 # https://github.com/pinaltech/Picacho-Patches
-# After changing that repository, run `cargo update -p gpui` to use it here.
+# Every git dependency names its commit (`rev`), never a branch: a branch
+# moves, and the next `cargo update` would take whatever was pushed to it.
+# After changing that repository, set `rev` here to its new commit (the
+# vendor-split-dev branch's) and run `cargo update -p gpui-pre`.
 # An email's unresolvable image or link address no longer panics; text in
 # padded inline blocks and centered cells is hit (selected, clicked) where shown;
 # blocks directly in a table (columns restacked for phones) are laid out.
-# TEMPORARY: the fix/blitz-table-block-children branch (with its email
-# legacy attributes and media device pixel ratio patches), pinned to a
-# published commit, until it is merged; then back to the vendor-split-dev
-# git dependency and `cargo update -p blitz-dom -p blitz-paint`. Never a
-# `path` outside this repository: CI couldn't build it, and releases would
-# come from an unpublished local tree (`scripts/check-patches.sh`).
+# Never a `path` outside this repository: CI couldn't build it, and
+# releases would come from an unpublished local tree
+# (`scripts/check-patches.sh`, which also refuses a git dependency
+# without a `rev`).
 # The HTML reader needs blitz-dom's `set_media_device_pixel_ratio` (0007).
-blitz-dom =  { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+blitz-dom =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
 # Inline boxes paint gradient backgrounds (emails' dark styles); SVG images
 # are drawn in layers the dark recoloring recognizes (`is_image_layer`).
-blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
 # prefers-reduced-motion and prefers-contrast media queries (Media Queries 5
 # §11.3, §11.4), which blitz-dom's `set_media_preferences` sets.
 # TEMPORARY, as blitz-dom above: the fix/blitz-table-block-children
 # branch, pinned, until it is merged; then the git dependency like stylo_derive's.
-stylo = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
-stylo_atoms =  { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+stylo = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+stylo_atoms =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
 # ToCss error inference with GPUI's log/serde feature.
-stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
 # Parses Gmail's X-GM-MSGID and thread ids, OBJECTID, PREVIEW, SAVEDATE,
 # BINARY, ESEARCH, SORT, THREAD and QRESYNC's VANISHED (its patch 0004).
-imap-proto = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+imap-proto = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
 # Maximized windows' content is no longer a resize edge.
-gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
 # Backdrop blur (`Window::paint_backdrop_blur`), drawn by the wgpu renderer
 # (Linux), for the closing cover. TEMPORARY, as blitz-dom above: the
 # fix/blitz-table-block-children branch, pinned, until it is merged.
-gpui-pre =  { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
-gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+gpui-pre =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only
@@ -532,4 +536,4 @@ gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", branch 
 # protected_email_bridge.
 
 [patch."https://github.com/agusibrahim/fcm_receiver.rs"]
-fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", branch = "vendor-split-dev" }
+fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
