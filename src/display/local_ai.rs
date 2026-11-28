@@ -880,7 +880,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.danger))
                 .child(div().flex_1().min_w_0().child(error))
                 .when(self.local_ai, |d| {
@@ -984,7 +984,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(div().flex_1().min_w_0().child(t!(
                             "local-ai-picacho-learned-from-messages-you-moved",
@@ -1005,7 +1005,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(div().flex_1().min_w_0().child(if hidden == 0 {
                             t!("local-ai-picacho-remembers-which-suggested-replies-you").to_owned()
@@ -1049,7 +1049,7 @@ impl MailApp {
                             .debug_selector(|| "local-ai-models".into())
                             .flex()
                             .flex_col()
-                            .rounded(px(12.))
+                            .rounded(px(RADIUS_LG))
                             .border_1()
                             .border_color(rgb(c.border))
                             .bg(rgb(c.raised))
@@ -1064,7 +1064,7 @@ impl MailApp {
                         d.child(
                             div()
                                 .px_1()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(t!("local-ai-on-this-computer", size = mb(total))),
                         )
@@ -1158,15 +1158,20 @@ impl MailApp {
                     .gap(px(1.))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(model.label),
                     )
-                    .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
-                        "local-ai-used-by",
-                        detail = detail,
-                        features = model.features.join(", ")
-                    ))),
+                    .child(
+                        div()
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.muted))
+                            .child(t!(
+                                "local-ai-used-by",
+                                detail = detail,
+                                features = model.features.join(", ")
+                            )),
+                    ),
             )
             .when(installed && !downloading, |d| {
                 d.child(
@@ -1197,7 +1202,7 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!(
                         "local-ai-delete-the",
@@ -1205,22 +1210,27 @@ impl MailApp {
                         size = mb(local_ai::on_disk(&self.backend.store).size(model))
                     )),
             )
-            .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
-                "local-ai-deleting-it-turns-off-these-features",
-                count = features.len()
-            )))
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(t!(
+                        "local-ai-deleting-it-turns-off-these-features",
+                        count = features.len()
+                    )),
+            )
             .children(features.into_iter().map(|f| {
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .child(icon_el("close", 12., c.danger))
                     .child(f)
             }))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("local-ai-turning-the-feature-on-again-downloads")),
             );
@@ -1234,17 +1244,13 @@ impl MailApp {
                 false,
                 cx,
             ))
-            .child(
-                self.button(
-                    "delete-model-confirm",
-                    t!("local-ai-delete"),
-                    "",
-                    Action::DeleteModel(model.id.into()),
-                    true,
-                    cx,
-                )
-                .bg(rgb(c.danger)),
-            );
+            .child(self.danger_button(
+                "delete-model-confirm",
+                t!("local-ai-delete"),
+                "",
+                Action::DeleteModel(model.id.into()),
+                cx,
+            ));
         self.sheet_over_settings(
             super::settings::Sheet {
                 id: "delete-model-sheet",

@@ -140,7 +140,7 @@ ui-closing-picacho = Closing Picacho…
 
 ui-moving-picacho-to-the-background = Moving Picacho to the background…
 
-ui-results-on-this-computer = Results on This Computer
+ui-results-on-this-computer = Results on This Device
 
 ui-refresh = Refresh
 
@@ -327,9 +327,9 @@ ui-delete-messages-permanently = { $count ->
 
 ui-empty-in = Empty { $label } in { $account }?
 
-ui-theyre-deleted-from-this-computer-the = They're deleted from this computer. The server's copies are kept (Picacho never deletes POP mail there) but won't download again.
+ui-theyre-deleted-from-this-computer-the = They're deleted from this device. The server's copies are kept (Picacho never deletes POP mail there) but won't download again.
 
-ui-theyre-deleted-from-the-server-and = They're deleted from the server and this computer. This can't be undone.
+ui-theyre-deleted-from-the-server-and = They're deleted from the server and this device. This can't be undone.
 
 ui-a-label-for-these-messages-kept = { $count ->
         [1] A label for this message, kept on the server.
@@ -398,9 +398,9 @@ ui-signing-in-with-your-password-again = Signing in with your password again
 
 ui-enter-your-password-or-recovery-key = Enter your password or recovery key.
 
-ui-encrypted-mail-unlocked-on-this-computer = Encrypted mail unlocked on this computer
+ui-encrypted-mail-unlocked-on-this-computer = Encrypted mail unlocked on this device
 
-ui-this-computer-forgot-your-mail-key = This computer forgot your mail key
+ui-this-computer-forgot-your-mail-key = This device forgot your mail key
 
 ui-dont-suggest-this = Don't Suggest This
 
@@ -480,7 +480,7 @@ ui-still-fetching-mail-more-may-match = Still fetching mail; more may match.
 
 ui-no-results = No results
 
-ui-reading-mail-saved-on-this-computer = Reading mail saved on this computer…
+ui-reading-mail-saved-on-this-computer = Reading mail saved on this device…
 
 ui-listed-of-messages = { $count ->
         [one] Listed { $listed } of { $total } message
@@ -738,9 +738,11 @@ ui-check-this-link = Check This Link
 
 ui-close-dialog = @Close dialog
 
+ui-close-sheet = Close
+
 ui-copy-link = Copy Link
 
-ui-dont-open = Don't Open
+ui-go-back = Go Back
 
 ui-open-anyway = Open Anyway
 

@@ -144,7 +144,7 @@ impl MailApp {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .truncate()
                                 .child(if key.users.is_empty() {
@@ -155,7 +155,7 @@ impl MailApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(if key.revoked { c.danger } else { c.muted }))
                                 .truncate()
                                 .child({
@@ -237,7 +237,7 @@ impl MailApp {
             div()
                 .px_4()
                 .py_3()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(t!("encryption-no-keys-yet"))
                 .into_any_element()
@@ -272,7 +272,7 @@ impl MailApp {
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .flex_shrink_0()
                                 .child(t!("encryption-new-and-renewed-keys-expire")),
@@ -436,7 +436,7 @@ impl MailApp {
             .row(self.crl_setting(cx));
         let card = |list: AnyElement| {
             div()
-                .rounded(px(12.))
+                .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -469,7 +469,7 @@ impl MailApp {
                     div()
                         .id("openpgp-error")
                         .role(Role::Alert)
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .child(e),
                 )
@@ -546,7 +546,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded(px(10.))
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -556,7 +556,7 @@ impl MailApp {
                 )))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("encryption-imported-they-let-you-write-to")),
                 )
@@ -628,10 +628,10 @@ impl MailApp {
                                         .min_w_0()
                                         .flex()
                                         .flex_col()
-                                        .child(div().text_size(px(13.)).truncate().child(issuer))
+                                        .child(div().text_size(c.ts(13.)).truncate().child(issuer))
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(c.ts(11.))
                                                 .truncate()
                                                 .text_color(rgb(if stale {
                                                     c.danger
@@ -685,7 +685,7 @@ impl MailApp {
                 div()
                     .flex_1()
                     .min_w(px(160.))
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .text_color(rgb(c.muted))
                     .child(t!("encryption-keep-it-somewhere-safe-away-from")),
             )
@@ -714,7 +714,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded(px(10.))
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -725,7 +725,7 @@ impl MailApp {
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("encryption-type-the-setup-code-that-app")),
                 )
@@ -1231,7 +1231,7 @@ impl MailApp {
             .role(Role::Region)
             .aria_label(t!("encryption-fingerprint-of", who = who))
             .p_4()
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -1240,7 +1240,7 @@ impl MailApp {
             .gap_3()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if key.secret {
                         t!("encryption-your-fingerprint").to_owned()
@@ -1250,7 +1250,7 @@ impl MailApp {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(if key.secret {
                         t!("encryption-read-it-out-to-people-who")
@@ -1274,7 +1274,7 @@ impl MailApp {
                             .gap_x_3()
                             .gap_y_1()
                             .font_family("monospace")
-                            .text_size(px(15.))
+                            .text_size(c.ts(15.))
                             .id("openpgp-fingerprint")
                             .aria_label(t!(
                                 "encryption-fingerprint-2",
@@ -1285,7 +1285,7 @@ impl MailApp {
                     .child(
                         div()
                             .p_2()
-                            .rounded(px(8.))
+                            .rounded(px(RADIUS_SM))
                             .bg(rgb(0xffffff))
                             .size(px(140.))
                             .id("openpgp-fingerprint-qr")
@@ -1337,7 +1337,7 @@ impl MailApp {
             div()
                 .px_4()
                 .py_3()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(t!("encryption-no-certificates-yet"))
                 .into_any_element()
@@ -1381,14 +1381,14 @@ impl MailApp {
                                 .gap(px(2.))
                                 .child(
                                     div()
-                                        .text_size(px(13.))
+                                        .text_size(c.ts(13.))
                                         .font_weight(FontWeight::MEDIUM)
                                         .truncate()
                                         .child(who),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(c.ts(11.))
                                         .text_color(rgb(c.muted))
                                         .truncate()
                                         .child(t!(
@@ -1424,7 +1424,7 @@ impl MailApp {
             .id("smime-certificates")
             .role(Role::List)
             .aria_label(t!("encryption-s-mime-certificates"))
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -1457,7 +1457,7 @@ impl MailApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .flex_shrink_0()
                             .child(t!("encryption-key-type")),
@@ -1481,7 +1481,7 @@ impl MailApp {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("encryption-modern-keys-arent-yet-readable-by")),
             )

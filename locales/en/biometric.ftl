@@ -10,4 +10,4 @@ biometric-fingerprint-or-face = fingerprint or face
 
 biometric-fingerprint-or-face-2 = Fingerprint or Face
 
-biometric-this-computer-has-no-biometrics-picacho = This computer has no biometrics Picacho can use.
+biometric-this-computer-has-no-biometrics-picacho = This device has no biometrics Picacho can use.

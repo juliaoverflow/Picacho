@@ -13,6 +13,9 @@ use super::*;
 
 /// Each row's height: three lines of text at phone sizes.
 pub(super) const ROW: f32 = 98.;
+/// A compact row's (Settings → Rules & Layout → Rows): the sender and
+/// subject, without the preview, as the desktop's compact rows.
+pub(super) const COMPACT_ROW: f32 = 76.;
 /// How far the list pulls before letting go refreshes, and the least a
 /// row swipes before letting go acts.
 const COMMIT: f32 = 88.;
@@ -405,10 +408,12 @@ impl MailApp {
     /// A message's row, sized for a fingertip, sliding under a swipe.
     fn mobile_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
+        let compact = self.org.density == crate::manage::organize::Density::Compact;
+        let row_height = if compact { COMPACT_ROW } else { ROW };
         let m = &self.messages[index];
         if m.pending {
             return div()
-                .h(px(ROW))
+                .h(px(row_height))
                 .overflow_hidden()
                 .child(placeholder_row(&m.id, c))
                 .into_any_element();
@@ -428,6 +433,7 @@ impl MailApp {
             Some(k) if k.sent => k.sender(),
             _ => m.sender.clone(),
         };
+        let spoken = self.spoken_row(m, &sender);
         let lead: AnyElement = if self.selecting {
             div()
                 .size(px(26.))
@@ -507,6 +513,13 @@ impl MailApp {
                                     .child(sender),
                             )
                             .children(self.vip_mark(m, 14.))
+                            // Sent mail names the alias it went out as, as
+                            // the desktop's rows do.
+                            .when_some(self.sent_alias(m), |d, alias| {
+                                d.child(div().max_w(relative(0.4)).text_size(px(13.)).child(
+                                    alias_tag(&format!("mobile-sent-alias-{}", m.id), alias, c),
+                                ))
+                            })
                             .when(m.starred, |d| d.child(icon_el("star-filled", 14., STAR)))
                             .child(
                                 div()
@@ -531,6 +544,10 @@ impl MailApp {
                                     .child(self.hide_codes(m, &m.subject).into_owned()),
                             )
                             .children(self.row_category(m, 12.))
+                            // Pinned, muted and the conversation's length,
+                            // as on the desktop: Pin and Mute are in the
+                            // row's menu here too.
+                            .child(self.row_marks(index, m))
                             .when(m.answered, |d| d.child(icon_el("answered", 14., c.muted)))
                             .when(m.forwarded, |d| d.child(icon_el("forwarded", 14., c.muted)))
                             .when(self.snoozed_until(m).is_some(), |d| {
@@ -548,20 +565,24 @@ impl MailApp {
                                 d.child(icon_el("paperclip", 14., c.muted))
                             }),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(15.))
-                            .text_color(rgb(c.muted))
-                            .child(preview(&self.hide_codes(m, &m.snippet))),
-                    ),
+                    .when(!compact, |d| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_size(px(15.))
+                                .text_color(rgb(c.muted))
+                                .child(preview(&self.hide_codes(m, &m.snippet))),
+                        )
+                    }),
             );
         // What a swipe reveals behind the row.
         let behind = |act: SwipeAct, leading_edge: bool| {
-            let color = match act {
-                SwipeAct::ToggleRead => c.accent,
-                SwipeAct::Archive => 0x2f9e6e,
-                _ => 0xd64545,
+            // The theme's colors, each with the ink that reads on it (white
+            // was unreadable on the dark theme's pale accent).
+            let (color, ink) = match act {
+                SwipeAct::ToggleRead => (c.accent, c.on_accent),
+                SwipeAct::Archive => (c.success, c.on_status),
+                _ => (c.danger, c.on_status),
             };
             let reached = offset.abs() >= self.mobile.swipe_reach;
             div()
@@ -572,7 +593,7 @@ impl MailApp {
                 .when(leading_edge, |d| d.justify_start().pl(px(GUTTER + 4.)))
                 .when(!leading_edge, |d| d.justify_end().pr(px(GUTTER + 4.)))
                 .bg(rgb(color))
-                .text_color(rgb(0xffffff))
+                .text_color(rgb(ink))
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(
@@ -583,7 +604,7 @@ impl MailApp {
                         .gap_1()
                         .when(reached, |d| d.opacity(1.))
                         .when(!reached, |d| d.opacity(0.7))
-                        .child(icon_el(act.icon(unread), 22., 0xffffff))
+                        .child(icon_el(act.icon(unread), 22., ink))
                         .child(act.label(unread)),
                 )
         };
@@ -594,8 +615,13 @@ impl MailApp {
         div()
             .id(SharedString::from(format!("mobile-row-{id}")))
             .debug_selector(move || format!("mobile-row-{id}"))
+            // Spoken as the desktop's rows are.
+            .role(Role::ListItem)
+            .aria_label(spoken)
+            .aria_selected(open || checked)
+            .aria_position_in_set(index + 1)
             .relative()
-            .h(px(ROW))
+            .h(px(row_height))
             .w_full()
             .overflow_hidden()
             .cursor_pointer()
@@ -1098,7 +1124,7 @@ impl MailApp {
                                 .prefix(icon_el("search", 18., c.muted))
                                 .h(px(TOUCH))
                                 .text_size(px(17.))
-                                .rounded(px(12.)),
+                                .rounded(px(RADIUS_LG)),
                         )
                         .into_any_element(),
                     button.into_any_element(),
@@ -1111,11 +1137,17 @@ impl MailApp {
         let none = self.selection.is_empty();
         let all_read = self.selection_all(|m| !m.unread);
         let all_starred = self.selection_all(|m| m.starred);
+        // With nothing picked the tools are dimmed and do nothing.
         let tool = |id: &'static str, icon: &'static str, label: &'static str, tap: Tap| {
+            let tap: Tap = if none { Rc::new(|_, _, _| {}) } else { tap };
             self.touch_icon(id, icon, label, tap, cx)
                 .when(none, |d| d.opacity(0.4))
                 .into_any_element()
         };
+        // As the desktop's selection summary: no Archive in the Archive,
+        // and Delete in the Trash and Spam.
+        let in_bin = matches!(self.folder, Folder::Trash | Folder::Junk);
+        let all_in_bin = self.selection_all(|m| matches!(m.folder, Folder::Trash | Folder::Junk));
         let first = self.selection.iter().next().cloned();
         self.action_row(
             "mobile-selection-bar",
@@ -1147,18 +1179,34 @@ impl MailApp {
                     t!("mobile-list-move-to-folder"),
                     act(Action::MoveMenu(MoveTarget::Selection)),
                 ),
+            ]
+            .into_iter()
+            .chain((self.folder != Folder::Archive).then(|| {
                 tool(
                     "mobile-bulk-archive",
                     "archive",
                     t!("mobile-list-archive"),
                     act(Action::ApplySelection(Change::Move(Folder::Archive))),
-                ),
-                tool(
-                    "mobile-bulk-trash",
-                    "trash",
-                    t!("mobile-list-move-to-trash"),
-                    act(Action::ApplySelection(Change::Move(Folder::Trash))),
-                ),
+                )
+            }))
+            .chain([
+                if in_bin && all_in_bin {
+                    tool(
+                        "mobile-bulk-delete",
+                        "trash",
+                        t!("mobile-list-delete"),
+                        act(Action::DeleteForever(
+                            self.selection.iter().cloned().collect(),
+                        )),
+                    )
+                } else {
+                    tool(
+                        "mobile-bulk-trash",
+                        "trash",
+                        t!("mobile-list-move-to-trash"),
+                        act(Action::ApplySelection(Change::Move(Folder::Trash))),
+                    )
+                },
                 tool(
                     "mobile-bulk-more",
                     "ellipsis",
@@ -1172,7 +1220,8 @@ impl MailApp {
                         },
                     ),
                 ),
-            ],
+            ])
+            .collect(),
         )
     }
 }

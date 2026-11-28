@@ -914,3 +914,54 @@ fn the_reader_hands_the_same_html_to_the_view_each_frame(cx: &mut TestAppContext
     let (later, same) = view.read_with(cx, |this, cx| this.html_view.read(cx).started(&next));
     assert!(same && later > started);
 }
+
+#[gpui::test]
+fn the_reader_toolbar_follows_the_messages_folder(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    cx.simulate_resize(size(px(1440.), px(1000.)));
+    let id = view.update_in(cx, |this, _, cx| {
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+        this.messages[0].id.clone()
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("archive").is_some());
+    assert!(cx.debug_bounds("trash").is_some());
+    assert!(cx.debug_bounds("delete-forever").is_none());
+    // Archived: nowhere to archive it to.
+    view.update_in(cx, |this, _, cx| {
+        this.messages[0].folder = Folder::Archive;
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("archive").is_none());
+    // In the Trash: delete for good, after asking, as its menu does.
+    view.update_in(cx, |this, _, cx| {
+        this.messages[0].folder = Folder::Trash;
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("trash").is_none());
+    let delete = cx
+        .debug_bounds("delete-forever")
+        .expect("Delete permanently");
+    cx.simulate_click(delete.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(matches!(&this.modal, Some(Modal::Erase(Erase::Mail(ids))) if ids == &vec![id]));
+    });
+}
+
+#[gpui::test]
+fn link_warnings_stress_only_the_registered_name_on_a_desktop(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, _, cx| {
+        this.modal = Some(Modal::LinkWarning(
+            "https://paypal.com.evil.co.uk/login".into(),
+        ));
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("link-warning-host").is_some());
+    assert!(cx.debug_bounds("link-warning-cancel").is_some());
+}

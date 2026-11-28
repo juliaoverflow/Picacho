@@ -641,10 +641,10 @@ impl MailApp {
             .flex()
             .items_center()
             .gap(px(6.))
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .border_1()
             .border_color(rgb(if active { c.accent } else { c.surface }))
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .text_color(rgb(fg))
             .font_weight(if active {
                 FontWeight::SEMIBOLD
@@ -669,7 +669,7 @@ impl MailApp {
                         .rounded_full()
                         .bg(rgb(if active { c.accent } else { c.soft }))
                         .text_color(rgb(if active { c.on_accent } else { c.accent }))
-                        .text_size(px(10.))
+                        .text_size(c.ts(10.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(fmt_count(unread)),
                 )
@@ -788,7 +788,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap(px(3.))
-                .rounded(px(4.))
+                .rounded(px(RADIUS_XS))
                 .bg(rgb(c.soft))
                 .text_size(px(size))
                 .text_color(rgb(c.accent))
@@ -986,7 +986,7 @@ impl MailApp {
             if prefs.senders.is_empty() {
                 senders = senders.row(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("categories-senders-none")),
                 );
@@ -1004,7 +1004,7 @@ impl MailApp {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .child(t!(
                                     "categories-sender-goes-to",
                                     from = address,

@@ -377,7 +377,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .flex_shrink_0()
-                .rounded(px(6.))
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(rgb(c.border))
                 .text_size(px(12.))
@@ -395,7 +395,7 @@ impl Composer {
                 .px_2()
                 .flex()
                 .items_center()
-                .rounded(px(6.))
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.surface))
@@ -572,7 +572,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(RADIUS_SM))
                 .text_size(px(20.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.soft)))
@@ -603,7 +603,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS_SM))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.surface))
@@ -652,7 +652,7 @@ impl Composer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.))
+                        .rounded(px(RADIUS_SM))
                         .text_size(px(17.))
                         .cursor_pointer()
                         .when(on, |d| d.bg(rgb(c.soft)))
@@ -706,16 +706,10 @@ impl Composer {
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let c = self.colors;
-        div()
+        let menu = div()
             .id(id)
             .debug_selector(move || id.to_owned())
             .absolute()
-            .bottom(px(48.))
-            .left(px(12.))
-            .w(px(width))
-            .max_w(relative(0.95))
-            .p_2()
-            .rounded(px(12.))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -724,7 +718,29 @@ impl Composer {
             .flex()
             .flex_col()
             .gap_1()
-            .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)))
+            .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)));
+        if self.mobile {
+            // A phone's menus are sheets from the bottom edge, as the
+            // app's are (`action_sheet`), within a thumb's reach.
+            return menu
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .max_h(relative(0.7))
+                .overflow_y_scroll()
+                .px_3()
+                .pt_3()
+                .pb_5()
+                .rounded_t(px(RADIUS_XL))
+                .border_b_0()
+                .text_size(px(17.));
+        }
+        menu.bottom(px(48.))
+            .left(px(12.))
+            .w(px(width))
+            .max_w(relative(0.95))
+            .p_2()
+            .rounded(px(RADIUS_LG))
     }
 
     /// A menu below the toolbar.
@@ -736,10 +752,12 @@ impl Composer {
         cx: &Context<Self>,
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        self.popup(id, width, cx, close)
-            .bottom_auto()
-            .top(px(38.))
-            .left(px(left))
+        let menu = self.popup(id, width, cx, close);
+        // A phone's sheet stays at the bottom edge.
+        if self.mobile {
+            return menu;
+        }
+        menu.bottom_auto().top(px(38.)).left(px(left))
     }
 
     // Colors, fonts and sizes.
@@ -763,7 +781,7 @@ impl Composer {
                 .debug_selector(move || selector.clone())
                 .size(px(24.))
                 .flex_shrink_0()
-                .rounded(px(5.))
+                .rounded(px(RADIUS_XS))
                 .border_1()
                 .border_color(rgb(if on { c.accent } else { c.border }))
                 .when(on, |d| d.border_2())
@@ -824,7 +842,7 @@ impl Composer {
                 .px_2()
                 .flex()
                 .items_center()
-                .rounded(px(6.))
+                .rounded(px(RADIUS_SM))
                 .text_size(px(13.))
                 .cursor_pointer()
                 .when(on, |d| d.bg(rgb(c.soft)).text_color(rgb(c.accent)))
@@ -912,7 +930,7 @@ impl Composer {
                             .id(SharedString::from(selector.clone()))
                             .debug_selector(move || selector.clone())
                             .size(px(18.))
-                            .rounded(px(3.))
+                            .rounded(px(RADIUS_XS))
                             .border_1()
                             .border_color(rgb(if on { c.accent } else { c.border }))
                             .when(on, |d| d.bg(rgb(c.soft)))
@@ -966,7 +984,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(6.))
+                .rounded(px(RADIUS_SM))
                 .text_size(px(13.))
                 .cursor_pointer()
                 .when(danger, |d| d.text_color(rgb(c.danger)))
@@ -1253,7 +1271,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(8.))
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(rgb(c.border))
                 .text_size(px(12.))
@@ -1463,7 +1481,7 @@ impl Composer {
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .rounded(px(8.))
+                .rounded(px(RADIUS_SM))
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
@@ -1591,7 +1609,7 @@ impl Composer {
                     .px_2()
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS_SM))
                     .bg(rgb(c.soft))
                     .text_size(px(12.))
                     .text_color(rgb(c.accent))
@@ -1620,7 +1638,7 @@ impl Composer {
             menu = menu.child(
                 div()
                     .p_2()
-                    .rounded(px(8.))
+                    .rounded(px(RADIUS_SM))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.surface))
@@ -1738,11 +1756,15 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(6.))
+                .rounded(px(RADIUS_SM))
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(px(if self.mobile { 17. } else { 13. }))
                 .hover(move |s| s.bg(rgb(c.soft)))
-                .child(icon_el(icon, 14., c.muted))
+                .child(icon_el(
+                    icon,
+                    if self.mobile { 22. } else { 14. },
+                    if self.mobile { c.accent } else { c.muted },
+                ))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
         let tip = |label: &str, name: &str| keys(&super::super::shortcuts::tip(label, name, cx));

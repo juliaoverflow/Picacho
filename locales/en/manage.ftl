@@ -723,7 +723,7 @@ manage-model-turn-on-imap-in-zoho-mail = Turn on IMAP in Zoho Mail settings, the
 
 manage-model-open-proton-mail-bridge-choose-your = Open Proton Mail Bridge, choose your account and copy its mailbox password. Bridge must be running, with its certificate trusted.
 
-manage-model-picacho-signs-in-to-proton-directly = Picacho signs in to Proton directly; Proton Mail Bridge isn't needed. Mail is decrypted on this computer with your keys, which never leave it.
+manage-model-picacho-signs-in-to-proton-directly = Picacho signs in to Proton directly; Proton Mail Bridge isn't needed. Mail is decrypted on this device with your keys, which never leave it.
 
 manage-model-turn-on-two-step-verification-in = Turn on two-step verification in your Microsoft account, then make an app password and paste it here. Work and school accounts can use one only if their admin allows it.
 
@@ -903,9 +903,9 @@ manage-proton-add-at-least-one-recipient = Add at least one recipient.
 
 # src/manage/remote_search.rs
 
-manage-remote-search-pop3-servers-cant-search-only-mail = POP3 servers can't search; only mail on this computer is searched.
+manage-remote-search-pop3-servers-cant-search-only-mail = POP3 servers can't search; only mail on this device is searched.
 
-manage-remote-search-drafts-are-searched-on-this-computer = Drafts are searched on this computer.
+manage-remote-search-drafts-are-searched-on-this-computer = Drafts are searched on this device.
 
 manage-remote-search-type-something-to-search-for = Type something to search for.
 

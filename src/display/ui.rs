@@ -336,6 +336,32 @@ const SSO_ISSUER: usize = 10;
 /// where the sign-in service doesn't let apps register themselves.
 const SSO_CLIENT: usize = 11;
 
+/// Corner radii: every corner the app rounds by a fixed amount is one of
+/// these (shapes sized by what they hold, as pills and pictures, round by
+/// their own size). There were fourteen sizes between 2 and 18 points.
+/// Marks, chips and small swatches.
+const RADIUS_XS: f32 = 4.;
+/// What sits inside a control (a segment in its track), menu rows and
+/// small buttons.
+const RADIUS_SM: f32 = 7.;
+/// Buttons, fields and segmented tracks: 3 points round a `RADIUS_SM`
+/// segment inside them.
+const RADIUS_MD: f32 = 10.;
+/// Cards, groups, toasts and a phone's buttons.
+const RADIUS_LG: f32 = 14.;
+/// Dialogs and sheets.
+const RADIUS_XL: f32 = 18.;
+/// What dims the app behind a dialog, a sheet or a prompt: the same on
+/// every platform.
+const SCRIM: u32 = 0x101c2c66;
+/// How a `button` is filled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonKind {
+    Plain,
+    Primary,
+    /// Confirms something that can't be undone.
+    Danger,
+}
 #[derive(Clone, Copy)]
 struct Colors {
     bg: u32,
@@ -352,6 +378,35 @@ struct Colors {
     danger: u32,
     /// Problems that don't stop the account (yellow).
     warning: u32,
+    /// Done and kept, as archiving is (green): a swipe's background.
+    success: u32,
+    /// Text and icons drawn on `danger` or `success`.
+    on_status: u32,
+    /// Drawn for touch (the phone presentation): text at phone sizes and
+    /// controls a fingertip can hit. Views shared with the desktop size
+    /// themselves with `ts` and `field`.
+    touch: bool,
+}
+impl Colors {
+    /// A text size given at the desktop's scale, as drawn here. A phone's
+    /// own screens use 13 to 17 points (and 22 for titles); views shared
+    /// with the desktop were drawn at 10 to 13 there, too small to read at
+    /// arm's length and smaller than the screens around them.
+    fn ts(self, size: f32) -> Pixels {
+        px(if self.touch { phone_text(size) } else { size })
+    }
+}
+/// The phone scale's size for a desktop text size: small print up to the
+/// phone's 13, body text at its 15 to 16; headings already large stay.
+fn phone_text(size: f32) -> f32 {
+    match size {
+        s if s <= 11.5 => 13.,
+        s if s <= 12.5 => 14.,
+        s if s <= 13.5 => 15.,
+        s if s <= 14.5 => 16.,
+        s if s < 18. => s + 1.,
+        s => s,
+    }
 }
 impl Colors {
     fn new(dark: bool, accent: Accent) -> Self {
@@ -370,6 +425,9 @@ impl Colors {
                 soft,
                 danger: 0xff9aa7,
                 warning: 0xf2c14e,
+                success: 0x7fcfa3,
+                on_status: 0x1c1f26,
+                touch: false,
             }
         } else {
             Self {
@@ -385,6 +443,9 @@ impl Colors {
                 soft,
                 danger: 0xa8313e,
                 warning: 0xb7791f,
+                success: 0x2a7a52,
+                on_status: 0xffffff,
+                touch: false,
             }
         }
     }
@@ -608,6 +669,26 @@ enum Modal {
     /// Signs a Proton forwarding service (its id) in to Proton Pass again,
     /// as signing in to a Proton Mail account again does.
     PassSignIn(String),
+    /// Asks before something that can't be undone (deleting a calendar,
+    /// an address book, a contact, an event or a task), as deleting a
+    /// folder or mail does.
+    Confirm(Confirm),
+}
+/// A question before an action that can't be undone: its title, what
+/// happens, the confirming button's label and the action it runs.
+#[derive(Clone)]
+struct Confirm {
+    title: String,
+    body: String,
+    label: String,
+    action: Rc<Action>,
+}
+impl PartialEq for Confirm {
+    fn eq(&self, other: &Self) -> bool {
+        self.title == other.title
+            && self.body == other.body
+            && Rc::ptr_eq(&self.action, &other.action)
+    }
 }
 /// What is deleted for good, once confirmed.
 #[derive(Clone, Debug, PartialEq)]
@@ -796,6 +877,10 @@ enum DsnChange {
 }
 #[derive(Clone)]
 enum Action {
+    /// Asks first (`Modal::Confirm`), then runs its action.
+    Ask(Confirm),
+    /// The open `Modal::Confirm` was confirmed: runs its action.
+    Confirmed,
     /// Proton sign-in: a security key or passkey, this way.
     ProtonKey(KeyMethod),
     /// Proton sign-in: Direct (its API) or Bridge.
@@ -1492,6 +1577,8 @@ pub struct MailApp {
     /// Whether the window is too narrow for the expanded sidebar.
     compact: Cell<bool>,
     window_width: Cell<f32>,
+    /// The window's height as last drawn (the phone's screen's).
+    window_height: Cell<f32>,
     /// The pane edge being dragged.
     resizing: Option<Resize>,
     /// The reader's dragged width; until then it fills the space left of the list.
@@ -1765,6 +1852,9 @@ pub struct MailApp {
     reveal: Option<f32>,
     /// Frames `reveal` has waited, laid out, for the message to scroll.
     reveal_waited: u16,
+    /// The switch flipped last (its id), its knob's animation key and
+    /// when: that switch's knob slides (`switch_track`).
+    switch_id: Option<SharedString>,
     switch_anim: u64,
     switch_at: Option<std::time::Instant>,
     /// Whether the open message's details are expanded, and what was read
@@ -3125,6 +3215,7 @@ impl MailApp {
             sidebar_width,
             compact: Cell::new(false),
             window_width: Cell::new(0.),
+            window_height: Cell::new(0.),
             resizing: None,
             reader_width,
             reader_collapsed,
@@ -3274,6 +3365,7 @@ impl MailApp {
             reveal: None,
             reveal_waited: 0,
             preview_bounds: Rc::new(Cell::new(Bounds::default())),
+            switch_id: None,
             switch_anim: 0,
             switch_at: None,
             details_open: false,
@@ -3630,7 +3722,15 @@ impl MailApp {
         this
     }
     fn colors(&self) -> Colors {
-        Colors::new(self.dark, self.accent)
+        Colors {
+            touch: self.mobile.on,
+            ..Colors::new(self.dark, self.accent)
+        }
+    }
+    /// A text size given at the desktop's scale, as drawn here: a phone
+    /// reads its own, larger scale (see `Colors::ts`).
+    fn ts(&self, size: f32) -> Pixels {
+        self.colors().ts(size)
     }
     /// Stops checking mail: the window is gone and the background monitor
     /// checks instead. The view is normally dropped with its window; should
@@ -3785,7 +3885,7 @@ impl MailApp {
             .child(
                 div()
                     .ml_1()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Picacho"),
             )
@@ -3872,7 +3972,7 @@ impl MailApp {
                             .child(spinner(16., c.muted))
                             .child(
                                 div()
-                                    .text_size(px(16.))
+                                    .text_size(c.ts(16.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(c.text))
                                     .child(text),
@@ -4824,13 +4924,13 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!("ui-delete", label = label)),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(if gmail {
                         t!("ui-the-label-is-removed-from-its", email = email)
@@ -5166,13 +5266,17 @@ impl MailApp {
             return vec![];
         };
         let ids = vec![m.id.clone()];
-        let mut entries = vec![
-            entry(
+        let mut entries = Vec::new();
+        // A phone has no windows of its own to open a message in.
+        if !self.mobile.on {
+            entries.push(entry(
                 t!("ui-open-in-new-window"),
                 "popout",
                 Action::OpenWindow(m.id.clone()),
-            ),
-            Entry::Separator,
+            ));
+            entries.push(Entry::Separator);
+        }
+        entries.extend([
             entry(t!("ui-reply"), "reply", Action::ReplyTo(m.id.clone(), 1)),
             entry(
                 t!("ui-reply-all"),
@@ -5217,7 +5321,7 @@ impl MailApp {
                 )
             },
             Entry::Separator,
-        ];
+        ]);
         for (folder, label, icon) in [
             (Folder::Inbox, t!("ui-move-to-inbox-2"), "inbox"),
             (Folder::Archive, t!("ui-archive-2"), "archive"),
@@ -7016,13 +7120,13 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(question),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(if pop {
                         t!("ui-theyre-deleted-from-this-computer-the")
@@ -7042,19 +7146,24 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
-                "ui-a-label-for-these-messages-kept",
-                count = n,
-                shown = fmt_count(n)
-            )))
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(t!(
+                        "ui-a-label-for-these-messages-kept",
+                        count = n,
+                        shown = fmt_count(n)
+                    )),
+            )
             .child(
                 div()
                     .id("new-label-name")
                     .debug_selector(|| "new-label-name".into())
                     .child(
                         field(Input::new(&self.label_input), c, false)
-                            .h(px(39.))
-                            .text_size(px(13.)),
+                            .h(px(if self.mobile.on { mobile::TOUCH } else { 39. }))
+                            .text_size(c.ts(13.)),
                     ),
             )
             .into_any_element()
@@ -8454,6 +8563,11 @@ impl MailApp {
                 Err(e) => self.notice(format!("{e:#}"), true, cx),
             },
             Action::StartSelecting(id) => {
+                // A phone picks messages in the list: from a message open
+                // over it, go back to the list to show what is picked.
+                if self.mobile.on && self.selected.is_some() && !self.mobile.split {
+                    self.handle(Action::BackToList, w, cx);
+                }
                 self.selection.insert(id.clone());
                 self.select_anchor = Some(id);
             }
@@ -8742,6 +8856,15 @@ impl MailApp {
             }
             Action::SaveIdentity => self.save_identity(cx),
             Action::CancelIdentity => self.identity_edit = None,
+            Action::Ask(confirm) => {
+                self.modal = Some(Modal::Confirm(confirm));
+                self.anim += 1;
+            }
+            Action::Confirmed => {
+                if let Some(Modal::Confirm(confirm)) = self.modal.take() {
+                    self.handle((*confirm.action).clone(), w, cx);
+                }
+            }
             Action::DeleteForever(ids) => {
                 if !ids.is_empty() {
                     self.modal = Some(Modal::Erase(Erase::Mail(ids)));
@@ -9300,8 +9423,7 @@ impl MailApp {
             Action::ToggleHtml | Action::ToggleRemote | Action::ToggleEmailTheme => {
                 if let Some(m) = self.selected_mail() {
                     if matches!(action, Action::ToggleRemote) {
-                        self.switch_anim += 1;
-                        self.switch_at = Some(std::time::Instant::now());
+                        self.flip_switch("toggle-email-remote".into());
                     }
                     let mut options = self.reading_options(&m);
                     match action {
@@ -10112,9 +10234,77 @@ impl MailApp {
         primary: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let kind = if primary {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Plain
+        };
+        self.button_of(id, label, icon, action, kind, cx)
+    }
+    /// The knob's slide for switch `id`, while it is the one just flipped.
+    fn switch_slide(&self, id: &str) -> Option<u64> {
+        (self.switch_id.as_deref() == Some(id)
+            && self
+                .switch_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(300)))
+        .then_some(self.switch_anim)
+    }
+    /// Marks switch `id` as just flipped, so its knob slides.
+    fn flip_switch(&mut self, id: SharedString) {
+        self.switch_id = Some(id);
+        self.switch_anim += 1;
+        self.switch_at = Some(std::time::Instant::now());
+    }
+    /// `action`, once a `Modal::Confirm` with `title`, `body` and a
+    /// `label`led button is confirmed.
+    fn ask(title: &str, body: String, label: &str, action: Action) -> Action {
+        Action::Ask(Confirm {
+            title: title.to_owned(),
+            body,
+            label: label.to_owned(),
+            action: Rc::new(action),
+        })
+    }
+    /// A name for a question, or the "(No title)" shown for none.
+    fn named(name: &str) -> String {
+        let name = name.trim();
+        if name.is_empty() {
+            t!("calendar-no-title").to_owned()
+        } else {
+            name.to_owned()
+        }
+    }
+    /// A button that confirms something which can't be undone: filled with
+    /// the danger color, hovering in it too (a primary button recolored
+    /// red took the accent color under the pointer).
+    fn danger_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: &str,
+        icon: &str,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        self.button_of(id, label, icon, action, ButtonKind::Danger, cx)
+    }
+    fn button_of(
+        &self,
+        id: impl Into<SharedString>,
+        label: &str,
+        icon: &str,
+        action: Action,
+        kind: ButtonKind,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
+        let primary = kind != ButtonKind::Plain;
+        let (fill, fill_hover, on_fill) = match kind {
+            ButtonKind::Plain => (c.surface, c.raised, c.muted),
+            ButtonKind::Primary => (c.accent, c.accent_hover, c.on_accent),
+            ButtonKind::Danger => (c.danger, c.danger, c.on_status),
+        };
         let icon_color = if primary {
-            c.on_accent
+            on_fill
         } else if matches!(&action, Action::Star(id) if self.messages.iter().any(|m| &m.id==id && m.starred))
         {
             c.accent
@@ -10143,13 +10333,20 @@ impl MailApp {
             .gap_2()
             .h(px(if self.mobile.on { mobile::TOUCH } else { 36. }))
             .px_3()
-            .rounded(px(if self.mobile.on { 12. } else { 9. }))
+            .rounded(px(if self.mobile.on { RADIUS_LG } else { RADIUS_MD }))
             .cursor_pointer()
             .text_size(px(if self.mobile.on { 15. } else { 13. }))
             .font_weight(FontWeight::MEDIUM)
-            .bg(rgb(if primary { c.accent } else { c.surface }))
-            .text_color(rgb(if primary { c.on_accent } else { c.muted }))
-            .hover(move |s| s.bg(rgb(if primary { c.accent_hover } else { c.raised })))
+            .bg(rgb(fill))
+            .text_color(rgb(on_fill))
+            .hover(move |s| {
+                let s = s.bg(rgb(fill_hover));
+                if kind == ButtonKind::Danger {
+                    s.opacity(0.9)
+                } else {
+                    s
+                }
+            })
             .active(|s| s.opacity(0.75))
             .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)));
         let el = if icon.is_empty() {
@@ -10167,7 +10364,8 @@ impl MailApp {
     }
     fn topbar(&self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.colors();
-        let small = |el: Stateful<Div>| window::no_drag(el.h(px(28.)).w(px(28.)).rounded(px(7.)));
+        let small =
+            |el: Stateful<Div>| window::no_drag(el.h(px(28.)).w(px(28.)).rounded(px(RADIUS_SM)));
         let bar = div()
             .id("topbar")
             .flex()
@@ -10186,7 +10384,7 @@ impl MailApp {
             .child(
                 div()
                     .ml_1()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Picacho"),
             )
@@ -10295,7 +10493,7 @@ impl MailApp {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -10330,7 +10528,7 @@ impl MailApp {
             .h(px(30.))
             .pl(px(if self.sidebar_collapsed { 10. } else { 30. } + indent))
             .pr_2()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .flex()
             .items_center()
             .gap_2()
@@ -10343,7 +10541,7 @@ impl MailApp {
             .when(count > 0, |d| {
                 d.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(if active { c.accent } else { c.muted }))
                         .child(fmt_count(count)),
@@ -10436,12 +10634,12 @@ impl MailApp {
                 .mt_2()
                 .h(px(30.))
                 .px_2()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .flex()
                 .items_center()
                 .gap_2()
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .hover(move |s| s.bg(rgb(c.surface)).text_color(rgb(c.text)))
                 .child(div().size(px(12.)))
@@ -10492,12 +10690,12 @@ impl MailApp {
                         .flex_1()
                         .min_w_0()
                         .h(px(38.))
-                        .rounded(px(10.)),
+                        .rounded(px(RADIUS_MD)),
                     )
                     .child(
                         self.sidebar_toggle(false, cx)
                             .size(px(38.))
-                            .rounded(px(10.)),
+                            .rounded(px(RADIUS_MD)),
                     ),
             )
             .child(panes::scroll_frame(list, &self.sidebar_scroll))
@@ -10516,7 +10714,7 @@ impl MailApp {
             .id(SharedString::from(id))
             .size(px(36.))
             .flex_shrink_0()
-            .rounded(px(9.))
+            .rounded(px(RADIUS_MD))
             .flex()
             .items_center()
             .justify_center()
@@ -10542,7 +10740,11 @@ impl MailApp {
             .gap_1()
             .pt_3()
             .when(!self.compact.get(), |d| {
-                d.child(self.sidebar_toggle(true, cx).size(px(36.)).rounded(px(10.)))
+                d.child(
+                    self.sidebar_toggle(true, cx)
+                        .size(px(36.))
+                        .rounded(px(RADIUS_MD)),
+                )
             })
             .child(
                 self.button(
@@ -10554,7 +10756,7 @@ impl MailApp {
                     cx,
                 )
                 .size(px(36.))
-                .rounded(px(10.)),
+                .rounded(px(RADIUS_MD)),
             )
             .child(div().h(px(1.)).w(px(28.)).my_1().bg(rgb(c.border)));
         let mut rail = self.tree_list(rail, &self.rail_scroll, cx);
@@ -10614,7 +10816,7 @@ impl MailApp {
                 icon_el("check", 12., c.accent).into_any_element()
             } else {
                 div()
-                    .text_size(px(9.))
+                    .text_size(c.ts(9.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.muted))
                     .child(format!("{}", (progress * 100.).floor() as u32))
@@ -10660,7 +10862,7 @@ impl MailApp {
             .gap(px(6.))
             .border_t_1()
             .border_color(rgb(c.border))
-            .text_size(px(11.))
+            .text_size(c.ts(11.))
             .text_color(rgb(c.muted));
         if d.missing == 0 {
             panel = panel.child(
@@ -10787,7 +10989,7 @@ impl MailApp {
                         .gap_2()
                         .border_t_1()
                         .border_color(rgb(c.border))
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .text_color(rgb(c.muted))
                         .child(spinner(12., c.muted))
                         .child(if progress.total == 0 {
@@ -10958,7 +11160,7 @@ impl MailApp {
             .justify_center()
             .gap_2()
             .p_8()
-            .text_size(px(13.))
+            .text_size(c.ts(13.))
             .text_color(rgb(c.muted))
             .child(match icon {
                 None => spinner(20., c.accent).into_any_element(),
@@ -10983,7 +11185,7 @@ impl MailApp {
                         .debug_selector(|| "empty-list-detail".into())
                         .max_w(px(280.))
                         .text_center()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .child(detail),
                 )
             })
@@ -11019,7 +11221,7 @@ impl MailApp {
     }
     fn list_header(&self, _count: usize, cx: &Context<Self>) -> impl IntoElement {
         let c = self.colors();
-        let small = |el: Stateful<Div>| el.h(px(28.)).w(px(28.)).rounded(px(7.));
+        let small = |el: Stateful<Div>| el.h(px(28.)).w(px(28.)).rounded(px(RADIUS_SM));
         let anchor = self.filter_anchor.clone();
         let filtered = self.filter_by != Filter::All || self.oldest_first;
         let unread = self.mailbox_unread();
@@ -11042,7 +11244,7 @@ impl MailApp {
                         None => div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(17.))
+                            .text_size(c.ts(17.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.mailbox_label())
                             .into_any_element(),
@@ -11059,7 +11261,7 @@ impl MailApp {
                                 .rounded_full()
                                 .bg(rgb(c.soft))
                                 .text_color(rgb(c.accent))
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(fmt_count(unread))
                                 .tooltip(move |w, cx| {
@@ -11086,7 +11288,7 @@ impl MailApp {
                                 .border_1()
                                 .border_color(rgb(c.border))
                                 .text_color(rgb(c.muted))
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .cursor_pointer()
                                 .child(self.filter_by.label())
@@ -11189,7 +11391,7 @@ impl MailApp {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded(px(5.))
+                                        .rounded(px(RADIUS_XS))
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(rgb(c.border)))
                                         .child(icon_el("close", 12., c.muted))
@@ -11201,7 +11403,7 @@ impl MailApp {
                                         })),
                                 )
                                 .h(px(32.))
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .bg(rgb(c.bg)),
                         ),
                     )
@@ -11257,7 +11459,7 @@ impl MailApp {
                     .rounded_full()
                     .border_1()
                     .border_color(rgb(c.border))
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .text_color(rgb(c.muted))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(c.bg)).text_color(rgb(c.accent)))
@@ -11290,7 +11492,7 @@ impl MailApp {
             )
             .h(px(28.))
             .w(px(28.))
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .bg(rgb(c.soft))
         };
         let any_unread = self
@@ -11305,7 +11507,7 @@ impl MailApp {
         div()
             .min_h(px(38.))
             .py_1()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .bg(rgb(c.soft))
             .pl_3()
             .pr_1()
@@ -11317,7 +11519,7 @@ impl MailApp {
                 div()
                     .id("selection-count")
                     .debug_selector(|| "selection-count".into())
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.accent))
                     .child(if n == 0 {
@@ -11336,7 +11538,7 @@ impl MailApp {
                     .id("select-all")
                     .debug_selector(|| "select-all".into())
                     .ml_2()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.accent))
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.7))
@@ -11402,7 +11604,7 @@ impl MailApp {
                     )
                     .h(px(28.))
                     .w(px(28.))
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS_SM))
                     .bg(rgb(c.soft)),
                 )
             })
@@ -11417,7 +11619,7 @@ impl MailApp {
                 )
                 .h(px(28.))
                 .w(px(28.))
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .bg(rgb(c.soft)),
             )
     }
@@ -11525,28 +11727,7 @@ impl MailApp {
         let address =
             (sent_alias.is_none() && !m.from.is_empty() && !m.from.eq_ignore_ascii_case(&m.sender))
                 .then(|| m.from.clone());
-        // What a screen reader says for the row, as a person scans it.
-        let spoken_row = {
-            let mut parts = Vec::new();
-            if m.unread {
-                parts.push(t!("ui-unread").to_owned());
-            }
-            if star {
-                parts.push(t!("ui-starred").to_owned());
-            }
-            parts.push(sender.clone());
-            // Codes hidden as the row shows them: spoken, they reached any
-            // app reading the screen (accessibility) in full.
-            parts.push(self.hide_codes(m, &m.subject).into_owned());
-            parts.push(date_short(m.date).to_string());
-            if m.has_attachments {
-                parts.push(t!("ui-has-attachments-2").to_owned());
-            }
-            if !m.snippet.is_empty() {
-                parts.push(self.hide_codes(m, &m.snippet).chars().take(140).collect());
-            }
-            parts.join(", ")
-        };
+        let spoken_row = self.spoken_row(m, &sender);
         div()
             .id(SharedString::from(format!("row-{id}")))
             .debug_selector(|| format!("row-{id}"))
@@ -11601,7 +11782,7 @@ impl MailApp {
                                     .flex_shrink_0()
                                     .max_w(relative(0.62))
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(c.ts(13.))
                                     .font_weight(if m.unread {
                                         FontWeight::BOLD
                                     } else {
@@ -11615,7 +11796,7 @@ impl MailApp {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(11.))
+                                    .text_size(c.ts(11.))
                                     .text_color(rgb(c.muted))
                                     .children(address)
                                     .when_some(sent_alias, |d, alias| {
@@ -11625,7 +11806,7 @@ impl MailApp {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(11.))
+                                    .text_size(c.ts(11.))
                                     .text_color(rgb(if m.unread { c.accent } else { c.muted }))
                                     .font_weight(if m.unread {
                                         FontWeight::SEMIBOLD
@@ -11646,7 +11827,7 @@ impl MailApp {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(c.ts(13.))
                                     .font_weight(if m.unread {
                                         FontWeight::SEMIBOLD
                                     } else {
@@ -11691,7 +11872,7 @@ impl MailApp {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded(px(5.))
+                                        .rounded(px(RADIUS_XS))
                                         .when(!star, |d| {
                                             d.opacity(0.)
                                                 .group_hover(row_group.clone(), |s| s.opacity(1.))
@@ -11725,7 +11906,7 @@ impl MailApp {
                             div()
                                 .h(px(16.))
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(preview(&self.hide_codes(m, &m.snippet))),
                         )
@@ -11788,6 +11969,29 @@ impl MailApp {
             }))
             .into_any_element()
     }
+    /// What a screen reader says for a message's row, as a person scans
+    /// it (the desktop's rows and the phone's).
+    fn spoken_row(&self, m: &Mail, sender: &str) -> String {
+        let mut parts = Vec::new();
+        if m.unread {
+            parts.push(t!("ui-unread").to_owned());
+        }
+        if m.starred {
+            parts.push(t!("ui-starred").to_owned());
+        }
+        parts.push(sender.to_owned());
+        // Codes hidden as the row shows them: spoken, they reached any
+        // app reading the screen (accessibility) in full.
+        parts.push(self.hide_codes(m, &m.subject).into_owned());
+        parts.push(date_short(m.date).to_string());
+        if m.has_attachments {
+            parts.push(t!("ui-has-attachments-2").to_owned());
+        }
+        if !m.snippet.is_empty() {
+            parts.push(self.hide_codes(m, &m.snippet).chars().take(140).collect());
+        }
+        parts.join(", ")
+    }
     /// Whether every selected message is `test`; false when none is selected.
     fn selection_all(&self, test: impl Fn(&Mail) -> bool) -> bool {
         let mut any = false;
@@ -11836,7 +12040,7 @@ impl MailApp {
             .min_w_0()
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(c.muted))
                     .child(label.to_string()),
@@ -11844,8 +12048,8 @@ impl MailApp {
             .child(
                 field(Input::new(&self.form[index]), c, self.connecting)
                     .disabled(self.connecting)
-                    .h(px(39.))
-                    .text_size(px(13.)),
+                    .h(px(if self.mobile.on { mobile::TOUCH } else { 39. }))
+                    .text_size(c.ts(13.)),
             )
     }
     fn link(&self, id: &str, label: &str, action: Action, cx: &Context<Self>) -> Stateful<Div> {
@@ -11859,8 +12063,12 @@ impl MailApp {
             .focusable()
             .tab_stop(true)
             .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .text_color(rgb(c.accent))
+            // A touch target tall on a phone, its words centered in it.
+            .when(c.touch, |d| {
+                d.min_h(px(mobile::TOUCH)).flex().items_center()
+            })
             .cursor_pointer()
             .hover(|s| s.opacity(0.75))
             .child(label.to_owned())
@@ -11913,7 +12121,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_4()
-            .rounded(px(14.))
+            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.accent))
             .bg(rgb(c.soft))
@@ -11936,7 +12144,7 @@ impl MailApp {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_size(px(17.))
+                                    .text_size(c.ts(17.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child("Pinal Mail"),
                             )
@@ -11949,14 +12157,14 @@ impl MailApp {
                                     .rounded_full()
                                     .bg(rgb(c.accent))
                                     .text_color(rgb(c.on_accent))
-                                    .text_size(px(10.))
+                                    .text_size(c.ts(10.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(t!("ui-recommended")),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(t!("ui-private-email-designed-for-picacho-sign")),
                     ),
@@ -11977,7 +12185,7 @@ impl MailApp {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .rounded(px(12.))
+                .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -11987,7 +12195,7 @@ impl MailApp {
                 .child(self.service_tile(service, 36.))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(service.label()),
                 )
@@ -12051,7 +12259,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .child(avatar(&initials(&email), 24., 0, c))
                     .child(div().flex_1().min_w_0().truncate().child(email))
                     .child(self.link("setup-change", t!("ui-change"), Action::SetupBack, cx)),
@@ -12268,7 +12476,7 @@ impl MailApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(help)
                     .child(
@@ -12317,14 +12525,14 @@ impl MailApp {
             .child(
                 div()
                     .mt_4()
-                    .text_size(px(24.))
+                    .text_size(c.ts(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Picacho"),
             )
             .child(
                 div()
                     .mt_1()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .text_color(rgb(c.muted))
                     .text_center()
                     .child(t!("ui-fast-native-email-for-every-inbox")),
@@ -12334,7 +12542,7 @@ impl MailApp {
     pub(crate) fn about_footer(&self) -> Div {
         let c = self.colors();
         div()
-            .text_size(px(11.))
+            .text_size(c.ts(11.))
             .text_color(rgb(c.muted))
             .text_center()
             .child(t!(
@@ -12359,7 +12567,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_1p5()
-            .text_size(px(13.))
+            .text_size(c.ts(13.))
             .text_color(rgb(c.accent))
             .cursor_pointer()
             .hover(|s| s.opacity(0.75))
@@ -12527,7 +12735,7 @@ impl MailApp {
                     .when(!subtitle.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(c.ts(14.))
                                 .text_color(rgb(c.muted))
                                 .text_center()
                                 .child(subtitle),
@@ -12573,7 +12781,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .text_color(rgb(c.muted))
                         .child(spinner(16., c.accent))
                         .child(self.sign_in_step.label()),
@@ -12585,7 +12793,7 @@ impl MailApp {
             card = card.child(
                 div()
                     .w_full()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_center()
                     .text_color(rgb(if self.error { c.danger } else { c.muted }))
                     .child(self.status.clone()),
@@ -12847,12 +13055,12 @@ impl MailApp {
             .p_1()
             .flex()
             .flex_col()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
             .shadow_lg()
-            .text_size(px(13.))
+            .text_size(c.ts(13.))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
@@ -12911,7 +13119,7 @@ impl MailApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .rounded(px(6.))
+                            .rounded(px(RADIUS_SM))
                             .cursor_pointer()
                             .text_color(rgb(color))
                             .hover(move |s| s.bg(rgb(c.soft)))
@@ -12997,13 +13205,13 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!("ui-remove", email = email)),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("ui-its-local-mail-and-drafts-are")),
             )
@@ -13018,6 +13226,9 @@ impl MailApp {
             .as_ref()
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
+        // As the phone's warning: what comes before the registered name
+        // is anyone's to choose, so only the name itself is stressed.
+        let (lead, named) = links::split_registered(&host);
         div()
             .id("link-warning")
             .debug_selector(|| "link-warning".into())
@@ -13026,13 +13237,17 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(host),
+                    .id("link-warning-host")
+                    .debug_selector(|| "link-warning-host".into())
+                    .flex()
+                    .flex_wrap()
+                    .text_size(c.ts(15.))
+                    .child(div().text_color(rgb(c.muted)).child(lead.to_owned()))
+                    .child(div().font_weight(FontWeight::BOLD).child(named.to_owned())),
             )
             .child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(c.ts(11.5))
                     .text_color(rgb(c.muted))
                     .child(link.chars().take(300).collect::<String>()),
             )
@@ -13041,7 +13256,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(12.5))
+                    .text_size(c.ts(12.5))
                     .child(icon_el("warning", 14., c.danger))
                     .child(d)
             }))
@@ -13060,14 +13275,14 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(icon_el("warning", 16., c.danger))
                     .child(why.to_owned()),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("ui-your-message-wasnt-sent-and-is", from = from)),
             )
@@ -13138,6 +13353,11 @@ impl MailApp {
             Modal::FollowUp(_) => t!("ui-remind-me-if-no-reply"),
             Modal::LinkWarning(_) => t!("ui-check-this-link"),
             Modal::PassSignIn(_) => t!("ui-sign-in-to-proton-pass"),
+            Modal::Confirm(_) => "",
+        };
+        let title: SharedString = match modal {
+            Modal::Confirm(confirm) => confirm.title.clone().into(),
+            _ => title.into(),
         };
         let content = match modal {
             Modal::Connect => self.setup_view(cx),
@@ -13155,6 +13375,13 @@ impl MailApp {
             Modal::FollowUp(_) => self.follow_up_modal(),
             Modal::LinkWarning(url) => self.link_warning_modal(url),
             Modal::PassSignIn(id) => self.pass_sign_in_form(id, cx),
+            Modal::Confirm(confirm) => div()
+                .id("confirm-body")
+                .debug_selector(|| "confirm-body".into())
+                .text_size(px(if self.mobile.on { 15. } else { 13. }))
+                .line_height(relative(1.45))
+                .child(confirm.body.clone())
+                .into_any_element(),
         };
         // Dialogs are laid out inside the window's frame, which is smaller
         // than the window while Picacho draws its own decorations.
@@ -13178,7 +13405,8 @@ impl MailApp {
                 | Modal::About
                 | Modal::AliasGone(..)
                 | Modal::LinkWarning(_)
-                | Modal::PassSignIn(_) => 400.,
+                | Modal::PassSignIn(_)
+                | Modal::Confirm(_) => 400.,
                 Modal::Settings | Modal::Original => 820.,
             }))
             .max_w(available_width)
@@ -13197,7 +13425,7 @@ impl MailApp {
                 d.h(px(760.).min(available_height))
             })
             .max_h(available_height)
-            .rounded(px(18.))
+            .rounded(px(RADIUS_XL))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.surface))
@@ -13219,21 +13447,36 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(15.))
+                            .text_size(c.ts(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .when(*modal == Modal::Settings, |d| {
                         d.child(self.settings_place_controls(cx))
                     })
-                    .child(self.button(
-                        "modal-close",
-                        t!("ui-close-dialog"),
-                        "close",
-                        Action::Close,
-                        false,
-                        cx,
-                    )),
+                    // A phone's sheets say Close in words, as its bars'
+                    // Done and Cancel do.
+                    .child(if self.mobile.on {
+                        self.button(
+                            "modal-close",
+                            t!("ui-close-sheet"),
+                            "",
+                            Action::Close,
+                            false,
+                            cx,
+                        )
+                        .text_color(rgb(c.accent))
+                        .bg(rgb(c.surface))
+                    } else {
+                        self.button(
+                            "modal-close",
+                            t!("ui-close-dialog"),
+                            "close",
+                            Action::Close,
+                            false,
+                            cx,
+                        )
+                    }),
             )
             .child(match modal {
                 // Settings scrolls its own sections beside a fixed sidebar;
@@ -13303,7 +13546,7 @@ impl MailApp {
                     .overflow_y_scroll()
                     .px_5()
                     .pb_3()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(if self.error { c.danger } else { c.accent }))
                     .child(self.status.clone()),
             );
@@ -13323,7 +13566,7 @@ impl MailApp {
             Modal::Connect | Modal::Settings | Modal::Snooze(_) | Modal::FollowUp(_)
         ) {
             // These carry their own buttons.
-            return self.modal_frame(panel, window);
+            return self.modal_frame(panel, window, cx);
         } else if let Modal::LinkWarning(url) = modal {
             footer = footer
                 .child(div().flex_1())
@@ -13337,7 +13580,7 @@ impl MailApp {
                 ))
                 .child(self.button(
                     "link-warning-cancel",
-                    t!("ui-dont-open"),
+                    t!("ui-go-back"),
                     "",
                     Action::Close,
                     true,
@@ -13354,6 +13597,18 @@ impl MailApp {
                     )
                     .text_color(rgb(c.danger)),
                 );
+        } else if let Modal::Confirm(confirm) = modal {
+            footer = footer
+                .child(div().flex_1())
+                .child(self.button(
+                    "confirm-cancel",
+                    t!("ui-cancel"),
+                    "",
+                    Action::Close,
+                    false,
+                    cx,
+                ))
+                .child(self.danger_button("confirm-ok", &confirm.label, "", Action::Confirmed, cx));
         } else if let Modal::RemoveAccount(id) = modal {
             footer = footer
                 .child(div().flex_1())
@@ -13365,17 +13620,13 @@ impl MailApp {
                     false,
                     cx,
                 ))
-                .child(
-                    self.button(
-                        "remove-confirm",
-                        t!("ui-remove-2"),
-                        "",
-                        Action::Remove(id.clone()),
-                        true,
-                        cx,
-                    )
-                    .bg(rgb(c.danger)),
-                );
+                .child(self.danger_button(
+                    "remove-confirm",
+                    t!("ui-remove-2"),
+                    "",
+                    Action::Remove(id.clone()),
+                    cx,
+                ));
         } else if let Modal::DeleteFolder(id, name) = modal {
             let deleting = self.deleting_folders.contains(&(id.clone(), name.clone()));
             footer = footer
@@ -13389,7 +13640,7 @@ impl MailApp {
                     cx,
                 ))
                 .child(
-                    self.button(
+                    self.danger_button(
                         "delete-folder-confirm",
                         if deleting {
                             t!("ui-deleting")
@@ -13398,10 +13649,8 @@ impl MailApp {
                         },
                         "",
                         Action::ConfirmDeleteFolder(id.clone(), name.clone()),
-                        true,
                         cx,
                     )
-                    .bg(rgb(c.danger))
                     .when(deleting, |d| d.opacity(0.7)),
                 );
         } else if let Modal::Erase(erase) = modal {
@@ -13415,21 +13664,17 @@ impl MailApp {
                     false,
                     cx,
                 ))
-                .child(
-                    self.button(
-                        "erase-confirm",
-                        match erase {
-                            Erase::Mail(_) => t!("ui-delete-2"),
-                            Erase::Mailbox(_, Folder::Junk) => t!("ui-empty-spam-2"),
-                            Erase::Mailbox(..) => t!("ui-empty-trash-2"),
-                        },
-                        "",
-                        Action::ConfirmErase(erase.clone()),
-                        true,
-                        cx,
-                    )
-                    .bg(rgb(c.danger)),
-                );
+                .child(self.danger_button(
+                    "erase-confirm",
+                    match erase {
+                        Erase::Mail(_) => t!("ui-delete-2"),
+                        Erase::Mailbox(_, Folder::Junk) => t!("ui-empty-spam-2"),
+                        Erase::Mailbox(..) => t!("ui-empty-trash-2"),
+                    },
+                    "",
+                    Action::ConfirmErase(erase.clone()),
+                    cx,
+                ));
         } else if matches!(modal, Modal::NewLabel(_)) {
             footer = footer
                 .child(div().flex_1())
@@ -13550,11 +13795,11 @@ impl MailApp {
             ));
         }
         panel = panel.child(footer);
-        self.modal_frame(panel, window)
+        self.modal_frame(panel, window, cx)
     }
-    fn modal_frame(&self, panel: Stateful<Div>, window: &Window) -> AnyElement {
+    fn modal_frame(&self, panel: Stateful<Div>, window: &Window, cx: &Context<Self>) -> AnyElement {
         if self.mobile.on {
-            return self.mobile_sheet_frame(panel, window);
+            return self.mobile_sheet_frame(panel, window, cx);
         }
         let corners = window::window_corners(window);
         let below_titlebar =
@@ -13569,7 +13814,7 @@ impl MailApp {
             .rounded_tr(corners.top_right)
             .rounded_bl(corners.bottom_left)
             .rounded_br(corners.bottom_right)
-            .bg(rgba(0x101c2c66))
+            .bg(rgba(SCRIM))
             .flex()
             .items_center()
             .justify_center()
@@ -13705,7 +13950,7 @@ impl MailApp {
             .map(|d| window::window_frame(d, c, window))
             .text_color(rgb(c.text))
             .font_family(".SystemUIFont")
-            .text_size(px(14.))
+            .text_size(c.ts(14.))
             // None while closing: the window is going.
             .map(|d| {
                 if self.closing.is_none() {
@@ -14142,12 +14387,12 @@ impl MailApp {
                         .gap_3()
                         .px_4()
                         .py_3()
-                        .rounded_lg()
+                        .rounded(px(RADIUS_SM))
                         .bg(rgb(c.raised))
                         .border_1()
                         .border_color(rgb(c.border))
                         .shadow_lg()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(if self.error { c.danger } else { c.text }))
                         .child(div().flex_1().min_w_0().child(self.status.clone()))
                         // Undo, then a gap and a rule before the close button.
@@ -14413,11 +14658,16 @@ fn folder_icon(f: Folder) -> &'static str {
 /// corners under the rounded window frame. Disabled fields keep the theme's
 /// muted fill.
 fn field(input: Input, c: Colors, disabled: bool) -> Input {
-    input.when(!disabled, |i| i.bg(rgb(c.bg)))
+    input
+        .when(!disabled, |i| i.bg(rgb(c.bg)))
+        // A phone's fields are a touch target tall, at its text size.
+        .when(c.touch, |i| i.h(px(mobile::TOUCH)).text_size(c.ts(16.)))
 }
 /// A multi-line [`field`].
 fn textarea_field(input: Textarea, c: Colors, disabled: bool) -> Textarea {
-    input.when(!disabled, |i| i.bg(rgb(c.bg)))
+    input
+        .when(!disabled, |i| i.bg(rgb(c.bg)))
+        .when(c.touch, |i| i.text_size(c.ts(16.)))
 }
 /// A message's preview as the list shows it. Previews are cleaned when
 /// made; any that still carry a character reference or invisible padding
@@ -14604,6 +14854,42 @@ fn menu_size(entries: &[Entry], viewport: f32) -> (f32, f32) {
     let needed = items * row + separators * SEPARATOR + 10.;
     (needed.min(available + 10.), row)
 }
+/// The look every switch shares, at any size: a track in the accent color
+/// (on) or the border color, its white knob inset evenly, sliding across
+/// when `slide` (the animation's key) is given. Settings' switches and the
+/// reader's remote images switch were two designs.
+fn switch_track(on: bool, (w, h): (f32, f32), slide: Option<u64>, c: Colors) -> AnyElement {
+    let inset = if h <= 16. { 2. } else { 3. };
+    let knob_size = h - 2. * inset;
+    let (off, at) = (inset, w - inset - knob_size);
+    let (from, to) = if on { (off, at) } else { (at, off) };
+    let knob = div()
+        .absolute()
+        .top(px(inset))
+        .size(px(knob_size))
+        .rounded_full()
+        .bg(rgb(0xffffff))
+        .shadow_sm();
+    let knob = match slide {
+        Some(key) => knob
+            .with_animation(
+                ("switch-knob", key),
+                Animation::new(Duration::from_millis(140)).with_easing(|t| 1. - (1. - t).powi(3)),
+                move |d, t| d.left(px(from + (to - from) * t)),
+            )
+            .into_any_element(),
+        None => knob.left(px(to)).into_any_element(),
+    };
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(rgb(if on { c.accent } else { c.border }))
+        .child(knob)
+        .into_any_element()
+}
 /// The alias a sent message went out as: its icon and address.
 fn alias_tag(id: &str, alias: String, c: Colors) -> Stateful<Div> {
     let tip = t!("ui-sent-as", alias = alias);
@@ -14673,9 +14959,9 @@ fn notice_box(text: impl Into<SharedString>, c: Colors) -> Div {
         .items_start()
         .gap_2()
         .p_3()
-        .rounded(px(8.))
+        .rounded(px(RADIUS_SM))
         .bg(rgb(c.soft))
-        .text_size(px(12.))
+        .text_size(c.ts(12.))
         .child(div().pt(px(1.)).child(icon_el("info", 14., c.accent)))
         .child(div().flex_1().min_w_0().child(text))
 }

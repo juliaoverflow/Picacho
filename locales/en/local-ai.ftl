@@ -51,7 +51,7 @@ local-ai-forget = Forget
 local-ai-models = Models
 
 # How much room the models take ("1.2 GB on this computer.")
-local-ai-on-this-computer = { $size } on this computer.
+local-ai-on-this-computer = { $size } on this device.
 
 local-ai-installing = Installing…
 

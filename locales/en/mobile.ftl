@@ -8,7 +8,9 @@ mobile-chrome-undo = Undo
 
 mobile-chrome-dismiss = Dismiss
 
-mobile-compose-cancel = Cancel
+mobile-compose-close = Close
+
+mobile-compose-close-and-save = Close and save to Drafts
 
 mobile-compose-edit = Edit
 
@@ -88,7 +90,6 @@ mobile-mailboxes-waiting-for = Waiting For
 
 mobile-mailboxes-summary = Summary
 
-mobile-mailboxes-this-account-needs-attention = This account needs attention
 
 mobile-mailboxes-account-actions = Account actions
 
@@ -134,13 +135,10 @@ mobile-reader-remind-me-if-no-reply = Remind me if no reply
 
 mobile-reader-more = More
 
-mobile-reader-mark-as-read = Mark as Read
 
-mobile-reader-mark-as-unread = Mark as Unread
 
 mobile-reader-message-details = Message Details
 
-mobile-reader-view-raw = View Raw
 
 mobile-reorder-done = Done
 
@@ -150,37 +148,25 @@ mobile-reorder-accounts = Accounts
 
 mobile-reorder-drag-to-change-the-order-all = Drag ≡ to change the order. All Accounts stays first.
 
-mobile-settings-general = General
 
-mobile-settings-reading = Reading
 
-mobile-settings-composing = Composing
 
-mobile-settings-forwarding = Forwarding
 
-mobile-settings-contacts = Contacts
 
-mobile-settings-calendar = Calendar
 
-mobile-settings-encryption = Encryption
 
-mobile-settings-privacy = Privacy
 
-mobile-settings-local-ai = Local AI
 
-mobile-settings-rules-layout = Rules & Layout
 
-mobile-settings-keyboard-shortcuts = Keyboard Shortcuts
 
-mobile-settings-about-picacho = About Picacho
 
 mobile-settings-mailbox = Mailbox
 
 mobile-settings-needs-attention = Needs attention
 
-mobile-settings-add-account = Add Account
+mobile-settings-something-didnt-work = Something didn’t work
 
-mobile-settings-mailboxes = Mailboxes
+
 
 mobile-settings-settings = Settings
 
@@ -208,6 +194,4 @@ mobile-sheets-always-trust = Always Trust { $site }
 
 mobile-sheets-copy-link = Copy Link
 
-mobile-settings-inbox-control = Inbox Control
 
-mobile-settings-workspaces = Workspaces

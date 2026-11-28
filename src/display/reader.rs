@@ -145,7 +145,7 @@ impl MailApp {
                 div()
                     .id("selection-summary")
                     .debug_selector(|| "selection-summary".into())
-                    .text_size(px(18.))
+                    .text_size(c.ts(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!(
                         "reader-messages-selected",
@@ -157,7 +157,7 @@ impl MailApp {
                 div()
                     .max_w(px(360.))
                     .text_center()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(if unread > 0 {
                         t!(
@@ -267,7 +267,7 @@ impl MailApp {
                         false,
                         cx,
                     )
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .h(px(30.)),
                 ),
             )
@@ -374,7 +374,7 @@ impl MailApp {
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .when(framed, |d| {
                     d.child(
@@ -472,14 +472,17 @@ impl MailApp {
                 false,
                 cx,
             ))
-            .child(self.button(
-                "archive",
-                &shortcuts::tip(t!("reader-archive-message"), "archive", cx),
-                "archive",
-                Action::Move(Folder::Archive),
-                false,
-                cx,
-            ))
+            // Archived mail has nowhere to be archived to.
+            .when(m.folder != Folder::Archive, |d| {
+                d.child(self.button(
+                    "archive",
+                    &shortcuts::tip(t!("reader-archive-message"), "archive", cx),
+                    "archive",
+                    Action::Move(Folder::Archive),
+                    false,
+                    cx,
+                ))
+            })
             .when(
                 self.account_of(m)
                     .is_some_and(|a| a.provider != Provider::Pop3)
@@ -525,14 +528,27 @@ impl MailApp {
                 false,
                 cx,
             ))
-            .child(self.button(
-                "trash",
-                &shortcuts::tip(t!("reader-move-to-trash-2"), "delete", cx),
-                "trash",
-                Action::Move(Folder::Trash),
-                false,
-                cx,
-            ))
+            // In the Trash or Spam, as the message's menu does: delete it
+            // for good (after asking) rather than move it where it is.
+            .child(if matches!(m.folder, Folder::Trash | Folder::Junk) {
+                self.button(
+                    "delete-forever",
+                    t!("reader-delete-permanently"),
+                    "trash",
+                    Action::DeleteForever(vec![m.id.clone()]),
+                    false,
+                    cx,
+                )
+            } else {
+                self.button(
+                    "trash",
+                    &shortcuts::tip(t!("reader-move-to-trash-2"), "delete", cx),
+                    "trash",
+                    Action::Move(Folder::Trash),
+                    false,
+                    cx,
+                )
+            })
             // The contact panel's button, at the edge it opens from.
             .when(!self.mobile.on && !single, |d| {
                 d.child(div().w(px(1.)).h(px(20.)).mx_1().bg(rgb(c.border)))
@@ -651,7 +667,7 @@ impl MailApp {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_size(px(23.))
+                                    .text_size(c.ts(23.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .line_height(relative(1.35))
                                     .child(self.hide_codes(m, &m.subject).into_owned()),
@@ -720,19 +736,21 @@ impl MailApp {
                                     })
                                     .child(
                                         div()
-                                            .text_size(px(13.))
+                                            // On a phone, the size its list
+                                            // row named the sender at.
+                                            .text_size(px(if c.touch { 17. } else { 13. }))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(sender),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(c.ts(11.))
                                             .text_color(rgb(c.muted))
                                             .truncate()
                                             .child(format!("<{from}>")),
                                     )
                                     .when_some(self.sent_alias(m), |d, alias| {
-                                        d.child(div().text_size(px(11.)).child(alias_tag(
+                                        d.child(div().text_size(c.ts(11.)).child(alias_tag(
                                             "reader-sent-alias",
                                             alias,
                                             c,
@@ -743,7 +761,7 @@ impl MailApp {
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(c.ts(10.))
                             .text_color(rgb(c.muted))
                             .child(date_full(m.date)),
                     ),
@@ -757,7 +775,14 @@ impl MailApp {
         let options = self.reading_options(m);
         let dark = self.email_dark(options);
         // A full-width reader in a narrow window shows the controls as icons.
-        let narrow = super::window::content_size(window).width < px(super::panes::READER_MIN);
+        // Beside a phone's list (a tablet), the reader is the window less
+        // the list: measured by the window, it showed its labels and ran
+        // past its column.
+        let mut room = super::window::content_size(window).width;
+        if self.mobile.on && self.mobile.split {
+            room -= px(super::mobile::SPLIT_LIST);
+        }
+        let narrow = room < px(super::panes::READER_MIN);
         content = content
             .when(!locked, |d| {
                 d.child(self.rendering_controls(m, options, narrow, cx))
@@ -936,7 +961,11 @@ impl MailApp {
                                 .id("plain-body")
                                 .debug_selector(|| "plain-body".into())
                                 .when_some(page, |d, (bg, fg)| {
-                                    d.bg(rgb(bg)).text_color(rgb(fg)).rounded_lg().px_5().py_4()
+                                    d.bg(rgb(bg))
+                                        .text_color(rgb(fg))
+                                        .rounded(px(RADIUS_SM))
+                                        .px_5()
+                                        .py_4()
                                 })
                                 .child(
                                     gpui_component::text::TextView::markdown(
@@ -962,7 +991,7 @@ impl MailApp {
                                     // the scrolling reader that is the visible area, so
                                     // long mail was cut off.
                                     .h_auto()
-                                    .text_size(px(14.))
+                                    .text_size(c.ts(14.))
                                     .line_height(relative(1.8)),
                                 ),
                         )
@@ -983,7 +1012,7 @@ impl MailApp {
                         .mt_3()
                         .border_1()
                         .border_color(rgb(c.border))
-                        .rounded_lg()
+                        .rounded(px(RADIUS_SM))
                         .p_3()
                         .flex()
                         .items_center()
@@ -993,7 +1022,7 @@ impl MailApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .truncate()
                                 .child(format!("{}  ·  {}", a.name, human_size(a.size as u64))),
                         )
@@ -1024,9 +1053,9 @@ impl MailApp {
                             .id(SharedString::from(format!("attachment-preview-text-{i}")))
                             .mt_1()
                             .p_3()
-                            .rounded_lg()
+                            .rounded(px(RADIUS_SM))
                             .bg(rgb(c.raised))
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .whitespace_normal()
                             .children(
                                 text.lines()
@@ -1052,7 +1081,7 @@ impl MailApp {
                         .id("inline-reply")
                         .debug_selector(|| "inline-reply".into())
                         .mt_8()
-                        .rounded(px(12.))
+                        .rounded(px(RADIUS_LG))
                         .border_1()
                         .border_color(rgb(c.border))
                         .shadow_sm()
@@ -1217,14 +1246,14 @@ impl MailApp {
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(r.summary()),
                 )
                 .when(!r.diagnostic.is_empty(), |d| {
                     d.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(r.diagnostic.clone()),
                     )
@@ -1241,7 +1270,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded(px(10.))
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -1273,7 +1302,7 @@ impl MailApp {
                 div()
                     .size(px(52.))
                     .flex_shrink_0()
-                    .rounded(px(16.))
+                    .rounded(px(RADIUS_XL))
                     .bg(rgb(c.soft))
                     .flex()
                     .items_center()
@@ -1284,14 +1313,14 @@ impl MailApp {
                 div()
                     .w_full()
                     .text_center()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("reader-this-message-is-encrypted")),
             )
             .child(
                 div()
                     .w_full()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .text_center()
                     .child(t!("reader-enter-your-pinal-password-to-read")),
@@ -1299,7 +1328,7 @@ impl MailApp {
             .child(
                 div()
                     .w_full()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!("reader-password-or-recovery-key")),
             )
@@ -1313,8 +1342,12 @@ impl MailApp {
                         field(Input::new(&self.unlock_input), c, unlocking)
                             .disabled(unlocking)
                             .w_full()
-                            .h(px(39.))
-                            .text_size(px(13.)),
+                            .h(px(if self.mobile.on {
+                                super::mobile::TOUCH
+                            } else {
+                                39.
+                            }))
+                            .text_size(c.ts(13.)),
                     ),
             )
             .when_some(self.unlock_errors.get(account), |panel, error| {
@@ -1323,7 +1356,7 @@ impl MailApp {
                         .id("unlock-error")
                         .debug_selector(|| "unlock-error".into())
                         .w_full()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .child(error.clone()),
                 )
@@ -1384,7 +1417,7 @@ impl MailApp {
             .mb_4()
             .px_3()
             .py_2()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .map(|d| match style {
                 BannerStyle::Filled => d.bg(rgb(c.soft)),
                 BannerStyle::Outlined => d.border_1().border_color(rgb(c.border)),
@@ -1393,7 +1426,7 @@ impl MailApp {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .child(icon_el(icon, 15., icon_color))
             .child(div().flex_1().min_w(px(160.)).child(text))
             .child(
@@ -1424,7 +1457,7 @@ fn loading_body(c: Colors) -> AnyElement {
         .child(spinner(24., c.muted))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(t!("reader-loading-message")),
         )
@@ -1446,9 +1479,9 @@ impl MailApp {
             .max_w_full()
             .px_1()
             .ml(px(-4.))
-            .rounded(px(5.))
+            .rounded(px(RADIUS_XS))
             .cursor_pointer()
-            .text_size(px(11.))
+            .text_size(c.ts(11.))
             .text_color(rgb(c.muted))
             .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.text)))
             .child(div().min_w_0().truncate().child(self.recipients_line(m)))
@@ -1554,7 +1587,7 @@ impl MailApp {
             .debug_selector(|| "message-details".into())
             .mb_5()
             .p_4()
-            .rounded_lg()
+            .rounded(px(RADIUS_SM))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.bg))
@@ -1562,7 +1595,7 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap(px(7.))
-            .text_size(px(12.));
+            .text_size(c.ts(12.));
         let mask = self.mask_for(m);
         let masked = |v: &str| match &mask {
             Some(k) => k.apply(v).into_owned(),
@@ -1778,7 +1811,9 @@ impl MailApp {
                                             false,
                                             cx,
                                         )
-                                        .when(!self.mobile.on, |d| d.h(px(24.)).text_size(px(11.5)))
+                                        .when(!self.mobile.on, |d| {
+                                            d.h(px(24.)).text_size(c.ts(11.5))
+                                        })
                                         .border_1()
                                         .border_color(rgb(c.border)),
                                     )
@@ -1846,7 +1881,7 @@ impl MailApp {
                             cx,
                         )
                         .h(px(30.))
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .border_1()
                         .border_color(rgb(c.border)),
                     ),
@@ -1884,26 +1919,37 @@ impl MailApp {
         let c = self.colors();
         let showing_html = options.html && m.html.is_some();
         let dark = self.email_dark(options);
+        // A phone's controls are a touch target tall, their icons larger.
+        let (bar_h, seg_h, seg_w, icon) = if self.mobile.on {
+            let t = super::mobile::TOUCH;
+            (t, t - 6., t - 6., 18.)
+        } else {
+            (32., 26., 30., 13.)
+        };
         let segment = |id: &'static str,
                        label: &'static str,
                        tip: &'static str,
-                       icon: &'static str,
+                       icon_name: &'static str,
                        on: bool,
                        action: Action| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
-                .h(px(26.))
+                .role(Role::RadioButton)
+                .aria_label(tip)
+                .aria_selected(on)
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .h(px(seg_h))
                 .when(label.is_empty() || narrow, |d| {
-                    d.w(px(30.)).justify_center()
+                    d.w(px(seg_w)).justify_center()
                 })
                 .when(!label.is_empty() && !narrow, |d| d.px(px(10.)))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .rounded(px(7.))
-                .text_size(px(12.))
+                .rounded(px(RADIUS_SM))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .when(on, |d| {
@@ -1913,7 +1959,7 @@ impl MailApp {
                     d.text_color(rgb(c.muted))
                         .hover(move |s| s.text_color(rgb(c.text)))
                 })
-                .child(icon_el(icon, 13., if on { c.text } else { c.muted }))
+                .child(icon_el(icon_name, icon, if on { c.text } else { c.muted }))
                 .when(!label.is_empty() && !narrow, |d| d.child(label))
                 .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
                 .on_click(cx.listener(move |this, _, w, cx| {
@@ -1926,13 +1972,14 @@ impl MailApp {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
-                .h(px(32.))
+                .role(Role::RadioGroup)
+                .h(px(bar_h))
                 .px(px(2.))
                 .flex()
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(2.))
-                .rounded(px(9.))
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(rgb(c.border))
         };
@@ -1990,18 +2037,25 @@ impl MailApp {
                 div()
                     .id("toggle-email-remote")
                     .debug_selector(|| "toggle-email-remote".into())
-                    .h(px(32.))
+                    .role(Role::Switch)
+                    .aria_label(t!("reader-remote-images"))
+                    .aria_toggled(if allowed {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .h(px(bar_h))
                     .flex_shrink_0()
                     .pl(px(10.))
                     .pr(px(6.))
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(9.))
+                    .rounded(px(RADIUS_MD))
                     .border_1()
                     .border_color(rgb(c.border))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(c.text))
                     .hover(move |s| s.bg(rgb(c.raised)))
@@ -2015,15 +2069,14 @@ impl MailApp {
                     })
                     .child(icon_el(
                         if allowed { "image" } else { "image-off" },
-                        14.,
+                        icon + 1.,
                         if allowed { c.accent } else { c.muted },
                     ))
                     .when(!narrow, |d| d.child(t!("reader-remote-images")))
-                    .child(switch(
+                    .child(switch_track(
                         allowed,
-                        self.switch_anim,
-                        self.switch_at
-                            .is_some_and(|t| t.elapsed() < Duration::from_millis(300)),
+                        (28., 16.),
+                        self.switch_slide("toggle-email-remote"),
                         c,
                     ))
                     .on_click(
@@ -2046,7 +2099,7 @@ impl MailApp {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .text_color(rgb(c.muted));
         for (i, view) in SourceView::ALL.into_iter().enumerate() {
             if i > 0 {
@@ -2084,7 +2137,7 @@ impl MailApp {
             Some(Err(e)) => div()
                 .flex_1()
                 .p_5()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.danger))
                 .child(e.clone())
                 .into_any_element(),
@@ -2148,9 +2201,9 @@ impl MailApp {
                             .when(self.mobile.on, |d| d.flex_1().justify_center())
                             .flex()
                             .items_center()
-                            .rounded(px(7.))
+                            .rounded(px(RADIUS_SM))
                             .cursor_pointer()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(if on { c.text } else { c.muted }))
                             .when(on, |d| d.bg(rgb(c.soft)))
@@ -2236,7 +2289,9 @@ impl MailApp {
                                             false,
                                             cx,
                                         )
-                                        .when(!self.mobile.on, |d| d.h(px(30.)).text_size(px(12.)))
+                                        .when(!self.mobile.on, |d| {
+                                            d.h(px(30.)).text_size(c.ts(12.))
+                                        })
                                         .border_1()
                                         .border_color(rgb(c.border)),
                                     )
@@ -2249,7 +2304,9 @@ impl MailApp {
                                             false,
                                             cx,
                                         )
-                                        .when(!self.mobile.on, |d| d.h(px(30.)).text_size(px(12.)))
+                                        .when(!self.mobile.on, |d| {
+                                            d.h(px(30.)).text_size(c.ts(12.))
+                                        })
                                         .border_1()
                                         .border_color(rgb(c.border)),
                                     )
@@ -2260,7 +2317,7 @@ impl MailApp {
                         d.child(
                             div()
                                 .p_5()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(t!("reader-this-message-has-no-html-part")),
                         )
@@ -2293,7 +2350,7 @@ impl MailApp {
                                                         // family; GPUI panics on a
                                                         // font it can't find.
                                                         .when(!phone, |d| d.font_family("Menlo"))
-                                                        .text_size(px(11.5))
+                                                        .text_size(c.ts(11.5))
                                                         .text_color(rgb(mono.text))
                                                         .child(lines[i].clone())
                                                 })
@@ -2369,7 +2426,7 @@ impl MailApp {
                         .border_1()
                         .border_color(rgb(c.soft))
                         .bg(rgb(c.soft))
-                        .text_size(px(12.5))
+                        .text_size(c.ts(12.5))
                         .cursor_pointer()
                         .hover(move |d| d.bg(rgb(c.surface)))
                         .child(icon_el("sparkle", 12., c.accent))
@@ -2404,7 +2461,7 @@ fn verdict_chip(name: &str, verdict: &str, c: Colors) -> AnyElement {
         .px(px(7.))
         .py(px(1.))
         .rounded_full()
-        .text_size(px(10.5))
+        .text_size(c.ts(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(fg))
         .bg(rgba((bg << 8) | 0x1f))
@@ -2417,35 +2474,6 @@ fn verdict_chip(name: &str, verdict: &str, c: Colors) -> AnyElement {
 }
 
 /// A small on/off switch; the knob slides when it changes.
-fn switch(on: bool, key: u64, animate: bool, c: Colors) -> AnyElement {
-    let knob = div()
-        .absolute()
-        .top(px(2.))
-        .size(px(12.))
-        .rounded_full()
-        .bg(rgb(0xffffff))
-        .shadow_sm();
-    let (from, to) = if on { (2., 14.) } else { (14., 2.) };
-    let knob = if animate {
-        knob.with_animation(
-            ("switch-knob", key),
-            Animation::new(Duration::from_millis(140)).with_easing(|t| 1. - (1. - t).powi(3)),
-            move |d, t| d.left(px(from + (to - from) * t)),
-        )
-        .into_any_element()
-    } else {
-        knob.left(px(to)).into_any_element()
-    };
-    div()
-        .w(px(28.))
-        .h(px(16.))
-        .flex_shrink_0()
-        .rounded_full()
-        .bg(rgb(if on { c.accent } else { c.border }))
-        .relative()
-        .child(knob)
-        .into_any_element()
-}
 
 impl MailApp {
     /// The open message's conversation in the loaded list, oldest first,
@@ -2496,7 +2524,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.muted))
                     .child(icon_el("thread", 13., c.muted))
@@ -2519,7 +2547,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .rounded(px(10.))
+                    .rounded(px(RADIUS_MD))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.bg))
@@ -2542,7 +2570,7 @@ impl MailApp {
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .text_size(px(13.))
+                                            .text_size(c.ts(13.))
                                             .font_weight(if x.unread {
                                                 FontWeight::BOLD
                                             } else {
@@ -2555,7 +2583,7 @@ impl MailApp {
                                             div()
                                                 .min_w_0()
                                                 .truncate()
-                                                .text_size(px(11.))
+                                                .text_size(c.ts(11.))
                                                 .text_color(rgb(c.muted))
                                                 .child(t!("reader-to-2", to = to.join(", "))),
                                         )
@@ -2564,7 +2592,7 @@ impl MailApp {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(c.ts(12.))
                                     .text_color(rgb(c.muted))
                                     .child(super::preview(&self.hide_codes(x, &x.snippet))),
                             ),
@@ -2572,7 +2600,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(date_short(x.date)),
                     )
@@ -2593,11 +2621,11 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(10.))
+                    .rounded(px(RADIUS_MD))
                     .border_1()
                     .border_dashed()
                     .border_color(rgb(c.border))
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.text)))
@@ -2724,11 +2752,11 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .bg(rgb(c.raised))
             .border_1()
             .border_color(rgb(c.border))
-            .text_size(px(11.))
+            .text_size(c.ts(11.))
             .text_color(rgb(c.muted))
             .cursor_pointer()
             .hover(move |s| s.text_color(rgb(c.text)))
@@ -2779,7 +2807,7 @@ impl MailApp {
                     .h(px(22.))
                     .rounded_full()
                     .bg(rgb(c.soft))
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .text_color(rgb(c.accent))
                     .cursor_pointer()
                     .child(icon_el("tag", 11., c.accent))

@@ -35,12 +35,12 @@ impl Render for MailDragPreview {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(8.))
+                    .rounded(px(RADIUS_SM))
                     .bg(rgb(c.raised))
                     .border_1()
                     .border_color(rgb(c.border))
                     .shadow_md()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.text))
                     .child(icon_el("mail", 14., c.accent))
                     .child(div().min_w_0().truncate().child(self.label.clone())),
@@ -447,27 +447,33 @@ impl MailApp {
     pub(super) fn row_marks(&self, index: usize, m: &Mail) -> Div {
         let c = self.colors();
         let count = self.thread_counts.get(&index).copied().unwrap_or(0);
+        // A phone's rows are larger, and so are their marks.
+        let (icon, badge, text) = if self.mobile.on {
+            (14., 20., 12.)
+        } else {
+            (12., 16., 10.)
+        };
         div()
             .flex()
             .items_center()
             .gap(px(4.))
             .flex_shrink_0()
             .when(self.org.is_pinned(m), |d| {
-                d.child(icon_el("pin", 12., c.accent))
+                d.child(icon_el("pin", icon, c.accent))
             })
             .when(self.org.is_muted(m), |d| {
-                d.child(icon_el("bell-off", 12., c.muted))
+                d.child(icon_el("bell-off", icon, c.muted))
             })
             .when(count > 1, |d| {
                 d.child(
                     div()
                         .px(px(5.))
-                        .h(px(16.))
-                        .rounded(px(8.))
+                        .h(px(badge))
+                        .rounded(px(badge / 2.))
                         .bg(rgb(c.soft))
                         .flex()
                         .items_center()
-                        .text_size(px(10.))
+                        .text_size(px(text))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(c.muted))
                         .child(count.to_string()),
@@ -1021,7 +1027,7 @@ impl MailApp {
                 .items_center()
                 .gap_x_3()
                 .gap_y_1()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .when(!saved, |d| {
                     d.child(self.link(
@@ -1085,7 +1091,7 @@ impl MailApp {
                     )
                     .h(px(28.))
                     .w(px(28.))
-                    .rounded(px(7.)),
+                    .rounded(px(RADIUS_SM)),
                 )
                 .child(
                     div()
@@ -1095,14 +1101,14 @@ impl MailApp {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(15.))
+                                .text_size(c.ts(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(t!("organize-results-on-this-computer")),
                         )
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(match count {
                                     0 => t!("organize-no-messages-found-in-every-accounts")
@@ -1357,7 +1363,7 @@ impl MailApp {
             div()
                 .px_2()
                 .pb_1()
-                .text_size(px(11.))
+                .text_size(c.ts(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(c.muted))
                 .child(t!("organize-saved-searches")),
@@ -1370,12 +1376,12 @@ impl MailApp {
                     .debug_selector(move || format!("saved-search-{i}"))
                     .h(px(30.))
                     .px_2()
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS_SM))
                     .flex()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .hover(move |s| s.bg(rgb(c.surface)))
                     .child(div().size(px(12.)))
                     .child(icon_el("search", 14., c.muted))
@@ -1450,19 +1456,23 @@ impl MailApp {
                 cx,
             )
             .max_w(px(300.));
-        let small = |t: String| div().text_size(px(12.)).text_color(rgb(c.muted)).child(t);
+        let small = |t: String| div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(t);
         let row = |id: String, text: String, trailing: AnyElement| {
             div()
                 .id(SharedString::from(id))
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(div().flex_1().min_w_0().text_size(px(13.)).child(text))
+                .child(div().flex_1().min_w_0().text_size(c.ts(13.)).child(text))
                 .child(trailing)
         };
         let layout_rows = Rows::new()
             .row(self.setting_row(t!("organize-rows"), "", density))
-            .row(self.setting_row(t!("organize-reader"), "", layout))
+            // A phone shows the message over the list, or beside it on a
+            // wide screen, wherever this says.
+            .when(!self.mobile.on, |rows| {
+                rows.row(self.setting_row(t!("organize-reader"), "", layout))
+            })
             .row(self.switch_setting(
                 t!("organize-group-by-conversation-2"),
                 "",
@@ -1543,7 +1553,7 @@ impl MailApp {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .when(!r.name.is_empty(), |d| {
                                 d.child(
                                     div()
@@ -1617,7 +1627,7 @@ impl MailApp {
         let ui = &self.org_ui;
         let draft = &ui.draft;
         let act = |a: OrgAction| Action::Organize(a);
-        let small = |t: String| div().text_size(px(12.)).text_color(rgb(c.muted)).child(t);
+        let small = |t: String| div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(t);
         let chip = |id: String, text: String, remove: OrgAction| {
             div()
                 .id(SharedString::from(id.clone()))
@@ -1629,9 +1639,9 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_1()
-                .rounded(px(13.))
+                .rounded(px(RADIUS_LG))
                 .bg(rgb(c.soft))
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.text))
                 .child(div().min_w_0().truncate().child(text.clone()))
                 .child(
@@ -1762,7 +1772,7 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if ui.editing.is_some() {
                         t!("organize-change-rule")
@@ -1859,7 +1869,7 @@ impl MailApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(spinner(12., c.muted))
                             .child(t!("organize-applying"))

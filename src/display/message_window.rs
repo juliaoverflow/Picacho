@@ -130,7 +130,7 @@ impl MessageWindow {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .cursor_pointer()
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
@@ -282,7 +282,7 @@ impl Render for MessageWindow {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .rounded(px(7.))
+                        .rounded(px(RADIUS_SM))
                         .bg(rgb(c.raised))
                         .border_1()
                         .border_color(rgb(c.border))
@@ -311,7 +311,7 @@ impl Render for MessageWindow {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded_lg()
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(rgb(c.border))
                 .text_size(px(12.))
@@ -491,6 +491,11 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A phone shows one screen: the message opens in the reader.
+        if self.mobile.on {
+            self.handle(Action::Select(id), w, cx);
+            return;
+        }
         let Some(mail) = self
             .messages
             .iter()

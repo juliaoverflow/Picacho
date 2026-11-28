@@ -429,7 +429,7 @@ impl MailApp {
                 .h(px(30.))
                 .pl(px(if self.sidebar_collapsed { 10. } else { 30. }))
                 .pr_2()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -447,7 +447,7 @@ impl MailApp {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .font_weight(if active {
                             FontWeight::SEMIBOLD
                         } else {
@@ -459,7 +459,7 @@ impl MailApp {
                 .when(all > 0, |d| {
                     d.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(if overdue > 0 || active {
                                 c.accent

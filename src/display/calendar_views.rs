@@ -13,6 +13,8 @@ const GUTTER_WIDTH: f32 = 52.;
 const MIN_EVENT_HEIGHT: f32 = 22.;
 /// Visible viewport height of the scrollable 24-hour grid.
 const GRID_VIEWPORT_HEIGHT: f32 = 560.;
+/// A day's column in a phone's Week view, which scrolls sideways.
+const PHONE_DAY_WIDTH: f32 = 96.;
 
 /// A view in place of the message list and reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,10 +92,10 @@ impl Ordinal {
     ];
     fn label(self) -> &'static str {
         match self {
-            Self::First => "1st",
-            Self::Second => "2nd",
-            Self::Third => "3rd",
-            Self::Fourth => "4th",
+            Self::First => t!("calendar-views-first"),
+            Self::Second => t!("calendar-views-second"),
+            Self::Third => t!("calendar-views-third"),
+            Self::Fourth => t!("calendar-views-fourth"),
             Self::Last => t!("calendar-views-last"),
         }
     }
@@ -783,7 +785,7 @@ impl MailApp {
         let act = |a: CalAction| Action::Calendar(a);
         let small = |t: &str| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(c.muted))
                 .child(t.to_owned())
@@ -805,9 +807,9 @@ impl MailApp {
                 .h(px(28.))
                 .flex()
                 .items_center()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .border_1()
                 .border_color(rgb(if on { c.accent } else { c.border }))
                 .bg(rgb(if on { c.accent } else { c.surface }))
@@ -914,7 +916,7 @@ impl MailApp {
         div()
             .id("custom-repeat-form")
             .p_3()
-            .rounded_lg()
+            .rounded(px(RADIUS_SM))
             .border_1()
             .border_color(rgb(c.border))
             .flex()
@@ -1095,7 +1097,7 @@ impl MailApp {
             ))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(c.ts(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             );
@@ -1110,9 +1112,9 @@ impl MailApp {
             div()
                 .id(SharedString::from(i))
                 .px_1()
-                .rounded(px(4.))
+                .rounded(px(RADIUS_XS))
                 .bg(rgb(c.soft))
-                .text_size(px(11.))
+                .text_size(c.ts(11.))
                 .truncate()
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.border)))
@@ -1128,16 +1130,19 @@ impl MailApp {
                     .flex_col()
                     .border_1()
                     .border_color(rgb(c.border))
-                    .rounded_lg()
+                    .rounded(px(RADIUS_SM))
                     .overflow_hidden();
                 let mut names = div().flex().bg(rgb(c.bg));
                 for (_, n) in weekday_names() {
                     names = names.child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .px_2()
                             .py_1()
-                            .text_size(px(11.))
+                            // Over a phone's centered day numbers.
+                            .when(self.mobile.on, |d| d.px_0().text_center().truncate())
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(n),
                     );
@@ -1151,6 +1156,76 @@ impl MailApp {
                         let todays: Vec<&crate::sync::ical::Event> =
                             events.iter().filter(|e| on_day(e, day)).collect();
                         let more = todays.len().saturating_sub(3);
+                        // A phone's month is seven narrow columns: each day
+                        // is its number (today's circled) over a dot for
+                        // each event, up to three; tapping it opens the day
+                        // with its events, as a click on a cell does.
+                        if self.mobile.on {
+                            let spoken = if todays.is_empty() {
+                                day.local(t!("dates-long-date"))
+                            } else {
+                                t!(
+                                    "calendar-views-day-with-events",
+                                    day = day.local(t!("dates-long-date")),
+                                    count = todays.len()
+                                )
+                            };
+                            row = row.child(
+                                div()
+                                    .id(SharedString::from(format!("month-{day}")))
+                                    .debug_selector(move || format!("month-{day}"))
+                                    .role(Role::Button)
+                                    .aria_label(spoken)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(super::mobile::TOUCH + 12.))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(4.))
+                                    .when(!inside, |d| d.bg(rgb(c.bg)))
+                                    .cursor_pointer()
+                                    .active(move |s| s.bg(rgb(c.soft)))
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        this.handle(
+                                            Action::Calendar(CalAction::OpenDay(day)),
+                                            w,
+                                            cx,
+                                        )
+                                    }))
+                                    .child(
+                                        div()
+                                            .size(px(30.))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(16.))
+                                            .when(day == today, |d| {
+                                                d.bg(rgb(c.accent))
+                                                    .text_color(rgb(c.on_accent))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                            })
+                                            .when(day != today, |d| {
+                                                d.text_color(rgb(if inside {
+                                                    c.text
+                                                } else {
+                                                    c.muted
+                                                }))
+                                            })
+                                            .child(day.day().to_string()),
+                                    )
+                                    .child(div().h(px(6.)).flex().gap(px(3.)).children(
+                                        todays.iter().take(3).map(|e| {
+                                            div().size(px(6.)).rounded_full().bg(rgb(
+                                                if e.cancelled { c.muted } else { c.accent },
+                                            ))
+                                        }),
+                                    )),
+                            );
+                            continue;
+                        }
                         let mut cell = div()
                             .id(SharedString::from(format!("month-{day}")))
                             .flex_1()
@@ -1171,7 +1246,7 @@ impl MailApp {
                             }))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(c.ts(11.))
                                     .font_weight(if day == today {
                                         FontWeight::BOLD
                                     } else {
@@ -1192,7 +1267,7 @@ impl MailApp {
                         if more > 0 {
                             cell = cell.child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(c.ts(10.))
                                     .text_color(rgb(c.muted))
                                     .child(t!("calendar-views-more", more = more)),
                             );
@@ -1232,7 +1307,7 @@ impl MailApp {
                             .py(px(6.))
                             .border_l_1()
                             .border_color(rgb(c.border))
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(if day == today { c.accent } else { c.text }))
                             .truncate()
@@ -1255,7 +1330,7 @@ impl MailApp {
                                 .flex_shrink_0()
                                 .px_1()
                                 .py_1()
-                                .text_size(px(10.))
+                                .text_size(c.ts(10.))
                                 .text_color(rgb(c.muted))
                                 .child(t!("calendar-views-all-day")),
                         );
@@ -1291,7 +1366,7 @@ impl MailApp {
                             .top(px(hour as f32 * HOUR_HEIGHT + 2.))
                             .left_0()
                             .right(px(6.))
-                            .text_size(px(10.))
+                            .text_size(c.ts(10.))
                             .text_color(rgb(c.muted))
                             .flex()
                             .justify_end()
@@ -1352,7 +1427,7 @@ impl MailApp {
                                         .size_full()
                                         .px(px(6.))
                                         .py(px(2.))
-                                        .rounded(px(5.))
+                                        .rounded(px(RADIUS_XS))
                                         .bg(rgb(c.soft))
                                         .border_l_2()
                                         .border_color(rgb(c.accent))
@@ -1361,7 +1436,7 @@ impl MailApp {
                                         .hover(move |s| s.bg(rgb(c.border)))
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(c.ts(11.))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .truncate()
                                                 .child(e.summary.clone()),
@@ -1369,7 +1444,7 @@ impl MailApp {
                                         .when(tall, |d| {
                                             d.child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(c.ts(10.))
                                                     .text_color(rgb(c.muted))
                                                     .truncate()
                                                     .child(if e.location.is_empty() {
@@ -1411,26 +1486,50 @@ impl MailApp {
                     columns = columns.child(col);
                 }
 
-                div()
+                // On a phone the grid's own scroll fits the screen, under
+                // the bar and the view's controls, so both it and the page
+                // around it can be scrolled; and a week keeps columns wide
+                // enough to read, scrolling sideways, rather than seven of
+                // a phone's width.
+                let phone = self.mobile.on;
+                let grid_h = if phone {
+                    (self.window_height.get() - 300.).clamp(280., GRID_VIEWPORT_HEIGHT)
+                } else {
+                    GRID_VIEWPORT_HEIGHT
+                };
+                let grid = div()
                     .id("calendar-time-grid")
                     .debug_selector(|| "calendar-time-grid".into())
                     .flex()
                     .flex_col()
                     .border_1()
                     .border_color(rgb(c.border))
-                    .rounded_lg()
+                    .rounded(px(RADIUS_SM))
                     .overflow_hidden()
+                    .when(phone && days > 1, |d| {
+                        d.min_w(px(GUTTER_WIDTH + days as f32 * PHONE_DAY_WIDTH))
+                    })
                     .child(day_headers)
                     .children(all_day_row)
                     .child(
                         div()
                             .id("calendar-time-grid-scroll")
                             .track_scroll(&self.cal.grid_scroll)
-                            .h(px(GRID_VIEWPORT_HEIGHT))
+                            .h(px(grid_h))
                             .overflow_y_scroll()
                             .child(columns),
-                    )
-                    .into_any_element()
+                    );
+                if phone && days > 1 {
+                    div()
+                        .id("calendar-week-scroll")
+                        .debug_selector(|| "calendar-week-scroll".into())
+                        .w_full()
+                        .overflow_x_scroll()
+                        .child(grid)
+                        .into_any_element()
+                } else {
+                    grid.into_any_element()
+                }
             }
         };
         Some(
@@ -1483,14 +1582,16 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(16.))
+                            .text_size(c.ts(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .child(self.button(
                         "app-view-close",
                         t!("calendar-views-back-to-mail"),
-                        "close",
+                        // Back, as the reader's Back to messages: this goes
+                        // back to the mail rather than closing anything.
+                        "arrow-left",
                         Action::Calendar(CalAction::Close),
                         false,
                         cx,
@@ -1517,18 +1618,30 @@ impl MailApp {
         let item = |id: &'static str, label: &'static str, icon: &'static str, view: AppView| {
             let count = (view == AppView::Tasks && due_now > 0 && !collapsed).then_some(due_now);
             let active = self.app_view == Some(view);
+            let spoken = match count {
+                Some(n) => format!("{label}, {n}"),
+                None => label.to_owned(),
+            };
             div()
                 .id(id)
                 .debug_selector(move || id.into())
+                // Reached with Tab and named, as the sidebar's other
+                // buttons are.
+                .role(Role::Button)
+                .aria_label(spoken)
+                .aria_selected(active)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
                 .h(px(30.))
                 .px_2()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .flex()
                 .items_center()
                 .gap_2()
                 .when(collapsed, |d| d.justify_center().w(px(36.)))
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .when(active, |d| d.bg(rgb(c.soft)))
                 .hover(move |s| s.bg(rgb(c.surface)))
                 .text_color(rgb(if active { c.text } else { c.muted }))
@@ -1538,7 +1651,7 @@ impl MailApp {
                 .when_some(count, |d, n| {
                     d.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(n.to_string()),
                     )
@@ -1569,7 +1682,7 @@ impl MailApp {
             .child(item(
                 "open-calendar",
                 t!("calendar-views-calendar"),
-                "clock",
+                "calendar",
                 AppView::Calendar,
             ))
             .child(item(

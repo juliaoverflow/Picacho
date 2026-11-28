@@ -316,13 +316,13 @@ impl MailApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(c.ts(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(about),
                     ),
@@ -340,7 +340,7 @@ impl MailApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(div().h(px(1.)).flex_1().bg(rgb(c.border)))
                             .child("or")
@@ -385,7 +385,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .child(spinner(16., c.accent))
                 .child(text.to_owned())
@@ -401,13 +401,13 @@ impl MailApp {
                 .child(
                     div()
                         .p(px(10.))
-                        .rounded(px(8.))
+                        .rounded(px(RADIUS_SM))
                         .bg(rgb(0xffffff))
                         .child(qr_code(url, 200.)),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .text_center()
                         .child(if cfg!(target_os = "ios") {

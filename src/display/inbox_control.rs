@@ -589,12 +589,12 @@ impl MailApp {
                 .aria_label(label)
                 .h(px(30.))
                 .px_2()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .flex()
                 .items_center()
                 .gap_2()
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .when(active, |d| d.bg(rgb(c.soft)))
                 .hover(move |s| s.bg(rgb(c.surface)))
                 .text_color(rgb(if active { c.text } else { c.muted }))
@@ -610,7 +610,7 @@ impl MailApp {
                             .items_center()
                             .rounded_full()
                             .bg(rgb(c.soft))
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(c.accent))
                             .child(fmt_count(count)),
@@ -629,7 +629,7 @@ impl MailApp {
             div()
                 .px_2()
                 .pb_1()
-                .text_size(px(11.))
+                .text_size(c.ts(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(c.muted))
                 .child(t!("inbox-control-inbox-control")),
@@ -680,13 +680,13 @@ impl MailApp {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .rounded(px(9.))
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
         };
-        let small = |el: Stateful<Div>| el.h(px(28.)).px_2().text_size(px(12.));
+        let small = |el: Stateful<Div>| el.h(px(28.)).px_2().text_size(c.ts(12.));
         let back = small(self.button(
             "lens-back",
             t!("inbox-control-back-to-inbox"),
@@ -810,7 +810,7 @@ impl MailApp {
         let c = self.colors();
         let control = &self.control;
         let act = |a: ControlAction| Action::Control(a);
-        let small = |t: String| div().text_size(px(12.)).text_color(rgb(c.muted)).child(t);
+        let small = |t: String| div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(t);
         let row = |id: String, text: String, trailing: AnyElement| {
             div()
                 .id(SharedString::from(id.clone()))
@@ -823,7 +823,7 @@ impl MailApp {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .child(text),
                 )
                 .child(trailing)
@@ -959,7 +959,7 @@ impl MailApp {
                         .justify_center()
                         .rounded_full()
                         .cursor_pointer()
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .bg(rgb(if on { c.accent } else { c.surface }))
                         .text_color(rgb(if on { c.on_accent } else { c.muted }))
@@ -984,7 +984,7 @@ impl MailApp {
                                 .min_w(px(160.))
                                 .flex()
                                 .flex_col()
-                                .child(div().text_size(px(13.)).child(t!(
+                                .child(div().text_size(c.ts(13.)).child(t!(
                                     "inbox-control-window",
                                     start = QuietWindow::clock(window.start),
                                     end = QuietWindow::clock(window.end)
@@ -1078,7 +1078,7 @@ impl MailApp {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .child(t!("inbox-control-paused-until", time = at)),
                 )
                 .child(self.button(
@@ -1098,7 +1098,7 @@ impl MailApp {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .child(t!("inbox-control-pause-notifications")),
                 )
                 .child(self.button(

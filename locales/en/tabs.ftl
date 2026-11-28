@@ -27,4 +27,4 @@ tabs-mailbox-of-account = { $mailbox } — { $account }
 tabs-search-in = Search for “{ $query }” in { $mailbox }
 
 # A tab showing Search All Mail on This Computer's results.
-tabs-search-on-this-computer = Search for “{ $query }” in all mail on this computer
+tabs-search-on-this-computer = Search for “{ $query }” in all mail on this device

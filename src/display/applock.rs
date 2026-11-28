@@ -78,7 +78,7 @@ pub(super) fn cover(c: Colors, window: &Window) -> AnyElement {
         .bg(rgb(c.bg))
         .text_color(rgb(c.muted))
         .font_family(".SystemUIFont")
-        .text_size(px(13.))
+        .text_size(c.ts(13.))
         .child(icon_el("lock", 28., c.muted))
         .child(t!("applock-picacho-is-locked"))
         .into_any_element()
@@ -825,14 +825,14 @@ impl MailApp {
             .child(
                 div()
                     .mt_2()
-                    .text_size(px(20.))
+                    .text_size(c.ts(20.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.text))
                     .child(t!("applock-picacho-is-locked")),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .text_color(rgb(c.muted))
                     .text_center()
                     .child(match biometrics {
@@ -852,7 +852,7 @@ impl MailApp {
                         .id("lock-error")
                         .debug_selector(|| "lock-error".into())
                         .role(Role::Alert)
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .text_center()
                         .child(error),
@@ -903,7 +903,7 @@ impl MailApp {
             .bg(rgb(c.bg))
             .text_color(rgb(c.text))
             .font_family(".SystemUIFont")
-            .text_size(px(14.))
+            .text_size(c.ts(14.))
             .when_some(insets, |d, i| {
                 d.pt(px(i.top))
                     .pb(px(i.bottom.max(i.keyboard)))
@@ -973,7 +973,7 @@ impl MailApp {
         if status.waiting > 0 {
             rows = rows.row(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.accent))
                     .child(t!("applock-system-search-adding", count = status.waiting).to_string()),
             );
@@ -981,7 +981,7 @@ impl MailApp {
         if let Some(error) = status.error {
             let mut problem = div().flex().flex_col().gap_2().child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
                     .child(error),
             );
@@ -1013,7 +1013,7 @@ impl MailApp {
         let on = lock.settings.enabled();
         let caption = |text: &str| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(text.to_owned())
         };
@@ -1142,7 +1142,7 @@ impl MailApp {
             ));
         }
         if lock.encrypting {
-            database = database.row(div().text_size(px(12.)).text_color(rgb(c.accent)).child(
+            database = database.row(div().text_size(c.ts(12.)).text_color(rgb(c.accent)).child(
                 if encrypted {
                     t!("applock-decrypting-the-local-database")
                 } else {
@@ -1167,7 +1167,7 @@ impl MailApp {
                     .id("encrypt-database-confirm")
                     .debug_selector(|| "encrypt-database-confirm".into())
                     .p_3()
-                    .rounded(px(10.))
+                    .rounded(px(RADIUS_MD))
                     .border_1()
                     .border_color(rgb(c.warning))
                     .flex()
@@ -1201,7 +1201,7 @@ impl MailApp {
         if let Some(error) = &lock.encryption_error {
             database = database.row(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
                     .child(error.clone()),
             );
@@ -1254,7 +1254,7 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(title),
             )
@@ -1266,7 +1266,12 @@ impl MailApp {
                     .child(field(Input::new(&lock.confirm), c, false))
             })
             .when_some(lock.form_error.clone(), |d, e| {
-                d.child(div().text_size(px(12.)).text_color(rgb(c.danger)).child(e))
+                d.child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.danger))
+                        .child(e),
+                )
             })
             .child(
                 div()

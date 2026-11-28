@@ -101,16 +101,10 @@ impl MailApp {
         if self.shows_all_mail() {
             body = body.child(self.mobile_view_section(ALL_MAIL, cx));
         }
+        // The sidebar's arrangement: its folders and separators too, so
+        // accounts grouped on the desktop stay grouped here.
         let shown = self.shown_tree();
-        for id in tree::account_order(&shown) {
-            if fwd::is_view(&id) {
-                body = body.child(self.mobile_view_section(&id, cx));
-            } else if let Some((index, a)) =
-                self.accounts.iter().enumerate().find(|(_, a)| a.id == id)
-            {
-                body = body.child(self.mobile_account_section(a, index, cx));
-            }
-        }
+        body = body.children(self.mobile_tree_sections(&shown, cx));
         // Accounts the sidebar's tree doesn't hold yet.
         for (index, a) in self.accounts.iter().enumerate() {
             if !tree::account_order(&self.tree).contains(&a.id) && self.in_workspace(&a.id) {
@@ -170,7 +164,7 @@ impl MailApp {
         body = body.child(div().pt_6().child(self.group(vec![
             self.cell(
                 "mobile-open-calendar",
-                icon_el("clock", 22., c.accent).into_any_element(),
+                icon_el("calendar", 22., c.accent).into_any_element(),
                 t!("mobile-mailboxes-calendar"),
                 None,
                 true,
@@ -185,7 +179,8 @@ impl MailApp {
                 "mobile-open-tasks",
                 icon_el("tasks", 22., c.accent).into_any_element(),
                 t!("calendar-views-tasks"),
-                None,
+                // Due today or overdue, as the sidebar counts them.
+                self.badge(self.tasks_due_now()),
                 true,
                 false,
                 super::chrome::push(Action::Calendar(calendar_views::CalAction::Open(
@@ -235,6 +230,100 @@ impl MailApp {
                     .into_any_element(),
                 ])));
         body
+    }
+
+    /// The sidebar's tree as sections: accounts (and views), its folders
+    /// as headings that open and close with their accounts under them,
+    /// and its separators as rules.
+    fn mobile_tree_sections(&self, nodes: &[tree::Node], cx: &Context<Self>) -> Vec<AnyElement> {
+        let c = self.colors();
+        nodes
+            .iter()
+            .filter_map(|node| match node {
+                tree::Node::Account { id } if fwd::is_view(id) => {
+                    Some(self.mobile_view_section(id, cx))
+                }
+                tree::Node::Account { id } => self
+                    .accounts
+                    .iter()
+                    .enumerate()
+                    .find(|(_, a)| &a.id == id)
+                    .map(|(index, a)| self.mobile_account_section(a, index, cx)),
+                tree::Node::Separator { id } => Some(
+                    div()
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("mobile-separator-{id}")
+                        })
+                        .pt_6()
+                        .child(div().h(px(1.)).bg(rgb(c.border)))
+                        .into_any_element(),
+                ),
+                tree::Node::Folder { id, name, children } => {
+                    let open = self.open(id);
+                    let toggle = id.clone();
+                    let header = div()
+                        .id(SharedString::from(format!("mobile-group-{id}")))
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("mobile-group-{id}")
+                        })
+                        .role(Role::Button)
+                        .aria_label(name.clone())
+                        .aria_expanded(open)
+                        .pt_6()
+                        .min_h(px(TOUCH))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .child(icon_el(
+                            if open { "folder-open" } else { "folder-closed" },
+                            20.,
+                            c.muted,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(c.muted))
+                                .child(name.clone()),
+                        )
+                        .child(icon_el(
+                            if open {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            18.,
+                            c.muted,
+                        ))
+                        .on_click(self.tap_listener(act(Action::ToggleGroup(toggle)), cx));
+                    let inner = self.mobile_tree_sections(children, cx);
+                    Some(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(header)
+                            .when(open && !inner.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .pl_3()
+                                        .border_l_2()
+                                        .border_color(rgb(c.border))
+                                        .flex()
+                                        .flex_col()
+                                        .children(inner),
+                                )
+                            })
+                            .into_any_element(),
+                    )
+                }
+            })
+            .collect()
     }
 
     /// Opens Settings at its list of pages.
@@ -437,11 +526,19 @@ impl MailApp {
                         )
                     }),
             )
+            // The sidebar's warning: red when the account can't work,
+            // yellow when only something didn't, each saying which.
             .when(issue, |d| {
-                d.child(self.touch_icon(
+                let critical = self.issues_critical(&id);
+                d.child(self.touch_icon_tinted(
                     SharedString::from(format!("mobile-issue-{id}")),
-                    "triangle-alert",
-                    t!("mobile-mailboxes-this-account-needs-attention"),
+                    "warning",
+                    if critical { c.danger } else { c.warning },
+                    if critical {
+                        t!("accounts-mailbox-needs-attention-show-details")
+                    } else {
+                        t!("accounts-something-didnt-work-show-details")
+                    },
                     super::chrome::push(Action::AccountSettings(id.clone())),
                     cx,
                 ))

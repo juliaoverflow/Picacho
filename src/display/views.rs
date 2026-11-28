@@ -722,7 +722,7 @@ impl MailApp {
             .relative()
             .h(px(34.))
             .px_2()
-            .rounded(px(8.))
+            .rounded(px(RADIUS_SM))
             .flex()
             .items_center()
             .gap_2()
@@ -753,7 +753,7 @@ impl MailApp {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(if current { c.text } else { c.muted }))
                     .child(name),
@@ -761,7 +761,7 @@ impl MailApp {
             .when(!open && inbox_unread > 0, |d| {
                 d.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .text_color(rgb(c.muted))
                         .child(fmt_count(inbox_unread)),
                 )
@@ -1651,35 +1651,21 @@ impl MailApp {
     }
 
     /// A row with a title, a caption and a control at the end.
-    pub(super) fn toggle_row(&self, title: &str, caption: &str, control: impl IntoElement) -> Div {
-        let c = self.colors();
+    /// A setting with its switch (`control`) beside its name: the switch is
+    /// named by the setting, for screen readers, as `switch_setting`'s is.
+    pub(super) fn toggle_row(&self, title: &str, caption: &str, control: Stateful<Div>) -> Div {
         div()
             .flex()
             .items_center()
             .gap_4()
+            .child(self.setting_label(title, caption).flex_1().min_w_0())
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title.to_owned()),
-                    )
-                    .when(!caption.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(rgb(c.muted))
-                                .child(caption.to_owned()),
-                        )
+                control
+                    .aria_label(title.to_owned())
+                    .when(!caption.is_empty(), |s| {
+                        s.aria_description(caption.to_owned())
                     }),
             )
-            .child(control)
     }
 }
 

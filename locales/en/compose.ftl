@@ -50,3 +50,5 @@ compose-merge-resuming = { $count ->
         [one] Sending the mail merge’s last message, left when Picacho stopped
        *[other] Sending the mail merge’s { $count } messages left when Picacho stopped
     }
+
+compose-saved-to-drafts = Saved to Drafts

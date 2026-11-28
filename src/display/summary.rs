@@ -455,7 +455,7 @@ impl MailApp {
             .w_full()
             .max_w(px(360.))
             .px_1()
-            .rounded(px(4.))
+            .rounded(px(RADIUS_XS))
             .border_1()
             .border_color(rgb(c.accent))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -672,7 +672,7 @@ impl MailApp {
             .h(px(30.))
             .pl(px(if self.sidebar_collapsed { 10. } else { 30. }))
             .pr_2()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .flex()
             .items_center()
             .gap_2()
@@ -690,7 +690,7 @@ impl MailApp {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -780,7 +780,7 @@ impl MailApp {
                                 .items_center()
                                 .gap_1()
                                 .cursor_pointer()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .text_color(rgb(c.accent))
                                 .hover(|s| s.opacity(0.75))
                                 .child(icon_el("arrow-left", 13., c.accent))
@@ -803,7 +803,7 @@ impl MailApp {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(17.))
+                                    .text_size(c.ts(17.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(if self.summary_receipts {
                                         t!("summary-receipts")
@@ -820,7 +820,7 @@ impl MailApp {
                                         .debug_selector(|| "summary-account".into())
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(c.ts(12.))
                                         .text_color(rgb(c.muted))
                                         .child(title),
                                 )
@@ -877,7 +877,7 @@ impl MailApp {
             .max_w_full()
             .flex()
             .flex_col()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.surface))
@@ -894,7 +894,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("summary-packages")),
                     )
@@ -914,7 +914,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(icon_el("package", 18., c.border))
                         .child(
@@ -945,7 +945,7 @@ impl MailApp {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(if packages > shown {
                                     t!("summary-of", shown = shown, packages = packages)
@@ -973,7 +973,7 @@ impl MailApp {
             .count();
         (packages > 0).then(|| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(if active > 0 {
                     t!(
@@ -1061,7 +1061,7 @@ impl MailApp {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(c.ts(12.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(t.name.clone().unwrap_or_else(|| p.title())),
                             )
@@ -1071,7 +1071,7 @@ impl MailApp {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(11.))
+                                        .text_size(c.ts(11.))
                                         .text_color(rgb(c.muted))
                                         .child(p.title()),
                                 )
@@ -1081,7 +1081,7 @@ impl MailApp {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(if t.trouble.is_some() {
                                 c.danger
                             } else {
@@ -1095,7 +1095,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(name),
                         )
@@ -1127,7 +1127,7 @@ impl MailApp {
                     .child(icon_el("package", 16., c.accent))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(c.ts(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("summary-packages")),
                     )
@@ -1178,7 +1178,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(spinner(12., c.muted))
                         .child(t!("summary-searching-emails")),
@@ -1192,7 +1192,7 @@ impl MailApp {
     fn packages_footer(&self) -> AnyElement {
         let c = self.colors();
         div()
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .text_color(rgb(c.muted))
             .child(t!(
                 "summary-found-in-emails-on-this-device",
@@ -1223,7 +1223,7 @@ impl MailApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(px(RADIUS_SM))
             .cursor_pointer()
             .when(open, |d| d.bg(rgb(c.soft)))
             .hover(move |s| s.bg(rgb(c.border)))
@@ -1260,7 +1260,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(div().flex_shrink_0().child(spinner(11., c.muted)))
                     .child(
@@ -1295,7 +1295,7 @@ impl MailApp {
                 .debug_selector(|| "summary-download-error".into())
                 .w_full()
                 .min_w_0()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(error)
                 .into_any_element(),
@@ -1317,7 +1317,7 @@ impl MailApp {
             .id(SharedString::from(id.to_owned()))
             .debug_selector(move || selector)
             .flex_shrink_0()
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .text_color(rgb(c.accent))
             .cursor_pointer()
             .hover(|s| s.opacity(0.75))
@@ -1345,10 +1345,10 @@ impl MailApp {
             .flex_col()
             .items_center()
             .gap_2()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(c.border))
-            .text_size(px(13.))
+            .text_size(c.ts(13.))
             .text_color(rgb(c.muted))
             .child(icon_el("package", 28., c.border))
             .child(if searched {
@@ -1494,8 +1494,8 @@ impl MailApp {
             .border_l_1()
             .border_r_1()
             .border_color(rgb(c.border))
-            .when(first, |d| d.mt_3().border_t_1().rounded_t(px(10.)))
-            .when(last, |d| d.border_b_1().rounded_b(px(10.)))
+            .when(first, |d| d.mt_3().border_t_1().rounded_t(px(RADIUS_MD)))
+            .when(last, |d| d.border_b_1().rounded_b(px(RADIUS_MD)))
             .child(row)
             .into_any_element()
     }
@@ -1548,24 +1548,28 @@ impl MailApp {
             .when(labels, |d| d.w_full())
             .child(track);
         if labels {
-            out = out.child(div().flex().justify_between().text_size(px(11.)).children(
-                STAGES.iter().enumerate().map(|(i, stage)| {
-                    div()
-                        .text_color(rgb(if i == current {
-                            tone
-                        } else if i < current {
-                            c.text
-                        } else {
-                            c.muted
-                        }))
-                        .when(i == current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .child(if i == current {
-                            t.status_label()
-                        } else {
-                            stage
-                        })
-                }),
-            ));
+            out = out.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(c.ts(11.))
+                    .children(STAGES.iter().enumerate().map(|(i, stage)| {
+                        div()
+                            .text_color(rgb(if i == current {
+                                tone
+                            } else if i < current {
+                                c.text
+                            } else {
+                                c.muted
+                            }))
+                            .when(i == current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(if i == current {
+                                t.status_label()
+                            } else {
+                                stage
+                            })
+                    })),
+            );
         }
         out.into_any_element()
     }
@@ -1659,7 +1663,7 @@ impl MailApp {
                                 .debug_selector(move || format!("summary-name-{i}"))
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(t.name.clone().unwrap_or_default()),
                         )
@@ -1674,10 +1678,10 @@ impl MailApp {
                                     .min_w_0()
                                     .truncate()
                                     .when(t.name.is_some() || editing_name, |d| {
-                                        d.text_size(px(12.)).text_color(rgb(c.muted))
+                                        d.text_size(c.ts(12.)).text_color(rgb(c.muted))
                                     })
                                     .when(t.name.is_none() && !editing_name, |d| {
-                                        d.text_size(px(13.)).font_weight(FontWeight::MEDIUM)
+                                        d.text_size(c.ts(13.)).font_weight(FontWeight::MEDIUM)
                                     })
                                     .child(p.title()),
                             )
@@ -1698,7 +1702,7 @@ impl MailApp {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(if t.trouble.is_some() {
                                 c.danger
                             } else {
@@ -1716,7 +1720,7 @@ impl MailApp {
                                 .debug_selector(move || format!("summary-from-{i}"))
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(from),
                         )
@@ -1727,7 +1731,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(name),
                         )
@@ -1820,7 +1824,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .when(!facts.is_empty(), |d| {
                             d.child(div().flex_1().min_w_0().truncate().child(facts.join(" · ")))
@@ -1831,7 +1835,7 @@ impl MailApp {
             })
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("summary-history")),
             )
@@ -1907,7 +1911,7 @@ impl MailApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .child(
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
@@ -1931,7 +1935,7 @@ impl MailApp {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .child(self.hide_codes_in(&s.subject).into_owned()),
                     )
                     .when(!who.is_empty(), |d| {
@@ -1939,7 +1943,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(who),
                         )
@@ -2159,9 +2163,9 @@ fn sender_name(sender: &str) -> Option<String> {
 pub(super) fn tag(text: &str, c: Colors) -> Div {
     div()
         .flex_shrink_0()
-        .text_size(px(10.))
+        .text_size(c.ts(10.))
         .px_1()
-        .rounded(px(4.))
+        .rounded(px(RADIUS_XS))
         .bg(rgb(c.soft))
         .text_color(rgb(c.muted))
         .child(text.to_owned())

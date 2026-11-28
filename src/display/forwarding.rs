@@ -170,9 +170,9 @@ impl MailApp {
             .flex_shrink_0()
             .px(px(6.))
             .py(px(1.))
-            .rounded(px(5.))
+            .rounded(px(RADIUS_XS))
             .bg(bg)
-            .text_size(px(11.))
+            .text_size(c.ts(11.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(fg))
             .child(text.into())
@@ -183,7 +183,7 @@ impl MailApp {
         div()
             .w_full()
             .min_w_0()
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -221,7 +221,7 @@ impl MailApp {
             .debug_selector(move || id.clone())
             .size(px(28.))
             .flex_shrink_0()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .flex()
             .items_center()
             .justify_center()
@@ -251,7 +251,7 @@ impl MailApp {
             .mb_3()
             .px_3()
             .py_2()
-            .rounded(px(9.))
+            .rounded(px(RADIUS_MD))
             .bg(rgba((c.danger << 8) | 0x14))
             .border_1()
             .border_color(rgba((c.danger << 8) | 0x55))
@@ -263,7 +263,7 @@ impl MailApp {
                 div()
                     .flex_1()
                     .min_w(px(160.))
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .child(question),
             )
             .child(self.small_button(
@@ -321,11 +321,11 @@ impl MailApp {
             .items_center()
             .justify_center()
             .gap_2()
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.border))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(c.ts(13.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(c.accent))
             .hover(move |s| s.bg(rgb(c.raised)))
@@ -351,7 +351,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(14.))
+                            .text_size(self.ts(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if first {
                                 t!("forwarding-add-a-service")
@@ -379,7 +379,7 @@ impl MailApp {
         let (help, url) = service.key_help();
         let label = |text: &'static str| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(c.muted))
                 .child(text)
@@ -427,7 +427,7 @@ impl MailApp {
                                 .flex()
                                 .flex_wrap()
                                 .gap_2()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(help)
                                 .child(self.link(
@@ -456,10 +456,15 @@ impl MailApp {
                                 c,
                                 busy,
                             )))
-                            .child(div().text_size(px(11.)).text_color(rgb(c.muted)).child(t!(
-                                "forwarding-only-for-a-self-hosted-server",
-                                default_server = service.default_server()
-                            ))),
+                            .child(
+                                div()
+                                    .text_size(c.ts(11.))
+                                    .text_color(rgb(c.muted))
+                                    .child(t!(
+                                        "forwarding-only-for-a-self-hosted-server",
+                                        default_server = service.default_server()
+                                    )),
+                            ),
                     )
                 },
             )
@@ -467,7 +472,7 @@ impl MailApp {
                 d.child(
                     div()
                         .id("forwarding-error")
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .child(e),
                 )
@@ -491,7 +496,7 @@ impl MailApp {
                 .max_w(px(420.))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .text_color(rgb(c.muted))
                         .child(t!("masked-email-or-use-an-account-added-here")),
                 )
@@ -590,7 +595,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().text_size(px(13.)).child(email))
+                .child(div().text_size(c.ts(13.)).child(email))
                 .child(step);
         }
         // Signing in with the password, or (signed in) listing the
@@ -615,13 +620,13 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_size(px(13.)).child(email))
+                .child(div().text_size(c.ts(13.)).child(email))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .text_color(rgb(c.muted))
                         .child(spinner(14., c.muted))
                         .child(if loading {
@@ -636,7 +641,7 @@ impl MailApp {
         let (help, url) = ForwardingService::Proton.key_help();
         let mut d = div().flex().flex_col().gap_1().child(
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(c.muted))
                 .child(t!("forwarding-proton-account")),
@@ -645,7 +650,7 @@ impl MailApp {
             d.child(
                 div()
                     .id("forwarding-proton-none")
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("forwarding-no-proton-account")),
             )
@@ -684,7 +689,7 @@ impl MailApp {
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .text_color(rgb(c.muted))
                         .child(t!("forwarding-proton-pass-signs-in-on-its-own")),
                 )
@@ -694,7 +699,7 @@ impl MailApp {
             d.child(
                 div()
                     .pt_2()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(c.muted))
                     .child(t!("forwarding-proton-pass-extra-password")),
@@ -708,7 +713,7 @@ impl MailApp {
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .text_color(rgb(c.muted))
                     .child(t!("forwarding-only-if-you-protect-proton-pass")),
             )
@@ -718,7 +723,7 @@ impl MailApp {
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .text_size(px(11.))
+                .text_size(c.ts(11.))
                 .text_color(rgb(c.muted))
                 .child(help)
                 .child(self.link(
@@ -774,7 +779,7 @@ impl MailApp {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(14.))
+                                    .text_size(c.ts(14.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(f.service.label()),
                             )
@@ -783,7 +788,7 @@ impl MailApp {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(c.ts(12.))
                                         .text_color(rgb(c.muted))
                                         .child(f.name.clone()),
                                 )
@@ -791,7 +796,7 @@ impl MailApp {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .truncate()
                             .child(caption.join(" · ")),
@@ -873,7 +878,7 @@ impl MailApp {
             .bg(rgb(c.bg))
             .cursor_pointer()
             .hover(move |s| s.border_color(rgb(c.muted)))
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .child(
                 div().flex_1().min_w_0().truncate().child(
                     self.deliver_label(f)
@@ -923,7 +928,7 @@ impl MailApp {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("forwarding-forwards-to")),
             )
@@ -1007,13 +1012,13 @@ impl MailApp {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(t!("forwarding-send-only-as-aliases")),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(mailboxes),
                         ),
@@ -1075,7 +1080,7 @@ impl MailApp {
                     .flex_col()
                     .items_center()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(icon_el(
                         if f.aliases.is_empty() {
@@ -1128,7 +1133,7 @@ impl MailApp {
                     .into_any_element()
             } else {
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .opacity(0.5)
                     .child(text.to_owned())
@@ -1155,7 +1160,7 @@ impl MailApp {
                     .flex_1()
                     .flex()
                     .justify_center()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!(
                         "forwarding-page-of",
@@ -1227,13 +1232,13 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.bg))
             .cursor_pointer()
             .hover(move |s| s.border_color(rgb(c.muted)))
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .child(div().flex_1().min_w_0().truncate().child(match domain {
                 Some(d) => d.suffix.clone(),
                 None if loading => t!("forwarding-loading-domains").into(),
@@ -1257,8 +1262,12 @@ impl MailApp {
                 let action = Action::DomainMenu(id.clone());
                 move |this, _, w, cx| this.handle(action.clone(), w, cx)
             }));
-        let hint =
-            |text: String, color: u32| div().text_size(px(11.)).text_color(rgb(color)).child(text);
+        let hint = |text: String, color: u32| {
+            div()
+                .text_size(c.ts(11.))
+                .text_color(rgb(color))
+                .child(text)
+        };
         let mailbox = self
             .fwd_mailbox
             .as_ref()
@@ -1300,7 +1309,7 @@ impl MailApp {
             .id(SharedString::from(format!("alias-form-{id}")))
             .debug_selector(|| "alias-form".into())
             .p_3()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -1315,7 +1324,7 @@ impl MailApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("forwarding-new-alias-2")),
                     )
@@ -1325,7 +1334,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(t!("forwarding-forwards-to-2", email = email)),
                         )
@@ -1461,7 +1470,7 @@ impl MailApp {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .text_size(px(13.))
+                                    .text_size(c.ts(13.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
                                     .when(!a.enabled, |d| d.text_color(rgb(c.muted)))
@@ -1475,7 +1484,7 @@ impl MailApp {
                                 .items_center()
                                 .gap_1()
                                 .min_w_0()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .when(!a.enabled, |d| {
                                     d.child(self.pill(t!("forwarding-off"), Tone::Danger))
@@ -1529,7 +1538,7 @@ impl MailApp {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(which.label()),
                         )
@@ -1591,7 +1600,7 @@ impl MailApp {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .text_color(rgb(c.accent))
             .hover(|s| s.opacity(0.75))
             .child(icon_el("arrow-left", 13., c.accent))
@@ -1626,7 +1635,7 @@ impl MailApp {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_size(px(15.))
+                                    .text_size(c.ts(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(t!("forwarding-reverse-aliases")),
                             )
@@ -1636,7 +1645,7 @@ impl MailApp {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .overflow_hidden()
                             .text_ellipsis()
@@ -1676,7 +1685,7 @@ impl MailApp {
         let note = |text: SharedString, color: u32| {
             div()
                 .py_2()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(color))
                 .child(text)
         };
@@ -1690,7 +1699,7 @@ impl MailApp {
             .gap_3()
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .text_color(rgb(c.muted))
                     .child(t!("forwarding-writing-to-one-of-these-from")),
             );
@@ -1702,7 +1711,7 @@ impl MailApp {
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .child(div().text_color(rgb(c.danger)).child(e.clone()))
                         .child(self.link(
                             &format!("reverse-retry-{key}"),
@@ -1876,7 +1885,7 @@ impl MailApp {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .truncate()
                             .when(blocked, |d| d.text_color(rgb(c.muted)))
@@ -1888,7 +1897,7 @@ impl MailApp {
                             .items_center()
                             .gap_2()
                             .min_w_0()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(div().min_w_0().truncate().child(row.hidden.clone()))
                             .when(blocked, |d| {
@@ -1908,7 +1917,7 @@ impl MailApp {
                         .flex_col()
                         .items_end()
                         .gap(px(2.))
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .text_color(rgb(c.muted))
                         .child(row.received.clone())
                         .child(row.sent.clone()),
@@ -2636,7 +2645,7 @@ impl MailApp {
             .mb_3()
             .px_3()
             .py_2()
-            .rounded(px(9.))
+            .rounded(px(RADIUS_MD))
             .bg(rgba((c.warning << 8) | 0x14))
             .border_1()
             .border_color(rgba((c.warning << 8) | 0x55))
@@ -2648,7 +2657,7 @@ impl MailApp {
                 div()
                     .flex_1()
                     .min_w(px(160.))
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .child(t!("forwarding-sign-in-to-proton-pass-to-manage")),
             )
             .child(self.small_button(
@@ -2774,7 +2783,7 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(13.)).child(email));
+            .child(div().text_size(c.ts(13.)).child(email));
         if let Some(step) = self
             .proton_step_view(true, cx)
             .filter(|_| self.fwd_pass_again.as_deref() == Some(id))
@@ -2785,7 +2794,7 @@ impl MailApp {
         content
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("forwarding-proton-ended-the-pass-session-sign-in")),
             )
@@ -2797,7 +2806,7 @@ impl MailApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(t!("forwarding-proton-pass-extra-password")),
                     )
@@ -2808,7 +2817,7 @@ impl MailApp {
                     )))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(t!("forwarding-only-if-you-protect-proton-pass")),
                     ),

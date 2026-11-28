@@ -112,7 +112,7 @@ impl MailApp {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .rounded(px(14.))
+                .rounded(px(RADIUS_LG))
                 .overflow_hidden()
                 .bg(rgb(c.raised));
             for (i, row) in rows.into_iter().enumerate() {
@@ -137,7 +137,7 @@ impl MailApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(14.))
+            .rounded(px(RADIUS_LG))
             .bg(rgb(c.raised))
             .cursor_pointer()
             .text_size(px(17.))
@@ -208,7 +208,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(14.))
+                .rounded(px(RADIUS_LG))
                 .cursor_pointer()
                 .text_size(px(17.))
                 .text_color(rgb(color))
@@ -219,11 +219,7 @@ impl MailApp {
         // The site, with the part that names it stressed (the name
         // registered under its public suffix: "evil.co.uk", not "co.uk"):
         // what comes before is anyone's to choose.
-        let (lead, named) =
-            match psl::domain_str(&confirm.site).filter(|d| confirm.site.ends_with(d)) {
-                Some(d) => confirm.site.split_at(confirm.site.len() - d.len()),
-                None => ("", confirm.site.as_str()),
-            };
+        let (lead, named) = super::super::links::split_registered(&confirm.site);
         let site = div()
             .flex()
             .flex_wrap()
@@ -245,7 +241,7 @@ impl MailApp {
             .items_center()
             .gap_2()
             .p_4()
-            .rounded(px(14.))
+            .rounded(px(RADIUS_LG))
             .border_2()
             .border_color(rgb(c.danger))
             .bg(rgb(c.bg))
@@ -278,7 +274,7 @@ impl MailApp {
                 .px_5()
                 .pt_6()
                 .pb_4()
-                .rounded(px(18.))
+                .rounded(px(RADIUS_XL))
                 .bg(rgb(c.raised))
                 .border_t_4()
                 .border_color(rgb(c.danger))
@@ -418,7 +414,7 @@ impl MailApp {
             .flex_col()
             .justify_end()
             .items_center()
-            .bg(rgba(0x0a121c66))
+            .bg(rgba(SCRIM))
     }
 
     /// A desktop dialog's panel restyled as a sheet: full width (or a
@@ -445,7 +441,7 @@ impl MailApp {
             .max_h(px(max_h))
             .when(tall, |d| d.h(px(max_h)))
             .when(!wide, |d| {
-                d.rounded_t(px(16.)).rounded_b(px(0.)).border_b_0()
+                d.rounded_t(px(RADIUS_XL)).rounded_b(px(0.)).border_b_0()
             })
             .border_l_0()
             .border_r_0()
@@ -458,15 +454,26 @@ impl MailApp {
         &self,
         panel: Stateful<Div>,
         window: &Window,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let insets = self.mobile_insets(window);
         let wide = Self::mobile_split(window);
+        // Tapping above a sheet closes it, as it does an action sheet,
+        // unless it holds something typed (a sign-in, a label's name).
+        let dismissable = !matches!(
+            self.modal,
+            Some(Modal::Connect | Modal::Reconnect(_) | Modal::PassSignIn(_) | Modal::NewLabel(_))
+        );
         div()
+            .id("modal-backdrop")
             .occlude()
             .on_mouse_down(MouseButton::Left, swallow_press)
+            .when(dismissable, |d| {
+                d.on_click(cx.listener(|this, _, w, cx| this.handle(Action::Close, w, cx)))
+            })
             .absolute()
             .inset_0()
-            .bg(rgba(0x0a121c66))
+            .bg(rgba(SCRIM))
             .flex()
             .flex_col()
             .justify_end()
@@ -479,6 +486,8 @@ impl MailApp {
             }))
             .child(
                 panel
+                    // Taps on the sheet stay on it.
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .when(!wide, |d| d.pb(px(insets.bottom.max(0.))))
                     .with_animation(
                         ("modal-enter", self.anim),

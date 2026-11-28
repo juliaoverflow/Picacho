@@ -46,7 +46,7 @@ impl MailApp {
                         .gap_3()
                         .px_3()
                         .py_2()
-                        .rounded(px(9.))
+                        .rounded(px(RADIUS_MD))
                         .border_1()
                         .border_color(rgb(c.border))
                         .child(
@@ -57,13 +57,13 @@ impl MailApp {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_size(px(13.))
+                                        .text_size(c.ts(13.))
                                         .truncate()
                                         .child(identity.email.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(c.ts(11.5))
                                         .text_color(rgb(c.muted))
                                         .truncate()
                                         .child(if identity.name.is_empty() {
@@ -139,11 +139,12 @@ impl MailApp {
                             )),
                     )
                 })
-                .children(
-                    loaded
-                        .and_then(|s| s.error.clone())
-                        .map(|e| div().text_size(px(12.)).text_color(rgb(c.danger)).child(e)),
-                )
+                .children(loaded.and_then(|s| s.error.clone()).map(|e| {
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.danger))
+                        .child(e)
+                }))
                 .into_any_element(),
         )
     }
@@ -254,7 +255,7 @@ impl MailApp {
             Some(text) => div()
                 .id("delivery-status")
                 .mt_3()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(text.clone())
                 .into_any_element(),

@@ -51,11 +51,13 @@ const NAV_BAR: f32 = 52.;
 /// A bottom toolbar's height, above the home indicator or navigation bar.
 const TOOLBAR: f32 = 56.;
 /// Screens at least this wide (and tall) show the list and the open
-/// message side by side, as a tablet or a large phone in landscape.
-const SPLIT_WIDTH: f32 = 700.;
+/// message side by side, as a tablet in landscape. The desktop window's
+/// breakpoint (`panes`): narrower, the message beside the list would be
+/// narrower than the desktop lets a reader be (`panes::READER_MIN`).
+const SPLIT_WIDTH: f32 = 900.;
 const SPLIT_HEIGHT: f32 = 480.;
 /// The message list's width beside the reader.
-const SPLIT_LIST: f32 = 360.;
+pub(super) const SPLIT_LIST: f32 = 360.;
 /// How long screens take to slide in.
 const PUSH: Duration = Duration::from_millis(260);
 
@@ -342,6 +344,8 @@ impl MailApp {
         // over the screen it goes back to.
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
+        self.window_width.set(width);
+        self.window_height.set(height);
         let dragged = match (self.mobile.back_drag, self.mobile.back_release) {
             (Some(x), _) => Some(x),
             (None, Some((x, _, _))) => Some(x),
@@ -1380,8 +1384,15 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = self.colors();
+        // The trailing inset is the reader's, at the far side.
         let list = if screen == Screen::Mailboxes {
-            self.mobile_mailboxes(insets, cx)
+            self.mobile_mailboxes(
+                Insets {
+                    right: 0.,
+                    ..insets
+                },
+                cx,
+            )
         } else {
             self.mobile_list(
                 Insets {

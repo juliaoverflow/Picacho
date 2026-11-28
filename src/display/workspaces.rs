@@ -773,7 +773,7 @@ impl MailApp {
                 .mb_1()
                 .h(px(34.))
                 .px_2()
-                .rounded(px(8.))
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -788,7 +788,7 @@ impl MailApp {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(c.text))
                         .child(name),
@@ -804,7 +804,7 @@ impl MailApp {
                             .items_center()
                             .rounded_full()
                             .bg(rgb(c.soft))
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(fmt_count(hidden))
                             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
@@ -937,7 +937,7 @@ impl MailApp {
                     .when(!caption.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(caption),
                         )
@@ -959,7 +959,7 @@ impl MailApp {
             .py(px(2.))
             .rounded_full()
             .bg(rgb(c.soft))
-            .text_size(px(11.))
+            .text_size(c.ts(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(c.accent))
             .child(t!("workspaces-on"))
@@ -1009,7 +1009,7 @@ impl MailApp {
                         d.child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
                                 .child(caption),
                         )
@@ -1019,7 +1019,7 @@ impl MailApp {
                 div()
                     .size(px(20.))
                     .flex_shrink_0()
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS_SM))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1057,7 +1057,7 @@ impl MailApp {
         let act = |a: WsAction| Action::Workspaces(a);
         let small = |t: &str| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(t.to_owned())
         };
@@ -1206,7 +1206,7 @@ impl MailApp {
         let id = ws.id.clone();
         let small = |t: &str| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(t.to_owned())
         };
@@ -1517,7 +1517,7 @@ impl MailApp {
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .bg(rgb(if on { c.accent } else { c.surface }))
                     .text_color(rgb(if on { c.on_accent } else { c.muted }))
@@ -1544,7 +1544,7 @@ impl MailApp {
                         div()
                             .flex_1()
                             .min_w(px(140.))
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .child(window_text(window)),
                     )
                     .child(days)
@@ -1684,7 +1684,7 @@ impl MailApp {
                     div()
                         .flex_1()
                         .min_w(px(160.))
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .child(t!("workspaces-delete-question", name = ws.name.clone())),
                 )
                 .child(self.button(

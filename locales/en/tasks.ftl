@@ -80,7 +80,7 @@ tasks-add-microsoft-to-do = Add Microsoft To Do
 ## Tasks made from email.
 
 tasks-add-to-tasks = Add to Tasks
-tasks-add-to-tasks-button = @Add to Tasks
+tasks-add-to-tasks-button = @Add to tasks
 tasks-add-selection-to-tasks = Add selection to Tasks
 
 ## Task services.

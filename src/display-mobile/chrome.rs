@@ -166,12 +166,29 @@ impl MailApp {
         tap: Tap,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        self.touch_icon_tinted(id, icon, self.colors().accent, label, tap, cx)
+    }
+
+    /// An icon button whose icon is `color` (a warning's, say).
+    pub(super) fn touch_icon_tinted(
+        &self,
+        id: impl Into<SharedString>,
+        icon: &'static str,
+        color: u32,
+        label: &'static str,
+        tap: Tap,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
         let id = id.into();
         let selector = id.to_string();
         div()
             .id(id)
             .debug_selector(move || selector)
+            // Named for screen readers, as the desktop's buttons are: a
+            // tooltip alone left TalkBack and VoiceOver saying "button".
+            .role(Role::Button)
+            .aria_label(label)
             .size(px(TOUCH))
             .flex_shrink_0()
             .flex()
@@ -180,7 +197,7 @@ impl MailApp {
             .rounded_full()
             .cursor_pointer()
             .active(move |s| s.bg(rgb(c.border)))
-            .child(icon_el(icon, 22., c.accent))
+            .child(icon_el(icon, 22., color))
             .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
             .on_click(self.tap_listener(tap, cx))
     }
@@ -214,9 +231,12 @@ impl MailApp {
         let c = self.colors();
         let id = id.into();
         let selector = id.to_string();
+        let label: SharedString = label.into();
         div()
             .id(id)
             .debug_selector(move || selector)
+            .role(Role::Button)
+            .aria_label(label.clone())
             .h(px(TOUCH))
             .min_w(px(TOUCH))
             .px_2()
@@ -224,13 +244,13 @@ impl MailApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .cursor_pointer()
             .text_size(px(17.))
             .text_color(rgb(c.accent))
             .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD))
             .active(|s| s.opacity(0.5))
-            .child(label.into())
+            .child(label)
             .on_click(self.tap_listener(tap, cx))
     }
 
@@ -242,6 +262,8 @@ impl MailApp {
         div()
             .id(id)
             .debug_selector(move || id.into())
+            .role(Role::Button)
+            .aria_label(t!("mobile-chrome-back"))
             .size(px(TOUCH))
             .flex_shrink_0()
             .flex()
@@ -270,6 +292,8 @@ impl MailApp {
         div()
             .id("mobile-compose")
             .debug_selector(|| "mobile-compose".into())
+            .role(Role::Button)
+            .aria_label(t!("mobile-chrome-new-message"))
             .size(px(TOUCH))
             .flex_shrink_0()
             .flex()
@@ -302,9 +326,18 @@ impl MailApp {
         let c = self.colors();
         let id = id.into();
         let selector = id.to_string();
+        let label: SharedString = label.into();
+        // Spoken with its detail (an unread count, "Needs attention").
+        let spoken = match &detail {
+            Some(d) => format!("{label}, {d}"),
+            None => label.to_string(),
+        };
         div()
             .id(id)
             .debug_selector(move || selector)
+            .role(Role::Button)
+            .aria_label(spoken)
+            .when(active, |d| d.aria_selected(true))
             .min_h(px(TOUCH + 8.))
             .w_full()
             .px(px(GUTTER))
@@ -333,7 +366,7 @@ impl MailApp {
                     .truncate()
                     .text_size(px(17.))
                     .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(label.into()),
+                    .child(label),
             )
             .children(detail.map(|d| {
                 div()
@@ -354,7 +387,7 @@ impl MailApp {
             .w_full()
             .flex()
             .flex_col()
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .overflow_hidden()
             .bg(rgb(c.surface))
             .border_1()
@@ -398,6 +431,9 @@ impl MailApp {
         div()
             .id(id)
             .debug_selector(move || selector)
+            .role(Role::CheckBox)
+            .aria_label(label)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .h(px(TOUCH))
             .flex_shrink_0()
             .flex()
@@ -440,27 +476,41 @@ impl MailApp {
         insets: Insets,
         screen: Screen,
         cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let c = self.colors();
+    ) -> Vec<AnyElement> {
         // Bars at the bottom of these screens; the toast sits above them.
         let bar = match screen {
             Screen::List | Screen::Reader | Screen::Mailboxes => TOOLBAR,
             _ => 0.,
         };
         let above = insets.below() + bar + 8.;
-        if let Some(outbox) = self.outbox_toast(cx) {
-            return Some(
-                div()
-                    .absolute()
-                    .left(px(insets.left + GUTTER))
-                    .right(px(insets.right + GUTTER))
-                    .bottom(px(above))
-                    .flex()
-                    .justify_center()
-                    .child(outbox)
-                    .into_any_element(),
-            );
-        }
+        // Sending (with its Undo) sits above any other notice rather than
+        // in its place: an Undo for something archived meanwhile was hidden
+        // until the message had gone, and could time out unseen.
+        let outbox = self.outbox_toast(cx).map(|outbox| {
+            div()
+                .absolute()
+                .left(px(insets.left + GUTTER))
+                .right(px(insets.right + GUTTER))
+                .bottom(px(above))
+                .flex()
+                .justify_center()
+                .child(outbox)
+        });
+        let above = if outbox.is_some() {
+            above + TOUCH + 16.
+        } else {
+            above
+        };
+        outbox
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .chain(self.mobile_notice(insets, above, cx))
+            .collect()
+    }
+
+    /// The notice toast, `above` points from the bottom.
+    fn mobile_notice(&self, insets: Insets, above: f32, cx: &Context<Self>) -> Option<AnyElement> {
+        let c = self.colors();
         if self.status.is_empty() || (self.modal.is_some() && self.modal != Some(Modal::Settings)) {
             return None;
         }
@@ -477,7 +527,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(14.))
+                .rounded(px(RADIUS_LG))
                 .bg(rgb(c.raised))
                 .border_1()
                 .border_color(rgb(c.border))

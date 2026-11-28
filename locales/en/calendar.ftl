@@ -388,3 +388,33 @@ calendar-every-6-hours = Every 6 Hours
 calendar-every-day = Daily
 
 calendar-every-week = Weekly
+
+calendar-delete-calendar-title = Delete Calendar?
+
+calendar-delete-calendar-body = “{ $name }” and every event in it are deleted from the calendar server. This can't be undone.
+
+calendar-delete-task-title = Delete Task?
+
+calendar-delete-task-body = “{ $name }” is deleted. This can't be undone.
+
+calendar-delete-event-title = Delete Event?
+
+calendar-delete-event-body = “{ $name }” is deleted from your calendar, and guests you invited are told it's cancelled. This can't be undone.
+
+calendar-told-time-stays = They were told the time stays
+
+calendar-sent-event-as-it-is = They were sent the event as it is now
+
+calendar-added-times-in-calendar = The added times are in your calendar
+
+calendar-has-new-version = Your calendar has the new version
+
+calendar-server-disconnected = Calendar server disconnected
+
+calendar-repeat-changed = This repeat was changed
+
+calendar-repeat-deleted = This repeat was deleted
+
+calendar-task-done = Task done
+
+calendar-task-deleted = Task deleted

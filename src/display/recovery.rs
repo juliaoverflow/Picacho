@@ -127,7 +127,7 @@ impl Recovery {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(9.))
+            .rounded(px(RADIUS_MD))
             .cursor_pointer()
             .bg(rgb(bg))
             .text_color(rgb(fg))

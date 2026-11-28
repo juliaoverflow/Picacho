@@ -515,7 +515,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .children(comment.map(|t| div().child(t!("filters-from-the-server", t = t))))
                 .children(admin.map(|t| div().child(t!("filters-server-administrator", t = t)))),
@@ -529,7 +529,7 @@ impl MailApp {
         let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
         Some(
             div()
-                .text_size(px(12.))
+                .text_size(self.ts(12.))
                 .text_color(rgb(self.colors().muted))
                 .child(t!(
                     "filters-this-server-also-offers-this-mailbox",
@@ -547,7 +547,7 @@ impl MailApp {
             .then(|| {
                 div()
                     .id("offline-changes")
-                    .text_size(px(12.))
+                    .text_size(self.ts(12.))
                     .text_color(rgb(self.colors().muted))
                     .child(t!(
                         "filters-made-while-offline-will-reach-the",
@@ -564,7 +564,7 @@ impl MailApp {
         let act = |action: FilterAction| Action::Filters(action);
         let Some(ui) = self.filters.get(&a.id) else {
             return div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(t!("filters-asking-the-server"))
                 .into_any_element();
@@ -574,7 +574,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(spinner(12., c.accent))
                 .child(t!("filters-asking-the-server-for-its-filters"))
@@ -585,7 +585,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(ui.error.clone().unwrap_or_else(|| {
                     t!("filters-this-server-doesnt-offer-filters-managesieve").into()
@@ -696,7 +696,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .child(div().flex_1().text_color(rgb(c.muted)).child(t!(
                         "filters-has-picacho-can-show",
                         other = other,
@@ -726,17 +726,22 @@ impl MailApp {
                 ));
             } else {
                 // Nothing to choose: the server runs one set of filters.
-                page = page.child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
-                    "filters-another-apps-filters-are-on-this",
-                    other = other
-                )));
+                page = page.child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!(
+                            "filters-another-apps-filters-are-on-this",
+                            other = other
+                        )),
+                );
             }
         }
         // Filters made elsewhere that Picacho's rules can't say: kept.
         if state.kept_elsewhere > 0 {
             page = page.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("filters-kept-as-they-are", n = state.kept_elsewhere)),
             );
@@ -746,7 +751,7 @@ impl MailApp {
         if ui.draft.rules.is_empty() {
             rules = rules.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("filters-no-filters-yet-mail-arriving-on")),
             );
@@ -759,14 +764,14 @@ impl MailApp {
                     .gap_2()
                     .px_2()
                     .py_1()
-                    .rounded(px(8.))
+                    .rounded(px(RADIUS_SM))
                     .bg(rgb(c.bg))
                     .child(icon_el("filter", 13., c.muted))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .child(describe(rule)),
                     )
                     .child(self.link(
@@ -873,12 +878,12 @@ impl MailApp {
             .flex_col()
             .gap_2()
             .p_3()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(c.border))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!("filters-new-filter-when")),
             )
@@ -968,7 +973,7 @@ impl MailApp {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!("filters-then")),
             )
@@ -1010,7 +1015,7 @@ impl MailApp {
             if folders.is_empty() {
                 form = form.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("filters-make-a-folder-in-the-sidebar")),
                 );
@@ -1153,7 +1158,7 @@ impl MailApp {
                                 )))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(c.ts(12.))
                                         .text_color(rgb(c.muted))
                                         .child("and"),
                                 )
@@ -1167,11 +1172,12 @@ impl MailApp {
                 }
             }
         }
-        page = page.children(
-            ui.error
-                .clone()
-                .map(|e| div().text_size(px(12.)).text_color(rgb(c.danger)).child(e)),
-        );
+        page = page.children(ui.error.clone().map(|e| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.danger))
+                .child(e)
+        }));
         page = page.child(
             div()
                 .flex()
@@ -1180,7 +1186,7 @@ impl MailApp {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(if state.active {
                             t!("filters-picachos-filters-are-on-for-this")
@@ -1223,9 +1229,9 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_1()
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .bg(rgb(c.soft))
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .child(div().min_w_0().truncate().child(text.clone()))
             .child(
                 div()

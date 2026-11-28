@@ -18,7 +18,7 @@ impl MailApp {
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(c.muted))
                         .child(text),
@@ -121,7 +121,7 @@ impl MailApp {
                     .max_w(px(420.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(t!("contacts-read-and-edit-your-address-books")),
                     )
@@ -164,7 +164,7 @@ impl MailApp {
             rows.row(
                 div()
                     .id("contacts-error")
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
                     .child(e),
             )
@@ -221,7 +221,7 @@ impl MailApp {
                         div()
                             .id("contacts-summary")
                             .px_1()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(t!(
                                 "contacts-in-your-address-book-the-composer",
@@ -297,7 +297,7 @@ impl MailApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(text),
                     )
@@ -312,7 +312,7 @@ impl MailApp {
                     .max_w(px(420.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(t!("contacts-add-another-account")),
                     )
@@ -396,13 +396,13 @@ impl MailApp {
             Action::DisconnectContacts => {
                 self.contacts_run(cx, |b| {
                     b.disconnect_contacts()
-                        .map(|()| "Contacts server disconnected".into())
+                        .map(|()| t!("contacts-server-disconnected").into())
                 });
             }
             Action::ClearImportedContacts => {
                 self.contacts_run(cx, |b| {
                     b.clear_imported_contacts()
-                        .map(|()| "Imported contacts removed".into())
+                        .map(|()| t!("contacts-imported-removed").into())
                 });
             }
             Action::ImportContacts => {
@@ -608,7 +608,8 @@ impl MailApp {
             Action::RemoveContact(uid) => {
                 self.contact_editing = None;
                 self.contacts_run(cx, move |b| {
-                    b.delete_contact(&uid).map(|()| "Contact deleted".into())
+                    b.delete_contact(&uid)
+                        .map(|()| t!("contacts-contact-deleted").into())
                 });
             }
             _ => {}
@@ -652,7 +653,7 @@ impl MailApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .child(if default {
                                 t!("contacts-new-contacts-go-here", name = name)
                             } else {
@@ -673,7 +674,15 @@ impl MailApp {
                                 format!("address-book-delete-{href}"),
                                 t!("contacts-delete"),
                                 "",
-                                Action::DeleteAddressBook(href.clone()),
+                                Self::ask(
+                                    t!("contacts-delete-address-book-title"),
+                                    t!(
+                                        "contacts-delete-address-book-body",
+                                        name = Self::named(name)
+                                    ),
+                                    t!("contacts-delete"),
+                                    Action::DeleteAddressBook(href.clone()),
+                                ),
                                 false,
                                 cx,
                             )
@@ -817,7 +826,7 @@ impl MailApp {
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(c.muted))
                         .child(text),
@@ -834,7 +843,7 @@ impl MailApp {
                     t!("contacts-edit-contact")
                 })
                 .p_4()
-                .rounded(px(12.))
+                .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -844,7 +853,7 @@ impl MailApp {
                 .max_w(px(480.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(c.ts(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(if uid.is_empty() {
                             t!("contacts-new-contact-2")
@@ -912,7 +921,7 @@ impl MailApp {
                     "contact-members",
                     &self.contact_members,
                 ))
-                .child(div().text_size(px(11.)).text_color(rgb(c.muted)).child(
+                .child(div().text_size(c.ts(11.)).text_color(rgb(c.muted)).child(
                     if self.backend.contacts_server().is_some() {
                         t!("contacts-saved-to-your-contacts-server")
                     } else {
@@ -945,7 +954,15 @@ impl MailApp {
                                 "contact-delete",
                                 t!("contacts-delete"),
                                 "trash",
-                                Action::RemoveContact(uid.clone()),
+                                Self::ask(
+                                    t!("contacts-delete-contact-title"),
+                                    t!(
+                                        "contacts-delete-contact-body",
+                                        name = Self::named(&Self::value(&self.contact_name, cx))
+                                    ),
+                                    t!("contacts-delete"),
+                                    Action::RemoveContact(uid.clone()),
+                                ),
                                 false,
                                 cx,
                             ))
@@ -956,7 +973,7 @@ impl MailApp {
             .id("contacts-list")
             .role(Role::List)
             .aria_label(t!("contacts-contacts"))
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -968,7 +985,7 @@ impl MailApp {
                 div()
                     .px_4()
                     .py_3()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(if cards.is_empty() {
                         t!("contacts-no-contacts-yet")
@@ -1043,14 +1060,14 @@ impl MailApp {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(c.ts(13.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
                                     .child(name),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(c.ts(11.5))
                                     .text_color(rgb(c.muted))
                                     .truncate()
                                     .child(detail),
@@ -1094,7 +1111,7 @@ impl MailApp {
             .when(total > 200, |d| {
                 d.child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(c.ts(11.5))
                         .text_color(rgb(c.muted))
                         .child(t!("contacts-showing-200-of-type-to-narrow", total = total)),
                 )

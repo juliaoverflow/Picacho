@@ -65,6 +65,8 @@ reader-mark-read-unread = @Mark read / unread
 
 reader-move-to-trash-2 = @Move to trash
 
+reader-delete-permanently = @Delete permanently…
+
 reader-preview = Preview
 
 reader-save = Save
@@ -85,7 +87,7 @@ reader-delivery-report = Delivery report
 
 reader-this-message-is-encrypted = This message is encrypted
 
-reader-enter-your-pinal-password-to-read = Enter your Pinal password to read encrypted mail on this computer. After a password reset, use your previous password or your recovery key.
+reader-enter-your-pinal-password-to-read = Enter your Pinal password to read encrypted mail on this device. After a password reset, use your previous password or your recovery key.
 
 reader-password-or-recovery-key = Password or recovery key
 

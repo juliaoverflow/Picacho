@@ -111,7 +111,7 @@ workspaces-contacts-title = Address books
 
 workspaces-contacts-caption = The Contacts page and the composer's suggestions use these.
 
-workspaces-on-this-computer = On this computer
+workspaces-on-this-computer = On this device
 
 workspaces-behavior = Notifications & Writing
 

@@ -59,25 +59,25 @@ impl MailApp {
 
     fn page_title(&self, page: &Page) -> String {
         match page {
-            Page::General => t!("mobile-settings-general").into(),
-            Page::Reading => t!("mobile-settings-reading").into(),
-            Page::Composing => t!("mobile-settings-composing").into(),
-            Page::Forwarding => t!("mobile-settings-forwarding").into(),
-            Page::Contacts => t!("mobile-settings-contacts").into(),
-            Page::Calendar => t!("mobile-settings-calendar").into(),
-            Page::Encryption => t!("mobile-settings-encryption").into(),
-            Page::Privacy => t!("mobile-settings-privacy").into(),
-            Page::LocalAi => t!("mobile-settings-local-ai").into(),
-            Page::Organizing => t!("mobile-settings-rules-layout").into(),
-            Page::InboxControl => t!("mobile-settings-inbox-control").into(),
-            Page::Workspaces => t!("mobile-settings-workspaces").into(),
+            Page::General => t!("settings-general").into(),
+            Page::Reading => t!("settings-reading").into(),
+            Page::Composing => t!("settings-composing").into(),
+            Page::Forwarding => t!("settings-forwarding").into(),
+            Page::Contacts => t!("settings-contacts").into(),
+            Page::Calendar => t!("settings-calendar").into(),
+            Page::Encryption => t!("settings-encryption").into(),
+            Page::Privacy => t!("settings-privacy").into(),
+            Page::LocalAi => t!("settings-local-ai").into(),
+            Page::Organizing => t!("settings-rules-layout").into(),
+            Page::InboxControl => t!("settings-inbox-control").into(),
+            Page::Workspaces => t!("settings-workspaces").into(),
             Page::Workspace(id) => self
                 .workspaces
                 .get(id)
                 .map(|w| w.name.clone())
-                .unwrap_or_else(|| t!("mobile-settings-workspaces").into()),
-            Page::Shortcuts => t!("mobile-settings-keyboard-shortcuts").into(),
-            Page::About => t!("mobile-settings-about-picacho").into(),
+                .unwrap_or_else(|| t!("settings-workspaces").into()),
+            Page::Shortcuts => t!("settings-keyboard-shortcuts").into(),
+            Page::About => t!("settings-about-picacho").into(),
             Page::Account(id) => self
                 .accounts
                 .iter()
@@ -133,7 +133,13 @@ impl MailApp {
                     SharedString::from(format!("mobile-settings-account-{}", a.id)),
                     self.account_avatar(a, i, 28.),
                     a.label().to_owned(),
-                    issue.then(|| t!("mobile-settings-needs-attention").to_owned()),
+                    issue.then(|| {
+                        if self.issues_critical(&a.id) {
+                            t!("mobile-settings-needs-attention").to_owned()
+                        } else {
+                            t!("mobile-settings-something-didnt-work").to_owned()
+                        }
+                    }),
                     !beside,
                     active,
                     Self::open_page(page),
@@ -146,7 +152,7 @@ impl MailApp {
             self.cell(
                 "mobile-settings-add-account",
                 icon_el("plus", 22., c.accent).into_any_element(),
-                t!("mobile-settings-add-account"),
+                t!("settings-add-account"),
                 None,
                 false,
                 false,
@@ -174,7 +180,7 @@ impl MailApp {
                 row("mobile-settings-composing", "compose", Page::Composing),
                 row("mobile-settings-forwarding", "alias", Page::Forwarding),
                 row("mobile-settings-contacts", "contact", Page::Contacts),
-                row("mobile-settings-calendar", "clock", Page::Calendar),
+                row("mobile-settings-calendar", "calendar", Page::Calendar),
                 row("mobile-settings-encryption", "lock", Page::Encryption),
                 row("mobile-settings-privacy", "shield", Page::Privacy),
                 row("mobile-settings-local-ai", "sparkle", Page::LocalAi),
@@ -182,7 +188,7 @@ impl MailApp {
                 row("mobile-settings-inbox-control", "vip", Page::InboxControl),
                 row("mobile-settings-workspaces", "workspace", Page::Workspaces),
             ]))
-            .child(self.group_label(t!("mobile-settings-mailboxes")))
+            .child(self.group_label(t!("settings-mailboxes")))
             .child(self.group(mailboxes))
             .child(div().h_6())
             .child(self.group(vec![row("mobile-settings-about", "info", Page::About)]));
@@ -443,12 +449,12 @@ impl MailApp {
         let (id, title, content) = match view {
             calendar_views::AppView::Calendar => (
                 "mobile-calendar",
-                t!("mobile-settings-calendar"),
+                t!("settings-calendar"),
                 self.calendar_page(cx),
             ),
             calendar_views::AppView::Contacts => (
                 "mobile-contacts",
-                t!("mobile-settings-contacts"),
+                t!("settings-contacts"),
                 self.contacts_page(cx),
             ),
             calendar_views::AppView::Tasks => (

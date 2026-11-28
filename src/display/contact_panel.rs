@@ -382,7 +382,7 @@ impl MailApp {
                 .px_2()
                 .py(px(6.))
                 .mx(px(-8.))
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .flex()
                 .items_center()
                 .gap_2()

@@ -215,11 +215,11 @@ impl MailApp {
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        div().text_size(px(13.)).truncate().child(t.name.clone()),
+                                        div().text_size(c.ts(13.)).truncate().child(t.name.clone()),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(c.ts(11.))
                                             .text_color(rgb(c.muted))
                                             .truncate()
                                             .child(t.body.lines().next().unwrap_or("").to_owned()),
@@ -257,7 +257,7 @@ impl MailApp {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .text_size(px(12.))
+                                    .text_size(c.ts(12.))
                                     .text_color(rgb(c.muted))
                                     .child(icon_el("info", 13., c.muted))
                                     .child(t!("templates-placeholders"))
@@ -292,7 +292,7 @@ impl MailApp {
         Rows::new()
             .row(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("templates-snippets-explained")),
             )
@@ -314,11 +314,11 @@ impl MailApp {
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        div().text_size(px(13.)).truncate().child(s.name.clone()),
+                                        div().text_size(c.ts(13.)).truncate().child(s.name.clone()),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(c.ts(11.))
                                             .text_color(rgb(c.muted))
                                             .truncate()
                                             .child(s.body.lines().next().unwrap_or("").to_owned()),

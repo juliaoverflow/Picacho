@@ -94,6 +94,16 @@ pub(super) fn site(url: &url::Url) -> Option<String> {
     })
 }
 
+/// `host` split before the name registered under its public suffix
+/// ("login.paypal.com.", "evil.co.uk"): what comes before is anyone's to
+/// choose, so link warnings stress only the registered name.
+pub(super) fn split_registered(host: &str) -> (&str, &str) {
+    match psl::domain_str(host).filter(|d| host.ends_with(d)) {
+        Some(d) => host.split_at(host.len() - d.len()),
+        None => ("", host),
+    }
+}
+
 /// Whether `name` is a public suffix (`com`, `co.uk`, `blogspot.com`):
 /// a name under which different people register their own.
 fn public_suffix(name: &str) -> bool {
@@ -324,12 +334,12 @@ pub(super) fn link_status_pill(url: &str, c: Colors) -> AnyElement {
         .max_w(relative(0.7))
         .px_2()
         .py(px(3.))
-        .rounded(px(6.))
+        .rounded(px(RADIUS_SM))
         .bg(rgb(c.raised))
         .border_1()
         .border_color(rgb(c.border))
         .shadow_md()
-        .text_size(px(12.))
+        .text_size(c.ts(12.))
         .text_color(rgb(c.muted))
         .truncate()
         .child(shown)
@@ -343,6 +353,15 @@ mod tests {
 
     fn url(s: &str) -> url::Url {
         url::Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn link_warnings_stress_the_registered_name() {
+        assert_eq!(
+            split_registered("paypal.com.evil.co.uk"),
+            ("paypal.com.", "evil.co.uk")
+        );
+        assert_eq!(split_registered("example.com"), ("", "example.com"));
     }
 
     #[test]

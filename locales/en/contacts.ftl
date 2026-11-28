@@ -45,7 +45,7 @@ contacts-import = Import…
 
 contacts-export = Export…
 
-contacts-remove-those-on-this-computer = Remove Those on This Computer
+contacts-remove-those-on-this-computer = Remove Those on This Device
 
 contacts-read-contacts = { $n ->
         [one] Read { $n } contact
@@ -137,7 +137,7 @@ contacts-members-makes-it-a-group = Members (makes it a group)
 
 contacts-saved-to-your-contacts-server = Saved to your contacts server.
 
-contacts-saved-on-this-computer = Saved on this computer.
+contacts-saved-on-this-computer = Saved on this device.
 
 contacts-save = Save
 
@@ -173,3 +173,17 @@ contacts-source-caption = { $kind ->
         [jmap] JMAP · Read { $synced }
        *[carddav] CardDAV · Read { $synced }
     }
+
+contacts-delete-address-book-title = Delete Address Book?
+
+contacts-delete-address-book-body = “{ $name }” and every contact in it are deleted from the server. This can't be undone.
+
+contacts-delete-contact-title = Delete Contact?
+
+contacts-delete-contact-body = “{ $name }” is deleted from your contacts. This can't be undone.
+
+contacts-server-disconnected = Contacts server disconnected
+
+contacts-imported-removed = Imported contacts removed
+
+contacts-contact-deleted = Contact deleted

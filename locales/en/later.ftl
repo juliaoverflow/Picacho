@@ -41,7 +41,7 @@ later-matches-on-the-server = { $count ->
 
 later-show-local-matches = Show Local Matches
 
-later-only-mail-on-this-computer-is = Only mail on this computer is searched.
+later-only-mail-on-this-computer-is = Only mail on this device is searched.
 
 later-search-gmail = Search Gmail · ↩
 

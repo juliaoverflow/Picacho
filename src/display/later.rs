@@ -450,7 +450,7 @@ impl MailApp {
             .items_center()
             .gap_x_2()
             .gap_y_1()
-            .text_size(px(12.))
+            .text_size(c.ts(12.))
             .text_color(rgb(c.muted));
         let text = |t: String| div().flex_1().min_w(px(120.)).child(t);
         let action = |link: Stateful<Div>| div().ml_auto().flex_shrink_0().child(link);

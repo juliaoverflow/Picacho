@@ -325,7 +325,7 @@ impl MailApp {
         let mut rows = Rows::new()
             .row(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("cloud-settings-explained")),
             )
@@ -333,7 +333,7 @@ impl MailApp {
         if ui.kind.uses_account() {
             let accounts = self.cloud_accounts(ui.kind);
             rows = if accounts.is_empty() {
-                rows.row(div().text_size(px(12.)).text_color(rgb(c.muted)).child(
+                rows.row(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
                     if ui.kind == CloudKind::GoogleDrive {
                         t!("cloud-settings-no-google-account")
                     } else {
@@ -447,13 +447,14 @@ impl MailApp {
                     div()
                         .flex_1()
                         .min_w(px(160.))
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(state),
                 )
                 .children(
-                    status
-                        .map(|(color, s)| div().text_size(px(12.)).text_color(rgb(color)).child(s)),
+                    status.map(|(color, s)| {
+                        div().text_size(c.ts(12.)).text_color(rgb(color)).child(s)
+                    }),
                 )
                 .child(self.button(
                     "cloud-check",

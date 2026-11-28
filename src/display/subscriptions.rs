@@ -666,7 +666,7 @@ impl MailApp {
                 .flex_shrink_0()
                 .items_center()
                 .gap_1()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(icon_el("check", 13., c.muted))
                 .child(t!("subscriptions-unsubscribed"));
@@ -686,7 +686,7 @@ impl MailApp {
         )
         .h(px(28.))
         .flex_shrink_0()
-        .text_size(px(12.))
+        .text_size(c.ts(12.))
         .border_1()
         .border_color(rgb(c.border))
         .when(busy, |d| d.child(spinner(12., c.muted)))
@@ -721,7 +721,7 @@ impl MailApp {
             .h(px(30.))
             .pl(px(if self.sidebar_collapsed { 10. } else { 30. }))
             .pr_2()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .flex()
             .items_center()
             .gap_2()
@@ -739,7 +739,7 @@ impl MailApp {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -828,7 +828,7 @@ impl MailApp {
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .child(icon_el("subscriptions", 36., c.border))
                 .child(t!("subscriptions-choose-a-subscription-to-see-its"))
@@ -876,7 +876,7 @@ impl MailApp {
                 .items_center()
                 .rounded_full()
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .bg(rgb(if on { c.soft } else { c.surface }))
                 .text_color(rgb(if on { c.text } else { c.muted }))
@@ -903,7 +903,7 @@ impl MailApp {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(17.))
+                            .text_size(c.ts(17.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("subscriptions-subscriptions")),
                     )
@@ -936,7 +936,7 @@ impl MailApp {
             .child(
                 div()
                     .pl_1()
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .text_color(rgb(c.muted))
                     .child(if count == 0 {
                         t!("subscriptions-senders-whose-mail-offers-to-unsubscribe").to_string()
@@ -965,7 +965,7 @@ impl MailApp {
                 .justify_center()
                 .gap_2()
                 .p_8()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .child(if self.subs_loading {
                     spinner(20., c.muted).into_any_element()
@@ -1087,7 +1087,7 @@ impl MailApp {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(if sub.unread > 0 {
                                 FontWeight::BOLD
                             } else {
@@ -1099,7 +1099,7 @@ impl MailApp {
                     .child(
                         div()
                             .debug_selector(move || format!("subscription-{index}-address"))
-                            .text_size(px(11.5))
+                            .text_size(c.ts(11.5))
                             .text_color(rgb(c.muted))
                             .truncate()
                             .child(detail),
@@ -1115,7 +1115,7 @@ impl MailApp {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .when(sub.unread > 0, |d| {
                                 d.child(
@@ -1186,7 +1186,7 @@ impl MailApp {
                     div()
                         .pl_1()
                         .pr_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(t!(
                             "subscriptions-selected",
@@ -1238,7 +1238,7 @@ impl MailApp {
                         cx,
                     )
                     .h(px(30.))
-                    .text_size(px(12.)),
+                    .text_size(c.ts(12.)),
                 )
         } else {
             div()
@@ -1282,7 +1282,7 @@ impl MailApp {
                             .min_w_0()
                             .truncate()
                             .pl_1()
-                            .text_size(px(17.))
+                            .text_size(c.ts(17.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name),
                     )
@@ -1291,7 +1291,7 @@ impl MailApp {
             .child(
                 div()
                     .pl_1()
-                    .text_size(px(11.))
+                    .text_size(c.ts(11.))
                     .text_color(rgb(c.muted))
                     .truncate()
                     .child(t!(
@@ -1316,7 +1316,7 @@ impl MailApp {
                 .justify_center()
                 .gap_2()
                 .p_8()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .child(if self.subs_sender_loading {
                     spinner(20., c.muted).into_any_element()
@@ -1377,7 +1377,7 @@ impl MailApp {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.muted))
                     .child(t!("subscriptions-subscriptions-2", name = name)),

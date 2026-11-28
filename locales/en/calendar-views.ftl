@@ -109,3 +109,16 @@ calendar-views-oct = Oct
 calendar-views-nov = Nov
 
 calendar-views-dec = Dec
+
+calendar-views-first = 1st
+
+calendar-views-second = 2nd
+
+calendar-views-third = 3rd
+
+calendar-views-fourth = 4th
+
+calendar-views-day-with-events = { $count ->
+        [one] { $day }, 1 event
+       *[other] { $day }, { $count } events
+    }

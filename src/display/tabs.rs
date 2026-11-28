@@ -743,7 +743,7 @@ impl MailApp {
             )
             .h(px(28.))
             .w(px(28.))
-            .rounded(px(7.)),
+            .rounded(px(RADIUS_SM)),
         );
         if self.mobile.on {
             return div().flex_1().into_any_element();
@@ -907,7 +907,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(rgb(if active { c.border } else { c.bg }))
                 .text_size(px(12.))
@@ -945,7 +945,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.))
+                        .rounded(px(RADIUS_XS))
                         .hover(move |s| s.bg(rgb(c.border)))
                         .child(icon_el("close", 10., c.muted))
                         .tooltip(move |w, cx| Tooltip::new(close_label).build(w, cx))

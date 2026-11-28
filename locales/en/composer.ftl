@@ -187,7 +187,7 @@ composer-copy = Copy
 
 composer-paste = Paste
 
-composer-select-all = Select all
+composer-select-all = Select All
 
 composer-preview = Preview
 

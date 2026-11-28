@@ -91,11 +91,11 @@ organize-asking-the-server-about-mail-not = Asking the server about mail not dow
 
 organize-save-search = Save Search
 
-organize-search-all-mail-on-this-computer = Search All Mail on This Computer
+organize-search-all-mail-on-this-computer = Search All Mail on This Device
 
 organize-back-to-where-you-were = @Back to where you were
 
-organize-results-on-this-computer = Results on This Computer
+organize-results-on-this-computer = Results on This Device
 
 organize-no-messages-found-in-every-accounts = No messages found in every account's mail
 

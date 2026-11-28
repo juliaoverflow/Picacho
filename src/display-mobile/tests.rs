@@ -1686,3 +1686,210 @@ fn back_closes_the_command_palette_first(cx: &mut TestAppContext) {
     );
     assert!(!shown(cx, "palette"));
 }
+
+/// The labels of the open menu's items.
+fn menu_labels(view: &Entity<MailApp>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |this, _| {
+        this.menu
+            .as_ref()
+            .map(|m| {
+                m.entries
+                    .iter()
+                    .filter_map(|e| match e {
+                        Entry::Item { label, .. } => Some(label.to_string()),
+                        Entry::Separator => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+#[gpui::test]
+fn the_readers_more_sheet_lists_each_action_once_and_no_windows(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    let id = first_message(&view, cx);
+    act(&view, Action::Select(id), cx);
+    let more = bounds(cx, "mobile-reader-more");
+    cx.simulate_click(more.center(), Modifiers::none());
+    cx.run_until_parked();
+    let labels = menu_labels(&view, cx);
+    assert!(!labels.is_empty(), "More opened its sheet");
+    let mut seen = std::collections::HashSet::new();
+    for label in &labels {
+        assert!(seen.insert(label), "{label} is listed twice: {labels:?}");
+    }
+    assert!(
+        !labels.iter().any(|l| l == t!("ui-open-in-new-window")),
+        "a phone has no windows: {labels:?}"
+    );
+}
+
+#[gpui::test]
+fn the_readers_bar_follows_the_messages_folder(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    let id = first_message(&view, cx);
+    act(&view, Action::Select(id.clone()), cx);
+    assert!(shown(cx, "mobile-reader-archive"));
+    assert!(shown(cx, "mobile-reader-trash"));
+    // The same message as though in the Trash: Delete, which asks first.
+    view.update(cx, |this, cx| {
+        if let Some(m) = this.messages.iter_mut().find(|m| m.id == id) {
+            m.folder = Folder::Trash;
+        }
+        cx.notify();
+    });
+    assert!(!shown(cx, "mobile-reader-trash"));
+    let delete = bounds(cx, "mobile-reader-delete");
+    cx.simulate_click(delete.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |this, _| matches!(this.modal, Some(Modal::Erase(_)))));
+}
+
+#[gpui::test]
+fn previous_at_the_first_message_does_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    let id = first_message(&view, cx);
+    act(&view, Action::Select(id.clone()), cx);
+    settle(cx);
+    let before = view.read_with(cx, |this, _| this.mobile.push_anim);
+    let prev = bounds(cx, "mobile-reader-prev");
+    cx.simulate_click(prev.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.selected.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            this.mobile.push_anim, before,
+            "the open message slid in again"
+        );
+    });
+}
+
+#[gpui::test]
+fn selecting_from_a_message_goes_back_to_the_list(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    let id = first_message(&view, cx);
+    act(&view, Action::Select(id.clone()), cx);
+    act(&view, Action::StartSelecting(id), cx);
+    assert_eq!(screen(&view, cx), Screen::List);
+    assert!(shown(cx, "mobile-selection-bar"));
+}
+
+#[gpui::test]
+fn a_narrow_tablet_shows_one_screen_as_the_desktop_does(cx: &mut TestAppContext) {
+    // Narrower than the desktop's breakpoint, the message beside the list
+    // would be narrower than a reader may be.
+    let (view, cx) = phone((800., 1000.), cx);
+    let id = first_message(&view, cx);
+    act(&view, Action::Select(id), cx);
+    assert!(
+        shown(cx, "mobile-reader-back"),
+        "the message covers the list"
+    );
+}
+
+#[gpui::test]
+fn compact_rows_drop_the_preview(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    let id = first_message(&view, cx);
+    let row = format!("mobile-row-{id}");
+    let row: &'static str = Box::leak(row.into_boxed_str());
+    assert_eq!(bounds(cx, row).size.height, px(list::ROW));
+    act(
+        &view,
+        Action::Organize(super::super::organize::OrgAction::SetDensity(
+            crate::manage::organize::Density::Compact,
+        )),
+        cx,
+    );
+    assert_eq!(bounds(cx, row).size.height, px(list::COMPACT_ROW));
+}
+
+#[gpui::test]
+fn settings_switches_and_fields_take_a_fingertip(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    view.update_in(cx, |this, w, cx| this.mobile_open_settings(w, cx));
+    act(&view, Action::SettingsPage(Page::Reading), cx);
+    assert!(shown(cx, "settings-page"));
+    touchable(cx, "link-warnings");
+    // Tapped, it flips, its knob sliding as every switch's does.
+    let warn = view.read_with(cx, |this, _| this.links.warn);
+    let switch = bounds(cx, "link-warnings");
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.links.warn, !warn);
+        assert_eq!(this.switch_id.as_deref(), Some("link-warnings"));
+    });
+}
+
+#[gpui::test]
+fn deleting_a_calendar_asks_first(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    let delete = MailApp::ask(
+        "Delete Calendar?",
+        "Gone.".into(),
+        "Delete",
+        Action::Calendar(calendar_views::CalAction::Close),
+    );
+    act(&view, delete, cx);
+    assert!(view.read_with(cx, |this, _| matches!(this.modal, Some(Modal::Confirm(_)))));
+    assert!(shown(cx, "confirm-body"));
+    touchable(cx, "confirm-ok");
+    // Cancel leaves it be.
+    act(&view, Action::Close, cx);
+    assert!(view.read_with(cx, |this, _| this.modal.is_none()));
+    // Confirming runs it (here, opening Settings, to be seen).
+    act(
+        &view,
+        MailApp::ask("Open?", String::new(), "Open", Action::Settings),
+        cx,
+    );
+    let ok = bounds(cx, "confirm-ok");
+    cx.simulate_click(ok.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(screen(&view, cx), Screen::Settings);
+}
+
+#[gpui::test]
+fn a_phones_month_is_days_a_fingertip_can_open(cx: &mut TestAppContext) {
+    use calendar_views::{AppView, CalAction, CalendarView};
+    let (view, cx) = phone(PHONE, cx);
+    // A calendar server (out of reach: nothing is read), so the page shows
+    // its views rather than the form to add one.
+    view.update(cx, |this, _| {
+        let server = crate::sync::caldav::Server {
+            url: "http://127.0.0.1:9".into(),
+            user: "ana".into(),
+            ..Default::default()
+        };
+        this.backend
+            .store
+            .set_preference("calendar_server", &serde_json::to_string(&server).unwrap())
+            .unwrap();
+    });
+    act(
+        &view,
+        Action::Calendar(CalAction::Open(AppView::Calendar)),
+        cx,
+    );
+    act(
+        &view,
+        Action::Calendar(CalAction::View(CalendarView::Month)),
+        cx,
+    );
+    let today = chrono::Local::now().date_naive();
+    let name: &'static str = Box::leak(format!("month-{today}").into_boxed_str());
+    let cell = bounds(cx, name);
+    assert!(cell.size.height >= px(TOUCH), "{cell:?}");
+    assert!(
+        cell.right() <= px(PHONE.0),
+        "the month fits the screen: {cell:?}"
+    );
+    cx.simulate_click(cell.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.cal.view, CalendarView::Day);
+        assert_eq!(this.cal.anchor, today);
+    });
+}

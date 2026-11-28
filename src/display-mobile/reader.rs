@@ -29,7 +29,6 @@ impl MailApp {
             return div().into_any_element();
         };
         let id = m.id.clone();
-        let unread = m.unread;
         let drafts_or_sent = matches!(m.folder, Folder::Drafts | Folder::Sent);
         let pop = self
             .account_of(m)
@@ -37,8 +36,14 @@ impl MailApp {
         let position = self.visible.iter().position(|i| self.messages[*i].id == id);
         let has_prev = position.is_some_and(|p| p > 0);
         let has_next = position.is_some_and(|p| p + 1 < self.visible.len());
-        let step = |offset: isize| -> Tap {
+        let step = |offset: isize, enabled: bool| -> Tap {
             Rc::new(move |this, _, cx| {
+                // At either end there is no message to go to: the button
+                // is dimmed, and does nothing (it used to replay the
+                // open message's entrance).
+                if !enabled {
+                    return;
+                }
                 this.next(offset, cx);
                 // The next message rises from below, the previous one
                 // drops from above: not a new screen sliding in.
@@ -58,7 +63,7 @@ impl MailApp {
                 "mobile-reader-prev",
                 "chevron-up",
                 t!("mobile-reader-previous-message"),
-                step(-1),
+                step(-1, has_prev),
                 cx,
             )
             .when(!has_prev, |d| d.opacity(0.35))
@@ -67,7 +72,7 @@ impl MailApp {
                 "mobile-reader-next",
                 "chevron-down",
                 t!("mobile-reader-next-message"),
-                step(1),
+                step(1, has_next),
                 cx,
             )
             .when(!has_next, |d| d.opacity(0.35))
@@ -96,15 +101,32 @@ impl MailApp {
             );
         }
         let more_id = id.clone();
-        let mut tools = vec![
+        // What the bar offers follows the message's folder, as a row's
+        // swipes and menu do: no Archive for archived mail, and Delete
+        // for mail already in the Trash or Spam.
+        let mut tools = Vec::new();
+        if m.folder != Folder::Archive {
+            tools.push(
+                self.touch_icon(
+                    "mobile-reader-archive",
+                    "archive",
+                    t!("mobile-reader-archive"),
+                    act(Action::Move(Folder::Archive)),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        tools.push(if matches!(m.folder, Folder::Trash | Folder::Junk) {
             self.touch_icon(
-                "mobile-reader-archive",
-                "archive",
-                t!("mobile-reader-archive"),
-                act(Action::Move(Folder::Archive)),
+                "mobile-reader-delete",
+                "trash",
+                t!("mobile-list-delete"),
+                act(Action::DeleteForever(vec![id.clone()])),
                 cx,
             )
-            .into_any_element(),
+            .into_any_element()
+        } else {
             self.touch_icon(
                 "mobile-reader-trash",
                 "trash",
@@ -112,7 +134,9 @@ impl MailApp {
                 act(Action::Move(Folder::Trash)),
                 cx,
             )
-            .into_any_element(),
+            .into_any_element()
+        });
+        tools.push(
             self.touch_icon(
                 "mobile-reader-move",
                 "folder",
@@ -121,7 +145,7 @@ impl MailApp {
                 cx,
             )
             .into_any_element(),
-        ];
+        );
         if !pop && !drafts_or_sent {
             tools.push(
                 self.touch_icon(
@@ -168,27 +192,16 @@ impl MailApp {
                 t!("mobile-reader-more"),
                 Rc::new(
                     move |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
+                        // The message's own menu already marks it read or
+                        // unread; a second entry for that repeated it.
                         let mut entries = this.mail_entries(&more_id);
                         entries.push(Entry::Separator);
-                        entries.push(entry(
-                            if unread {
-                                t!("mobile-reader-mark-as-read")
-                            } else {
-                                t!("mobile-reader-mark-as-unread")
-                            },
-                            if unread { "mail-open" } else { "mail" },
-                            Action::Read(more_id.clone()),
-                        ));
                         entries.push(entry(
                             t!("mobile-reader-message-details"),
                             "info",
                             Action::ToggleDetails,
                         ));
-                        entries.push(entry(
-                            t!("mobile-reader-view-raw"),
-                            "code",
-                            Action::ShowOriginal,
-                        ));
+                        entries.push(entry(t!("ui-show-raw"), "code", Action::ShowOriginal));
                         this.open_menu_here(entries, w, cx)
                     },
                 ),

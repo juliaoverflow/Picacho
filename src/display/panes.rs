@@ -281,7 +281,7 @@ impl MailApp {
                                 div()
                                     .size(px(84.))
                                     .p(px(3.))
-                                    .rounded(px(14.))
+                                    .rounded(px(RADIUS_LG))
                                     .border_2()
                                     .border_color(rgb(c.border))
                                     .bg(rgb(c.bg))
@@ -290,7 +290,7 @@ impl MailApp {
                                     .child(
                                         img(SharedString::from(format!("avatars/{name}.jpg")))
                                             .size_full()
-                                            .rounded(px(10.)),
+                                            .rounded(px(RADIUS_MD)),
                                     ),
                             )
                             .child(
@@ -664,7 +664,11 @@ impl MailApp {
             .items_center()
             .gap_1()
             .pt_3()
-            .child(self.reader_toggle(true, cx).size(px(36.)).rounded(px(10.)))
+            .child(
+                self.reader_toggle(true, cx)
+                    .size(px(36.))
+                    .rounded(px(RADIUS_MD)),
+            )
             .child(div().h(px(1.)).w(px(28.)).my_1().bg(rgb(c.border)));
         if let Some(m) = mail {
             column = column
@@ -735,7 +739,7 @@ impl MailApp {
             .w(px(RIBBON - 16.))
             .mt_2()
             .mb_2()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(c.border));

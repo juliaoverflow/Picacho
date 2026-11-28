@@ -205,7 +205,7 @@ impl DateTimePicker {
                     let key = self.key;
                     move || format!("{key}-typed-hint")
                 })
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(color))
                 .child(line),
         )
@@ -289,7 +289,7 @@ impl DateTimePicker {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(if self.phone { 10. } else { 6. }))
+            .rounded(px(if self.phone { RADIUS_MD } else { RADIUS_SM }))
             .border_1()
             .border_color(rgb(c.border))
             .text_size(px(if self.phone { 15. } else { 12. }))
@@ -329,7 +329,7 @@ impl DateTimePicker {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(10.))
+                        .text_size(c.ts(10.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(c.muted))
                         .child(d)
@@ -400,7 +400,7 @@ impl DateTimePicker {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.month.local(t!("dates-month-year"))),
                     )
@@ -445,7 +445,7 @@ impl DateTimePicker {
                             .debug_selector(move || format!("{key}-time"))
                             .min_w(px(56.))
                             .text_center()
-                            .text_size(px(18.))
+                            .text_size(c.ts(18.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(time),
                     )
@@ -508,7 +508,7 @@ impl Render for DateTimePicker {
                     .debug_selector(move || format!("{key}-preset-{i}"))
                     .px_2()
                     .py(px(6.))
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS_SM))
                     .flex()
                     .flex_col()
                     // A phone: half the width, a fingertip tall, bordered.
@@ -522,7 +522,7 @@ impl Render for DateTimePicker {
                             .justify_center()
                             .border_1()
                             .border_color(rgb(c.border))
-                            .rounded(px(10.))
+                            .rounded(px(RADIUS_MD))
                             .active(move |s| s.bg(rgb(c.border)))
                     })
                     .cursor_pointer()
@@ -560,9 +560,9 @@ impl Render for DateTimePicker {
                                     Input::new(&typing.input)
                                         .prefix(icon_el("sparkle", 13., c.muted))
                                         .when(phone, |i| {
-                                            i.h(px(super::mobile::TOUCH)).text_size(px(16.))
+                                            i.h(px(super::mobile::TOUCH)).text_size(c.ts(16.))
                                         })
-                                        .when(!phone, |i| i.text_size(px(13.))),
+                                        .when(!phone, |i| i.text_size(c.ts(13.))),
                                 ),
                         )
                         .children(self.typed_hint(typing, cx)),
@@ -596,11 +596,12 @@ impl Render for DateTimePicker {
                             .child(self.time_row(cx)),
                     ),
             )
-            .children(
-                self.error
-                    .clone()
-                    .map(|e| div().text_size(px(12.)).text_color(rgb(c.danger)).child(e)),
-            );
+            .children(self.error.clone().map(|e| {
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.danger))
+                    .child(e)
+            }));
         let footer = div().flex_shrink_0().flex().flex_col().child(
             div()
                 .pt_3()
@@ -616,8 +617,8 @@ impl Render for DateTimePicker {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .when(phone, |d| d.w_full().flex_none().text_size(px(15.)))
-                        .when(!phone, |d| d.truncate().text_size(px(13.)))
+                        .when(phone, |d| d.w_full().flex_none().text_size(c.ts(15.)))
+                        .when(!phone, |d| d.truncate().text_size(c.ts(13.)))
                         .child(format!("{} {summary}", self.confirm)),
                 )
                 .child(
@@ -639,16 +640,16 @@ impl Render for DateTimePicker {
                         .px_3()
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
+                        .rounded(px(RADIUS_SM))
                         .bg(rgb(c.accent))
                         .text_color(rgb(c.on_accent))
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when(phone, |d| {
                             d.flex_1()
                                 .justify_center()
-                                .rounded(px(10.))
-                                .text_size(px(15.))
+                                .rounded(px(RADIUS_MD))
+                                .text_size(c.ts(15.))
                         })
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(c.accent_hover)))

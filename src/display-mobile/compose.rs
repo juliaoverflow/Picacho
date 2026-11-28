@@ -1,6 +1,6 @@
 //! Writing a message on a phone: the shared composer, covering the screen.
 //! Its fields and editor are the desktop's; the header becomes a navigation
-//! bar (Cancel, the title) and the footer, with Send, rides on top of the
+//! bar (Close, the title) and the footer, with Send, rides on top of the
 //! keyboard where a thumb reaches it.
 use super::composer::ComposerEvent;
 use super::*;
@@ -45,7 +45,8 @@ impl MailApp {
 }
 
 impl Composer {
-    /// The composer's bar on a phone: Cancel (keeping the draft), the
+    /// The composer's bar on a phone: Close (keeping the draft, as the
+    /// desktop's Save and close does), the
     /// message's title and its preview switch.
     pub(in crate::display::ui) fn mobile_header(
         &self,
@@ -88,6 +89,8 @@ impl Composer {
                 div()
                     .id("compose-cancel")
                     .debug_selector(|| "compose-cancel".into())
+                    .role(Role::Button)
+                    .aria_label(t!("mobile-compose-close-and-save"))
                     .h(px(TOUCH))
                     .px_3()
                     .flex()
@@ -96,7 +99,7 @@ impl Composer {
                     .text_size(px(17.))
                     .text_color(rgb(c.accent))
                     .active(|s| s.opacity(0.5))
-                    .child(t!("mobile-compose-cancel"))
+                    .child(t!("mobile-compose-close"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Close))),
             )
             .child(div().flex_1())

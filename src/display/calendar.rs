@@ -280,7 +280,7 @@ impl MailApp {
             div()
                 .flex()
                 .gap_2()
-                .text_size(px(12.5))
+                .text_size(c.ts(12.5))
                 .child(
                     div()
                         .w(px(72.))
@@ -354,7 +354,7 @@ impl MailApp {
                 .debug_selector(|| "invitation".into())
                 .mb_4()
                 .p_4()
-                .rounded(px(12.))
+                .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(rgb(if e.cancelled { c.danger } else { c.border }))
                 .bg(rgb(c.raised))
@@ -367,13 +367,13 @@ impl MailApp {
                         .items_center()
                         .gap_2()
                         .child(icon_el(
-                            "clock",
+                            "calendar",
                             16.,
                             if e.cancelled { c.danger } else { c.accent },
                         ))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(c.muted))
                                 .child(title.to_uppercase()),
@@ -381,7 +381,7 @@ impl MailApp {
                 )
                 .child(
                     div()
-                        .text_size(px(16.))
+                        .text_size(c.ts(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when(e.cancelled, |d| d.line_through())
                         .child(if e.summary.is_empty() {
@@ -462,7 +462,7 @@ impl MailApp {
                     if before.event.location != e.location && !before.event.location.is_empty() {
                         what.push(t!("calendar-was-at", location = before.event.location));
                     }
-                    d.child(div().text_size(px(11.5)).text_color(rgb(c.muted)).child(
+                    d.child(div().text_size(c.ts(11.5)).text_color(rgb(c.muted)).child(
                         if what.is_empty() {
                             t!("calendar-changed-since-its-in-your-calendar").to_owned()
                         } else {
@@ -518,7 +518,7 @@ impl MailApp {
                             .unwrap_or_default();
                         d.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(c.ts(11.5))
                                 .text_color(rgb(c.muted))
                                 .child(t!("calendar-now", before = before)),
                         )
@@ -590,7 +590,7 @@ impl MailApp {
                 .when_some(answered.filter(|_| invited), |d, s| {
                     d.child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(c.ts(11.5))
                             .text_color(rgb(c.muted))
                             .child(t!("calendar-you-answered", verb = s.verb())),
                     )
@@ -705,19 +705,19 @@ impl MailApp {
             }),
             Action::DeclineCounter(id) => self.on_invitation(&id, cx, |b, a, m| {
                 b.decline_counter(a, m)
-                    .map(|()| "They were told the time stays".into())
+                    .map(|()| t!("calendar-told-time-stays").into())
             }),
             Action::AnswerRefresh(id) => self.on_invitation(&id, cx, |b, a, m| {
                 b.answer_refresh(a, m)
-                    .map(|()| "They were sent the event as it is now".into())
+                    .map(|()| t!("calendar-sent-event-as-it-is").into())
             }),
             Action::TakeAddedOccurrences(id) => self.on_invitation(&id, cx, |b, a, m| {
                 b.take_added(a, m)
-                    .map(|()| "The added times are in your calendar".into())
+                    .map(|()| t!("calendar-added-times-in-calendar").into())
             }),
             Action::TakeInvitationUpdate(id) => self.on_invitation(&id, cx, |b, a, m| {
                 b.take_update(a, m)
-                    .map(|()| "Your calendar has the new version".into())
+                    .map(|()| t!("calendar-has-new-version").into())
             }),
             Action::AddEventFromMail(id) => {
                 let Some(event) = self
@@ -777,7 +777,7 @@ impl MailApp {
             Action::DisconnectCalendar => {
                 self.calendar_run(cx, |b| {
                     b.disconnect_calendar()
-                        .map(|()| "Calendar server disconnected".into())
+                        .map(|()| t!("calendar-server-disconnected").into())
                 });
             }
             Action::DefaultCalendar(href) => {
@@ -956,7 +956,7 @@ impl MailApp {
                     };
                     self.calendar_run(cx, move |b| {
                         b.save_occurrence(&uid, at, changed)
-                            .map(|()| "This repeat was changed".into())
+                            .map(|()| t!("calendar-repeat-changed").into())
                     });
                     self.event_editing = None;
                     return;
@@ -1054,7 +1054,7 @@ impl MailApp {
                 {
                     self.calendar_run(cx, move |b| {
                         b.delete_occurrence(&uid, at)
-                            .map(|()| "This repeat was deleted".into())
+                            .map(|()| t!("calendar-repeat-deleted").into())
                     });
                     return;
                 }
@@ -1218,7 +1218,8 @@ impl MailApp {
                     self.task_editing = None;
                 }
                 self.calendar_run(cx, move |b| {
-                    b.complete_task(&uid, true).map(|()| "Task done".into())
+                    b.complete_task(&uid, true)
+                        .map(|()| t!("calendar-task-done").into())
                 });
             }
             Action::EditTask(uid) => {
@@ -1290,7 +1291,8 @@ impl MailApp {
             Action::DeleteTask(uid) => {
                 self.task_editing = None;
                 self.calendar_run(cx, move |b| {
-                    b.delete_task(&uid).map(|()| "Task deleted".into())
+                    b.delete_task(&uid)
+                        .map(|()| t!("calendar-task-deleted").into())
                 });
             }
             Action::ServerScheduling(on) => {
@@ -1574,7 +1576,7 @@ impl MailApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(text),
                     )
@@ -1593,7 +1595,7 @@ impl MailApp {
                     .max_w(px(420.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(t!("calendar-add-another-account")),
                     )
@@ -1646,7 +1648,7 @@ impl MailApp {
                 .max_w(px(480.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("calendar-subscribe-caption")),
                 )
@@ -1717,7 +1719,7 @@ impl MailApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .child(named),
                     )
                     .when(!f.managed_id.is_empty(), |d| {
@@ -1764,7 +1766,7 @@ impl MailApp {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(11.5))
+                        .text_size(c.ts(11.5))
                         .text_color(rgb(c.danger))
                         .child(t!(
                             "calendar-the-server-couldnt-deliver-the-invitation",
@@ -1898,7 +1900,7 @@ impl MailApp {
             div()
                 .id("event-zone-note")
                 .debug_selector(|| "event-zone-note".into())
-                .text_size(px(11.5))
+                .text_size(c.ts(11.5))
                 .text_color(rgb(c.muted))
                 .child(t!("calendar-thats-here", here = here))
                 .into_any_element(),
@@ -1936,7 +1938,7 @@ impl MailApp {
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(text),
                 )
@@ -2018,7 +2020,7 @@ impl MailApp {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("calendar-or-use-your-email-providers-signed")),
                 )
@@ -2047,7 +2049,7 @@ impl MailApp {
         let busy = self.calendar_busy;
         let label = |text: &'static str| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(c.muted))
                 .child(text)
@@ -2069,9 +2071,14 @@ impl MailApp {
                         .flex_col()
                         .gap_3()
                         .max_w(px(420.))
-                        .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
-                            "calendar-fastmail-icloud-nextcloud-radicale-mailbox-org"
-                        )))
+                        .child(
+                            div()
+                                .text_size(c.ts(12.))
+                                .text_color(rgb(c.muted))
+                                .child(t!(
+                                    "calendar-fastmail-icloud-nextcloud-radicale-mailbox-org"
+                                )),
+                        )
                         .children(self.jmap_sources(
                             "calendar-jmap",
                             Action::ConnectJmapCalendar,
@@ -2113,7 +2120,7 @@ impl MailApp {
                 .rows(self.calendar_error.clone().map(|e| {
                     div()
                         .id("calendar-error")
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .child(e)
                 }));
@@ -2254,7 +2261,7 @@ impl MailApp {
         server_rows = server_rows.rows(self.calendar_error.clone().map(|e| {
             div()
                 .id("calendar-error")
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.danger))
                 .child(e)
         }));
@@ -2314,7 +2321,7 @@ impl MailApp {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .child(cal.name.clone()),
                         )
                         .child(self.button(
@@ -2330,7 +2337,15 @@ impl MailApp {
                                 format!("calendar-delete-{}", cal.href),
                                 t!("calendar-delete"),
                                 "",
-                                Action::DeleteCalendar(cal.href.clone()),
+                                Self::ask(
+                                    t!("calendar-delete-calendar-title"),
+                                    t!(
+                                        "calendar-delete-calendar-body",
+                                        name = Self::named(&cal.name)
+                                    ),
+                                    t!("calendar-delete"),
+                                    Action::DeleteCalendar(cal.href.clone()),
+                                ),
                                 false,
                                 cx,
                             )
@@ -2374,7 +2389,7 @@ impl MailApp {
                     .id("calendar-tasks")
                     .role(Role::List)
                     .aria_label(t!("calendar-tasks"))
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -2419,13 +2434,13 @@ impl MailApp {
                                     .flex_col()
                                     .child(
                                         div()
-                                            .text_size(px(13.))
+                                            .text_size(c.ts(13.))
                                             .truncate()
                                             .child(t.event.summary.clone()),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(c.ts(11.5))
                                             .text_color(rgb(if overdue {
                                                 c.danger
                                             } else {
@@ -2473,7 +2488,7 @@ impl MailApp {
                     .role(Role::Form)
                     .aria_label(t!("calendar-edit-task"))
                     .p_4()
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -2483,7 +2498,7 @@ impl MailApp {
                     .max_w(px(480.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(c.ts(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("calendar-edit-task-2")),
                     )
@@ -2527,7 +2542,15 @@ impl MailApp {
                                 "task-delete",
                                 t!("calendar-delete"),
                                 "trash",
-                                Action::DeleteTask(uid.clone()),
+                                Self::ask(
+                                    t!("calendar-delete-task-title"),
+                                    t!(
+                                        "calendar-delete-task-body",
+                                        name = Self::named(&Self::value(&self.task_title, cx))
+                                    ),
+                                    t!("calendar-delete"),
+                                    Action::DeleteTask(uid.clone()),
+                                ),
                                 false,
                                 cx,
                             )),
@@ -2602,7 +2625,7 @@ impl MailApp {
                         t!("calendar-edit-event")
                     })
                     .p_4()
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -2612,7 +2635,7 @@ impl MailApp {
                     .max_w(px(480.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(c.ts(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if uid.is_empty() {
                                 t!("calendar-new-event-2")
@@ -2675,7 +2698,7 @@ impl MailApp {
                                 div()
                                     .id("event-free-busy-result")
                                     .flex_1()
-                                    .text_size(px(11.5))
+                                    .text_size(c.ts(11.5))
                                     .text_color(rgb(c.muted))
                                     .child(text)
                             })),
@@ -2687,7 +2710,7 @@ impl MailApp {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(c.ts(12.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(c.muted))
                                     .child(t!("calendar-remind-me")),
@@ -2724,7 +2747,7 @@ impl MailApp {
                                     .gap_1()
                                     .child(
                                         div()
-                                            .text_size(px(12.))
+                                            .text_size(c.ts(12.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(rgb(c.muted))
                                             .child(t!("calendar-this-event-repeats-change")),
@@ -2773,7 +2796,7 @@ impl MailApp {
                                     .gap_1()
                                     .child(
                                         div()
-                                            .text_size(px(12.))
+                                            .text_size(c.ts(12.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(rgb(c.muted))
                                             .child(t!("calendar-repeats")),
@@ -2821,7 +2844,15 @@ impl MailApp {
                                     "event-delete",
                                     t!("calendar-delete"),
                                     "trash",
-                                    Action::DeleteEvent(uid.clone()),
+                                    Self::ask(
+                                        t!("calendar-delete-event-title"),
+                                        t!(
+                                            "calendar-delete-event-body",
+                                            name = Self::named(&Self::value(&self.event_title, cx))
+                                        ),
+                                        t!("calendar-delete"),
+                                        Action::DeleteEvent(uid.clone()),
+                                    ),
                                     false,
                                     cx,
                                 ))
@@ -2886,7 +2917,7 @@ impl MailApp {
                 .id("calendar-events")
                 .role(Role::List)
                 .aria_label(t!("calendar-coming-events"))
-                .rounded(px(12.))
+                .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -2898,7 +2929,7 @@ impl MailApp {
                     div()
                         .px_4()
                         .py_3()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("calendar-nothing-coming-up")),
                 )
@@ -2935,14 +2966,14 @@ impl MailApp {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .truncate()
                                 .child(e.summary.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(c.ts(11.5))
                                 .text_color(rgb(c.muted))
                                 .truncate()
                                 .child(if e.location.is_empty() {

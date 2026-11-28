@@ -678,9 +678,9 @@ impl MailApp {
                 .h(px(26.))
                 .flex()
                 .items_center()
-                .rounded(px(13.))
+                .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .border_1()
                 .border_color(rgb(if on { c.accent } else { c.border }))
                 .bg(rgb(if on { c.soft } else { c.surface }))
@@ -781,7 +781,7 @@ impl MailApp {
                 div()
                     .id("tasks-error")
                     .debug_selector(|| "tasks-error".into())
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
                     .child(e)
             }));
@@ -832,7 +832,7 @@ impl MailApp {
                 .id("tasks-empty")
                 .debug_selector(|| "tasks-empty".into())
                 .py_6()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .child(text)
                 .into_any_element();
@@ -866,7 +866,7 @@ impl MailApp {
                 .id(SharedString::from(format!("tasks-group-{due:?}")))
                 .role(Role::List)
                 .aria_label(title)
-                .rounded(px(12.))
+                .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -885,7 +885,7 @@ impl MailApp {
                     .when(several, |d| {
                         d.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(if due == Due::Overdue {
                                     c.danger
@@ -1046,7 +1046,7 @@ impl MailApp {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(c.ts(13.5))
                             .truncate()
                             .child(e.summary.clone()),
                     )
@@ -1056,7 +1056,7 @@ impl MailApp {
                                 .flex()
                                 .flex_wrap()
                                 .gap_x_3()
-                                .text_size(px(11.5))
+                                .text_size(c.ts(11.5))
                                 .text_color(rgb(c.muted))
                                 .children(details),
                         )
@@ -1064,7 +1064,7 @@ impl MailApp {
                     .when(!e.description.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(c.ts(11.5))
                                 .text_color(rgb(c.muted))
                                 .truncate()
                                 .child(e.description.lines().next().unwrap_or_default().to_owned()),
@@ -1090,7 +1090,7 @@ impl MailApp {
                 .id("tasks-empty")
                 .debug_selector(|| "tasks-empty".into())
                 .py_6()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .child(t!("tasks-nothing-done"))
                 .into_any_element();
@@ -1131,14 +1131,14 @@ impl MailApp {
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(c.ts(13.))
                                 .truncate()
                                 .text_color(rgb(c.muted))
                                 .child(t.event.summary.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(c.ts(11.5))
                                 .text_color(rgb(c.muted))
                                 .child(detail),
                         ),
@@ -1171,7 +1171,7 @@ impl MailApp {
                     .id("tasks-completed")
                     .role(Role::List)
                     .aria_label(t!("tasks-completed"))
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -1201,7 +1201,7 @@ impl MailApp {
         let act = |a: TaskAction| Action::Tasks(a);
         let label = |text: &'static str| {
             div()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(c.muted))
                 .child(text)
@@ -1292,7 +1292,15 @@ impl MailApp {
                     "task-delete",
                     t!("calendar-delete"),
                     "trash",
-                    act(TaskAction::Delete(uid.clone())),
+                    Self::ask(
+                        t!("calendar-delete-task-title"),
+                        t!(
+                            "calendar-delete-task-body",
+                            name = Self::named(&Self::value(&self.tasks.title, cx))
+                        ),
+                        t!("calendar-delete"),
+                        act(TaskAction::Delete(uid.clone())),
+                    ),
                     false,
                     cx,
                 )
@@ -1305,7 +1313,7 @@ impl MailApp {
             .role(Role::Form)
             .aria_label(title.clone())
             .p_4()
-            .rounded(px(12.))
+            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.accent))
             .bg(rgb(c.raised))
@@ -1315,7 +1323,7 @@ impl MailApp {
             .max_w(px(560.))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(c.ts(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )

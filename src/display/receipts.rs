@@ -194,7 +194,7 @@ impl MailApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(px(RADIUS_SM))
             .cursor_pointer()
             .when(open, |d| d.bg(rgb(c.soft)))
             .hover(move |s| s.bg(rgb(c.border)))
@@ -229,7 +229,7 @@ impl MailApp {
             div()
                 .id("summary-receipts-count")
                 .debug_selector(|| "summary-receipts-count".into())
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(if spent.is_empty() {
                     t!("receipts-in-all", count = count)
@@ -262,7 +262,7 @@ impl MailApp {
             .max_w_full()
             .flex()
             .flex_col()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.surface))
@@ -279,7 +279,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("receipts-receipts")),
                     )
@@ -295,7 +295,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(icon_el("receipt", 18., c.border))
                         .child(self.receipts_empty_text()),
@@ -320,7 +320,7 @@ impl MailApp {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(if count > shown {
                                     t!("receipts-of", shown = shown, count = count)
@@ -390,7 +390,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(c.ts(12.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(l.merchant.clone()),
                         ),
@@ -401,7 +401,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(name),
                         )
@@ -410,7 +410,7 @@ impl MailApp {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(detail.join(" · ")),
                     ),
@@ -435,7 +435,7 @@ impl MailApp {
             .text_color(rgb(if refund { c.accent } else { c.text }))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(match &l.receipt.total {
                         Some(total) if refund => format!("+{}", total.show()),
@@ -444,7 +444,7 @@ impl MailApp {
                     }),
             )
             .when(refund, |d| {
-                d.child(div().text_size(px(10.)).child(t!("summary-refund")))
+                d.child(div().text_size(c.ts(10.)).child(t!("summary-refund")))
             })
             .into_any_element()
     }
@@ -470,7 +470,7 @@ impl MailApp {
                     .child(icon_el("receipt", 16., c.accent))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(c.ts(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("receipts-receipts")),
                     )
@@ -521,7 +521,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(spinner(12., c.muted))
                         .child(t!("receipts-searching-emails")),
@@ -547,10 +547,10 @@ impl MailApp {
                     .flex_col()
                     .items_center()
                     .gap_2()
-                    .rounded(px(10.))
+                    .rounded(px(RADIUS_MD))
                     .border_1()
                     .border_color(rgb(c.border))
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .text_color(rgb(c.muted))
                     .child(icon_el("receipt", 28., c.border))
                     .child(
@@ -569,11 +569,16 @@ impl MailApp {
         let c = self.colors();
         div()
             .pt_3()
-            .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
-                "receipts-found-in-emails-on-this-device",
-                shown = fmt_count(self.receipts_scanned),
-                count = self.receipts_scanned
-            )))
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(t!(
+                        "receipts-found-in-emails-on-this-device",
+                        shown = fmt_count(self.receipts_scanned),
+                        count = self.receipts_scanned
+                    )),
+            )
             .into_any_element()
     }
 
@@ -687,7 +692,7 @@ impl MailApp {
             .border_l_1()
             .border_r_1()
             .border_color(rgb(c.border))
-            .when(last, |d| d.border_b_1().rounded_b(px(10.)))
+            .when(last, |d| d.border_b_1().rounded_b(px(RADIUS_MD)))
             .child(row)
             .into_any_element()
     }
@@ -714,11 +719,11 @@ impl MailApp {
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
-            .rounded_t(px(10.))
+            .rounded_t(px(RADIUS_MD))
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
@@ -729,7 +734,7 @@ impl MailApp {
                             "summary-receipts-month-total-{m}"
                         )))
                         .debug_selector(move || format!("summary-receipts-month-total-{m}"))
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(show_totals(&spent)),
                 )
@@ -800,7 +805,7 @@ impl MailApp {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(c.ts(13.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(l.merchant.clone()),
                             )
@@ -827,7 +832,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
                                 .child(name),
                         )
@@ -836,14 +841,14 @@ impl MailApp {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .child(self.hide_codes_in(&l.emails[0].subject).into_owned()),
                     )
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .child(detail.join(" · ")),
                     ),
@@ -904,7 +909,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .when(minor, |d| {
                         d.pt(px(2.)).border_t_1().border_color(rgb(c.border))
                     })

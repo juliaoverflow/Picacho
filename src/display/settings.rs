@@ -62,7 +62,7 @@ impl MailApp {
                 .when(!phone, |d| d.flex_wrap())
                 .when(phone, |d| d.overflow_x_scroll())
                 .gap(px(3.))
-                .rounded(px(10.))
+                .rounded(px(RADIUS_MD))
                 .bg(rgb(c.bg))
                 .border_1()
                 .border_color(rgb(c.border))
@@ -88,21 +88,21 @@ impl MailApp {
                                 .tab_stop(true)
                                 .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
                                 .flex_1()
-                                .when(!phone, |d| d.min_w(px(76.)).h(px(28.)).text_size(px(12.)))
+                                .when(!phone, |d| d.min_w(px(76.)).h(px(28.)).text_size(c.ts(12.)))
                                 // Each choice keeps its whole label; they share
                                 // what room is left.
                                 .when(phone, |d| {
                                     d.flex_shrink_0()
                                         .h(px(36.))
                                         .px_3()
-                                        .text_size(px(14.))
+                                        .text_size(c.ts(14.))
                                         .whitespace_nowrap()
                                 })
                                 .px_2()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(7.))
+                                .rounded(px(RADIUS_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .cursor_pointer()
                                 .when(active, |d| {
@@ -128,48 +128,59 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
+        // A phone's switch is the size of the system's, and the area that
+        // takes a tap is a whole touch target tall. The track is the one
+        // every switch draws (`switch_track`), its knob sliding when flipped.
+        let size = if self.mobile.on {
+            (51., 31.)
+        } else {
+            (38., 22.)
+        };
+        let id: SharedString = id.into();
+        let track = switch_track(on, size, self.switch_slide(&id), c);
+        let flipped = id.clone();
         div()
-            .id(SharedString::from(id))
+            .id(id)
             .role(Role::Switch)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .focusable()
             .tab_stop(true)
             .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
-            .w(px(38.))
-            .h(px(22.))
             .flex_shrink_0()
-            .rounded_full()
-            .p(px(3.))
             .flex()
-            .when(on, |d| d.justify_end())
-            .bg(rgb(if on { c.accent } else { c.border }))
+            .items_center()
+            .justify_center()
+            .rounded_full()
             .cursor_pointer()
-            .child(
-                div()
-                    .size(px(16.))
-                    .rounded_full()
-                    .bg(rgb(0xffffff))
-                    .shadow_sm(),
-            )
-            .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
+            .when(self.mobile.on, |d| {
+                d.h(px(super::mobile::TOUCH))
+                    .min_w(px(super::mobile::TOUCH))
+            })
+            .child(track)
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.flip_switch(flipped.clone());
+                this.handle(action.clone(), w, cx)
+            }))
     }
     /// A setting's name, with a short caption under it when there is one.
-    fn setting_label(&self, title: &str, caption: &str) -> Div {
+    pub(super) fn setting_label(&self, title: &str, caption: &str) -> Div {
         let c = self.colors();
+        // A phone's pages read at its size, as the list of pages does.
+        let (title_size, caption_size) = (self.ts(13.), self.ts(12.));
         div()
             .flex()
             .flex_col()
             .gap(px(2.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(title_size)
                     .font_weight(FontWeight::MEDIUM)
                     .child(title.to_owned()),
             )
             .when(!caption.is_empty(), |d| {
                 d.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(caption_size)
                         .text_color(rgb(c.muted))
                         .child(caption.to_owned()),
                 )
@@ -216,7 +227,7 @@ impl MailApp {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -308,7 +319,7 @@ impl MailApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(text),
             )
@@ -333,7 +344,7 @@ impl MailApp {
         let c = self.colors();
         div()
             .px_1()
-            .text_size(px(11.))
+            .text_size(c.ts(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(c.muted))
             .child(title.to_uppercase())
@@ -367,9 +378,9 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_SM))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(c.ts(13.))
             .when(active, |d| d.bg(rgb(c.soft)).text_color(rgb(c.text)))
             .when(!active, |d| {
                 d.text_color(rgb(c.muted))
@@ -451,7 +462,7 @@ impl MailApp {
             .child(self.settings_nav(
                 "settings-calendar".into(),
                 t!("settings-calendar").into(),
-                icon_el("clock", 15., c.muted).into_any_element(),
+                icon_el("calendar", 15., c.muted).into_any_element(),
                 Page::Calendar,
                 cx,
             ))
@@ -512,7 +523,7 @@ impl MailApp {
                         .mt_3()
                         .mb_1()
                         .px_2()
-                        .text_size(px(11.))
+                        .text_size(c.ts(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(c.muted))
                         .child("MAILBOXES"),
@@ -537,9 +548,9 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .hover(move |s| s.bg(rgb(c.surface)).text_color(rgb(c.text)))
                 .child(icon_el("plus", 15., c.muted))
@@ -806,7 +817,7 @@ impl MailApp {
                                     .child(
                                         div()
                                             .flex_1()
-                                            .text_size(px(13.))
+                                            .text_size(c.ts(13.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .child(t!("settings-about-picacho")),
                                     )
@@ -858,7 +869,7 @@ impl MailApp {
             .w_full()
             .min_w_0()
             .p_3()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(tone))
             .flex()
@@ -869,7 +880,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .text_color(rgb(tone))
                     .child(icon_el("warning", 16., tone))
                     .child(if critical {
@@ -889,7 +900,7 @@ impl MailApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .child(div().font_weight(FontWeight::MEDIUM).child(label))
                     .child(
                         div()
@@ -1303,7 +1314,7 @@ impl MailApp {
                                             .h_full(),
                                         ),
                                 )
-                                .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(
+                                .child(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
                                     t!("settings-markdown-bold-links-https-pictures-https"),
                                 )),
                         )
@@ -1374,14 +1385,14 @@ impl MailApp {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(17.))
+                            .text_size(c.ts(17.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(a.label().to_owned()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.muted))
                             .truncate()
                             .child(if a.gmail_api() {
@@ -1964,7 +1975,7 @@ impl MailApp {
             Some(Ok(found)) if found.is_empty() => {
                 list = list.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.muted))
                         .child(t!("settings-nothing-else-is-shared-with-this")),
                 );
@@ -2001,7 +2012,7 @@ impl MailApp {
             Some(Err(e)) => {
                 list = list.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .child(e.clone()),
                 );
@@ -2076,7 +2087,7 @@ impl MailApp {
                     .gap_3()
                     .px_3()
                     .py_2()
-                    .rounded(px(9.))
+                    .rounded(px(RADIUS_MD))
                     .border_1()
                     .border_color(rgb(c.border))
                     .child(
@@ -2087,14 +2098,14 @@ impl MailApp {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(c.ts(13.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
                                     .child(identity.email.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(c.ts(12.))
                                     .text_color(rgb(c.muted))
                                     .truncate()
                                     .child(caption),
@@ -2168,7 +2179,7 @@ impl MailApp {
                 .min_w(px(140.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(c.muted))
                         .child(label.to_owned()),
@@ -2187,7 +2198,7 @@ impl MailApp {
             .flex_col()
             .gap_3()
             .p_3()
-            .rounded(px(10.))
+            .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -2247,7 +2258,7 @@ impl MailApp {
                 div()
                     .id("identity-error")
                     .debug_selector(|| "identity-error".into())
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
                     .child(error.clone()),
             );
@@ -2495,7 +2506,7 @@ impl MailApp {
                     .max_h_full()
                     .flex()
                     .flex_col()
-                    .rounded(px(18.))
+                    .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.surface))
@@ -2513,7 +2524,7 @@ impl MailApp {
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_size(px(15.))
+                                    .text_size(c.ts(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title),
                             )
@@ -2648,7 +2659,7 @@ impl Render for SettingsWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .active(|s| s.opacity(0.75))
@@ -2664,7 +2675,7 @@ impl Render for SettingsWindow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(c.ts(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("settings-settings")),
             )
@@ -2688,7 +2699,7 @@ impl Render for SettingsWindow {
             .bg(rgb(c.surface))
             .text_color(rgb(c.text))
             .font_family(".SystemUIFont")
-            .text_size(px(14.))
+            .text_size(c.ts(14.))
             .on_action(cx.listener(|this, _: &Close, w, cx| {
                 // Escape closes a menu or the pictures first, then the window.
                 let closed = this.app.update(cx, |app, cx| {
@@ -2710,7 +2721,7 @@ impl Render for SettingsWindow {
                         .py_2()
                         .border_t_1()
                         .border_color(rgb(c.border))
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(if error { c.danger } else { c.accent }))
                         .child(status),
                 )

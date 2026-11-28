@@ -40,7 +40,7 @@ impl MailApp {
             div()
                 .px_4()
                 .py_3()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(t!("security-keys-none-yet"))
                 .into_any_element()
@@ -64,14 +64,14 @@ impl MailApp {
             None => None,
             Some(Err(e)) => Some(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
                     .child(e.clone())
                     .into_any_element(),
             ),
             Some(Ok(found)) if found.is_empty() => Some(
                 div()
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .child(t!("security-keys-no-new-cards"))
                     .into_any_element(),
@@ -92,10 +92,10 @@ impl MailApp {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.))
+                                    .text_size(c.ts(12.))
                                     .child(card.name.clone())
                                     .child(
-                                        div().text_size(px(11.)).text_color(rgb(c.muted)).child(
+                                        div().text_size(c.ts(11.)).text_color(rgb(c.muted)).child(
                                             match card.tries {
                                                 Some(tries) => t!(
                                                     "security-keys-card-facts",
@@ -187,7 +187,7 @@ impl MailApp {
             .child(self.section(t!("security-keys-title")))
             .child(
                 div()
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -200,7 +200,7 @@ impl MailApp {
                     div()
                         .id("security-key-error")
                         .role(Role::Alert)
-                        .text_size(px(12.))
+                        .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .child(e),
                 )
@@ -246,14 +246,14 @@ impl MailApp {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .truncate()
                             .child(k.name.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .truncate()
                             .child(
@@ -312,7 +312,7 @@ impl MailApp {
                 .debug_selector(|| "security-key-needed".into())
                 .mb_4()
                 .p_3()
-                .rounded(px(10.))
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -324,7 +324,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(13.))
+                        .text_size(c.ts(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(icon_el("lock", 14., c.accent))
                         .child(t!("security-keys-message-needs-key")),
@@ -356,7 +356,7 @@ impl MailApp {
                         div()
                             .id("security-key-reader-error")
                             .role(Role::Alert)
-                            .text_size(px(12.))
+                            .text_size(c.ts(12.))
                             .text_color(rgb(c.danger))
                             .child(e),
                     )

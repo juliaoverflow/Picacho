@@ -198,7 +198,7 @@ impl MailApp {
             .debug_selector(move || selector)
             .size(px(22.))
             .flex_shrink_0()
-            .rounded(px(4.))
+            .rounded(px(RADIUS_XS))
             .bg(rgb(c.bg))
             .flex()
             .items_center()
@@ -235,7 +235,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().text_size(px(13.)).child(a.email.clone()))
+                .child(div().text_size(self.ts(13.)).child(a.email.clone()))
                 .child(step)
                 .into_any_element();
         }
@@ -251,10 +251,10 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(13.)).child(a.email.clone()))
+            .child(div().text_size(self.ts(13.)).child(a.email.clone()))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(self.ts(12.))
                     .text_color(rgb(self.colors().muted))
                     .child(if browser {
                         t!("accounts-sign-in-with-the-same-email")
@@ -271,7 +271,7 @@ impl MailApp {
             })
             .when_some(
                 a.service.password_help().filter(|_| !browser),
-                |d, (help, _)| d.child(div().text_size(px(12.)).child(help)),
+                |d, (help, _)| d.child(div().text_size(self.ts(12.)).child(help)),
             )
             .when_some(switchable, |d, what| {
                 d.child(div().flex().child(if browser {

@@ -858,7 +858,7 @@ impl MailApp {
             .child(icon_el("paperclip", 18., c.accent))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(c.ts(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("attachments-attachments")),
             )
@@ -893,7 +893,7 @@ impl MailApp {
                 .gap_1()
                 .rounded_full()
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .bg(rgb(if on { c.soft } else { c.surface }))
                 .text_color(rgb(if on { c.text } else { c.muted }))
@@ -918,11 +918,11 @@ impl MailApp {
                 .flex_shrink_0()
                 .items_center()
                 .gap_1()
-                .rounded(px(8.))
+                .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(rgb(c.border))
                 .cursor_pointer()
-                .text_size(px(12.5))
+                .text_size(c.ts(12.5))
                 .text_color(rgb(c.text))
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(div().max_w(px(260.)).truncate().child(label))
@@ -1040,7 +1040,7 @@ impl MailApp {
                     .items_center()
                     .gap_2()
                     .min_h(px(28.))
-                    .text_size(px(12.))
+                    .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
                     .map(|d| {
                         if picked > 0 {
@@ -1068,7 +1068,7 @@ impl MailApp {
                                     cx,
                                 )
                                 .h(px(28.))
-                                .text_size(px(12.)),
+                                .text_size(c.ts(12.)),
                             )
                             .child(self.link(
                                 "attachments-pick-none",
@@ -1096,7 +1096,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(11.5))
+                        .text_size(c.ts(11.5))
                         .text_color(rgb(c.muted))
                         .child(icon_el("info", 13., c.muted))
                         .child(t!(
@@ -1123,7 +1123,7 @@ impl MailApp {
                 .justify_center()
                 .gap_2()
                 .p_8()
-                .text_size(px(13.))
+                .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
                 .child(if self.library.loading {
                     spinner(20., c.muted).into_any_element()
@@ -1224,7 +1224,7 @@ impl MailApp {
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS_SM))
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon_el(
                         if picked { "square-check" } else { "square" },
@@ -1247,14 +1247,14 @@ impl MailApp {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(c.ts(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .truncate()
                             .child(name),
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(c.ts(11.5))
                             .text_color(rgb(c.muted))
                             .truncate()
                             .child(detail),
@@ -1267,7 +1267,7 @@ impl MailApp {
                     .flex_shrink_0()
                     .items_end()
                     .gap(px(2.))
-                    .text_size(px(11.5))
+                    .text_size(c.ts(11.5))
                     .text_color(rgb(c.muted))
                     .child(date_short(m.date))
                     .child(human_size(a.size as u64)),
@@ -1297,7 +1297,7 @@ impl MailApp {
                 .items_center()
                 .gap_2()
                 .py_8()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(spinner(18., c.muted))
                 .child(t!("attachments-loading-preview"))
@@ -1316,9 +1316,9 @@ impl MailApp {
                 .id("attachment-preview-text")
                 .debug_selector(|| "attachment-preview-text".into())
                 .p_3()
-                .rounded_lg()
+                .rounded(px(RADIUS_SM))
                 .bg(rgb(c.raised))
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .line_height(relative(1.5))
                 .whitespace_normal()
                 .children(
@@ -1334,14 +1334,14 @@ impl MailApp {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(icon_el(item.kind().icon(), 32., c.border))
                 .child(t!("attachments-no-preview"))
                 .into_any_element(),
             Preview::Failed(_, why) => div()
                 .py_4()
-                .text_size(px(12.))
+                .text_size(c.ts(12.))
                 .text_color(rgb(c.danger))
                 .child(why.clone())
                 .into_any_element(),
@@ -1373,7 +1373,7 @@ impl MailApp {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(14.))
+                                    .text_size(c.ts(14.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .whitespace_normal()
                                     .child(a.name.clone()),
@@ -1394,7 +1394,7 @@ impl MailApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(c.ts(11.5))
                             .text_color(rgb(c.muted))
                             .child(format!(
                                 "{} · {}",
@@ -1402,10 +1402,10 @@ impl MailApp {
                                 kind_label(item.kind())
                             )),
                     )
-                    .child(div().text_size(px(12.)).truncate().child(who))
+                    .child(div().text_size(c.ts(12.)).truncate().child(who))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(c.ts(11.5))
                             .text_color(rgb(c.muted))
                             .truncate()
                             .child(format!("{} · {}", date_full(m.date), m.subject)),

@@ -567,9 +567,16 @@ impl MailApp {
             ComposerEvent::Close => {
                 composer.update(cx, |c, cx| c.save_now(cx));
                 let account = composer.read(cx).draft.account.clone();
+                // A phone's composer covers the screen, so closing it says
+                // where the draft went (a desktop's button says Save and
+                // close).
+                let kept = self.mobile.on && !composer.read(cx).draft.is_empty();
                 self.close_composer(&composer, cx);
                 self.refresh_drafts(cx);
                 self.sync_drafts_soon(&account, cx);
+                if kept {
+                    self.notice(t!("compose-saved-to-drafts"), false, cx);
+                }
             }
             ComposerEvent::Discard => {
                 let (id, account) = {
@@ -1439,7 +1446,7 @@ impl MailApp {
                                     .id(("composer-max", composer.entity_id().as_u64()))
                                     .debug_selector(|| "compose-panel".into())
                                     .size_full()
-                                    .rounded(px(14.))
+                                    .rounded(px(RADIUS_LG))
                                     .border_1()
                                     .border_color(rgb(c.border))
                                     .shadow_2xl()
@@ -1482,8 +1489,8 @@ impl MailApp {
                     .h(px(h))
                     .occlude()
                     .on_mouse_down(MouseButton::Left, swallow_press)
-                    .when(minimized, |d| d.rounded_t(px(10.)))
-                    .when(!minimized, |d| d.rounded(px(14.)))
+                    .when(minimized, |d| d.rounded_t(px(RADIUS_MD)))
+                    .when(!minimized, |d| d.rounded(px(RADIUS_LG)))
                     .border_1()
                     .border_color(rgb(c.border))
                     .shadow_2xl()
@@ -1493,12 +1500,21 @@ impl MailApp {
             );
         }
         if let Some(out_toast) = self.outbox_toast(cx) {
-            out.push(out_toast);
+            out.push(
+                div()
+                    .absolute()
+                    .bottom_5()
+                    .left_5()
+                    .child(out_toast)
+                    .into_any_element(),
+            );
         }
         out
     }
 
-    /// "Sending…" with Undo while a message waits out its delay.
+    /// "Sending…" with Undo while a message waits out its delay. Where it
+    /// goes is the caller's: a desktop's lower left corner, or centered
+    /// above a phone's bottom bar.
     pub(super) fn outbox_toast(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let c = self.colors();
         let last = self.outbox.last()?;
@@ -1508,21 +1524,25 @@ impl MailApp {
             div()
                 .id("outbox-toast")
                 .debug_selector(|| "outbox-toast".into())
-                .absolute()
-                .bottom_5()
-                .left_5()
-                .h(px(44.))
+                .h(px(if self.mobile.on {
+                    super::mobile::TOUCH + 8.
+                } else {
+                    44.
+                }))
                 .pl_4()
                 .pr_2()
                 .flex()
                 .items_center()
                 .gap_3()
-                .rounded_lg()
-                .bg(rgb(c.text))
-                .text_color(rgb(c.bg))
+                .rounded(px(RADIUS_SM))
+                // The notice toast's look, so the two read as one kind.
+                .bg(rgb(c.raised))
+                .border_1()
+                .border_color(rgb(c.border))
+                .text_color(rgb(c.text))
                 .shadow_lg()
-                .text_size(px(13.))
-                .child(spinner(14., c.bg))
+                .text_size(c.ts(13.))
+                .child(spinner(14., c.muted))
                 .child(if count > 1 {
                     t!("compose-sending-messages", count = count)
                 } else {
@@ -1533,13 +1553,19 @@ impl MailApp {
                         div()
                             .id("undo-send")
                             .debug_selector(|| "undo-send".into())
+                            .role(Role::Button)
+                            .aria_label(t!("compose-undo"))
                             .px_3()
-                            .h(px(30.))
+                            .h(px(if self.mobile.on {
+                                super::mobile::TOUCH
+                            } else {
+                                30.
+                            }))
                             .flex()
                             .items_center()
-                            .rounded(px(7.))
+                            .rounded(px(RADIUS_SM))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(c.soft))
+                            .text_color(rgb(c.accent))
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.8))
                             .child(t!("compose-undo"))
