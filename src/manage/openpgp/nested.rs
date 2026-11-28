@@ -66,7 +66,7 @@ fn stronger(outer: Signature, inner: Signature) -> Signature {
         match s {
             Signature::None => 0,
             Signature::UnknownKey => 1,
-            Signature::Good(_) | Signature::OtherSender(_) => 2,
+            Signature::Good(_) | Signature::OtherSender(_) | Signature::Unconfirmed(_) => 2,
             Signature::Bad => 3,
         }
     }
