@@ -543,6 +543,28 @@ enum Reach {
     /// The account's own EWS server. Basic is sent there, over TLS only,
     /// when the account chose it (`Account::ews_basic`).
     Server,
+    /// A server Autodiscover asks that isn't trusted with any sign-in: the
+    /// address's bare domain (or its `www.`), usually a website, often
+    /// hosted by someone else. Asked without one, so no token, NTLM answer
+    /// or Kerberos ticket reaches it; a 401 there is just no answer.
+    Anonymous,
+}
+
+/// The way Autodiscover asks at `url` for an address in `domain`: signed
+/// in, except at the domain itself or its `www.`. Outlook's habit of
+/// signing in there handed Exchange passwords and tokens to whoever hosts
+/// the website (Guardicore, 2021).
+fn autodiscover_reach(url: &str, domain: &str) -> Reach {
+    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+    let host = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()))
+        .unwrap_or_default();
+    if host.is_empty() || host == domain || host == format!("www.{domain}") {
+        Reach::Anonymous
+    } else {
+        Reach::Autodiscover
+    }
 }
 
 /// The server offers only Basic sign-in, which sends the password itself,
@@ -614,6 +636,10 @@ fn send(
         }
         Ok(r)
     };
+    if reach == Reach::Anonymous {
+        // No sign-in at all, and a refusal isn't an error of the account's.
+        return request(None, true);
+    }
     let host = url::Url::parse(url)?.host_str().unwrap_or_default().to_owned();
     match auth {
         Auth::Basic { user, password } => {
@@ -1647,12 +1673,13 @@ fn autodiscover_with(email: &str, auth: &Auth, tls: native_tls::TlsConnector, pl
             asked.push(format!("{address} {url}"));
             // A connection's binding is its own server's.
             let binding = Binding::default();
-            let found = match post(&http, &url, auth, "text/xml; charset=utf-8", pox_request(&address).as_bytes(), &binding, Reach::Autodiscover) {
+            let reach = autodiscover_reach(&url, &domain);
+            let found = match post(&http, &url, auth, "text/xml; charset=utf-8", pox_request(&address).as_bytes(), &binding, reach) {
                 Ok((200, body)) => match pox_answer(&String::from_utf8_lossy(&body)) {
-                    Found::Nothing => soap_autodiscover(&http, &url, auth, &address, &binding),
+                    Found::Nothing => soap_autodiscover(&http, &url, auth, &address, &binding, reach),
                     found => found,
                 },
-                Ok(_) => soap_autodiscover(&http, &url, auth, &address, &binding),
+                Ok(_) => soap_autodiscover(&http, &url, auth, &address, &binding, reach),
                 Err(e) if e.downcast_ref::<AccessFailure>().is_some() => {
                     refused = Some(e);
                     Found::Nothing
@@ -1742,7 +1769,7 @@ fn pox_answer(xml: &str) -> Found {
     }
 }
 /// SOAP Autodiscover (GetUserSettings) at the server POX was asked of.
-fn soap_autodiscover(http: &reqwest::blocking::Client, pox_url: &str, auth: &Auth, address: &str, binding: &Binding) -> Found {
+fn soap_autodiscover(http: &reqwest::blocking::Client, pox_url: &str, auth: &Auth, address: &str, binding: &Binding, reach: Reach) -> Found {
     let Some(base) = pox_url.strip_suffix("autodiscover.xml") else { return Found::Nothing };
     let url = format!("{base}autodiscover.svc");
     let request = format!(
@@ -1750,7 +1777,7 @@ fn soap_autodiscover(http: &reqwest::blocking::Client, pox_url: &str, auth: &Aut
         esc(&url),
         esc(address)
     );
-    match post(http, &url, auth, "text/xml; charset=utf-8", request.as_bytes(), binding, Reach::Autodiscover) {
+    match post(http, &url, auth, "text/xml; charset=utf-8", request.as_bytes(), binding, reach) {
         Ok((200, body)) => soap_answer(&String::from_utf8_lossy(&body)),
         _ => Found::Nothing,
     }
