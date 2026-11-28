@@ -850,7 +850,9 @@ fn pop3_starttls_top_headers_and_login_delay() -> Result<()> {
                 }
                 c if c.starts_with("RETR ") => {
                     let n = c.split(' ').nth(1).unwrap();
-                    format!("+OK\r\nSubject: Message {n}\r\nFrom: a@example.com\r\n\r\nThe whole text.\r\n.\r\n")
+                    format!(
+                        "+OK\r\nSubject: Message {n}\r\nFrom: a@example.com\r\n\r\nThe whole text.\r\n.\r\n"
+                    )
                 }
                 "QUIT" => return,
                 other => panic!("Unexpected POP3 command: {other}"),
@@ -871,7 +873,10 @@ fn pop3_starttls_top_headers_and_login_delay() -> Result<()> {
     let first = b.store.message(&format!("{}:pop:one", a.id))?.unwrap();
     assert_eq!(first.subject, "Message 1");
     assert!(first.body.is_none() && b.store.raw(&first.id)?.is_none());
-    assert_eq!(b.store.message(&format!("{}:pop:two", a.id))?.unwrap().size, 4000);
+    assert_eq!(
+        b.store.message(&format!("{}:pop:two", a.id))?.unwrap().size,
+        4000
+    );
     // Opening it downloads it whole, by its UIDL identity.
     let read = b.read(&a, &first)?;
     assert!(read.body.unwrap().contains("The whole text."));
@@ -879,13 +884,24 @@ fn pop3_starttls_top_headers_and_login_delay() -> Result<()> {
     // The server asks to wait: background work pauses, the sign-in isn't
     // called wrong.
     let error = b.catalog(&a, Folder::Inbox, 50).unwrap_err();
-    assert!(error.downcast_ref::<crate::manage::status::Throttled>().is_some(), "{error:#}");
+    assert!(
+        error
+            .downcast_ref::<crate::manage::status::Throttled>()
+            .is_some(),
+        "{error:#}"
+    );
     assert!(error.downcast_ref::<AccessFailure>().is_none(), "{error:#}");
     let seen = seen.lock().unwrap();
     assert!(seen.iter().any(|c| c == "TOP 1 0"), "{seen:?}");
-    assert_eq!(seen.iter().filter(|c| c.starts_with("RETR")).count(), 1, "{seen:?}");
+    assert_eq!(
+        seen.iter().filter(|c| c.starts_with("RETR")).count(),
+        1,
+        "{seen:?}"
+    );
     assert!(
-        seen.iter().filter(|c| c.starts_with("plain ")).all(|c| c == "plain CAPA" || c == "plain STLS"),
+        seen.iter()
+            .filter(|c| c.starts_with("plain "))
+            .all(|c| c == "plain CAPA" || c == "plain STLS"),
         "{seen:?}"
     );
     drop(server);
@@ -914,11 +930,16 @@ fn pop3_login_delay_and_pipelined_headers() -> Result<()> {
                 return;
             }
             // How many commands had arrived together with this one.
-            let together = r.buffer().split(|b| *b == b'\n').filter(|l| !l.is_empty()).count();
+            let together = r
+                .buffer()
+                .split(|b| *b == b'\n')
+                .filter(|l| !l.is_empty())
+                .count();
             let command = line.trim_end().to_owned();
             log.lock().unwrap().push(format!("{command} +{together}"));
             let reply = match command.as_str() {
-                "CAPA" => "+OK\r\nUSER\r\nTOP\r\nUIDL\r\nPIPELINING\r\nLOGIN-DELAY 900\r\n.\r\n".to_owned(),
+                "CAPA" => "+OK\r\nUSER\r\nTOP\r\nUIDL\r\nPIPELINING\r\nLOGIN-DELAY 900\r\n.\r\n"
+                    .to_owned(),
                 c if c.starts_with("USER ") || c.starts_with("PASS ") => "+OK\r\n".to_owned(),
                 "UIDL" => "+OK\r\n1 one\r\n2 two\r\n3 three\r\n.\r\n".to_owned(),
                 "LIST" => "+OK\r\n1 100\r\n2 100\r\n3 100\r\n.\r\n".to_owned(),
@@ -944,7 +965,11 @@ fn pop3_login_delay_and_pipelined_headers() -> Result<()> {
         .expect("paused for LOGIN-DELAY");
     assert!(throttled.until >= chrono::Utc::now().timestamp() + 800);
     let seen = seen.lock().unwrap();
-    assert_eq!(seen.iter().filter(|c| c.starts_with("USER ")).count(), 1, "{seen:?}");
+    assert_eq!(
+        seen.iter().filter(|c| c.starts_with("USER ")).count(),
+        1,
+        "{seen:?}"
+    );
     // The TOPs went in one write, so the first was read with the others
     // already there (one TLS record; the server reads them together).
     let tops: Vec<&String> = seen.iter().filter(|c| c.starts_with("TOP ")).collect();

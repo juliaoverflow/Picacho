@@ -80,8 +80,14 @@ fn inner_bounds(
     // are left off edges that are tiled.
     let border = if outlined { px(2.) } else { px(1.) };
     let side = |inset: Pixels, tiled: bool| inset + if tiled { px(0.) } else { border };
-    let (left, right) = (side(shadow.left, tiling.left), side(shadow.right, tiling.right));
-    let (top, bottom) = (side(shadow.top, tiling.top), side(shadow.bottom, tiling.bottom));
+    let (left, right) = (
+        side(shadow.left, tiling.left),
+        side(shadow.right, tiling.right),
+    );
+    let (top, bottom) = (
+        side(shadow.top, tiling.top),
+        side(shadow.bottom, tiling.bottom),
+    );
     Bounds::new(
         point(left, top),
         size(
@@ -185,8 +191,13 @@ pub(super) fn client_titlebar(
     let maximized = w.is_maximized();
     bar.when(available.minimize, |bar| {
         bar.child(
-            control("window-minimize", "window-minimize", t!("window-minimize"), c)
-                .on_click(|_, w, _| w.minimize_window()),
+            control(
+                "window-minimize",
+                "window-minimize",
+                t!("window-minimize"),
+                c,
+            )
+            .on_click(|_, w, _| w.minimize_window()),
         )
     })
     .when(available.maximize, |bar| {
@@ -198,7 +209,11 @@ pub(super) fn client_titlebar(
                 } else {
                     "window-maximize"
                 },
-                if maximized { t!("window-restore") } else { t!("window-maximize") },
+                if maximized {
+                    t!("window-restore")
+                } else {
+                    t!("window-maximize")
+                },
                 c,
             )
             .on_click(|_, w, _| w.zoom_window()),
@@ -290,8 +305,13 @@ pub(super) fn detached_titlebar(
         return bar
             .window_control_area(WindowControlArea::Drag)
             .child(
-                control("window-minimize", "window-minimize", t!("window-minimize"), c)
-                    .window_control_area(WindowControlArea::Min),
+                control(
+                    "window-minimize",
+                    "window-minimize",
+                    t!("window-minimize"),
+                    c,
+                )
+                .window_control_area(WindowControlArea::Min),
             )
             .child(
                 control(

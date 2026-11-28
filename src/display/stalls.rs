@@ -6,9 +6,11 @@
 //! thread, then again each second it stays stuck, and notes how long the
 //! stall lasted once it ends. Everything goes to `/tmp/picacho-stalls.txt`
 //! (or `PICACHO_STALLS_FILE`). Picacho lets `eu-stack` look at it
-//! (`PR_SET_PTRACER`) only while this is on. Build with symbols to read the
-//! stacks: `CARGO_PROFILE_RELEASE_STRIP=false
-//! CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release`.
+//! (`PR_SET_PTRACER`) only while this is on, which lets any process of the
+//! user read its memory: so it is built only with the `stalls` feature, never
+//! into releases. Build with symbols to read the stacks:
+//! `CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+//! cargo build --release --features stalls`.
 use gpui::App;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,12 +39,31 @@ pub(super) fn start(cx: &mut App) {
     let path = std::env::var_os("PICACHO_STALLS_FILE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("picacho-stalls.txt"));
+    // Not through a link someone else left at that shared path, and
+    // readable only by this user.
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!(
+                "Picacho: couldn't write window stalls to {}: {e}",
+                path.display()
+            );
+            return;
+        }
+    };
     // Safety: allows any process of this user to trace this one, which
     // eu-stack (started below, not our parent) needs under Yama.
     unsafe {
         libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY, 0, 0, 0);
     }
-    let _ = std::fs::write(&path, "");
     eprintln!("Picacho: writing window stalls to {}", path.display());
     BEAT.store(now().max(1), Ordering::Relaxed);
     cx.spawn(async move |cx| {
@@ -55,14 +76,12 @@ pub(super) fn start(cx: &mut App) {
     let pid = std::process::id().to_string();
     let _ = std::thread::Builder::new()
         .name("picacho-stalls".into())
-        .spawn(move || watch(&pid, &path));
+        .spawn(move || watch(&pid, file));
 }
 
-fn watch(pid: &str, path: &std::path::Path) {
-    let write = |text: &str| {
-        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
-            let _ = f.write_all(text.as_bytes());
-        }
+fn watch(pid: &str, mut file: std::fs::File) {
+    let mut write = |text: &str| {
+        let _ = file.write_all(text.as_bytes());
     };
     // The beat the current stall started after, and when its stack was
     // last taken.
@@ -73,7 +92,10 @@ fn watch(pid: &str, path: &std::path::Path) {
         let late = at.saturating_sub(beat);
         match stalled {
             Some((from, _)) if beat != from => {
-                write(&format!("-- stall ended after {} ms\n\n", beat.saturating_sub(from)));
+                write(&format!(
+                    "-- stall ended after {} ms\n\n",
+                    beat.saturating_sub(from)
+                ));
                 stalled = None;
             }
             Some((from, taken)) if at.saturating_sub(taken) >= AGAIN => {
@@ -98,5 +120,8 @@ fn stack(pid: &str, at: u64, late: u64) -> String {
         Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
         Err(e) => format!("(eu-stack couldn't run: {e})\n"),
     };
-    format!("== {:.1} s after launch, window thread stuck for {late} ms\n{body}", at as f64 / 1000.)
+    format!(
+        "== {:.1} s after launch, window thread stuck for {late} ms\n{body}",
+        at as f64 / 1000.
+    )
 }

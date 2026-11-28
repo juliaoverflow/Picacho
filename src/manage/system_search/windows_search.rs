@@ -57,7 +57,9 @@ static SCOPED: Mutex<bool> = Mutex::new(false);
 /// so that two stores (another `--data-dir`) never share one.
 pub fn folder_for(store_dir: &Path) -> Option<PathBuf> {
     use sha2::Digest as _;
-    let local = directories::ProjectDirs::from("tech", "pinal", "picacho")?.data_local_dir().to_owned();
+    let local = directories::ProjectDirs::from("tech", "pinal", "picacho")?
+        .data_local_dir()
+        .to_owned();
     let canonical = std::fs::canonicalize(store_dir).unwrap_or_else(|_| store_dir.to_owned());
     let digest = sha2::Sha256::digest(canonical.to_string_lossy().to_lowercase().as_bytes());
     let tag: String = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
@@ -122,14 +124,22 @@ fn add_scope(folder: &Path) -> windows::core::Result<()> {
 /// What Settings says when the folder couldn't be added.
 fn scope_warning(folder: &Path, e: &windows::core::Error) -> String {
     let path = folder.display().to_string();
-    if e.code() == REGDB_E_CLASSNOTREG || e.code().0 as u32 == 0x8008_0005 || e.code().0 as u32 == 0x8007_0422 {
+    if e.code() == REGDB_E_CLASSNOTREG
+        || e.code().0 as u32 == 0x8008_0005
+        || e.code().0 as u32 == 0x8007_0422
+    {
         // Not installed, or its service is off (CO_E_SERVER_EXEC_FAILURE,
         // ERROR_SERVICE_DISABLED).
         t!("manage-system-search-windows-search-off", path = path).to_owned()
     } else if e.code() == E_ACCESSDENIED {
         t!("manage-system-search-windows-search-denied", path = path).to_owned()
     } else {
-        t!("manage-system-search-windows-search-failed", path = path, e = e.message()).to_owned()
+        t!(
+            "manage-system-search-windows-search-failed",
+            path = path,
+            e = e.message()
+        )
+        .to_owned()
     }
 }
 
@@ -137,8 +147,12 @@ fn scope_warning(folder: &Path, e: &windows::core::Error) -> String {
 /// indexed locations.
 pub fn prepare() -> Result<()> {
     let folder = folder_or_err()?;
-    std::fs::create_dir_all(folder)
-        .with_context(|| t!("manage-system-search-couldnt-make-folder", path = folder.display().to_string()))?;
+    std::fs::create_dir_all(folder).with_context(|| {
+        t!(
+            "manage-system-search-couldnt-make-folder",
+            path = folder.display().to_string()
+        )
+    })?;
     if let Err(e) = crate::display::windows::restrict_to_user(folder) {
         eprintln!("Picacho: couldn't limit the system search folder to this user: {e}");
     }
@@ -152,8 +166,12 @@ pub fn prepare() -> Result<()> {
             // The files are kept all the same: added by hand in
             // Indexing Options, they are found.
             Err(e) => {
-                eprintln!("Picacho: Windows Search didn't add {}: {e}", folder.display());
-                *WARNING.lock().unwrap_or_else(|e| e.into_inner()) = Some(scope_warning(folder, &e));
+                eprintln!(
+                    "Picacho: Windows Search didn't add {}: {e}",
+                    folder.display()
+                );
+                *WARNING.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(scope_warning(folder, &e));
             }
         }
     }
@@ -240,9 +258,12 @@ pub fn clear() -> Result<()> {
     *SCOPED.lock().unwrap_or_else(|e| e.into_inner()) = false;
     *WARNING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     match std::fs::remove_dir_all(folder) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(e).with_context(|| t!("manage-system-search-couldnt-remove-folder", path = folder.display().to_string()))
-        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| {
+            t!(
+                "manage-system-search-couldnt-remove-folder",
+                path = folder.display().to_string()
+            )
+        }),
         _ => Ok(()),
     }
 }

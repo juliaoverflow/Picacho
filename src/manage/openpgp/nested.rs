@@ -24,7 +24,11 @@ pub(super) fn descend(depth: &mut usize) -> bool {
 /// Opens `raw` (see `super::open_layer`) and then, while what came out is
 /// itself PGP/MIME (multipart/encrypted, RFC 3156 §4, or multipart/signed,
 /// §5), that too. `depth` counts the layers opened so far.
-pub(super) fn open_layers(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>, Verdict)> {
+pub(super) fn open_layers(
+    raw: &[u8],
+    ring: &Keyring,
+    depth: &mut usize,
+) -> Option<(Vec<u8>, Verdict)> {
     let (mut readable, mut verdict) = super::open_layer(raw, ring, depth)?;
     while is_pgp_mime(&readable) {
         if *depth >= MAX_NESTING {
@@ -70,7 +74,11 @@ fn stronger(outer: Signature, inner: Signature) -> Signature {
             Signature::Bad => 3,
         }
     }
-    if rank(&outer) > rank(&inner) { outer } else { inner }
+    if rank(&outer) > rank(&inner) {
+        outer
+    } else {
+        inner
+    }
 }
 
 /// What the first layer of a message that isn't a signature over another
@@ -135,7 +143,11 @@ pub(super) fn unwrap_message<'a>(
 /// names in `public` (see `signers`), a layer is good when one of its
 /// signatures is (else what its first says), and the layers' verdicts are
 /// combined (see `combine`). `Signature::None` when nothing was signed.
-pub(super) fn message_signature(message: &Message<'_>, public: &[SignedPublicKey], from: Option<&str>) -> Signature {
+pub(super) fn message_signature(
+    message: &Message<'_>,
+    public: &[SignedPublicKey],
+    from: Option<&str>,
+) -> Signature {
     let mut signature = Signature::None;
     let mut layer = message;
     while let Message::Signed { reader, .. } = layer {
@@ -174,11 +186,16 @@ pub(super) fn message_signature_and_signers<'k>(
     while let Message::Signed { reader, .. } = layer {
         let mut verdicts = Vec::new();
         for index in 0..reader.num_signatures() {
-            let Some(made) = reader.signature(index) else { continue };
+            let Some(made) = reader.signature(index) else {
+                continue;
+            };
             let candidates = super::signers::signers(made, public);
             let mut made_by = None;
             for (key, verifier) in &candidates.keys {
-                if layer.verify_nested_explicit(index, verifier.as_dyn()).is_ok() {
+                if layer
+                    .verify_nested_explicit(index, verifier.as_dyn())
+                    .is_ok()
+                {
                     made_by.get_or_insert(*key);
                     if !out.iter().any(|k| std::ptr::eq(*k, *key)) {
                         out.push(key);
@@ -218,17 +235,21 @@ mod tests {
     }
 
     fn armored_public(k: &SignedSecretKey) -> String {
-        SignedPublicKey::from(k.clone()).to_armored_string(ArmorOptions::default()).unwrap()
+        SignedPublicKey::from(k.clone())
+            .to_armored_string(ArmorOptions::default())
+            .unwrap()
     }
 
     fn people() -> People {
         let ana = test_key("Ana <ana@example.org>", "");
         let bo = test_key("Bo <bo@example.se>", "");
         let mut anas = Keyring::default();
-        anas.import(&ana.to_armored_string(ArmorOptions::default()).unwrap(), "").unwrap();
+        anas.import(&ana.to_armored_string(ArmorOptions::default()).unwrap(), "")
+            .unwrap();
         anas.import(&armored_public(&bo), "").unwrap();
         let mut bos = Keyring::default();
-        bos.import(&bo.to_armored_string(ArmorOptions::default()).unwrap(), "").unwrap();
+        bos.import(&bo.to_armored_string(ArmorOptions::default()).unwrap(), "")
+            .unwrap();
         bos.import(&armored_public(&ana), "").unwrap();
         People { ana, bo, anas, bos }
     }
@@ -242,16 +263,32 @@ mod tests {
         let sub = encryption_subkey(&public).unwrap();
         let alg = SymmetricKeyAlgorithm::AES256;
         let session_key = alg.new_session_key(rand08::thread_rng());
-        let esk = PublicKeyEncryptedSessionKey::from_session_key_v3(rand08::thread_rng(), &session_key, alg, &sub.key)
-            .unwrap();
-        let data = SymEncryptedProtectedData::encrypt_seipdv1(rand08::thread_rng(), alg, session_key.as_ref(), plain)
-            .unwrap();
-        vec![Packet::from(esk), Packet::from(data)].to_bytes().unwrap()
+        let esk = PublicKeyEncryptedSessionKey::from_session_key_v3(
+            rand08::thread_rng(),
+            &session_key,
+            alg,
+            &sub.key,
+        )
+        .unwrap();
+        let data = SymEncryptedProtectedData::encrypt_seipdv1(
+            rand08::thread_rng(),
+            alg,
+            session_key.as_ref(),
+            plain,
+        )
+        .unwrap();
+        vec![Packet::from(esk), Packet::from(data)]
+            .to_bytes()
+            .unwrap()
     }
 
     /// The packets of `body` signed by `signer` and encrypted to `to`, as
     /// one OpenPGP message (one-pass signed, RFC 9580 §10.3).
-    fn signed_and_encrypted(body: &[u8], signer: &SignedSecretKey, to: &SignedSecretKey) -> Vec<u8> {
+    fn signed_and_encrypted(
+        body: &[u8],
+        signer: &SignedSecretKey,
+        to: &SignedSecretKey,
+    ) -> Vec<u8> {
         let public = SignedPublicKey::from(to.clone());
         let signing = signer
             .secret_subkeys
@@ -262,7 +299,10 @@ mod tests {
             .seipd_v1(rand08::thread_rng(), SymmetricKeyAlgorithm::AES256);
         builder
             .sign(&signing.key, Password::empty(), HashAlgorithm::Sha256)
-            .encrypt_to_key(rand08::thread_rng(), &encryption_subkey(&public).unwrap().key)
+            .encrypt_to_key(
+                rand08::thread_rng(),
+                &encryption_subkey(&public).unwrap().key,
+            )
             .unwrap();
         builder.to_vec(rand08::thread_rng()).unwrap()
     }
@@ -280,8 +320,18 @@ mod tests {
             }
         }
         let mut armored = Vec::new();
-        pgp::armor::write(&Raw(packets), pgp::armor::BlockType::Message, &mut armored, None, true).unwrap();
-        let armored = String::from_utf8(armored).unwrap().replace("\r\n", "\n").replace('\n', "\r\n");
+        pgp::armor::write(
+            &Raw(packets),
+            pgp::armor::BlockType::Message,
+            &mut armored,
+            None,
+            true,
+        )
+        .unwrap();
+        let armored = String::from_utf8(armored)
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n");
         format!(
             "From: Ana <ana@example.org>\r\nTo: Bo <bo@example.se>\r\nSubject: Plans\r\nMIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n--b\r\nContent-Type: application/octet-stream\r\n\r\n{armored}\r\n--b--\r\n"
         )
@@ -289,7 +339,12 @@ mod tests {
     }
 
     fn body_of(readable: &[u8]) -> String {
-        mailparse::parse_mail(readable).unwrap().get_body().unwrap().trim().to_owned()
+        mailparse::parse_mail(readable)
+            .unwrap()
+            .get_body()
+            .unwrap()
+            .trim()
+            .to_owned()
     }
 
     /// RFC 9580 §10.3.1: a signed message inside an encrypted one inside
@@ -301,16 +356,30 @@ mod tests {
         let sent = pgp_mime(&encrypt_packets(&inner, &p.bo));
         let (readable, verdict) = open(&sent, &p.bos).unwrap();
         assert!(verdict.decrypted);
-        assert_eq!(verdict.signature, Signature::Good("Ana <ana@example.org>".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Good("Ana <ana@example.org>".into())
+        );
         assert_eq!(body_of(&readable), "Meet at noon.");
         // Three encryption layers.
         let sent = pgp_mime(&encrypt_packets(&encrypt_packets(&inner, &p.bo), &p.bo));
         let (_, verdict) = open(&sent, &p.bos).unwrap();
-        assert_eq!(verdict.signature, Signature::Good("Ana <ana@example.org>".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Good("Ana <ana@example.org>".into())
+        );
         // Without Ana's key the signature is by an unknown key, not lost.
         let mut alone = Keyring::default();
-        alone.import(&p.bo.to_armored_string(ArmorOptions::default()).unwrap(), "").unwrap();
-        assert_eq!(open(&sent, &alone).unwrap().1.signature, Signature::UnknownKey);
+        alone
+            .import(
+                &p.bo.to_armored_string(ArmorOptions::default()).unwrap(),
+                "",
+            )
+            .unwrap();
+        assert_eq!(
+            open(&sent, &alone).unwrap().1.signature,
+            Signature::UnknownKey
+        );
         // A layer for a key that isn't yours: nothing opens.
         let for_ana = pgp_mime(&encrypt_packets(&inner, &p.ana));
         assert!(open(&for_ana, &p.bos).is_none());
@@ -322,25 +391,69 @@ mod tests {
     #[test]
     fn pgp_mime_inside_pgp_mime_opens() {
         let p = people();
-        let both = Protect { sign: true, encrypt: true, ..Default::default() };
-        let once = protect(MESSAGE, "ana@example.org", &["bo@example.se".into()], both, &p.anas).unwrap();
-        let only_encrypt = Protect { encrypt: true, ..Default::default() };
-        let twice = protect(&once, "ana@example.org", &["bo@example.se".into()], only_encrypt, &p.anas).unwrap();
+        let both = Protect {
+            sign: true,
+            encrypt: true,
+            ..Default::default()
+        };
+        let once = protect(
+            MESSAGE,
+            "ana@example.org",
+            &["bo@example.se".into()],
+            both,
+            &p.anas,
+        )
+        .unwrap();
+        let only_encrypt = Protect {
+            encrypt: true,
+            ..Default::default()
+        };
+        let twice = protect(
+            &once,
+            "ana@example.org",
+            &["bo@example.se".into()],
+            only_encrypt,
+            &p.anas,
+        )
+        .unwrap();
         let (readable, verdict) = open(&twice, &p.bos).unwrap();
         assert!(verdict.decrypted);
-        assert_eq!(verdict.signature, Signature::Good("Ana <ana@example.org>".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Good("Ana <ana@example.org>".into())
+        );
         assert_eq!(body_of(&readable), "Meet at noon.");
         // A signed-only message encrypted: its signature comes through.
-        let sign = Protect { sign: true, ..Default::default() };
+        let sign = Protect {
+            sign: true,
+            ..Default::default()
+        };
         let signed = protect(MESSAGE, "ana@example.org", &[], sign, &p.anas).unwrap();
-        let sealed = protect(&signed, "ana@example.org", &["bo@example.se".into()], only_encrypt, &p.anas).unwrap();
+        let sealed = protect(
+            &signed,
+            "ana@example.org",
+            &["bo@example.se".into()],
+            only_encrypt,
+            &p.anas,
+        )
+        .unwrap();
         let (readable, verdict) = open(&sealed, &p.bos).unwrap();
         assert!(verdict.decrypted);
-        assert_eq!(verdict.signature, Signature::Good("Ana <ana@example.org>".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Good("Ana <ana@example.org>".into())
+        );
         assert_eq!(body_of(&readable), "Meet at noon.");
         // The inner signature broken: Bad, even under a layer that opens.
         let forged = String::from_utf8_lossy(&signed).replace("Meet at noon.", "Meet at nine.");
-        let sealed = protect(forged.as_bytes(), "ana@example.org", &["bo@example.se".into()], only_encrypt, &p.anas).unwrap();
+        let sealed = protect(
+            forged.as_bytes(),
+            "ana@example.org",
+            &["bo@example.se".into()],
+            only_encrypt,
+            &p.anas,
+        )
+        .unwrap();
         assert_eq!(open(&sealed, &p.bos).unwrap().1.signature, Signature::Bad);
     }
 
@@ -365,30 +478,62 @@ mod tests {
             }
             builder
                 .sign(&signing.key, Password::empty(), HashAlgorithm::Sha256)
-                .encrypt_to_key(rand08::thread_rng(), &encryption_subkey(&bo_public).unwrap().key)
+                .encrypt_to_key(
+                    rand08::thread_rng(),
+                    &encryption_subkey(&bo_public).unwrap().key,
+                )
                 .unwrap();
             pgp_mime(&builder.to_vec(rand08::thread_rng()).unwrap())
         };
         for compressed in [false, true] {
             let (readable, verdict) = open(&combined(compressed), &p.bos).unwrap();
             assert!(verdict.decrypted);
-            assert_eq!(verdict.signature, Signature::Good("Ana <ana@example.org>".into()), "compressed: {compressed}");
+            assert_eq!(
+                verdict.signature,
+                Signature::Good("Ana <ana@example.org>".into()),
+                "compressed: {compressed}"
+            );
             assert_eq!(body_of(&readable), "Meet at noon.");
         }
         // Sent from someone else's address: Ana's word, not the sender's.
-        let resent = String::from_utf8_lossy(&combined(false))
-            .replacen("From: Ana <ana@example.org>", "From: Bank <alerts@bank.example>", 1);
+        let resent = String::from_utf8_lossy(&combined(false)).replacen(
+            "From: Ana <ana@example.org>",
+            "From: Bank <alerts@bank.example>",
+            1,
+        );
         assert_eq!(
             open(resent.as_bytes(), &p.bos).unwrap().1.signature,
             Signature::OtherSender("Ana <ana@example.org>".into())
         );
         // Q1: Picacho writes §6.1, multipart/signed inside the encryption.
-        let both = Protect { sign: true, encrypt: true, ..Default::default() };
-        let sent = protect(MESSAGE, "ana@example.org", &["bo@example.se".into()], both, &p.anas).unwrap();
+        let both = Protect {
+            sign: true,
+            encrypt: true,
+            ..Default::default()
+        };
+        let sent = protect(
+            MESSAGE,
+            "ana@example.org",
+            &["bo@example.se".into()],
+            both,
+            &p.anas,
+        )
+        .unwrap();
         let (armored, _) = crate::manage::crypto::encrypted_part(&sent).unwrap();
         let (message, _) = Message::from_string(&armored).unwrap();
-        let mut opened = unwrap_message(message, &Secrets { keys: vec![p.bo.clone()], cards: Vec::new() }, &mut 0).unwrap();
-        assert!(!opened.is_signed(), "no OpenPGP signature packets: §6.1, not §6.2");
+        let mut opened = unwrap_message(
+            message,
+            &Secrets {
+                keys: vec![p.bo.clone()],
+                cards: Vec::new(),
+            },
+            &mut 0,
+        )
+        .unwrap();
+        assert!(
+            !opened.is_signed(),
+            "no OpenPGP signature packets: §6.1, not §6.2"
+        );
         let inner = opened.as_data_vec().unwrap();
         assert!(String::from_utf8_lossy(&inner).starts_with("Content-Type: multipart/signed"));
     }
@@ -408,14 +553,31 @@ mod tests {
         // The PGP/MIME part is one layer, each decryption another.
         assert!(open(&wrap(MAX_NESTING - 1), &p.bos).is_some());
         assert!(open(&wrap(MAX_NESTING), &p.bos).is_none());
-        let only_encrypt = Protect { encrypt: true, ..Default::default() };
+        let only_encrypt = Protect {
+            encrypt: true,
+            ..Default::default()
+        };
         let mut mime = MESSAGE.to_vec();
         // Each PGP/MIME layer counts twice: its part and its decryption.
         for _ in 0..MAX_NESTING / 2 {
-            mime = protect(&mime, "ana@example.org", &["bo@example.se".into()], only_encrypt, &p.anas).unwrap();
+            mime = protect(
+                &mime,
+                "ana@example.org",
+                &["bo@example.se".into()],
+                only_encrypt,
+                &p.anas,
+            )
+            .unwrap();
         }
         assert_eq!(body_of(&open(&mime, &p.bos).unwrap().0), "Meet at noon.");
-        mime = protect(&mime, "ana@example.org", &["bo@example.se".into()], only_encrypt, &p.anas).unwrap();
+        mime = protect(
+            &mime,
+            "ana@example.org",
+            &["bo@example.se".into()],
+            only_encrypt,
+            &p.anas,
+        )
+        .unwrap();
         assert!(open(&mime, &p.bos).is_none());
     }
 }

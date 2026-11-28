@@ -194,14 +194,13 @@ fn unsafe_resource_schemes_and_credentials_are_refused() {
         &url::Url::parse("https://example.com/a").unwrap()
     ));
     let cancelled = Arc::new(AtomicBool::new(false));
-    let resources =
-        resources::Resources::new(
-            false,
-            Default::default(),
-            Arc::new(AtomicBool::new(false)),
-            cancelled.clone(),
-            Arc::default(),
-        );
+    let resources = resources::Resources::new(
+        false,
+        Default::default(),
+        Arc::new(AtomicBool::new(false)),
+        cancelled.clone(),
+        Arc::default(),
+    );
     struct Capture(std::sync::mpsc::Sender<blitz_traits::net::Bytes>);
     impl blitz_traits::net::NetHandler for Capture {
         fn bytes(self: Box<Self>, _: String, bytes: blitz_traits::net::Bytes) {
@@ -338,13 +337,13 @@ fn images_sent_with_the_message_show_by_content_id_even_with_remote_content_bloc
         let src = &tag[tag.find("src=\"cid:").unwrap() + 9..];
         src[..src.find('"').unwrap()].to_owned()
     };
-    let (scan, campaign) = (cid("mailpiece-image-src-id"), cid("campaign-representative-image-src-id"));
+    let (scan, campaign) = (
+        cid("mailpiece-image-src-id"),
+        cid("campaign-representative-image-src-id"),
+    );
     assert_ne!(scan.to_lowercase(), campaign.to_lowercase());
     // Some senders change the case of the id in the URL.
-    for (id, rgb) in [
-        (scan, [255, 0, 0]),
-        (campaign.to_uppercase(), [0, 0, 255]),
-    ] {
+    for (id, rgb) in [(scan, [255, 0, 0]), (campaign.to_uppercase(), [0, 0, 255])] {
         raw += &format!(
             "\r\n--rel\r\nContent-Type: image/png; name=\"{id}\"\r\n\
              Content-Disposition: inline; filename=\"{id}\"\r\n\
@@ -391,7 +390,10 @@ fn images_sent_with_the_message_show_by_content_id_even_with_remote_content_bloc
         email.layout(640);
     }
     let (size, color) = color_at(&mut email, "mailpiece-image-src-id");
-    assert!(size.width > 100. && size.height > 50., "the scan has its size: {size:?}");
+    assert!(
+        size.width > 100. && size.height > 50.,
+        "the scan has its size: {size:?}"
+    );
     assert_eq!(color, [255, 0, 0], "the scan is painted");
     let (_, color) = color_at(&mut email, "campaign-representative-image-src-id");
     assert_eq!(color, [0, 0, 255], "an id in another case still matches");
@@ -406,20 +408,34 @@ fn images_sent_with_the_message_show_by_content_id_even_with_remote_content_bloc
 fn render_to_png() {
     use super::document::Tone;
     let html = std::fs::read_to_string(std::env::var("SNAP_HTML").unwrap()).unwrap();
-    let width: u32 = std::env::var("SNAP_WIDTH").ok().and_then(|w| w.parse().ok()).unwrap_or(700);
+    let width: u32 = std::env::var("SNAP_WIDTH")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(700);
     // Stand-ins for the images sent with the message.
     let mut inline = crate::manage::model::InlineParts::default();
     for part in html.split("cid:").skip(1) {
-        let id: String = part.chars().take_while(|c| !matches!(c, '"' | '\'' | ')')).collect();
+        let id: String = part
+            .chars()
+            .take_while(|c| !matches!(c, '"' | '\'' | ')'))
+            .collect();
         let image = image::RgbImage::from_fn(510, 300, |x, y| {
-            image::Rgb(if (x / 30 + y / 30) % 2 == 0 { [90, 120, 160] } else { [200, 210, 225] })
+            image::Rgb(if (x / 30 + y / 30) % 2 == 0 {
+                [90, 120, 160]
+            } else {
+                [200, 210, 225]
+            })
         });
         let mut png = std::io::Cursor::new(Vec::new());
         image.write_to(&mut png, image::ImageFormat::Png).unwrap();
         inline.insert(&id, png.into_inner());
     }
     let inline = std::sync::Arc::new(inline);
-    for (tone, name) in [(Tone::Light, "light"), (Tone::NativeDark, "dark"), (Tone::InvertedDark, "inverted")] {
+    for (tone, name) in [
+        (Tone::Light, "light"),
+        (Tone::NativeDark, "dark"),
+        (Tone::InvertedDark, "inverted"),
+    ] {
         let mut email = EmailDocument::with_parts(&html, inline.clone(), true, tone);
         email.layout(width);
         // The images arrive on the document's thread.
@@ -431,7 +447,11 @@ fn render_to_png() {
             p.swap(0, 2);
         }
         let img = image::RgbaImage::from_raw(width, h, px).unwrap();
-        img.save(format!("{}/usps-{name}-{width}.png", std::env::var("SNAP_DIR").unwrap())).unwrap();
+        img.save(format!(
+            "{}/usps-{name}-{width}.png",
+            std::env::var("SNAP_DIR").unwrap()
+        ))
+        .unwrap();
         eprintln!("{name}: height {height}");
     }
 }
@@ -474,8 +494,14 @@ fn tables_restacked_for_narrow_screens_keep_their_rows() {
     assert!(bw > 0. && bh > 0.);
     // A block in a row stands in for its cell rather than vanishing.
     let (dx, dy, dw, dh) = element_box(&email, "d");
-    assert!(dw > 100. && dh >= 40., "the block cell is laid out: {dw}x{dh}");
-    assert_eq!(color_at(&mut email, dx + dw / 2., dy + dh / 2.), [255, 0, 255]);
+    assert!(
+        dw > 100. && dh >= 40.,
+        "the block cell is laid out: {dw}x{dh}"
+    );
+    assert_eq!(
+        color_at(&mut email, dx + dw / 2., dy + dh / 2.),
+        [255, 0, 255]
+    );
 }
 
 #[test]
@@ -498,7 +524,10 @@ fn columns_restacked_as_blocks_in_a_div_table_stack_for_narrow_screens() {
     email.layout(600);
     let (ax, ay, _, _) = element_box(&email, "a");
     let (bx, by, _, _) = element_box(&email, "b");
-    assert!(bx > ax && (by - ay).abs() < 1., "side by side: a {ax},{ay} b {bx},{by}");
+    assert!(
+        bx > ax && (by - ay).abs() < 1.,
+        "side by side: a {ax},{ay} b {bx},{by}"
+    );
     // Narrow: stacked, full width, and the content after them below both.
     email.layout(380);
     let (_, ay, aw, ah) = element_box(&email, "a");
@@ -529,7 +558,10 @@ fn cellspacing_and_cellpadding_attributes_apply() {
     let (bx, ..) = element_box(&email, "b");
     assert_eq!(bx, ax + aw, "no spacing between the cells");
     // No white seam where they meet, nor above them.
-    assert_ne!(color_at(&mut email, ax + aw - 0.5, ay + ah / 2.), [255, 255, 255]);
+    assert_ne!(
+        color_at(&mut email, ax + aw - 0.5, ay + ah / 2.),
+        [255, 255, 255]
+    );
     assert_eq!(ay, 0., "no spacing around the cells");
     let (px, py, ..) = element_box(&email, "p");
     let (ix, iy, ..) = element_box(&email, "inner");
@@ -643,10 +675,12 @@ fn clicking_an_emails_links_opens_them() {
     click("unsubscribe-url-link");
     assert_eq!(
         *record.0.lock().unwrap(),
-        ["https://example.com/dashboard", "https://example.com/unsubscribe"]
+        [
+            "https://example.com/dashboard",
+            "https://example.com/unsubscribe"
+        ]
     );
 }
-
 
 #[test]
 fn emails_declaring_xhtml_are_parsed_as_html() {
@@ -660,7 +694,10 @@ fn emails_declaring_xhtml_are_parsed_as_html() {
     let height = email.layout(640);
     assert!(height > 1500., "the email is laid out: {height}");
     let style = email.doc.query_selector("head style").unwrap();
-    assert!(style.is_some(), "<style> is in <head>, not swallowed by a <meta>");
+    assert!(
+        style.is_some(),
+        "<style> is in <head>, not swallowed by a <meta>"
+    );
     let tracking = email
         .doc
         .get_node(email.doc.get_element_by_id("pra-shipper-name-id").unwrap())
@@ -673,7 +710,9 @@ fn emails_declaring_xhtml_are_parsed_as_html() {
         "<?xml version=\"1.0\"?><html><head><meta charset=utf-8>",
     ] {
         let mut email = EmailDocument::new(
-            &format!("{start}<style>/* <=430px */ p {{ height: 40px }}</style></head><body><p>Hi</p></body></html>"),
+            &format!(
+                "{start}<style>/* <=430px */ p {{ height: 40px }}</style></head><body><p>Hi</p></body></html>"
+            ),
             true,
         );
         assert!(email.layout(400) >= 40., "{start}");
@@ -709,7 +748,10 @@ fn selection_follows_the_pointer_in_inline_blocks_and_centered_cells() {
     let (x, y, _, h) = element_box(&email, "t");
     assert!((x - 200.).abs() < 1., "the column is centered: {x}");
     let hit = email.doc.hit(x + 2., y + h / 2.).unwrap();
-    assert!(hit.is_text, "the column's first letter is under the pointer");
+    assert!(
+        hit.is_text,
+        "the column's first letter is under the pointer"
+    );
     let picked = drag_select(&mut email, (x + 1., y + h / 2.), (x + 70., y + h / 2.)).unwrap();
     assert!(picked.starts_with("abc"), "{picked:?}");
     assert!((6..=9).contains(&picked.len()), "{picked:?}");
@@ -737,7 +779,10 @@ fn selection_follows_the_pointer_in_inline_blocks_and_centered_cells() {
     assert!(text_top > 50., "the text is centered: {text_top} of {h}");
     let line = y + text_top + 30.;
     let picked = drag_select(&mut email, (x + 1., line), (x + 60., line)).unwrap();
-    assert!(picked.starts_with("second") || picked.starts_with("line"), "{picked:?}");
+    assert!(
+        picked.starts_with("second") || picked.starts_with("line"),
+        "{picked:?}"
+    );
 }
 
 #[test]
@@ -779,7 +824,13 @@ fn dark_reading_keeps_text_readable() {
     let grey = dark_color([0.45, 0.45, 0.45, 1.], Role::Text);
     let lifted = readable_on(grey, page);
     let lum = |c: [f32; 4]| {
-        let l = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let l = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
         0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2])
     };
     // The page at OKLab 0.3 is about 0.027 luminance.
@@ -847,7 +898,11 @@ fn svg_images_naming_files_are_not_loaded() {
     let mut email = EmailDocument::new(&html, true);
     let _ = std::fs::remove_file(&path);
     for (id, kept) in [("file", false), ("unc", false), ("inside", true)] {
-        let node = email.doc.query_selector(&format!("#{id}")).unwrap().unwrap();
+        let node = email
+            .doc
+            .query_selector(&format!("#{id}"))
+            .unwrap()
+            .unwrap();
         let element = email.doc.get_node(node).unwrap().element_data().unwrap();
         let has_href = element.attrs().iter().any(|a| &*a.name.local == "href");
         assert_eq!(has_href, kept, "{id}");

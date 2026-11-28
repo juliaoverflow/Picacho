@@ -75,7 +75,11 @@ impl MailApp {
         ];
         let mut reply_entries = vec![
             entry(t!("mobile-reader-reply"), "reply", Action::Reply(false)),
-            entry(t!("mobile-reader-reply-all"), "reply-all", Action::Reply(true)),
+            entry(
+                t!("mobile-reader-reply-all"),
+                "reply-all",
+                Action::Reply(true),
+            ),
             entry(t!("mobile-reader-forward"), "forward", Action::Forward),
         ];
         // Suggested replies, under the others, for mail one answers.
@@ -175,8 +179,16 @@ impl MailApp {
                             if unread { "mail-open" } else { "mail" },
                             Action::Read(more_id.clone()),
                         ));
-                        entries.push(entry(t!("mobile-reader-message-details"), "info", Action::ToggleDetails));
-                        entries.push(entry(t!("mobile-reader-view-raw"), "code", Action::ShowOriginal));
+                        entries.push(entry(
+                            t!("mobile-reader-message-details"),
+                            "info",
+                            Action::ToggleDetails,
+                        ));
+                        entries.push(entry(
+                            t!("mobile-reader-view-raw"),
+                            "code",
+                            Action::ShowOriginal,
+                        ));
                         this.open_menu_here(entries, w, cx)
                     },
                 ),

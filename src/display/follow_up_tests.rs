@@ -7,7 +7,15 @@ use std::prelude::v1::test;
 
 /// Two accounts; Work sent three messages, and waits on a reply to two of
 /// them: one not due yet, one overdue.
-fn waiting(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext, Arc<Store>, String, String) {
+fn waiting(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<MailApp>,
+    &mut VisualTestContext,
+    Arc<Store>,
+    String,
+    String,
+) {
     let store = store();
     let mut ids = Vec::new();
     for (name, email) in [("Work", "work@example.com"), ("Home", "home@example.com")] {
@@ -60,7 +68,10 @@ fn waiting(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext,
 
 fn listed(view: &Entity<MailApp>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, |this, _| {
-        this.visible.iter().map(|&i| this.messages[i].message_id.clone()).collect()
+        this.visible
+            .iter()
+            .map(|&i| this.messages[i].message_id.clone())
+            .collect()
     })
 }
 
@@ -71,8 +82,14 @@ fn waiting_for_lists_sent_mail_waited_on_until_it_is_answered(cx: &mut TestAppCo
     // Only the account waiting on something shows Waiting For.
     let work_nav = format!("nav-{work}-waiting");
     let home_nav = format!("nav-{home}-waiting");
-    assert!(cx.debug_bounds(Box::leak(work_nav.into_boxed_str())).is_some());
-    assert!(cx.debug_bounds(Box::leak(home_nav.into_boxed_str())).is_none());
+    assert!(
+        cx.debug_bounds(Box::leak(work_nav.into_boxed_str()))
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds(Box::leak(home_nav.into_boxed_str()))
+            .is_none()
+    );
     view.read_with(cx, |this, _| assert_eq!(this.waiting_counts(&work), (2, 1)));
 
     act(&view, Action::OpenWaiting(work.clone()), cx);
@@ -96,7 +113,11 @@ fn waiting_for_lists_sent_mail_waited_on_until_it_is_answered(cx: &mut TestAppCo
     assert!(cx.debug_bounds("stop-waiting").is_some());
 
     // Stopping: it leaves the list.
-    act(&view, Action::StopWaiting(work.clone(), "<q2@work>".into()), cx);
+    act(
+        &view,
+        Action::StopWaiting(work.clone(), "<q2@work>".into()),
+        cx,
+    );
     assert_eq!(listed(&view, cx), ["<q1@work>"]);
 
     // Opened again where it was.
@@ -140,14 +161,23 @@ fn waiting_for_lists_sent_mail_waited_on_until_it_is_answered(cx: &mut TestAppCo
 #[gpui::test]
 fn sent_mail_can_be_waited_on_from_its_menu(cx: &mut TestAppContext) {
     let (view, cx, _store, work, _) = waiting(cx);
-    act(&view, Action::OpenMailbox(work.clone(), Folder::Sent.into()), cx);
+    act(
+        &view,
+        Action::OpenMailbox(work.clone(), Folder::Sent.into()),
+        cx,
+    );
     let id = format!("{work}:Sent:1:3");
     view.read_with(cx, |this, _| {
         assert!(!this.waiting_open);
-        assert!(this.messages.iter().any(|m| m.id == id), "Sent lists its mail");
+        assert!(
+            this.messages.iter().any(|m| m.id == id),
+            "Sent lists its mail"
+        );
     });
     act(&view, Action::FollowUpMenu(id.clone()), cx);
-    view.read_with(cx, |this, _| assert!(this.modal == Some(Modal::FollowUp(id.clone()))));
+    view.read_with(cx, |this, _| {
+        assert!(this.modal == Some(Modal::FollowUp(id.clone())))
+    });
     // As the picker would on a choice.
     let at = chrono::Utc::now().timestamp() + 2 * 86400;
     view.update_in(cx, |this, _, cx| {

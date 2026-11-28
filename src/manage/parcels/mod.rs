@@ -43,14 +43,14 @@ use super::local_ai::parcel::Confirmer;
 use serde::{Deserialize, Serialize};
 
 pub use markup::from_markup;
-pub use summary::{Event, Override, STAGES, Sighting, Tracked, apply_overrides, summarize};
 #[cfg(test)]
 pub(crate) use summary::summarize_at;
+pub use summary::{Event, Override, STAGES, Sighting, Tracked, apply_overrides, summarize};
 #[cfg(test)]
 pub(crate) use text::candidates;
 pub use text::from_text;
-pub use words::{delivery_news, looks_like_shipping, status_in, worth_reading};
 pub(crate) use words::order_numbers;
+pub use words::{delivery_news, looks_like_shipping, status_in, worth_reading};
 
 /// A parcel a message tells of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

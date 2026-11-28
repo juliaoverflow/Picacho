@@ -12,7 +12,8 @@ mod sync;
 fn main() -> anyhow::Result<()> {
     // Before any other thread starts. The background process (see below)
     // keeps fewer of the allocator's arenas than the window's.
-    let background = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(display::resident::FLAG));
+    let background = std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(display::resident::FLAG));
     manage::memory::configure(!background);
     // Before any window, tray icon or notification.
     #[cfg(windows)]
@@ -39,8 +40,10 @@ fn main() -> anyhow::Result<()> {
     let widget_json_flag = first.as_deref() == Some(std::ffi::OsStr::new("--widget-json"));
     let widget_waybar_flag = first.as_deref() == Some(std::ffi::OsStr::new("--widget-waybar"));
     if widget_json_flag || widget_waybar_flag {
-        let project = directories::ProjectDirs::from("tech", "pinal", "picacho")
-            .ok_or_else(|| anyhow::anyhow!(t!("main-cannot-find-the-application-data-directory")))?;
+        let project =
+            directories::ProjectDirs::from("tech", "pinal", "picacho").ok_or_else(|| {
+                anyhow::anyhow!(t!("main-cannot-find-the-application-data-directory"))
+            })?;
         let path = std::env::var_os("PICACHO_DATA_DIR")
             .or_else(|| std::env::var_os("PINAL_MAIL_DATA_DIR"))
             .map(std::path::PathBuf::from)

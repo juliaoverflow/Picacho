@@ -48,26 +48,39 @@ fn agreed_deflate(answer: &str) -> Result<bool> {
     if answer.trim().is_empty() {
         return Ok(false);
     }
-    ensure!(!answer.contains(','), t!("sync-websocket-the-jmap-server-agreed-to-more"));
+    ensure!(
+        !answer.contains(','),
+        t!("sync-websocket-the-jmap-server-agreed-to-more")
+    );
     let mut parts = answer.split(';').map(str::trim);
     ensure!(
-        parts.next().is_some_and(|n| n.eq_ignore_ascii_case("permessage-deflate")),
+        parts
+            .next()
+            .is_some_and(|n| n.eq_ignore_ascii_case("permessage-deflate")),
         t!("sync-websocket-the-jmap-server-turned-on-a")
     );
     let mut server_no_takeover = false;
     for p in parts {
-        let (name, value) = p.split_once('=').map_or((p, ""), |(n, v)| (n.trim(), v.trim().trim_matches('"')));
+        let (name, value) = p
+            .split_once('=')
+            .map_or((p, ""), |(n, v)| (n.trim(), v.trim().trim_matches('"')));
         match name.to_ascii_lowercase().as_str() {
             "server_no_context_takeover" => server_no_takeover = true,
             "client_no_context_takeover" => {}
             // 15 is the largest window, which the inflater assumes.
             "server_max_window_bits" | "client_max_window_bits" => {
-                ensure!(value.is_empty() || value == "15", t!("sync-websocket-the-jmap-server-asked-for-a"))
+                ensure!(
+                    value.is_empty() || value == "15",
+                    t!("sync-websocket-the-jmap-server-asked-for-a")
+                )
             }
             _ => bail!(t!("sync-websocket-the-jmap-server-agreed-to-websocket")),
         }
     }
-    ensure!(server_no_takeover, t!("sync-websocket-the-jmap-server-agreed-to-websocket-2"));
+    ensure!(
+        server_no_takeover,
+        t!("sync-websocket-the-jmap-server-agreed-to-websocket-2")
+    );
     Ok(true)
 }
 
@@ -79,7 +92,11 @@ fn compress(text: &[u8]) -> Result<Vec<u8>> {
     // A sync flush ends with the empty stored block once all is in; more
     // room is given until it does.
     loop {
-        d.compress_vec(&text[d.total_in() as usize..], &mut out, flate2::FlushCompress::Sync)?;
+        d.compress_vec(
+            &text[d.total_in() as usize..],
+            &mut out,
+            flate2::FlushCompress::Sync,
+        )?;
         if d.total_in() as usize == text.len() && out.ends_with(&[0, 0, 0xff, 0xff]) {
             break;
         }
@@ -97,9 +114,16 @@ fn decompress(data: &[u8]) -> Result<Vec<u8>> {
     loop {
         out.reserve(16 * 1024);
         let before = (d.total_in(), d.total_out());
-        d.decompress_vec(&input[d.total_in() as usize..], &mut out, flate2::FlushDecompress::Sync)
-            .with_context(|| t!("sync-websocket-the-jmap-server-sent-a-websocket"))?;
-        ensure!(out.len() as u64 <= MOST, t!("sync-websocket-the-jmap-server-sent-too-large"));
+        d.decompress_vec(
+            &input[d.total_in() as usize..],
+            &mut out,
+            flate2::FlushDecompress::Sync,
+        )
+        .with_context(|| t!("sync-websocket-the-jmap-server-sent-a-websocket"))?;
+        ensure!(
+            out.len() as u64 <= MOST,
+            t!("sync-websocket-the-jmap-server-sent-too-large")
+        );
         if d.total_in() as usize >= input.len() || (d.total_in(), d.total_out()) == before {
             break;
         }
@@ -124,7 +148,8 @@ pub(crate) fn connect(
     tls: &native_tls::TlsConnector,
     timeout: Duration,
 ) -> Result<Socket<native_tls::TlsStream<std::net::TcpStream>>> {
-    let parsed = url::Url::parse(url).with_context(|| t!("sync-websocket-the-websocket-address-isnt-valid"))?;
+    let parsed = url::Url::parse(url)
+        .with_context(|| t!("sync-websocket-the-websocket-address-isnt-valid"))?;
     ensure!(
         parsed.scheme() == "wss",
         t!("sync-websocket-the-websocket-address-doesnt-use-wss")
@@ -137,9 +162,13 @@ pub(crate) fn connect(
     // Reads wait this long for the server before coming back `Idle`.
     tcp.set_read_timeout(Some(timeout))?;
     tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
-    let stream = tls
-        .connect(host, tcp)
-        .map_err(|e| anyhow::anyhow!(t!("sync-websocket-tls-with-failed", host = host, error = e.to_string())))?;
+    let stream = tls.connect(host, tcp).map_err(|e| {
+        anyhow::anyhow!(t!(
+            "sync-websocket-tls-with-failed",
+            host = host,
+            error = e.to_string()
+        ))
+    })?;
     let mut path = parsed.path().to_owned();
     if let Some(q) = parsed.query() {
         path.push('?');
@@ -158,14 +187,22 @@ fn open(host: &str, port: u16) -> Result<std::net::TcpStream> {
     let mut last = None;
     for addr in (host, port)
         .to_socket_addrs()
-        .context(crate::sync::retry::Unreachable(t!("sync-websocket-could-not-be-resolved", host = host)))?
+        .context(crate::sync::retry::Unreachable(t!(
+            "sync-websocket-could-not-be-resolved",
+            host = host
+        )))?
     {
         match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
             Ok(s) => return Ok(s),
             Err(e) => last = Some(e),
         }
     }
-    Err(crate::sync::retry::Unreachable(t!("sync-websocket-could-not-connect-to", host = host, port = port, error = last.map(|e| e.to_string()).unwrap_or_default()))
+    Err(crate::sync::retry::Unreachable(t!(
+        "sync-websocket-could-not-connect-to",
+        host = host,
+        port = port,
+        error = last.map(|e| e.to_string()).unwrap_or_default()
+    ))
     .into())
 }
 
@@ -180,7 +217,9 @@ pub(crate) fn handshake<S: Read + Write>(
     // Each is put on a line of its own: a line break in one (the session
     // names the address) would add headers of its own.
     ensure!(
-        ![authority, path, protocol, authorization].iter().any(|v| v.contains(['\r', '\n'])),
+        ![authority, path, protocol, authorization]
+            .iter()
+            .any(|v| v.contains(['\r', '\n'])),
         t!("sync-websocket-the-jmap-servers-websocket-address-isnt")
     );
     let key = STANDARD.encode(rand::random::<[u8; 16]>());
@@ -202,7 +241,10 @@ pub(crate) fn handshake<S: Read + Write>(
     }
     ensure!(
         code == "101",
-        t!("sync-websocket-the-jmap-server-didnt-open-the", reply = status.trim())
+        t!(
+            "sync-websocket-the-jmap-server-didnt-open-the",
+            reply = status.trim()
+        )
     );
     let mut accept = None;
     let mut chosen = None;
@@ -242,7 +284,10 @@ pub(crate) fn handshake<S: Read + Write>(
     }
     // More headers than that, or the connection's end: the rest would have
     // been read as frames.
-    ensure!(ended, t!("sync-websocket-the-jmap-servers-websocket-answer-is"));
+    ensure!(
+        ended,
+        t!("sync-websocket-the-jmap-servers-websocket-answer-is")
+    );
     // RFC 6455 §4.1: the answer must upgrade to WebSocket.
     ensure!(
         upgrade && connection,
@@ -318,7 +363,18 @@ impl<S: Read + Write> Socket<S> {
         let mut started: Option<u8> = None;
         // Its first frame had RSV1: it is compressed (RFC 7692 §6).
         let mut compressed = false;
+        // A server that only pings, or sends empty fragments that never
+        // end, would keep this here for ever: a call reads at most so many
+        // frames, and within so long of the first.
+        const MOST_FRAMES: usize = 4096;
+        const LONGEST: std::time::Duration = std::time::Duration::from_secs(300);
+        let mut frames = 0usize;
+        let mut first: Option<std::time::Instant> = None;
         loop {
+            if frames >= MOST_FRAMES || first.is_some_and(|t| t.elapsed() > LONGEST) {
+                bail!(t!("sync-websocket-the-jmap-server-sent-an-invalid"));
+            }
+            frames += 1;
             let mut head = [0u8; 2];
             match self.stream.read_exact(&mut head[..1]) {
                 Ok(()) => {}
@@ -336,6 +392,7 @@ impl<S: Read + Write> Socket<S> {
                 }
                 Err(e) => return Err(e.into()),
             }
+            first.get_or_insert_with(std::time::Instant::now);
             self.stream.read_exact(&mut head[1..])?;
             let fin = head[0] & 0x80 != 0;
             let opcode = head[0] & 0x0f;
@@ -386,7 +443,11 @@ impl<S: Read + Write> Socket<S> {
                     // (RFC 6455 §5.5.1); one of a single byte is invalid.
                     let valid = payload.is_empty()
                         || (payload.len() >= 2 && std::str::from_utf8(&payload[2..]).is_ok());
-                    let answer: &[u8] = if valid { &payload[..payload.len().min(2)] } else { &[0x03, 0xEA] };
+                    let answer: &[u8] = if valid {
+                        &payload[..payload.len().min(2)]
+                    } else {
+                        &[0x03, 0xEA]
+                    };
                     let _ = self.send_frame(0x8, answer);
                     return Ok(Incoming::Closed);
                 }
@@ -395,8 +456,12 @@ impl<S: Read + Write> Socket<S> {
                     // only after the last ended (RFC 6455 §5.4).
                     let kind = match (opcode, started) {
                         (0x0, Some(kind)) => kind,
-                        (0x0, None) => bail!(t!("sync-websocket-the-jmap-server-sent-a-websocket-3")),
-                        (_, Some(_)) => bail!(t!("sync-websocket-the-jmap-server-started-a-websocket")),
+                        (0x0, None) => {
+                            bail!(t!("sync-websocket-the-jmap-server-sent-a-websocket-3"))
+                        }
+                        (_, Some(_)) => {
+                            bail!(t!("sync-websocket-the-jmap-server-started-a-websocket"))
+                        }
                         (kind, None) => kind,
                     };
                     if kind == 0x2 {
@@ -411,10 +476,9 @@ impl<S: Read + Write> Socket<S> {
                         if compressed {
                             message = decompress(&message)?;
                         }
-                        return Ok(Incoming::Text(
-                            String::from_utf8(message)
-                                .with_context(|| t!("sync-websocket-the-jmap-server-sent-text-that"))?,
-                        ));
+                        return Ok(Incoming::Text(String::from_utf8(message).with_context(
+                            || t!("sync-websocket-the-jmap-server-sent-text-that"),
+                        )?));
                     }
                 }
                 _ => bail!(t!("sync-websocket-the-jmap-server-sent-an-unknown")),
@@ -530,11 +594,22 @@ mod tests {
         assert!(!agreed_deflate("").unwrap());
         assert!(agreed_deflate("permessage-deflate; server_no_context_takeover").unwrap());
         assert!(agreed_deflate("permessage-deflate; server_no_context_takeover; client_no_context_takeover; server_max_window_bits=15").unwrap());
-        assert!(agreed_deflate("permessage-deflate").is_err(), "server takeover wasn't agreed");
-        assert!(agreed_deflate("permessage-deflate; server_no_context_takeover; server_max_window_bits=10").is_err());
+        assert!(
+            agreed_deflate("permessage-deflate").is_err(),
+            "server takeover wasn't agreed"
+        );
+        assert!(
+            agreed_deflate(
+                "permessage-deflate; server_no_context_takeover; server_max_window_bits=10"
+            )
+            .is_err()
+        );
         assert!(agreed_deflate("x-webkit-deflate-frame").is_err());
         // RFC 7692 §7.2.3.1's example: "Hello" compressed.
-        assert_eq!(decompress(&[0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00]).unwrap(), b"Hello");
+        assert_eq!(
+            decompress(&[0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00]).unwrap(),
+            b"Hello"
+        );
         let text = r#"{"@type":"StateChange","changed":{"u1":{"Email":"s2","Mailbox":"m2","Thread":"t2"}}}"#.repeat(3);
         let packed = compress(text.as_bytes()).unwrap();
         assert!(packed.len() < text.len());
@@ -546,7 +621,10 @@ mod tests {
         input.extend_from_slice(&[0x80, b.len() as u8]);
         input.extend_from_slice(b);
         let mut socket = Socket {
-            stream: BufReader::new(Fake { input: input.into(), output: Vec::new() }),
+            stream: BufReader::new(Fake {
+                input: input.into(),
+                output: Vec::new(),
+            }),
             deflate: true,
         };
         assert_eq!(socket.receive().unwrap(), Incoming::Text(text.clone()));
@@ -555,7 +633,10 @@ mod tests {
         assert_eq!(socket.stream.get_ref().output[0], 0xC1);
         // RSV1 without the extension is refused.
         let mut plain = Socket {
-            stream: BufReader::new(Fake { input: vec![0xC1, 1, b'x'].into(), output: Vec::new() }),
+            stream: BufReader::new(Fake {
+                input: vec![0xC1, 1, b'x'].into(),
+                output: Vec::new(),
+            }),
             deflate: false,
         };
         assert!(plain.receive().is_err());

@@ -489,17 +489,17 @@ impl MailApp {
                 // so a thumb reaching for one doesn't land on the other.
                 .when(self.undo.is_some() && !self.error, |d| {
                     d.child(
-                        self.touch_text("toast-undo", t!("mobile-chrome-undo"), true, act(Action::Undo), cx)
-                            .px_3(),
+                        self.touch_text(
+                            "toast-undo",
+                            t!("mobile-chrome-undo"),
+                            true,
+                            act(Action::Undo),
+                            cx,
+                        )
+                        .px_3(),
                     )
                     .child(div().w(px(16.)).flex_shrink_0())
-                    .child(
-                        div()
-                            .w(px(1.))
-                            .h(px(24.))
-                            .flex_shrink_0()
-                            .bg(rgb(c.border)),
-                    )
+                    .child(div().w(px(1.)).h(px(24.)).flex_shrink_0().bg(rgb(c.border)))
                 })
                 .child(self.touch_icon(
                     "toast-dismiss",

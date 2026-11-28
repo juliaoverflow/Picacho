@@ -2,8 +2,8 @@
 //! window (or minimized to a bar, or maximized to fill it), below a message
 //! in the reader as an inline reply, or in a window of its own. The app
 //! owns sending; the composer edits, formats and saves its draft.
-use super::*;
 use super::rich_editor::{Look, Mark, RichEditor, RichEvent};
+use super::*;
 use crate::manage::composing::{ComposeOptions, mentions_attachment};
 use crate::manage::richtext::{self as rt, ListKind, html as rhtml};
 use gpui_component::input::RopeExt as _;
@@ -233,7 +233,8 @@ impl Composer {
             state.update(cx, |s, cx| s.set_text(value, window, cx));
         }
         let subject = self.draft.subject.clone();
-        self.subject.update(cx, |s, cx| s.set_text(subject, window, cx));
+        self.subject
+            .update(cx, |s, cx| s.set_text(subject, window, cx));
         let body = self.draft.body.clone();
         self.body.update(cx, |s, cx| s.set_text(body, window, cx));
         if self.draft.formatted {
@@ -241,6 +242,7 @@ impl Composer {
             self.rich.update(cx, |r, cx| r.set_doc(doc, cx));
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         mut draft: Draft,
         placement: Placement,
@@ -290,24 +292,41 @@ impl Composer {
         }
         subject.update(cx, |s, cx| s.set_text(draft.subject.clone(), window, cx));
         body.update(cx, |s, cx| s.set_text(draft.body.clone(), window, cx));
-        let doc = if draft.formatted { rich_doc(&mut draft) } else { rt::Doc::empty() };
+        let doc = if draft.formatted {
+            rich_doc(&mut draft)
+        } else {
+            rt::Doc::empty()
+        };
         crate::manage::spelling::spelling().use_personal(backend.store.path.join("dictionary.txt"));
-        let rich = cx.new(|cx| RichEditor::new(doc, t!("composer-write-your-message"), look_of(colors, false), cx));
+        let rich = cx.new(|cx| {
+            RichEditor::new(
+                doc,
+                t!("composer-write-your-message"),
+                look_of(colors, false),
+                cx,
+            )
+        });
         let mut subscriptions = vec![];
-        subscriptions.push(cx.subscribe_in(&rich, window, |this, rich, e: &RichEvent, w, cx| {
-            if let RichEvent::Slash(command) = e {
-                return this.on_slash(command, w, cx);
-            }
-            // Another edit after a paste lets its offer go.
-            let revision = rich.read(cx).revision;
-            if this.rich_paste.as_ref().is_some_and(|p| p.revision != revision) {
-                this.rich_paste = None;
-            }
-            this.preview = false;
-            this.find_notice = None;
-            this.refresh_find(cx);
-            this.changed(cx);
-        }));
+        subscriptions.push(
+            cx.subscribe_in(&rich, window, |this, rich, e: &RichEvent, w, cx| {
+                if let RichEvent::Slash(command) = e {
+                    return this.on_slash(command, w, cx);
+                }
+                // Another edit after a paste lets its offer go.
+                let revision = rich.read(cx).revision;
+                if this
+                    .rich_paste
+                    .as_ref()
+                    .is_some_and(|p| p.revision != revision)
+                {
+                    this.rich_paste = None;
+                }
+                this.preview = false;
+                this.find_notice = None;
+                this.refresh_find(cx);
+                this.changed(cx);
+            }),
+        );
         for (i, state) in recipients.iter().enumerate() {
             subscriptions.push(cx.subscribe_in(state, window, move |this, _, e, w, cx| {
                 match e {
@@ -319,7 +338,9 @@ impl Composer {
                     InputEvent::Blur => {
                         // Leave time for a click on a suggestion.
                         cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(Duration::from_millis(150)).await;
+                            cx.background_executor()
+                                .timer(Duration::from_millis(150))
+                                .await;
                             let _ = this.update(cx, |this, cx| {
                                 if this.suggest_field == i {
                                     this.suggestions.clear();
@@ -429,7 +450,9 @@ impl Composer {
         };
         match target {
             Some(target) => target.update(cx, |s, cx| s.focus(window, cx)),
-            None if self.draft.formatted => self.rich.update(cx, |r, cx| r.put_caret_at_start(window, cx)),
+            None if self.draft.formatted => self
+                .rich
+                .update(cx, |r, cx| r.put_caret_at_start(window, cx)),
             None => self.body.update(cx, |s, cx| {
                 s.focus(window, cx);
                 // Replies start writing above the quoted message.
@@ -459,10 +482,23 @@ impl Composer {
             .chain([&self.from_filter])
             .map(|s| (s.read(cx).focus_handle(cx), super::mobile::Keys::Email))
             .collect();
-        out.push((self.subject.read(cx).focus_handle(cx), super::mobile::Keys::Text));
-        out.push((self.body.read(cx).focus_handle(cx), super::mobile::Keys::Text));
-        out.push((self.rich.read(cx).focus_handle_ref(), super::mobile::Keys::Text));
-        if let Some(focus) = self.later_picker.as_ref().and_then(|p| p.read(cx).typed_focus(cx)) {
+        out.push((
+            self.subject.read(cx).focus_handle(cx),
+            super::mobile::Keys::Text,
+        ));
+        out.push((
+            self.body.read(cx).focus_handle(cx),
+            super::mobile::Keys::Text,
+        ));
+        out.push((
+            self.rich.read(cx).focus_handle_ref(),
+            super::mobile::Keys::Text,
+        ));
+        if let Some(focus) = self
+            .later_picker
+            .as_ref()
+            .and_then(|p| p.read(cx).typed_focus(cx))
+        {
             out.push((focus, super::mobile::Keys::Text));
         }
         out
@@ -528,7 +564,9 @@ impl Composer {
         self.revision += 1;
         let revision = self.revision;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(800)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(800))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.revision == revision {
                     this.save(cx);
@@ -552,9 +590,11 @@ impl Composer {
         // In order with the other draft writes (`queue_draft_write`).
         let saved = queue_draft_write(move || store.save_draft(&draft));
         cx.spawn(async move |this, cx| {
-            let result = saved
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("ui-something-went-wrong-while-doing-this"))));
+            let result = saved.await.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(t!(
+                    "ui-something-went-wrong-while-doing-this"
+                )))
+            });
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
@@ -694,7 +734,8 @@ impl Composer {
     ) {
         if self.draft.formatted {
             let fragment = rt::Doc::from_text(text);
-            self.rich.update(cx, |r, cx| r.insert_at_start(&fragment, Some(window), cx));
+            self.rich
+                .update(cx, |r, cx| r.insert_at_start(&fragment, Some(window), cx));
             self.rich.update(cx, |r, cx| r.focus(window, cx));
             return;
         }
@@ -712,7 +753,8 @@ impl Composer {
     /// Focuses the body with the cursor at byte `offset` of its text.
     pub(super) fn put_cursor(&self, offset: usize, window: &mut Window, cx: &mut App) {
         if self.draft.formatted {
-            self.rich.update(cx, |r, cx| r.put_caret_near(offset, window, cx));
+            self.rich
+                .update(cx, |r, cx| r.put_caret_near(offset, window, cx));
             return;
         }
         self.body.update(cx, |s, cx| {
@@ -735,7 +777,12 @@ impl Composer {
         });
     }
 
-    pub(super) fn prefix_lines(&mut self, kind: Lines, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn prefix_lines(
+        &mut self,
+        kind: Lines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.draft.formatted {
             self.set_formatted(true, window, cx);
         }
@@ -760,10 +807,17 @@ impl Composer {
         };
         // A selected address links to itself.
         let url_like = !selected.contains(char::is_whitespace)
-            && (selected.starts_with("http://") || selected.starts_with("https://") || selected.starts_with("www."));
+            && (selected.starts_with("http://")
+                || selected.starts_with("https://")
+                || selected.starts_with("www."));
         if url_like && existing.is_none() {
-            let url = if selected.starts_with("www.") { format!("https://{selected}") } else { selected };
-            self.rich.update(cx, |r, cx| r.set_link(Some(url), Some(window), cx));
+            let url = if selected.starts_with("www.") {
+                format!("https://{selected}")
+            } else {
+                selected
+            };
+            self.rich
+                .update(cx, |r, cx| r.set_link(Some(url), Some(window), cx));
             return;
         }
         // Otherwise its address is asked for, above the text.
@@ -779,24 +833,28 @@ impl Composer {
             s.set_cursor_position(end, window, cx);
             s.focus(window, cx);
         });
-        self._subscriptions.push(cx.subscribe_in(&input, window, |this, input, e, w, cx| match e {
-            InputEvent::PressEnter { .. } => {
-                let url = input.read(cx).value().to_string();
-                let url = url.trim();
-                let url = (url != "https://" && url != "http://").then(|| url.to_owned());
-                this.link_input = None;
-                this.rich.update(cx, |r, cx| {
-                    r.set_link(url, Some(w), cx);
-                    r.focus(w, cx);
-                });
-                cx.notify();
-            }
-            InputEvent::Blur => {
-                this.link_input = None;
-                cx.notify();
-            }
-            _ => {}
-        }));
+        self._subscriptions.push(cx.subscribe_in(
+            &input,
+            window,
+            |this, input, e, w, cx| match e {
+                InputEvent::PressEnter { .. } => {
+                    let url = input.read(cx).value().to_string();
+                    let url = url.trim();
+                    let url = (url != "https://" && url != "http://").then(|| url.to_owned());
+                    this.link_input = None;
+                    this.rich.update(cx, |r, cx| {
+                        r.set_link(url, Some(w), cx);
+                        r.focus(w, cx);
+                    });
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    this.link_input = None;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        ));
         self.link_input = Some(input);
         cx.notify();
     }
@@ -815,10 +873,14 @@ impl Composer {
             for entry in item.entries() {
                 match entry {
                     ClipboardEntry::Image(image) if !image.bytes.is_empty() => {
-                        let extension = image.format.mime_type().rsplit('/').next().unwrap_or("png");
+                        let extension =
+                            image.format.mime_type().rsplit('/').next().unwrap_or("png");
                         let extension = extension.split('+').next().unwrap_or(extension);
                         let name = t!("composer-pasted-image", extension = extension);
-                        match self.backend.save_pasted(&self.draft.id, &name, &image.bytes) {
+                        match self
+                            .backend
+                            .save_pasted(&self.draft.id, &name, &image.bytes)
+                        {
                             Ok(path) => {
                                 pictures.push(path.clone());
                                 files.push(path)
@@ -845,7 +907,8 @@ impl Composer {
         if self.draft.formatted
             && let Some(fragment) = RichEditor::copied_fragment(&plain)
         {
-            self.rich.update(cx, |r, cx| r.insert_doc(&fragment, Some(window), cx));
+            self.rich
+                .update(cx, |r, cx| r.insert_doc(&fragment, Some(window), cx));
             return true;
         }
         let Some(pasted) = super::paste::Pasted::from_clipboard(plain) else {
@@ -867,7 +930,8 @@ impl Composer {
             return;
         }
         self.preview = false;
-        self.rich.update(cx, |r, cx| r.insert_pictures(pictures, Some(window), cx));
+        self.rich
+            .update(cx, |r, cx| r.insert_pictures(pictures, Some(window), cx));
     }
 
     /// Pasted HTML as the formatted editor inserts it. Pictures the page
@@ -889,10 +953,15 @@ impl Composer {
                     runs.push(run);
                     continue;
                 };
-                let data = image.src.strip_prefix("data:").and_then(|d| d.split_once(";base64,"));
+                let data = image
+                    .src
+                    .strip_prefix("data:")
+                    .and_then(|d| d.split_once(";base64,"));
                 let bytes = data.and_then(|(_, payload)| {
                     use base64::Engine as _;
-                    base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()
+                    base64::engine::general_purpose::STANDARD
+                        .decode(payload.trim())
+                        .ok()
                 });
                 let (Some((meta, _)), Some(bytes)) = (data, bytes) else {
                     continue;
@@ -902,10 +971,16 @@ impl Composer {
                 let name = t!("composer-pasted-image", extension = extension);
                 match self.backend.save_pasted(&self.draft.id, &name, &bytes) {
                     Ok(path) => {
-                        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let file = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
                         saved.push(path);
                         runs.push(rt::Run {
-                            image: Some(Rc::new(rt::Image { src: format!("file:{file}"), ..(*image).clone() })),
+                            image: Some(Rc::new(rt::Image {
+                                src: format!("file:{file}"),
+                                ..(*image).clone()
+                            })),
                             ..run
                         });
                     }
@@ -949,9 +1024,11 @@ impl Composer {
         }
         if formatted {
             let doc = self.pasted_doc(&pasted.html, cx);
-            self.rich.update(cx, |r, cx| r.insert_doc(&doc, Some(window), cx));
+            self.rich
+                .update(cx, |r, cx| r.insert_doc(&doc, Some(window), cx));
         } else {
-            self.rich.update(cx, |r, cx| r.insert_plain(&pasted.plain, Some(window), cx));
+            self.rich
+                .update(cx, |r, cx| r.insert_plain(&pasted.plain, Some(window), cx));
         }
         self.rich_paste = Some(RichPaste {
             plain: pasted.plain,
@@ -1012,9 +1089,16 @@ impl Composer {
                     + at.offset;
                 self.draft.formatted = false;
                 self.unformatted = None;
-                self.body.update(cx, |s, cx| s.set_text(before.clone(), window, cx));
+                self.body
+                    .update(cx, |s, cx| s.set_text(before.clone(), window, cx));
                 let offset = offset.min(before.len());
-                self.edit(offset..offset, &offer.plain, offset + offer.plain.len(), window, cx);
+                self.edit(
+                    offset..offset,
+                    &offer.plain,
+                    offset + offer.plain.len(),
+                    window,
+                    cx,
+                );
                 self.body.update(cx, |s, cx| s.focus(window, cx));
                 self.paste = Some(PasteOffer {
                     start: offset,
@@ -1026,10 +1110,12 @@ impl Composer {
                 self.changed(cx);
                 return;
             }
-            self.rich.update(cx, |r, cx| r.insert_plain(&offer.plain, Some(window), cx));
+            self.rich
+                .update(cx, |r, cx| r.insert_plain(&offer.plain, Some(window), cx));
         } else {
             let doc = self.pasted_doc(&offer.html, cx);
-            self.rich.update(cx, |r, cx| r.insert_doc(&doc, Some(window), cx));
+            self.rich
+                .update(cx, |r, cx| r.insert_doc(&doc, Some(window), cx));
         }
         self.rich.update(cx, |r, cx| r.focus(window, cx));
         self.rich_paste = Some(RichPaste {
@@ -1107,7 +1193,9 @@ impl Composer {
             let at = |byte: usize| {
                 let before = &text[..byte.min(text.len())];
                 let block = before.matches('\n').count();
-                let offset = before.rfind('\n').map_or(before.len(), |i| before.len() - i - 1);
+                let offset = before
+                    .rfind('\n')
+                    .map_or(before.len(), |i| before.len() - i - 1);
                 rt::Pos::new(block, offset)
             };
             let (start, end) = (at(range.start), at(range.end));
@@ -1172,7 +1260,10 @@ impl Composer {
                 .iter()
                 .find(|a| a.id == self.draft.account)
                 .map_or(String::new(), |a| a.email.clone());
-            self.error = Some(t!("composer-sends-only-as-its-aliases-choose", email = email));
+            self.error = Some(t!(
+                "composer-sends-only-as-its-aliases-choose",
+                email = email
+            ));
             self.from_open = true;
             cx.notify();
             return;
@@ -1205,7 +1296,10 @@ impl Composer {
                 PromptLevel::Warning,
                 t!("composer-send-unencrypted"),
                 Some(crate::manage::protected_reply::WARNING),
-                &[t!("composer-send-without-the-quote"), t!("composer-keep-editing")],
+                &[
+                    t!("composer-send-without-the-quote"),
+                    t!("composer-keep-editing"),
+                ],
                 cx,
             );
             cx.spawn_in(window, async move |this, cx| {
@@ -1242,7 +1336,11 @@ impl Composer {
             },
             Some(&doubts.join("\n")),
             &[
-                if at.is_some() { t!("composer-schedule") } else { t!("composer-send") },
+                if at.is_some() {
+                    t!("composer-schedule")
+                } else {
+                    t!("composer-send")
+                },
                 t!("composer-keep-editing"),
             ],
             cx,
@@ -1284,14 +1382,17 @@ impl Composer {
             // The quote's blocks go: from its introduction, or the first
             // quoted line.
             let doc = &self.rich.read(cx).doc;
-            let from = doc
-                .quote_start()
-                .or_else(|| doc.blocks.iter().position(|b| b.path.iter().any(|e| e.is("blockquote"))));
+            let from = doc.quote_start().or_else(|| {
+                doc.blocks
+                    .iter()
+                    .position(|b| b.path.iter().any(|e| e.is("blockquote")))
+            });
             if let Some(from) = from.filter(|_| clear.body != d.body) {
                 self.rich.update(cx, |r, cx| r.truncate_blocks(from, cx));
             }
             let subject = self.draft.subject.clone();
-            self.subject.update(cx, |s, cx| s.set_text(subject, window, cx));
+            self.subject
+                .update(cx, |s, cx| s.set_text(subject, window, cx));
             self.snapshot(cx);
         } else {
             self.draft.body = clear.body;
@@ -1313,22 +1414,24 @@ impl Composer {
             self.focus.focus(window, cx);
         }
         let picker = cx.new(|cx| {
-            let picker = DateTimePicker::new("later", t!("composer-send"), presets, colors).phone(mobile);
+            let picker =
+                DateTimePicker::new("later", t!("composer-send"), presets, colors).phone(mobile);
             let picker = match at {
                 Some(at) => picker.at(at),
                 None => picker,
             };
             picker.typed(parser, window, cx)
         });
-        self.later_subscription = Some(cx.subscribe_in(&picker, window, |this, _, e, w, cx| {
-            match e {
-                PickerEvent::Picked(at) => this.request_send_at(Some(*at), w, cx),
-                PickerEvent::Cancel => {
-                    this.close_later();
-                    cx.notify();
-                }
-            }
-        }));
+        self.later_subscription =
+            Some(
+                cx.subscribe_in(&picker, window, |this, _, e, w, cx| match e {
+                    PickerEvent::Picked(at) => this.request_send_at(Some(*at), w, cx),
+                    PickerEvent::Cancel => {
+                        this.close_later();
+                        cx.notify();
+                    }
+                }),
+            );
         self.later_picker = Some(picker);
         self.later_open = true;
     }
@@ -1352,7 +1455,11 @@ impl Composer {
         let when = crate::manage::composing::describe_later(at, chrono::Local::now());
         let failed = !self.draft.send_error.is_empty();
         let text = if failed {
-            t!("composer-not-sent", when = when, send_error = self.draft.send_error)
+            t!(
+                "composer-not-sent",
+                when = when,
+                send_error = self.draft.send_error
+            )
         } else {
             t!("composer-scheduled-to-send-it-waits-in", when = when)
         };
@@ -1547,7 +1654,11 @@ impl Composer {
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
-                .h(px(if self.mobile { super::mobile::TOUCH } else { 30. }))
+                .h(px(if self.mobile {
+                    super::mobile::TOUCH
+                } else {
+                    30.
+                }))
                 .px_2()
                 .flex()
                 .items_center()
@@ -1555,7 +1666,10 @@ impl Composer {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .text_size(px(13.))
-                .when(on, |d| d.text_color(rgb(c.accent)).font_weight(FontWeight::SEMIBOLD))
+                .when(on, |d| {
+                    d.text_color(rgb(c.accent))
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
                 .hover(move |s| s.bg(rgb(c.soft)))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
@@ -1589,15 +1703,23 @@ impl Composer {
                     .text_color(rgb(c.muted))
                     .child(t!("composer-remind-me-if-nobody-replies")),
             );
-        for (i, (label, wait)) in crate::manage::backend::follow_up::wait_choices().into_iter().enumerate() {
+        for (i, (label, wait)) in crate::manage::backend::follow_up::wait_choices()
+            .into_iter()
+            .enumerate()
+        {
             menu = menu.child(
-                row(format!("follow-up-{i}"), label, chosen == Some(wait))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_follow_up(Some(wait), cx))),
+                row(format!("follow-up-{i}"), label, chosen == Some(wait)).on_click(
+                    cx.listener(move |this, _, _, cx| this.set_follow_up(Some(wait), cx)),
+                ),
             );
         }
         menu.child(div().h(px(1.)).my_1().bg(rgb(c.border))).child(
-            row("follow-up-none".into(), t!("composer-dont-remind-me").into(), chosen.is_none())
-                .on_click(cx.listener(|this, _, _, cx| this.set_follow_up(None, cx))),
+            row(
+                "follow-up-none".into(),
+                t!("composer-dont-remind-me").into(),
+                chosen.is_none(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.set_follow_up(None, cx))),
         )
     }
 
@@ -1618,12 +1740,10 @@ impl Composer {
                 .bg(rgb(c.soft))
                 .text_size(px(12.))
                 .child(icon_el("waiting", 14., c.accent))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(t!("composer-reminds-you-if-no-reply", days = wait_days(wait))),
-                )
+                .child(div().flex_1().min_w_0().child(t!(
+                    "composer-reminds-you-if-no-reply",
+                    days = wait_days(wait)
+                )))
                 .child(
                     div()
                         .id("compose-no-follow-up")
@@ -1702,12 +1822,14 @@ impl Composer {
         }
         for (i, t) in self.options.templates.iter().enumerate() {
             let template = t.clone();
-            menu = menu.child(row(format!("template-{i}"), t.name.clone()).on_click(cx.listener(
-                move |this, _, w, cx| {
-                    this.templates_open = false;
-                    this.insert_template(&template, w, cx);
-                },
-            )));
+            menu = menu.child(
+                row(format!("template-{i}"), t.name.clone()).on_click(cx.listener(
+                    move |this, _, w, cx| {
+                        this.templates_open = false;
+                        this.insert_template(&template, w, cx);
+                    },
+                )),
+            );
         }
         if !self.options.snippets.is_empty() {
             menu = menu.child(
@@ -1722,53 +1844,70 @@ impl Composer {
             );
         }
         for (i, snippet) in self.options.snippets.iter().enumerate() {
-            menu = menu.child(row(format!("snippet-{i}"), snippet.name.clone()).on_click(cx.listener(
-                move |this, _, w, cx| {
+            menu = menu.child(row(format!("snippet-{i}"), snippet.name.clone()).on_click(
+                cx.listener(move |this, _, w, cx| {
                     this.templates_open = false;
                     this.insert_snippet(i, w, cx);
-                },
-            )));
+                }),
+            ));
         }
         menu.child(div().h(px(1.)).my_1().bg(rgb(c.border))).child(
-            row("template-save".into(), t!("composer-save-this-message-as-a-template").into()).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.templates_open = false;
-                    let subject = this.subject.read(cx).value().to_string();
-                    let body = if this.draft.formatted {
-                        // Templates are Markdown: the formatting as that,
-                        // without the signature and quote below.
-                        let doc = &this.rich.read(cx).doc;
-                        let end = doc.signature_range().map(|r| r.start).or(doc.quote_start()).unwrap_or(doc.blocks.len());
-                        let kept = rt::Doc { blocks: doc.blocks[..end].to_vec(), sheets: vec![] };
-                        super::paste::html_to_markdown(&rhtml::to_html(&kept)).unwrap_or_else(|| kept.to_plain())
-                    } else {
-                        this.body.read(cx).value().to_string()
+            row(
+                "template-save".into(),
+                t!("composer-save-this-message-as-a-template").into(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.templates_open = false;
+                let subject = this.subject.read(cx).value().to_string();
+                let body = if this.draft.formatted {
+                    // Templates are Markdown: the formatting as that,
+                    // without the signature and quote below.
+                    let doc = &this.rich.read(cx).doc;
+                    let end = doc
+                        .signature_range()
+                        .map(|r| r.start)
+                        .or(doc.quote_start())
+                        .unwrap_or(doc.blocks.len());
+                    let kept = rt::Doc {
+                        blocks: doc.blocks[..end].to_vec(),
+                        sheets: vec![],
                     };
-                    // Without the signature and quoted history below it.
-                    let body = body
-                        .split("\n-- \n")
+                    super::paste::html_to_markdown(&rhtml::to_html(&kept))
+                        .unwrap_or_else(|| kept.to_plain())
+                } else {
+                    this.body.read(cx).value().to_string()
+                };
+                // Without the signature and quoted history below it.
+                let body = body
+                    .split("\n-- \n")
+                    .next()
+                    .unwrap_or("")
+                    .trim_end()
+                    .to_owned();
+                if body.trim().is_empty() && subject.trim().is_empty() {
+                    this.error = Some(t!("composer-write-something-first-then-save-it").into());
+                    cx.notify();
+                    return;
+                }
+                let name = if subject.trim().is_empty() {
+                    body.lines()
                         .next()
-                        .unwrap_or("")
-                        .trim_end()
-                        .to_owned();
-                    if body.trim().is_empty() && subject.trim().is_empty() {
-                        this.error = Some(t!("composer-write-something-first-then-save-it").into());
-                        cx.notify();
-                        return;
-                    }
-                    let name = if subject.trim().is_empty() {
-                        body.lines().next().unwrap_or(t!("composer-template")).chars().take(40).collect()
-                    } else {
-                        subject.clone()
-                    };
-                    cx.emit(ComposerEvent::SaveTemplate(crate::manage::composing::Template {
+                        .unwrap_or(t!("composer-template"))
+                        .chars()
+                        .take(40)
+                        .collect()
+                } else {
+                    subject.clone()
+                };
+                cx.emit(ComposerEvent::SaveTemplate(
+                    crate::manage::composing::Template {
                         name,
                         subject,
                         body,
-                    }));
-                    cx.notify();
-                }),
-            ),
+                    },
+                ));
+                cx.notify();
+            })),
         )
     }
 
@@ -1785,7 +1924,8 @@ impl Composer {
         if self.subject.read(cx).value().trim().is_empty() && !t.subject.is_empty() {
             let subject = fill_placeholders(&t.subject, &values);
             values.subject = subject.clone();
-            self.subject.update(cx, |s, cx| s.set_text(subject, window, cx));
+            self.subject
+                .update(cx, |s, cx| s.set_text(subject, window, cx));
         }
         let text = fill_placeholders(&t.body, &values);
         if self.draft.formatted {
@@ -1921,7 +2061,11 @@ fn signature_blocks(sig: &crate::manage::composing::Signature) -> Vec<Rc<rt::Blo
     } else {
         sig.html.clone()
     };
-    rhtml::parse(&format!("<p>--&nbsp;</p><div class=\"picacho-signature\">{inner}</div>"), false).blocks
+    rhtml::parse(
+        &format!("<p>--&nbsp;</p><div class=\"picacho-signature\">{inner}</div>"),
+        false,
+    )
+    .blocks
 }
 
 /// Block formats applied by `prefix_lines`.
@@ -1957,7 +2101,11 @@ impl Composer {
             .tab_stop(true)
             .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
             // A fingertip needs a bigger target than a pointer.
-            .size(px(if self.mobile { super::mobile::TOUCH } else { 28. }))
+            .size(px(if self.mobile {
+                super::mobile::TOUCH
+            } else {
+                28.
+            }))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -1967,7 +2115,11 @@ impl Composer {
             .when(on, |d| d.bg(rgb(c.soft)))
             .hover(move |s| s.bg(rgb(c.border)))
             .active(|s| s.opacity(0.7))
-            .child(icon_el(icon, if self.mobile { 20. } else { 15. }, if on { c.accent } else { c.muted }))
+            .child(icon_el(
+                icon,
+                if self.mobile { 20. } else { 15. },
+                if on { c.accent } else { c.muted },
+            ))
             .tooltip(move |w, cx| Tooltip::new(shown.clone()).build(w, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, w, cx| {
@@ -2155,17 +2307,24 @@ impl Composer {
                 ));
             }
         }
-        header.child(
-            self.icon_button("close", "close", t!("composer-save-and-close"), false, cx, |_, _, cx| {
-                cx.emit(ComposerEvent::Close)
-            }),
-        )
+        header.child(self.icon_button(
+            "close",
+            "close",
+            t!("composer-save-and-close"),
+            false,
+            cx,
+            |_, _, cx| cx.emit(ComposerEvent::Close),
+        ))
     }
 
     fn row(&self, label: &'static str, field: impl IntoElement) -> Div {
         let c = self.colors;
         div()
-            .h(px(if self.mobile { super::mobile::TOUCH + 4. } else { 38. }))
+            .h(px(if self.mobile {
+                super::mobile::TOUCH + 4.
+            } else {
+                38.
+            }))
             .flex_shrink_0()
             .px_4()
             .flex()
@@ -2247,7 +2406,10 @@ impl Composer {
 
     /// The service that makes aliases for `account`: one forwarding to it,
     /// else one forwarding to any mailbox.
-    fn alias_service_for(&self, account: &str) -> Option<&(String, fwd::ForwardingService, Option<String>)> {
+    fn alias_service_for(
+        &self,
+        account: &str,
+    ) -> Option<&(String, fwd::ForwardingService, Option<String>)> {
         self.alias_services
             .iter()
             .find(|(_, _, to)| to.as_deref() == Some(account))
@@ -2255,10 +2417,19 @@ impl Composer {
     }
 
     /// A button that opens Settings to make a new alias for `account`.
-    fn new_alias_button(&self, id: (&'static str, usize), account: &Account, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    fn new_alias_button(
+        &self,
+        id: (&'static str, usize),
+        account: &Account,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let c = self.colors;
         let (service, kind, _) = self.alias_service_for(&account.id)?;
-        let tip = t!("composer-new-alias-for", label = kind.label(), email = account.email);
+        let tip = t!(
+            "composer-new-alias-for",
+            label = kind.label(),
+            email = account.email
+        );
         let (service, mailbox) = (service.clone(), account.id.clone());
         Some(
             div()
@@ -2350,7 +2521,8 @@ impl Composer {
         if answering && !self.options.signature_on_replies {
             return Default::default();
         }
-        self.options.signature(&self.draft.account, &self.from_address())
+        self.options
+            .signature(&self.draft.account, &self.from_address())
     }
 
     /// Replaces signature `before` in the body with the sender's own
@@ -2366,12 +2538,15 @@ impl Composer {
             return self.swap_rich_signature(before, after, cx);
         }
         let body = self.body.read(cx).value().to_string();
-        let Some(swapped) = crate::manage::composing::swap_signature(&body, &before.block(), &after.block()) else {
+        let Some(swapped) =
+            crate::manage::composing::swap_signature(&body, &before.block(), &after.block())
+        else {
             return;
         };
         self.draft.body = swapped.clone();
         self.draft.signature_html = after.html;
-        self.body.update(cx, |s, cx| s.set_text(swapped, window, cx));
+        self.body
+            .update(cx, |s, cx| s.set_text(swapped, window, cx));
     }
 
     /// `swap_signature` in the formatted editor: the signature's blocks
@@ -2390,12 +2565,16 @@ impl Composer {
         let new = signature_blocks(&after);
         match doc.signature_range() {
             Some(range) => {
-                let written: Vec<String> = doc.blocks[range.start + 1..range.end].iter().map(|b| b.text()).collect();
+                let written: Vec<String> = doc.blocks[range.start + 1..range.end]
+                    .iter()
+                    .map(|b| b.text())
+                    .collect();
                 // Changed by hand: it stays.
                 if !same(&written.join("\n"), &before.text) {
                     return;
                 }
-                self.rich.update(cx, |r, cx| r.replace_blocks(range, new, cx));
+                self.rich
+                    .update(cx, |r, cx| r.replace_blocks(range, new, cx));
             }
             None if before.text.trim().is_empty() && !new.is_empty() => {
                 // Above the quote or forwarded message, or at the end,
@@ -2403,7 +2582,8 @@ impl Composer {
                 let at = doc.quote_start().unwrap_or(doc.blocks.len());
                 let mut blocks = vec![Rc::new(rt::Block::paragraph("div", ""))];
                 blocks.extend(new);
-                self.rich.update(cx, |r, cx| r.replace_blocks(at..at, blocks, cx));
+                self.rich
+                    .update(cx, |r, cx| r.replace_blocks(at..at, blocks, cx));
             }
             None => return,
         }
@@ -2434,7 +2614,10 @@ impl Composer {
         let (label, tip) = match alias {
             None if gone => (
                 t!("composer-removed-address").to_owned(),
-                t!("composer-this-address-was-removed-from-choose", email = current.email),
+                t!(
+                    "composer-this-address-was-removed-from-choose",
+                    email = current.email
+                ),
             ),
             None if identity.is_some() => {
                 let i = identity.unwrap();
@@ -2458,15 +2641,26 @@ impl Composer {
             }
             None if blocked => (
                 t!("composer-choose-an-alias").to_owned(),
-                t!("composer-sends-only-as-its-aliases-settings", email = current.email),
+                t!(
+                    "composer-sends-only-as-its-aliases-settings",
+                    email = current.email
+                ),
             ),
             None if missing => (
                 self.draft.send_as.clone(),
-                t!("composer-no-longer-exists-choose-another-address", send_as = self.draft.send_as),
+                t!(
+                    "composer-no-longer-exists-choose-another-address",
+                    send_as = self.draft.send_as
+                ),
             ),
             Some(a) => (
                 a.email.clone(),
-                t!("composer-sent-through-from-recipients-see", label = a.service.label(), email = current.email, email2 = a.email),
+                t!(
+                    "composer-sent-through-from-recipients-see",
+                    label = a.service.label(),
+                    email = current.email,
+                    email2 = a.email
+                ),
             ),
             None if current.name.is_empty() || current.name == current.email => {
                 (current.email.clone(), current.email.clone())
@@ -2493,7 +2687,9 @@ impl Composer {
                     .when(blocked, |d| d.text_color(rgb(c.danger)))
                     .child(label),
             )
-            .when(missing || blocked, |d| d.child(icon_el("warning", 13., c.danger)))
+            .when(missing || blocked, |d| {
+                d.child(icon_el("warning", 13., c.danger))
+            })
             .when_some(alias, |d, a| d.child(service_badge(a.service, c)))
             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
         if several {
@@ -2609,7 +2805,11 @@ impl Composer {
                     None,
                     None,
                 )
-                .children(self.new_alias_button(("from-account-new-alias", i), a, cx)),
+                .children(self.new_alias_button(
+                    ("from-account-new-alias", i),
+                    a,
+                    cx,
+                )),
             );
             shown += 1;
             // The account's other addresses, under it.
@@ -2727,7 +2927,12 @@ impl Composer {
 
     fn recipient_row(&self, field: usize, cx: &Context<Self>) -> Div {
         let c = self.colors;
-        let label = [t!("composer-to"), t!("composer-cc"), t!("composer-bcc"), t!("composer-reply-to-2")][field];
+        let label = [
+            t!("composer-to"),
+            t!("composer-cc"),
+            t!("composer-bcc"),
+            t!("composer-reply-to-2"),
+        ][field];
         let mut input = self.input(&self.recipients[field]);
         if field == TO {
             let toggle = |id: &'static str, label: &'static str, on: bool, which: usize| {
@@ -2754,8 +2959,18 @@ impl Composer {
                 div()
                     .flex()
                     .gap_1()
-                    .child(toggle("compose-show-cc", t!("composer-cc"), self.show_cc, CC))
-                    .child(toggle("compose-show-bcc", t!("composer-bcc"), self.show_bcc, BCC))
+                    .child(toggle(
+                        "compose-show-cc",
+                        t!("composer-cc"),
+                        self.show_cc,
+                        CC,
+                    ))
+                    .child(toggle(
+                        "compose-show-bcc",
+                        t!("composer-bcc"),
+                        self.show_bcc,
+                        BCC,
+                    ))
                     .child(toggle(
                         "compose-show-reply-to",
                         t!("composer-reply-to-2"),
@@ -2828,8 +3043,12 @@ impl Composer {
             .relative()
             .flex_shrink_0()
             .child(self.toolbar(cx))
-            .when(self.style_open, |d| d.child(deferred(self.style_menu(cx)).with_priority(2)))
-            .when(self.table_open.is_some(), |d| d.child(deferred(self.table_menu(cx)).with_priority(2)))
+            .when(self.style_open, |d| {
+                d.child(deferred(self.style_menu(cx)).with_priority(2))
+            })
+            .when(self.table_open.is_some(), |d| {
+                d.child(deferred(self.table_menu(cx)).with_priority(2))
+            })
     }
 
     fn toolbar(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -2851,12 +3070,22 @@ impl Composer {
             .border_color(rgb(c.border))
             // Pressing a button leaves the text focused, with its selection.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .child(self.icon_button("bold", "bold", tip(t!("composer-bold"), "bold"), active.bold, cx, |t, w, cx| {
-                t.format(Mark::Bold, w, cx)
-            }))
-            .child(self.icon_button("italic", "italic", tip(t!("composer-italic"), "italic"), active.italic, cx, |t, w, cx| {
-                t.format(Mark::Italic, w, cx)
-            }))
+            .child(self.icon_button(
+                "bold",
+                "bold",
+                tip(t!("composer-bold"), "bold"),
+                active.bold,
+                cx,
+                |t, w, cx| t.format(Mark::Bold, w, cx),
+            ))
+            .child(self.icon_button(
+                "italic",
+                "italic",
+                tip(t!("composer-italic"), "italic"),
+                active.italic,
+                cx,
+                |t, w, cx| t.format(Mark::Italic, w, cx),
+            ))
             .child(self.icon_button(
                 "underline",
                 "underline",
@@ -2873,9 +3102,14 @@ impl Composer {
                 cx,
                 |t, w, cx| t.format(Mark::Strike, w, cx),
             ))
-            .child(self.icon_button("code", "code", tip(t!("composer-code"), "code"), active.code, cx, |t, w, cx| {
-                t.format(Mark::Code, w, cx)
-            }))
+            .child(self.icon_button(
+                "code",
+                "code",
+                tip(t!("composer-code"), "code"),
+                active.code,
+                cx,
+                |t, w, cx| t.format(Mark::Code, w, cx),
+            ))
             .child(sep())
             .child(self.icon_button(
                 "heading",
@@ -2901,18 +3135,32 @@ impl Composer {
                 cx,
                 |t, w, cx| t.prefix_lines(Lines::Numbers, w, cx),
             ))
-            .child(self.icon_button("quote", "quote", tip(t!("composer-quote"), "quote"), active.quote, cx, |t, w, cx| {
-                t.prefix_lines(Lines::Quote, w, cx)
-            }))
-            .child(self.icon_button("link", "link", tip(t!("composer-link"), "link"), active.link, cx, |t, w, cx| {
-                t.insert_link(w, cx)
-            }))
+            .child(self.icon_button(
+                "quote",
+                "quote",
+                tip(t!("composer-quote"), "quote"),
+                active.quote,
+                cx,
+                |t, w, cx| t.prefix_lines(Lines::Quote, w, cx),
+            ))
+            .child(self.icon_button(
+                "link",
+                "link",
+                tip(t!("composer-link"), "link"),
+                active.link,
+                cx,
+                |t, w, cx| t.insert_link(w, cx),
+            ))
             .child(sep())
             .child(self.icon_button(
                 "text-style",
                 "palette",
                 t!("composer-text-style"),
-                self.style_open || active.color.is_some() || active.background.is_some() || active.family.is_some() || active.size.is_some(),
+                self.style_open
+                    || active.color.is_some()
+                    || active.background.is_some()
+                    || active.family.is_some()
+                    || active.size.is_some(),
                 cx,
                 |t, _, cx| {
                     t.style_open = !t.style_open;
@@ -2923,11 +3171,19 @@ impl Composer {
             .child(self.icon_button(
                 "table",
                 "table",
-                if active.table { t!("composer-table") } else { t!("composer-insert-table") },
+                if active.table {
+                    t!("composer-table")
+                } else {
+                    t!("composer-insert-table")
+                },
                 self.table_open.is_some() || active.table,
                 cx,
                 |t, _, cx| {
-                    t.table_open = if t.table_open.is_some() { None } else { Some(None) };
+                    t.table_open = if t.table_open.is_some() {
+                        None
+                    } else {
+                        Some(None)
+                    };
                     t.style_open = false;
                     cx.notify();
                 },
@@ -3016,7 +3272,11 @@ impl Composer {
                 .border_b_1()
                 .border_color(rgb(c.border))
                 .child(icon_el("link", 13., c.muted))
-                .child(div().flex_1().child(Input::new(input).appearance(false).text_size(px(13.))))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(Input::new(input).appearance(false).text_size(px(13.))),
+                )
                 .child(
                     div()
                         .id("link-remove")
@@ -3070,11 +3330,13 @@ impl Composer {
             .relative()
             .when(!inline, |d| d.flex_1().min_h_0())
             .when(inline, |d| d.h(px(240.)))
-            .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, w, cx| {
-                if this.paste(w, cx) {
-                    cx.stop_propagation();
-                }
-            }));
+            .capture_action(
+                cx.listener(|this, _: &gpui_component::input::Paste, w, cx| {
+                    if this.paste(w, cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            );
         let body = if self.draft.formatted {
             body.px_1().child(self.rich.clone())
         } else {
@@ -3096,9 +3358,14 @@ impl Composer {
 
     fn attachments(&self, cx: &Context<Self>) -> Option<Div> {
         // Pictures shown in the formatted text are there, not here.
-        let shown: Vec<String> = if self.draft.formatted { self.rich.read(cx).doc.file_images() } else { vec![] };
+        let shown: Vec<String> = if self.draft.formatted {
+            self.rich.read(cx).doc.file_images()
+        } else {
+            vec![]
+        };
         let listed = |p: &std::path::PathBuf| {
-            !p.file_name().is_some_and(|n| shown.iter().any(|s| *s == n.to_string_lossy()))
+            !p.file_name()
+                .is_some_and(|n| shown.iter().any(|s| *s == n.to_string_lossy()))
         };
         let chip = self.pictures_chip(cx);
         let note = self.large_files_note();
@@ -3180,7 +3447,11 @@ impl Composer {
         let send = div()
             .id("compose-send")
             .debug_selector(|| "compose-send".into())
-            .h(px(if self.mobile { super::mobile::TOUCH } else { 34. }))
+            .h(px(if self.mobile {
+                super::mobile::TOUCH
+            } else {
+                34.
+            }))
             .px_4()
             .flex()
             .items_center()
@@ -3195,15 +3466,30 @@ impl Composer {
             .active(|s| s.opacity(0.8))
             .when(self.sending, |d| d.opacity(0.6))
             .child(icon_el("send", 14., c.on_accent))
-            .child(if self.sending { t!("composer-sending") } else { t!("composer-send") })
-            .tooltip(|w, cx| Tooltip::new(keys(&super::shortcuts::tip(t!("composer-send"), "send", cx))).build(w, cx))
+            .child(if self.sending {
+                t!("composer-sending")
+            } else {
+                t!("composer-send")
+            })
+            .tooltip(|w, cx| {
+                Tooltip::new(keys(&super::shortcuts::tip(
+                    t!("composer-send"),
+                    "send",
+                    cx,
+                )))
+                .build(w, cx)
+            })
             .on_click(cx.listener(|this, _, w, cx| this.request_send(w, cx)));
         let status = if let Some((sent, of)) = self.merge_progress {
             div()
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(c.muted))
-                .child(t!("composer-merge-sending", current = (sent + 1).min(of), count = of))
+                .child(t!(
+                    "composer-merge-sending",
+                    current = (sent + 1).min(of),
+                    count = of
+                ))
         } else if let Some(error) = &self.error {
             div()
                 .min_w_0()
@@ -3345,9 +3631,15 @@ impl Composer {
                     "priority",
                     "warning",
                     match self.draft.priority {
-                        crate::manage::model::Priority::Normal => t!("composer-normal-priority-mark-as-important"),
-                        crate::manage::model::Priority::High => t!("composer-high-priority-mark-as-low-priority"),
-                        crate::manage::model::Priority::Low => t!("composer-low-priority-back-to-normal"),
+                        crate::manage::model::Priority::Normal => {
+                            t!("composer-normal-priority-mark-as-important")
+                        }
+                        crate::manage::model::Priority::High => {
+                            t!("composer-high-priority-mark-as-low-priority")
+                        }
+                        crate::manage::model::Priority::Low => {
+                            t!("composer-low-priority-back-to-normal")
+                        }
                     },
                     !self.draft.priority.is_normal(),
                     cx,
@@ -3395,42 +3687,48 @@ impl Composer {
                     ))
                 })
                 // OpenPGP as inline PGP, for apps that read only that.
-                .when(!smime && self.can_protect_openpgp() && (self.draft.sign || self.draft.encrypt), |d| {
-                    d.child(self.icon_button(
-                        "pgp-inline",
-                        "scroll-text",
-                        if self.draft.pgp_inline {
-                            t!("composer-sent-as-inline-pgp")
-                        } else {
-                            t!("composer-sent-as-pgp-mime")
-                        },
-                        self.draft.pgp_inline,
-                        cx,
-                        |t, _, cx| {
-                            t.draft.pgp_inline = !t.draft.pgp_inline;
-                            t.changed(cx);
-                            cx.notify();
-                        },
-                    ))
-                })
-                .when(self.has_both_kinds() && (self.draft.sign || self.draft.encrypt), |d| {
-                    d.child(self.icon_button(
-                        "protect-kind",
-                        "key-round",
-                        if smime {
-                            t!("composer-using-s-mime-switch-to-openpgp")
-                        } else {
-                            t!("composer-using-openpgp-switch-to-s-mime")
-                        },
-                        smime,
-                        cx,
-                        |t, _, cx| {
-                            t.draft.smime = !t.draft.smime;
-                            t.changed(cx);
-                            cx.notify();
-                        },
-                    ))
-                })
+                .when(
+                    !smime && self.can_protect_openpgp() && (self.draft.sign || self.draft.encrypt),
+                    |d| {
+                        d.child(self.icon_button(
+                            "pgp-inline",
+                            "scroll-text",
+                            if self.draft.pgp_inline {
+                                t!("composer-sent-as-inline-pgp")
+                            } else {
+                                t!("composer-sent-as-pgp-mime")
+                            },
+                            self.draft.pgp_inline,
+                            cx,
+                            |t, _, cx| {
+                                t.draft.pgp_inline = !t.draft.pgp_inline;
+                                t.changed(cx);
+                                cx.notify();
+                            },
+                        ))
+                    },
+                )
+                .when(
+                    self.has_both_kinds() && (self.draft.sign || self.draft.encrypt),
+                    |d| {
+                        d.child(self.icon_button(
+                            "protect-kind",
+                            "key-round",
+                            if smime {
+                                t!("composer-using-s-mime-switch-to-openpgp")
+                            } else {
+                                t!("composer-using-openpgp-switch-to-s-mime")
+                            },
+                            smime,
+                            cx,
+                            |t, _, cx| {
+                                t.draft.smime = !t.draft.smime;
+                                t.changed(cx);
+                                cx.notify();
+                            },
+                        ))
+                    },
+                )
             })
             .child(self.icon_button(
                 "more",
@@ -3443,7 +3741,9 @@ impl Composer {
                     cx.notify();
                 },
             ))
-            .when(self.more_open, |d| d.child(deferred(self.more_menu(cx)).with_priority(2)))
+            .when(self.more_open, |d| {
+                d.child(deferred(self.more_menu(cx)).with_priority(2))
+            })
             .child(
                 div()
                     .flex_1()
@@ -3501,14 +3801,26 @@ impl Render for Composer {
             .on_action(cx.listener(|t, _: &TogglePreview, _, cx| t.toggle_preview(cx)))
             .on_action(cx.listener(|t, _: &FindInDraft, w, cx| t.open_find(false, w, cx)))
             // The text fields' own find keys (⌘F, ⌘⇧F / Ctrl+H).
-            .on_action(cx.listener(|t, _: &gpui_component::input::Search, w, cx| t.open_find(false, w, cx)))
-            .on_action(cx.listener(|t, _: &gpui_component::input::Replace, w, cx| t.open_find(true, w, cx)))
+            .on_action(
+                cx.listener(|t, _: &gpui_component::input::Search, w, cx| {
+                    t.open_find(false, w, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|t, _: &gpui_component::input::Replace, w, cx| {
+                    t.open_find(true, w, cx)
+                }),
+            )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, w, cx| {
                 let paths = paths.paths().to_vec();
                 // Pictures dropped on formatted text go in it.
                 let pictures: Vec<std::path::PathBuf> = paths
                     .iter()
-                    .filter(|p| mime_guess::from_path(p).first().is_some_and(|m| m.type_() == "image" && m.subtype() != "svg"))
+                    .filter(|p| {
+                        mime_guess::from_path(p)
+                            .first()
+                            .is_some_and(|m| m.type_() == "image" && m.subtype() != "svg")
+                    })
                     .cloned()
                     .collect();
                 this.add_files(paths, cx);
@@ -3541,7 +3853,11 @@ impl Render for Composer {
             root = root.child(self.row(t!("composer-subject"), self.input(&self.subject)));
         }
         if self.draft.formatted {
-            let (look, sending, files) = (look_of(c, self.mobile), self.sending, self.draft.attachments.clone());
+            let (look, sending, files) = (
+                look_of(c, self.mobile),
+                self.sending,
+                self.draft.attachments.clone(),
+            );
             // Phones' keyboards check spelling themselves.
             let spellcheck = self.options.spellcheck && !self.mobile;
             let markdown = self.options.markdown_shortcuts;
@@ -3564,7 +3880,9 @@ impl Render for Composer {
             .child(self.footer(cx))
             .children(merge.map(|m| deferred(m).with_priority(2)))
             // A phone shows Send Later as a page over the message.
-            .when(self.mobile && self.later_open, |d| d.child(self.later_page(cx)))
+            .when(self.mobile && self.later_open, |d| {
+                d.child(self.later_page(cx))
+            })
     }
 }
 
@@ -3598,7 +3916,6 @@ impl Render for ComposeWindow {
     }
 }
 
-
 /// Draft writes made from the window (saves and discards), done by one
 /// thread in the order made: a later save never lands before an earlier one
 /// (two autosaves on the executor's threads could write older text over
@@ -3607,8 +3924,10 @@ impl Render for ComposeWindow {
 /// sync can hold a while. What reads drafts back waits first for the writes
 /// queued before it (`wait_for_draft_writes`), and quitting waits for all of
 /// them. In tests, at once (their executor doesn't wait for other threads).
+/// A draft write, queued for `DraftWrites`' thread.
+type DraftWrite = Box<dyn FnOnce() + Send>;
 struct DraftWrites {
-    sender: std::sync::Mutex<Option<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>>>,
+    sender: std::sync::Mutex<Option<std::sync::mpsc::Sender<DraftWrite>>>,
     /// Writes queued and done so far.
     counts: std::sync::Mutex<(u64, u64)>,
     finished: std::sync::Condvar,
@@ -3641,8 +3960,12 @@ pub(super) fn queue_draft_write(
 ) -> futures::channel::oneshot::Receiver<anyhow::Result<()>> {
     let (tx, rx) = futures::channel::oneshot::channel();
     let run = move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write))
-            .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("ui-something-went-wrong-while-doing-this"))));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(t!(
+                    "ui-something-went-wrong-while-doing-this"
+                )))
+            });
         let _ = tx.send(result);
     };
     if cfg!(test) {

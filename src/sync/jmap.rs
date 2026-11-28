@@ -51,9 +51,17 @@ pub const PRINCIPALS: &str = "urn:ietf:params:jmap:principals";
 pub const PRINCIPALS_AVAILABILITY: &str = "urn:ietf:params:jmap:principals:availability";
 /// Whether a method belongs to JMAP Mail (RFC 8621).
 fn mail_method(name: &str) -> bool {
-    ["Mailbox/", "Thread/", "Email/", "SearchSnippet/", "Identity/", "EmailSubmission/", "VacationResponse/"]
-        .iter()
-        .any(|p| name.starts_with(p))
+    [
+        "Mailbox/",
+        "Thread/",
+        "Email/",
+        "SearchSnippet/",
+        "Identity/",
+        "EmailSubmission/",
+        "VacationResponse/",
+    ]
+    .iter()
+    .any(|p| name.starts_with(p))
 }
 
 /// What a listing asks of each message: what the message list shows, and
@@ -482,8 +490,12 @@ impl MailLimits {
             max_mailbox_depth: n("maxMailboxDepth"),
             // RFC 8621 §1.3.1: at least 100 octets.
             max_size_mailbox_name: n("maxSizeMailboxName").unwrap_or(usize::MAX).max(100),
-            max_size_attachments_per_email: n("maxSizeAttachmentsPerEmail").filter(|n| *n > 0).unwrap_or(usize::MAX),
-            may_create_top_level_mailbox: caps["mayCreateTopLevelMailbox"].as_bool().unwrap_or(true),
+            max_size_attachments_per_email: n("maxSizeAttachmentsPerEmail")
+                .filter(|n| *n > 0)
+                .unwrap_or(usize::MAX),
+            may_create_top_level_mailbox: caps["mayCreateTopLevelMailbox"]
+                .as_bool()
+                .unwrap_or(true),
         }
     }
 }
@@ -515,15 +527,21 @@ pub fn session_url(host: &str, port: u16) -> String {
 /// registrable domain (the Public Suffix List's, private names included,
 /// so one `github.io` site can't send Picacho to another); an IP address
 /// only to itself.
-fn session_redirect_allowed(first: &url::Url, next: &url::Url) -> Result<()> {
-    let target = next.host_str().unwrap_or(t!("sync-jmap-another-server")).to_owned();
+pub(crate) fn session_redirect_allowed(first: &url::Url, next: &url::Url) -> Result<()> {
+    let target = next
+        .host_str()
+        .unwrap_or(t!("sync-jmap-another-server"))
+        .to_owned();
     ensure!(
         next.scheme() == "https" || (cfg!(test) && next.scheme() == first.scheme()),
         t!("sync-jmap-the-jmap-server-sent-picacho-on", target = target)
     );
     let same = match (first.host(), next.host()) {
         (Some(url::Host::Domain(a)), Some(url::Host::Domain(b))) => {
-            let (a, b) = (a.trim_end_matches('.').to_ascii_lowercase(), b.trim_end_matches('.').to_ascii_lowercase());
+            let (a, b) = (
+                a.trim_end_matches('.').to_ascii_lowercase(),
+                b.trim_end_matches('.').to_ascii_lowercase(),
+            );
             a == b
                 || matches!(
                     (psl::domain_str(&a), psl::domain_str(&b)),
@@ -535,7 +553,10 @@ fn session_redirect_allowed(first: &url::Url, next: &url::Url) -> Result<()> {
     };
     ensure!(
         same,
-        t!("sync-jmap-the-jmap-server-sent-picacho-on-2", target = target)
+        t!(
+            "sync-jmap-the-jmap-server-sent-picacho-on-2",
+            target = target
+        )
     );
     Ok(())
 }
@@ -557,7 +578,10 @@ fn transport(e: reqwest::Error, what: &'static str) -> anyhow::Error {
     let kind = if e.is_timeout() {
         Some(std::io::ErrorKind::TimedOut)
     } else if e.is_connect() {
-        return anyhow::Error::new(crate::sync::retry::Unreachable(t!("sync-jmap-couldnt-reach-the-jmap-server", error = e.to_string())));
+        return anyhow::Error::new(crate::sync::retry::Unreachable(t!(
+            "sync-jmap-couldnt-reach-the-jmap-server",
+            error = e.to_string()
+        )));
     } else if e.is_request() || e.is_body() {
         Some(std::io::ErrorKind::ConnectionAborted)
     } else {
@@ -581,7 +605,10 @@ fn problem(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
         // The code stays outside the words: `imap::throttled` looks for it.
         return anyhow::anyhow!(
             "[THROTTLED] {}",
-            t!("sync-jmap-the-jmap-server-is-limiting-requests", status = status)
+            t!(
+                "sync-jmap-the-jmap-server-is-limiting-requests",
+                status = status
+            )
         );
     }
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
@@ -591,7 +618,11 @@ fn problem(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
         .or(v["type"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| body.chars().take(200).collect());
-    anyhow::anyhow!(t!("sync-jmap-the-jmap-server-answered", status = status, detail = detail))
+    anyhow::anyhow!(t!(
+        "sync-jmap-the-jmap-server-answered",
+        status = status,
+        detail = detail
+    ))
 }
 
 fn usize_of(v: &Value, default: usize) -> usize {
@@ -613,7 +644,10 @@ impl Session {
         account: &str,
         tls: native_tls::TlsConnector,
     ) -> Result<Self> {
-        ensure!(!password.is_empty(), t!("sync-jmap-enter-your-password-or-api-token"));
+        ensure!(
+            !password.is_empty(),
+            t!("sync-jmap-enter-your-password-or-api-token")
+        );
         // Fastmail's API tokens are bearer tokens: no need to try Basic first.
         let order = if password.starts_with("fmu") && !password.contains(char::is_whitespace) {
             [Auth::Bearer, Auth::Basic]
@@ -661,7 +695,7 @@ impl Session {
             match Self::fetch_session(&http, start, auth, login, password) {
                 Ok((resource, at)) => {
                     let mut session = Self::from_resource(
-                        http, tls, auth, login, password, account, &resource,
+                        http, tls, auth, login, password, account, &resource, &at,
                     )?;
                     session.resource_url = at;
                     return Ok(session);
@@ -707,7 +741,8 @@ impl Session {
             if status == reqwest::StatusCode::UNAUTHORIZED
                 || status == reqwest::StatusCode::FORBIDDEN
             {
-                return Err(anyhow::Error::new(AccessFailure::Authentication).context(t!("sync-jmap-the-jmap-server-didnt-accept-the")));
+                return Err(anyhow::Error::new(AccessFailure::Authentication)
+                    .context(t!("sync-jmap-the-jmap-server-didnt-accept-the")));
             }
             if status == reqwest::StatusCode::NOT_FOUND {
                 bail!(t!("sync-jmap-doesnt-offer-jmap-no-well-known", host = host));
@@ -726,6 +761,7 @@ impl Session {
 
     /// The session for the mail account `chosen` (empty: the sign-in's
     /// own, its primary mail account).
+    #[allow(clippy::too_many_arguments)]
     fn from_resource(
         http: reqwest::blocking::Client,
         tls: native_tls::TlsConnector,
@@ -734,8 +770,16 @@ impl Session {
         password: &str,
         chosen: &str,
         v: &Value,
+        at: &str,
     ) -> Result<Self> {
         let caps = &v["capabilities"];
+        // The session's endpoints get the credentials with every request:
+        // only within the session resource's own registrable domain, as
+        // its redirects are (`session_redirect_allowed`). A session
+        // document naming any other host would send them there.
+        let home = url::Url::parse(at)
+            .with_context(|| t!("sync-jmap-the-jmap-sessions-isnt-an-address", key = "url"))?;
+        let pinned = |parsed: &url::Url| session_redirect_allowed(&home, parsed);
         ensure!(
             caps.get(MAIL).is_some(),
             t!("sync-jmap-this-jmap-server-doesnt-offer-mail")
@@ -747,7 +791,9 @@ impl Session {
                 .to_owned()
         } else {
             ensure!(
-                v["accounts"][chosen]["accountCapabilities"].get(MAIL).is_some(),
+                v["accounts"][chosen]["accountCapabilities"]
+                    .get(MAIL)
+                    .is_some(),
                 t!("sync-jmap-this-shared-mail-account-is-no")
             );
             chosen.to_owned()
@@ -807,6 +853,7 @@ impl Session {
                 parsed.scheme() == "https" || cfg!(test),
                 t!("sync-jmap-the-jmap-servers-doesnt-use-https", key = key)
             );
+            pinned(&parsed)?;
             Ok(u.to_owned())
         };
         Ok(Self {
@@ -846,6 +893,13 @@ impl Session {
             websocket_url: caps[WEBSOCKET]["url"]
                 .as_str()
                 .filter(|u| u.starts_with("wss://") || cfg!(test))
+                .filter(|u| {
+                    // Its host checked as an https one's would be.
+                    let as_http = u
+                        .replacen("wss://", "https://", 1)
+                        .replacen("ws://", "http://", 1);
+                    url::Url::parse(&as_http).is_ok_and(|parsed| pinned(&parsed).is_ok())
+                })
                 .filter(|_| caps[WEBSOCKET]["supportsPush"].as_bool() != Some(false))
                 .unwrap_or_default()
                 .to_owned(),
@@ -867,7 +921,9 @@ impl Session {
                     .filter_map(|e| e.as_str().map(str::to_owned))
                     .collect()
             }),
-            blob_max_set: account[BLOB]["maxSizeBlobSet"].as_u64().and_then(|n| usize::try_from(n).ok()),
+            blob_max_set: account[BLOB]["maxSizeBlobSet"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok()),
             blob_digests: account[BLOB]["supportedDigestAlgorithms"]
                 .as_array()
                 .into_iter()
@@ -876,8 +932,17 @@ impl Session {
                 .collect(),
             sieve_limits: {
                 let caps = &account[SIEVE];
-                let n = |k: &str| caps[k].as_u64().and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0);
-                (n("maxSizeScript"), n("maxSizeScriptName"), n("maxNumberScripts"))
+                let n = |k: &str| {
+                    caps[k]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|n| *n > 0)
+                };
+                (
+                    n("maxSizeScript"),
+                    n("maxSizeScriptName"),
+                    n("maxNumberScripts"),
+                )
             },
             account_id,
             mailboxes: Mutex::new(Vec::new()),
@@ -888,16 +953,23 @@ impl Session {
                 .map(|(k, _)| k.clone())
                 .filter(|k| {
                     // Mail-account extensions the account itself must have.
-                    ![MDN, BLOB].contains(&k.as_str()) || account.get(k).is_some() || account.is_null()
+                    ![MDN, BLOB].contains(&k.as_str())
+                        || account.get(k).is_some()
+                        || account.is_null()
                 })
                 .collect(),
             contacts_account: v["primaryAccounts"][CONTACTS].as_str().map(str::to_owned),
-            primary_mail: v["primaryAccounts"][MAIL].as_str().unwrap_or_default().to_owned(),
+            primary_mail: v["primaryAccounts"][MAIL]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             calendars_account: v["primaryAccounts"][CALENDARS].as_str().map(str::to_owned),
             tasks_account: v["primaryAccounts"][TASKS].as_str().map(str::to_owned),
             may_create_task_list: v["primaryAccounts"][TASKS]
                 .as_str()
-                .and_then(|id| v["accounts"][id]["accountCapabilities"][TASKS]["mayCreateTaskList"].as_bool())
+                .and_then(|id| {
+                    v["accounts"][id]["accountCapabilities"][TASKS]["mayCreateTaskList"].as_bool()
+                })
                 .unwrap_or(true),
             principals_account: v["primaryAccounts"][PRINCIPALS].as_str().map(str::to_owned),
             masked_email_account: v["primaryAccounts"][crate::sync::masked_email::CAPABILITY]
@@ -982,7 +1054,10 @@ impl Session {
         if calls.len() > self.max_calls {
             ensure!(
                 !calls.iter().any(|(_, args)| uses_result_references(args)),
-                t!("sync-jmap-this-jmap-server-takes-only-method", max_calls = self.max_calls)
+                t!(
+                    "sync-jmap-this-jmap-server-takes-only-method",
+                    max_calls = self.max_calls
+                )
             );
             let mut created = Some(Map::new());
             let mut out = Vec::with_capacity(calls.len());
@@ -996,14 +1071,22 @@ impl Session {
     /// One request of `calls`. `created`, where there, is sent as
     /// `createdIds` and replaced by the server's (RFC 8620 §3.3), so the
     /// next request can name what this one made.
-    fn request(&self, calls: &[(&str, Value)], created: &mut Option<Map<String, Value>>) -> Result<Vec<Answer>> {
+    fn request(
+        &self,
+        calls: &[(&str, Value)],
+        created: &mut Option<Map<String, Value>>,
+    ) -> Result<Vec<Answer>> {
         // RFC 8620 §2: an account that is `isReadOnly` refuses every change;
         // asked here, so the user hears why rather than "forbidden".
         if let Some((name, _)) = calls.iter().find(|(name, args)| {
             writes(name)
-                && args["accountId"].as_str().is_some_and(|a| self.read_only.contains(a))
+                && args["accountId"]
+                    .as_str()
+                    .is_some_and(|a| self.read_only.contains(a))
         }) {
-            bail!(ReadOnly { method: (*name).to_owned() });
+            bail!(ReadOnly {
+                method: (*name).to_owned()
+            });
         }
         let mut using = vec![CORE, MAIL];
         if calls
@@ -1018,7 +1101,10 @@ impl Session {
         if calls.iter().any(|(n, _)| n.starts_with("SieveScript/")) {
             using.push(SIEVE);
         }
-        if calls.iter().any(|(n, _)| n.starts_with("VacationResponse/")) {
+        if calls
+            .iter()
+            .any(|(n, _)| n.starts_with("VacationResponse/"))
+        {
             using.push(VACATION);
         }
         if calls.iter().any(|(n, _)| n.starts_with("MDN/")) {
@@ -1043,7 +1129,10 @@ impl Session {
         }) {
             using.push(CALENDARS);
         }
-        if calls.iter().any(|(n, _)| n.starts_with("CalendarEventNotification/")) {
+        if calls
+            .iter()
+            .any(|(n, _)| n.starts_with("CalendarEventNotification/"))
+        {
             using.push(CALENDARS);
         }
         if calls
@@ -1082,7 +1171,10 @@ impl Session {
         let body = serde_json::to_vec(&request)?;
         ensure!(
             body.len() <= self.max_request,
-            t!("sync-jmap-this-request-is-larger-than-the", max_request = self.max_request)
+            t!(
+                "sync-jmap-this-request-is-larger-than-the",
+                max_request = self.max_request
+            )
         );
         let _turn = self.requests.take();
         let response = self
@@ -1102,8 +1194,8 @@ impl Session {
         if !status.is_success() {
             return Err(problem(status, &text));
         }
-        let v: Value =
-            serde_json::from_str(&text).with_context(|| t!("sync-jmap-the-jmap-servers-reply-isnt-json"))?;
+        let v: Value = serde_json::from_str(&text)
+            .with_context(|| t!("sync-jmap-the-jmap-servers-reply-isnt-json"))?;
         if let Some(state) = v["sessionState"].as_str()
             && !self.session_state.is_empty()
             && state != self.session_state
@@ -1134,8 +1226,17 @@ impl Session {
     /// else all of them.
     pub fn reload_mailboxes(&self) -> Result<Vec<Mailbox>> {
         const PROPERTIES: [&str; 11] = [
-            "id", "name", "parentId", "role", "sortOrder", "totalEmails", "unreadEmails",
-            "totalThreads", "unreadThreads", "myRights", "isSubscribed",
+            "id",
+            "name",
+            "parentId",
+            "role",
+            "sortOrder",
+            "totalEmails",
+            "unreadEmails",
+            "totalThreads",
+            "unreadThreads",
+            "myRights",
+            "isSubscribed",
         ];
         let since = self.mailbox_state.lock().unwrap().clone();
         let known = self.mailboxes.lock().unwrap().clone();
@@ -1204,7 +1305,8 @@ impl Session {
         for (name, v) in &responses {
             if name == "Mailbox/get" {
                 fresh.extend(
-                    serde_json::from_value::<Vec<Mailbox>>(v["list"].clone()).with_context(|| t!("sync-jmap-the-jmap-servers-mailboxes-arent-in"))?,
+                    serde_json::from_value::<Vec<Mailbox>>(v["list"].clone())
+                        .with_context(|| t!("sync-jmap-the-jmap-servers-mailboxes-arent-in"))?,
                 );
             }
         }
@@ -1232,7 +1334,10 @@ impl Session {
         let limits = self.mail_limits;
         ensure!(
             name.len() <= limits.max_size_mailbox_name,
-            t!("sync-jmap-this-server-takes-folder-names-of", max_size_mailbox_name = limits.max_size_mailbox_name)
+            t!(
+                "sync-jmap-this-server-takes-folder-names-of",
+                max_size_mailbox_name = limits.max_size_mailbox_name
+            )
         );
         ensure!(
             parent.is_some() || limits.may_create_top_level_mailbox,
@@ -1241,7 +1346,10 @@ impl Session {
         if let Some(p) = parent {
             let boxes = self.mailboxes.lock().unwrap();
             if let Some(m) = boxes.iter().find(|m| m.id == p) {
-                ensure!(m.may_create_child(), t!("sync-jmap-you-may-not-make-folders-inside", name = m.name));
+                ensure!(
+                    m.may_create_child(),
+                    t!("sync-jmap-you-may-not-make-folders-inside", name = m.name)
+                );
             }
             // RFC 8621 §1.3.1: `maxMailboxDepth` counts the top as 1.
             if let Some(most) = limits.max_mailbox_depth {
@@ -1249,12 +1357,18 @@ impl Session {
                 let mut at = Some(p.to_owned());
                 while let Some(id) = at.take() {
                     depth += 1;
-                    at = boxes.iter().find(|m| m.id == id).and_then(|m| m.parent_id.clone());
+                    at = boxes
+                        .iter()
+                        .find(|m| m.id == id)
+                        .and_then(|m| m.parent_id.clone());
                     if depth > 64 {
                         break;
                     }
                 }
-                ensure!(depth <= most, t!("sync-jmap-this-server-takes-folders-only-deep", most = most));
+                ensure!(
+                    depth <= most,
+                    t!("sync-jmap-this-server-takes-folders-only-deep", most = most)
+                );
             }
         }
         let v = self.one(
@@ -1265,7 +1379,10 @@ impl Session {
             }),
         )?;
         if let Some(e) = v["notCreated"].get("new") {
-            bail!(t!("sync-jmap-the-server-didnt-make-the-folder", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-make-the-folder",
+                error = set_error(e)
+            ));
         }
         let id = v["created"]["new"]["id"]
             .as_str()
@@ -1296,22 +1413,42 @@ impl Session {
         if let Some(name) = patch["name"].as_str() {
             ensure!(
                 name.len() <= self.mail_limits.max_size_mailbox_name,
-                t!("sync-jmap-this-server-takes-folder-names-of", max_size_mailbox_name = self.mail_limits.max_size_mailbox_name)
+                t!(
+                    "sync-jmap-this-server-takes-folder-names-of",
+                    max_size_mailbox_name = self.mail_limits.max_size_mailbox_name
+                )
             );
         }
-        let known = self.mailboxes.lock().unwrap().iter().find(|m| m.id == id).cloned();
+        let known = self
+            .mailboxes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|m| m.id == id)
+            .cloned();
         // RFC 8621 §2: moving and renaming both need `mayRename`.
         if let Some(m) = &known
             && (patch.get("name").is_some() || patch.get("parentId").is_some())
         {
-            ensure!(m.may_rename(), t!("sync-jmap-you-may-not-the-folder", what = what, name = m.name));
+            ensure!(
+                m.may_rename(),
+                t!(
+                    "sync-jmap-you-may-not-the-folder",
+                    what = what,
+                    name = m.name
+                )
+            );
         }
         let v = self.one(
             "Mailbox/set",
             json!({ "accountId": self.account_id, "update": { id: patch } }),
         )?;
         if let Some(e) = v["notUpdated"].get(id) {
-            bail!(t!("sync-jmap-the-server-didnt-the-folder", what = what, error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-the-folder",
+                what = what,
+                error = set_error(e)
+            ));
         }
         self.reload_mailboxes()?;
         Ok(())
@@ -1320,7 +1457,11 @@ impl Session {
     /// (Mailbox/query, RFC 8621 §2.3), and the query state.
     // Backend-only until the UI calls it: listing subscribed mailboxes (`Backend::subscribed_folders_jmap`).
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn query_mailboxes(&self, filter: Value, sort_as_tree: bool) -> Result<(Vec<String>, String)> {
+    pub fn query_mailboxes(
+        &self,
+        filter: Value,
+        sort_as_tree: bool,
+    ) -> Result<(Vec<String>, String)> {
         let v = self.one(
             "Mailbox/query",
             json!({
@@ -1330,7 +1471,12 @@ impl Session {
                 "sortAsTree": sort_as_tree,
             }),
         )?;
-        let ids = v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect();
+        let ids = v["ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().map(str::to_owned))
+            .collect();
         Ok((ids, v["queryState"].as_str().unwrap_or_default().to_owned()))
     }
     /// What changed in a Mailbox/query's results since `since`
@@ -1338,7 +1484,11 @@ impl Session {
     /// say, and the query is read again.
     // Backend-only until the UI calls it: listing subscribed mailboxes (`Backend::subscribed_folders_jmap`).
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn mailbox_query_changes(&self, filter: Value, since: &str) -> Result<Option<QueryChanges>> {
+    pub fn mailbox_query_changes(
+        &self,
+        filter: Value,
+        since: &str,
+    ) -> Result<Option<QueryChanges>> {
         let v = match self.one(
             "Mailbox/queryChanges",
             json!({
@@ -1359,7 +1509,10 @@ impl Session {
     /// rather than the server refusing a mailbox with mail in it.
     pub fn destroy_mailbox_with(&self, id: &str, remove_emails: bool) -> Result<()> {
         if let Some(m) = self.mailboxes.lock().unwrap().iter().find(|m| m.id == id) {
-            ensure!(m.may_delete(), t!("sync-jmap-you-may-not-delete-the-folder", name = m.name));
+            ensure!(
+                m.may_delete(),
+                t!("sync-jmap-you-may-not-delete-the-folder", name = m.name)
+            );
         }
         let v = self.one(
             "Mailbox/set",
@@ -1376,7 +1529,10 @@ impl Session {
             if e["type"] == "mailboxHasChild" {
                 bail!(t!("sync-jmap-the-folder-has-folders-inside-it"));
             }
-            bail!(t!("sync-jmap-the-server-didnt-delete-the-folder", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-delete-the-folder",
+                error = set_error(e)
+            ));
         }
         self.reload_mailboxes()?;
         Ok(())
@@ -1524,18 +1680,32 @@ impl Session {
         {
             let boxes = self.mailboxes.lock().unwrap();
             for patch in patches.values() {
-                let targets = patch.as_object().into_iter().flatten().flat_map(|(path, v)| {
-                    let one = path.strip_prefix("mailboxIds/").filter(|_| v == &Value::Bool(true)).map(str::to_owned);
-                    let all: Vec<String> = if path == "mailboxIds" {
-                        v.as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect()
-                    } else {
-                        Vec::new()
-                    };
-                    one.into_iter().chain(all)
-                });
+                let targets = patch
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|(path, v)| {
+                        let one = path
+                            .strip_prefix("mailboxIds/")
+                            .filter(|_| v == &Value::Bool(true))
+                            .map(str::to_owned);
+                        let all: Vec<String> = if path == "mailboxIds" {
+                            v.as_object()
+                                .into_iter()
+                                .flatten()
+                                .map(|(k, _)| k.clone())
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        one.into_iter().chain(all)
+                    });
                 for id in targets {
                     if let Some(m) = boxes.iter().find(|m| m.id == id) {
-                        ensure!(m.may_add_items(), t!("sync-jmap-you-may-not-put-messages-in", name = m.name));
+                        ensure!(
+                            m.may_add_items(),
+                            t!("sync-jmap-you-may-not-put-messages-in", name = m.name)
+                        );
                     }
                 }
                 if let Some(all) = patch["mailboxIds"].as_object() {
@@ -1560,9 +1730,11 @@ impl Session {
                 .map(|(id, e)| format!("{id}: {}", set_error(e)))
                 .collect();
             if !failed.is_empty() {
-                bail!(
-                    t!("sync-jmap-the-server-didnt-change", count = failed.len(), reasons = failed.join("; "))
-                );
+                bail!(t!(
+                    "sync-jmap-the-server-didnt-change",
+                    count = failed.len(),
+                    reasons = failed.join("; ")
+                ));
             }
         }
         Ok(())
@@ -1582,9 +1754,11 @@ impl Session {
                 .map(|(id, e)| format!("{id}: {}", set_error(e)))
                 .collect();
             if !failed.is_empty() {
-                bail!(
-                    t!("sync-jmap-the-server-didnt-delete", count = failed.len(), reasons = failed.join("; "))
-                );
+                bail!(t!(
+                    "sync-jmap-the-server-didnt-delete",
+                    count = failed.len(),
+                    reasons = failed.join("; ")
+                ));
             }
         }
         Ok(())
@@ -1637,12 +1811,26 @@ impl Session {
         self.download_in(&self.account_id.clone(), blob, name, kind, limit)
     }
     /// As `download`, written to `out` as it arrives (see `download_into`).
-    pub fn download_to(&self, blob: &str, name: &str, kind: &str, limit: usize, out: &mut dyn std::io::Write) -> Result<u64> {
+    pub fn download_to(
+        &self,
+        blob: &str,
+        name: &str,
+        kind: &str,
+        limit: usize,
+        out: &mut dyn std::io::Write,
+    ) -> Result<u64> {
         self.download_into(&self.account_id.clone(), blob, name, kind, limit, out)
     }
     /// As `download`, from another of the sign-in's accounts (contacts'
     /// or calendars', which may not be the mail account).
-    pub fn download_in(&self, account: &str, blob: &str, name: &str, kind: &str, limit: usize) -> Result<Vec<u8>> {
+    pub fn download_in(
+        &self,
+        account: &str,
+        blob: &str,
+        name: &str,
+        kind: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         self.download_into(account, blob, name, kind, limit, &mut bytes)?;
         Ok(bytes)
@@ -1662,7 +1850,12 @@ impl Session {
     ) -> Result<u64> {
         let url = expand_template(
             &self.download_url,
-            &[("accountId", account), ("blobId", blob), ("name", name), ("type", kind)],
+            &[
+                ("accountId", account),
+                ("blobId", blob),
+                ("name", name),
+                ("type", kind),
+            ],
         );
         let response = self.get_following(&url)?;
         let status = response.status();
@@ -1674,7 +1867,8 @@ impl Session {
             bail!(t!("sync-jmap-message-no-longer-exists-on-the"));
         }
         if !status.is_success() {
-            let body = crate::sync::public_net::bounded_text(response, ERROR_LIMIT).unwrap_or_default();
+            let body =
+                crate::sync::public_net::bounded_text(response, ERROR_LIMIT).unwrap_or_default();
             return Err(problem(status, &body));
         }
         if response
@@ -1695,7 +1889,10 @@ impl Session {
                 break;
             }
             written += n as u64;
-            ensure!(written <= limit as u64, t!("sync-jmap-message-exceeds-the-download-limit"));
+            ensure!(
+                written <= limit as u64,
+                t!("sync-jmap-message-exceeds-the-download-limit")
+            );
             out.write_all(&buffer[..n])?;
         }
         Ok(written)
@@ -1705,11 +1902,37 @@ impl Session {
     /// download address's own origin: a redirect elsewhere is followed
     /// without them, as such addresses carry their own authorization.
     fn get_following(&self, start: &str) -> Result<reqwest::blocking::Response> {
-        let origin = url::Url::parse(start).with_context(|| t!("sync-jmap-the-jmap-download-address-isnt-an"))?;
+        let origin = url::Url::parse(start)
+            .with_context(|| t!("sync-jmap-the-jmap-download-address-isnt-an"))?;
         let mut url = origin.clone();
+        // For hops elsewhere (a CDN): only on the internet, the names
+        // checked as they are looked up. The server's own may be anywhere
+        // (one at home is on the local network).
+        let mut elsewhere: Option<reqwest::blocking::Client> = None;
         for _ in 0..=5 {
-            let request = self.http.get(url.clone()).timeout(DOWNLOAD_TIMEOUT);
-            let request = if url.origin() == origin.origin() { self.signed(request) } else { request };
+            let request = if url.origin() == origin.origin() {
+                self.signed(self.http.get(url.clone()))
+            } else {
+                ensure!(
+                    !crate::sync::public_net::reaches_inside(&url),
+                    t!("sync-jmap-the-jmap-server-redirected-the-download-2")
+                );
+                let client = match &elsewhere {
+                    Some(client) => client,
+                    None => elsewhere.insert(
+                        reqwest::blocking::Client::builder()
+                            .use_preconfigured_tls(self.tls.clone())
+                            .connect_timeout(Duration::from_secs(12))
+                            .redirect(reqwest::redirect::Policy::none())
+                            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+                            .https_only(!cfg!(test))
+                            .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
+                            .build()?,
+                    ),
+                };
+                client.get(url.clone())
+            };
+            let request = request.timeout(DOWNLOAD_TIMEOUT);
             let response = request.send().map_err(|e| transport(e, "download"))?;
             if !response.status().is_redirection() {
                 return Ok(response);
@@ -1753,8 +1976,8 @@ impl Session {
         if !status.is_success() {
             return Err(problem(status, &text));
         }
-        let v: Value =
-            serde_json::from_str(&text).with_context(|| t!("sync-jmap-the-jmap-uploads-reply-isnt-json"))?;
+        let v: Value = serde_json::from_str(&text)
+            .with_context(|| t!("sync-jmap-the-jmap-uploads-reply-isnt-json"))?;
         Ok(v["blobId"]
             .as_str()
             .with_context(|| t!("sync-jmap-the-jmap-server-didnt-say-where"))?
@@ -1786,7 +2009,10 @@ impl Session {
     /// RFC 8621 §1.3.1: a message may be in at most `maxMailboxesPerEmail`.
     fn check_mailbox_count(&self, n: usize) -> Result<()> {
         if let Some(most) = self.mail_limits.max_mailboxes_per_email {
-            ensure!(n <= most, t!("sync-jmap-this-server-keeps-a-message-in", most = most));
+            ensure!(
+                n <= most,
+                t!("sync-jmap-this-server-keeps-a-message-in", most = most)
+            );
         }
         Ok(())
     }
@@ -1798,20 +2024,26 @@ impl Session {
         if most == usize::MAX || raw.len() <= most {
             return Ok(());
         }
-        let Ok(parsed) = mailparse::parse_mail(raw) else { return Ok(()) };
+        let Ok(parsed) = mailparse::parse_mail(raw) else {
+            return Ok(());
+        };
         let mut total = 0usize;
         let mut stack = vec![&parsed];
         while let Some(part) = stack.pop() {
             stack.extend(part.subparts.iter());
             if part.subparts.is_empty()
-                && part.get_content_disposition().disposition == mailparse::DispositionType::Attachment
+                && part.get_content_disposition().disposition
+                    == mailparse::DispositionType::Attachment
             {
                 total += part.get_body_raw().map(|b| b.len()).unwrap_or(0);
             }
         }
         ensure!(
             total <= most,
-            t!("sync-jmap-the-attachments-are-larger-than-this", megabytes = most / 1_000_000)
+            t!(
+                "sync-jmap-the-attachments-are-larger-than-this",
+                megabytes = most / 1_000_000
+            )
         );
         Ok(())
     }
@@ -1877,7 +2109,10 @@ impl Session {
     }
     /// The identities and the Identity state they were read in.
     pub fn identities_with_state(&self) -> Result<(Vec<Identity>, String)> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         let v = self.one(
             "Identity/get",
             json!({ "accountId": self.account_id, "ids": null }),
@@ -1889,8 +2124,15 @@ impl Session {
     /// `known` brought up to date with what changed since `since`
     /// (Identity/changes, RFC 8620 §5.2, then Identity/get of those), and
     /// the new state; `None` where the server can't say.
-    pub fn identity_changes(&self, since: &str, known: &[Identity]) -> Result<Option<(Vec<Identity>, String)>> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+    pub fn identity_changes(
+        &self,
+        since: &str,
+        known: &[Identity],
+    ) -> Result<Option<(Vec<Identity>, String)>> {
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         let v = match self.one(
             "Identity/changes",
             json!({ "accountId": self.account_id, "sinceState": since }),
@@ -1903,7 +2145,12 @@ impl Session {
             return Ok(None);
         }
         let ids = |key: &str| -> Vec<String> {
-            v[key].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect()
+            v[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| i.as_str().map(str::to_owned))
+                .collect()
         };
         let changed: Vec<String> = ids("created").into_iter().chain(ids("updated")).collect();
         let destroyed = ids("destroyed");
@@ -1913,16 +2160,23 @@ impl Session {
             .cloned()
             .collect();
         if !changed.is_empty() {
-            let got = self.one("Identity/get", json!({ "accountId": self.account_id, "ids": changed }))?;
+            let got = self.one(
+                "Identity/get",
+                json!({ "accountId": self.account_id, "ids": changed }),
+            )?;
             let fresh: Vec<Identity> = serde_json::from_value(got["list"].clone())
                 .with_context(|| t!("sync-jmap-the-jmap-servers-identities-arent-in"))?;
             list.extend(fresh);
         }
-        Ok(Some((list, v["newState"].as_str().unwrap_or_default().to_owned())))
+        Ok(Some((
+            list,
+            v["newState"].as_str().unwrap_or_default().to_owned(),
+        )))
     }
     /// Sends a finished message: it is added to `drafts` (or `sent`, where
     /// there's no Drafts) and submitted, and once the server accepts it,
     /// moved to `sent`. The server delivers it to `to` from `from`.
+    #[allow(clippy::too_many_arguments)]
     pub fn send(
         &self,
         identity: &str,
@@ -1933,7 +2187,10 @@ impl Session {
         sent: Option<&str>,
         options: &SendOptions,
     ) -> Result<Submitted> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         // The envelope's SMTP parameters (RFC 8621 §7: `parameters`).
         let mut from_params = Map::new();
         let mut rcpt_params = Map::new();
@@ -2043,7 +2300,10 @@ impl Session {
         if let Some(e) = submission["notCreated"].get("s") {
             // Not sent: the copy added for sending goes again.
             let _ = self.destroy(&[id]);
-            bail!(t!("sync-jmap-the-server-didnt-send-the-message-2", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-send-the-message-2",
+                error = set_error(e)
+            ));
         }
         let created = submission["created"]
             .get("s")
@@ -2070,7 +2330,11 @@ impl Session {
     /// Runs `work` on each item, as many at once as the server takes
     /// requests (RFC 8620 §2: `maxConcurrentRequests`), returning the
     /// results in the items' order.
-    pub fn in_parallel<T: Sync, R: Send>(&self, items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    pub fn in_parallel<T: Sync, R: Send>(
+        &self,
+        items: &[T],
+        work: impl Fn(&T) -> R + Sync,
+    ) -> Vec<R> {
         bounded_parallel(items, self.max_concurrent_requests, work)
     }
     /// Fastmail's Masked Email account, where the sign-in may use it.
@@ -2096,11 +2360,15 @@ impl Session {
     /// The sign-in's principals account, where the server has a directory
     /// of people (JMAP Principals).
     pub fn principals_account(&self) -> Option<&str> {
-        self.principals_account.as_deref().filter(|_| self.has(PRINCIPALS))
+        self.principals_account
+            .as_deref()
+            .filter(|_| self.has(PRINCIPALS))
     }
     /// The sign-in's contacts account, where the server has contacts.
     pub fn contacts_account(&self) -> Option<&str> {
-        self.contacts_account.as_deref().filter(|_| self.has(CONTACTS))
+        self.contacts_account
+            .as_deref()
+            .filter(|_| self.has(CONTACTS))
     }
     /// The mail account this session reads.
     pub fn account(&self) -> &str {
@@ -2117,7 +2385,10 @@ impl Session {
     /// What became of a submission, and whether it can still be cancelled
     /// (`undoStatus`). `None` once the server no longer has it.
     pub fn submission_status(&self, id: &str) -> Result<Option<SubmissionStatus>> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         let v = self.one(
             "EmailSubmission/get",
             json!({
@@ -2172,7 +2443,10 @@ impl Session {
             .flat_map(|k| v[*k].as_array().into_iter().flatten())
             .filter_map(|i| i.as_str().map(str::to_owned))
             .collect();
-        Ok(Some((ids, v["newState"].as_str().unwrap_or_default().to_owned())))
+        Ok(Some((
+            ids,
+            v["newState"].as_str().unwrap_or_default().to_owned(),
+        )))
     }
     /// The submissions not yet final (held for later, or still being
     /// tried), newest first: EmailSubmission/query on `undoStatus`.
@@ -2199,7 +2473,10 @@ impl Session {
     // Backend-only until the UI calls it: following held submissions by
     // EmailSubmission/queryChanges.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn pending_submission_changes(&self, since_query_state: &str) -> Result<Option<QueryChanges>> {
+    pub fn pending_submission_changes(
+        &self,
+        since_query_state: &str,
+    ) -> Result<Option<QueryChanges>> {
         let v = match self.one(
             "EmailSubmission/queryChanges",
             json!({
@@ -2222,7 +2499,10 @@ impl Session {
     // (EmailSubmission/set destroy).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn forget_submissions(&self, ids: &[String]) -> Result<()> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         for chunk in ids.chunks(self.max_set()) {
             let v = self.one(
                 "EmailSubmission/set",
@@ -2235,7 +2515,13 @@ impl Session {
                 .filter(|(_, e)| e["type"] != "notFound")
                 .map(|(id, e)| format!("{id}: {}", set_error(e)))
                 .collect();
-            ensure!(failed.is_empty(), t!("sync-jmap-the-server-kept-its-record-of", error = failed.join("; ")));
+            ensure!(
+                failed.is_empty(),
+                t!(
+                    "sync-jmap-the-server-kept-its-record-of",
+                    error = failed.join("; ")
+                )
+            );
         }
         Ok(())
     }
@@ -2244,7 +2530,10 @@ impl Session {
     /// undo window), and moves its message back to `drafts` as a draft.
     /// False if it had already gone.
     pub fn cancel_submission(&self, id: &str, drafts: Option<&str>) -> Result<bool> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         let v = self.one(
             "EmailSubmission/set",
             json!({
@@ -2256,17 +2545,17 @@ impl Session {
             if e["type"] == "cannotUnsend" || e["type"] == "notFound" {
                 return Ok(false);
             }
-            bail!(t!("sync-jmap-the-server-couldnt-take-the-message", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-couldnt-take-the-message",
+                error = set_error(e)
+            ));
         }
         // Its message, back as a draft where it was moved to Sent.
         let got = self.one(
             "EmailSubmission/get",
             json!({ "accountId": self.account_id, "ids": [id], "properties": ["emailId"] }),
         )?;
-        if let (Some(email), Some(drafts)) = (
-            got["list"][0]["emailId"].as_str(),
-            drafts,
-        ) {
+        if let (Some(email), Some(drafts)) = (got["list"][0]["emailId"].as_str(), drafts) {
             let mut patch = Map::new();
             patch.insert("keywords/$draft".into(), Value::Bool(true));
             patch.insert("mailboxIds".into(), json!({ drafts: true }));
@@ -2278,7 +2567,10 @@ impl Session {
     }
     /// Changes a sending identity: its name, Reply-To and signatures.
     pub fn update_identity(&self, id: &str, change: &IdentityChange) -> Result<()> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         let mut patch = Map::new();
         if let Some(name) = &change.name {
             patch.insert("name".into(), json!(name));
@@ -2291,7 +2583,11 @@ impl Session {
                 .collect();
             patch.insert(
                 key.into(),
-                if list.is_empty() { Value::Null } else { Value::Array(list) },
+                if list.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Array(list)
+                },
             );
         }
         if let Some(text) = &change.text_signature {
@@ -2305,14 +2601,20 @@ impl Session {
             json!({ "accountId": self.account_id, "update": { id: patch } }),
         )?;
         if let Some(e) = v["notUpdated"].get(id) {
-            bail!(t!("sync-jmap-the-server-didnt-change-the-sending", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-change-the-sending",
+                error = set_error(e)
+            ));
         }
         Ok(())
     }
     /// Adds a sending identity for `email` (which the server must allow
     /// this account to send as), returning its id.
     pub fn create_identity(&self, email: &str, name: &str) -> Result<String> {
-        ensure!(self.submission, t!("sync-jmap-this-jmap-server-doesnt-send-mail"));
+        ensure!(
+            self.submission,
+            t!("sync-jmap-this-jmap-server-doesnt-send-mail")
+        );
         let v = self.one(
             "Identity/set",
             json!({
@@ -2322,9 +2624,15 @@ impl Session {
         )?;
         if let Some(e) = v["notCreated"].get("i") {
             if e["type"] == "forbiddenFrom" {
-                bail!(t!("sync-jmap-the-server-doesnt-let-this-account", email = email));
+                bail!(t!(
+                    "sync-jmap-the-server-doesnt-let-this-account",
+                    email = email
+                ));
             }
-            bail!(t!("sync-jmap-the-server-didnt-add-the-sending", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-add-the-sending",
+                error = set_error(e)
+            ));
         }
         Ok(v["created"]["i"]["id"]
             .as_str()
@@ -2340,7 +2648,10 @@ impl Session {
         if let Some(e) = v["notDestroyed"].get(id)
             && e["type"] != "notFound"
         {
-            bail!(t!("sync-jmap-the-server-didnt-remove-the-sending", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-remove-the-sending",
+                error = set_error(e)
+            ));
         }
         Ok(())
     }
@@ -2390,7 +2701,11 @@ impl Session {
         };
         let mut changed = ids("created");
         changed.extend(ids("updated"));
-        Ok(Some((changed, ids("destroyed"), v["newState"].as_str().unwrap_or_default().to_owned())))
+        Ok(Some((
+            changed,
+            ids("destroyed"),
+            v["newState"].as_str().unwrap_or_default().to_owned(),
+        )))
     }
     /// What changed in a query's results since `since_query_state`
     /// (Email/queryChanges): ids removed, and ids added with where. `None`
@@ -2429,7 +2744,10 @@ impl Session {
         mailbox: &str,
         keywords: &[&str],
     ) -> Result<HashMap<String, String>> {
-        let kw: Map<String, Value> = keywords.iter().map(|k| ((*k).to_owned(), json!(true))).collect();
+        let kw: Map<String, Value> = keywords
+            .iter()
+            .map(|k| ((*k).to_owned(), json!(true)))
+            .collect();
         let mut copied = HashMap::new();
         let mut refused = None;
         // RFC 8620 §5.4: /copy creates as /set does, so at most
@@ -2458,7 +2776,11 @@ impl Session {
             if refused.is_none()
                 && let Some((id, e)) = v["notCreated"].as_object().and_then(|m| m.iter().next())
             {
-                refused = Some(t!("sync-jmap-the-server-didnt-copy-message", id = id, error = set_error(e)));
+                refused = Some(t!(
+                    "sync-jmap-the-server-didnt-copy-message",
+                    id = id,
+                    error = set_error(e)
+                ));
             }
             copied.extend(
                 v["created"]
@@ -2479,11 +2801,26 @@ impl Session {
     /// With `text_bytes`, the start of its text too: up to that many bytes
     /// of its text parts' values (Email/parse takes `fetchTextBodyValues`
     /// and `maxBodyValueBytes` as Email/get does); without, none.
-    pub fn parse_blob_with_text(&self, blob: &str, text_bytes: usize) -> Result<Option<(Email, String)>> {
+    pub fn parse_blob_with_text(
+        &self,
+        blob: &str,
+        text_bytes: usize,
+    ) -> Result<Option<(Email, String)>> {
         let mut properties: Vec<&str> = LIST_PROPERTIES
             .iter()
             .copied()
-            .filter(|p| !["id", "blobId", "threadId", "mailboxIds", "keywords", "receivedAt", "size"].contains(p))
+            .filter(|p| {
+                ![
+                    "id",
+                    "blobId",
+                    "threadId",
+                    "mailboxIds",
+                    "keywords",
+                    "receivedAt",
+                    "size",
+                ]
+                .contains(p)
+            })
             .collect();
         let mut args = json!({ "accountId": self.account_id, "blobIds": [blob] });
         if text_bytes > 0 {
@@ -2500,7 +2837,11 @@ impl Session {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|p| p["type"].as_str().is_none_or(|t| t.eq_ignore_ascii_case("text/plain")))
+            .filter(|p| {
+                p["type"]
+                    .as_str()
+                    .is_none_or(|t| t.eq_ignore_ascii_case("text/plain"))
+            })
             .filter_map(|p| p["partId"].as_str())
             .filter_map(|id| parsed["bodyValues"][id]["value"].as_str())
             .collect::<Vec<_>>()
@@ -2518,12 +2859,17 @@ impl Session {
                 parsed[k] = d;
             }
         }
-        let email = serde_json::from_value(parsed).with_context(|| t!("sync-jmap-the-jmap-servers-reading-of-the"))?;
+        let email = serde_json::from_value(parsed)
+            .with_context(|| t!("sync-jmap-the-jmap-servers-reading-of-the"))?;
         Ok(Some((email, text)))
     }
     /// Copies blobs from another account this sign-in reaches (Blob/copy,
     /// RFC 8620 §6.3), returning the new ids by old id.
-    pub fn copy_blobs(&self, from_account: &str, blobs: &[String]) -> Result<HashMap<String, String>> {
+    pub fn copy_blobs(
+        &self,
+        from_account: &str,
+        blobs: &[String],
+    ) -> Result<HashMap<String, String>> {
         let mut copied = HashMap::new();
         // RFC 8620 §6.3: Blob/copy is bounded as a /set is
         // (`maxObjectsInSet`).
@@ -2564,7 +2910,10 @@ impl Session {
             }),
         )?;
         if let Some(e) = v["notCreated"].get("b") {
-            bail!(t!("sync-jmap-the-server-didnt-take-the-data", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-take-the-data",
+                error = set_error(e)
+            ));
         }
         Ok(v["created"]["b"]["id"]
             .as_str()
@@ -2581,7 +2930,9 @@ impl Session {
         }
         // RFC 9404 §4.2: a digest of the range read, where the server
         // offers SHA-256 (or SHA-1), to check what came.
-        let digest = ["sha-256", "sha"].into_iter().find(|d| self.blob_digests.iter().any(|x| x == d));
+        let digest = ["sha-256", "sha"]
+            .into_iter()
+            .find(|d| self.blob_digests.iter().any(|x| x == d));
         let mut properties = vec!["data:asBase64".to_owned()];
         properties.extend(digest.map(|d| format!("digest:{d}")));
         let v = self.one(
@@ -2604,7 +2955,10 @@ impl Session {
         if let Some(d) = digest
             && let Some(said) = got[format!("digest:{d}")].as_str()
         {
-            ensure!(blob_digest(d, &bytes) == said, t!("sync-jmap-the-servers-data-doesnt-match-its"));
+            ensure!(
+                blob_digest(d, &bytes) == said,
+                t!("sync-jmap-the-servers-data-doesnt-match-its")
+            );
         }
         Ok(Some(bytes))
     }
@@ -2613,8 +2967,15 @@ impl Session {
     /// `Thread`), the ids.
     // Backend-only until the UI calls it: finding what uses a blob.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn lookup_blobs(&self, blobs: &[String], types: &[&str]) -> Result<HashMap<String, HashMap<String, Vec<String>>>> {
-        ensure!(self.has(BLOB), t!("sync-jmap-this-jmap-server-cant-say-what"));
+    pub fn lookup_blobs(
+        &self,
+        blobs: &[String],
+        types: &[&str],
+    ) -> Result<HashMap<String, HashMap<String, Vec<String>>>> {
+        ensure!(
+            self.has(BLOB),
+            t!("sync-jmap-this-jmap-server-cant-say-what")
+        );
         let mut out = HashMap::new();
         for chunk in blobs.chunks(self.max_get()) {
             let v = self.one(
@@ -2628,7 +2989,14 @@ impl Session {
                     .into_iter()
                     .flatten()
                     .map(|(t, ids)| {
-                        (t.clone(), ids.as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect())
+                        (
+                            t.clone(),
+                            ids.as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|i| i.as_str().map(str::to_owned))
+                                .collect(),
+                        )
                     })
                     .collect();
                 out.insert(id.to_owned(), by_type);
@@ -2639,7 +3007,10 @@ impl Session {
     /// Sends a read receipt for message `id` (MDN/send, RFC 9007), from
     /// `identity`; the server marks the message `$mdnsent`.
     pub fn send_receipt(&self, id: &str, identity: &str, receipt: &Receipt) -> Result<()> {
-        ensure!(self.has(MDN), t!("sync-jmap-this-jmap-server-cant-send-read"));
+        ensure!(
+            self.has(MDN),
+            t!("sync-jmap-this-jmap-server-cant-send-read")
+        );
         // RFC 9007 §2: the MDN object; the server fills in what's left out
         // (`reportingUA`, `finalRecipient`, `originalMessageId`).
         let mut mdn = json!({
@@ -2675,7 +3046,10 @@ impl Session {
             }),
         )?;
         if let Some(e) = v["notSent"].get("r") {
-            bail!(t!("sync-jmap-the-server-didnt-send-the-read", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-send-the-read",
+                error = set_error(e)
+            ));
         }
         Ok(())
     }
@@ -2684,10 +3058,16 @@ impl Session {
     // Backend-only until the UI calls it: reading receipts by MDN/parse.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn parse_receipts(&self, blobs: &[String]) -> Result<HashMap<String, ParsedReceipt>> {
-        ensure!(self.has(MDN), t!("sync-jmap-this-jmap-server-cant-read-read"));
+        ensure!(
+            self.has(MDN),
+            t!("sync-jmap-this-jmap-server-cant-read-read")
+        );
         let mut out = HashMap::new();
         for chunk in blobs.chunks(self.max_get()) {
-            let v = self.one("MDN/parse", json!({ "accountId": self.account_id, "blobIds": chunk }))?;
+            let v = self.one(
+                "MDN/parse",
+                json!({ "accountId": self.account_id, "blobIds": chunk }),
+            )?;
             for (blob, m) in v["parsed"].as_object().into_iter().flatten() {
                 let text = |k: &str| m[k].as_str().map(str::to_owned);
                 out.insert(
@@ -2696,10 +3076,18 @@ impl Session {
                         for_email_id: text("forEmailId"),
                         original_message_id: text("originalMessageId"),
                         final_recipient: text("finalRecipient"),
-                        disposition: m["disposition"]["type"].as_str().unwrap_or_default().to_owned(),
+                        disposition: m["disposition"]["type"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
                         automatic: m["disposition"]["actionMode"] == "automatic-action",
                         reporting_ua: text("reportingUA"),
-                        error: m["error"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_owned)).collect(),
+                        error: m["error"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|e| e.as_str().map(str::to_owned))
+                            .collect(),
                     },
                 );
             }
@@ -2745,7 +3133,10 @@ impl Session {
             }),
         )?;
         if let Some(e) = v["notUpdated"].get("singleton") {
-            bail!(t!("sync-jmap-the-server-didnt-save-the-away", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-save-the-away",
+                error = set_error(e)
+            ));
         }
         Ok(())
     }
@@ -2753,7 +3144,11 @@ impl Session {
     /// The parts of each message that matched a search (SearchSnippet/get,
     /// RFC 8621 §5), by message id: its subject and preview, each with the
     /// matches marked.
-    pub fn search_snippets(&self, filter: &Value, ids: &[String]) -> Result<HashMap<String, SearchSnippet>> {
+    pub fn search_snippets(
+        &self,
+        filter: &Value,
+        ids: &[String],
+    ) -> Result<HashMap<String, SearchSnippet>> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -2764,7 +3159,9 @@ impl Session {
                 json!({ "accountId": self.account_id, "filter": filter, "emailIds": chunk }),
             )?;
             for snippet in v["list"].as_array().into_iter().flatten() {
-                let Some(id) = snippet["emailId"].as_str() else { continue };
+                let Some(id) = snippet["emailId"].as_str() else {
+                    continue;
+                };
                 out.insert(
                     id.to_owned(),
                     SearchSnippet {
@@ -2786,13 +3183,20 @@ impl Session {
         // Once read, only what changed since (Quota/changes, RFC 9425 §4.2):
         // nothing changed, nothing more is asked.
         let (since, known) = self.quotas.lock().unwrap().clone();
-        let list = match since.as_deref().map(|since| self.quota_changes(since, &known)) {
+        let list = match since
+            .as_deref()
+            .map(|since| self.quota_changes(since, &known))
+        {
             Some(Ok(Some(list))) => list,
             Some(Err(e)) => return Err(e),
             _ => {
-                let v = self.one("Quota/get", json!({ "accountId": self.account_id, "ids": null }))?;
+                let v = self.one(
+                    "Quota/get",
+                    json!({ "accountId": self.account_id, "ids": null }),
+                )?;
                 let list = v["list"].as_array().cloned().unwrap_or_default();
-                *self.quotas.lock().unwrap() = (v["state"].as_str().map(str::to_owned), list.clone());
+                *self.quotas.lock().unwrap() =
+                    (v["state"].as_str().map(str::to_owned), list.clone());
                 list
             }
         };
@@ -2813,17 +3217,28 @@ impl Session {
             return Ok(None);
         }
         let ids = |k: &str| -> Vec<String> {
-            v[k].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect()
+            v[k].as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| i.as_str().map(str::to_owned))
+                .collect()
         };
         let changed: Vec<String> = ids("created").into_iter().chain(ids("updated")).collect();
         let destroyed = ids("destroyed");
         let mut list: Vec<Value> = known
             .iter()
-            .filter(|q| q["id"].as_str().is_none_or(|id| !changed.iter().any(|c| c == id) && !destroyed.iter().any(|d| d == id)))
+            .filter(|q| {
+                q["id"].as_str().is_none_or(|id| {
+                    !changed.iter().any(|c| c == id) && !destroyed.iter().any(|d| d == id)
+                })
+            })
             .cloned()
             .collect();
         if !changed.is_empty() {
-            let got = self.one("Quota/get", json!({ "accountId": self.account_id, "ids": changed }))?;
+            let got = self.one(
+                "Quota/get",
+                json!({ "accountId": self.account_id, "ids": changed }),
+            )?;
             list.extend(got["list"].as_array().cloned().unwrap_or_default());
         }
         *self.quotas.lock().unwrap() = (v["newState"].as_str().map(str::to_owned), list.clone());
@@ -2834,12 +3249,20 @@ impl Session {
     // Backend-only until the UI calls it: listing quotas by Quota/query.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn query_quotas(&self, types: &[&str]) -> Result<Vec<String>> {
-        ensure!(self.quota, t!("sync-jmap-this-jmap-server-doesnt-report-storage"));
+        ensure!(
+            self.quota,
+            t!("sync-jmap-this-jmap-server-doesnt-report-storage")
+        );
         let v = self.one(
             "Quota/query",
             json!({ "accountId": self.account_id, "filter": { "types": types } }),
         )?;
-        Ok(v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect())
+        Ok(v["ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().map(str::to_owned))
+            .collect())
     }
 }
 
@@ -2863,9 +3286,9 @@ fn mail_quota(list: &[Value]) -> Option<(u64, u64)> {
         // Mail's quota (RFC 9425 §4.1: `types` names what it counts), not a
         // calendar's or contacts' alone.
         .filter(|q| {
-            q["types"].as_array().is_none_or(|t| {
-                t.is_empty() || t.iter().any(|v| v == "Mail" || v == "Email")
-            })
+            q["types"]
+                .as_array()
+                .is_none_or(|t| t.is_empty() || t.iter().any(|v| v == "Mail" || v == "Email"))
         })
         .find_map(|q| Some((q["used"].as_u64()?, q["hardLimit"].as_u64()?)))
 }
@@ -2888,7 +3311,10 @@ impl Session {
         stop: &std::sync::atomic::AtomicBool,
         heard: &mut dyn FnMut() -> Result<()>,
     ) -> Result<()> {
-        ensure!(self.pushes(), t!("sync-jmap-this-jmap-server-doesnt-push-changes"));
+        ensure!(
+            self.pushes(),
+            t!("sync-jmap-this-jmap-server-doesnt-push-changes")
+        );
         if self.event_source_url.is_empty() {
             return self.listen_websocket(push, stop, heard);
         }
@@ -2899,7 +3325,14 @@ impl Session {
             &self.event_source_url,
             &[
                 ("types", &types),
-                ("closeafter", if push.close_after_state { "state" } else { "no" }),
+                (
+                    "closeafter",
+                    if push.close_after_state {
+                        "state"
+                    } else {
+                        "no"
+                    },
+                ),
                 ("ping", &PING_SECONDS.to_string()),
             ],
         );
@@ -2940,7 +3373,14 @@ impl Session {
             heard()?;
             Ok(!push.close_after_state)
         };
-        read_events(BufReader::new(reader), stop, &self.account_id, push, &self.last_event_id, &mut heard_for)
+        read_events(
+            BufReader::new(reader),
+            stop,
+            &self.account_id,
+            push,
+            &self.last_event_id,
+            &mut heard_for,
+        )
     }
 }
 
@@ -2956,7 +3396,10 @@ pub struct Push {
 }
 impl Push {
     /// Mail: messages and mailboxes, followed until stopped.
-    pub const MAIL: Push = Push { types: Vec::new(), close_after_state: false };
+    pub const MAIL: Push = Push {
+        types: Vec::new(),
+        close_after_state: false,
+    };
     /// Whether a change to `kind` is one followed.
     fn wants(&self, kind: &str) -> bool {
         if self.types.is_empty() {
@@ -2989,7 +3432,11 @@ struct Watched<'a> {
     silence: Duration,
 }
 impl<'a> Watched<'a> {
-    fn new(mut body: impl std::io::Read + Send + 'static, stop: &'a std::sync::atomic::AtomicBool, silence: Duration) -> Self {
+    fn new(
+        mut body: impl std::io::Read + Send + 'static,
+        stop: &'a std::sync::atomic::AtomicBool,
+        silence: Duration,
+    ) -> Self {
         let (tx, chunks) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
         std::thread::spawn(move || {
             let mut buf = vec![0; 8192];
@@ -3001,7 +3448,13 @@ impl<'a> Watched<'a> {
                 }
             }
         });
-        Self { chunks, pending: Vec::new(), at: 0, stop, silence }
+        Self {
+            chunks,
+            pending: Vec::new(),
+            at: 0,
+            stop,
+            silence,
+        }
     }
 }
 impl std::io::Read for Watched<'_> {
@@ -3076,7 +3529,9 @@ pub fn expand_template(template: &str, vars: &[(&str, &str)]) -> String {
                 Some((n, len)) => (n, len.parse::<usize>().ok()),
                 None => (spec, None),
             };
-            let Some((_, value)) = vars.iter().find(|(n, _)| *n == name) else { continue };
+            let Some((_, value)) = vars.iter().find(|(n, _)| *n == name) else {
+                continue;
+            };
             let value: String = match prefix {
                 Some(len) => value.chars().take(len).collect(),
                 None => (*value).to_owned(),
@@ -3237,7 +3692,12 @@ impl Session {
             "SieveScript/query",
             json!({ "accountId": self.account_id, "filter": filter, "sort": [{ "property": "name" }] }),
         )?;
-        Ok(v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect())
+        Ok(v["ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().map(str::to_owned))
+            .collect())
     }
     /// Renames a script (RFC 9661 §2.3: its `name`).
     // Backend-only until the UI calls it: renaming a Sieve script.
@@ -3251,9 +3711,15 @@ impl Session {
         )?;
         if let Some(e) = v["notUpdated"].get(id) {
             if e["type"] == "alreadyExists" {
-                bail!(t!("sync-jmap-a-filter-script-named-is-already", name = name));
+                bail!(t!(
+                    "sync-jmap-a-filter-script-named-is-already",
+                    name = name
+                ));
             }
-            bail!(t!("sync-jmap-the-server-didnt-rename-the-filters", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-rename-the-filters",
+                error = set_error(e)
+            ));
         }
         Ok(())
     }
@@ -3273,13 +3739,19 @@ impl Session {
             if e["type"] == "sieveIsActive" {
                 bail!(t!("sync-jmap-these-are-the-filters-in-use"));
             }
-            bail!(t!("sync-jmap-the-server-didnt-remove-the-filters", error = set_error(e)));
+            bail!(t!(
+                "sync-jmap-the-server-didnt-remove-the-filters",
+                error = set_error(e)
+            ));
         }
         Ok(())
     }
     fn check_sieve_name(&self, name: &str) -> Result<()> {
         if let Some(most) = self.sieve_limits.1 {
-            ensure!(name.len() <= most, t!("sync-jmap-this-server-takes-filter-names-of", most = most));
+            ensure!(
+                name.len() <= most,
+                t!("sync-jmap-this-server-takes-filter-names-of", most = most)
+            );
         }
         Ok(())
     }
@@ -3292,9 +3764,10 @@ impl Session {
             json!({ "accountId": self.account_id, "blobId": blob }),
         )?;
         if !v["error"].is_null() {
-            bail!(
-                t!("sync-jmap-the-filter-server-rejected-the-filters", error = set_error(&v["error"]))
-            );
+            bail!(t!(
+                "sync-jmap-the-filter-server-rejected-the-filters",
+                error = set_error(&v["error"])
+            ));
         }
         Ok(())
     }
@@ -3329,7 +3802,10 @@ impl Session {
         let v = self.one("SieveScript/set", args)?;
         for failed in ["notCreated", "notUpdated"] {
             if let Some(e) = v[failed].get(&key) {
-                bail!(t!("sync-jmap-the-server-didnt-save-the-filters", error = set_error(e)));
+                bail!(t!(
+                    "sync-jmap-the-server-didnt-save-the-filters",
+                    error = set_error(e)
+                ));
             }
         }
         Ok(())
@@ -3379,7 +3855,11 @@ impl Session {
             "@type": "WebSocketPushEnable",
             "dataTypes": if push.types.iter().any(|t| t == "*") { Value::Null } else { json!(push.names()) },
         });
-        let since = self.push_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let since = self
+            .push_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if !since.is_empty() {
             enable["pushState"] = json!(since);
         }
@@ -3434,7 +3914,9 @@ impl Session {
 /// A StateChange's `pushState` (RFC 8887 §4.3.5), to resume from.
 fn push_state_of(data: &str) -> Option<String> {
     let v: Value = serde_json::from_str(data).ok()?;
-    (v["@type"] == "StateChange").then(|| v["pushState"].as_str().map(str::to_owned)).flatten()
+    (v["@type"] == "StateChange")
+        .then(|| v["pushState"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 /// Whether a StateChange (RFC 8620 §7.1) says a type `push` follows
@@ -3450,7 +3932,11 @@ fn state_change_for(data: &str, account: &str, push: &Push) -> bool {
 
 /// Runs `work` on each item on at most `workers` threads at once, returning
 /// the results in the items' order.
-fn bounded_parallel<T: Sync, R: Send>(items: &[T], workers: usize, work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+fn bounded_parallel<T: Sync, R: Send>(
+    items: &[T],
+    workers: usize,
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let workers = workers.clamp(1, items.len().max(1));
     if workers == 1 {
@@ -3486,7 +3972,9 @@ fn uses_result_references(args: &Value) -> bool {
     fn refers(v: &Value) -> bool {
         match v {
             Value::Array(a) => a.iter().any(refers),
-            Value::Object(m) => m.iter().any(|(k, v)| (k.starts_with('#') && v.get("resultOf").is_some()) || refers(v)),
+            Value::Object(m) => m
+                .iter()
+                .any(|(k, v)| (k.starts_with('#') && v.get("resultOf").is_some()) || refers(v)),
             _ => false,
         }
     }
@@ -3502,7 +3990,10 @@ struct Slots {
 }
 impl Slots {
     fn new(n: usize) -> Self {
-        Self { free: Mutex::new(n.max(1)), freed: std::sync::Condvar::new() }
+        Self {
+            free: Mutex::new(n.max(1)),
+            freed: std::sync::Condvar::new(),
+        }
     }
     fn take(&self) -> Turn<'_> {
         let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
@@ -3557,10 +4048,17 @@ impl Marked {
                 }
                 rest = after;
             } else if rest.starts_with('&')
-                && let Some((c, len)) = [("&lt;", '<'), ("&gt;", '>'), ("&quot;", '"'), ("&#39;", '\''), ("&apos;", '\''), ("&amp;", '&')]
-                    .iter()
-                    .find(|(e, _)| rest.starts_with(e))
-                    .map(|(e, c)| (*c, e.len()))
+                && let Some((c, len)) = [
+                    ("&lt;", '<'),
+                    ("&gt;", '>'),
+                    ("&quot;", '"'),
+                    ("&#39;", '\''),
+                    ("&apos;", '\''),
+                    ("&amp;", '&'),
+                ]
+                .iter()
+                .find(|(e, _)| rest.starts_with(e))
+                .map(|(e, c)| (*c, e.len()))
             {
                 text.push(c);
                 rest = &rest[len..];
@@ -3755,7 +4253,10 @@ fn imported(v: &Value, key: &str) -> Result<String> {
         {
             return Ok(id.to_owned());
         }
-        bail!(t!("sync-jmap-the-server-didnt-take-the-message", error = set_error(e)));
+        bail!(t!(
+            "sync-jmap-the-server-didnt-take-the-message",
+            error = set_error(e)
+        ));
     }
     Ok(v["created"][key]["id"]
         .as_str()
@@ -3792,7 +4293,12 @@ impl Answer {
             .find(|(n, _)| *n == self.method)
             .or(self.responses.first())
             .map(|(_, v)| v)
-            .with_context(|| t!("sync-jmap-the-jmap-server-didnt-answer-2", method = self.method))
+            .with_context(|| {
+                t!(
+                    "sync-jmap-the-jmap-server-didnt-answer-2",
+                    method = self.method
+                )
+            })
     }
     pub fn into_value(self) -> Result<Value> {
         self.value().cloned()
@@ -3819,7 +4325,9 @@ fn answers(calls: &[(&str, Value)], responses: &[Value]) -> Vec<Answer> {
         else {
             continue;
         };
-        let Some(answer) = out.get_mut(i) else { continue };
+        let Some(answer) = out.get_mut(i) else {
+            continue;
+        };
         let name = r[0].as_str().unwrap_or_default();
         if name == "error" {
             if answer.error.is_none() {
@@ -3846,7 +4354,10 @@ pub struct ReadOnly {
 }
 impl std::fmt::Display for ReadOnly {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&t!("sync-jmap-this-account-is-shared-with-you", method = self.method))
+        f.write_str(&t!(
+            "sync-jmap-this-account-is-shared-with-you",
+            method = self.method
+        ))
     }
 }
 impl std::error::Error for ReadOnly {}
@@ -3861,7 +4372,10 @@ pub struct CannotCalculateChanges {
 }
 impl std::fmt::Display for CannotCalculateChanges {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&t!("sync-jmap-the-jmap-server-cant-say-what", method = self.method))
+        f.write_str(&t!(
+            "sync-jmap-the-jmap-server-cant-say-what",
+            method = self.method
+        ))
     }
 }
 impl std::error::Error for CannotCalculateChanges {}
@@ -3909,7 +4423,9 @@ impl MethodError {
     /// (`CannotCalculateChanges`), which callers answer with a full read.
     fn to_error(&self) -> anyhow::Error {
         if self.is("cannotCalculateChanges") {
-            anyhow::Error::new(CannotCalculateChanges { method: self.method.clone() })
+            anyhow::Error::new(CannotCalculateChanges {
+                method: self.method.clone(),
+            })
         } else {
             anyhow::Error::new(self.clone())
         }
@@ -3920,7 +4436,10 @@ impl std::fmt::Display for MethodError {
         if self.method.is_empty() {
             f.write_str(t!("sync-jmap-the-jmap-server-refused-the-request"))?;
         } else {
-            f.write_str(&t!("sync-jmap-the-jmap-server-refused-method", method = self.method))?;
+            f.write_str(&t!(
+                "sync-jmap-the-jmap-server-refused-method",
+                method = self.method
+            ))?;
         }
         if !self.description.is_empty() {
             write!(f, ": {}", self.description)?;
@@ -3944,26 +4463,61 @@ mod tests {
     fn event_streams_are_read_and_bounded() {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let change = r#"{"@type":"StateChange","changed":{"A1":{"Email":"s2"}}}"#;
-        let stream = format!(": ping\r\n\r\nevent: state\r\ndata: {change}\r\n\r\ndata: {change}\n\n");
+        let stream =
+            format!(": ping\r\n\r\nevent: state\r\ndata: {change}\r\n\r\ndata: {change}\n\n");
         let mut heard = 0;
-        read_events(stream.as_bytes(), &stop, "A1", &Push::MAIL, &Default::default(), &mut || {
-            heard += 1;
-            Ok(true)
-        })
+        read_events(
+            stream.as_bytes(),
+            &stop,
+            "A1",
+            &Push::MAIL,
+            &Default::default(),
+            &mut || {
+                heard += 1;
+                Ok(true)
+            },
+        )
         .unwrap();
         assert_eq!(heard, 2);
         // closeafter=state: the first change ends it.
         let mut heard = 0;
-        read_events(stream.as_bytes(), &stop, "A1", &Push::MAIL, &Default::default(), &mut || {
-            heard += 1;
-            Ok(false)
-        })
+        read_events(
+            stream.as_bytes(),
+            &stop,
+            "A1",
+            &Push::MAIL,
+            &Default::default(),
+            &mut || {
+                heard += 1;
+                Ok(false)
+            },
+        )
         .unwrap();
         assert_eq!(heard, 1);
         let endless = "data: x\n".repeat(600_000);
-        assert!(read_events(endless.as_bytes(), &stop, "A1", &Push::MAIL, &Default::default(), &mut || Ok(true)).is_err());
+        assert!(
+            read_events(
+                endless.as_bytes(),
+                &stop,
+                "A1",
+                &Push::MAIL,
+                &Default::default(),
+                &mut || Ok(true)
+            )
+            .is_err()
+        );
         let long_line = format!("data: {}", "x".repeat(2 << 20));
-        assert!(read_events(long_line.as_bytes(), &stop, "A1", &Push::MAIL, &Default::default(), &mut || Ok(true)).is_err());
+        assert!(
+            read_events(
+                long_line.as_bytes(),
+                &stop,
+                "A1",
+                &Push::MAIL,
+                &Default::default(),
+                &mut || Ok(true)
+            )
+            .is_err()
+        );
     }
 
     /// Work runs on no more threads than asked, and results keep the
@@ -4009,7 +4563,10 @@ mod tests {
         assert_eq!(out[0].value().unwrap()["created"]["m"]["id"], "M1");
         assert_eq!(out[1].value().unwrap()["created"]["s"]["id"], "S1");
         let e = out[2].value().unwrap_err();
-        assert!(e.downcast_ref::<CannotCalculateChanges>().is_some(), "{e:#}");
+        assert!(
+            e.downcast_ref::<CannotCalculateChanges>().is_some(),
+            "{e:#}"
+        );
         assert!(must_resync(&e));
         // Other refusals stay MethodErrors, naming their method.
         let out = answers(
@@ -4028,22 +4585,49 @@ mod tests {
     /// values encoded as the operator asks (RFC 8620 §2).
     #[test]
     fn uri_templates_expand_every_operator() {
-        let vars = [("accountId", "u 1"), ("blobId", "B/2"), ("name", "a b.eml"), ("type", "text/plain")];
+        let vars = [
+            ("accountId", "u 1"),
+            ("blobId", "B/2"),
+            ("name", "a b.eml"),
+            ("type", "text/plain"),
+        ];
         assert_eq!(
-            expand_template("https://x/d/{accountId}/{blobId}/{name}?accept={type}", &vars),
+            expand_template(
+                "https://x/d/{accountId}/{blobId}/{name}?accept={type}",
+                &vars
+            ),
             "https://x/d/u%201/B%2F2/a%20b.eml?accept=text%2Fplain"
         );
         assert_eq!(
             expand_template("https://x/d{/accountId,blobId}{?name,type}", &vars),
             "https://x/d/u%201/B%2F2?name=a%20b.eml&type=text%2Fplain"
         );
-        assert_eq!(expand_template("https://x/d?x=1{&type}", &vars), "https://x/d?x=1&type=text%2Fplain");
-        assert_eq!(expand_template("https://x/{+type}{#blobId}", &vars), "https://x/text/plain#B/2");
-        assert_eq!(expand_template("https://x/f{.name}{;accountId:1}", &vars), "https://x/f.a%20b.eml;accountId=u");
-        // Unknown variables drop out; text without braces is kept.
-        assert_eq!(expand_template("https://x/{missing}{?missing}/y", &vars), "https://x//y");
         assert_eq!(
-            expand_template("https://x/es?types={types}&closeafter={closeafter}&ping={ping}", &[("types", "Email,Mailbox"), ("closeafter", "no"), ("ping", "30")]),
+            expand_template("https://x/d?x=1{&type}", &vars),
+            "https://x/d?x=1&type=text%2Fplain"
+        );
+        assert_eq!(
+            expand_template("https://x/{+type}{#blobId}", &vars),
+            "https://x/text/plain#B/2"
+        );
+        assert_eq!(
+            expand_template("https://x/f{.name}{;accountId:1}", &vars),
+            "https://x/f.a%20b.eml;accountId=u"
+        );
+        // Unknown variables drop out; text without braces is kept.
+        assert_eq!(
+            expand_template("https://x/{missing}{?missing}/y", &vars),
+            "https://x//y"
+        );
+        assert_eq!(
+            expand_template(
+                "https://x/es?types={types}&closeafter={closeafter}&ping={ping}",
+                &[
+                    ("types", "Email,Mailbox"),
+                    ("closeafter", "no"),
+                    ("ping", "30")
+                ]
+            ),
             "https://x/es?types=Email%2CMailbox&closeafter=no&ping=30"
         );
     }
@@ -4085,15 +4669,30 @@ mod tests {
         let ok = |a: &str, b: &str| session_redirect_allowed(&u(a), &u(b)).is_ok();
         let from = "https://fastmail.com/.well-known/jmap";
         assert!(ok(from, "https://api.fastmail.com/jmap/session"));
-        assert!(ok("https://www.example.co.uk/.well-known/jmap", "https://jmap.example.co.uk/s"));
+        assert!(ok(
+            "https://www.example.co.uk/.well-known/jmap",
+            "https://jmap.example.co.uk/s"
+        ));
         assert!(!ok(from, "https://evil.example/jmap/session"));
         // Private suffixes count: one tenant isn't another.
-        assert!(!ok("https://x.github.io/.well-known/jmap", "https://y.github.io/s"));
-        assert!(ok("https://x.github.io/.well-known/jmap", "https://x.github.io/s"));
+        assert!(!ok(
+            "https://x.github.io/.well-known/jmap",
+            "https://y.github.io/s"
+        ));
+        assert!(ok(
+            "https://x.github.io/.well-known/jmap",
+            "https://x.github.io/s"
+        ));
         assert!(!ok("https://a.co.uk/.well-known/jmap", "https://b.co.uk/s"));
         // IP addresses only to themselves.
-        assert!(ok("https://192.0.2.1/.well-known/jmap", "https://192.0.2.1:8443/s"));
-        assert!(!ok("https://192.0.2.1/.well-known/jmap", "https://192.0.2.2/s"));
+        assert!(ok(
+            "https://192.0.2.1/.well-known/jmap",
+            "https://192.0.2.1:8443/s"
+        ));
+        assert!(!ok(
+            "https://192.0.2.1/.well-known/jmap",
+            "https://192.0.2.2/s"
+        ));
         // Never down to http.
         let e = session_redirect_allowed(&u(from), &u("http://api.fastmail.com/s")).unwrap_err();
         assert!(e.to_string().contains("https"), "{e}");
@@ -4103,10 +4702,23 @@ mod tests {
 
     #[test]
     fn writing_methods_are_known() {
-        for m in ["Email/set", "Email/copy", "Email/import", "Blob/upload", "MDN/send", "Mailbox/set"] {
+        for m in [
+            "Email/set",
+            "Email/copy",
+            "Email/import",
+            "Blob/upload",
+            "MDN/send",
+            "Mailbox/set",
+        ] {
             assert!(writes(m), "{m}");
         }
-        for m in ["Email/get", "Email/query", "Email/changes", "Blob/get", "Email/parse"] {
+        for m in [
+            "Email/get",
+            "Email/query",
+            "Email/changes",
+            "Blob/get",
+            "Email/parse",
+        ] {
             assert!(!writes(m), "{m}");
         }
     }
@@ -4137,9 +4749,15 @@ mod tests {
     /// Result references keep calls in one request; creation ids don't.
     #[test]
     fn result_references_are_told_from_creation_ids() {
-        assert!(uses_result_references(&json!({ "#ids": { "resultOf": "c0", "name": "Email/query", "path": "/ids" } })));
-        assert!(!uses_result_references(&json!({ "create": { "s": { "emailId": "#m" } } })));
-        assert!(!uses_result_references(&json!({ "onSuccessUpdateEmail": { "#s": { "keywords/$draft": null } } })));
+        assert!(uses_result_references(
+            &json!({ "#ids": { "resultOf": "c0", "name": "Email/query", "path": "/ids" } })
+        ));
+        assert!(!uses_result_references(
+            &json!({ "create": { "s": { "emailId": "#m" } } })
+        ));
+        assert!(!uses_result_references(
+            &json!({ "onSuccessUpdateEmail": { "#s": { "keywords/$draft": null } } })
+        ));
     }
 
     /// Snippets keep where their matches are, and read their entities.
@@ -4176,7 +4794,10 @@ mod tests {
     /// RFC 9404 §4.2: digests are the base64 of the hash.
     #[test]
     fn blob_digests_are_base64_hashes() {
-        assert_eq!(blob_digest("sha-256", b"abc"), "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=");
+        assert_eq!(
+            blob_digest("sha-256", b"abc"),
+            "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+        );
         assert_eq!(blob_digest("sha", b"abc"), "qZk+NkcGgWq6PiVxeFDCbJzQ2J0=");
     }
 
@@ -4187,8 +4808,14 @@ mod tests {
             push_state_of(r#"{"@type":"StateChange","changed":{},"pushState":"p7"}"#).as_deref(),
             Some("p7")
         );
-        assert_eq!(push_state_of(r#"{"@type":"StateChange","changed":{}}"#), None);
-        assert_eq!(push_state_of(r#"{"@type":"Response","pushState":"x"}"#), None);
+        assert_eq!(
+            push_state_of(r#"{"@type":"StateChange","changed":{}}"#),
+            None
+        );
+        assert_eq!(
+            push_state_of(r#"{"@type":"Response","pushState":"x"}"#),
+            None
+        );
     }
 
     #[test]
@@ -4249,10 +4876,16 @@ mod tests {
         assert!(!state_change_for(data, "u2", &mail));
         let calendar = r#"{"changed":{"u1":{"CalendarEvent":"x"}}}"#;
         assert!(!state_change_for(calendar, "u1", &mail));
-        let events = Push { types: vec!["CalendarEvent".into()], close_after_state: true };
+        let events = Push {
+            types: vec!["CalendarEvent".into()],
+            close_after_state: true,
+        };
         assert!(state_change_for(calendar, "u1", &events));
         assert!(!state_change_for(data, "u1", &events));
-        let all = Push { types: vec!["*".into()], close_after_state: false };
+        let all = Push {
+            types: vec!["*".into()],
+            close_after_state: false,
+        };
         assert!(state_change_for(calendar, "u1", &all));
         assert!(!state_change_for("not json", "u1", &mail));
     }

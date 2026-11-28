@@ -77,9 +77,7 @@ impl std::error::Error for Locked {}
 pub struct WrongSecret;
 impl std::fmt::Display for WrongSecret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            t!("manage-crypto-that-does-not-unlock-your-mail"),
-        )
+        f.write_str(t!("manage-crypto-that-does-not-unlock-your-mail"))
     }
 }
 impl std::error::Error for WrongSecret {}
@@ -449,10 +447,9 @@ pub fn encrypted_part(raw: &[u8]) -> Option<(String, String)> {
         return None;
     }
     // RFC 3156 §4: the control part says `Version: 1`.
-    if !version
-        .lines()
-        .any(|l| l.trim().eq_ignore_ascii_case("version: 1") || l.trim().eq_ignore_ascii_case("version:1"))
-    {
+    if !version.lines().any(|l| {
+        l.trim().eq_ignore_ascii_case("version: 1") || l.trim().eq_ignore_ascii_case("version:1")
+    }) {
         return None;
     }
     let armored = armored.trim().to_owned();
@@ -491,7 +488,12 @@ pub fn inline_pgp_in_parts(raw: &[u8]) -> bool {
     let Ok(parsed) = mailparse::parse_mail(raw) else {
         return false;
     };
-    if !parsed.ctype.mimetype.to_ascii_lowercase().starts_with("multipart/") {
+    if !parsed
+        .ctype
+        .mimetype
+        .to_ascii_lowercase()
+        .starts_with("multipart/")
+    {
         return false;
     }
     let mut leaves = Vec::new();

@@ -112,7 +112,11 @@ impl Composer {
                         .text_size(px(17.))
                         .text_color(rgb(c.accent))
                         .active(|s| s.opacity(0.5))
-                        .child(if self.previewing() { t!("mobile-compose-edit") } else { t!("mobile-compose-preview") })
+                        .child(if self.previewing() {
+                            t!("mobile-compose-edit")
+                        } else {
+                            t!("mobile-compose-preview")
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
                 )
             })

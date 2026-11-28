@@ -50,7 +50,12 @@ pub struct Rest {
 }
 
 impl Rest {
-    pub fn new(base: &str, token: &str, service: &'static str, tls: native_tls::TlsConnector) -> Result<Self> {
+    pub fn new(
+        base: &str,
+        token: &str,
+        service: &'static str,
+        tls: native_tls::TlsConnector,
+    ) -> Result<Self> {
         if token.is_empty() {
             return Err(anyhow::Error::new(AccessFailure::Authentication)
                 .context(t!("sync-rest-your-sign-in-expired-reconnect-the")));
@@ -90,13 +95,23 @@ impl Rest {
         let base = url::Url::parse(&self.base)?;
         anyhow::ensure!(
             given.origin() == base.origin(),
-            t!("sync-rest-the-server-pointed-elsewhere", service = self.service)
+            t!(
+                "sync-rest-the-server-pointed-elsewhere",
+                service = self.service
+            )
         );
         Ok(path.to_owned())
     }
 
-    pub fn request(&self, method: reqwest::Method, path: &str) -> Result<reqwest::blocking::RequestBuilder> {
-        let mut builder = self.http.request(method, self.url(path)?).bearer_auth(&self.token);
+    pub fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::blocking::RequestBuilder> {
+        let mut builder = self
+            .http
+            .request(method, self.url(path)?)
+            .bearer_auth(&self.token);
         for (name, value) in &self.headers {
             builder = builder.header(*name, value);
         }
@@ -104,7 +119,10 @@ impl Rest {
     }
 
     /// Sends a request and checks its status, returning the response.
-    pub fn send(&self, builder: reqwest::blocking::RequestBuilder) -> Result<reqwest::blocking::Response> {
+    pub fn send(
+        &self,
+        builder: reqwest::blocking::RequestBuilder,
+    ) -> Result<reqwest::blocking::Response> {
         let response = builder
             .send()
             .with_context(|| t!("sync-rest-couldnt-reach", service = self.service))?;
@@ -122,7 +140,12 @@ impl Rest {
     }
 
     /// What a refusal means, as an error.
-    pub fn problem(&self, status: reqwest::StatusCode, body: &str, retry: Option<&str>) -> anyhow::Error {
+    pub fn problem(
+        &self,
+        status: reqwest::StatusCode,
+        body: &str,
+        retry: Option<&str>,
+    ) -> anyhow::Error {
         let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
         let message = v["error"]["message"]
             .as_str()
@@ -131,15 +154,24 @@ impl Rest {
             .map(str::to_owned)
             .unwrap_or_else(|| body.chars().take(200).collect());
         match status.as_u16() {
-            401 => anyhow::Error::new(AccessFailure::Authentication)
-                .context(t!("sync-rest-didnt-accept-the-sign-in", service = self.service, message = message)),
+            401 => anyhow::Error::new(AccessFailure::Authentication).context(t!(
+                "sync-rest-didnt-accept-the-sign-in",
+                service = self.service,
+                message = message
+            )),
             404 => anyhow::Error::new(NotFound),
             429 | 503 => {
-                let wait = retry.map(|r| format!(" (Retry-After: {r})")).unwrap_or_default();
+                let wait = retry
+                    .map(|r| format!(" (Retry-After: {r})"))
+                    .unwrap_or_default();
                 // The code stays outside the words: `imap::throttled` looks for it.
                 anyhow::anyhow!(
                     "[THROTTLED] {}{wait}",
-                    t!("sync-rest-is-limiting-requests", service = self.service, status = status.as_u16())
+                    t!(
+                        "sync-rest-is-limiting-requests",
+                        service = self.service,
+                        status = status.as_u16()
+                    )
                 )
             }
             _ => anyhow::anyhow!(t!(
@@ -156,13 +188,22 @@ impl Rest {
     }
     /// The bytes at `path` (a message's source, an attachment).
     pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
-        let response = self.send(self.request(reqwest::Method::GET, path)?.timeout(TRANSFER_TIMEOUT))?;
+        let response = self.send(
+            self.request(reqwest::Method::GET, path)?
+                .timeout(TRANSFER_TIMEOUT),
+        )?;
         read_bytes(response)
     }
     /// Sends `body` as JSON with `method`; the answer's JSON (null when it
     /// has none, as 204 No Content).
     pub fn json(&self, method: reqwest::Method, path: &str, body: &Value) -> Result<Value> {
-        read_json(self.send(self.request(method, path)?.json(body).timeout(TRANSFER_TIMEOUT))?)
+        read_json(
+            self.send(
+                self.request(method, path)?
+                    .json(body)
+                    .timeout(TRANSFER_TIMEOUT),
+            )?,
+        )
     }
     pub fn post(&self, path: &str, body: &Value) -> Result<Value> {
         self.json(reqwest::Method::POST, path, body)
@@ -178,7 +219,13 @@ impl Rest {
         Ok(())
     }
     /// Sends `bytes` of `content_type` with `method`; the answer's JSON.
-    pub fn upload(&self, method: reqwest::Method, path: &str, content_type: &str, bytes: Vec<u8>) -> Result<Value> {
+    pub fn upload(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        content_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Value> {
         let builder = self
             .request(method, path)?
             .header(reqwest::header::CONTENT_TYPE, content_type)
@@ -267,7 +314,11 @@ pub mod test_server {
     /// An answer: status, Content-Type, body.
     pub type Answer = (u16, String, Vec<u8>);
     pub fn json(status: u16, v: serde_json::Value) -> Answer {
-        (status, "application/json".into(), v.to_string().into_bytes())
+        (
+            status,
+            "application/json".into(),
+            v.to_string().into_bytes(),
+        )
     }
 
     pub struct Server {
@@ -290,11 +341,15 @@ pub mod test_server {
     /// Serves `respond`, every request signed in with `Bearer token`.
     pub fn start(respond: impl Fn(&Request) -> Answer + Send + Sync + 'static) -> Server {
         start_raw(move |r| {
-            let (status, kind, body) = if r.authorization == "Bearer token" || r.path.starts_with("/upload-session/") {
-                respond(r)
-            } else {
-                json(401, serde_json::json!({"error": {"code": 401, "message": "no token"}}))
-            };
+            let (status, kind, body) =
+                if r.authorization == "Bearer token" || r.path.starts_with("/upload-session/") {
+                    respond(r)
+                } else {
+                    json(
+                        401,
+                        serde_json::json!({"error": {"code": 401, "message": "no token"}}),
+                    )
+                };
             (status, kind, body, Vec::new())
         })
     }
@@ -323,7 +378,9 @@ pub mod test_server {
                     let respond = respond.clone();
                     std::thread::spawn(move || {
                         socket.set_nonblocking(false).unwrap();
-                        socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+                        socket
+                            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                            .unwrap();
                         let mut reader = BufReader::new(socket);
                         loop {
                             let mut first = String::new();
@@ -333,7 +390,8 @@ pub mod test_server {
                             let mut parts = first.split_whitespace();
                             let method = parts.next().unwrap_or_default().to_owned();
                             let path = parts.next().unwrap_or_default().to_owned();
-                            let (mut length, mut content_type, mut authorization) = (0usize, String::new(), String::new());
+                            let (mut length, mut content_type, mut authorization) =
+                                (0usize, String::new(), String::new());
                             loop {
                                 let mut line = String::new();
                                 reader.read_line(&mut line).unwrap();
@@ -351,20 +409,33 @@ pub mod test_server {
                             }
                             let mut body = vec![0; length];
                             reader.read_exact(&mut body).unwrap();
-                            let request = Request { method, path, content_type, body, authorization };
+                            let request = Request {
+                                method,
+                                path,
+                                content_type,
+                                body,
+                                authorization,
+                            };
                             seen.lock().unwrap().push(request.clone());
                             let (status, kind, mut reply, headers) = respond(&request);
                             // No Content has none.
                             if status == 204 {
                                 reply.clear();
                             }
-                            let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+                            let extra: String = headers
+                                .iter()
+                                .map(|(k, v)| format!("{k}: {v}\r\n"))
+                                .collect();
                             let head = format!(
                                 "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\n{extra}Content-Length: {}\r\n\r\n",
                                 reply.len()
                             );
                             let stream = reader.get_mut();
-                            if stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&reply)).is_err() {
+                            if stream
+                                .write_all(head.as_bytes())
+                                .and_then(|_| stream.write_all(&reply))
+                                .is_err()
+                            {
                                 return;
                             }
                         }
@@ -372,7 +443,12 @@ pub mod test_server {
                 }
             });
         }
-        Server { base: format!("http://127.0.0.1:{port}"), port, seen, stop }
+        Server {
+            base: format!("http://127.0.0.1:{port}"),
+            port,
+            seen,
+            stop,
+        }
     }
 }
 
@@ -388,20 +464,34 @@ mod tests {
     #[test]
     fn refusals_say_what_they_mean() {
         let server = start(|r| match r.path.as_str() {
-            "/gone" => json(404, serde_json::json!({"error": {"code": 404, "message": "Not Found"}})),
+            "/gone" => json(
+                404,
+                serde_json::json!({"error": {"code": 404, "message": "Not Found"}}),
+            ),
             "/busy" => json(429, serde_json::json!({"error": {"message": "Too many"}})),
-            "/bad" => json(400, serde_json::json!({"error": {"code": "BadRequest", "message": "No such label"}})),
+            "/bad" => json(
+                400,
+                serde_json::json!({"error": {"code": "BadRequest", "message": "No such label"}}),
+            ),
             _ => json(200, serde_json::json!({"ok": true})),
         });
         let rest = Rest::new(&server.base, "token", "Gmail", tls()).unwrap();
         assert_eq!(rest.get("/fine").unwrap()["ok"], true);
         assert!(not_found(&rest.get("/gone").unwrap_err()));
-        assert!(rest.get("/busy").unwrap_err().to_string().starts_with("[THROTTLED]"));
+        assert!(
+            rest.get("/busy")
+                .unwrap_err()
+                .to_string()
+                .starts_with("[THROTTLED]")
+        );
         let bad = format!("{:#}", rest.get("/bad").unwrap_err());
         assert!(bad.contains("No such label"), "{bad}");
         let other = Rest::new(&server.base, "other", "Gmail", tls()).unwrap();
         let refused = other.get("/fine").unwrap_err();
-        assert!(refused.downcast_ref::<AccessFailure>().is_some(), "{refused:#}");
+        assert!(
+            refused.downcast_ref::<AccessFailure>().is_some(),
+            "{refused:#}"
+        );
         // A next page elsewhere isn't followed with the token.
         assert!(rest.url("https://example.com/next").is_err());
         assert!(rest.url(&format!("{}/next?x=1", server.base)).is_ok());

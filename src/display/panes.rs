@@ -13,7 +13,9 @@ impl MailApp {
     /// Re-renders once an animation finishes so its outgoing layer is dropped.
     fn after_animation(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PANE_ANIMATION + Duration::from_millis(16)).await;
+            cx.background_executor()
+                .timer(PANE_ANIMATION + Duration::from_millis(16))
+                .await;
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -27,9 +29,9 @@ impl MailApp {
         self.sidebar_anim += 1;
         self.sidebar_since = Some(std::time::Instant::now());
         Self::after_animation(cx);
-        self
-            .backend
-            .store.set_preference_soon("sidebar", if collapsed { "collapsed" } else { "expanded" });
+        self.backend
+            .store
+            .set_preference_soon("sidebar", if collapsed { "collapsed" } else { "expanded" });
         cx.notify();
     }
     /// Rows slide in one after another while the sidebar opens or closes.
@@ -55,7 +57,11 @@ impl MailApp {
     /// The sidebar toggle, beside Compose (or above it in the rail).
     pub(super) fn sidebar_toggle(&self, collapsed: bool, cx: &Context<Self>) -> Stateful<Div> {
         let tip = shortcuts::tip(
-            if collapsed { t!("panes-show-sidebar") } else { t!("panes-hide-sidebar") },
+            if collapsed {
+                t!("panes-show-sidebar")
+            } else {
+                t!("panes-hide-sidebar")
+            },
             "toggle-sidebar",
             cx,
         );
@@ -326,7 +332,10 @@ impl MailApp {
                         t!("panes-choose-a-picture-under-20-mb")
                     );
                     let bytes = std::fs::read(&path)?;
-                    anyhow::ensure!(bytes.len() <= 20 << 20, t!("panes-choose-a-picture-under-20-mb"));
+                    anyhow::ensure!(
+                        bytes.len() <= 20 << 20,
+                        t!("panes-choose-a-picture-under-20-mb")
+                    );
                     backend.set_avatar(&key, &bytes, "custom")
                 })
                 .await;
@@ -475,9 +484,9 @@ impl MailApp {
         self.reader_anim += 1;
         self.reader_since = Some(std::time::Instant::now());
         Self::after_animation(cx);
-        self
-            .backend
-            .store.set_preference_soon("reader", if collapsed { "collapsed" } else { "expanded" });
+        self.backend
+            .store
+            .set_preference_soon("reader", if collapsed { "collapsed" } else { "expanded" });
         cx.notify();
     }
     /// A pane edge the person can drag. It is zero-width in the layout and
@@ -761,14 +770,26 @@ impl MailApp {
                 (&m.id, html.len(), self.hidden_codes(m).as_slice()).hash(&mut h);
                 h.finish()
             };
-            let cached = self.thumbnail_html.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, h)| h.clone());
+            let cached = self
+                .thumbnail_html
+                .borrow()
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, h)| h.clone());
             let html = cached.unwrap_or_else(|| {
                 let made = Rc::new(self.hide_codes_html(m, html).into_owned());
                 *self.thumbnail_html.borrow_mut() = Some((key, made.clone()));
                 made
             });
             self.html_view.update(cx, |view, cx| {
-                view.set_content(&html, &m.inline, options.block_remote, dark, self.clean_links, cx)
+                view.set_content(
+                    &html,
+                    &m.inline,
+                    options.block_remote,
+                    dark,
+                    self.clean_links,
+                    cx,
+                )
             });
             let view = self.html_view.read(cx);
             let page = view.page_color();

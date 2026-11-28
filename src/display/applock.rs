@@ -47,6 +47,10 @@ pub(super) enum LockAction {
     SetSystemSearch(bool),
     /// Windows: opens Indexing Options, to add Picacho's folder by hand.
     OpenIndexingOptions,
+    /// Shows what mail says in widgets though the database is encrypted.
+    SetWidgetDetailsWhenEncrypted(bool),
+    /// Linux: answers the desktop's search though the database is encrypted.
+    SetSearchWhenEncrypted(bool),
 }
 
 /// Whether Picacho's windows are covered by the lock.
@@ -119,6 +123,10 @@ pub(super) struct LockUi {
     hide_contents: bool,
     /// Mail is in Spotlight or Windows Search (`system_search`).
     system_search: bool,
+    /// Widgets show what mail says though the database is encrypted.
+    widget_details_encrypted: bool,
+    /// Linux: the desktop's search is answered though it is encrypted.
+    search_when_encrypted: bool,
     /// A phone's screen is covered while Picacho isn't in front, so the
     /// app switcher's picture of it shows no mail.
     pub(super) obscured: bool,
@@ -140,6 +148,7 @@ impl LockUi {
     pub(super) fn new(store: &Store, window: &mut Window, cx: &mut App) -> Self {
         let settings = LockSettings::load(store);
         let locked = settings.enabled();
+        crate::manage::applock::set_locked(locked);
         cx.set_global(Covered(locked));
         Self {
             settings,
@@ -164,6 +173,8 @@ impl LockUi {
             encryption_error: None,
             hide_contents: applock::hides_contents(store),
             system_search: crate::manage::system_search::enabled(store),
+            widget_details_encrypted: crate::manage::widgets::details_when_encrypted(store),
+            search_when_encrypted: crate::manage::system_search::when_encrypted(store),
             obscured: false,
             deferred: Vec::new(),
         }
@@ -213,11 +224,9 @@ impl MailApp {
         match action {
             LockAction::Unlock => self.unlock_with_passcode(w, cx),
             LockAction::UseBiometrics => self.unlock_with_biometrics(w, cx),
-            LockAction::LockNow if !self.lock.settings.enabled() => self.notice(
-                t!("applock-turn-on-the-app-lock-in"),
-                false,
-                cx,
-            ),
+            LockAction::LockNow if !self.lock.settings.enabled() => {
+                self.notice(t!("applock-turn-on-the-app-lock-in"), false, cx)
+            }
             LockAction::LockNow => self.lock_now(w, cx),
             LockAction::Form(form) => {
                 self.lock.form = form;
@@ -254,9 +263,44 @@ impl MailApp {
             LockAction::SetEncrypted(on) => self.set_database_encrypted(on, cx),
             LockAction::SetHideContents(on) => self.set_hide_contents(on, cx),
             LockAction::SetSystemSearch(on) => self.set_system_search(on, cx),
+            LockAction::SetWidgetDetailsWhenEncrypted(on) => {
+                let store = self.backend.store.clone();
+                if let Err(e) = crate::manage::widgets::set_details_when_encrypted(&store, on) {
+                    self.notice(
+                        t!("applock-couldnt-save-the-setting", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    );
+                    return;
+                }
+                self.lock.widget_details_encrypted = on;
+                // Widgets show the change now, not at the next new mail.
+                cx.background_spawn(async move {
+                    crate::manage::widgets::publish_force(&store);
+                })
+                .detach();
+                cx.notify();
+            }
+            LockAction::SetSearchWhenEncrypted(on) => {
+                if let Err(e) =
+                    crate::manage::system_search::set_when_encrypted(&self.backend.store, on)
+                {
+                    self.notice(
+                        t!("applock-couldnt-save-the-setting", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    );
+                    return;
+                }
+                self.lock.search_when_encrypted = on;
+                cx.notify();
+            }
             LockAction::OpenIndexingOptions => {
                 #[cfg(windows)]
-                if let Err(e) = std::process::Command::new("control.exe").arg("srchadmin.dll").spawn() {
+                if let Err(e) = std::process::Command::new("control.exe")
+                    .arg("srchadmin.dll")
+                    .spawn()
+                {
                     self.notice(format!("{e}"), true, cx);
                 }
             }
@@ -272,7 +316,10 @@ impl MailApp {
             move |this, result, cx| match result {
                 Ok(()) => this.lock.settings = settings,
                 Err(e) => this.notice(
-                    t!("applock-couldnt-save-the-app-locks-settings", e = format!("{:#}", e)),
+                    t!(
+                        "applock-couldnt-save-the-app-locks-settings",
+                        e = format!("{:#}", e)
+                    ),
                     true,
                     cx,
                 ),
@@ -286,9 +333,12 @@ impl MailApp {
             return;
         }
         self.lock.locked = true;
+        crate::manage::applock::set_locked(true);
         // Security keys' PINs go with the lock: unlocking Picacho doesn't
         // unlock them again.
         crate::manage::hardware::forget_pins();
+        // Nor are private keys kept parsed in memory behind it.
+        crate::manage::openpgp::forget_parsed_secrets();
         self.lock.away_since = None;
         self.lock.error = None;
         self.lock.checking = false;
@@ -325,6 +375,7 @@ impl MailApp {
 
     fn unlocked(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.lock.locked = false;
+        crate::manage::applock::set_locked(false);
         self.lock.error = None;
         self.lock.away_since = None;
         Self::set(&self.lock.passcode, "", w, cx);
@@ -397,12 +448,7 @@ impl MailApp {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {
-                if this
-                    .lock
-                    .error
-                    .as_deref()
-                    .is_some_and(|e| *e == shown)
-                {
+                if this.lock.error.as_deref().is_some_and(|e| *e == shown) {
                     this.lock.error = None;
                     cx.notify();
                 }
@@ -443,7 +489,11 @@ impl MailApp {
     fn set_hide_contents(&mut self, on: bool, cx: &mut Context<Self>) {
         let store = self.backend.store.clone();
         if let Err(e) = applock::set_hides_contents(&store, on) {
-            self.notice(t!("applock-couldnt-save-the-setting", e = format!("{:#}", e)), true, cx);
+            self.notice(
+                t!("applock-couldnt-save-the-setting", e = format!("{:#}", e)),
+                true,
+                cx,
+            );
             return;
         }
         self.lock.hide_contents = on;
@@ -476,7 +526,11 @@ impl MailApp {
                 Ok(()) => {}
                 Err(e) => {
                     this.lock.system_search = system_search::enabled(&this.backend.store);
-                    this.notice(t!("applock-couldnt-save-the-setting", e = format!("{:#}", e)), true, cx);
+                    this.notice(
+                        t!("applock-couldnt-save-the-setting", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    );
                 }
             },
         );
@@ -704,9 +758,9 @@ impl MailApp {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let result = rx
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("applock-encrypting-stopped-part-way"))));
+            let result = rx.await.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(t!("applock-encrypting-stopped-part-way")))
+            });
             let _ = this.update(cx, |this, cx| {
                 this.lock.encrypting = false;
                 this.lock.encrypted = this.backend.store.encrypted();
@@ -870,18 +924,25 @@ impl MailApp {
         // Not while it's no longer allowed: the worker takes mail out then.
         let on = self.lock.system_search && allowed;
         let (title, caption) = if cfg!(windows) {
-            (t!("applock-show-mail-in-windows-search"), t!("applock-windows-search-caption"))
+            (
+                t!("applock-show-mail-in-windows-search"),
+                t!("applock-windows-search-caption"),
+            )
         } else if system_search::PUSHES {
-            (t!("applock-show-mail-in-spotlight"), t!("applock-spotlight-caption"))
+            (
+                t!("applock-show-mail-in-spotlight"),
+                t!("applock-spotlight-caption"),
+            )
         } else {
-            (t!("applock-show-mail-in-desktop-search"), t!("applock-desktop-search-caption"))
+            (
+                t!("applock-show-mail-in-desktop-search"),
+                t!("applock-desktop-search-caption"),
+            )
         };
         let caption = if allowed {
             caption
-        } else if system_search::PUSHES {
-            t!("applock-system-search-not-while-hidden")
         } else {
-            t!("applock-desktop-search-not-while-hidden")
+            t!("applock-system-search-not-while-hidden")
         };
         let mut rows = rows.row(self.switch_setting(
             title,
@@ -891,6 +952,20 @@ impl MailApp {
             Action::Lock(LockAction::SetSystemSearch(!on)),
             cx,
         ));
+        // Linux, where nothing is copied out of the database: answering
+        // while it is encrypted, if asked for (any program on the session
+        // bus can ask).
+        if !system_search::PUSHES && self.lock.encrypted && !self.lock.hide_contents {
+            let when = self.lock.search_when_encrypted;
+            rows = rows.row(self.switch_setting(
+                t!("applock-answer-desktop-search-while-encrypted"),
+                t!("applock-answer-desktop-search-while-encrypted-caption"),
+                "search-when-encrypted".into(),
+                when,
+                Action::Lock(LockAction::SetSearchWhenEncrypted(!when)),
+                cx,
+            ));
+        }
         if !on {
             return rows;
         }
@@ -904,11 +979,12 @@ impl MailApp {
             );
         }
         if let Some(error) = status.error {
-            let mut problem = div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(div().text_size(px(12.)).text_color(rgb(c.danger)).child(error));
+            let mut problem = div().flex().flex_col().gap_2().child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(c.danger))
+                    .child(error),
+            );
             if cfg!(windows) {
                 problem = problem.child(
                     div().flex().child(
@@ -950,7 +1026,11 @@ impl MailApp {
             &t!("applock-ask-for-when-picacho-opens-and", unlocks = unlocks),
             "app-lock".into(),
             on,
-            Action::Lock(LockAction::Form(Some(if on { LockForm::Disable } else { LockForm::Enable }))),
+            Action::Lock(LockAction::Form(Some(if on {
+                LockForm::Disable
+            } else {
+                LockForm::Enable
+            }))),
             cx,
         ));
         if matches!(lock.form, Some(LockForm::Enable | LockForm::Disable)) {
@@ -974,24 +1054,26 @@ impl MailApp {
                 app_lock = app_lock.row(caption(t!("applock-set-up-touch-id-face-id")));
             }
             app_lock = app_lock
-                .row(self.setting(
-                    t!("applock-require-the-passcode"),
-                    "",
-                    self.segmented(
-                        "app-lock-after",
-                        applock::AFTER_CHOICES
-                            .iter()
-                            .map(|(after, label)| {
-                                (
-                                    (*label).to_owned(),
-                                    Action::Lock(LockAction::SetAfter(*after)),
-                                    lock.settings.after == *after,
-                                )
-                            })
-                            .collect(),
-                        cx,
+                .row(
+                    self.setting(
+                        t!("applock-require-the-passcode"),
+                        "",
+                        self.segmented(
+                            "app-lock-after",
+                            applock::AFTER_CHOICES
+                                .iter()
+                                .map(|(after, label)| {
+                                    (
+                                        (*label).to_owned(),
+                                        Action::Lock(LockAction::SetAfter(*after)),
+                                        lock.settings.after == *after,
+                                    )
+                                })
+                                .collect(),
+                            cx,
+                        ),
                     ),
-                ))
+                )
                 .row(
                     div()
                         .flex()
@@ -1046,6 +1128,19 @@ impl MailApp {
             Action::Lock(LockAction::AskEncrypt(Some(!encrypted))),
             cx,
         ));
+        // The widgets' snapshot is a file outside the encrypted database:
+        // what mail says stays out of it unless asked for.
+        if encrypted && !lock.hide_contents {
+            let shown = lock.widget_details_encrypted;
+            database = database.row(self.switch_setting(
+                t!("applock-show-mail-in-widgets-while-encrypted"),
+                t!("applock-show-mail-in-widgets-while-encrypted-caption"),
+                "widget-details-when-encrypted".into(),
+                shown,
+                Action::Lock(LockAction::SetWidgetDetailsWhenEncrypted(!shown)),
+                cx,
+            ));
+        }
         if lock.encrypting {
             database = database.row(div().text_size(px(12.)).text_color(rgb(c.accent)).child(
                 if encrypted {
@@ -1145,7 +1240,10 @@ impl MailApp {
                 t!("applock-enter-the-current-passcode-then-the"),
                 t!("applock-change-passcode-2"),
             ),
-            LockForm::Disable => (t!("applock-enter-the-passcode-to-turn-the"), t!("applock-turn-off")),
+            LockForm::Disable => (
+                t!("applock-enter-the-passcode-to-turn-the"),
+                t!("applock-turn-off"),
+            ),
         };
         div()
             .id("app-lock-form")
@@ -1186,7 +1284,11 @@ impl MailApp {
                     .child(
                         self.button(
                             "app-lock-submit",
-                            if lock.saving { t!("applock-saving") } else { submit },
+                            if lock.saving {
+                                t!("applock-saving")
+                            } else {
+                                submit
+                            },
                             "",
                             Action::Lock(LockAction::SubmitForm),
                             true,

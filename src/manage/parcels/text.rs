@@ -76,8 +76,8 @@ pub(crate) fn candidates(text: &Text) -> Vec<Candidate> {
                 {
                     continue;
                 }
-                if let Some(known) = tracking_numbers::track(&number)
-                    .filter(|k| !product_code(&number, k))
+                if let Some(known) =
+                    tracking_numbers::track(&number).filter(|k| !product_code(&number, k))
                 {
                     taken = Some((j, number, known));
                     break;

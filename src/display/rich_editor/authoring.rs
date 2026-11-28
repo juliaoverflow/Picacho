@@ -83,18 +83,90 @@ fn builtin() -> Vec<SlashItem> {
         words: words.to_owned(),
     };
     vec![
-        item(SlashCommand::Heading(1), t!("composer-slash-heading-1"), t!("composer-slash-heading-1-detail"), "heading", "h1 title"),
-        item(SlashCommand::Heading(2), t!("composer-slash-heading-2"), t!("composer-slash-heading-2-detail"), "heading", "h2 subtitle"),
-        item(SlashCommand::Heading(3), t!("composer-slash-heading-3"), t!("composer-slash-heading-3-detail"), "heading", "h3"),
-        item(SlashCommand::Bullets, t!("composer-slash-bulleted-list"), t!("composer-slash-bulleted-list-detail"), "list", "ul bullets unordered"),
-        item(SlashCommand::Numbers, t!("composer-slash-numbered-list"), t!("composer-slash-numbered-list-detail"), "list-ordered", "ol numbers ordered"),
-        item(SlashCommand::Quote, t!("composer-slash-quote"), t!("composer-slash-quote-detail"), "quote", "blockquote citation"),
-        item(SlashCommand::Code, t!("composer-slash-code-block"), t!("composer-slash-code-block-detail"), "code", "pre preformatted monospace"),
-        item(SlashCommand::Table, t!("composer-slash-table"), t!("composer-slash-table-detail"), "table", "grid columns rows"),
-        item(SlashCommand::Divider, t!("composer-slash-divider"), t!("composer-slash-divider-detail"), "minus", "hr rule line separator"),
-        item(SlashCommand::Emoji, t!("composer-slash-emoji"), t!("composer-slash-emoji-detail"), "smile", "emoticon smiley"),
-        item(SlashCommand::Date, t!("composer-slash-date"), t!("composer-slash-date-detail"), "calendar", "today"),
-        item(SlashCommand::Time, t!("composer-slash-time"), t!("composer-slash-time-detail"), "clock", "now"),
+        item(
+            SlashCommand::Heading(1),
+            t!("composer-slash-heading-1"),
+            t!("composer-slash-heading-1-detail"),
+            "heading",
+            "h1 title",
+        ),
+        item(
+            SlashCommand::Heading(2),
+            t!("composer-slash-heading-2"),
+            t!("composer-slash-heading-2-detail"),
+            "heading",
+            "h2 subtitle",
+        ),
+        item(
+            SlashCommand::Heading(3),
+            t!("composer-slash-heading-3"),
+            t!("composer-slash-heading-3-detail"),
+            "heading",
+            "h3",
+        ),
+        item(
+            SlashCommand::Bullets,
+            t!("composer-slash-bulleted-list"),
+            t!("composer-slash-bulleted-list-detail"),
+            "list",
+            "ul bullets unordered",
+        ),
+        item(
+            SlashCommand::Numbers,
+            t!("composer-slash-numbered-list"),
+            t!("composer-slash-numbered-list-detail"),
+            "list-ordered",
+            "ol numbers ordered",
+        ),
+        item(
+            SlashCommand::Quote,
+            t!("composer-slash-quote"),
+            t!("composer-slash-quote-detail"),
+            "quote",
+            "blockquote citation",
+        ),
+        item(
+            SlashCommand::Code,
+            t!("composer-slash-code-block"),
+            t!("composer-slash-code-block-detail"),
+            "code",
+            "pre preformatted monospace",
+        ),
+        item(
+            SlashCommand::Table,
+            t!("composer-slash-table"),
+            t!("composer-slash-table-detail"),
+            "table",
+            "grid columns rows",
+        ),
+        item(
+            SlashCommand::Divider,
+            t!("composer-slash-divider"),
+            t!("composer-slash-divider-detail"),
+            "minus",
+            "hr rule line separator",
+        ),
+        item(
+            SlashCommand::Emoji,
+            t!("composer-slash-emoji"),
+            t!("composer-slash-emoji-detail"),
+            "smile",
+            "emoticon smiley",
+        ),
+        item(
+            SlashCommand::Date,
+            t!("composer-slash-date"),
+            t!("composer-slash-date-detail"),
+            "calendar",
+            "today",
+        ),
+        item(
+            SlashCommand::Time,
+            t!("composer-slash-time"),
+            t!("composer-slash-time-detail"),
+            "clock",
+            "now",
+        ),
     ]
 }
 
@@ -114,7 +186,12 @@ impl RichEditor {
     /// heading ("- ", "1. ", "> ", "## "), or markers that close formatted
     /// text (`**bold**`), turn into what they say. A step of their own, so
     /// undoing puts the Markdown back as typed.
-    pub(super) fn apply_input_rules(&mut self, typed: &str, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn apply_input_rules(
+        &mut self,
+        typed: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.markdown || self.disabled || self.marked.is_some() || !self.sel.is_empty() {
             return;
         }
@@ -125,8 +202,12 @@ impl RichEditor {
         }
         let text = b.text();
         if typed == " " {
-            let Some(before) = text.get(..head.offset.saturating_sub(1)) else { return };
-            let Some(rule) = authoring::block_rule(before) else { return };
+            let Some(before) = text.get(..head.offset.saturating_sub(1)) else {
+                return;
+            };
+            let Some(rule) = authoring::block_rule(before) else {
+                return;
+            };
             let info = &self.doc.infos(16.)[head.block];
             let in_list = rt::innermost_list(&b.path).is_some();
             let blocked = match rule {
@@ -148,9 +229,16 @@ impl RichEditor {
                     let shared = bi > 0
                         && rt::innermost_list(&self.doc.block(bi).path).is_some_and(|k| {
                             let list = &self.doc.block(bi).path[k];
-                            self.doc.block(bi - 1).path.iter().any(|e| Rc::ptr_eq(e, list))
+                            self.doc
+                                .block(bi - 1)
+                                .path
+                                .iter()
+                                .any(|e| Rc::ptr_eq(e, list))
                         });
-                    if n != 1 && !shared && let Some(k) = rt::innermost_list(&self.doc.block(bi).path) {
+                    if n != 1
+                        && !shared
+                        && let Some(k) = rt::innermost_list(&self.doc.block(bi).path)
+                    {
                         let b = self.doc.block_mut(bi);
                         let mut list = (*b.path[k]).clone();
                         list.attrs.retain(|(n, _)| n != "start");
@@ -168,8 +256,12 @@ impl RichEditor {
         if !matches!(typed, "*" | "_" | "`" | "~") {
             return;
         }
-        let Some(before) = text.get(..head.offset) else { return };
-        let Some(rule) = authoring::inline_rule(before) else { return };
+        let Some(before) = text.get(..head.offset) else {
+            return;
+        };
+        let Some(rule) = authoring::inline_rule(before) else {
+            return;
+        };
         // Not around pictures, nor inside code already.
         if before[rule.open.start..].contains(rt::OBJECT) || b.style_at(rule.open.end + 1).code {
             return;
@@ -178,11 +270,16 @@ impl RichEditor {
         let info = self.doc.infos(16.)[bi].clone();
         let mark = mark_of(rule.mark);
         self.begin(EditKind::Other);
-        self.doc.delete(Pos::new(bi, rule.close.start), Pos::new(bi, rule.close.end));
-        self.doc.delete(Pos::new(bi, rule.open.start), Pos::new(bi, rule.open.end));
+        self.doc
+            .delete(Pos::new(bi, rule.close.start), Pos::new(bi, rule.close.end));
+        self.doc
+            .delete(Pos::new(bi, rule.open.start), Pos::new(bi, rule.open.end));
         let start = rule.open.start;
         let end = rule.close.start - rule.open.len();
-        self.doc.restyle(Pos::new(bi, start), Pos::new(bi, end), &|s| set_mark(s, mark, true, &info));
+        self.doc
+            .restyle(Pos::new(bi, start), Pos::new(bi, end), &|s| {
+                set_mark(s, mark, true, &info)
+            });
         self.sel = Selection::caret(Pos::new(bi, end));
         // Typing on is as before the markers.
         let mut after = (*self.doc.block(bi).style_at(end)).continued();
@@ -235,9 +332,15 @@ impl RichEditor {
         let head = self.sel.head;
         let text = self.block_text(head.block);
         let start = head.offset - 1;
-        let after_space = text[..start].chars().next_back().is_none_or(char::is_whitespace);
+        let after_space = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
         if after_space && !self.doc.block(head.block).is_pre() {
-            self.slash = Some(Slash { start: Pos::new(head.block, start), selected: 0 });
+            self.slash = Some(Slash {
+                start: Pos::new(head.block, start),
+                selected: 0,
+            });
             cx.notify();
         }
     }
@@ -245,7 +348,10 @@ impl RichEditor {
     pub(super) fn slash_query(&self) -> Option<String> {
         let slash = self.slash?;
         let head = self.sel.head;
-        if !self.sel.is_empty() || head.block != slash.start.block || head.offset <= slash.start.offset {
+        if !self.sel.is_empty()
+            || head.block != slash.start.block
+            || head.offset <= slash.start.offset
+        {
             return None;
         }
         let text = self.block_text(head.block);
@@ -253,17 +359,24 @@ impl RichEditor {
             return None;
         }
         let query = text.get(slash.start.offset + 1..head.offset)?;
-        (query.len() <= 32 && !query.contains('\n') && !query.starts_with(char::is_whitespace) && !query.contains("  "))
-            .then(|| query.to_owned())
+        (query.len() <= 32
+            && !query.contains('\n')
+            && !query.starts_with(char::is_whitespace)
+            && !query.contains("  "))
+        .then(|| query.to_owned())
     }
     /// The entries for what was typed, best first.
     pub(super) fn slash_entries(&self) -> Vec<SlashItem> {
-        let Some(query) = self.slash_query() else { return vec![] };
+        let Some(query) = self.slash_query() else {
+            return vec![];
+        };
         let mut all: Vec<(u8, usize, SlashItem)> = builtin()
             .into_iter()
             .chain(self.slash_extra.iter().cloned())
             .enumerate()
-            .filter_map(|(i, item)| authoring::rank(&query, &item.label, &item.words).map(|r| (r, i, item)))
+            .filter_map(|(i, item)| {
+                authoring::rank(&query, &item.label, &item.words).map(|r| (r, i, item))
+            })
             .collect();
         all.sort_by_key(|(r, i, _)| (*r, *i));
         all.into_iter().map(|(_, _, item)| item).take(12).collect()
@@ -314,8 +427,15 @@ impl RichEditor {
     /// Runs entry `i` (the chosen one with `None`): the "/" and what was
     /// typed after it go, and the command does what it says, here or (the
     /// composer's) through `RichEvent::Slash`. Whether there was one.
-    pub(super) fn choose_slash(&mut self, i: Option<usize>, window: Option<&Window>, cx: &mut Context<Self>) -> bool {
-        let Some(slash) = self.slash else { return false };
+    pub(super) fn choose_slash(
+        &mut self,
+        i: Option<usize>,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(slash) = self.slash else {
+            return false;
+        };
         let entries = self.slash_entries();
         let Some(item) = entries.get(i.unwrap_or(slash.selected)).cloned() else {
             return self.close_slash(cx);
@@ -358,7 +478,11 @@ impl RichEditor {
         self.finish(EditKind::Other, window, cx);
         if matches!(
             item.command,
-            SlashCommand::Emoji | SlashCommand::Date | SlashCommand::Time | SlashCommand::Template(_) | SlashCommand::Snippet(_)
+            SlashCommand::Emoji
+                | SlashCommand::Date
+                | SlashCommand::Time
+                | SlashCommand::Template(_)
+                | SlashCommand::Snippet(_)
         ) {
             cx.emit(RichEvent::Slash(item.command));
         }
@@ -394,7 +518,14 @@ impl RichEditor {
                 this.close_slash(cx);
             }));
         if entries.is_empty() {
-            list = list.child(div().px_3().py_2().text_size(px(12.)).text_color(rgb(look.muted)).child(t!("composer-slash-no-match")));
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(rgb(look.muted))
+                    .child(t!("composer-slash-no-match")),
+            );
         }
         for (i, item) in entries.into_iter().enumerate() {
             let on = i == selected;
@@ -430,8 +561,19 @@ impl RichEditor {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(13.)).truncate().child(item.label.clone()))
-                            .child(div().text_size(px(11.)).text_color(rgb(look.muted)).truncate().child(item.detail.clone())),
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .truncate()
+                                    .child(item.label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(look.muted))
+                                    .truncate()
+                                    .child(item.detail.clone()),
+                            ),
                     )
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
@@ -443,9 +585,15 @@ impl RichEditor {
             );
         }
         Some(
-            deferred(anchored().position(at).anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(list))
-                .with_priority(2)
-                .into_any_element(),
+            deferred(
+                anchored()
+                    .position(at)
+                    .anchor(Anchor::TopLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(list),
+            )
+            .with_priority(2)
+            .into_any_element(),
         )
     }
 
@@ -463,15 +611,27 @@ impl RichEditor {
         out
     }
     /// Shows `matches` highlighted (none to stop).
-    pub(in crate::display::ui) fn set_highlights(&mut self, matches: Vec<(Pos, Pos)>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn set_highlights(
+        &mut self,
+        matches: Vec<(Pos, Pos)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.highlights != matches {
             self.highlights = matches;
             cx.notify();
         }
     }
     /// Selects `start..end` and brings it into view.
-    pub(in crate::display::ui) fn select_range(&mut self, start: Pos, end: Pos, cx: &mut Context<Self>) {
-        self.sel = Selection { anchor: self.doc.clamp(start), head: self.doc.clamp(end) };
+    pub(in crate::display::ui) fn select_range(
+        &mut self,
+        start: Pos,
+        end: Pos,
+        cx: &mut Context<Self>,
+    ) {
+        self.sel = Selection {
+            anchor: self.doc.clamp(start),
+            head: self.doc.clamp(end),
+        };
         self.pending = None;
         self.reveal = true;
         self.goal_x = None;
@@ -479,7 +639,14 @@ impl RichEditor {
     }
     /// Puts `with` in place of `start..end`, in the style the text there
     /// had; where it ends.
-    pub(in crate::display::ui) fn replace_range(&mut self, start: Pos, end: Pos, with: &str, window: Option<&Window>, cx: &mut Context<Self>) -> Pos {
+    pub(in crate::display::ui) fn replace_range(
+        &mut self,
+        start: Pos,
+        end: Pos,
+        with: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> Pos {
         if self.disabled {
             return end;
         }
@@ -490,12 +657,23 @@ impl RichEditor {
         at
     }
     fn replace_one(&mut self, start: Pos, end: Pos, with: &str) -> Pos {
-        let style = Rc::new(self.doc.block(start.block).style_at(start.offset + 1).continued());
+        let style = Rc::new(
+            self.doc
+                .block(start.block)
+                .style_at(start.offset + 1)
+                .continued(),
+        );
         let at = self.doc.delete(start, end);
         self.doc.insert_text(at, with, style)
     }
     /// Replaces every one of `matches` with `with`, as one step; how many.
-    pub(in crate::display::ui) fn replace_all(&mut self, matches: &[(Pos, Pos)], with: &str, window: Option<&Window>, cx: &mut Context<Self>) -> usize {
+    pub(in crate::display::ui) fn replace_all(
+        &mut self,
+        matches: &[(Pos, Pos)],
+        with: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> usize {
         if self.disabled || matches.is_empty() {
             return 0;
         }
@@ -512,7 +690,12 @@ impl RichEditor {
     // Colors, fonts and sizes.
 
     /// Changes the style of the selection, or of what's typed next.
-    pub(in crate::display::ui) fn restyle_with(&mut self, change: &dyn Fn(&mut rt::Style), window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn restyle_with(
+        &mut self,
+        change: &dyn Fn(&mut rt::Style),
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self.sel.is_empty() {
             let mut style = (*self.typing_style()).clone();
             change(&mut style);
@@ -524,16 +707,36 @@ impl RichEditor {
         self.doc.restyle(self.sel.start(), self.sel.end(), change);
         self.finish(EditKind::Other, window, cx);
     }
-    pub(in crate::display::ui) fn set_color(&mut self, color: Option<rt::Color>, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn set_color(
+        &mut self,
+        color: Option<rt::Color>,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.restyle_with(&|s| s.color = color, window, cx);
     }
-    pub(in crate::display::ui) fn set_highlight(&mut self, color: Option<rt::Color>, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn set_highlight(
+        &mut self,
+        color: Option<rt::Color>,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.restyle_with(&|s| s.background = color, window, cx);
     }
-    pub(in crate::display::ui) fn set_family(&mut self, family: Option<String>, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn set_family(
+        &mut self,
+        family: Option<String>,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.restyle_with(&|s| s.family = family.clone(), window, cx);
     }
-    pub(in crate::display::ui) fn set_size(&mut self, size: Option<f32>, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn set_size(
+        &mut self,
+        size: Option<f32>,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.restyle_with(&|s| s.size = size, window, cx);
     }
 
@@ -544,7 +747,13 @@ impl RichEditor {
         self.doc.table_at(self.sel.head.block).is_some()
     }
     /// Puts a table of `rows` by `cols` at the caret.
-    pub(in crate::display::ui) fn insert_table(&mut self, rows: usize, cols: usize, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn insert_table(
+        &mut self,
+        rows: usize,
+        cols: usize,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self.disabled {
             return;
         }
@@ -556,9 +765,16 @@ impl RichEditor {
         self.finish(EditKind::Other, window, cx);
     }
     /// Does `op` to the table the caret is in.
-    pub(in crate::display::ui) fn table_op(&mut self, op: TableOp, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(in crate::display::ui) fn table_op(
+        &mut self,
+        op: TableOp,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         let bi = self.sel.head.block;
-        let Some(t) = self.doc.table_at(bi) else { return };
+        let Some(t) = self.doc.table_at(bi) else {
+            return;
+        };
         if self.disabled {
             return;
         }
@@ -579,7 +795,11 @@ impl RichEditor {
                 let (ri, ci) = t.locate(bi).unwrap_or((0, 0));
                 let column = t.rows[ri].starts()[ci];
                 if let Some(mut p) = self.doc.table_percents(bi) {
-                    resize_column(&mut p, column, if op == TableOp::Widen { 10. } else { -10. });
+                    resize_column(
+                        &mut p,
+                        column,
+                        if op == TableOp::Widen { 10. } else { -10. },
+                    );
                     self.doc.set_table_widths(bi, Some(&p));
                 }
                 None
@@ -592,7 +812,12 @@ impl RichEditor {
     }
     /// Tab in a table: the next cell (a new row after the last); Shift-Tab
     /// the cell before. Whether the caret was in a table.
-    pub(super) fn table_tab(&mut self, forward: bool, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn table_tab(
+        &mut self,
+        forward: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let bi = self.sel.head.block;
         if self.doc.table_at(bi).is_none() {
             return false;
@@ -601,14 +826,28 @@ impl RichEditor {
             Some(at) => {
                 let end = Pos::new(at.block, self.doc.block(at.block).len());
                 // The cell's text selected, as other editors do.
-                self.sel = if forward { Selection { anchor: at, head: end } } else { Selection { anchor: Pos::new(at.block, 0), head: at } };
+                self.sel = if forward {
+                    Selection {
+                        anchor: at,
+                        head: end,
+                    }
+                } else {
+                    Selection {
+                        anchor: Pos::new(at.block, 0),
+                        head: at,
+                    }
+                };
                 self.pending = None;
                 self.reveal = true;
                 cx.notify();
             }
             None if forward && !self.disabled => {
                 // From the last cell: a new row.
-                let last = self.doc.table_at(bi).and_then(|t| t.rows.last().map(|r| r.cells[0].blocks.start)).unwrap_or(bi);
+                let last = self
+                    .doc
+                    .table_at(bi)
+                    .and_then(|t| t.rows.last().map(|r| r.cells[0].blocks.start))
+                    .unwrap_or(bi);
                 self.begin(EditKind::Other);
                 if let Some(at) = self.doc.table_insert_row(last, true) {
                     self.sel = Selection::caret(at);
@@ -621,18 +860,37 @@ impl RichEditor {
     }
     /// Starts dragging a table column's edge at `local` (in the layout);
     /// whether there was one.
-    pub(super) fn start_column_drag(&mut self, local: Point<Pixels>, position: Point<Pixels>) -> bool {
-        let Some(layout) = self.layout.clone() else { return false };
-        let Some((block, column, width)) = layout.column_edge_at(local) else { return false };
-        let Some(percents) = self.doc.table_percents(block) else { return false };
+    pub(super) fn start_column_drag(
+        &mut self,
+        local: Point<Pixels>,
+        position: Point<Pixels>,
+    ) -> bool {
+        let Some(layout) = self.layout.clone() else {
+            return false;
+        };
+        let Some((block, column, width)) = layout.column_edge_at(local) else {
+            return false;
+        };
+        let Some(percents) = self.doc.table_percents(block) else {
+            return false;
+        };
         if column + 1 >= percents.len() {
             return false;
         }
-        self.column_drag = Some(ColumnDrag { block, column, from: position.x, width, start: percents.clone(), percents });
+        self.column_drag = Some(ColumnDrag {
+            block,
+            column,
+            from: position.x,
+            width,
+            start: percents.clone(),
+            percents,
+        });
         true
     }
     pub(super) fn drag_column(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
-        let Some(d) = &mut self.column_drag else { return false };
+        let Some(d) = &mut self.column_drag else {
+            return false;
+        };
         let delta = f32::from(position.x - d.from) / d.width.max(1.) * 100.;
         let (a, b) = (d.start[d.column], d.start[d.column + 1]);
         let moved = delta.clamp(MIN_COLUMN - a, b - MIN_COLUMN);
@@ -644,7 +902,9 @@ impl RichEditor {
         true
     }
     pub(super) fn end_column_drag(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(d) = self.column_drag.take() else { return false };
+        let Some(d) = self.column_drag.take() else {
+            return false;
+        };
         if d.percents != d.start {
             self.begin(EditKind::Other);
             self.doc.set_table_widths(d.block, Some(&d.percents));
@@ -669,7 +929,12 @@ pub(super) fn resize_column(percents: &mut [f32], column: usize, by: f32) {
     if n < 2 || column >= n {
         return;
     }
-    let others: f32 = percents.iter().enumerate().filter(|(i, _)| *i != column).map(|(_, p)| p).sum();
+    let others: f32 = percents
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != column)
+        .map(|(_, p)| p)
+        .sum();
     let room = others - MIN_COLUMN * (n - 1) as f32;
     let by = by.clamp(MIN_COLUMN - percents[column], room.max(0.));
     if by == 0. || others <= 0. {

@@ -56,10 +56,19 @@ mod platform {
         pub length: Dword,
     }
 
-    pub type Establish = unsafe extern "system" fn(Dword, *const c_void, *const c_void, *mut Context) -> Long;
+    pub type Establish =
+        unsafe extern "system" fn(Dword, *const c_void, *const c_void, *mut Context) -> Long;
     pub type Release = unsafe extern "system" fn(Context) -> Long;
-    pub type ListReaders = unsafe extern "system" fn(Context, *const c_char, *mut c_char, *mut Dword) -> Long;
-    pub type Connect = unsafe extern "system" fn(Context, *const c_char, Dword, Dword, *mut Handle, *mut Dword) -> Long;
+    pub type ListReaders =
+        unsafe extern "system" fn(Context, *const c_char, *mut c_char, *mut Dword) -> Long;
+    pub type Connect = unsafe extern "system" fn(
+        Context,
+        *const c_char,
+        Dword,
+        Dword,
+        *mut Handle,
+        *mut Dword,
+    ) -> Long;
     pub type Disconnect = unsafe extern "system" fn(Handle, Dword) -> Long;
     pub type Begin = unsafe extern "system" fn(Handle) -> Long;
     pub type End = unsafe extern "system" fn(Handle, Dword) -> Long;
@@ -132,15 +141,31 @@ fn library() -> Result<&'static Library, String> {
                     // platform's types above; the library is kept with them.
                     return unsafe {
                         Ok(Library {
-                            establish: *lib.get::<Establish>(b"SCardEstablishContext\0").map_err(|e| e.to_string())?,
-                            release: *lib.get::<Release>(b"SCardReleaseContext\0").map_err(|e| e.to_string())?,
-                            list_readers: *lib.get::<ListReaders>(LIST_READERS).map_err(|e| e.to_string())?,
+                            establish: *lib
+                                .get::<Establish>(b"SCardEstablishContext\0")
+                                .map_err(|e| e.to_string())?,
+                            release: *lib
+                                .get::<Release>(b"SCardReleaseContext\0")
+                                .map_err(|e| e.to_string())?,
+                            list_readers: *lib
+                                .get::<ListReaders>(LIST_READERS)
+                                .map_err(|e| e.to_string())?,
                             connect: *lib.get::<Connect>(CONNECT).map_err(|e| e.to_string())?,
-                            disconnect: *lib.get::<Disconnect>(b"SCardDisconnect\0").map_err(|e| e.to_string())?,
-                            begin: *lib.get::<Begin>(b"SCardBeginTransaction\0").map_err(|e| e.to_string())?,
-                            end: *lib.get::<End>(b"SCardEndTransaction\0").map_err(|e| e.to_string())?,
-                            transmit: *lib.get::<Transmit>(b"SCardTransmit\0").map_err(|e| e.to_string())?,
-                            reconnect: *lib.get::<Reconnect>(b"SCardReconnect\0").map_err(|e| e.to_string())?,
+                            disconnect: *lib
+                                .get::<Disconnect>(b"SCardDisconnect\0")
+                                .map_err(|e| e.to_string())?,
+                            begin: *lib
+                                .get::<Begin>(b"SCardBeginTransaction\0")
+                                .map_err(|e| e.to_string())?,
+                            end: *lib
+                                .get::<End>(b"SCardEndTransaction\0")
+                                .map_err(|e| e.to_string())?,
+                            transmit: *lib
+                                .get::<Transmit>(b"SCardTransmit\0")
+                                .map_err(|e| e.to_string())?,
+                            reconnect: *lib
+                                .get::<Reconnect>(b"SCardReconnect\0")
+                                .map_err(|e| e.to_string())?,
                             _lib: lib,
                         })
                     };
@@ -186,7 +211,9 @@ impl Drop for Session {
 /// open; readers that can't be connected to (empty ones) are left out.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn cards() -> Result<Vec<Box<dyn CardBackend + Send + Sync>>, SmartcardError> {
-    let lib = library().map_err(|e| SmartcardError::ContextError(t!("security-keys-no-pcsc-library", error = e)))?;
+    let lib = library().map_err(|e| {
+        SmartcardError::ContextError(t!("security-keys-no-pcsc-library", error = e))
+    })?;
     let mut context: Context = 0;
     // SAFETY: an out-pointer to a context; scope 0 is SCARD_SCOPE_USER.
     let rv = code(unsafe { (lib.establish)(0, std::ptr::null(), std::ptr::null(), &mut context) });
@@ -206,14 +233,23 @@ pub fn cards() -> Result<Vec<Box<dyn CardBackend + Send + Sync>>, SmartcardError
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn cards() -> Result<Vec<Box<dyn CardBackend + Send + Sync>>, SmartcardError> {
-    Err(SmartcardError::ContextError(t!("security-keys-not-on-this-device").into()))
+    Err(SmartcardError::ContextError(
+        t!("security-keys-not-on-this-device").into(),
+    ))
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn list_readers(session: &Session) -> Result<Vec<std::ffi::CString>, SmartcardError> {
     let mut len: Dword = 0;
     // SAFETY: asks for the size the multi-string needs.
-    let rv = code(unsafe { (session.lib.list_readers)(session.context, std::ptr::null(), std::ptr::null_mut(), &mut len) });
+    let rv = code(unsafe {
+        (session.lib.list_readers)(
+            session.context,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    });
     if rv == NO_READERS {
         return Ok(Vec::new());
     }
@@ -223,7 +259,12 @@ fn list_readers(session: &Session) -> Result<Vec<std::ffi::CString>, SmartcardEr
     let mut buffer = vec![0u8; len as usize];
     // SAFETY: the buffer holds `len` bytes, as the call above said.
     let rv = code(unsafe {
-        (session.lib.list_readers)(session.context, std::ptr::null(), buffer.as_mut_ptr().cast(), &mut len)
+        (session.lib.list_readers)(
+            session.context,
+            std::ptr::null(),
+            buffer.as_mut_ptr().cast(),
+            &mut len,
+        )
     });
     if rv == NO_READERS {
         return Ok(Vec::new());
@@ -272,7 +313,10 @@ const LEAVE_CARD: u32 = 0;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl PcscCard {
-    fn connect(session: std::sync::Arc<Session>, reader: &std::ffi::CStr) -> Result<Self, SmartcardError> {
+    fn connect(
+        session: std::sync::Arc<Session>,
+        reader: &std::ffi::CStr,
+    ) -> Result<Self, SmartcardError> {
         let mut handle: Handle = 0;
         let mut protocol: Dword = 0;
         // SAFETY: a NUL-terminated reader name and out-pointers.
@@ -289,7 +333,12 @@ impl PcscCard {
         if rv != SUCCESS {
             return Err(SmartcardError::SmartCardConnectionError(describe(rv)));
         }
-        Ok(Self { session, handle, protocol, reset: false })
+        Ok(Self {
+            session,
+            handle,
+            protocol,
+            reset: false,
+        })
     }
 }
 
@@ -319,7 +368,13 @@ impl CardBackend for PcscCard {
             let mut protocol: Dword = 0;
             // SAFETY: as SCardConnect, on the same handle.
             rv = code(unsafe {
-                (lib.reconnect)(self.handle, SHARE_SHARED as Dword, PROTOCOLS as Dword, LEAVE_CARD as Dword, &mut protocol)
+                (lib.reconnect)(
+                    self.handle,
+                    SHARE_SHARED as Dword,
+                    PROTOCOLS as Dword,
+                    LEAVE_CARD as Dword,
+                    &mut protocol,
+                )
             });
             if rv == SUCCESS {
                 self.protocol = protocol;
@@ -359,7 +414,10 @@ impl Drop for PcscTransaction<'_> {
 impl CardTransaction for PcscTransaction<'_> {
     fn transmit(&mut self, cmd: &[u8], buf_size: usize) -> Result<Vec<u8>, SmartcardError> {
         let lib = self.card.session.lib;
-        let send = IoRequest { protocol: self.card.protocol, length: std::mem::size_of::<IoRequest>() as Dword };
+        let send = IoRequest {
+            protocol: self.card.protocol,
+            length: std::mem::size_of::<IoRequest>() as Dword,
+        };
         // Room for the answer and its status word; grown once if PC/SC
         // says it needs more.
         let mut size = buf_size.max(2) + 2;
@@ -397,10 +455,18 @@ impl CardTransaction for PcscTransaction<'_> {
     fn feature_pinpad_modify(&self) -> bool {
         false
     }
-    fn pinpad_verify(&mut self, _pin: PinType, _card_caps: &Option<CardCaps>) -> Result<Vec<u8>, SmartcardError> {
+    fn pinpad_verify(
+        &mut self,
+        _pin: PinType,
+        _card_caps: &Option<CardCaps>,
+    ) -> Result<Vec<u8>, SmartcardError> {
         Err(SmartcardError::Error(t!("security-keys-no-pinpad").into()))
     }
-    fn pinpad_modify(&mut self, _pin: PinType, _card_caps: &Option<CardCaps>) -> Result<Vec<u8>, SmartcardError> {
+    fn pinpad_modify(
+        &mut self,
+        _pin: PinType,
+        _card_caps: &Option<CardCaps>,
+    ) -> Result<Vec<u8>, SmartcardError> {
         Err(SmartcardError::Error(t!("security-keys-no-pinpad").into()))
     }
     fn was_reset(&self) -> bool {
@@ -414,9 +480,16 @@ mod tests {
 
     #[test]
     fn reader_names_are_split_from_the_multi_string() {
-        let names = split_readers(b"Yubico YubiKey OTP+FIDO+CCID 00 00\0Nitrokey 3 [CCID] 01 00\0\0");
+        let names =
+            split_readers(b"Yubico YubiKey OTP+FIDO+CCID 00 00\0Nitrokey 3 [CCID] 01 00\0\0");
         let names: Vec<&str> = names.iter().map(|n| n.to_str().unwrap()).collect();
-        assert_eq!(names, ["Yubico YubiKey OTP+FIDO+CCID 00 00", "Nitrokey 3 [CCID] 01 00"]);
+        assert_eq!(
+            names,
+            [
+                "Yubico YubiKey OTP+FIDO+CCID 00 00",
+                "Nitrokey 3 [CCID] 01 00"
+            ]
+        );
         assert!(split_readers(b"\0").is_empty());
     }
 

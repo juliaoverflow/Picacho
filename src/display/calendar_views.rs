@@ -488,7 +488,9 @@ fn layout_day_events<'a>(
             }
             let top = ((s - from) as f32 / span) * day_px;
             let raw_h = ((t - s) as f32 / span) * day_px;
-            let height = raw_h.max(MIN_EVENT_HEIGHT).min((day_px - top).max(MIN_EVENT_HEIGHT));
+            let height = raw_h
+                .max(MIN_EVENT_HEIGHT)
+                .min((day_px - top).max(MIN_EVENT_HEIGHT));
             Some((e, top, top + height))
         })
         .collect();
@@ -561,8 +563,8 @@ impl MailApp {
         self.cal.months = [false; 12];
         self.cal.months[start_date.month0() as usize] = true;
         self.cal.pattern = PatternMode::OnDayOfMonth;
-        self.cal.ordinal = Ordinal::from_pos(((start_date.day() - 1) / 7 + 1) as i32)
-            .unwrap_or(Ordinal::Last);
+        self.cal.ordinal =
+            Ordinal::from_pos(((start_date.day() - 1) / 7 + 1) as i32).unwrap_or(Ordinal::Last);
         self.cal.nth_target = NthTarget::from_chrono(start_date.weekday());
         self.cal.ends = Ends::Never;
         Self::set(&self.cal.interval, "1", w, cx);
@@ -619,10 +621,9 @@ impl MailApp {
                             )
                     });
                 let weekend_only = parsed.by_day.len() == 2
-                    && parsed
-                        .by_day
-                        .iter()
-                        .all(|(n, d)| *n == 0 && matches!(d, chrono::Weekday::Sat | chrono::Weekday::Sun));
+                    && parsed.by_day.iter().all(|(n, d)| {
+                        *n == 0 && matches!(d, chrono::Weekday::Sat | chrono::Weekday::Sun)
+                    });
                 if let Some(&pos) = parsed.by_set_pos.first() {
                     if let Some(ord) = Ordinal::from_pos(pos) {
                         self.cal.ordinal = ord;
@@ -684,7 +685,9 @@ impl MailApp {
             CalAction::View(v) => {
                 if matches!(v, CalendarView::Day | CalendarView::Week) && !self.cal.grid_scrolled {
                     self.cal.grid_scrolled = true;
-                    self.cal.grid_scroll.set_offset(point(px(0.), px(-7. * HOUR_HEIGHT)));
+                    self.cal
+                        .grid_scroll
+                        .set_offset(point(px(0.), px(-7. * HOUR_HEIGHT)));
                 }
                 self.cal.view = v;
             }
@@ -695,7 +698,9 @@ impl MailApp {
                 self.cal.anchor = d;
                 if !self.cal.grid_scrolled {
                     self.cal.grid_scrolled = true;
-                    self.cal.grid_scroll.set_offset(point(px(0.), px(-7. * HOUR_HEIGHT)));
+                    self.cal
+                        .grid_scroll
+                        .set_offset(point(px(0.), px(-7. * HOUR_HEIGHT)));
                 }
                 self.cal.view = CalendarView::Day;
             }
@@ -730,11 +735,9 @@ impl MailApp {
                     .trim()
                     .parse::<u32>()
                     .unwrap_or(0);
-                let until = NaiveDate::parse_from_str(
-                    Self::value(&self.cal.until, cx).trim(),
-                    "%Y-%m-%d",
-                )
-                .ok();
+                let until =
+                    NaiveDate::parse_from_str(Self::value(&self.cal.until, cx).trim(), "%Y-%m-%d")
+                        .ok();
                 if self.cal.ends == Ends::After && count == 0 {
                     self.notice(t!("calendar-views-say-how-many-times-it-repeats"), true, cx);
                     return;
@@ -825,7 +828,11 @@ impl MailApp {
                         Freq::Monthly => t!("calendar-views-monthly"),
                         Freq::Yearly => t!("calendar-views-yearly"),
                     };
-                    (label.to_owned(), act(CalAction::Freq(f)), self.cal.freq == f)
+                    (
+                        label.to_owned(),
+                        act(CalAction::Freq(f)),
+                        self.cal.freq == f,
+                    )
                 })
                 .collect(),
             cx,
@@ -921,7 +928,11 @@ impl MailApp {
                     .items_center()
                     .gap_2()
                     .child(small(t!("calendar-views-every")))
-                    .child(div().w(px(70.)).child(field(Input::new(&self.cal.interval), c, false)))
+                    .child(
+                        div()
+                            .w(px(70.))
+                            .child(field(Input::new(&self.cal.interval), c, false)),
+                    )
                     .child(small(self.cal.freq.unit())),
             )
             .when(self.cal.freq == Freq::Weekly, |d| {
@@ -939,11 +950,11 @@ impl MailApp {
                                 .items_center()
                                 .gap_2()
                                 .child(small(t!("calendar-views-day-s")))
-                                .child(
-                                    div()
-                                        .w(px(190.))
-                                        .child(field(Input::new(&self.cal.month_day), c, false)),
-                                ),
+                                .child(div().w(px(190.)).child(field(
+                                    Input::new(&self.cal.month_day),
+                                    c,
+                                    false,
+                                ))),
                         )
                     })
                     .when(self.cal.pattern == PatternMode::OnNthWeekday, |d| {
@@ -958,12 +969,20 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(70.)).child(field(Input::new(&self.cal.count), c, false)))
+                        .child(
+                            div()
+                                .w(px(70.))
+                                .child(field(Input::new(&self.cal.count), c, false)),
+                        )
                         .child(small("times")),
                 )
             })
             .when(self.cal.ends == Ends::On, |d| {
-                d.child(div().w(px(160.)).child(field(Input::new(&self.cal.until), c, false)))
+                d.child(
+                    div()
+                        .w(px(160.))
+                        .child(field(Input::new(&self.cal.until), c, false)),
+                )
             })
             .child(
                 div()
@@ -1187,9 +1206,8 @@ impl MailApp {
             _ => {
                 // Day and Week: hour-by-hour time grid (00:00–23:00), with an
                 // all-day strip above and overlapping events placed side-by-side.
-                let day_list: Vec<NaiveDate> = (0..days)
-                    .map(|i| from + Days::days(i as i64))
-                    .collect();
+                let day_list: Vec<NaiveDate> =
+                    (0..days).map(|i| from + Days::days(i as i64)).collect();
                 let mut day_headers = div()
                     .flex()
                     .bg(rgb(c.bg))
@@ -1281,14 +1299,13 @@ impl MailApp {
                     );
                 }
 
-                let mut columns = div()
-                    .flex()
-                    .h(px(total_h))
-                    .child(gutter);
+                let mut columns = div().flex().h(px(total_h)).child(gutter);
 
                 for &day in &day_list {
-                    let todays: Vec<&crate::sync::ical::Event> =
-                        events.iter().filter(|e| !e.all_day && on_day(e, day)).collect();
+                    let todays: Vec<&crate::sync::ical::Event> = events
+                        .iter()
+                        .filter(|e| !e.all_day && on_day(e, day))
+                        .collect();
                     let placed = layout_day_events(&todays, day);
                     let mut col = div()
                         .id(SharedString::from(format!("time-col-{day}")))
@@ -1308,9 +1325,7 @@ impl MailApp {
                                 .left_0()
                                 .right_0()
                                 .h(px(HOUR_HEIGHT))
-                                .when(hour > 0, |d| {
-                                    d.border_t_1().border_color(rgb(c.border))
-                                }),
+                                .when(hour > 0, |d| d.border_t_1().border_color(rgb(c.border))),
                         );
                     }
 
@@ -1520,7 +1535,14 @@ impl MailApp {
                 .when(!collapsed, |d| d.child(div().size(px(12.))))
                 .child(icon_el(icon, 15., if active { c.accent } else { c.muted }))
                 .when(!collapsed, |d| d.child(div().flex_1().child(label)))
-                .when_some(count, |d, n| d.child(div().text_size(px(11.)).text_color(rgb(c.muted)).child(n.to_string())))
+                .when_some(count, |d, n| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(c.muted))
+                            .child(n.to_string()),
+                    )
+                })
                 .tooltip(move |w, cx| {
                     let tip = if view == AppView::Attachments {
                         keys(&shortcuts::tip(label, "attachments", cx))
@@ -1544,10 +1566,30 @@ impl MailApp {
             .gap(px(1.))
             .mt_2()
             .when(collapsed, |d| d.items_center())
-            .child(item("open-calendar", t!("calendar-views-calendar"), "clock", AppView::Calendar))
-            .child(item("open-tasks", t!("calendar-views-tasks"), "tasks", AppView::Tasks))
-            .child(item("open-contacts", t!("calendar-views-contacts"), "contact", AppView::Contacts))
-            .child(item("open-attachments", t!("attachments-attachments"), "paperclip", AppView::Attachments))
+            .child(item(
+                "open-calendar",
+                t!("calendar-views-calendar"),
+                "clock",
+                AppView::Calendar,
+            ))
+            .child(item(
+                "open-tasks",
+                t!("calendar-views-tasks"),
+                "tasks",
+                AppView::Tasks,
+            ))
+            .child(item(
+                "open-contacts",
+                t!("calendar-views-contacts"),
+                "contact",
+                AppView::Contacts,
+            ))
+            .child(item(
+                "open-attachments",
+                t!("attachments-attachments"),
+                "paperclip",
+                AppView::Attachments,
+            ))
             .into_any_element()
     }
 }
@@ -1601,7 +1643,9 @@ mod tests {
         assert_eq!(monthly_nth, "FREQ=MONTHLY;BYDAY=-1FR");
         assert!(crate::sync::ical::Rule::expandable(&monthly_nth));
         assert_eq!(
-            crate::sync::ical::Rule::parse(&monthly_nth).unwrap().describe(),
+            crate::sync::ical::Rule::parse(&monthly_nth)
+                .unwrap()
+                .describe(),
             "Every month on the last Friday"
         );
 
@@ -1613,10 +1657,15 @@ mod tests {
             nth_target: NthTarget::Weekday,
             ..Default::default()
         });
-        assert_eq!(monthly_last_weekday, "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1");
+        assert_eq!(
+            monthly_last_weekday,
+            "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"
+        );
         assert!(crate::sync::ical::Rule::expandable(&monthly_last_weekday));
         assert_eq!(
-            crate::sync::ical::Rule::parse(&monthly_last_weekday).unwrap().describe(),
+            crate::sync::ical::Rule::parse(&monthly_last_weekday)
+                .unwrap()
+                .describe(),
             "Every month on the last weekday"
         );
 
@@ -1634,7 +1683,9 @@ mod tests {
         assert_eq!(yearly_nth, "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH");
         assert!(crate::sync::ical::Rule::expandable(&yearly_nth));
         assert_eq!(
-            crate::sync::ical::Rule::parse(&yearly_nth).unwrap().describe(),
+            crate::sync::ical::Rule::parse(&yearly_nth)
+                .unwrap()
+                .describe(),
             "Every year in November on the fourth Thursday"
         );
     }

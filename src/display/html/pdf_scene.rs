@@ -11,7 +11,10 @@ use anyrender::{Glyph, NormalizedCoord, Paint, PaintRef, PaintScene, RenderConte
 use krilla::color::rgb;
 use krilla::geom::{Path, PathBuilder, Size, Transform};
 use krilla::num::NormalizedF32;
-use krilla::paint::{Fill, FillRule, LinearGradient, RadialGradient, SpreadMethod, Stop, Stroke, StrokeDash, SweepGradient};
+use krilla::paint::{
+    Fill, FillRule, LinearGradient, RadialGradient, SpreadMethod, Stop, Stroke, StrokeDash,
+    SweepGradient,
+};
 use krilla::surface::Surface;
 use kurbo::{Affine, PathEl, Rect, Shape};
 use peniko::{BlendMode, Color, Extend, FontData, ImageBrushRef, StyleRef};
@@ -97,7 +100,10 @@ fn pdf_image(image: &peniko::ImageData) -> Option<krilla::image::Image> {
         if image.format == peniko::ImageFormat::Bgra8 {
             px.swap(0, 2);
         }
-        if image.alpha_type == peniko::ImageAlphaType::AlphaPremultiplied && px[3] > 0 && px[3] < 255 {
+        if image.alpha_type == peniko::ImageAlphaType::AlphaPremultiplied
+            && px[3] > 0
+            && px[3] < 255
+        {
             let a = px[3] as u32;
             for c in &mut px[..3] {
                 *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
@@ -113,8 +119,12 @@ fn pdf_image(image: &peniko::ImageData) -> Option<krilla::image::Image> {
             .flat_map(|p| [p[0], p[1], p[2]])
             .collect();
         let mut jpeg = Vec::new();
-        let encoded = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88)
-            .encode(&rgb, w, h, image::ExtendedColorType::Rgb8);
+        let encoded = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88).encode(
+            &rgb,
+            w,
+            h,
+            image::ExtendedColorType::Rgb8,
+        );
         if encoded.is_ok()
             && let Ok(img) = krilla::image::Image::from_jpeg(jpeg.into(), true)
         {
@@ -181,7 +191,11 @@ fn spread(extend: Extend) -> SpreadMethod {
 
 /// A brush as a PDF paint and its opacity; images aren't paints here (they
 /// are drawn), nor are custom paints, which nothing in an email makes.
-fn paint(brush: &PaintRef<'_>, brush_transform: Option<Affine>, alpha: f32) -> Option<(krilla::paint::Paint, f32)> {
+fn paint(
+    brush: &PaintRef<'_>,
+    brush_transform: Option<Affine>,
+    alpha: f32,
+) -> Option<(krilla::paint::Paint, f32)> {
     match brush {
         Paint::Solid(c) => {
             let (c, a) = color(*c);
@@ -357,11 +371,23 @@ impl<'s, 'p> PdfScene<'s, 'p> {
         }) {}
     }
 
-    fn draw_image(&mut self, image: ImageBrushRef<'_>, transform: Affine, brush_transform: Option<Affine>, shape: &impl Shape) {
+    fn draw_image(
+        &mut self,
+        image: ImageBrushRef<'_>,
+        transform: Affine,
+        brush_transform: Option<Affine>,
+        shape: &impl Shape,
+    ) {
         let data = image.image;
-        let Some(pdf) = self.resources.image(data) else { return };
-        let Some(clip) = path(shape, transform) else { return };
-        let Some(size) = Size::from_wh(data.width as f32, data.height as f32) else { return };
+        let Some(pdf) = self.resources.image(data) else {
+            return;
+        };
+        let Some(clip) = path(shape, transform) else {
+            return;
+        };
+        let Some(size) = Size::from_wh(data.width as f32, data.height as f32) else {
+            return;
+        };
         self.surface.push_clip_path(&clip, &FillRule::NonZero);
         let alpha = image.sampler.alpha;
         if alpha < 1. {
@@ -478,11 +504,16 @@ impl PaintScene for PdfScene<'_, '_> {
         shape: &impl Shape,
     ) {
         let brush = brush.into();
-        let Some((paint, opacity)) = paint(&brush, brush_transform, 1.) else { return };
-        let Some(p) = path(shape, Affine::IDENTITY) else { return };
+        let Some((paint, opacity)) = paint(&brush, brush_transform, 1.) else {
+            return;
+        };
+        let Some(p) = path(shape, Affine::IDENTITY) else {
+            return;
+        };
         self.surface.push_transform(&transform_of(transform));
         self.surface.set_fill(None);
-        self.surface.set_stroke(Some(pdf_stroke(style, paint, opacity)));
+        self.surface
+            .set_stroke(Some(pdf_stroke(style, paint, opacity)));
         self.surface.draw_path(&p);
         self.surface.set_stroke(None);
         self.surface.pop();
@@ -501,11 +532,15 @@ impl PaintScene for PdfScene<'_, '_> {
             self.draw_image(image, transform, brush_transform, shape);
             return;
         }
-        let Some((paint, opacity)) = paint(&brush, brush_transform, 1.) else { return };
+        let Some((paint, opacity)) = paint(&brush, brush_transform, 1.) else {
+            return;
+        };
         if opacity <= 0. {
             return;
         }
-        let Some(p) = path(shape, Affine::IDENTITY) else { return };
+        let Some(p) = path(shape, Affine::IDENTITY) else {
+            return;
+        };
         self.surface.push_transform(&transform_of(transform));
         self.surface.set_stroke(None);
         self.surface.set_fill(Some(Fill {
@@ -533,10 +568,16 @@ impl PaintScene for PdfScene<'_, '_> {
         glyphs: impl Iterator<Item = Glyph> + Clone,
     ) {
         let glyphs: Vec<Glyph> = glyphs.collect();
-        let (Some(first), true) = (glyphs.first().copied(), font_size > 0.) else { return };
-        let Some(pdf_font) = self.resources.font(font, normalized_coords) else { return };
+        let (Some(first), true) = (glyphs.first().copied(), font_size > 0.) else {
+            return;
+        };
+        let Some(pdf_font) = self.resources.font(font, normalized_coords) else {
+            return;
+        };
         let brush = brush.into();
-        let Some((paint, opacity)) = paint(&brush, None, brush_alpha) else { return };
+        let Some((paint, opacity)) = paint(&brush, None, brush_alpha) else {
+            return;
+        };
         if opacity <= 0. {
             return;
         }
@@ -582,7 +623,8 @@ impl PaintScene for PdfScene<'_, '_> {
             }
             StyleRef::Stroke(s) => {
                 self.surface.set_fill(None);
-                self.surface.set_stroke(Some(pdf_stroke(s, paint.clone(), opacity)));
+                self.surface
+                    .set_stroke(Some(pdf_stroke(s, paint.clone(), opacity)));
             }
         }
         self.surface.push_transform(&transform_of(run));
@@ -599,7 +641,14 @@ impl PaintScene for PdfScene<'_, '_> {
         self.surface.set_stroke(None);
     }
 
-    fn draw_box_shadow(&mut self, transform: Affine, rect: Rect, brush: Color, radius: f64, std_dev: f64) {
+    fn draw_box_shadow(
+        &mut self,
+        transform: Affine,
+        rect: Rect,
+        brush: Color,
+        radius: f64,
+        std_dev: f64,
+    ) {
         // No blur in PDF: rings fading out over the blur's reach.
         let (c, a) = color(brush);
         let steps = if std_dev > 0.5 { 6 } else { 1 };
@@ -607,7 +656,9 @@ impl PaintScene for PdfScene<'_, '_> {
         for i in 0..steps {
             let grow = reach * (1. - i as f64 / steps as f64);
             let shape = rect.inflate(grow, grow).to_rounded_rect(radius + grow);
-            let Some(p) = path(&shape, Affine::IDENTITY) else { continue };
+            let Some(p) = path(&shape, Affine::IDENTITY) else {
+                continue;
+            };
             self.surface.push_transform(&transform_of(transform));
             self.surface.set_stroke(None);
             self.surface.set_fill(Some(Fill {

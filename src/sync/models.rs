@@ -23,10 +23,16 @@ pub fn download(url: &str, max: u64, received: &AtomicU64) -> Result<Vec<u8>> {
         .with_context(|| t!("sync-models-couldnt-reach-the-model-download"))?;
     ensure!(
         response.status().is_success(),
-        t!("sync-models-the-model-download-answered", status = response.status())
+        t!(
+            "sync-models-the-model-download-answered",
+            status = response.status()
+        )
     );
     if let Some(length) = response.content_length() {
-        ensure!(length <= max, t!("sync-models-the-model-download-is-larger-than"));
+        ensure!(
+            length <= max,
+            t!("sync-models-the-model-download-is-larger-than")
+        );
     }
     let mut bytes = Vec::new();
     let mut body = response.take(max + 1);

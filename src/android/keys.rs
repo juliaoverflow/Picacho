@@ -234,7 +234,11 @@ impl<'c> KeyToken<'c> {
     }
 
     /// The next report on `channel`, waiting until `deadline`.
-    fn usb_report(&self, channel: [u8; 4], deadline: Instant) -> Result<[u8; REPORT], WebauthnCError> {
+    fn usb_report(
+        &self,
+        channel: [u8; 4],
+        deadline: Instant,
+    ) -> Result<[u8; REPORT], WebauthnCError> {
         loop {
             if self.cancelled() {
                 // The key stops waiting for its touch.
@@ -253,7 +257,11 @@ impl<'c> KeyToken<'c> {
     }
 
     /// The next whole CTAPHID message on `channel`: its command and data.
-    fn usb_receive(&self, channel: [u8; 4], deadline: Instant) -> Result<(u8, Vec<u8>), WebauthnCError> {
+    fn usb_receive(
+        &self,
+        channel: [u8; 4],
+        deadline: Instant,
+    ) -> Result<(u8, Vec<u8>), WebauthnCError> {
         let first = loop {
             let report = self.usb_report(channel, deadline)?;
             // A continuation without its start is left over from before.

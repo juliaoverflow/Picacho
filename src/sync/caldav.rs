@@ -69,16 +69,29 @@ impl Server {
     /// APIs a mail account signs in to, or a feed.
     pub fn dav(&self) -> bool {
         !self.feed
-            && [&self.jmap_account, &self.graph_account, &self.ews_account, &self.google_account, &self.proton_account]
-                .iter()
-                .all(|a| a.is_empty())
+            && [
+                &self.jmap_account,
+                &self.graph_account,
+                &self.ews_account,
+                &self.google_account,
+                &self.proton_account,
+            ]
+            .iter()
+            .all(|a| a.is_empty())
     }
     /// The mail account it signs in as, if it shares one's sign-in.
     pub fn account(&self) -> Option<&str> {
-        [&self.mail_account, &self.jmap_account, &self.graph_account, &self.ews_account, &self.google_account, &self.proton_account]
-            .into_iter()
-            .find(|a| !a.is_empty())
-            .map(String::as_str)
+        [
+            &self.mail_account,
+            &self.jmap_account,
+            &self.graph_account,
+            &self.ews_account,
+            &self.google_account,
+            &self.proton_account,
+        ]
+        .into_iter()
+        .find(|a| !a.is_empty())
+        .map(String::as_str)
     }
 }
 
@@ -158,7 +171,11 @@ pub fn schedules(server: &Server, password: &str, tls: native_tls::TlsConnector)
 /// `calendar-user-address-set`: its addresses, `mailto:` taken off) and
 /// where invitations it accepts go (§9.2 `schedule-default-calendar-URL`
 /// on the inbox). Either empty where the server doesn't say.
-pub fn scheduling_identity(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Result<(Vec<String>, Option<String>)> {
+pub fn scheduling_identity(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+) -> Result<(Vec<String>, Option<String>)> {
     let c = client(server, password, tls)?;
     let (_, principal) = c.principal(&dav::start_url(&server.url, "caldav")?)?;
     let addresses = c
@@ -171,7 +188,9 @@ pub fn scheduling_identity(server: &Server, password: &str, tls: native_tls::Tls
         })
         .collect();
     let default = match c.inbox(&server.url) {
-        Ok(inbox) => c.find_href(&inbox, "schedule-default-calendar-URL", dav::CALDAV)?.map(|u| u.to_string()),
+        Ok(inbox) => c
+            .find_href(&inbox, "schedule-default-calendar-URL", dav::CALDAV)?
+            .map(|u| u.to_string()),
         Err(_) => None,
     };
     Ok((addresses, default))
@@ -293,20 +312,30 @@ pub fn completed_tasks(
     since: i64,
 ) -> Result<Vec<Stored>> {
     let c = client(server, password, tls)?;
-    let start = chrono::DateTime::from_timestamp(since, 0).unwrap_or_default().format("%Y%m%dT%H%M%SZ").to_string();
+    let start = chrono::DateTime::from_timestamp(since, 0)
+        .unwrap_or_default()
+        .format("%Y%m%dT%H%M%SZ")
+        .to_string();
     let ranged = DONE_QUERY.replace("{range}", &format!("<c:time-range start=\"{start}\"/>"));
     let any = DONE_QUERY.replace("{range}", "");
     let mut out = Vec::new();
     for cal in calendars {
         let href = url::Url::parse(&cal.href)?;
-        let Ok(found) = c.list(&href, &ranged, "calendar-data").or_else(|_| c.list(&href, &any, "calendar-data")) else {
+        let Ok(found) = c
+            .list(&href, &ranged, "calendar-data")
+            .or_else(|_| c.list(&href, &any, "calendar-data"))
+        else {
             continue;
         };
         out.extend(
             found
                 .into_iter()
                 .filter_map(|r| stored_task(&cal.href, r))
-                .filter(|s| s.event.completed && s.event.completed_at >= since && s.event.recurrence.is_empty()),
+                .filter(|s| {
+                    s.event.completed
+                        && s.event.completed_at >= since
+                        && s.event.recurrence.is_empty()
+                }),
         );
     }
     out.sort_by_key(|s| std::cmp::Reverse(s.event.completed_at));
@@ -357,7 +386,13 @@ pub fn free_busy(
     let c = client(server, password, tls)?;
     let outbox = c.outbox(&server.url)?;
     let body = ical::free_busy_request(organizer, attendees, from, to);
-    let text = c.post(&outbox, "text/calendar; charset=utf-8", body, &format!("mailto:{organizer}"), attendees)?;
+    let text = c.post(
+        &outbox,
+        "text/calendar; charset=utf-8",
+        body,
+        &format!("mailto:{organizer}"),
+        attendees,
+    )?;
     let answers = schedule_response(&text)?;
     let mut out = Vec::new();
     let mut unknown = Vec::new();
@@ -371,7 +406,11 @@ pub fn free_busy(
     // Nobody answered: say why rather than show everyone free.
     ensure!(
         !out.is_empty() || unknown.is_empty(),
-        t!("sync-caldav-the-server-couldnt-say-when-free", people = unknown.join(", "), count = unknown.len())
+        t!(
+            "sync-caldav-the-server-couldnt-say-when-free",
+            people = unknown.join(", "),
+            count = unknown.len()
+        )
     );
     Ok(out)
 }
@@ -398,13 +437,20 @@ impl ScheduleAnswer {
 /// A `schedule-response` (RFC 6638 §10.2): each `response`'s recipient,
 /// request-status and calendar-data.
 pub fn schedule_response(text: &str) -> Result<Vec<ScheduleAnswer>> {
-    let doc = roxmltree::Document::parse(text).with_context(|| t!("sync-caldav-the-servers-answer-couldnt-be-read"))?;
-    let in_caldav = |n: &roxmltree::Node, name: &str| n.tag_name().name() == name && n.tag_name().namespace() == Some(dav::CALDAV);
+    let doc = roxmltree::Document::parse(text)
+        .with_context(|| t!("sync-caldav-the-servers-answer-couldnt-be-read"))?;
+    let in_caldav = |n: &roxmltree::Node, name: &str| {
+        n.tag_name().name() == name && n.tag_name().namespace() == Some(dav::CALDAV)
+    };
     let mut out = Vec::new();
     for response in doc.descendants().filter(|n| in_caldav(n, "response")) {
         let child = |name: &str| response.children().find(|c| in_caldav(c, name));
         let recipient = child("recipient")
-            .and_then(|r| r.descendants().find(|h| h.tag_name().name() == "href" && h.tag_name().namespace() == Some(dav::DAV)))
+            .and_then(|r| {
+                r.descendants().find(|h| {
+                    h.tag_name().name() == "href" && h.tag_name().namespace() == Some(dav::DAV)
+                })
+            })
             .and_then(|h| h.text())
             .unwrap_or_default()
             .trim();
@@ -414,13 +460,19 @@ pub fn schedule_response(text: &str) -> Result<Vec<ScheduleAnswer>> {
             .unwrap_or(recipient)
             .to_owned();
         // "2.0;Success": the code, then its text.
-        let status = child("request-status").and_then(|s| s.text()).unwrap_or_default().trim();
+        let status = child("request-status")
+            .and_then(|s| s.text())
+            .unwrap_or_default()
+            .trim();
         let (code, words) = status.split_once(';').unwrap_or((status, ""));
         out.push(ScheduleAnswer {
             recipient,
             code: code.trim().to_owned(),
             status: words.trim().to_owned(),
-            calendar_data: child("calendar-data").and_then(|d| d.text()).unwrap_or_default().to_owned(),
+            calendar_data: child("calendar-data")
+                .and_then(|d| d.text())
+                .unwrap_or_default()
+                .to_owned(),
         });
     }
     Ok(out)
@@ -438,7 +490,10 @@ pub fn own_free_busy(
     from: i64,
     to: i64,
 ) -> Result<Vec<(i64, i64)>> {
-    ensure!(to > from, t!("sync-caldav-the-time-asked-about-ends-before"));
+    ensure!(
+        to > from,
+        t!("sync-caldav-the-time-asked-about-ends-before")
+    );
     let c = client(server, password, tls)?;
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><c:free-busy-query xmlns:c=\"{}\"><c:time-range start=\"{}\" end=\"{}\"/></c:free-busy-query>",
@@ -447,10 +502,17 @@ pub fn own_free_busy(
         stamp(to)
     );
     let mut busy = Vec::new();
-    for cal in calendars.iter().filter(|c| c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT")) {
+    for cal in calendars
+        .iter()
+        .filter(|c| c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
+    {
         // RFC 4791 §7.10: a 200 with a text/calendar VFREEBUSY.
         let text = c.report_text(&url::Url::parse(&cal.href)?, &body)?;
-        busy.extend(ical::parse_free_busy(&text).into_iter().flat_map(|f| f.busy));
+        busy.extend(
+            ical::parse_free_busy(&text)
+                .into_iter()
+                .flat_map(|f| f.busy),
+        );
     }
     busy.sort();
     let mut merged: Vec<(i64, i64)> = Vec::new();
@@ -574,7 +636,15 @@ pub fn sync(
                 .map(|s| (s.href.clone(), s.etag.clone()))
                 .collect::<Vec<_>>(),
             |c| c.list(&href, &query, "calendar-data"),
-            |c, hrefs| c.multiget(&href, "calendar-multiget", dav::CALDAV, "calendar-data", hrefs),
+            |c, hrefs| {
+                c.multiget(
+                    &href,
+                    "calendar-multiget",
+                    dav::CALDAV,
+                    "calendar-data",
+                    hrefs,
+                )
+            },
         )?;
         let whole = read.whole;
         out.extend(
@@ -583,7 +653,11 @@ pub fn sync(
                 .filter(|s| read.kept.contains(&s.href))
                 .cloned(),
         );
-        out.extend(read.fetched.into_iter().filter_map(|r| stored(&cal.href, r)));
+        out.extend(
+            read.fetched
+                .into_iter()
+                .filter_map(|r| stored(&cal.href, r)),
+        );
         cals.push(Calendar {
             state: read.state,
             read_until: if whole {
@@ -631,7 +705,13 @@ pub fn check_limits(limits: &dav::CalendarLimits, stored: &Stored) -> Result<()>
     let events = std::iter::once(&stored.event).chain(&stored.overrides);
     if let Some(most) = limits.max_attendees {
         let guests = events.clone().map(|e| e.attendees.len()).max().unwrap_or(0) as u64;
-        ensure!(guests <= most, t!("sync-caldav-this-calendar-takes-at-most-guests", most = most));
+        ensure!(
+            guests <= most,
+            t!(
+                "sync-caldav-this-calendar-takes-at-most-guests",
+                most = most
+            )
+        );
     }
     for e in events.filter(|e| e.start != 0) {
         let (from, to) = limits.clamp(e.start, e.end.max(e.start));
@@ -645,12 +725,17 @@ pub fn check_limits(limits: &dav::CalendarLimits, stored: &Stored) -> Result<()>
     {
         // Counted over the calendar's dates, or a century: a rule without
         // an end is past any limit.
-        let to = limits.max_time.unwrap_or(stored.event.start + 100 * 366 * 86_400);
+        let to = limits
+            .max_time
+            .unwrap_or(stored.event.start + 100 * 366 * 86_400);
         let count = ical::occurrences(&stored.event, &[], stored.event.start, to).len() as u64
             + stored.event.exdates.len() as u64;
         ensure!(
             count <= most,
-            t!("sync-caldav-this-calendar-takes-at-most-repeats", most = most)
+            t!(
+                "sync-caldav-this-calendar-takes-at-most-repeats",
+                most = most
+            )
         );
     }
     Ok(())
@@ -669,7 +754,10 @@ pub fn save(
     server_schedules_this: bool,
     max_size: Option<u64>,
 ) -> Result<Stored> {
-    ensure!(!stored.event.uid.is_empty(), t!("sync-caldav-the-event-has-no-identifier"));
+    ensure!(
+        !stored.event.uid.is_empty(),
+        t!("sync-caldav-the-event-has-no-identifier")
+    );
     let c = client(server, password, tls)?;
     let href = if stored.href.is_empty() {
         dav::new_href(&url::Url::parse(calendar)?, &stored.event.uid, "ics")?
@@ -697,9 +785,10 @@ pub fn save(
     if let Some(max) = max_size.filter(|m| *m > 0)
         && text.len() as u64 > max
     {
-        bail!(
-            t!("sync-caldav-this-event-is-too-large-for", kilobytes = max / 1024)
-        );
+        bail!(t!(
+            "sync-caldav-this-event-is-too-large-for",
+            kilobytes = max / 1024
+        ));
     }
     // With a Schedule-Tag, only a change that matters stops the write; a
     // guest's answer arriving meanwhile doesn't (RFC 6638 §3.2.10).
@@ -729,7 +818,10 @@ pub fn rename_calendar(
     name: &str,
     color: &str,
 ) -> Result<()> {
-    ensure!(!name.trim().is_empty(), t!("sync-caldav-give-the-calendar-a-name"));
+    ensure!(
+        !name.trim().is_empty(),
+        t!("sync-caldav-give-the-calendar-a-name")
+    );
     client(server, password, tls)?.rename_collection(&url::Url::parse(href)?, name.trim(), color)
 }
 
@@ -745,7 +837,11 @@ pub fn delete_calendar(
 
 /// The account's storage on the calendar server, used and left in
 /// octets, where it says (RFC 4331).
-pub fn quota(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Result<Option<(u64, u64)>> {
+pub fn quota(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+) -> Result<Option<(u64, u64)>> {
     let c = client(server, password, tls)?;
     let home = c.home(&server.url, "caldav", "calendar-home-set", dav::CALDAV)?;
     c.quota(&home)
@@ -789,7 +885,10 @@ pub fn attach(
     replacing: Option<&str>,
     occurrence: Option<i64>,
 ) -> Result<String> {
-    ensure!(!stored.href.is_empty(), t!("sync-caldav-save-the-event-before-attaching-files"));
+    ensure!(
+        !stored.href.is_empty(),
+        t!("sync-caldav-save-the-event-before-attaching-files")
+    );
     let c = client(server, password, tls)?;
     let calendar = url::Url::parse(&stored.calendar)?;
     ensure!(
@@ -805,14 +904,26 @@ pub fn attach(
     ensure!(
         size <= most,
         if most >= 1 << 20 {
-            t!("sync-caldav-this-file-is-too-large-to-mb", megabytes = most >> 20)
+            t!(
+                "sync-caldav-this-file-is-too-large-to-mb",
+                megabytes = most >> 20
+            )
         } else {
-            t!("sync-caldav-this-file-is-too-large-to-kb", kilobytes = (most >> 10).max(1))
+            t!(
+                "sync-caldav-this-file-is-too-large-to-kb",
+                kilobytes = (most >> 10).max(1)
+            )
         }
     );
     if let Some(n) = most_count.filter(|_| replacing.is_none()) {
         ensure!(
-            (stored.event.attachments().iter().filter(|a| !a.managed_id.is_empty()).count() as u64) < n,
+            (stored
+                .event
+                .attachments()
+                .iter()
+                .filter(|a| !a.managed_id.is_empty())
+                .count() as u64)
+                < n,
             t!("sync-caldav-this-event-has-as-many-attachments", most = n)
         );
     }
@@ -822,13 +933,32 @@ pub fn attach(
         .and_then(|n| n.to_str())
         .unwrap_or("attachment")
         .to_owned();
-    let kind = mime_guess::from_path(path).first_or_octet_stream().to_string();
+    let kind = mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .to_string();
     let change = match replacing {
-        Some(managed_id) => dav::AttachmentChange::Update { managed_id, name: &name, content_type: &kind, data },
-        None => dav::AttachmentChange::Add { name: &name, content_type: &kind, data },
+        Some(managed_id) => dav::AttachmentChange::Update {
+            managed_id,
+            name: &name,
+            content_type: &kind,
+            data,
+        },
+        None => dav::AttachmentChange::Add {
+            name: &name,
+            content_type: &kind,
+            data,
+        },
     };
-    let rids = occurrence.map(|at| vec![rid(&stored.event, at)]).unwrap_or_default();
-    Ok(c.attachment(&url::Url::parse(&stored.href)?, &stored.etag, &change, &rids)?.etag)
+    let rids = occurrence
+        .map(|at| vec![rid(&stored.event, at)])
+        .unwrap_or_default();
+    Ok(c.attachment(
+        &url::Url::parse(&stored.href)?,
+        &stored.etag,
+        &change,
+        &rids,
+    )?
+    .etag)
 }
 
 /// Removes a managed attachment (RFC 8607 §3.6) from an event, or from
@@ -841,32 +971,62 @@ pub fn remove_attachment(
     managed_id: &str,
     occurrence: Option<i64>,
 ) -> Result<String> {
-    ensure!(!managed_id.is_empty(), t!("sync-caldav-this-attachment-isnt-kept-by-the"));
+    ensure!(
+        !managed_id.is_empty(),
+        t!("sync-caldav-this-attachment-isnt-kept-by-the")
+    );
     let c = client(server, password, tls)?;
-    let rids = occurrence.map(|at| vec![rid(&stored.event, at)]).unwrap_or_default();
-    Ok(c.attachment(&url::Url::parse(&stored.href)?, &stored.etag, &dav::AttachmentChange::Remove { managed_id }, &rids)?.etag)
+    let rids = occurrence
+        .map(|at| vec![rid(&stored.event, at)])
+        .unwrap_or_default();
+    Ok(c.attachment(
+        &url::Url::parse(&stored.href)?,
+        &stored.etag,
+        &dav::AttachmentChange::Remove { managed_id },
+        &rids,
+    )?
+    .etag)
 }
 
 /// An occurrence's RECURRENCE-ID as RFC 8607 §3.4's `rid` writes it: UTC,
 /// or a date for all-day events.
 fn rid(series: &ical::Event, at: i64) -> String {
     let t = chrono::DateTime::from_timestamp(at, 0).unwrap_or_default();
-    if series.all_day { t.format("%Y%m%d").to_string() } else { t.format("%Y%m%dT%H%M%SZ").to_string() }
+    if series.all_day {
+        t.format("%Y%m%d").to_string()
+    } else {
+        t.format("%Y%m%dT%H%M%SZ").to_string()
+    }
 }
 
 /// Moves an event to the calendar `target` on the same server (MOVE, RFC
 /// 4918 §9.9; RFC 4791 §5.3.3 has the server check the target takes it).
 /// Returns it as kept there.
-pub fn move_event(server: &Server, password: &str, tls: native_tls::TlsConnector, stored: &Stored, target: &str) -> Result<Stored> {
+pub fn move_event(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+    stored: &Stored,
+    target: &str,
+) -> Result<Stored> {
     let from = url::Url::parse(&stored.href)?;
-    let name = from.path_segments().and_then(|mut s| s.next_back()).filter(|n| !n.is_empty()).with_context(|| t!("sync-caldav-this-event-has-no-resource-name"))?;
+    let name = from
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .filter(|n| !n.is_empty())
+        .with_context(|| t!("sync-caldav-this-event-has-no-resource-name"))?;
     let mut to = url::Url::parse(target)?;
     if !to.path().ends_with('/') {
         to.set_path(&format!("{}/", to.path()));
     }
     let to = to.join(name)?;
     let etag = client(server, password, tls)?.transfer(&from, &to, &stored.etag, false)?;
-    Ok(Stored { calendar: target.to_owned(), href: to.to_string(), etag, ..stored.clone() })
+    Ok(Stored {
+        calendar: target.to_owned(),
+        href: to.to_string(),
+        etag,
+        ..stored.clone()
+    })
 }
 
 /// Removes an event.
@@ -888,7 +1048,8 @@ mod tests {
 
     #[test]
     fn calendars_renamed_deleted_and_scheduled() -> Result<()> {
-        let (port, server) = dav::test_server(7, |method, path, body| match (method, path) {
+        let (port, server) = dav::test_server(7, |method, path, body| {
+            match (method, path) {
             ("PROPPATCH", "/cal/ana/home/") => {
                 assert!(body.contains("<d:displayname>Family</d:displayname>"));
                 ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/cal/ana/home/</d:href><d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into())
@@ -905,6 +1066,7 @@ mod tests {
             ("REPORT", "/inbox/ana/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/inbox/ana/r1.ics</d:href><d:propstat><d:prop><d:getetag>\"r1\"</d:getetag><c:calendar-data>BEGIN:VCALENDAR\nMETHOD:REPLY\nBEGIN:VEVENT\nUID:e\nDTSTART:20261124T090000Z\nSUMMARY:Lunch\nATTENDEE;PARTSTAT=ACCEPTED;CN=Bo:mailto:bo@example.se\nEND:VEVENT\nEND:VCALENDAR\n</c:calendar-data></d:prop></d:propstat></d:response></d:multistatus>".into()),
             ("DELETE", "/inbox/ana/r1.ics") => ("204 No Content", String::new()),
             _ => ("404 Not Found", String::new()),
+        }
         });
         let tls = || native_tls::TlsConnector::new().unwrap();
         let srv = Server {
@@ -914,7 +1076,12 @@ mod tests {
         };
         let home = format!("http://127.0.0.1:{port}/cal/ana/home/");
         rename_calendar(&srv, "secret", tls(), &home, "Family", "")?;
-        delete_calendar(&srv, "secret", tls(), &format!("http://127.0.0.1:{port}/cal/ana/old/"))?;
+        delete_calendar(
+            &srv,
+            "secret",
+            tls(),
+            &format!("http://127.0.0.1:{port}/cal/ana/old/"),
+        )?;
         let edited = Stored {
             event: ical::Event {
                 uid: "e".into(),
@@ -930,7 +1097,15 @@ mod tests {
             schedule_tag: "\"s-0\"".into(),
             ..Default::default()
         };
-        let saved = save(&srv, "secret", tls(), &home, &edited, false, Some(1_000_000))?;
+        let saved = save(
+            &srv,
+            "secret",
+            tls(),
+            &home,
+            &edited,
+            false,
+            Some(1_000_000),
+        )?;
         assert_eq!(saved.schedule_tag, "\"s-1\"");
         // Too large for the calendar: refused before anything is sent.
         assert!(save(&srv, "secret", tls(), &home, &edited, false, Some(10)).is_err());
@@ -948,9 +1123,16 @@ mod tests {
     /// occurrence by `rid`; the server's limits are said before sending.
     #[test]
     fn managed_attachments() -> Result<()> {
-        assert_eq!(dav_disposition("plan.pdf"), "attachment;filename=\"plan.pdf\"");
-        assert_eq!(dav_disposition("Pläne 2026.pdf"), "attachment;filename=\"Pl_ne 2026.pdf\";filename*=UTF-8''Pl%C3%A4ne%202026.pdf");
-        let (port, server) = dav::test_server(8, |method, path, body| match (method, path) {
+        assert_eq!(
+            dav_disposition("plan.pdf"),
+            "attachment;filename=\"plan.pdf\""
+        );
+        assert_eq!(
+            dav_disposition("Pläne 2026.pdf"),
+            "attachment;filename=\"Pl_ne 2026.pdf\";filename*=UTF-8''Pl%C3%A4ne%202026.pdf"
+        );
+        let (port, server) = dav::test_server(8, |method, path, body| {
+            match (method, path) {
             ("OPTIONS", _) => ("200 OK", String::new()),
             ("PROPFIND", "/cal/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/cal/</d:href><d:propstat><d:prop><c:max-attachment-size>20</c:max-attachment-size><c:max-attachments-per-resource>1</c:max-attachments-per-resource></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("POST", p) if p.starts_with("/cal/e.ics?action=attachment-update&managed-id=m1&rid=20261124T090000Z") => {
@@ -959,13 +1141,18 @@ mod tests {
             }
             ("POST", "/cal/e.ics?action=attachment-remove&managed-id=m1") => ("204 No Content", String::new()),
             _ => ("404 Not Found", format!("{method} {path}")),
+        }
         });
         let dir = std::env::temp_dir().join(format!("picacho-attach-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir)?;
         let (small, big) = (dir.join("s.txt"), dir.join("b.txt"));
         std::fs::write(&small, "small")?;
         std::fs::write(&big, "x".repeat(100))?;
-        let srv = Server { url: format!("http://127.0.0.1:{port}"), user: "ana".into(), ..Default::default() };
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        };
         let tls = || native_tls::TlsConnector::new().unwrap();
         let at = 1_795_510_800; // 2026-11-24T09:00Z
         let stored = Stored {
@@ -976,8 +1163,18 @@ mod tests {
         };
         let files = stored.event.attachments();
         assert_eq!(files.len(), 2);
-        assert_eq!((files[0].name.as_str(), files[0].size, files[0].managed_id.as_str()), ("agenda.txt", Some(12), "m1"));
-        assert_eq!((files[1].name.as_str(), files[1].managed_id.as_str()), ("map.png", ""));
+        assert_eq!(
+            (
+                files[0].name.as_str(),
+                files[0].size,
+                files[0].managed_id.as_str()
+            ),
+            ("agenda.txt", Some(12), "m1")
+        );
+        assert_eq!(
+            (files[1].name.as_str(), files[1].managed_id.as_str()),
+            ("map.png", "")
+        );
         // Too large for the server; one too many.
         let err = attach(&srv, "secret", tls(), &stored, &big, Some("m1"), None).unwrap_err();
         assert!(err.to_string().contains("too large"), "{err}");
@@ -1005,28 +1202,59 @@ mod tests {
         let answer = "<C:schedule-response xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><C:response><C:recipient><D:href>mailto:bo@example.se</D:href></C:recipient><C:request-status>2.0;Success</C:request-status><C:calendar-data>BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VFREEBUSY\r\nATTENDEE:mailto:bo@example.se\r\nFREEBUSY:20261124T090000Z/PT1H\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n</C:calendar-data></C:response><C:response><C:recipient><D:href>mailto:cy@elsewhere.example</D:href></C:recipient><C:request-status>3.7;Invalid calendar user</C:request-status></C:response></C:schedule-response>";
         let parsed = schedule_response(answer)?;
         assert_eq!(parsed.len(), 2);
-        assert_eq!((parsed[1].recipient.as_str(), parsed[1].code.as_str(), parsed[1].status.as_str()), ("cy@elsewhere.example", "3.7", "Invalid calendar user"));
+        assert_eq!(
+            (
+                parsed[1].recipient.as_str(),
+                parsed[1].code.as_str(),
+                parsed[1].status.as_str()
+            ),
+            ("cy@elsewhere.example", "3.7", "Invalid calendar user")
+        );
         assert!(parsed[0].delivered() && !parsed[1].delivered());
         let principal = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/p/ana/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/p/ana/</d:href></d:current-user-principal><c:calendar-user-address-set><d:href>mailto:ana@example.org</d:href><d:href>/p/ana/</d:href><d:href>MAILTO:a.lopez@example.org</d:href></c:calendar-user-address-set><c:schedule-outbox-URL><d:href>/out/</d:href></c:schedule-outbox-URL><c:schedule-inbox-URL><d:href>/in/</d:href></c:schedule-inbox-URL></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
         let only_cy = answer.replace("2.0;Success", "5.3;No scheduling support");
-        let (port, server) = dav::test_server(8, move |method, path, _| match (method, path) {
+        let (port, server) = dav::test_server(8, move |method, path, _| {
+            match (method, path) {
             ("PROPFIND", "/in/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/in/</d:href><d:propstat><d:prop><c:schedule-default-calendar-URL><d:href>/cal/home/</d:href></c:schedule-default-calendar-URL></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", _) => ("207 Multi-Status", principal.into()),
             ("POST", "/out/") => ("200 OK", only_cy.clone()),
             _ => ("404 Not Found", String::new()),
+        }
         });
-        let srv = Server { url: format!("http://127.0.0.1:{port}/p/ana/"), user: "ana".into(), ..Default::default() };
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}/p/ana/"),
+            user: "ana".into(),
+            ..Default::default()
+        };
         let tls = || native_tls::TlsConnector::new().unwrap();
         let (addresses, default) = scheduling_identity(&srv, "secret", tls())?;
         assert_eq!(addresses, ["ana@example.org", "a.lopez@example.org"]);
         assert_eq!(default, Some(format!("http://127.0.0.1:{port}/cal/home/")));
         // Nobody could be asked: said so.
-        let err = free_busy(&srv, "secret", tls(), "ana@example.org", &["bo@example.se".into(), "cy@elsewhere.example".into()], 0, 3600).unwrap_err();
-        assert!(err.to_string().contains("bo@example.se, cy@elsewhere.example are"), "{err}");
+        let err = free_busy(
+            &srv,
+            "secret",
+            tls(),
+            "ana@example.org",
+            &["bo@example.se".into(), "cy@elsewhere.example".into()],
+            0,
+            3600,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("bo@example.se, cy@elsewhere.example are"),
+            "{err}"
+        );
         // The identity: principal and address set, then the inbox's
         // principal, its URL and the inbox; free-busy: the outbox's
         // principal and URL, and the POST.
-        let seen: Vec<String> = server.join().unwrap().iter().map(|(m, p, _)| format!("{m} {p}")).collect();
+        let seen: Vec<String> = server
+            .join()
+            .unwrap()
+            .iter()
+            .map(|(m, p, _)| format!("{m} {p}"))
+            .collect();
         assert_eq!(seen.iter().filter(|r| *r == "POST /out/").count(), 1);
         assert_eq!(seen.len(), 8);
         Ok(())
@@ -1037,7 +1265,8 @@ mod tests {
     /// a description and time zone (§5.3.1) and reads what was refused.
     #[test]
     fn calendar_limits_and_new_calendars() -> Result<()> {
-        let (port, server) = dav::test_server(7, |method, path, body| match (method, path) {
+        let (port, server) = dav::test_server(7, |method, path, body| {
+            match (method, path) {
             ("PROPFIND", "/.well-known/caldav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/.well-known/caldav</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/p/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/a/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"text/calendar\" version=\"2.0\"/></c:supported-calendar-data><c:min-date-time>19000101T000000Z</c:min-date-time><c:max-date-time>20491231T235959Z</c:max-date-time><c:max-instances>100</c:max-instances><c:max-attendees-per-instance>2</c:max-attendees-per-instance></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/json/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"application/calendar+json\"/></c:supported-calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", _) => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/p/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("MKCALENDAR", _) => {
@@ -1050,38 +1279,74 @@ mod tests {
                 }
             }
             _ => ("404 Not Found", String::new()),
+        }
         });
         let tls = || native_tls::TlsConnector::new().unwrap();
-        let srv = Server { url: format!("http://127.0.0.1:{port}"), user: "ana".into(), ..Default::default() };
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        };
         let cals = calendars(&srv, "secret", tls())?;
         // The jCal-only calendar can't take Picacho's events.
         assert_eq!(cals.len(), 1);
         let l = &cals[0].limits;
         assert_eq!((l.max_instances, l.max_attendees), (Some(100), Some(2)));
         assert_eq!(l.max_time, Some(2_524_607_999));
-        assert_eq!(l.clamp(-3_000_000_000, 3_000_000_000), (-2_208_988_800, 2_524_607_999));
-        let setup = dav::CollectionSetup { description: "Kids & school".into(), timezone: Some("Europe/Vienna".into()) };
+        assert_eq!(
+            l.clamp(-3_000_000_000, 3_000_000_000),
+            (-2_208_988_800, 2_524_607_999)
+        );
+        let setup = dav::CollectionSetup {
+            description: "Kids & school".into(),
+            timezone: Some("Europe/Vienna".into()),
+        };
         create_calendar(&srv, "secret", tls(), "School", "", &setup)?;
         let refused = create_calendar(&srv, "secret", tls(), "refuse-me", "", &setup).unwrap_err();
-        assert!(refused.to_string().contains("calendar-timezone"), "{refused}");
+        assert!(
+            refused.to_string().contains("calendar-timezone"),
+            "{refused}"
+        );
         // Discovery, then for each new calendar the principal, its home
         // and MKCALENDAR.
         assert_eq!(server.join().unwrap().len(), 7);
         // An event within them goes; too many guests, too late, or
         // repeating without end don't.
-        let guest = |e: &str| ical::Attendee { email: e.into(), ..Default::default() };
-        let ok = Stored { event: ical::Event { uid: "e".into(), start: 1_800_000_000, end: 1_800_003_600, attendees: vec![guest("a@x"), guest("b@x")], ..Default::default() }, ..Default::default() };
+        let guest = |e: &str| ical::Attendee {
+            email: e.into(),
+            ..Default::default()
+        };
+        let ok = Stored {
+            event: ical::Event {
+                uid: "e".into(),
+                start: 1_800_000_000,
+                end: 1_800_003_600,
+                attendees: vec![guest("a@x"), guest("b@x")],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         check_limits(l, &ok)?;
         let mut crowded = ok.clone();
         crowded.event.attendees.push(guest("c@x"));
-        assert!(check_limits(l, &crowded).unwrap_err().to_string().contains("2 guests"));
+        assert!(
+            check_limits(l, &crowded)
+                .unwrap_err()
+                .to_string()
+                .contains("2 guests")
+        );
         let mut late = ok.clone();
         late.event.start = 2_600_000_000;
         late.event.end = 2_600_003_600;
         assert!(check_limits(l, &late).is_err());
         let mut endless = ok.clone();
         endless.event.recurrence = "FREQ=WEEKLY".into();
-        assert!(check_limits(l, &endless).unwrap_err().to_string().contains("100 repeats"));
+        assert!(
+            check_limits(l, &endless)
+                .unwrap_err()
+                .to_string()
+                .contains("100 repeats")
+        );
         endless.event.recurrence = "FREQ=WEEKLY;COUNT=10".into();
         check_limits(l, &endless)?;
         Ok(())
@@ -1093,17 +1358,53 @@ mod tests {
     fn own_busy_time_comes_from_free_busy_query() -> Result<()> {
         let (port, server) = dav::test_server(2, |method, path, body| {
             assert_eq!(method, "REPORT");
-            assert!(body.contains("<c:free-busy-query") && body.contains("start=\"20261124T000000Z\" end=\"20261125T000000Z\""), "{body}");
-            let periods = if path == "/cal/work/" { "20261124T090000Z/20261124T100000Z" } else { "20261124T093000Z/PT1H,20261124T150000Z/20261124T160000Z" };
-            ("200 OK", format!("BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nDTSTART:20261124T000000Z\r\nDTEND:20261125T000000Z\r\nFREEBUSY:{periods}\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n"))
+            assert!(
+                body.contains("<c:free-busy-query")
+                    && body.contains("start=\"20261124T000000Z\" end=\"20261125T000000Z\""),
+                "{body}"
+            );
+            let periods = if path == "/cal/work/" {
+                "20261124T090000Z/20261124T100000Z"
+            } else {
+                "20261124T093000Z/PT1H,20261124T150000Z/20261124T160000Z"
+            };
+            (
+                "200 OK",
+                format!(
+                    "BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nDTSTART:20261124T000000Z\r\nDTEND:20261125T000000Z\r\nFREEBUSY:{periods}\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n"
+                ),
+            )
         });
-        let srv = Server { url: format!("http://127.0.0.1:{port}"), user: "ana".into(), ..Default::default() };
-        let cal = |p: &str| Calendar { href: format!("http://127.0.0.1:{port}{p}"), ..Default::default() };
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        };
+        let cal = |p: &str| Calendar {
+            href: format!("http://127.0.0.1:{port}{p}"),
+            ..Default::default()
+        };
         // A task list isn't asked.
-        let tasks = Calendar { components: vec!["VTODO".into()], ..cal("/cal/tasks/") };
+        let tasks = Calendar {
+            components: vec!["VTODO".into()],
+            ..cal("/cal/tasks/")
+        };
         let from = 1_795_478_400; // 2026-11-24T00:00Z
-        let busy = own_free_busy(&srv, "secret", native_tls::TlsConnector::new()?, &[cal("/cal/work/"), cal("/cal/home/"), tasks], from, from + 86_400)?;
-        assert_eq!(busy, [(from + 9 * 3600, from + 10 * 3600 + 1800), (from + 15 * 3600, from + 16 * 3600)]);
+        let busy = own_free_busy(
+            &srv,
+            "secret",
+            native_tls::TlsConnector::new()?,
+            &[cal("/cal/work/"), cal("/cal/home/"), tasks],
+            from,
+            from + 86_400,
+        )?;
+        assert_eq!(
+            busy,
+            [
+                (from + 9 * 3600, from + 10 * 3600 + 1800),
+                (from + 15 * 3600, from + 16 * 3600)
+            ]
+        );
         assert_eq!(server.join().unwrap().len(), 2);
         Ok(())
     }
@@ -1173,28 +1474,70 @@ mod tests {
     #[test]
     fn tasks_done_lately_are_read_by_when() -> Result<()> {
         let now = chrono::Utc::now().timestamp();
-        let stamp = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().format("%Y%m%dT%H%M%SZ").to_string();
-        let todo = |uid: &str, at: i64| format!("BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:{uid}\nSUMMARY:{uid}\nSTATUS:COMPLETED\nCOMPLETED:{}\nEND:VTODO\nEND:VCALENDAR\n", stamp(at));
-        let (recent, older, old) = (todo("recent", now - 3600), todo("older", now - 86_400), todo("old", now - 400 * 86_400));
+        let stamp = |t: i64| {
+            chrono::DateTime::from_timestamp(t, 0)
+                .unwrap()
+                .format("%Y%m%dT%H%M%SZ")
+                .to_string()
+        };
+        let todo = |uid: &str, at: i64| {
+            format!(
+                "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:{uid}\nSUMMARY:{uid}\nSTATUS:COMPLETED\nCOMPLETED:{}\nEND:VTODO\nEND:VCALENDAR\n",
+                stamp(at)
+            )
+        };
+        let (recent, older, old) = (
+            todo("recent", now - 3600),
+            todo("older", now - 86_400),
+            todo("old", now - 400 * 86_400),
+        );
         let (port, server) = dav::test_server(3, move |method, path, body| match (method, path) {
             // The first calendar picks them by when; the second can't.
             ("REPORT", "/cal/a/") => {
                 assert!(body.contains("time-range start="), "{body}");
-                let items = [("/cal/a/1.ics", older.as_str()), ("/cal/a/2.ics", recent.as_str())];
+                let items = [
+                    ("/cal/a/1.ics", older.as_str()),
+                    ("/cal/a/2.ics", recent.as_str()),
+                ];
                 ("207 Multi-Status", multistatus(&items))
             }
-            ("REPORT", "/cal/b/") if body.contains("time-range") => ("403 Forbidden", String::new()),
-            ("REPORT", "/cal/b/") => ("207 Multi-Status", multistatus(&[("/cal/b/3.ics", old.as_str())])),
+            ("REPORT", "/cal/b/") if body.contains("time-range") => {
+                ("403 Forbidden", String::new())
+            }
+            ("REPORT", "/cal/b/") => (
+                "207 Multi-Status",
+                multistatus(&[("/cal/b/3.ics", old.as_str())]),
+            ),
             _ => ("404 Not Found", String::new()),
         });
-        let srv = Server { url: format!("http://127.0.0.1:{port}"), user: "ana".into(), ..Default::default() };
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        };
         let cals: Vec<Calendar> = ["a", "b"]
             .iter()
-            .map(|c| Calendar { href: format!("http://127.0.0.1:{port}/cal/{c}/"), writable: true, ..Default::default() })
+            .map(|c| Calendar {
+                href: format!("http://127.0.0.1:{port}/cal/{c}/"),
+                writable: true,
+                ..Default::default()
+            })
             .collect();
-        let found = completed_tasks(&srv, "secret", native_tls::TlsConnector::new().unwrap(), &cals, now - 90 * 86_400)?;
+        let found = completed_tasks(
+            &srv,
+            "secret",
+            native_tls::TlsConnector::new().unwrap(),
+            &cals,
+            now - 90 * 86_400,
+        )?;
         // Newest first; the one done long ago left out.
-        assert_eq!(found.iter().map(|t| t.event.uid.as_str()).collect::<Vec<_>>(), ["recent", "older"]);
+        assert_eq!(
+            found
+                .iter()
+                .map(|t| t.event.uid.as_str())
+                .collect::<Vec<_>>(),
+            ["recent", "older"]
+        );
         assert!(found[0].event.completed_at > found[1].event.completed_at);
         server.join().unwrap();
         Ok(())
@@ -1202,7 +1545,9 @@ mod tests {
 
     /// A multistatus with calendar data, for the tests' servers.
     fn multistatus(items: &[(&str, &str)]) -> String {
-        let mut body = String::from("<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">");
+        let mut body = String::from(
+            "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">",
+        );
         for (href, data) in items {
             body.push_str(&format!("<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:getetag>\"1\"</d:getetag><c:calendar-data>{data}</c:calendar-data></d:prop></d:propstat></d:response>"));
         }

@@ -109,8 +109,10 @@ impl MailApp {
             let count = mails.len();
             let account_id = a.id.clone();
             let when = when.clone();
-            let message_ids: Vec<String> =
-                mails.iter().map(|m| m.message_id.trim().to_owned()).collect();
+            let message_ids: Vec<String> = mails
+                .iter()
+                .map(|m| m.message_id.trim().to_owned())
+                .collect();
             self.task(
                 cx,
                 move |b| {
@@ -135,7 +137,11 @@ impl MailApp {
                             }
                             this.views_changed(cx);
                         }
-                        Err(e) => this.notice(t!("later-couldnt-snooze", e = format!("{:#}", e)), true, cx),
+                        Err(e) => this.notice(
+                            t!("later-couldnt-snooze", e = format!("{:#}", e)),
+                            true,
+                            cx,
+                        ),
                     }
                     this.reload_cached(cx);
                     this.refresh_counts(cx);
@@ -166,7 +172,10 @@ impl MailApp {
     /// Reads what other computers snoozed or woke (`Backend::share_snoozed`,
     /// which decides when the server is asked), every minute at most.
     pub(super) fn share_snoozed(&mut self, cx: &mut Context<Self>) {
-        if self.snooze_shared.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+        if self
+            .snooze_shared
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+        {
             return;
         }
         self.snooze_shared = Some(std::time::Instant::now());
@@ -255,7 +264,10 @@ impl MailApp {
                         if !woken.is_empty() {
                             let text = match woken.as_slice() {
                                 // A toast has no Show code to click.
-                                [one] => t!("later-back-from-snooze", subject = this.hide_codes_in(&one.subject)),
+                                [one] => t!(
+                                    "later-back-from-snooze",
+                                    subject = this.hide_codes_in(&one.subject)
+                                ),
                                 many => {
                                     t!("later-snoozed-messages-are-back-in-the", count = many.len())
                                 }
@@ -274,7 +286,10 @@ impl MailApp {
                     Err(e) => {
                         if !crate::sync::retry::later(&e) {
                             this.notice(
-                                t!("later-couldnt-bring-back-snoozed-mail", e = format!("{:#}", e)),
+                                t!(
+                                    "later-couldnt-bring-back-snoozed-mail",
+                                    e = format!("{:#}", e)
+                                ),
                                 true,
                                 cx,
                             );
@@ -442,7 +457,10 @@ impl MailApp {
         Some(match self.current_server_search(&query) {
             Some(s) if s.running => line
                 .child(spinner(12., c.accent))
-                .child(text(t!("later-searching-on-the-server", mailbox_label = self.mailbox_label())))
+                .child(text(t!(
+                    "later-searching-on-the-server",
+                    mailbox_label = self.mailbox_label()
+                )))
                 .into_any_element(),
             Some(s) if s.error.is_some() => line
                 .child(icon_el("warning", 13., c.danger))
@@ -453,16 +471,30 @@ impl MailApp {
                         .truncate()
                         .child(s.error.clone().unwrap_or_default()),
                 )
-                .child(self.link("server-search-retry", t!("later-try-again"), Action::SearchServer, cx))
+                .child(self.link(
+                    "server-search-retry",
+                    t!("later-try-again"),
+                    Action::SearchServer,
+                    cx,
+                ))
                 .into_any_element(),
             Some(s) => line
                 .child(icon_el("cloud", 13., c.accent))
                 .child(text(if s.total > s.ids.len() {
-                    t!("later-the-newest-of-matches-on-the", newest = fmt_count(s.ids.len()), total = fmt_count(s.total), count = s.total)
+                    t!(
+                        "later-the-newest-of-matches-on-the",
+                        newest = fmt_count(s.ids.len()),
+                        total = fmt_count(s.total),
+                        count = s.total
+                    )
                 } else if s.total == 0 {
                     t!("later-no-matches-on-the-server").to_owned()
                 } else {
-                    t!("later-matches-on-the-server", shown = fmt_count(s.total), count = s.total)
+                    t!(
+                        "later-matches-on-the-server",
+                        shown = fmt_count(s.total),
+                        count = s.total
+                    )
                 }))
                 .child(action(self.link(
                     "server-search-clear",
@@ -534,7 +566,11 @@ impl MailApp {
                 if m.receipt_to().eq_ignore_ascii_case(&m.from) {
                     t!("later-asks-to-be-told-when-youve", sender = m.sender)
                 } else {
-                    t!("later-asks-that-be-told-when-youve", sender = m.sender, receipt_to = m.receipt_to())
+                    t!(
+                        "later-asks-that-be-told-when-youve",
+                        sender = m.sender,
+                        receipt_to = m.receipt_to()
+                    )
                 },
                 [decline.into_any_element(), send.into_any_element()],
             )
@@ -569,7 +605,11 @@ impl MailApp {
                     for x in this.messages.iter_mut().filter(|x| x.id == id) {
                         x.mdn_sent = false;
                     }
-                    this.notice(t!("later-the-read-receipt-wasnt-sent", e = format!("{:#}", e)), true, cx);
+                    this.notice(
+                        t!("later-the-read-receipt-wasnt-sent", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    );
                 }
             },
         );
@@ -607,7 +647,10 @@ impl MailApp {
                 }
                 Ok(_) => {}
                 Err(e) => this.notice(
-                    t!("later-the-originals-attachments-couldnt-be-added", e = format!("{:#}", e)),
+                    t!(
+                        "later-the-originals-attachments-couldnt-be-added",
+                        e = format!("{:#}", e)
+                    ),
                     true,
                     cx,
                 ),

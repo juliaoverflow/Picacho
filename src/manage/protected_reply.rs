@@ -106,9 +106,7 @@ pub fn quote_start(body: &str) -> Option<usize> {
     }
     for (i, line) in lines.iter().enumerate() {
         let introduces = introduces_quote(line);
-        let quoted_next = lines
-            .get(i + 1)
-            .is_some_and(|next| next.starts_with('>'));
+        let quoted_next = lines.get(i + 1).is_some_and(|next| next.starts_with('>'));
         if introduces && quoted_next {
             return Some(offset);
         }
@@ -136,8 +134,20 @@ mod tests {
 
     #[test]
     fn originals_are_read_from_their_outside() {
-        assert_eq!(Original::of(ENCRYPTED_HIDDEN), Original { encrypted: true, hidden_subject: true });
-        assert_eq!(Original::of(SMIME_SHOWN), Original { encrypted: true, hidden_subject: false });
+        assert_eq!(
+            Original::of(ENCRYPTED_HIDDEN),
+            Original {
+                encrypted: true,
+                hidden_subject: true
+            }
+        );
+        assert_eq!(
+            Original::of(SMIME_SHOWN),
+            Original {
+                encrypted: true,
+                hidden_subject: false
+            }
+        );
         // "..." on unencrypted mail is just a subject.
         assert_eq!(Original::of(PLAIN), Original::default());
         let no_subject = b"From: a@b\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=b\r\n\r\n--b--\r\n";
@@ -147,8 +157,20 @@ mod tests {
     /// RFC 9788 §6.1: an answer starts as protected as what it answers.
     #[test]
     fn answers_start_as_protected_as_the_original() {
-        assert_eq!(Original::of(ENCRYPTED_HIDDEN).start(), Start { encrypt: true, hide_subject: true });
-        assert_eq!(Original::of(SMIME_SHOWN).start(), Start { encrypt: true, hide_subject: false });
+        assert_eq!(
+            Original::of(ENCRYPTED_HIDDEN).start(),
+            Start {
+                encrypt: true,
+                hide_subject: true
+            }
+        );
+        assert_eq!(
+            Original::of(SMIME_SHOWN).start(),
+            Start {
+                encrypt: true,
+                hide_subject: false
+            }
+        );
         assert_eq!(Original::of(PLAIN).start(), Start::default());
     }
 
@@ -165,7 +187,10 @@ mod tests {
         assert_eq!((sent.subject.as_str(), sent.body.as_str()), ("...", "FYI"));
         // A subject that wasn't hidden stays; there is nothing to remove.
         let sent = cleartext(&Original::of(SMIME_SHOWN), "Re: Plans", "Thanks!");
-        assert_eq!((sent.subject.as_str(), sent.body.as_str()), ("Re: Plans", "Thanks!"));
+        assert_eq!(
+            (sent.subject.as_str(), sent.body.as_str()),
+            ("Re: Plans", "Thanks!")
+        );
     }
 
     #[test]

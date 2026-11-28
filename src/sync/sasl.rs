@@ -86,8 +86,11 @@ pub(crate) const TOKEN_ORDER: [Mechanism; 2] = [Mechanism::OAuthBearer, Mechanis
 /// known (the ticket can't be relayed onto another connection), then
 /// GSSAPI, then GS2-KRB5. An account set to Kerberos never falls back to a
 /// password.
-pub(crate) const KERBEROS_ORDER: [Mechanism; 3] =
-    [Mechanism::Gs2Krb5Plus, Mechanism::Gssapi, Mechanism::Gs2Krb5];
+pub(crate) const KERBEROS_ORDER: [Mechanism; 3] = [
+    Mechanism::Gs2Krb5Plus,
+    Mechanism::Gssapi,
+    Mechanism::Gs2Krb5,
+];
 
 impl Mechanism {
     pub(crate) fn name(self) -> &'static str {
@@ -176,7 +179,10 @@ pub(crate) struct Credentials {
 pub(crate) fn binding<S: std::io::Read + std::io::Write>(
     tls: &native_tls::TlsStream<S>,
 ) -> Vec<u8> {
-    tls.tls_server_end_point().ok().flatten().unwrap_or_default()
+    tls.tls_server_end_point()
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 enum State {
@@ -344,11 +350,25 @@ impl Exchange {
                 let (token, done) = context.step(&[])?;
                 let mut message = header.into_bytes();
                 message.extend_from_slice(unframed(&token)?);
-                (message, if done { State::Done } else { State::Gs2Context(context) })
+                (
+                    message,
+                    if done {
+                        State::Done
+                    } else {
+                        State::Gs2Context(context)
+                    },
+                )
             }
             (m, State::Gs2Context(mut context)) if m.gs2() => {
                 let (token, done) = context.step(challenge)?;
-                (token, if done { State::Done } else { State::Gs2Context(context) })
+                (
+                    token,
+                    if done {
+                        State::Done
+                    } else {
+                        State::Gs2Context(context)
+                    },
+                )
             }
             (Mechanism::Gssapi, State::Start) => {
                 let mut context = match self.gss.take() {
@@ -404,7 +424,11 @@ impl Exchange {
                     // empty asks for the ticket's own (RFC 4752 §3.1).
                     // An authorization identity set for the exchange
                     // takes the place of the sign-in name.
-                    let acting = if self.authzid.is_empty() { user.trim() } else { &self.authzid };
+                    let acting = if self.authzid.is_empty() {
+                        user.trim()
+                    } else {
+                        &self.authzid
+                    };
                     answer.extend_from_slice(acting.as_bytes());
                     (context.wrap(&answer)?, State::Done)
                 }
@@ -435,10 +459,21 @@ impl Exchange {
                 };
                 (
                     format!("{header}{bare}").into_bytes(),
-                    State::ScramFirst { bare, nonce, header },
+                    State::ScramFirst {
+                        bare,
+                        nonce,
+                        header,
+                    },
                 )
             }
-            (m, State::ScramFirst { bare, nonce, header }) if m.scram().is_some() => {
+            (
+                m,
+                State::ScramFirst {
+                    bare,
+                    nonce,
+                    header,
+                },
+            ) if m.scram().is_some() => {
                 let hash = m.scram().expect("a SCRAM mechanism");
                 let mut binding = header.into_bytes();
                 if m.plus() {
@@ -453,7 +488,10 @@ impl Exchange {
                     .with_context(|| t!("sync-sasl-the-servers-scram-reply-isnt-text"))?;
                 let fields = scram_fields(text);
                 if let Some(error) = fields.iter().find(|(k, _)| *k == 'e') {
-                    bail!(t!("sync-sasl-the-server-refused-the-sign-in", error = error.1));
+                    bail!(t!(
+                        "sync-sasl-the-server-refused-the-sign-in",
+                        error = error.1
+                    ));
                 }
                 let v = fields
                     .iter()
@@ -465,18 +503,20 @@ impl Exchange {
                 // Compared in constant time: how long it takes says nothing
                 // about how much of a forged signature matched.
                 let same = theirs.len() == signature.len()
-                    && theirs.iter().zip(&signature).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
-                ensure!(
-                    same,
-                    t!("sync-sasl-the-server-couldnt-prove-it-knows")
-                );
+                    && theirs
+                        .iter()
+                        .zip(&signature)
+                        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                        == 0;
+                ensure!(same, t!("sync-sasl-the-server-couldnt-prove-it-knows"));
                 (Vec::new(), State::Done)
             }
             (_, state) => {
                 self.state = state;
-                bail!(
-                    t!("sync-sasl-the-server-sent-an-unexpected-challenge", name = self.mechanism.name())
-                );
+                bail!(t!(
+                    "sync-sasl-the-server-sent-an-unexpected-challenge",
+                    name = self.mechanism.name()
+                ));
             }
         };
         self.state = next;
@@ -499,12 +539,10 @@ impl Exchange {
             self.step(data)?;
         }
         match &self.state {
-            State::ScramFinal { .. } => bail!(
-                t!("sync-sasl-the-server-didnt-prove-it-knows")
-            ),
-            _ if self.unfinished_gss() => bail!(
-                t!("sync-sasl-the-server-accepted-the-kerberos-sign")
-            ),
+            State::ScramFinal { .. } => bail!(t!("sync-sasl-the-server-didnt-prove-it-knows")),
+            _ if self.unfinished_gss() => {
+                bail!(t!("sync-sasl-the-server-accepted-the-kerberos-sign"))
+            }
             _ => Ok(()),
         }
     }
@@ -582,7 +620,9 @@ fn hex(bytes: &[u8]) -> String {
 /// 0x60, a DER length, then the mechanism's OID, then the inner token),
 /// as GS2 sends it (RFC 5801 §4). Kerberos' must name Kerberos 5's OID.
 fn unframed(token: &[u8]) -> Result<&[u8]> {
-    const KRB5_OID: [u8; 11] = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02];
+    const KRB5_OID: [u8; 11] = [
+        0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02,
+    ];
     let malformed = || anyhow::anyhow!(t!("sync-sasl-kerberos-made-a-malformed-first-token"));
     let rest = token.strip_prefix(&[0x60]).ok_or_else(malformed)?;
     let (&first, rest) = rest.split_first().ok_or_else(malformed)?;
@@ -592,7 +632,9 @@ fn unframed(token: &[u8]) -> Result<&[u8]> {
     } else {
         let n = (first & 0x7f) as usize;
         ensure!((1..=4).contains(&n) && rest.len() >= n, malformed());
-        let length = rest[..n].iter().fold(0usize, |acc, b| (acc << 8) | *b as usize);
+        let length = rest[..n]
+            .iter()
+            .fold(0usize, |acc, b| (acc << 8) | *b as usize);
         (length, &rest[n..])
     };
     ensure!(length == rest.len(), malformed());
@@ -630,12 +672,15 @@ fn scram_proof(
     server_first: &[u8],
     binding: &[u8],
 ) -> Result<(String, Vec<u8>)> {
-    let server_first =
-        std::str::from_utf8(server_first).with_context(|| t!("sync-sasl-the-servers-scram-challenge-isnt-text"))?;
+    let server_first = std::str::from_utf8(server_first)
+        .with_context(|| t!("sync-sasl-the-servers-scram-challenge-isnt-text"))?;
     let fields = scram_fields(server_first);
     let get = |key: char| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
     if let Some(error) = get('e') {
-        bail!(t!("sync-sasl-the-server-refused-the-sign-in-2", error = error));
+        bail!(t!(
+            "sync-sasl-the-server-refused-the-sign-in-2",
+            error = error
+        ));
     }
     ensure!(
         get('m').is_none(),
@@ -655,7 +700,11 @@ fn scram_proof(
         .with_context(|| t!("sync-sasl-the-servers-scram-iteration-count-isnt"))?;
     ensure!(
         (1..=MAX_ITERATIONS).contains(&iterations),
-        t!("sync-sasl-the-server-asked-for-scram-iterations", iterations = iterations, max_iterations = MAX_ITERATIONS)
+        t!(
+            "sync-sasl-the-server-asked-for-scram-iterations",
+            iterations = iterations,
+            max_iterations = MAX_ITERATIONS
+        )
     );
     // SASLprep (RFC 4013): non-ASCII spaces as a space, characters mapped
     // to nothing (soft hyphens, joiners) left out, then NFKC; prohibited
@@ -694,7 +743,9 @@ fn saslprep(text: &str) -> Result<String> {
         .collect();
     let normalized: String = mapped.nfkc().collect();
     ensure!(
-        !normalized.chars().any(|c| c.is_control() || ('\u{E000}'..='\u{F8FF}').contains(&c) || ('\u{FFF9}'..='\u{FFFD}').contains(&c)),
+        !normalized.chars().any(|c| c.is_control()
+            || ('\u{E000}'..='\u{F8FF}').contains(&c)
+            || ('\u{FFF9}'..='\u{FFFD}').contains(&c)),
         t!("sync-sasl-the-password-has-a-character-scram")
     );
     Ok(normalized)
@@ -756,8 +807,14 @@ impl ScramServer {
     /// The server-first-message for the client's first message.
     pub(crate) fn first(&mut self, client_first: &[u8]) -> Vec<u8> {
         let text = String::from_utf8(client_first.to_vec()).unwrap();
-        let bare = text.strip_prefix("n,,").expect("a GS2 header without binding");
-        let nonce = scram_fields(bare).into_iter().find(|(k, _)| *k == 'r').unwrap().1;
+        let bare = text
+            .strip_prefix("n,,")
+            .expect("a GS2 header without binding");
+        let nonce = scram_fields(bare)
+            .into_iter()
+            .find(|(k, _)| *k == 'r')
+            .unwrap()
+            .1;
         self.first_bare = bare.to_owned();
         self.server_first = format!(
             "r={nonce}server,s={},i={}",
@@ -776,13 +833,23 @@ impl ScramServer {
         let salted = |password: &str| hash.hi(password.as_bytes(), Self::SALT, Self::ITERATIONS);
         let client_key = hash.hmac(&salted(&self.password), b"Client Key");
         let signature = hash.hmac(&hash.digest(&client_key), auth.as_bytes());
-        let expected: Vec<u8> = client_key.iter().zip(&signature).map(|(k, s)| k ^ s).collect();
+        let expected: Vec<u8> = client_key
+            .iter()
+            .zip(&signature)
+            .map(|(k, s)| k ^ s)
+            .collect();
         if STANDARD.decode(proof).ok()? != expected {
             return None;
         }
         let signer = self.forged.as_deref().unwrap_or(&self.password);
         let server_key = hash.hmac(&salted(signer), b"Server Key");
-        Some(format!("v={}", STANDARD.encode(hash.hmac(&server_key, auth.as_bytes()))).into_bytes())
+        Some(
+            format!(
+                "v={}",
+                STANDARD.encode(hash.hmac(&server_key, auth.as_bytes()))
+            )
+            .into_bytes(),
+        )
     }
 }
 
@@ -916,26 +983,35 @@ mod tests {
     #[test]
     fn authzid_is_sent_only_when_set() -> Result<()> {
         // None: the RFC 7677 exchange byte for byte (`n,,`, `c=biws`).
-        let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil")).acting_as("");
+        let mut x =
+            Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil")).acting_as("");
         x.nonce = Some("rOprNGfwEbeRWgbNEkqO".into());
         assert_eq!(x.initial().unwrap(), b"n,,n=user,r=rOprNGfwEbeRWgbNEkqO");
         let answer = x.step(b"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")?;
         assert_eq!(answer, b"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=".to_vec());
         x.finish(Some(b"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="))?;
         // Set: `a=` with `=` and `,` escaped, and the header in `c=`.
-        let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil")).acting_as("shared=box,1");
+        let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil"))
+            .acting_as("shared=box,1");
         x.nonce = Some("abc".into());
         assert_eq!(x.initial().unwrap(), b"n,a=shared=3Dbox=2C1,n=user,r=abc");
         let answer = String::from_utf8(x.step(b"r=abcdef,s=QSXCR+Q6sek8bf92,i=4096")?)?;
-        assert!(answer.starts_with(&format!("c={},", STANDARD.encode("n,a=shared=3Dbox=2C1,"))), "{answer}");
+        assert!(
+            answer.starts_with(&format!("c={},", STANDARD.encode("n,a=shared=3Dbox=2C1,"))),
+            "{answer}"
+        );
         // With channel binding the header is the binding's, with `a=`.
         let mut c = credentials("user", "pencil");
         c.binding = vec![7; 32];
         let mut x = Exchange::new(Mechanism::ScramSha256Plus, c).acting_as("shared");
         x.nonce = Some("abc".into());
-        assert_eq!(x.initial().unwrap(), b"p=tls-server-end-point,a=shared,n=user,r=abc");
+        assert_eq!(
+            x.initial().unwrap(),
+            b"p=tls-server-end-point,a=shared,n=user,r=abc"
+        );
         // PLAIN: authzid NUL authcid NUL password.
-        let mut x = Exchange::new(Mechanism::Plain, credentials("ana", "secret")).acting_as("shared");
+        let mut x =
+            Exchange::new(Mechanism::Plain, credentials("ana", "secret")).acting_as("shared");
         assert_eq!(x.initial().unwrap(), b"shared\0ana\0secret");
         let mut x = Exchange::new(Mechanism::Plain, credentials("ana", "secret"));
         assert_eq!(x.initial().unwrap(), b"\0ana\0secret");
@@ -949,7 +1025,8 @@ mod tests {
         let mut x = Exchange::new(Mechanism::External, credentials("ana", "unused"));
         assert_eq!(x.initial().unwrap(), b"");
         x.finish(None)?;
-        let mut x = Exchange::new(Mechanism::External, credentials("ana", "unused")).acting_as("shared");
+        let mut x =
+            Exchange::new(Mechanism::External, credentials("ana", "unused")).acting_as("shared");
         assert_eq!(x.initial().unwrap(), b"shared");
         for order in [&PASSWORD_ORDER[..], &TOKEN_ORDER[..], &KERBEROS_ORDER[..]] {
             assert_eq!(Mechanism::choose_bound(order, ["EXTERNAL"], true), None);
@@ -1035,16 +1112,24 @@ mod tests {
     #[test]
     fn gs2_krb5_follows_rfc_5801() -> Result<()> {
         // Chosen over GSSAPI only with a channel binding to give.
-        assert_eq!(Mechanism::choose(&KERBEROS_ORDER, ["GSSAPI", "GS2-KRB5-PLUS"]), Some(Mechanism::Gssapi));
+        assert_eq!(
+            Mechanism::choose(&KERBEROS_ORDER, ["GSSAPI", "GS2-KRB5-PLUS"]),
+            Some(Mechanism::Gssapi)
+        );
         assert_eq!(
             Mechanism::choose_bound(&KERBEROS_ORDER, ["GSSAPI", "GS2-KRB5-PLUS"], true),
             Some(Mechanism::Gs2Krb5Plus)
         );
-        assert_eq!(Mechanism::choose(&KERBEROS_ORDER, ["gs2-krb5"]), Some(Mechanism::Gs2Krb5));
+        assert_eq!(
+            Mechanism::choose(&KERBEROS_ORDER, ["gs2-krb5"]),
+            Some(Mechanism::Gs2Krb5)
+        );
         // Framing: 0x60, length, Kerberos 5's OID, inner token.
         let inner = b"\x01\x00ap-req";
         let mut framed = vec![0x60, (11 + inner.len()) as u8];
-        framed.extend([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02]);
+        framed.extend([
+            0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02,
+        ]);
         framed.extend(inner);
         assert_eq!(unframed(&framed)?, inner);
         let mut long = vec![0x60, 0x81, (11 + inner.len()) as u8];
@@ -1085,7 +1170,10 @@ mod tests {
         c.binding = vec![9; 32];
         let mut x = Exchange::new(Mechanism::Gs2Krb5Plus, c).acting_as("shared");
         x.gss = Some(Box::new(Framed(framed.clone(), true)));
-        assert_eq!(x.initial().unwrap(), [b"p=tls-server-end-point,a=shared,".as_slice(), inner].concat());
+        assert_eq!(
+            x.initial().unwrap(),
+            [b"p=tls-server-end-point,a=shared,".as_slice(), inner].concat()
+        );
         // A server that can't prove itself, or accepts too early, fails.
         let mut x = Exchange::new(Mechanism::Gs2Krb5, credentials("ana", ""));
         x.gss = Some(Box::new(Framed(framed.clone(), false)));

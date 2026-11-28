@@ -36,14 +36,16 @@ use crate::manage::forwarding::{
 
 /// Proton Pass must be signed in to (again) before Pass can be asked.
 fn sign_in_needed() -> anyhow::Error {
-    anyhow::Error::new(PassSignInNeeded(t!("sync-proton-aliases-sign-in-to-proton-pass").into()))
+    anyhow::Error::new(PassSignInNeeded(
+        t!("sync-proton-aliases-sign-in-to-proton-pass").into(),
+    ))
 }
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures::future::BoxFuture;
 use protected_email_bridge::{
+    api::ApiClient,
     config::PassConfig,
     crypto::KeyRing,
-    api::ApiClient,
     gateway::AccountContext,
     pass::{
         self, KeySource, VaultClient, access,
@@ -72,11 +74,16 @@ impl<T> Passed<T> for protected_email_bridge::Result<T> {
                     .filter(|m| !m.is_empty())
                     .map(|m| m.join(", "))
                     .unwrap_or_else(|| "?".into());
-                anyhow!(t!("sync-proton-aliases-this-sign-in-has-no-pass-access", missing = missing))
+                anyhow!(t!(
+                    "sync-proton-aliases-this-sign-in-has-no-pass-access",
+                    missing = missing
+                ))
             } else if matches!(e, protected_email_bridge::Error::Deauthenticated)
                 || (status == Some(401) && super::pass_sign_in())
             {
-                anyhow::Error::new(PassSignInNeeded(t!("sync-proton-aliases-proton-ended-the-pass-session").into()))
+                anyhow::Error::new(PassSignInNeeded(
+                    t!("sync-proton-aliases-proton-ended-the-pass-session").into(),
+                ))
             } else if pass::needs_extra_password(&e) {
                 anyhow!(t!("sync-proton-aliases-pass-has-an-extra-password"))
             } else if pass::is_locked(&e) {
@@ -112,7 +119,9 @@ impl KeySource for Keys {
             .filter(|k| {
                 protected_email_bridge::crypto::parse_secret_key(k.private_key.as_bytes())
                     .is_ok_and(|s| {
-                        held.contains(&protected_email_bridge::keyops::fingerprint_lower(&s.to_public_key()))
+                        held.contains(&protected_email_bridge::keyops::fingerprint_lower(
+                            &s.to_public_key(),
+                        ))
                     })
             })
             .map(|k| k.id.clone())
@@ -145,17 +154,30 @@ fn text(v: &Value) -> String {
 fn proton_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 256
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'='))
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'='))
 }
 /// An alias's (share, item) from its id here. One of the account's own
 /// addresses has none: what is asked of it is Pass's alone.
 fn alias_ids(alias: &Alias) -> Result<(&str, &str)> {
-    ensure!(!alias.is_address(), t!("sync-proton-aliases-addresses-dont-have-that", email = alias.email));
+    ensure!(
+        !alias.is_address(),
+        t!(
+            "sync-proton-aliases-addresses-dont-have-that",
+            email = alias.email
+        )
+    );
     alias
         .id
         .split_once('.')
         .filter(|(s, i)| proton_id(s) && proton_id(i))
-        .with_context(|| t!("sync-proton-aliases-not-a-proton-alias", email = alias.email))
+        .with_context(|| {
+            t!(
+                "sync-proton-aliases-not-a-proton-alias",
+                email = alias.email
+            )
+        })
 }
 /// One of the account's own addresses' Proton id, from its id here.
 fn address_id(alias: &Alias) -> Result<&str> {
@@ -163,7 +185,12 @@ fn address_id(alias: &Alias) -> Result<&str> {
         .id
         .strip_prefix("addr.")
         .filter(|id| alias.is_address() && proton_id(id))
-        .with_context(|| t!("sync-proton-aliases-not-a-proton-alias", email = alias.email))
+        .with_context(|| {
+            t!(
+                "sync-proton-aliases-not-a-proton-alias",
+                email = alias.email
+            )
+        })
 }
 /// One of the account's own addresses as an alias: all but its original
 /// address and those being deleted.
@@ -183,7 +210,11 @@ fn address_alias(id: &str, email: &str, status: i64, kind: i64, name: &str) -> O
 /// A contact's (share, item, contact) from its id here.
 fn contact_ids(contact: &ReverseAlias) -> Result<(&str, &str, i64)> {
     let mut parts = contact.id.splitn(3, '.');
-    match (parts.next(), parts.next(), parts.next().and_then(|c| c.parse().ok())) {
+    match (
+        parts.next(),
+        parts.next(),
+        parts.next().and_then(|c| c.parse().ok()),
+    ) {
         (Some(s), Some(i), Some(c)) if proton_id(s) && proton_id(i) => Ok((s, i, c)),
         _ => bail!(t!("sync-proton-aliases-not-a-proton-contact")),
     }
@@ -194,7 +225,12 @@ fn contact_ids(contact: &ReverseAlias) -> Result<(&str, &str, i64)> {
 /// An alias item, as Pass lists it; `None` for other items, trashed ones
 /// and aliases that aren't the account's.
 fn alias_of(share: &str, item: &ItemRevision) -> Option<Alias> {
-    let email = item.alias_email.as_deref().unwrap_or_default().trim().to_lowercase();
+    let email = item
+        .alias_email
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     let owned = item.alias_owner != Some(false);
     (!email.is_empty() && proton_id(&item.item_id) && !item.is_trashed() && owned).then(|| Alias {
         id: format!("{share}.{}", item.item_id),
@@ -281,7 +317,11 @@ fn suffix_for<'a>(o: &'a palias::AliasOptions, suffix: Option<&str>) -> Option<&
             .suffixes
             .iter()
             .find(|s| s.suffix.eq_ignore_ascii_case(want))
-            .or_else(|| o.suffixes.iter().find(|s| domain(&s.suffix) == domain(want))),
+            .or_else(|| {
+                o.suffixes
+                    .iter()
+                    .find(|s| domain(&s.suffix) == domain(want))
+            }),
     }
     .filter(|s| !s.signed_suffix.is_empty())
 }
@@ -319,7 +359,11 @@ impl Session {
         }
         let api = self.ctx.client.clone();
         self.check_pass_scope(&api)?;
-        let vc = VaultClient::new(api, Arc::new(PassConfig::default()), Arc::new(Keys(self.ctx.clone())));
+        let vc = VaultClient::new(
+            api,
+            Arc::new(PassConfig::default()),
+            Arc::new(Keys(self.ctx.clone())),
+        );
         *pass = Some(vc.clone());
         Ok(vc)
     }
@@ -332,7 +376,8 @@ impl Session {
         if pass.is_some() {
             return Ok(());
         }
-        let config = super::pass_config().with_context(|| t!("sync-proton-this-build-has-no-pass-registration"))?;
+        let config = super::pass_config()
+            .with_context(|| t!("sync-proton-this-build-has-no-pass-registration"))?;
         if saved.uid.is_empty() || saved.refresh_token.is_empty() {
             return Err(sign_in_needed());
         }
@@ -340,13 +385,19 @@ impl Session {
         let slot = self.pass_tokens.clone();
         block_on(async {
             api.set_tokens(saved.tokens()).await;
-            api.set_token_listener(Arc::new(move |t: &protected_email_bridge::api::SessionTokens| {
-                *slot.lock().unwrap() = Some(t.clone());
-            }))
+            api.set_token_listener(Arc::new(
+                move |t: &protected_email_bridge::api::SessionTokens| {
+                    *slot.lock().unwrap() = Some(t.clone());
+                },
+            ))
             .await;
         });
         self.check_pass_scope(&api)?;
-        *pass = Some(VaultClient::new(api, Arc::new(PassConfig::default()), Arc::new(Keys(self.ctx.clone()))));
+        *pass = Some(VaultClient::new(
+            api,
+            Arc::new(PassConfig::default()),
+            Arc::new(Keys(self.ctx.clone())),
+        ));
         Ok(())
     }
     /// Forgets the Pass session in use and what it opened, before another
@@ -355,7 +406,8 @@ impl Session {
         *self.pass.lock().unwrap() = None;
         *self.pass_vault.lock().unwrap() = None;
         *self.pass_tokens.lock().unwrap() = None;
-        self.pass_unlocked.store(false, std::sync::atomic::Ordering::Release);
+        self.pass_unlocked
+            .store(false, std::sync::atomic::Ordering::Release);
     }
     /// New tokens of the Pass session, to save, if Proton issued any since
     /// the last call.
@@ -384,7 +436,11 @@ impl Session {
         bail!(t!(
             "sync-proton-aliases-this-registration-has-no-pass-access",
             app = api.config().app_version_header(),
-            scopes = if have.is_empty() { "—".to_owned() } else { have.join(", ") }
+            scopes = if have.is_empty() {
+                "—".to_owned()
+            } else {
+                have.join(", ")
+            }
         ))
     }
     /// Verifies Pass's extra password, which an account can protect Pass
@@ -402,7 +458,10 @@ impl Session {
             self.pass_unlocked.store(true, Ordering::Release);
             return Ok(());
         }
-        match block_on(access::verify_extra_password(&api, extra_password.as_bytes())) {
+        match block_on(access::verify_extra_password(
+            &api,
+            extra_password.as_bytes(),
+        )) {
             Ok(()) => {
                 self.pass_unlocked.store(true, Ordering::Release);
                 Ok(())
@@ -439,7 +498,9 @@ impl Session {
     }
     /// The vault new aliases go in, if the account has one.
     fn existing_vault(&self) -> Result<Option<Share>> {
-        Ok(pick_vault(block_on(pshares::list(&self.pass_api()?)).passed()?))
+        Ok(pick_vault(
+            block_on(pshares::list(&self.pass_api()?)).passed()?,
+        ))
     }
     /// The vault new aliases go in, opened; made, as Proton's apps do, when
     /// the account has none. Remembered for the session.
@@ -481,7 +542,8 @@ impl Session {
         let mut out = Vec::new();
         for share in self.vault_shares()? {
             let items = block_on(pitems::list(api, &share, true)).passed()?;
-            let mut aliases: Vec<Alias> = items.iter().filter_map(|i| alias_of(&share, i)).collect();
+            let mut aliases: Vec<Alias> =
+                items.iter().filter_map(|i| alias_of(&share, i)).collect();
             // Details in bulk; an alias is still listed without them.
             let ids: Vec<String> = aliases
                 .iter()
@@ -519,7 +581,11 @@ impl Session {
     pub fn proton_alias_profile(&self) -> (String, String) {
         let _ = self.pass_register();
         let user = self.ctx.user();
-        let name = if user.display_name.is_empty() { user.email.clone() } else { user.display_name.clone() };
+        let name = if user.display_name.is_empty() {
+            user.email.clone()
+        } else {
+            user.display_name.clone()
+        };
         let default = self
             .pass_api()
             .ok()
@@ -547,12 +613,19 @@ impl Session {
         let vc = self.vault_client()?;
         let share = self.alias_vault(&vc)?;
         let revision = if new.domain.is_none() && new.prefix.is_empty() && new.format.is_none() {
-            let name = if new.note.is_empty() { "Alias" } else { new.note.as_str() };
+            let name = if new.note.is_empty() {
+                "Alias"
+            } else {
+                new.note.as_str()
+            };
             block_on(vc.create_random_alias(&share, name, &new.note)).passed()?
         } else {
             // Suffixes are signed for ten minutes, so sign one now.
             let o = block_on(palias::options(&self.pass_api()?, &share)).passed()?;
-            ensure!(o.can_create_alias, t!("sync-proton-aliases-proton-wont-make-more-aliases"));
+            ensure!(
+                o.can_create_alias,
+                t!("sync-proton-aliases-proton-wont-make-more-aliases")
+            );
             let suffix = suffix_for(&o, new.domain.as_deref())
                 .with_context(|| t!("sync-proton-aliases-proton-no-longer-offers-that-domain"))?;
             let mailbox = mailbox_id(&o, new.mailbox.as_deref())
@@ -633,7 +706,9 @@ impl Session {
         if alias.is_address() {
             let id = address_id(alias)?;
             return match block_on(addresses::get(&self.ctx.client, id)) {
-                Ok(a) => Ok(a.status != protected_email_bridge::api::types::address_status::DELETING),
+                Ok(a) => {
+                    Ok(a.status != protected_email_bridge::api::types::address_status::DELETING)
+                }
                 Err(e) if pass::is_gone(&e) => Ok(false),
                 Err(e) => Err(e).passed(),
             };
@@ -650,7 +725,12 @@ impl Session {
     pub fn set_proton_alias_enabled(&self, alias: &Alias, enabled: bool) -> Result<()> {
         if alias.is_address() {
             let id = address_id(alias)?;
-            block_on(protected_email_bridge::manage::addresses::set_enabled(&self.ctx.client, id, enabled)).passed()?;
+            block_on(protected_email_bridge::manage::addresses::set_enabled(
+                &self.ctx.client,
+                id,
+                enabled,
+            ))
+            .passed()?;
             self.reload_addresses();
             return Ok(());
         }
@@ -666,13 +746,24 @@ impl Session {
     pub fn set_proton_alias_name(&self, alias: &Alias, name: &str) -> Result<()> {
         if alias.is_address() {
             let id = address_id(alias)?;
-            block_on(protected_email_bridge::mobile::core::update_address(&self.ctx.client, id, Some(name.trim()), None))
-                .passed()?;
+            block_on(protected_email_bridge::mobile::core::update_address(
+                &self.ctx.client,
+                id,
+                Some(name.trim()),
+                None,
+            ))
+            .passed()?;
             self.reload_addresses();
             return Ok(());
         }
         let (share, item) = alias_ids(alias)?;
-        block_on(palias::set_name(&self.pass_api()?, share, item, name.trim())).passed()
+        block_on(palias::set_name(
+            &self.pass_api()?,
+            share,
+            item,
+            name.trim(),
+        ))
+        .passed()
     }
     /// Pins the alias's item, which Pass lists first, or unpins it.
     pub fn set_proton_alias_pinned(&self, alias: &Alias, pinned: bool) -> Result<()> {
@@ -683,7 +774,10 @@ impl Session {
     /// Chooses the mailboxes the alias forwards to.
     pub fn set_proton_alias_mailboxes(&self, alias: &Alias, ids: &[String]) -> Result<()> {
         let (share, item) = alias_ids(alias)?;
-        ensure!(!ids.is_empty(), t!("sync-forwarding-an-alias-needs-somewhere-to-forward"));
+        ensure!(
+            !ids.is_empty(),
+            t!("sync-forwarding-an-alias-needs-somewhere-to-forward")
+        );
         let ids = ids
             .iter()
             .map(|id| id.parse::<i64>())
@@ -716,7 +810,8 @@ impl Session {
         let vc = self.vault_client()?;
         block_on(async {
             let revision = pitems::get(&vc.api, share, item).await?.revision;
-            vc.delete_items(share, &[(item.to_owned(), revision)], true).await
+            vc.delete_items(share, &[(item.to_owned(), revision)], true)
+                .await
         })
         .passed()
     }
@@ -741,9 +836,19 @@ impl Session {
     pub fn add_proton_alias_contact(&self, alias: &Alias, address: &str) -> Result<ReverseAlias> {
         let (share, item) = alias_ids(alias)?;
         let address = address.trim();
-        match block_on(palias::create_contact(&self.pass_api()?, share, item, address, None)) {
-            Ok(c) => contact_of(share, item, &c)
-                .with_context(|| t!("sync-proton-aliases-proton-didnt-give-a-reverse-alias", contact = address)),
+        match block_on(palias::create_contact(
+            &self.pass_api()?,
+            share,
+            item,
+            address,
+            None,
+        )) {
+            Ok(c) => contact_of(share, item, &c).with_context(|| {
+                t!(
+                    "sync-proton-aliases-proton-didnt-give-a-reverse-alias",
+                    contact = address
+                )
+            }),
             // Already a contact: Pass refuses to make it again.
             Err(e) => {
                 let e = anyhow::Error::from(e);
@@ -758,8 +863,14 @@ impl Session {
     /// blocked now.
     pub fn toggle_proton_alias_contact(&self, contact: &ReverseAlias) -> Result<bool> {
         let (share, item, id) = contact_ids(contact)?;
-        let c = block_on(palias::set_contact_blocked(&self.pass_api()?, share, item, id, !contact.blocked))
-            .passed()?;
+        let c = block_on(palias::set_contact_blocked(
+            &self.pass_api()?,
+            share,
+            item,
+            id,
+            !contact.blocked,
+        ))
+        .passed()?;
         Ok(c.blocked)
     }
     /// Deletes a contact and its reverse alias.
@@ -789,11 +900,14 @@ mod tests {
         assert_eq!(a.email, "shop.cat@passinbox.com");
         assert!(!a.enabled, "flag 4 turns it off");
         assert!(a.pinned);
-        add_details(&mut a, &json!({
-            "Email": "shop.cat@passinbox.com", "Note": "store", "Name": "Jo",
-            "Mailboxes": [{"ID": 3, "Email": "me@proton.me"}],
-            "Stats": {"ForwardedEmails": 2, "RepliedEmails": 1, "BlockedEmails": 0}
-        }));
+        add_details(
+            &mut a,
+            &json!({
+                "Email": "shop.cat@passinbox.com", "Note": "store", "Name": "Jo",
+                "Mailboxes": [{"ID": 3, "Email": "me@proton.me"}],
+                "Stats": {"ForwardedEmails": 2, "RepliedEmails": 1, "BlockedEmails": 0}
+            }),
+        );
         assert_eq!((a.note.as_str(), a.name.as_str()), ("store", "Jo"));
         assert_eq!(a.mailboxes, ["3"]);
         assert_eq!(a.stats.summary(), "2 forwarded · 1 replied");
@@ -801,10 +915,31 @@ mod tests {
 
         // Not aliases, trashed, someone else's, or unsafe in a path.
         assert!(alias_of("S1", &revision(json!({"ItemID": "x", "State": 1}))).is_none());
-        assert!(alias_of("S1", &revision(json!({"ItemID": "x", "AliasEmail": "a@b.c", "State": 2}))).is_none());
-        assert!(alias_of("S1", &revision(json!({"ItemID": "x", "AliasEmail": "a@b.c", "AliasOwner": false}))).is_none());
-        assert!(alias_of("S1", &revision(json!({"ItemID": "../x", "AliasEmail": "a@b.c"}))).is_none());
-        let bad = Alias { id: "S1.x/y".into(), ..Alias::default() };
+        assert!(
+            alias_of(
+                "S1",
+                &revision(json!({"ItemID": "x", "AliasEmail": "a@b.c", "State": 2}))
+            )
+            .is_none()
+        );
+        assert!(
+            alias_of(
+                "S1",
+                &revision(json!({"ItemID": "x", "AliasEmail": "a@b.c", "AliasOwner": false}))
+            )
+            .is_none()
+        );
+        assert!(
+            alias_of(
+                "S1",
+                &revision(json!({"ItemID": "../x", "AliasEmail": "a@b.c"}))
+            )
+            .is_none()
+        );
+        let bad = Alias {
+            id: "S1.x/y".into(),
+            ..Alias::default()
+        };
         assert!(alias_ids(&bad).is_err());
     }
 
@@ -821,9 +956,15 @@ mod tests {
         assert_eq!(c.address, "ra+ana@passinbox.com");
         assert!(c.blocked);
         let stats = c.stats.unwrap();
-        assert_eq!((stats.received_recent, stats.sent_recent, stats.partial), (3, 1, true));
+        assert_eq!(
+            (stats.received_recent, stats.sent_recent, stats.partial),
+            (3, 1, true)
+        );
         assert_eq!(contact_ids(&c).unwrap(), ("S", "I", 9));
-        let bad = ReverseAlias { id: "S.I.x".into(), ..ReverseAlias::default() };
+        let bad = ReverseAlias {
+            id: "S.I.x".into(),
+            ..ReverseAlias::default()
+        };
         assert!(contact_ids(&bad).is_err());
 
         let options: palias::AliasOptions = serde_json::from_value(json!({"CanCreateAlias": false, "Suffixes": [
@@ -836,7 +977,10 @@ mod tests {
         assert_eq!(got.domains[0].kind, DomainKind::Custom);
         assert_eq!(got.domains[1].kind, DomainKind::Shared);
         let signed = |want| suffix_for(&options, want).map(|s| s.signed_suffix.as_str());
-        assert_eq!(signed(Some(".dog@passinbox.com")), Some(".cat@passinbox.com.Y"));
+        assert_eq!(
+            signed(Some(".dog@passinbox.com")),
+            Some(".cat@passinbox.com.Y")
+        );
         assert_eq!(signed(None), Some("@me.org.X"));
         assert_eq!(mailbox_id(&options, Some("B@proton.me")), Some(2));
         assert_eq!(mailbox_id(&options, None), Some(1));
@@ -852,12 +996,30 @@ mod tests {
         assert_eq!(custom.name, "Jo");
         assert_eq!(address_id(&custom).unwrap(), "a1");
         assert!(alias_ids(&custom).is_err(), "an address isn't a Pass item");
-        assert!(!address_alias("a2", "x@pm.me", 0, 4, "").unwrap().enabled, "off");
-        assert!(address_alias("a3", "me@proton.me", 1, 1, "").is_none(), "the original is left out");
-        assert!(address_alias("a4", "old@proton.me", 2, 2, "").is_none(), "being deleted");
-        assert!(address_alias("../a5", "x@proton.me", 1, 2, "").is_none(), "unsafe in a path");
-        let pass_alias = Alias { id: "addr.a1".into(), ..Alias::default() };
-        assert!(address_id(&pass_alias).is_err(), "only addresses have address ids");
+        assert!(
+            !address_alias("a2", "x@pm.me", 0, 4, "").unwrap().enabled,
+            "off"
+        );
+        assert!(
+            address_alias("a3", "me@proton.me", 1, 1, "").is_none(),
+            "the original is left out"
+        );
+        assert!(
+            address_alias("a4", "old@proton.me", 2, 2, "").is_none(),
+            "being deleted"
+        );
+        assert!(
+            address_alias("../a5", "x@proton.me", 1, 2, "").is_none(),
+            "unsafe in a path"
+        );
+        let pass_alias = Alias {
+            id: "addr.a1".into(),
+            ..Alias::default()
+        };
+        assert!(
+            address_id(&pass_alias).is_err(),
+            "only addresses have address ids"
+        );
     }
 
     #[test]
@@ -876,7 +1038,10 @@ mod tests {
             share("main", 1, true, true),
         ]);
         assert_eq!(picked.unwrap().share_id, "main");
-        let picked = pick_vault(vec![share("theirs", 1, false, false), share("mine", 1, true, false)]);
+        let picked = pick_vault(vec![
+            share("theirs", 1, false, false),
+            share("mine", 1, true, false),
+        ]);
         assert_eq!(picked.unwrap().share_id, "mine");
         assert!(pick_vault(vec![]).is_none());
     }

@@ -25,14 +25,31 @@ pub trait RevocationFetcher {
 /// vouches for them. A host given as an address on this computer or its
 /// network is refused, as for any address a stranger's certificate chose.
 pub fn checked_url(url: &str) -> Result<url::Url> {
-    let parsed = url::Url::parse(url).with_context(|| t!("manage-smime-revocation-isnt-a-valid-address", url = format!("{:?}", url)))?;
+    let parsed = url::Url::parse(url).with_context(|| {
+        t!(
+            "manage-smime-revocation-isnt-a-valid-address",
+            url = format!("{:?}", url)
+        )
+    })?;
     ensure!(
         matches!(parsed.scheme(), "http" | "https"),
-        t!("manage-smime-revocation-revocation-is-fetched-over-http-only", scheme = parsed.scheme())
+        t!(
+            "manage-smime-revocation-revocation-is-fetched-over-http-only",
+            scheme = parsed.scheme()
+        )
     );
-    ensure!(parsed.host().is_some(), t!("manage-smime-revocation-names-no-server", url = format!("{:?}", url)));
+    ensure!(
+        parsed.host().is_some(),
+        t!(
+            "manage-smime-revocation-names-no-server",
+            url = format!("{:?}", url)
+        )
+    );
     if crate::sync::public_net::reaches_inside(&parsed) {
-        bail!(t!("manage-smime-revocation-is-on-a-local-network", url = format!("{:?}", url)));
+        bail!(t!(
+            "manage-smime-revocation-is-on-a-local-network",
+            url = format!("{:?}", url)
+        ));
     }
     Ok(parsed)
 }
@@ -42,7 +59,10 @@ fn bounded(reader: impl std::io::Read, limit: u64) -> Result<Vec<u8>> {
     use std::io::Read as _;
     let mut bytes = Vec::new();
     reader.take(limit + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= limit, t!("manage-smime-revocation-the-revocation-servers-answer-is-too"));
+    ensure!(
+        bytes.len() as u64 <= limit,
+        t!("manage-smime-revocation-the-revocation-servers-answer-is-too")
+    );
     Ok(bytes)
 }
 
@@ -73,9 +93,18 @@ impl HttpFetcher {
     }
     fn body(&self, url: &str, response: reqwest::blocking::Response) -> Result<Vec<u8>> {
         let status = response.status();
-        ensure!(status.is_success(), t!("manage-smime-revocation-answered", url = url, status = status));
+        ensure!(
+            status.is_success(),
+            t!(
+                "manage-smime-revocation-answered",
+                url = url,
+                status = status
+            )
+        );
         if response.content_length().is_some_and(|n| n > MAX_RESPONSE) {
-            bail!(t!("manage-smime-revocation-the-revocation-servers-answer-is-too"));
+            bail!(t!(
+                "manage-smime-revocation-the-revocation-servers-answer-is-too"
+            ));
         }
         bounded(response, MAX_RESPONSE)
     }
@@ -84,7 +113,11 @@ impl HttpFetcher {
 impl RevocationFetcher for HttpFetcher {
     fn get(&self, url: &str) -> Result<Vec<u8>> {
         let at = checked_url(url)?;
-        let response = self.client.get(at).send().with_context(|| t!("manage-smime-revocation-couldnt-fetch", url = url))?;
+        let response = self
+            .client
+            .get(at)
+            .send()
+            .with_context(|| t!("manage-smime-revocation-couldnt-fetch", url = url))?;
         self.body(url, response)
     }
     fn post_ocsp(&self, url: &str, der: &[u8]) -> Result<Vec<u8>> {
@@ -151,16 +184,23 @@ pub fn current_from(
     now: i64,
 ) -> bool {
     let same_name = crl.issuer_name().to_der().ok() == issuer.subject_name().to_der().ok();
-    let signed = issuer.public_key().is_ok_and(|key| crl.verify(&key).unwrap_or(false));
+    let signed = issuer
+        .public_key()
+        .is_ok_and(|key| crl.verify(&key).unwrap_or(false));
     let issued = unix(crl.last_update()).is_some_and(|this| this <= now + CRL_SLACK);
-    let fresh = crl.next_update().and_then(unix).is_some_and(|next| now < next);
+    let fresh = crl
+        .next_update()
+        .and_then(unix)
+        .is_some_and(|next| now < next);
     same_name && signed && issued && fresh && signs_crls(issuer)
 }
 
 /// RFC 5280 §4.2.1.3: an issuer whose key usage is given signs lists only
 /// with cRLSign among it.
 fn signs_crls(issuer: &openssl::x509::X509Ref) -> bool {
-    let Ok(der) = issuer.to_der() else { return false };
+    let Ok(der) = issuer.to_der() else {
+        return false;
+    };
     let Ok((_, cert)) = x509_parser::parse_x509_certificate(&der) else {
         return false;
     };
@@ -200,16 +240,17 @@ pub enum Scope {
 pub fn scope(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url: &str) -> Scope {
     use x509_parser::extensions::{DistributionPointName, GeneralName, ParsedExtension};
     use x509_parser::oid_registry::{
-        OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER, OID_X509_EXT_CRL_NUMBER, OID_X509_EXT_DELTA_CRL_INDICATOR,
-        OID_X509_EXT_ISSUER_DISTRIBUTION_POINT,
+        OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER, OID_X509_EXT_CRL_NUMBER,
+        OID_X509_EXT_DELTA_CRL_INDICATOR, OID_X509_EXT_ISSUER_DISTRIBUTION_POINT,
     };
     let unrelated = |why: &str| Scope::Unrelated(why.to_owned());
     let (Ok(cert_der), Ok(crl_der)) = (cert.to_der(), crl.to_der()) else {
         return unrelated(t!("manage-smime-revocation-list-unreadable"));
     };
-    let (Ok((_, cert)), Ok((_, crl))) =
-        (x509_parser::parse_x509_certificate(&cert_der), x509_parser::parse_x509_crl(&crl_der))
-    else {
+    let (Ok((_, cert)), Ok((_, crl))) = (
+        x509_parser::parse_x509_certificate(&cert_der),
+        x509_parser::parse_x509_crl(&crl_der),
+    ) else {
         return unrelated(t!("manage-smime-revocation-list-unreadable"));
     };
     // The certificate's distribution points, and the one `url` is in.
@@ -221,7 +262,11 @@ pub fn scope(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url
             _ => None,
         })
         .unwrap_or_default();
-    let names_url = |names: &[GeneralName]| names.iter().any(|n| matches!(n, GeneralName::URI(u) if *u == url));
+    let names_url = |names: &[GeneralName]| {
+        names
+            .iter()
+            .any(|n| matches!(n, GeneralName::URI(u) if *u == url))
+    };
     let point = points.iter().find(|p| {
         matches!(&p.distribution_point, Some(DistributionPointName::FullName(names)) if names_url(names))
     });
@@ -241,7 +286,8 @@ pub fn scope(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url
             }
             continue;
         }
-        let known = ext.oid == OID_X509_EXT_CRL_NUMBER || ext.oid == OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER;
+        let known =
+            ext.oid == OID_X509_EXT_CRL_NUMBER || ext.oid == OID_X509_EXT_AUTHORITY_KEY_IDENTIFIER;
         // §5.2: a list with a critical extension not understood isn't used.
         if ext.critical && !known {
             return unrelated(t!("manage-smime-revocation-list-unsupported"));
@@ -252,7 +298,10 @@ pub fn scope(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url
             return unrelated(t!("manage-smime-revocation-list-indirect"));
         }
         let ca = cert.is_ca();
-        if idp.only_contains_attribute_certs || (idp.only_contains_ca_certs && !ca) || (idp.only_contains_user_certs && ca) {
+        if idp.only_contains_attribute_certs
+            || (idp.only_contains_ca_certs && !ca)
+            || (idp.only_contains_user_certs && ca)
+        {
             return unrelated(t!("manage-smime-revocation-list-for-other-certificates"));
         }
         match &idp.distribution_point {
@@ -278,7 +327,11 @@ pub fn scope(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url
         }
         partial |= idp.only_some_reasons.is_some();
     }
-    if partial { Scope::Partial } else { Scope::Complete }
+    if partial {
+        Scope::Partial
+    } else {
+        Scope::Complete
+    }
 }
 
 /// What `crl`, current and its issuer's, says of `cert` (fetched from
@@ -287,12 +340,19 @@ pub fn scope(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url
 fn judged(cert: &openssl::x509::X509Ref, crl: &openssl::x509::X509CrlRef, url: &str) -> Status {
     let scope = scope(cert, crl, url);
     if let Scope::Unrelated(why) = scope {
-        return Status::Unknown(t!("manage-smime-revocation-list-doesnt-apply", url = url, why = why));
+        return Status::Unknown(t!(
+            "manage-smime-revocation-list-doesnt-apply",
+            url = url,
+            why = why
+        ));
     }
     match crl.get_by_cert(&cert.to_owned()) {
         openssl::x509::CrlStatus::Revoked(_) => Status::Revoked,
         _ if scope == Scope::Complete => Status::Good,
-        _ => Status::Unknown(t!("manage-smime-revocation-list-only-some-reasons", url = url)),
+        _ => Status::Unknown(t!(
+            "manage-smime-revocation-list-only-some-reasons",
+            url = url
+        )),
     }
 }
 
@@ -309,7 +369,12 @@ impl CrlCache {
         self.folder.join(format!("{name}.pem"))
     }
     /// The list kept for `url`, if it is `issuer`'s and still current.
-    pub fn fresh(&self, url: &str, issuer: &openssl::x509::X509Ref, now: i64) -> Option<openssl::x509::X509Crl> {
+    pub fn fresh(
+        &self,
+        url: &str,
+        issuer: &openssl::x509::X509Ref,
+        now: i64,
+    ) -> Option<openssl::x509::X509Crl> {
         let pem = std::fs::read(self.path(url)).ok()?;
         let crl = openssl::x509::X509Crl::from_pem(&pem).ok()?;
         current_from(&crl, issuer, now).then_some(crl)
@@ -344,9 +409,15 @@ pub fn crl_status(
     fetcher: Option<&dyn RevocationFetcher>,
     now: i64,
 ) -> Status {
-    let urls = if urls.is_empty() { crl_urls(cert) } else { urls.to_vec() };
+    let urls = if urls.is_empty() {
+        crl_urls(cert)
+    } else {
+        urls.to_vec()
+    };
     if urls.is_empty() {
-        return Status::Unknown(t!("manage-smime-revocation-its-certificate-names-no-revocation-list").into());
+        return Status::Unknown(
+            t!("manage-smime-revocation-its-certificate-names-no-revocation-list").into(),
+        );
     }
     let mut why = None;
     for url in &urls {
@@ -358,11 +429,13 @@ pub fn crl_status(
         }
     }
     let Some(fetcher) = fetcher else {
-        return Status::Unknown(
-            why.unwrap_or_else(|| t!("manage-smime-revocation-its-revocation-list-hasnt-been-fetched").into()),
-        );
+        return Status::Unknown(why.unwrap_or_else(|| {
+            t!("manage-smime-revocation-its-revocation-list-hasnt-been-fetched").into()
+        }));
     };
-    let mut why = String::from(t!("manage-smime-revocation-no-revocation-list-could-be-fetched"));
+    let mut why = String::from(t!(
+        "manage-smime-revocation-no-revocation-list-could-be-fetched"
+    ));
     for url in &urls {
         match fetcher.get(url).and_then(|bytes| parse_crl(&bytes)) {
             Ok(crl) if current_from(&crl, issuer, now) => {
@@ -377,7 +450,12 @@ pub fn crl_status(
                     known => return known,
                 }
             }
-            Ok(_) => why = t!("manage-smime-revocation-gave-a-list-its-issuer-didnt", url = url),
+            Ok(_) => {
+                why = t!(
+                    "manage-smime-revocation-gave-a-list-its-issuer-didnt",
+                    url = url
+                )
+            }
             Err(e) => why = format!("{e:#}"),
         }
     }
@@ -388,7 +466,12 @@ pub fn crl_status(
 /// RFC 5280 §4.2.2.1, id-ad-ocsp), over HTTP.
 pub fn ocsp_urls(cert: &openssl::x509::X509Ref) -> Vec<String> {
     cert.ocsp_responders()
-        .map(|list| list.iter().map(|u| u.to_string()).filter(|u| checked_url(u).is_ok()).collect())
+        .map(|list| {
+            list.iter()
+                .map(|u| u.to_string())
+                .filter(|u| checked_url(u).is_ok())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -410,7 +493,9 @@ pub fn ocsp_status(
     url: &str,
     fetcher: &dyn RevocationFetcher,
 ) -> Status {
-    use openssl::ocsp::{OcspCertId, OcspCertStatus, OcspFlag, OcspRequest, OcspResponse, OcspResponseStatus};
+    use openssl::ocsp::{
+        OcspCertId, OcspCertStatus, OcspFlag, OcspRequest, OcspResponse, OcspResponseStatus,
+    };
     let unknown = |why: &str| Status::Unknown(format!("{url}: {why}"));
     let id = || OcspCertId::from_cert(openssl::hash::MessageDigest::sha1(), cert, issuer);
     let request = (|| -> Result<Vec<u8>> {
@@ -426,7 +511,9 @@ pub fn ocsp_status(
         Err(e) => return Status::Unknown(format!("{e:#}")),
     };
     let Ok(response) = OcspResponse::from_der(&answer) else {
-        return unknown(t!("manage-smime-revocation-the-answer-isnt-an-ocsp-response"));
+        return unknown(t!(
+            "manage-smime-revocation-the-answer-isnt-an-ocsp-response"
+        ));
     };
     if response.status() != OcspResponseStatus::SUCCESSFUL {
         return unknown(t!("manage-smime-revocation-the-responder-couldnt-answer"));
@@ -451,15 +538,22 @@ pub fn ocsp_status(
         return unknown(t!("manage-smime-revocation-the-request-couldnt-be-made"));
     };
     let Some(status) = basic.find_status(&id) else {
-        return unknown(t!("manage-smime-revocation-the-answer-isnt-about-this-certificate"));
+        return unknown(t!(
+            "manage-smime-revocation-the-answer-isnt-about-this-certificate"
+        ));
     };
-    if status.check_validity(OCSP_SLACK, Some(OCSP_MAX_AGE)).is_err() {
+    if status
+        .check_validity(OCSP_SLACK, Some(OCSP_MAX_AGE))
+        .is_err()
+    {
         return unknown(t!("manage-smime-revocation-the-answer-is-out-of-date"));
     }
     match status.status {
         OcspCertStatus::GOOD => Status::Good,
         OcspCertStatus::REVOKED => Status::Revoked,
-        _ => unknown(t!("manage-smime-revocation-the-responder-doesnt-know-this-certificate")),
+        _ => unknown(t!(
+            "manage-smime-revocation-the-responder-doesnt-know-this-certificate"
+        )),
     }
 }
 
@@ -503,14 +597,20 @@ pub struct FakeFetcher {
 impl FakeFetcher {
     pub fn with(answers: &[(&str, Vec<u8>)]) -> Self {
         Self {
-            answers: answers.iter().map(|(u, b)| ((*u).to_owned(), b.clone())).collect(),
+            answers: answers
+                .iter()
+                .map(|(u, b)| ((*u).to_owned(), b.clone()))
+                .collect(),
             ..Self::default()
         }
     }
     fn answer(&self, url: &str) -> Result<Vec<u8>> {
         checked_url(url)?;
         self.asked.lock().unwrap().push(url.to_owned());
-        self.answers.get(url).cloned().with_context(|| format!("Couldn't fetch {url}."))
+        self.answers
+            .get(url)
+            .cloned()
+            .with_context(|| format!("Couldn't fetch {url}."))
     }
 }
 
@@ -533,7 +633,12 @@ mod tests {
     fn revocation_urls_are_http_or_https_only() {
         assert!(checked_url("http://crl.example.com/ca.crl").is_ok());
         assert!(checked_url("https://ocsp.example.com/").is_ok());
-        for refused in ["ldap://ldap.example.com/cn=CA?certificateRevocationList", "file:///etc/passwd", "ftp://example.com/ca.crl", "not a url"] {
+        for refused in [
+            "ldap://ldap.example.com/cn=CA?certificateRevocationList",
+            "file:///etc/passwd",
+            "ftp://example.com/ca.crl",
+            "not a url",
+        ] {
             assert!(checked_url(refused).is_err(), "{refused}");
         }
         let fake = FakeFetcher::with(&[("http://crl.example.com/ca.crl", b"crl".to_vec())]);
@@ -551,11 +656,15 @@ mod tests {
         openssl::x509::X509::from_pem(&fixture(name)).unwrap()
     }
     fn der_of(pem: &str) -> Vec<u8> {
-        openssl::x509::X509Crl::from_pem(&fixture(pem)).unwrap().to_der().unwrap()
+        openssl::x509::X509Crl::from_pem(&fixture(pem))
+            .unwrap()
+            .to_der()
+            .unwrap()
     }
     fn cache() -> CrlCache {
         CrlCache {
-            folder: std::env::temp_dir().join(format!("picacho-crl-cache-{}", uuid::Uuid::new_v4())),
+            folder: std::env::temp_dir()
+                .join(format!("picacho-crl-cache-{}", uuid::Uuid::new_v4())),
         }
     }
     const URL: &str = "http://crl.example.org/ca.crl";
@@ -569,17 +678,26 @@ mod tests {
         let urls = [URL.to_owned()];
         let revoking = FakeFetcher::with(&[(URL, der_of("crl-bo-revoked.pem"))]);
         let kept = cache();
-        assert_eq!(crl_status(&bo, &ca, &urls, &kept, Some(&revoking), now), Status::Revoked);
+        assert_eq!(
+            crl_status(&bo, &ca, &urls, &kept, Some(&revoking), now),
+            Status::Revoked
+        );
         assert_eq!(revoking.asked.lock().unwrap().len(), 1);
         // Kept: Ana is checked against the same list without a fetch.
         assert_eq!(crl_status(&ana, &ca, &urls, &kept, None, now), Status::Good);
         assert_eq!(revoking.asked.lock().unwrap().len(), 1);
         // An empty list: good.
         let empty = FakeFetcher::with(&[(URL, der_of("crl-empty.pem"))]);
-        assert_eq!(crl_status(&bo, &ca, &urls, &cache(), Some(&empty), now), Status::Good);
+        assert_eq!(
+            crl_status(&bo, &ca, &urls, &cache(), Some(&empty), now),
+            Status::Good
+        );
         // PEM, as some servers send it, is read too.
         let pem = FakeFetcher::with(&[(URL, fixture("crl-bo-revoked.pem"))]);
-        assert_eq!(crl_status(&bo, &ca, &urls, &cache(), Some(&pem), now), Status::Revoked);
+        assert_eq!(
+            crl_status(&bo, &ca, &urls, &cache(), Some(&pem), now),
+            Status::Revoked
+        );
         let _ = std::fs::remove_dir_all(&kept.folder);
     }
 
@@ -592,18 +710,33 @@ mod tests {
         let urls = [URL.to_owned()];
         let revoking = FakeFetcher::with(&[(URL, der_of("crl-bo-revoked.pem"))]);
         // Ana isn't the list's issuer: its signature doesn't check out.
-        assert!(matches!(crl_status(&bo, &ana, &urls, &cache(), Some(&revoking), now), Status::Unknown(_)));
+        assert!(matches!(
+            crl_status(&bo, &ana, &urls, &cache(), Some(&revoking), now),
+            Status::Unknown(_)
+        ));
         // Far in the future, the list is past its nextUpdate.
         let later = now + 200 * 365 * 86_400;
-        assert!(matches!(crl_status(&bo, &ca, &urls, &cache(), Some(&revoking), later), Status::Unknown(_)));
+        assert!(matches!(
+            crl_status(&bo, &ca, &urls, &cache(), Some(&revoking), later),
+            Status::Unknown(_)
+        ));
         // Nothing answers.
         let silent = FakeFetcher::default();
-        assert!(matches!(crl_status(&bo, &ca, &urls, &cache(), Some(&silent), now), Status::Unknown(_)));
+        assert!(matches!(
+            crl_status(&bo, &ca, &urls, &cache(), Some(&silent), now),
+            Status::Unknown(_)
+        ));
         // Not asked to fetch, and nothing kept.
-        assert!(matches!(crl_status(&bo, &ca, &urls, &cache(), None, now), Status::Unknown(_)));
+        assert!(matches!(
+            crl_status(&bo, &ca, &urls, &cache(), None, now),
+            Status::Unknown(_)
+        ));
         // The fixtures name no distribution point of their own.
         assert!(crl_urls(&bo).is_empty());
-        assert!(matches!(crl_status(&bo, &ca, &[], &cache(), Some(&revoking), now), Status::Unknown(_)));
+        assert!(matches!(
+            crl_status(&bo, &ca, &[], &cache(), Some(&revoking), now),
+            Status::Unknown(_)
+        ));
     }
 
     /// RFC 5280 §5.2.4, §5.2.5, §6.3.3: a list signed by the issuer speaks
@@ -635,26 +768,54 @@ mod tests {
         // Its own partition: good when empty, revoked when it names her.
         let kept = cache();
         let own = FakeFetcher::with(&[(p1, der_of("crl-partition-1-empty.pem"))]);
-        assert_eq!(crl_status(&cara, &ca, &[], &kept, Some(&own), now), Status::Good);
+        assert_eq!(
+            crl_status(&cara, &ca, &[], &kept, Some(&own), now),
+            Status::Good
+        );
         assert!(kept.fresh(p1, &ca, now).is_some(), "kept");
         let revoking = FakeFetcher::with(&[(p1, der_of("crl-partition-1-cara-revoked.pem"))]);
-        assert_eq!(crl_status(&cara, &ca, &[], &cache(), Some(&revoking), now), Status::Revoked);
+        assert_eq!(
+            crl_status(&cara, &ca, &[], &cache(), Some(&revoking), now),
+            Status::Revoked
+        );
         // Kept for partition 1, it doesn't speak for Bo, who names no point.
-        assert!(matches!(crl_status(&bo, &ca, &[p1.to_owned()], &kept, None, now), Status::Unknown(_)));
+        assert!(matches!(
+            crl_status(&bo, &ca, &[p1.to_owned()], &kept, None, now),
+            Status::Unknown(_)
+        ));
         let _ = std::fs::remove_dir_all(&kept.folder);
         // Key compromise only: revoked when it names her, else unknown.
         let reasons = FakeFetcher::with(&[(p1, der_of("crl-reasons-empty.pem"))]);
-        assert!(matches!(crl_status(&cara, &ca, &[], &cache(), Some(&reasons), now), Status::Unknown(_)));
+        assert!(matches!(
+            crl_status(&cara, &ca, &[], &cache(), Some(&reasons), now),
+            Status::Unknown(_)
+        ));
         let reasons = FakeFetcher::with(&[(p1, der_of("crl-reasons-cara-revoked.pem"))]);
-        assert_eq!(crl_status(&cara, &ca, &[], &cache(), Some(&reasons), now), Status::Revoked);
+        assert_eq!(
+            crl_status(&cara, &ca, &[], &cache(), Some(&reasons), now),
+            Status::Revoked
+        );
         // The scopes themselves.
         let crl = |f: &str| openssl::x509::X509Crl::from_pem(&fixture(f)).unwrap();
-        assert_eq!(scope(&cara, &crl("crl-partition-1-empty.pem"), p1), Scope::Complete);
+        assert_eq!(
+            scope(&cara, &crl("crl-partition-1-empty.pem"), p1),
+            Scope::Complete
+        );
         assert_eq!(scope(&cara, &crl("crl-empty.pem"), p1), Scope::Complete);
-        assert_eq!(scope(&cara, &crl("crl-reasons-empty.pem"), p1), Scope::Partial);
-        assert!(matches!(scope(&cara, &crl("crl-partition-2-empty.pem"), p1), Scope::Unrelated(_)));
+        assert_eq!(
+            scope(&cara, &crl("crl-reasons-empty.pem"), p1),
+            Scope::Partial
+        );
+        assert!(matches!(
+            scope(&cara, &crl("crl-partition-2-empty.pem"), p1),
+            Scope::Unrelated(_)
+        ));
         // A list not yet issued isn't current.
-        assert!(!current_from(&crl("crl-empty.pem"), &ca, now - 400 * 86_400));
+        assert!(!current_from(
+            &crl("crl-empty.pem"),
+            &ca,
+            now - 400 * 86_400
+        ));
     }
 
     /// An OCSP responder for tests: answers each request with `openssl
@@ -681,7 +842,9 @@ mod tests {
             let f = |n: &str| format!("{}/tests/fixtures/smime/{n}", env!("CARGO_MANIFEST_DIR"));
             let mut index = String::new();
             for serial in &self.revoked {
-                index.push_str(&format!("R\t21261030230737Z\t261101000000Z\t{serial}\tunknown\t/CN=x\n"));
+                index.push_str(&format!(
+                    "R\t21261030230737Z\t261101000000Z\t{serial}\tunknown\t/CN=x\n"
+                ));
             }
             for serial in &self.known {
                 index.push_str(&format!("V\t21261030230737Z\t\t{serial}\tunknown\t/CN=x\n"));
@@ -691,7 +854,12 @@ mod tests {
             let status = std::process::Command::new("timeout")
                 .args(["30", "openssl", "ocsp", "-index"])
                 .arg(dir.join("index.txt"))
-                .args(["-rsigner", &f(&format!("{}.pem", self.signer)), "-rkey", &f(&format!("{}.key", self.signer))])
+                .args([
+                    "-rsigner",
+                    &f(&format!("{}.pem", self.signer)),
+                    "-rkey",
+                    &f(&format!("{}.key", self.signer)),
+                ])
                 .args(["-CA", &f("ca.pem"), "-ndays", "1", "-reqin"])
                 .arg(dir.join("req.der"))
                 .arg("-respout")
@@ -706,7 +874,12 @@ mod tests {
         }
     }
     fn serial(c: &openssl::x509::X509) -> String {
-        c.serial_number().to_bn().unwrap().to_hex_str().unwrap().to_string()
+        c.serial_number()
+            .to_bn()
+            .unwrap()
+            .to_hex_str()
+            .unwrap()
+            .to_string()
     }
     const OCSP: &str = "http://ocsp.example.org/";
 
@@ -715,11 +888,24 @@ mod tests {
     #[test]
     fn ocsp_answers_signed_by_the_issuer_say_good_or_revoked() {
         let (ca, bo, ana) = (cert("ca.pem"), cert("bo.pem"), cert("ana.pem"));
-        let responder = Responder { signer: "ca", revoked: vec![serial(&bo)], known: vec![serial(&ana)], canned: None };
+        let responder = Responder {
+            signer: "ca",
+            revoked: vec![serial(&bo)],
+            known: vec![serial(&ana)],
+            canned: None,
+        };
         assert_eq!(ocsp_status(&bo, &ca, OCSP, &responder), Status::Revoked);
         assert_eq!(ocsp_status(&ana, &ca, OCSP, &responder), Status::Good);
-        let none = Responder { signer: "ca", revoked: vec![], known: vec![], canned: None };
-        assert!(matches!(ocsp_status(&ana, &ca, OCSP, &none), Status::Unknown(_)));
+        let none = Responder {
+            signer: "ca",
+            revoked: vec![],
+            known: vec![],
+            canned: None,
+        };
+        assert!(matches!(
+            ocsp_status(&ana, &ca, OCSP, &none),
+            Status::Unknown(_)
+        ));
     }
 
     /// §4.2.2.2: an answer signed by anyone else, one about another
@@ -728,29 +914,65 @@ mod tests {
     fn ocsp_answers_that_cant_be_trusted_are_unknown() {
         let (ca, bo, ana) = (cert("ca.pem"), cert("bo.pem"), cert("ana.pem"));
         // Signed by Ana's key, not the authority's.
-        let forged = Responder { signer: "ana", revoked: vec![serial(&bo)], known: vec![], canned: None };
-        assert!(matches!(ocsp_status(&bo, &ca, OCSP, &forged), Status::Unknown(_)));
+        let forged = Responder {
+            signer: "ana",
+            revoked: vec![serial(&bo)],
+            known: vec![],
+            canned: None,
+        };
+        assert!(matches!(
+            ocsp_status(&bo, &ca, OCSP, &forged),
+            Status::Unknown(_)
+        ));
         // A genuine answer, but about Bo, given for Ana.
-        let honest = Responder { signer: "ca", revoked: vec![serial(&bo)], known: vec![], canned: None };
+        let honest = Responder {
+            signer: "ca",
+            revoked: vec![serial(&bo)],
+            known: vec![],
+            canned: None,
+        };
         let request = {
             use openssl::ocsp::{OcspCertId, OcspRequest};
             let mut r = OcspRequest::new().unwrap();
-            r.add_id(OcspCertId::from_cert(openssl::hash::MessageDigest::sha1(), &bo, &ca).unwrap()).unwrap();
+            r.add_id(
+                OcspCertId::from_cert(openssl::hash::MessageDigest::sha1(), &bo, &ca).unwrap(),
+            )
+            .unwrap();
             r.to_der().unwrap()
         };
         let about_bo = honest.post_ocsp(OCSP, &request).unwrap();
-        let swapped = Responder { canned: Some(about_bo), ..honest };
-        assert!(matches!(ocsp_status(&ana, &ca, OCSP, &swapped), Status::Unknown(_)));
-        let junk = Responder { signer: "ca", revoked: vec![], known: vec![], canned: Some(b"<html>".to_vec()) };
-        assert!(matches!(ocsp_status(&bo, &ca, OCSP, &junk), Status::Unknown(_)));
+        let swapped = Responder {
+            canned: Some(about_bo),
+            ..honest
+        };
+        assert!(matches!(
+            ocsp_status(&ana, &ca, OCSP, &swapped),
+            Status::Unknown(_)
+        ));
+        let junk = Responder {
+            signer: "ca",
+            revoked: vec![],
+            known: vec![],
+            canned: Some(b"<html>".to_vec()),
+        };
+        assert!(matches!(
+            ocsp_status(&bo, &ca, OCSP, &junk),
+            Status::Unknown(_)
+        ));
         // Unreachable.
-        assert!(matches!(ocsp_status(&bo, &ca, OCSP, &FakeFetcher::default()), Status::Unknown(_)));
+        assert!(matches!(
+            ocsp_status(&bo, &ca, OCSP, &FakeFetcher::default()),
+            Status::Unknown(_)
+        ));
     }
 
     #[test]
     fn revocation_answers_are_read_up_to_the_cap() {
         let at_cap = vec![0u8; MAX_RESPONSE as usize];
-        assert_eq!(bounded(&at_cap[..], MAX_RESPONSE).unwrap().len(), at_cap.len());
+        assert_eq!(
+            bounded(&at_cap[..], MAX_RESPONSE).unwrap().len(),
+            at_cap.len()
+        );
         let over = vec![0u8; MAX_RESPONSE as usize + 1];
         assert!(bounded(&over[..], MAX_RESPONSE).is_err());
     }
@@ -778,7 +1000,9 @@ mod tests {
                     }
                 };
                 stream.set_nonblocking(false).unwrap();
-                stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .unwrap();
                 let mut request = Vec::new();
                 let mut chunk = [0u8; 4096];
                 while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -788,7 +1012,10 @@ mod tests {
                     }
                     request.extend_from_slice(&chunk[..n]);
                 }
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(&body);
                 String::from_utf8_lossy(&request).into_owned()
@@ -805,6 +1032,9 @@ mod tests {
         let (url, server) = serve(b"answer".to_vec());
         assert_eq!(fetcher.post_ocsp(&url, b"request").unwrap(), b"answer");
         let request = server.join().unwrap().to_ascii_lowercase();
-        assert!(request.starts_with("post") && request.contains("content-type: application/ocsp-request"));
+        assert!(
+            request.starts_with("post")
+                && request.contains("content-type: application/ocsp-request")
+        );
     }
 }

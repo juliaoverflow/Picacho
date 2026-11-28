@@ -69,7 +69,10 @@ impl LinkSafety {
         if url.scheme() != "https" {
             return false;
         }
-        let Some(host) = url.host_str().map(|h| h.trim_end_matches('.').to_lowercase()) else {
+        let Some(host) = url
+            .host_str()
+            .map(|h| h.trim_end_matches('.').to_lowercase())
+        else {
             return false;
         };
         self.trusted.iter().any(|site| {
@@ -129,7 +132,10 @@ pub(super) fn link_dangers(url: &url::Url) -> Vec<&'static str> {
 /// Latin twins (`аррӏе`). A name wholly in one other script (`пример.рф`,
 /// `例え.jp`) is the site's own language, not a trick.
 pub(super) fn confusable(host: &str) -> bool {
-    if !host.split('.').any(|l| l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("xn--"))) {
+    if !host
+        .split('.')
+        .any(|l| l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("xn--")))
+    {
         return false;
     }
     let (unicode, result) = idna::domain_to_unicode(host);
@@ -140,8 +146,12 @@ pub(super) fn confusable(host: &str) -> bool {
     const TWINS: &str = "аеорсухіјѕԁԛԝӏһкмнтвгпьАВЕКМНОРСТХІЈЅԌԚԜαοрνιτκυχАΒΕΖΗΙΚΜΝΟΡΤΥΧ";
     unicode.split('.').any(|label| {
         let latin = label.chars().any(|c| c.is_ascii_alphabetic());
-        let cyrillic = label.chars().any(|c| ('\u{0400}'..='\u{052F}').contains(&c));
-        let greek = label.chars().any(|c| ('\u{0370}'..='\u{03FF}').contains(&c));
+        let cyrillic = label
+            .chars()
+            .any(|c| ('\u{0400}'..='\u{052F}').contains(&c));
+        let greek = label
+            .chars()
+            .any(|c| ('\u{0370}'..='\u{03FF}').contains(&c));
         let mixed = [latin, cyrillic, greek].iter().filter(|b| **b).count() > 1;
         let disguised = (cyrillic || greek)
             && !latin
@@ -158,7 +168,10 @@ impl MailApp {
     /// once, or after the warning on a phone.
     pub(super) fn open_email_link(&mut self, url: String, cx: &mut Context<Self>) {
         // An email link writes a message here, not in another app.
-        if url.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("mailto:")) {
+        if url
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("mailto:"))
+        {
             self.menu = None;
             self.pending_link = Some(url);
             cx.notify();
@@ -166,9 +179,14 @@ impl MailApp {
         }
         // A link to another message (RFC 2392 `mid:`): opened here, where
         // it's in the mailbox.
-        if let Some(id) = url.get(..4).filter(|p| p.eq_ignore_ascii_case("mid:")).map(|_| &url[4..]) {
+        if let Some(id) = url
+            .get(..4)
+            .filter(|p| p.eq_ignore_ascii_case("mid:"))
+            .map(|_| &url[4..])
+        {
             self.menu = None;
-            let id = crate::manage::subscriptions::percent_decoded(id.split('/').next().unwrap_or(id));
+            let id =
+                crate::manage::subscriptions::percent_decoded(id.split('/').next().unwrap_or(id));
             let id = format!("<{}>", id.trim_matches(['<', '>']));
             match self.backend.store.by_message_id(&id).ok().flatten() {
                 Some(m) => {
@@ -209,7 +227,11 @@ impl MailApp {
             return;
         }
         // On a desktop, only a link with a known trick is held back.
-        if web && !self.mobile.on && !link_dangers(&parsed).is_empty() && !self.links.trusts(&parsed) {
+        if web
+            && !self.mobile.on
+            && !link_dangers(&parsed).is_empty()
+            && !self.links.trusts(&parsed)
+        {
             self.modal = Some(Modal::LinkWarning(parsed.to_string()));
             cx.notify();
             return;
@@ -352,7 +374,10 @@ mod tests {
 
     #[test]
     fn shared_suffixes_trust_only_themselves() {
-        assert_eq!(site(&url("https://www.example.com/")).unwrap(), "example.com");
+        assert_eq!(
+            site(&url("https://www.example.com/")).unwrap(),
+            "example.com"
+        );
         assert_eq!(
             site(&url("https://www.blogspot.com/")).unwrap(),
             "www.blogspot.com"
@@ -397,10 +422,13 @@ pub(super) struct Mailto {
 }
 impl Mailto {
     pub(super) fn parse(link: &str) -> Option<Self> {
-        let rest = link.get(7..).filter(|_| link[..7].eq_ignore_ascii_case("mailto:"))?;
+        let rest = link
+            .get(7..)
+            .filter(|_| link[..7].eq_ignore_ascii_case("mailto:"))?;
         let (to, query) = rest.split_once('?').unwrap_or((rest, ""));
         let decode = crate::manage::subscriptions::percent_decoded;
-        let one_line = |s: String| -> String { s.chars().filter(|c| !matches!(c, '\r' | '\n')).collect() };
+        let one_line =
+            |s: String| -> String { s.chars().filter(|c| !matches!(c, '\r' | '\n')).collect() };
         let mut out = Self {
             to: one_line(decode(to)),
             ..Self::default()
@@ -439,7 +467,12 @@ mod mailto_tests {
         assert_eq!(m.cc, "cy@x.se");
         assert_eq!(m.subject, "Hi there");
         assert_eq!(m.body, "Line 1\nLine 2");
-        assert_eq!(Mailto::parse("mailto:?subject=x%0D%0ABcc:%20y").unwrap().subject, "xBcc: y");
+        assert_eq!(
+            Mailto::parse("mailto:?subject=x%0D%0ABcc:%20y")
+                .unwrap()
+                .subject,
+            "xBcc: y"
+        );
         assert!(Mailto::parse("https://x").is_none());
     }
 }

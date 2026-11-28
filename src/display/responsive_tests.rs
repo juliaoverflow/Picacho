@@ -416,11 +416,16 @@ fn setup_offers_an_organizations_single_sign_on(cx: &mut TestAppContext) {
     });
     let a = view.read_with(cx, |this, cx| this.setup_account(cx));
     assert!(a.oauth && !a.kerberos);
-    assert_eq!(a.sso.as_ref().unwrap().issuer, "https://login.example.edu/realms/mail");
+    assert_eq!(
+        a.sso.as_ref().unwrap().issuer,
+        "https://login.example.edu/realms/mail"
+    );
     assert!(a.validate().is_ok(), "{:?}", a.validate());
     // Kerberos and single sign-on exclude each other.
     act(&view, Action::ToggleSetupKerberos, cx);
-    view.read_with(cx, |this, _| assert!(this.setup_kerberos && !this.setup_sso));
+    view.read_with(cx, |this, _| {
+        assert!(this.setup_kerberos && !this.setup_sso)
+    });
 }
 
 /// Exchange Server with hybrid modern authentication: Microsoft Entra signs
@@ -442,13 +447,21 @@ fn exchange_setup_offers_the_organizations_sign_in(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("form-10").is_some());
     view.update_in(cx, |this, w, cx| {
         MailApp::set(&this.form[IMAP_HOST], "mail.corp.example", w, cx);
-        MailApp::set(&this.form[SSO_ISSUER], "https://login.microsoftonline.com/tenant/v2.0", w, cx);
+        MailApp::set(
+            &this.form[SSO_ISSUER],
+            "https://login.microsoftonline.com/tenant/v2.0",
+            w,
+            cx,
+        );
         MailApp::set(&this.form[SSO_CLIENT], "admin-app", w, cx);
     });
     let a = view.read_with(cx, |this, cx| this.setup_account(cx));
     assert!(a.ews() && a.oauth && !a.kerberos);
     assert_eq!(a.client_id, "admin-app");
-    assert_eq!(a.sso_scope(), "https://mail.corp.example/EWS.AccessAsUser.All");
+    assert_eq!(
+        a.sso_scope(),
+        "https://mail.corp.example/EWS.AccessAsUser.All"
+    );
     assert!(a.validate().is_ok(), "{:?}", a.validate());
 }
 
@@ -459,7 +472,10 @@ fn exchange_setup_offers_the_organizations_sign_in(cx: &mut TestAppContext) {
 fn tokens_chosen_instead_of_the_browser_sign_in_with_them(cx: &mut TestAppContext) {
     let (view, cx) = open(store(), cx);
     act(&view, Action::Start, cx);
-    for (service, label) in [(Service::Fastmail, "API token"), (Service::Gmail, "App password")] {
+    for (service, label) in [
+        (Service::Fastmail, "API token"),
+        (Service::Gmail, "App password"),
+    ] {
         act(&view, Action::ChooseService(service), cx);
         view.update_in(cx, |this, w, cx| {
             // As in a build that signs in to it with the browser.

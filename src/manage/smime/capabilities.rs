@@ -104,7 +104,10 @@ fn announced_by(signer_info: &der::Tlv<'_>) -> Option<(i64, Vec<String>)> {
 /// whose signature matches (RFC 8551 §2.7.1: a list in a message whose
 /// signature couldn't be verified MUST NOT be accepted). `signers` is
 /// `check_signers`'s result for it, in the same order as its SignerInfos.
-pub(super) fn of_signers(signed_data: &[u8], signers: &[(Signer, Option<X509>)]) -> Vec<Capabilities> {
+pub(super) fn of_signers(
+    signed_data: &[u8],
+    signers: &[(Signer, Option<X509>)],
+) -> Vec<Capabilities> {
     let Ok(signed) = der::SignedData::parse(signed_data) else {
         return Vec::new();
     };
@@ -117,7 +120,11 @@ pub(super) fn of_signers(signed_data: &[u8], signers: &[(Signer, Option<X509>)])
                 return None;
             }
             let (signing_time, algorithms) = announced_by(signer_info)?;
-            Some(Capabilities { fingerprint: fingerprint(cert.as_ref()?), signing_time, algorithms })
+            Some(Capabilities {
+                fingerprint: fingerprint(cert.as_ref()?),
+                signing_time,
+                algorithms,
+            })
         })
         .collect()
 }
@@ -137,7 +144,11 @@ fn record(certs: &mut Certificates, announced: &[Capabilities], now: i64) -> boo
         if !kept.contains(&found.fingerprint) || found.signing_time > now + MAX_CLOCK_SKEW {
             continue;
         }
-        match certs.capabilities.iter_mut().find(|c| c.fingerprint == found.fingerprint) {
+        match certs
+            .capabilities
+            .iter_mut()
+            .find(|c| c.fingerprint == found.fingerprint)
+        {
             Some(known) if found.signing_time > known.signing_time => *known = found.clone(),
             Some(_) => continue,
             None => certs.capabilities.push(found.clone()),
@@ -162,10 +173,17 @@ pub(super) fn content_cipher(certs: &Certificates, recipients: &[X509]) -> Conte
     let cbc = dotted(oids::AES256_CBC);
     let prefers_gcm = |cert: &X509| {
         let fp = fingerprint(cert);
-        certs.capabilities.iter().find(|c| c.fingerprint == fp).is_some_and(|known| {
-            let first = known.algorithms.iter().find(|a| Some(*a) == gcm.as_ref() || Some(*a) == cbc.as_ref());
-            first.is_some() && first == gcm.as_ref()
-        })
+        certs
+            .capabilities
+            .iter()
+            .find(|c| c.fingerprint == fp)
+            .is_some_and(|known| {
+                let first = known
+                    .algorithms
+                    .iter()
+                    .find(|a| Some(*a) == gcm.as_ref() || Some(*a) == cbc.as_ref());
+                first.is_some() && first == gcm.as_ref()
+            })
     };
     if !recipients.is_empty() && recipients.iter().all(prefers_gcm) {
         ContentCipher::Aes256Gcm
@@ -180,11 +198,21 @@ mod tests {
 
     #[test]
     fn oids_are_written_dotted() {
-        assert_eq!(dotted(oids::AES256_GCM).as_deref(), Some("2.16.840.1.101.3.4.1.46"));
-        assert_eq!(dotted(oids::SMIME_CAPABILITIES).as_deref(), Some("1.2.840.113549.1.9.15"));
+        assert_eq!(
+            dotted(oids::AES256_GCM).as_deref(),
+            Some("2.16.840.1.101.3.4.1.46")
+        );
+        assert_eq!(
+            dotted(oids::SMIME_CAPABILITIES).as_deref(),
+            Some("1.2.840.113549.1.9.15")
+        );
         assert_eq!(dotted(&[]), None);
         assert_eq!(dotted(&[0x86]), None, "unfinished arc");
-        assert_eq!(dotted(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]), None, "past 64 bits");
+        assert_eq!(
+            dotted(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]),
+            None,
+            "past 64 bits"
+        );
     }
 
     #[test]
@@ -195,7 +223,10 @@ mod tests {
         };
         assert_eq!(tlv(der::UTC_TIME, "261123100000Z"), Some(1_795_428_000));
         assert_eq!(tlv(der::UTC_TIME, "500101000000Z"), Some(-631_152_000));
-        assert_eq!(tlv(der::GENERALIZED_TIME, "20261123100000Z"), Some(1_795_428_000));
+        assert_eq!(
+            tlv(der::GENERALIZED_TIME, "20261123100000Z"),
+            Some(1_795_428_000)
+        );
         assert_eq!(tlv(der::UTC_TIME, "nonsense"), None);
         assert_eq!(tlv(der::OCTET_STRING, "261123100000Z"), None);
     }

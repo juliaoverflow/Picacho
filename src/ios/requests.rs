@@ -88,16 +88,18 @@ fn pending() -> std::sync::MutexGuard<'static, HashMap<i32, mpsc::Sender<Option<
 /// `value` is null or points to `len` readable bytes for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn picacho_ios_answer(id: i32, value: *const u8, len: usize) {
-    let value = if value.is_null() {
-        None
-    } else if len > MOST {
-        return;
-    } else {
-        // Safety: the caller passes `len` readable bytes.
-        let bytes = unsafe { std::slice::from_raw_parts(value, len) };
-        Some(String::from_utf8_lossy(bytes).into_owned())
-    };
-    if let Some(sender) = pending().get(&id) {
-        let _ = sender.send(value);
-    }
+    crate::ios::guarded("picacho_ios_answer", (), move || {
+        let value = if value.is_null() {
+            None
+        } else if len > MOST {
+            return;
+        } else {
+            // Safety: the caller passes `len` readable bytes.
+            let bytes = unsafe { std::slice::from_raw_parts(value, len) };
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        };
+        if let Some(sender) = pending().get(&id) {
+            let _ = sender.send(value);
+        }
+    })
 }

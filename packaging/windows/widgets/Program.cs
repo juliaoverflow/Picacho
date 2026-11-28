@@ -12,7 +12,10 @@ internal static class Program
     private const uint CLSCTX_LOCAL_SERVER = 0x4;
     private const uint REGCLS_MULTIPLEUSE = 1;
 
-    [STAThread]
+    // MTA: this thread only waits, pumping no messages, which an STA
+    // thread serving COM calls must do; the provider's calls come in on
+    // the COM thread pool instead.
+    [MTAThread]
     private static void Main(string[] args)
     {
         ComWrappersSupport.InitializeComWrappers();
@@ -57,20 +60,24 @@ internal static class Program
     [ComVisible(true)]
     private sealed class WidgetProviderFactory : IClassFactory
     {
-        private static readonly Guid IUnknownGuid = new("00000000-0000-0000-C000-000000000046");
-
         public int CreateInstance(IntPtr pUnkOuter, ref Guid riid, out IntPtr ppvObject)
         {
             ppvObject = IntPtr.Zero;
             if (pUnkOuter != IntPtr.Zero) return unchecked((int)0x80040110); // CLASS_E_NOAGGREGATION
             var instance = new WidgetProvider();
-            if (riid == IUnknownGuid)
+            // The interface asked for, through QueryInterface: handing back
+            // an IWidgetProvider for any other IID (IWidgetProvider2,
+            // IMarshal, ...) gives the caller the wrong vtable.
+            var unknown = MarshalInspectable<object>.FromManaged(instance);
+            if (unknown == IntPtr.Zero) return unchecked((int)0x80004002); // E_NOINTERFACE
+            try
             {
-                ppvObject = MarshalInspectable<object>.FromManaged(instance);
-                return 0;
+                return Marshal.QueryInterface(unknown, ref riid, out ppvObject);
             }
-            ppvObject = MarshalInterface<Microsoft.Windows.Widgets.Providers.IWidgetProvider>.FromManaged(instance);
-            return ppvObject == IntPtr.Zero ? unchecked((int)0x80004002) : 0; // E_NOINTERFACE
+            finally
+            {
+                Marshal.Release(unknown);
+            }
         }
 
         public int LockServer(bool fLock) => 0;

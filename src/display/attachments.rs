@@ -37,7 +37,11 @@ impl Preview {
     fn key(&self) -> Option<&str> {
         match self {
             Self::None => None,
-            Self::Loading(k) | Self::Image(k, _) | Self::Text(k, _) | Self::Nothing(k) | Self::Failed(k, _) => Some(k),
+            Self::Loading(k)
+            | Self::Image(k, _)
+            | Self::Text(k, _)
+            | Self::Nothing(k)
+            | Self::Failed(k, _) => Some(k),
         }
     }
 }
@@ -147,9 +151,18 @@ pub(super) enum LibAction {
 }
 
 impl MailApp {
-    pub(super) fn library_action(&mut self, action: LibAction, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn library_action(
+        &mut self,
+        action: LibAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match action {
-            LibAction::Open { account, mailbox, person } => {
+            LibAction::Open {
+                account,
+                mailbox,
+                person,
+            } => {
                 let changed = self.library.account != account
                     || self.library.mailbox != mailbox
                     || self.library.person != person;
@@ -161,7 +174,11 @@ impl MailApp {
                     self.library.picked.clear();
                     self.library_unfocus();
                 }
-                self.cal_action(calendar_views::CalAction::Open(calendar_views::AppView::Attachments), w, cx);
+                self.cal_action(
+                    calendar_views::CalAction::Open(calendar_views::AppView::Attachments),
+                    w,
+                    cx,
+                );
             }
             LibAction::ScopeMenu => {
                 let entries = self.library_scope_entries();
@@ -175,7 +192,13 @@ impl MailApp {
             LibAction::SortMenu => {
                 let entries = Sort::ALL
                     .into_iter()
-                    .map(|s| checked(sort_label(s), self.library.sort == s, Action::Attachments(LibAction::Sort(s))))
+                    .map(|s| {
+                        checked(
+                            sort_label(s),
+                            self.library.sort == s,
+                            Action::Attachments(LibAction::Sort(s)),
+                        )
+                    })
                     .collect();
                 self.open_menu_here(entries, w, cx);
             }
@@ -193,7 +216,12 @@ impl MailApp {
                 }
             }
             LibAction::PickAll => {
-                let keys: Vec<String> = self.library.shown.iter().map(|&i| self.library.items[i].key()).collect();
+                let keys: Vec<String> = self
+                    .library
+                    .shown
+                    .iter()
+                    .map(|&i| self.library.items[i].key())
+                    .collect();
                 self.library.picked.extend(keys);
             }
             LibAction::PickNone => self.library.picked.clear(),
@@ -206,7 +234,11 @@ impl MailApp {
                 // opening it again leaves as it is.
                 self.app_view = None;
                 let m = &item.mail;
-                self.handle(Action::OpenSummaryMail(m.account.clone(), m.mailbox(), m.id.clone()), w, cx);
+                self.handle(
+                    Action::OpenSummaryMail(m.account.clone(), m.mailbox(), m.id.clone()),
+                    w,
+                    cx,
+                );
             }
             LibAction::ClearPerson => {
                 self.library.person = None;
@@ -226,7 +258,10 @@ impl MailApp {
     /// Accounts.
     fn library_accounts(&self) -> Vec<String> {
         if self.library.account == ALL_MAIL {
-            self.workspace_accounts().into_iter().map(|a| a.id).collect()
+            self.workspace_accounts()
+                .into_iter()
+                .map(|a| a.id)
+                .collect()
         } else {
             self.accounts
                 .iter()
@@ -240,7 +275,8 @@ impl MailApp {
     pub(super) fn load_library(&mut self, cx: &mut Context<Self>) {
         // First opened, or its account since removed: the account open,
         // else All Accounts.
-        let known = self.library.account == ALL_MAIL || self.accounts.iter().any(|a| a.id == self.library.account);
+        let known = self.library.account == ALL_MAIL
+            || self.accounts.iter().any(|a| a.id == self.library.account);
         if !known {
             self.library.account = match self.account.as_deref() {
                 Some(id) if self.accounts.iter().any(|a| a.id == id) => id.to_owned(),
@@ -252,7 +288,12 @@ impl MailApp {
         let generation = self.library.generation;
         if self.accounts.is_empty() {
             // The sample mailbox, before any account is added.
-            let mails = self.demo.iter().filter(|m| !m.attachments().is_empty()).cloned().collect();
+            let mails = self
+                .demo
+                .iter()
+                .filter(|m| !m.attachments().is_empty())
+                .cloned()
+                .collect();
             self.library_loaded(mails, 0, cx);
             return;
         }
@@ -261,7 +302,10 @@ impl MailApp {
         self.library.loading = true;
         self.task(
             cx,
-            move |b| b.store.attachment_mail(&accounts, mailbox.as_ref(), lib::LIBRARY_LIMIT),
+            move |b| {
+                b.store
+                    .attachment_mail(&accounts, mailbox.as_ref(), lib::LIBRARY_LIMIT)
+            },
             move |this, result, cx| {
                 if generation != this.library.generation {
                     return;
@@ -287,7 +331,10 @@ impl MailApp {
         for item in &items {
             *counts.entry(item.kind()).or_default() += 1;
         }
-        self.library.kinds = Kind::ALL.into_iter().filter_map(|k| Some((k, *counts.get(&k)?))).collect();
+        self.library.kinds = Kind::ALL
+            .into_iter()
+            .filter_map(|k| Some((k, *counts.get(&k)?)))
+            .collect();
         if self.library.kind.is_some_and(|k| !counts.contains_key(&k)) {
             self.library.kind = None;
         }
@@ -324,11 +371,21 @@ impl MailApp {
             content,
             person: lib_state.person.clone(),
         };
-        lib_state.shown = (0..lib_state.items.len()).filter(|&i| filter.keeps(&lib_state.items[i])).collect();
-        lib_state.shown_size = lib_state.shown.iter().map(|&i| lib_state.items[i].attachment().size as u64).sum();
+        lib_state.shown = (0..lib_state.items.len())
+            .filter(|&i| filter.keeps(&lib_state.items[i]))
+            .collect();
+        lib_state.shown_size = lib_state
+            .shown
+            .iter()
+            .map(|&i| lib_state.items[i].attachment().size as u64)
+            .sum();
         // Only what is shown stays picked: a save never takes what can't
         // be seen.
-        let shown: HashSet<String> = lib_state.shown.iter().map(|&i| lib_state.items[i].key()).collect();
+        let shown: HashSet<String> = lib_state
+            .shown
+            .iter()
+            .map(|&i| lib_state.items[i].key())
+            .collect();
         lib_state.picked.retain(|k| shown.contains(k));
     }
 
@@ -346,7 +403,12 @@ impl MailApp {
             cx.notify();
             return;
         }
-        if self.library.content.as_ref().is_some_and(|(q, _)| *q == text) {
+        if self
+            .library
+            .content
+            .as_ref()
+            .is_some_and(|(q, _)| *q == text)
+        {
             return;
         }
         self.library.searching = true;
@@ -395,19 +457,32 @@ impl MailApp {
     /// nothing for other kinds of file.
     fn library_focus(&mut self, item: Item, cx: &mut Context<Self>) {
         let key = item.key();
-        if self.library.focused.as_ref().is_some_and(|f| f.key() == key) {
+        if self
+            .library
+            .focused
+            .as_ref()
+            .is_some_and(|f| f.key() == key)
+        {
             return;
         }
         self.library.focused = Some(item.clone());
         let a = item.attachment().clone();
-        let Some(account) = self.accounts.iter().find(|x| x.id == item.mail.account).cloned() else {
+        let Some(account) = self
+            .accounts
+            .iter()
+            .find(|x| x.id == item.mail.account)
+            .cloned()
+        else {
             self.library_set_preview(Preview::Nothing(key));
             return;
         };
         if super::tools::is_image(&a) {
             // Told before anything downloads.
             if a.size > super::tools::MAX_PREVIEW_FILE {
-                self.library_set_preview(Preview::Failed(key, t!("tools-this-picture-is-too-large-to-preview").into()));
+                self.library_set_preview(Preview::Failed(
+                    key,
+                    t!("tools-this-picture-is-too-large-to-preview").into(),
+                ));
                 return;
             }
             self.library_set_preview(Preview::Loading(key.clone()));
@@ -427,7 +502,9 @@ impl MailApp {
                         return;
                     }
                     let preview = match result {
-                        Ok((format, bytes)) => Preview::Image(key, Arc::new(gpui::Image::from_bytes(format, bytes))),
+                        Ok((format, bytes)) => {
+                            Preview::Image(key, Arc::new(gpui::Image::from_bytes(format, bytes)))
+                        }
                         Err(e) => Preview::Failed(key, format!("{e:#}")),
                     };
                     this.library_set_preview(preview);
@@ -470,7 +547,12 @@ impl MailApp {
     /// Opens an attachment with the system's app for it, or shows it in
     /// its folder (`reveal`), as the reader's Open and Show in Folder do.
     pub(super) fn library_open_file(&mut self, item: Item, reveal: bool, cx: &mut Context<Self>) {
-        let Some(account) = self.accounts.iter().find(|a| a.id == item.mail.account).cloned() else {
+        let Some(account) = self
+            .accounts
+            .iter()
+            .find(|a| a.id == item.mail.account)
+            .cloned()
+        else {
             return;
         };
         self.task(
@@ -481,9 +563,9 @@ impl MailApp {
                 // A program or script from an email isn't run with one
                 // click: it's shown in its folder instead.
                 Ok(path)
-                    if path
-                        .file_name()
-                        .is_some_and(|n| crate::manage::backend::opened::runs_code(&n.to_string_lossy())) =>
+                    if path.file_name().is_some_and(|n| {
+                        crate::manage::backend::opened::runs_code(&n.to_string_lossy())
+                    }) =>
                 {
                     cx.reveal_path(&path);
                     this.notice(t!("tools-programs-arent-opened"), true, cx);
@@ -495,7 +577,12 @@ impl MailApp {
     }
 
     fn library_save(&mut self, item: Item, cx: &mut Context<Self>) {
-        let Some(account) = self.accounts.iter().find(|a| a.id == item.mail.account).cloned() else {
+        let Some(account) = self
+            .accounts
+            .iter()
+            .find(|a| a.id == item.mail.account)
+            .cloned()
+        else {
             return;
         };
         let name = safe_file_name(&item.attachment().name);
@@ -529,7 +616,15 @@ impl MailApp {
             .iter()
             .map(|&i| &self.library.items[i])
             .filter(|i| self.library.picked.contains(&i.key()))
-            .filter_map(|i| Some((self.accounts.iter().find(|a| a.id == i.mail.account)?.clone(), i.clone())))
+            .filter_map(|i| {
+                Some((
+                    self.accounts
+                        .iter()
+                        .find(|a| a.id == i.mail.account)?
+                        .clone(),
+                    i.clone(),
+                ))
+            })
             .collect();
         if todo.is_empty() {
             return;
@@ -541,12 +636,22 @@ impl MailApp {
             prompt: Some(t!("attachments-save-here").into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut dirs))) = picker.await else { return };
+            let Ok(Ok(Some(mut dirs))) = picker.await else {
+                return;
+            };
             let Some(dir) = dirs.pop() else { return };
             let _ = this.update(cx, |this, cx| {
                 this.library.saving = true;
                 let count = todo.len();
-                this.notice(t!("attachments-saving", count = count, shown = fmt_count(count)), false, cx);
+                this.notice(
+                    t!(
+                        "attachments-saving",
+                        count = count,
+                        shown = fmt_count(count)
+                    ),
+                    false,
+                    cx,
+                );
                 this.task(
                     cx,
                     move |b| Ok(b.save_attachments(&todo, &dir)),
@@ -556,7 +661,11 @@ impl MailApp {
                             Ok(saved) if saved.failed.is_empty() => {
                                 this.library.picked.clear();
                                 this.notice(
-                                    t!("attachments-saved", count = saved.saved, shown = fmt_count(saved.saved)),
+                                    t!(
+                                        "attachments-saved",
+                                        count = saved.saved,
+                                        shown = fmt_count(saved.saved)
+                                    ),
                                     false,
                                     cx,
                                 );
@@ -608,7 +717,11 @@ impl MailApp {
             entries.push(Entry::Separator);
         }
         for a in accounts {
-            entries.push(checked(a.label(), whole && self.library.account == a.id, open(&a.id)));
+            entries.push(checked(
+                a.label(),
+                whole && self.library.account == a.id,
+                open(&a.id),
+            ));
         }
         entries
     }
@@ -618,19 +731,39 @@ impl MailApp {
         let act = |a: LibAction| Action::Attachments(a);
         let picked = self.library.picked.contains(&item.key());
         let mut entries = vec![
-            entry(t!("tools-open"), "external", act(LibAction::OpenFile(item.clone()))),
-            entry(t!("tools-save"), "download", act(LibAction::Save(item.clone()))),
+            entry(
+                t!("tools-open"),
+                "external",
+                act(LibAction::OpenFile(item.clone())),
+            ),
+            entry(
+                t!("tools-save"),
+                "download",
+                act(LibAction::Save(item.clone())),
+            ),
         ];
         if !self.mobile.on {
             entries.push(entry(
-                if cfg!(target_os = "macos") { t!("tools-show-in-finder") } else { t!("tools-show-in-folder") },
+                if cfg!(target_os = "macos") {
+                    t!("tools-show-in-finder")
+                } else {
+                    t!("tools-show-in-folder")
+                },
                 "folder",
                 act(LibAction::Reveal(item.clone())),
             ));
         }
-        entries.push(entry(t!("attachments-show-message"), "mail", act(LibAction::ShowMessage(item.clone()))));
+        entries.push(entry(
+            t!("attachments-show-message"),
+            "mail",
+            act(LibAction::ShowMessage(item.clone())),
+        ));
         entries.push(Entry::Separator);
-        entries.push(checked(t!("attachments-pick"), picked, act(LibAction::Pick(item.key()))));
+        entries.push(checked(
+            t!("attachments-pick"),
+            picked,
+            act(LibAction::Pick(item.key())),
+        ));
         entries
     }
 
@@ -649,13 +782,20 @@ impl MailApp {
         match &self.library.mailbox {
             None => who,
             Some(Mailbox::Standard(f)) => format!("{who} · {}", f.label()),
-            Some(Mailbox::Remote(name)) => format!("{who} · {}", self.folder_label(&self.library.account, name)),
+            Some(Mailbox::Remote(name)) => {
+                format!("{who} · {}", self.folder_label(&self.library.account, name))
+            }
         }
     }
 
     /// The browser, in place of the message list and the reader; `mobile`
     /// on a phone's screen of its own, under its bar.
-    pub(super) fn attachments_page(&self, corners: Corners<Pixels>, mobile: bool, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn attachments_page(
+        &self,
+        corners: Corners<Pixels>,
+        mobile: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let room = if mobile {
             0.
@@ -760,7 +900,9 @@ impl MailApp {
                 .border_1()
                 .border_color(rgb(if on { c.soft } else { c.border }))
                 .hover(move |s| s.bg(rgb(if on { c.soft } else { c.raised })))
-                .when(!icon.is_empty(), |d| d.child(icon_el(icon, 13., if on { c.accent } else { c.muted })))
+                .when(!icon.is_empty(), |d| {
+                    d.child(icon_el(icon, 13., if on { c.accent } else { c.muted }))
+                })
                 .child(label)
                 .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
         };
@@ -792,7 +934,12 @@ impl MailApp {
         let summary = if lib_state.loading && lib_state.items.is_empty() {
             t!("attachments-loading").to_owned()
         } else {
-            t!("attachments-count", count = shown, shown = fmt_count(shown), size = human_size(lib_state.shown_size))
+            t!(
+                "attachments-count",
+                count = shown,
+                shown = fmt_count(shown),
+                size = human_size(lib_state.shown_size)
+            )
         };
         div()
             .flex_shrink_0()
@@ -849,37 +996,44 @@ impl MailApp {
                                 format!("{} {}", kind_label(kind), fmt_count(n)),
                                 kind.icon(),
                                 on,
-                                Action::Attachments(LibAction::Kind(if on { None } else { Some(kind) })),
+                                Action::Attachments(LibAction::Kind(if on {
+                                    None
+                                } else {
+                                    Some(kind)
+                                })),
                             )
                         })),
                 )
             })
-            .when(lib_state.person.is_some() || lib_state.mailbox.is_some(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(lib_state.person.as_ref().map(|p| {
-                            chip(
-                                "attachments-person".into(),
-                                t!("attachments-with-person", person = p.clone()),
-                                "close",
-                                true,
-                                Action::Attachments(LibAction::ClearPerson),
-                            )
-                        }))
-                        .children(lib_state.mailbox.as_ref().map(|_| {
-                            chip(
-                                "attachments-every-mailbox".into(),
-                                t!("attachments-every-mailbox").into(),
-                                "close",
-                                true,
-                                Action::Attachments(LibAction::ClearMailbox),
-                            )
-                        })),
-                )
-            })
+            .when(
+                lib_state.person.is_some() || lib_state.mailbox.is_some(),
+                |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(lib_state.person.as_ref().map(|p| {
+                                chip(
+                                    "attachments-person".into(),
+                                    t!("attachments-with-person", person = p.clone()),
+                                    "close",
+                                    true,
+                                    Action::Attachments(LibAction::ClearPerson),
+                                )
+                            }))
+                            .children(lib_state.mailbox.as_ref().map(|_| {
+                                chip(
+                                    "attachments-every-mailbox".into(),
+                                    t!("attachments-every-mailbox").into(),
+                                    "close",
+                                    true,
+                                    Action::Attachments(LibAction::ClearMailbox),
+                                )
+                            })),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex()
@@ -894,12 +1048,20 @@ impl MailApp {
                                 div()
                                     .text_color(rgb(c.text))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(t!("attachments-picked", count = picked, shown = fmt_count(picked))),
+                                    .child(t!(
+                                        "attachments-picked",
+                                        count = picked,
+                                        shown = fmt_count(picked)
+                                    )),
                             )
                             .child(
                                 self.button(
                                     "attachments-save-picked",
-                                    if lib_state.saving { t!("attachments-saving-short") } else { t!("attachments-save-picked") },
+                                    if lib_state.saving {
+                                        t!("attachments-saving-short")
+                                    } else {
+                                        t!("attachments-save-picked")
+                                    },
                                     "save-all",
                                     Action::Attachments(LibAction::SavePicked),
                                     true,
@@ -908,7 +1070,12 @@ impl MailApp {
                                 .h(px(28.))
                                 .text_size(px(12.)),
                             )
-                            .child(self.link("attachments-pick-none", t!("attachments-pick-none"), Action::Attachments(LibAction::PickNone), cx))
+                            .child(self.link(
+                                "attachments-pick-none",
+                                t!("attachments-pick-none"),
+                                Action::Attachments(LibAction::PickNone),
+                                cx,
+                            ))
                         } else {
                             d.child(div().child(summary)).when(shown > 0, |d| {
                                 d.child(self.link(
@@ -997,9 +1164,21 @@ impl MailApp {
         let m = &item.mail;
         let key = item.key();
         let picked = self.library.picked.contains(&key);
-        let focused = self.library.focused.as_ref().is_some_and(|f| f.key() == key);
-        let who = if m.sender.trim().is_empty() { m.from.clone() } else { m.sender.clone() };
-        let mut detail = if m.subject.trim().is_empty() { who } else { format!("{who} · {}", m.subject) };
+        let focused = self
+            .library
+            .focused
+            .as_ref()
+            .is_some_and(|f| f.key() == key);
+        let who = if m.sender.trim().is_empty() {
+            m.from.clone()
+        } else {
+            m.sender.clone()
+        };
+        let mut detail = if m.subject.trim().is_empty() {
+            who
+        } else {
+            format!("{who} · {}", m.subject)
+        };
         if self.library.account == ALL_MAIL
             && self.accounts.len() > 1
             && let Some(account) = self.accounts.iter().find(|x| x.id == m.account)
@@ -1047,7 +1226,11 @@ impl MailApp {
                     .justify_center()
                     .rounded(px(6.))
                     .hover(move |s| s.bg(rgb(c.raised)))
-                    .child(icon_el(if picked { "square-check" } else { "square" }, 16., if picked { c.accent } else { c.muted }))
+                    .child(icon_el(
+                        if picked { "square-check" } else { "square" },
+                        16.,
+                        if picked { c.accent } else { c.muted },
+                    ))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
@@ -1062,8 +1245,20 @@ impl MailApp {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).truncate().child(name))
-                    .child(div().text_size(px(11.5)).text_color(rgb(c.muted)).truncate().child(detail)),
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(c.muted))
+                            .truncate()
+                            .child(detail),
+                    ),
             )
             .child(
                 div()
@@ -1090,7 +1285,11 @@ impl MailApp {
         let a = item.attachment();
         let m = &item.mail;
         let act = |a: LibAction| Action::Attachments(a);
-        let who = if m.sender.trim().is_empty() { m.from.clone() } else { format!("{} <{}>", m.sender, m.from) };
+        let who = if m.sender.trim().is_empty() {
+            m.from.clone()
+        } else {
+            format!("{} <{}>", m.sender, m.from)
+        };
         let body: AnyElement = match &self.library.preview {
             Preview::Loading(_) | Preview::None => div()
                 .flex()
@@ -1106,7 +1305,12 @@ impl MailApp {
             Preview::Image(_, image) => div()
                 .flex()
                 .justify_center()
-                .child(img(image.clone()).max_w_full().max_h(px(520.)).object_fit(ObjectFit::Contain))
+                .child(
+                    img(image.clone())
+                        .max_w_full()
+                        .max_h(px(520.))
+                        .object_fit(ObjectFit::Contain),
+                )
                 .into_any_element(),
             Preview::Text(_, text) => div()
                 .id("attachment-preview-text")
@@ -1117,7 +1321,12 @@ impl MailApp {
                 .text_size(px(12.))
                 .line_height(relative(1.5))
                 .whitespace_normal()
-                .children(text.lines().take(600).map(|l| div().min_h(px(8.)).child(l.to_owned())).collect::<Vec<_>>())
+                .children(
+                    text.lines()
+                        .take(600)
+                        .map(|l| div().min_h(px(8.)).child(l.to_owned()))
+                        .collect::<Vec<_>>(),
+                )
                 .into_any_element(),
             Preview::Nothing(_) => div()
                 .py_6()
@@ -1187,7 +1396,11 @@ impl MailApp {
                         div()
                             .text_size(px(11.5))
                             .text_color(rgb(c.muted))
-                            .child(format!("{} · {}", human_size(a.size as u64), kind_label(item.kind()))),
+                            .child(format!(
+                                "{} · {}",
+                                human_size(a.size as u64),
+                                kind_label(item.kind())
+                            )),
                     )
                     .child(div().text_size(px(12.)).truncate().child(who))
                     .child(
@@ -1202,9 +1415,42 @@ impl MailApp {
                             .flex()
                             .flex_wrap()
                             .gap_1()
-                            .child(self.button("attachment-preview-open", t!("tools-open"), "external-link", act(LibAction::OpenFile(item.clone())), false, cx).border_1().border_color(rgb(c.border)))
-                            .child(self.button("attachment-preview-save", t!("tools-save"), "download", act(LibAction::Save(item.clone())), false, cx).border_1().border_color(rgb(c.border)))
-                            .child(self.button("attachment-preview-message", t!("attachments-show-message"), "mail", act(LibAction::ShowMessage(item.clone())), false, cx).border_1().border_color(rgb(c.border))),
+                            .child(
+                                self.button(
+                                    "attachment-preview-open",
+                                    t!("tools-open"),
+                                    "external-link",
+                                    act(LibAction::OpenFile(item.clone())),
+                                    false,
+                                    cx,
+                                )
+                                .border_1()
+                                .border_color(rgb(c.border)),
+                            )
+                            .child(
+                                self.button(
+                                    "attachment-preview-save",
+                                    t!("tools-save"),
+                                    "download",
+                                    act(LibAction::Save(item.clone())),
+                                    false,
+                                    cx,
+                                )
+                                .border_1()
+                                .border_color(rgb(c.border)),
+                            )
+                            .child(
+                                self.button(
+                                    "attachment-preview-message",
+                                    t!("attachments-show-message"),
+                                    "mail",
+                                    act(LibAction::ShowMessage(item.clone())),
+                                    false,
+                                    cx,
+                                )
+                                .border_1()
+                                .border_color(rgb(c.border)),
+                            ),
                     ),
             )
             .child(
@@ -1224,14 +1470,23 @@ impl MailApp {
 impl MailApp {
     /// The names of the attachments shown, in order.
     pub(super) fn library_shown_names(&self) -> Vec<String> {
-        self.library.shown.iter().map(|&i| self.library.items[i].attachment().name.clone()).collect()
+        self.library
+            .shown
+            .iter()
+            .map(|&i| self.library.items[i].attachment().name.clone())
+            .collect()
     }
     pub(super) fn library_picked(&self) -> usize {
         self.library.picked.len()
     }
     /// The attachment loaded with this name.
     pub(super) fn library_item(&self, name: &str) -> Item {
-        self.library.items.iter().find(|i| i.attachment().name == name).cloned().expect(name)
+        self.library
+            .items
+            .iter()
+            .find(|i| i.attachment().name == name)
+            .cloned()
+            .expect(name)
     }
 }
 

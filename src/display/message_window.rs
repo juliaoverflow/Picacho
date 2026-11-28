@@ -23,6 +23,9 @@ pub(super) struct MessageWindow {
     /// it was made from: made again on every frame, it was the whole body
     /// read and copied several times over for each move of the pointer.
     shown_html: Option<(u64, Rc<String>, bool)>,
+    /// The plain text as shown (Markdown, quotes split off, codes hidden),
+    /// made once for what it's shown with, as `shown_html`.
+    shown_text: Option<(u64, SharedString, bool)>,
     _links: Subscription,
     _reveals: Subscription,
 }
@@ -88,6 +91,7 @@ impl MessageWindow {
             focus: cx.focus_handle(),
             hovered: None,
             shown_html: None,
+            shown_text: None,
             _links: links,
             _reveals: reveals,
         }
@@ -95,7 +99,9 @@ impl MessageWindow {
 
     /// Whether links lose their tracking, as set in the app's Settings.
     fn clean_links(&self, cx: &App) -> bool {
-        self.app.upgrade().is_none_or(|app| app.read(cx).clean_links)
+        self.app
+            .upgrade()
+            .is_none_or(|app| app.read(cx).clean_links)
     }
 
     fn reply(&self, mode: u8, cx: &mut Context<Self>) {
@@ -189,7 +195,14 @@ impl Render for MessageWindow {
                 // The window's message is fixed (its HTML with it): what it
                 // is shown with is what can change. The length too, should it
                 // be filled in (downloaded) later.
-                (html.len(), &m.id, self.quotes_open, codes.as_slice(), mask.is_some()).hash(&mut h);
+                (
+                    html.len(),
+                    &m.id,
+                    self.quotes_open,
+                    codes.as_slice(),
+                    mask.is_some(),
+                )
+                    .hash(&mut h);
                 h.finish()
             };
             if self.shown_html.as_ref().is_none_or(|(k, ..)| *k != key) {
@@ -201,7 +214,8 @@ impl Render for MessageWindow {
                 };
                 let masked = mask.as_ref().map(|k| k.apply(shown));
                 let shown = masked.as_deref().unwrap_or(shown);
-                let shown = Rc::new(crate::manage::local_ai::otp::mask_html(shown, &codes).into_owned());
+                let shown =
+                    Rc::new(crate::manage::local_ai::otp::mask_html(shown, &codes).into_owned());
                 self.shown_html = Some((key, shown, quotes));
             }
             let (_, shown, quotes) = self.shown_html.as_ref().expect("made above");
@@ -214,26 +228,43 @@ impl Render for MessageWindow {
             });
             body = body.child(self.html.clone());
         } else {
-            let text = m.body.clone().unwrap_or_default();
-            let (written, quoted) = super::thread::split_quoted(&text);
-            has_quotes = quoted.is_some();
-            let shown = if self.quotes_open {
-                text.as_str()
-            } else {
-                written
+            let text = m.body.as_deref().unwrap_or_default();
+            let clean = self.clean_links(cx);
+            let key = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (
+                    text.len(),
+                    &m.id,
+                    self.quotes_open,
+                    codes.as_slice(),
+                    mask.is_some(),
+                    clean,
+                )
+                    .hash(&mut h);
+                h.finish()
             };
-            let masked = mask.as_ref().map(|k| k.apply(shown));
-            let shown = masked.as_deref().unwrap_or(shown);
-            let shown = crate::manage::local_ai::otp::mask(shown, &codes);
-            let shown = shown.as_ref();
+            if self.shown_text.as_ref().is_none_or(|(k, ..)| *k != key) {
+                let (written, quoted) = super::thread::split_quoted(text);
+                let shown = if self.quotes_open { text } else { written };
+                let masked = mask.as_ref().map(|k| k.apply(shown));
+                let shown = masked.as_deref().unwrap_or(shown);
+                let shown = crate::manage::local_ai::otp::mask(shown, &codes);
+                let shown = shown.as_ref();
+                let markdown = if clean {
+                    plain_markdown(&crate::manage::tracking::clean_text(shown))
+                } else {
+                    plain_markdown(shown)
+                };
+                self.shown_text = Some((key, markdown.into(), quoted.is_some()));
+            }
+            let (_, markdown, quoted) = self.shown_text.as_ref().expect("made above");
+            has_quotes = *quoted;
             body = body.child(
                 gpui_component::text::TextView::markdown(
                     SharedString::from(format!("window-body-{}-{}", m.id, self.quotes_open)),
-                    if self.clean_links(cx) {
-                        plain_markdown(&crate::manage::tracking::clean_text(shown))
-                    } else {
-                        plain_markdown(shown)
-                    })
+                    markdown.clone(),
+                )
                 .selectable(true)
                 .h_auto()
                 .text_size(px(14.))
@@ -298,17 +329,27 @@ impl Render for MessageWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(subject.clone()),
             )
-            .child(self.button("w-reply", t!("message-window-reply"), "reply", cx, |t, _, cx| t.reply(1, cx)))
-            .child(
-                self.button("w-reply-all", t!("message-window-reply-all"), "reply-all", cx, |t, _, cx| {
-                    t.reply(2, cx)
-                }),
-            )
-            .child(
-                self.button("w-forward", t!("message-window-forward"), "forward", cx, |t, _, cx| {
-                    t.reply(3, cx)
-                }),
-            )
+            .child(self.button(
+                "w-reply",
+                t!("message-window-reply"),
+                "reply",
+                cx,
+                |t, _, cx| t.reply(1, cx),
+            ))
+            .child(self.button(
+                "w-reply-all",
+                t!("message-window-reply-all"),
+                "reply-all",
+                cx,
+                |t, _, cx| t.reply(2, cx),
+            ))
+            .child(self.button(
+                "w-forward",
+                t!("message-window-forward"),
+                "forward",
+                cx,
+                |t, _, cx| t.reply(3, cx),
+            ))
             .when(m.html.is_some(), |d| {
                 let blocked = self.options.block_remote;
                 d.child(self.button(
@@ -344,87 +385,99 @@ impl Render for MessageWindow {
             .on_action(cx.listener(|_, _: &CloseWindow, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &Close, w, _| w.remove_window()))
             .child(toolbar)
-            .child(panes::scroll_frame(
-                div()
-                    .id("message-window-content")
-                    .track_scroll(&self.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_8()
-                    .pt_6()
-                    .pb_10()
-                    .child(
-                        div()
-                            .mb_5()
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(subject.clone()),
-                    )
-                    .child(
-                        div()
-                            .mb_6()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(sender_picture(
-                                &m.initials(),
-                                self.app.upgrade().and_then(|app| app.read(cx).brand_marks.get(&m.id).cloned()).as_ref(),
-                                40.,
-                                0,
-                                c,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_size(px(13.))
-                                                    .child(sender),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.))
-                                                    .text_color(rgb(c.muted))
-                                                    .child(format!("<{from}>")),
-                                            ),
-                                    )
-                                    .child(
-                                        div().text_size(px(11.)).text_color(rgb(c.muted)).child(
-                                            if cc.is_empty() {
-                                                t!("message-window-to", to = to.join(", "))
-                                            } else {
-                                                t!("message-window-to-cc", to = to.join(", "), cc = cc.join(", "))
-                                            },
+            .child(
+                panes::scroll_frame(
+                    div()
+                        .id("message-window-content")
+                        .track_scroll(&self.scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_8()
+                        .pt_6()
+                        .pb_10()
+                        .child(
+                            div()
+                                .mb_5()
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(subject.clone()),
+                        )
+                        .child(
+                            div()
+                                .mb_6()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .child(sender_picture(
+                                    &m.initials(),
+                                    self.app
+                                        .upgrade()
+                                        .and_then(|app| {
+                                            app.read(cx).brand_marks.get(&m.id).cloned()
+                                        })
+                                        .as_ref(),
+                                    40.,
+                                    0,
+                                    c,
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_size(px(13.))
+                                                        .child(sender),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.))
+                                                        .text_color(rgb(c.muted))
+                                                        .child(format!("<{from}>")),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(c.muted))
+                                                .child(if cc.is_empty() {
+                                                    t!("message-window-to", to = to.join(", "))
+                                                } else {
+                                                    t!(
+                                                        "message-window-to-cc",
+                                                        to = to.join(", "),
+                                                        cc = cc.join(", ")
+                                                    )
+                                                }),
                                         ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(c.muted))
-                                    .child(date_full(m.date)),
-                            ),
-                    )
-                    .child(body)
-                    .children(attachments),
-                &self.scroll,
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(c.muted))
+                                        .child(date_full(m.date)),
+                                ),
+                        )
+                        .child(body)
+                        .children(attachments),
+                    &self.scroll,
+                )
+                .children(
+                    self.hovered
+                        .as_deref()
+                        .map(|url| super::links::link_status_pill(url, c)),
+                ),
             )
-            .children(
-                self.hovered
-                    .as_deref()
-                    .map(|url| super::links::link_status_pill(url, c)),
-            ))
             .into_any_element()
     }
 }
@@ -447,33 +500,49 @@ impl MailApp {
             return;
         };
         self.learn_contacts(&mail, cx);
-        let mail = if mail.body.is_none() {
-            self.backend
-                .store
-                .message(&id)
-                .ok()
-                .flatten()
-                .filter(|m| m.body.is_some())
-                .map(|full| {
-                    self.backend
-                        .with_readable(vec![Mail {
-                            unread: mail.unread,
-                            starred: mail.starred,
-                            folder: mail.folder,
-                            ..full
-                        }])
-                        .remove(0)
+        if mail.body.is_some() {
+            self.show_mail_window(mail, w, cx);
+            return;
+        }
+        // Read (and decrypted, if it must be) in the background: not on
+        // the window's thread, which a large or encrypted one would stall.
+        let backend = self.backend.clone();
+        cx.spawn_in(w, async move |this, cx| {
+            let mail = cx
+                .background_executor()
+                .spawn(async move {
+                    backend
+                        .store
+                        .message(&id)
+                        .ok()
+                        .flatten()
+                        .filter(|m| m.body.is_some())
+                        .map(|full| {
+                            backend
+                                .with_readable(vec![Mail {
+                                    unread: mail.unread,
+                                    starred: mail.starred,
+                                    folder: mail.folder,
+                                    ..full
+                                }])
+                                .remove(0)
+                        })
+                        .unwrap_or(mail)
                 })
-                .unwrap_or(mail)
-        } else {
-            mail
-        };
-        self.show_mail_window(mail, w, cx);
+                .await;
+            let _ = this.update_in(cx, |this, w, cx| this.show_mail_window(mail, w, cx));
+        })
+        .detach();
     }
 
     /// Opens an email file (.eml or Outlook .msg) in a message window of its
     /// own, as when one is opened from the system's file manager.
-    pub(super) fn open_eml_file(&mut self, path: &std::path::Path, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_eml_file(
+        &mut self,
+        path: &std::path::Path,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Read and parsed off the UI thread: an email file can be large, and
         // an Outlook .msg is converted first.
         let path = path.to_path_buf();
@@ -482,8 +551,14 @@ impl MailApp {
             let parsed = cx
                 .background_executor()
                 .spawn(async move {
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_email_file(&file)))
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("ui-something-went-wrong-while-doing-this"))))
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        read_email_file(&file)
+                    }))
+                    .unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!(t!(
+                            "ui-something-went-wrong-while-doing-this"
+                        )))
+                    })
                 })
                 .await;
             let _ = this.update_in(cx, |this, w, cx| match parsed {
@@ -492,7 +567,11 @@ impl MailApp {
                     this.show_mail_window(mail, w, cx);
                 }
                 Err(e) => this.notice(
-                    t!("message-window-couldnt-open", path = path.display(), e = format!("{:#}", e)),
+                    t!(
+                        "message-window-couldnt-open",
+                        path = path.display(),
+                        e = format!("{:#}", e)
+                    ),
                     true,
                     cx,
                 ),
@@ -529,7 +608,10 @@ impl MailApp {
                     let view = cx.new(|cx| {
                         MessageWindow::new(mail, app, main, colors, options, dark, own, cx)
                     });
-                    { let focus = view.read(cx).focus.clone(); focus.focus(window, cx); }
+                    {
+                        let focus = view.read(cx).focus.clone();
+                        focus.focus(window, cx);
+                    }
                     *out.borrow_mut() = Some(view.clone());
                     cx.new(|cx| Root::new(view, window, cx))
                 }
@@ -577,16 +659,28 @@ const MAX_MSG_FILE: u64 = 64 * 1024 * 1024;
 /// than the limit, however it grows meanwhile.
 fn read_email_file(path: &std::path::Path) -> anyhow::Result<Mail> {
     use std::io::Read as _;
-    let named_msg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msg"));
+    let named_msg = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("msg"));
     let file = std::fs::File::open(path)?;
-    let limit = if named_msg { MAX_MSG_FILE } else { MAX_EMAIL_FILE };
+    let limit = if named_msg {
+        MAX_MSG_FILE
+    } else {
+        MAX_EMAIL_FILE
+    };
     let size = file.metadata()?.len();
     anyhow::ensure!(size <= limit, t!("message-window-the-file-is-too-large"));
     let mut raw = Vec::with_capacity(size as usize);
     file.take(limit + 1).read_to_end(&mut raw)?;
-    anyhow::ensure!(raw.len() as u64 <= limit, t!("message-window-the-file-is-too-large"));
+    anyhow::ensure!(
+        raw.len() as u64 <= limit,
+        t!("message-window-the-file-is-too-large")
+    );
     let raw = if crate::sync::msg::is_msg(&raw) || named_msg {
-        anyhow::ensure!(raw.len() as u64 <= MAX_MSG_FILE, t!("message-window-the-file-is-too-large"));
+        anyhow::ensure!(
+            raw.len() as u64 <= MAX_MSG_FILE,
+            t!("message-window-the-file-is-too-large")
+        );
         crate::sync::msg::to_eml_within(&raw, MAX_EMAIL_FILE as usize)?
     } else {
         raw
@@ -615,9 +709,15 @@ mod tests {
         assert_eq!(err.to_string(), t!("message-window-the-file-is-too-large"));
         let msg = dir.join("large.msg");
         std::fs::File::create(&msg)?.set_len(MAX_MSG_FILE + 1)?;
-        assert_eq!(read_email_file(&msg).unwrap_err().to_string(), t!("message-window-the-file-is-too-large"));
+        assert_eq!(
+            read_email_file(&msg).unwrap_err().to_string(),
+            t!("message-window-the-file-is-too-large")
+        );
         let small = dir.join("small.eml");
-        std::fs::write(&small, b"From: ana@example.com\r\nSubject: Hello\r\n\r\nHi\r\n")?;
+        std::fs::write(
+            &small,
+            b"From: ana@example.com\r\nSubject: Hello\r\n\r\nHi\r\n",
+        )?;
         assert_eq!(read_email_file(&small)?.subject, "Hello");
         std::fs::remove_dir_all(dir)?;
         Ok(())

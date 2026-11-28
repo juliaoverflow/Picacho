@@ -42,7 +42,8 @@ pub fn server_url(service: ForwardingService, server: &str) -> Result<String> {
     } else {
         server
     };
-    let url = url::Url::parse(server).with_context(|| t!("sync-forwarding-enter-the-servers-address-like-https"))?;
+    let url = url::Url::parse(server)
+        .with_context(|| t!("sync-forwarding-enter-the-servers-address-like-https"))?;
     let local = matches!(
         url.host_str(),
         Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
@@ -62,7 +63,10 @@ impl Client {
             !service.uses_proton_account(),
             t!("manage-forwarding-proton-aliases-use-the-accounts-sign-in")
         );
-        ensure!(!service.uses_jmap(), t!("masked-email-fastmail-cant-do-this"));
+        ensure!(
+            !service.uses_jmap(),
+            t!("masked-email-fastmail-cant-do-this")
+        );
         let key = key.trim();
         ensure!(!key.is_empty(), t!("sync-forwarding-enter-an-api-key"));
         ensure!(
@@ -92,7 +96,9 @@ impl Client {
             ForwardingService::Addy => r
                 .bearer_auth(&self.key)
                 .header("X-Requested-With", "XMLHttpRequest"),
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => {
                 r.header("Authorization", format!("Token {}", self.key))
             }
@@ -101,30 +107,42 @@ impl Client {
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<Value> {
-        let response = request
-            .send()
-            .with_context(|| t!("sync-forwarding-could-not-reach", label = self.service.label()))?;
+        let response = request.send().with_context(|| {
+            t!(
+                "sync-forwarding-could-not-reach",
+                label = self.service.label()
+            )
+        })?;
         let status = response.status();
         // Alias lists are kilobytes; a service answering without end isn't
         // held in memory whole.
-        let text = crate::sync::public_net::bounded_text(response, 32 * 1024 * 1024).unwrap_or_default();
+        let text =
+            crate::sync::public_net::bounded_text(response, 32 * 1024 * 1024).unwrap_or_default();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            bail!(
-                t!("sync-forwarding-did-not-accept-the-api-key", label = self.service.label())
-            );
+            bail!(t!(
+                "sync-forwarding-did-not-accept-the-api-key",
+                label = self.service.label()
+            ));
         }
         if !status.is_success() {
-            bail!(
-                t!("sync-forwarding-answered", label = self.service.label(), status = status, detail = error_message(&text)
+            bail!(t!(
+                "sync-forwarding-answered",
+                label = self.service.label(),
+                status = status,
+                detail = error_message(&text)
                     .map(|m| format!(": {m}"))
-                    .unwrap_or_default())
-            );
+                    .unwrap_or_default()
+            ));
         }
         if text.trim().is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_str(&text)
-            .with_context(|| t!("sync-forwarding-sent-a-reply-picacho-cant-read", label = self.service.label()))
+        serde_json::from_str(&text).with_context(|| {
+            t!(
+                "sync-forwarding-sent-a-reply-picacho-cant-read",
+                label = self.service.label()
+            )
+        })
     }
 
     /// Checks the key and says whose it is.
@@ -145,10 +163,15 @@ impl Client {
                     mailbox: String::new(),
                 }
             }
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => {
                 let v = self.send(self.request(Method::GET, "/api/v1/profiles/"))?;
-                ensure!(v.is_array(), t!("sync-forwarding-firefox-relay-sent-an-unexpected-reply"));
+                ensure!(
+                    v.is_array(),
+                    t!("sync-forwarding-firefox-relay-sent-an-unexpected-reply")
+                );
                 Profile::default()
             }
             // DuckDuckGo has nothing to ask but to make an address; the
@@ -187,7 +210,9 @@ impl Client {
                     }
                 }
             }
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => {
                 let v = self.send(self.request(Method::GET, "/api/v1/relayaddresses/"))?;
                 out.extend(parse_relay(&v));
@@ -202,9 +227,9 @@ impl Client {
     pub fn options(&self) -> Result<AliasOptions> {
         use reqwest::Method;
         Ok(match self.service {
-            ForwardingService::SimpleLogin => {
-                parse_simplelogin_options(&self.send(self.request(Method::GET, "/api/v5/alias/options"))?)
-            }
+            ForwardingService::SimpleLogin => parse_simplelogin_options(
+                &self.send(self.request(Method::GET, "/api/v5/alias/options"))?,
+            ),
             ForwardingService::Addy => {
                 let v = self.send(self.request(Method::GET, "/api/v1/domain-options"))?;
                 // Which are the person's own; neither is needed to make an alias.
@@ -217,7 +242,9 @@ impl Client {
                     .unwrap_or_default();
                 parse_addy_options(&v, &custom, &username)
             }
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay | ForwardingService::DuckDuckGo => AliasOptions {
                 can_create: true,
                 ..AliasOptions::default()
@@ -251,7 +278,9 @@ impl Client {
                     t!("sync-forwarding-simplelogin-wont-make-more-aliases-on")
                 );
                 let signed = simplelogin_signed_suffix(&options, new.domain.as_deref())
-                    .with_context(|| t!("sync-forwarding-simplelogin-no-longer-offers-that-domain"))?;
+                    .with_context(|| {
+                        t!("sync-forwarding-simplelogin-no-longer-offers-that-domain")
+                    })?;
                 let prefix = if new.prefix.is_empty() {
                     random_prefix(new.format.unwrap_or(AliasFormat::RandomWords))
                 } else {
@@ -260,15 +289,14 @@ impl Client {
                 let mailboxes = self.send(self.request(Method::GET, "/api/v2/mailboxes"))?;
                 let mailbox = simplelogin_mailbox(&mailboxes, new.mailbox.as_deref())
                     .with_context(|| t!("sync-forwarding-simplelogin-has-no-mailbox-to-forward"))?;
-                let v = self.send(
-                    self.request(Method::POST, "/api/v3/alias/custom/new")
-                        .json(&json!({
-                            "alias_prefix": prefix,
-                            "signed_suffix": signed,
-                            "mailbox_ids": [mailbox],
-                            "note": note,
-                        })),
-                )?;
+                let v = self.send(self.request(Method::POST, "/api/v3/alias/custom/new").json(
+                    &json!({
+                        "alias_prefix": prefix,
+                        "signed_suffix": signed,
+                        "mailbox_ids": [mailbox],
+                        "note": note,
+                    }),
+                ))?;
                 parse_simplelogin_alias(&v)
             }
             ForwardingService::Addy => {
@@ -297,7 +325,9 @@ impl Client {
                 let v = self.send(self.request(Method::POST, "/api/v1/aliases").json(&body))?;
                 parse_addy_alias(&v["data"])
             }
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => {
                 let v = self.send(
                     self.request(Method::POST, "/api/v1/relayaddresses/")
@@ -321,15 +351,19 @@ impl Client {
         let path = match self.service {
             ForwardingService::SimpleLogin => format!("/api/aliases/{id}"),
             ForwardingService::Addy => format!("/api/v1/aliases/{id}"),
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => format!("/api/v1/relayaddresses/{id}/"),
             // It can't be asked; a deactivated address bounces sending.
             ForwardingService::DuckDuckGo => return Ok(true),
         };
-        let response = self
-            .request(Method::GET, &path)
-            .send()
-            .with_context(|| t!("sync-forwarding-could-not-reach", label = self.service.label()))?;
+        let response = self.request(Method::GET, &path).send().with_context(|| {
+            t!(
+                "sync-forwarding-could-not-reach",
+                label = self.service.label()
+            )
+        })?;
         let status = response.status();
         // SimpleLogin answers Forbidden for an alias that isn't the key's,
         // which a deleted one no longer is.
@@ -340,7 +374,11 @@ impl Client {
         }
         ensure!(
             status.is_success(),
-            t!("sync-forwarding-answered-2", label = self.service.label(), status = status)
+            t!(
+                "sync-forwarding-answered-2",
+                label = self.service.label(),
+                status = status
+            )
         );
         let v: Value = serde_json::from_str(
             &crate::sync::public_net::bounded_text(response, 32 * 1024 * 1024).unwrap_or_default(),
@@ -354,12 +392,16 @@ impl Client {
         use reqwest::Method;
         let id = &alias.id;
         let (path, body) = match self.service {
-            ForwardingService::SimpleLogin => (format!("/api/aliases/{id}"), json!({ "note": note })),
+            ForwardingService::SimpleLogin => {
+                (format!("/api/aliases/{id}"), json!({ "note": note }))
+            }
             ForwardingService::Addy => (
                 format!("/api/v1/aliases/{id}"),
                 json!({ "description": note }),
             ),
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => (
                 format!("/api/v1/relayaddresses/{id}/"),
                 json!({ "description": note }),
@@ -398,14 +440,18 @@ impl Client {
                     )?;
                 }
             }
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => {
                 self.send(
                     self.request(Method::PATCH, &format!("/api/v1/relayaddresses/{id}/"))
                         .json(&json!({ "enabled": enabled })),
                 )?;
             }
-            ForwardingService::DuckDuckGo => bail!(t!("masked-email-turn-duck-addresses-off-on-duckduckgo")),
+            ForwardingService::DuckDuckGo => {
+                bail!(t!("masked-email-turn-duck-addresses-off-on-duckduckgo"))
+            }
         }
         Ok(())
     }
@@ -434,8 +480,9 @@ impl Client {
                 running
                     .into_iter()
                     .map(|page| {
-                        page.join()
-                            .unwrap_or_else(|_| bail!(t!("sync-forwarding-listing-the-reverse-aliases-failed")))
+                        page.join().unwrap_or_else(|_| {
+                            bail!(t!("sync-forwarding-listing-the-reverse-aliases-failed"))
+                        })
                     })
                     .collect()
             });
@@ -481,8 +528,9 @@ impl Client {
                 running
                     .into_iter()
                     .map(|page| {
-                        page.join()
-                            .unwrap_or_else(|_| bail!(t!("sync-forwarding-reading-the-aliass-activity-failed")))
+                        page.join().unwrap_or_else(|_| {
+                            bail!(t!("sync-forwarding-reading-the-aliass-activity-failed"))
+                        })
                     })
                     .collect()
             });
@@ -561,8 +609,12 @@ impl Client {
                 Method::GET,
                 "/api/v1/recipients?filter[verified]=true&filter[alias_count]=false",
             ))?,
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
-            ForwardingService::FirefoxRelay | ForwardingService::DuckDuckGo => return Ok(Vec::new()),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
+            ForwardingService::FirefoxRelay | ForwardingService::DuckDuckGo => {
+                return Ok(Vec::new());
+            }
         };
         Ok(parse_mailboxes(self.service, &v))
     }
@@ -570,16 +622,23 @@ impl Client {
     pub fn set_name(&self, alias: &Alias, name: &str) -> Result<()> {
         use reqwest::Method;
         let name = name.trim();
-        let value = if name.is_empty() { Value::Null } else { json!(name) };
+        let value = if name.is_empty() {
+            Value::Null
+        } else {
+            json!(name)
+        };
         let (path, body) = match self.service {
-            ForwardingService::SimpleLogin => {
-                (format!("/api/aliases/{}", alias.id), json!({ "name": value }))
-            }
+            ForwardingService::SimpleLogin => (
+                format!("/api/aliases/{}", alias.id),
+                json!({ "name": value }),
+            ),
             ForwardingService::Addy => (
                 format!("/api/v1/aliases/{}", alias.id),
                 json!({ "from_name": value }),
             ),
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay | ForwardingService::DuckDuckGo => {
                 bail!(t!("sync-forwarding-firefox-relay-aliases-have-no-display"))
             }
@@ -603,7 +662,9 @@ impl Client {
             ForwardingService::Addy => {
                 self.send(self.request(Method::DELETE, &format!("/api/v1/pinned-aliases/{id}")))?
             }
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay | ForwardingService::DuckDuckGo => {
                 bail!(t!("sync-forwarding-firefox-relay-aliases-cant-be-pinned"))
             }
@@ -613,7 +674,10 @@ impl Client {
     /// Chooses the mailboxes (or recipients) the alias forwards to.
     pub fn set_mailboxes(&self, alias: &Alias, ids: &[String]) -> Result<()> {
         use reqwest::Method;
-        ensure!(!ids.is_empty(), t!("sync-forwarding-an-alias-needs-somewhere-to-forward"));
+        ensure!(
+            !ids.is_empty(),
+            t!("sync-forwarding-an-alias-needs-somewhere-to-forward")
+        );
         match self.service {
             ForwardingService::SimpleLogin => {
                 // SimpleLogin's ids are numbers.
@@ -632,9 +696,13 @@ impl Client {
                         .json(&json!({ "alias_id": alias.id, "recipient_ids": ids })),
                 )?;
             }
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay | ForwardingService::DuckDuckGo => {
-                bail!(t!("sync-forwarding-firefox-relay-forwards-to-your-accounts"))
+                bail!(t!(
+                    "sync-forwarding-firefox-relay-forwards-to-your-accounts"
+                ))
             }
         }
         Ok(())
@@ -647,8 +715,11 @@ impl Client {
             t!("sync-forwarding-only-simplelogin-encrypts-forwarded-mail-per")
         );
         self.send(
-            self.request(reqwest::Method::PATCH, &format!("/api/aliases/{}", alias.id))
-                .json(&json!({ "disable_pgp": !enabled })),
+            self.request(
+                reqwest::Method::PATCH,
+                &format!("/api/aliases/{}", alias.id),
+            )
+            .json(&json!({ "disable_pgp": !enabled })),
         )?;
         Ok(())
     }
@@ -668,7 +739,10 @@ impl Client {
         let address = str_of(&v["reverse_alias_address"]);
         ensure!(
             !address.is_empty(),
-            t!("sync-forwarding-simplelogin-did-not-give-an-address-2", contact = contact)
+            t!(
+                "sync-forwarding-simplelogin-did-not-give-an-address-2",
+                contact = contact
+            )
         );
         Ok(address)
     }
@@ -680,9 +754,13 @@ impl Client {
         let path = match self.service {
             ForwardingService::SimpleLogin => format!("/api/aliases/{id}"),
             ForwardingService::Addy => format!("/api/v1/aliases/{id}"),
-            ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+            ForwardingService::Proton | ForwardingService::Fastmail => {
+                unreachable!("Proton's and Fastmail's aliases go through their sessions")
+            }
             ForwardingService::FirefoxRelay => format!("/api/v1/relayaddresses/{id}/"),
-            ForwardingService::DuckDuckGo => bail!(t!("masked-email-turn-duck-addresses-off-on-duckduckgo")),
+            ForwardingService::DuckDuckGo => {
+                bail!(t!("masked-email-turn-duck-addresses-off-on-duckduckgo"))
+            }
         };
         self.send(self.request(Method::DELETE, &path))?;
         Ok(())
@@ -711,7 +789,9 @@ fn error_message(text: &str) -> Option<String> {
 fn path_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 fn alias(id: &Value, email: &Value, enabled: Option<bool>, note: &Value) -> Option<Alias> {
     let email = str_of(email).trim().to_lowercase();
@@ -886,7 +966,11 @@ fn simplelogin_mailbox(v: &Value, address: Option<&str>) -> Option<Value> {
                 .iter()
                 .find(|m| str_of(&m["email"]).eq_ignore_ascii_case(a))
         })
-        .or_else(|| mailboxes.iter().find(|m| m["default"].as_bool() == Some(true)))
+        .or_else(|| {
+            mailboxes
+                .iter()
+                .find(|m| m["default"].as_bool() == Some(true))
+        })
         .or_else(|| mailboxes.first())
         .map(|m| m["id"].clone())
 }
@@ -980,7 +1064,9 @@ fn parse_mailboxes(service: ForwardingService, v: &Value) -> Vec<ServiceMailbox>
     let list = match service {
         ForwardingService::SimpleLogin => &v["mailboxes"],
         ForwardingService::Addy => &v["data"],
-        ForwardingService::Proton | ForwardingService::Fastmail => unreachable!("Proton's and Fastmail's aliases go through their sessions"),
+        ForwardingService::Proton | ForwardingService::Fastmail => {
+            unreachable!("Proton's and Fastmail's aliases go through their sessions")
+        }
         ForwardingService::FirefoxRelay | ForwardingService::DuckDuckGo => return Vec::new(),
     };
     list.as_array()
@@ -996,8 +1082,16 @@ fn parse_mailboxes(service: ForwardingService, v: &Value) -> Vec<ServiceMailbox>
 /// A Duck Address just made: DuckDuckGo answers its local part alone
 /// (`{"address": "abc123"}`), always at duck.com. The note is kept here.
 fn parse_duck_alias(v: &Value, note: &str) -> Option<Alias> {
-    let local = v["address"].as_str()?.trim().trim_end_matches("@duck.com").to_lowercase();
-    if local.is_empty() || !local.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')) {
+    let local = v["address"]
+        .as_str()?
+        .trim()
+        .trim_end_matches("@duck.com")
+        .to_lowercase();
+    if local.is_empty()
+        || !local
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
         return None;
     }
     let email = format!("{local}@duck.com");
@@ -1040,8 +1134,14 @@ mod tests {
         ]);
         let got = parse_addy(&addy);
         assert_eq!(got.len(), 1, "deleted aliases are left out");
-        assert!(!alias_listed(ForwardingService::Addy, &json!({"data": addy[1]})));
-        assert!(alias_listed(ForwardingService::Addy, &json!({"data": addy[0]})));
+        assert!(!alias_listed(
+            ForwardingService::Addy,
+            &json!({"data": addy[1]})
+        ));
+        assert!(alias_listed(
+            ForwardingService::Addy,
+            &json!({"data": addy[0]})
+        ));
         assert_eq!(got[0].id, "50c9e585-e7f5");
         assert!(got[0].enabled);
         assert_eq!(got[0].note, "");
@@ -1068,8 +1168,9 @@ mod tests {
         assert_eq!(sl.mailboxes, ["2", "1"]);
         assert_eq!(sl.pgp, Some(true));
         assert_eq!(sl.stats.summary(), "12 forwarded · 1 blocked · 3 replied");
-        let no_key = parse_simplelogin_alias(&json!({"id": 4, "email": "x@sl.lan", "support_pgp": false}))
-            .unwrap();
+        let no_key =
+            parse_simplelogin_alias(&json!({"id": 4, "email": "x@sl.lan", "support_pgp": false}))
+                .unwrap();
         assert_eq!(no_key.pgp, None, "PGP isn't offered without a key");
 
         let addy = parse_addy_alias(&json!({
@@ -1160,7 +1261,10 @@ mod tests {
         let got = parse_simplelogin_options(&sl);
         assert_eq!(got.prefix_suggestion, "shop");
         let kinds: Vec<_> = got.domains.iter().map(|d| d.kind).collect();
-        assert_eq!(kinds, [DomainKind::Custom, DomainKind::Shared, DomainKind::Premium]);
+        assert_eq!(
+            kinds,
+            [DomainKind::Custom, DomainKind::Shared, DomainKind::Premium]
+        );
         // A shared suffix's word changes between requests; its domain matches.
         assert_eq!(
             simplelogin_signed_suffix(&sl, Some(".bird@slmail.me")).as_deref(),
@@ -1174,7 +1278,10 @@ mod tests {
             {"id": 1, "email": "a@x.org", "default": false},
             {"id": 2, "email": "b@x.org", "default": true}
         ]});
-        assert_eq!(simplelogin_mailbox(&mailboxes, Some("A@x.org")), Some(json!(1)));
+        assert_eq!(
+            simplelogin_mailbox(&mailboxes, Some("A@x.org")),
+            Some(json!(1))
+        );
         assert_eq!(simplelogin_mailbox(&mailboxes, None), Some(json!(2)));
 
         let addy = json!({"data": ["anonaddy.me", "jo.anonaddy.com", "me.org"], "defaultAliasDomain": "me.org"});
@@ -1198,7 +1305,10 @@ mod tests {
     #[test]
     fn reads_a_new_duck_address() {
         let a = parse_duck_alias(&json!({ "address": "Quiet-Fox7" }), " shop ").unwrap();
-        assert_eq!((a.id.as_str(), a.email.as_str(), a.note.as_str()), ("quiet-fox7@duck.com", "quiet-fox7@duck.com", "shop"));
+        assert_eq!(
+            (a.id.as_str(), a.email.as_str(), a.note.as_str()),
+            ("quiet-fox7@duck.com", "quiet-fox7@duck.com", "shop")
+        );
         assert!(a.enabled);
         assert!(parse_duck_alias(&json!({ "address": "x@evil.example" }), "").is_none());
         assert!(parse_duck_alias(&json!({}), "").is_none());

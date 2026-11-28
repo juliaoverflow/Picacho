@@ -74,7 +74,9 @@ impl CalendarLimits {
         self.data.is_empty()
             || self.data.iter().any(|d| {
                 let mut w = d.split_whitespace();
-                w.next().is_some_and(|t| t.eq_ignore_ascii_case("text/calendar")) && w.next().is_none_or(|v| v == "2.0")
+                w.next()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("text/calendar"))
+                    && w.next().is_none_or(|v| v == "2.0")
             })
     }
     /// `from`..`to` within the calendar's dates (§5.2.6–§5.2.7), so a
@@ -106,9 +108,15 @@ pub struct Busy {
 impl std::fmt::Display for Busy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&if self.seconds < 120 {
-            t!("sync-dav-the-server-is-busy-seconds", seconds = self.seconds)
+            t!(
+                "sync-dav-the-server-is-busy-seconds",
+                seconds = self.seconds
+            )
         } else {
-            t!("sync-dav-the-server-is-busy-minutes", minutes = self.seconds.div_ceil(60))
+            t!(
+                "sync-dav-the-server-is-busy-minutes",
+                minutes = self.seconds.div_ceil(60)
+            )
         })
     }
 }
@@ -153,10 +161,15 @@ pub fn same_site(href: &url::Url, base: &url::Url) -> bool {
     if href.scheme() != base.scheme() {
         return false;
     }
-    let (Some(url::Host::Domain(a)), Some(url::Host::Domain(b))) = (href.host(), base.host()) else {
-        return href.host() == base.host() && href.port_or_known_default() == base.port_or_known_default();
+    let (Some(url::Host::Domain(a)), Some(url::Host::Domain(b))) = (href.host(), base.host())
+    else {
+        return href.host() == base.host()
+            && href.port_or_known_default() == base.port_or_known_default();
     };
-    let (a, b) = (a.trim_end_matches('.').to_ascii_lowercase(), b.trim_end_matches('.').to_ascii_lowercase());
+    let (a, b) = (
+        a.trim_end_matches('.').to_ascii_lowercase(),
+        b.trim_end_matches('.').to_ascii_lowercase(),
+    );
     a == b || psl::domain_str(&a).is_some_and(|d| Some(d) == psl::domain_str(&b))
 }
 
@@ -218,11 +231,18 @@ pub fn read_collection(
                         kept.remove(gone.as_str());
                     }
                     // Changed ones whose ETag is what's kept were changed here.
+                    // Looked up in a set, not by going through `known` for
+                    // each: thousands changed in thousands known otherwise
+                    // make millions of comparisons.
+                    let known_pairs: std::collections::HashSet<(&str, &str)> = known
+                        .iter()
+                        .map(|(h, e)| (h.as_str(), e.as_str()))
+                        .collect();
                     let wanted: Vec<url::Url> = changes
                         .changed
                         .iter()
                         .filter(|(href, etag)| {
-                            !known.iter().any(|(h, e)| h == href.as_str() && e == etag)
+                            !known_pairs.contains(&(href.as_str(), etag.as_str()))
                         })
                         .map(|(href, _)| href.clone())
                         .collect();
@@ -356,7 +376,15 @@ impl Digest {
     }
     /// The Authorization header for `method` on `uri` (RFC 7616 §3.4), the
     /// `count`th request on this nonce, with client nonce `cnonce`.
-    fn authorization(&self, user: &str, password: &str, method: &str, uri: &str, count: u32, cnonce: &str) -> String {
+    fn authorization(
+        &self,
+        user: &str,
+        password: &str,
+        method: &str,
+        uri: &str,
+        count: u32,
+        cnonce: &str,
+    ) -> String {
         let nc = format!("{count:08x}");
         let mut a1 = self.hash(&format!("{user}:{}:{password}", self.realm));
         if self.session {
@@ -369,8 +397,16 @@ impl Digest {
             self.hash(&format!("{a1}:{}:{a2}", self.nonce))
         };
         let quoted = |v: &str| v.replace('\\', "\\\\").replace('"', "\\\"");
-        let username = if self.userhash { self.hash(&format!("{user}:{}", self.realm)) } else { quoted(user) };
-        let algorithm = format!("{}{}", if self.sha256 { "SHA-256" } else { "MD5" }, if self.session { "-sess" } else { "" });
+        let username = if self.userhash {
+            self.hash(&format!("{user}:{}", self.realm))
+        } else {
+            quoted(user)
+        };
+        let algorithm = format!(
+            "{}{}",
+            if self.sha256 { "SHA-256" } else { "MD5" },
+            if self.session { "-sess" } else { "" }
+        );
         let mut out = format!(
             "Digest username=\"{username}\", realm=\"{}\", nonce=\"{}\", uri=\"{}\", algorithm={algorithm}, response=\"{response}\"",
             quoted(&self.realm),
@@ -401,7 +437,9 @@ fn auth_params(text: &str) -> Vec<(String, String)> {
         while chars.peek().is_some_and(|c| c.is_whitespace() || *c == ',') {
             chars.next();
         }
-        let name: String = std::iter::from_fn(|| chars.next_if(|c| *c != '=' && *c != ',' && !c.is_whitespace())).collect();
+        let name: String =
+            std::iter::from_fn(|| chars.next_if(|c| *c != '=' && *c != ',' && !c.is_whitespace()))
+                .collect();
         if name.is_empty() {
             break;
         }
@@ -424,7 +462,10 @@ fn auth_params(text: &str) -> Vec<(String, String)> {
                 }
             }
         } else {
-            value = std::iter::from_fn(|| chars.next_if(|c| *c != ',')).collect::<String>().trim().to_owned();
+            value = std::iter::from_fn(|| chars.next_if(|c| *c != ','))
+                .collect::<String>()
+                .trim()
+                .to_owned();
         }
         out.push((name, value));
     }
@@ -439,19 +480,58 @@ fn auth_params(text: &str) -> Vec<(String, String)> {
 /// servers write in more than one.
 fn namespace_of(name: &str) -> Option<&'static str> {
     Some(match name {
-        "multistatus" | "response" | "href" | "propstat" | "prop" | "status" | "resourcetype"
-        | "collection" | "displayname" | "getetag" | "sync-token" | "current-user-principal"
-        | "current-user-privilege-set" | "privilege" | "quota-used-bytes"
-        | "quota-available-bytes" | "error" | "valid-sync-token" | "mkcol-response"
-        | "owner" | "lockdiscovery" | "activelock" | "locktoken" | "supportedlock" => DAV,
-        "calendar" | "calendar-data" | "calendar-home-set" | "schedule-inbox-URL"
-        | "schedule-outbox-URL" | "schedule-tag" | "supported-calendar-component-set"
-        | "supported-calendar-data" | "min-date-time" | "max-date-time" | "max-instances"
-        | "max-attendees-per-instance" | "max-attachment-size" | "max-attachments-per-resource" | "calendar-description" | "calendar-timezone"
-        | "mkcalendar-response" | "schedule-response" | "recipient" | "request-status"
-        | "calendar-user-address-set" | "schedule-default-calendar-URL" => CALDAV,
-        "addressbook" | "address-data" | "addressbook-home-set" | "supported-address-data"
-        | "address-data-type" | "addressbook-description" => CARDDAV,
+        "multistatus"
+        | "response"
+        | "href"
+        | "propstat"
+        | "prop"
+        | "status"
+        | "resourcetype"
+        | "collection"
+        | "displayname"
+        | "getetag"
+        | "sync-token"
+        | "current-user-principal"
+        | "current-user-privilege-set"
+        | "privilege"
+        | "quota-used-bytes"
+        | "quota-available-bytes"
+        | "error"
+        | "valid-sync-token"
+        | "mkcol-response"
+        | "owner"
+        | "lockdiscovery"
+        | "activelock"
+        | "locktoken"
+        | "supportedlock" => DAV,
+        "calendar"
+        | "calendar-data"
+        | "calendar-home-set"
+        | "schedule-inbox-URL"
+        | "schedule-outbox-URL"
+        | "schedule-tag"
+        | "supported-calendar-component-set"
+        | "supported-calendar-data"
+        | "min-date-time"
+        | "max-date-time"
+        | "max-instances"
+        | "max-attendees-per-instance"
+        | "max-attachment-size"
+        | "max-attachments-per-resource"
+        | "calendar-description"
+        | "calendar-timezone"
+        | "mkcalendar-response"
+        | "schedule-response"
+        | "recipient"
+        | "request-status"
+        | "calendar-user-address-set"
+        | "schedule-default-calendar-URL" => CALDAV,
+        "addressbook"
+        | "address-data"
+        | "addressbook-home-set"
+        | "supported-address-data"
+        | "address-data-type"
+        | "addressbook-description" => CARDDAV,
         _ => return None,
     })
 }
@@ -495,7 +575,11 @@ fn failed_propstat(node: roxmltree::Node) -> bool {
         .find(|a| is(a, "propstat"))
         .and_then(|p| p.children().find(|c| is(c, "status")))
         .and_then(|s| s.text())
-        .is_some_and(|s| !s.split_whitespace().nth(1).is_some_and(|code| code.starts_with('2')))
+        .is_some_and(|s| {
+            !s.split_whitespace()
+                .nth(1)
+                .is_some_and(|code| code.starts_with('2'))
+        })
 }
 /// The first `name` element under `node` that a propstat says is there.
 fn property<'a>(node: roxmltree::Node<'a, 'a>, name: &str) -> Option<roxmltree::Node<'a, 'a>> {
@@ -522,7 +606,8 @@ fn text_of(node: roxmltree::Node, name: &str) -> Option<String> {
 }
 
 fn parse(text: &str) -> Result<roxmltree::Document<'_>> {
-    roxmltree::Document::parse(text).with_context(|| t!("sync-dav-the-servers-answer-couldnt-be-read"))
+    roxmltree::Document::parse(text)
+        .with_context(|| t!("sync-dav-the-servers-answer-couldnt-be-read"))
 }
 
 impl Client {
@@ -538,7 +623,8 @@ impl Client {
                 .redirect(reqwest::redirect::Policy::custom(|attempt| {
                     let same = attempt.previous().first().is_some_and(|first| {
                         first.host_str() == attempt.url().host_str()
-                            && first.port_or_known_default() == attempt.url().port_or_known_default()
+                            && first.port_or_known_default()
+                                == attempt.url().port_or_known_default()
                     });
                     if same && attempt.previous().len() < 5 {
                         attempt.follow()
@@ -562,11 +648,19 @@ impl Client {
     #[allow(dead_code)]
     /// A client signing in with an OAuth access token (RFC 6750 §2.1).
     pub fn with_token(user: &str, token: &str, tls: native_tls::TlsConnector) -> Result<Self> {
-        Ok(Self { scheme: Scheme::Bearer, ..Self::new(user, token, tls)? })
+        Ok(Self {
+            scheme: Scheme::Bearer,
+            ..Self::new(user, token, tls)?
+        })
     }
     /// `request` signed: Digest once the server asked for it (RFC 7616);
     /// else Basic (RFC 7617).
-    fn signed(&self, request: reqwest::blocking::RequestBuilder, method: &str, url: &url::Url) -> reqwest::blocking::RequestBuilder {
+    fn signed(
+        &self,
+        request: reqwest::blocking::RequestBuilder,
+        method: &str,
+        url: &url::Url,
+    ) -> reqwest::blocking::RequestBuilder {
         if self.scheme == Scheme::Bearer {
             return request.bearer_auth(&self.password);
         }
@@ -581,7 +675,14 @@ impl Client {
                 let cnonce = uuid::Uuid::new_v4().simple().to_string();
                 request.header(
                     reqwest::header::AUTHORIZATION,
-                    challenge.authorization(&self.user, &self.password, method, &uri, *count, &cnonce),
+                    challenge.authorization(
+                        &self.user,
+                        &self.password,
+                        method,
+                        &uri,
+                        *count,
+                        &cnonce,
+                    ),
                 )
             }
             None => request.basic_auth(&self.user, Some(&self.password)),
@@ -609,8 +710,14 @@ impl Client {
             .get_all(reqwest::header::WWW_AUTHENTICATE)
             .iter()
             .filter_map(|v| v.to_str().ok())
-            .any(|h| auth_params(h.split_once(' ').map_or("", |(_, p)| p)).iter().any(|(k, v)| k.eq_ignore_ascii_case("stale") && v.eq_ignore_ascii_case("true")));
-        let new = digest.as_ref().is_none_or(|(d, _)| d.nonce != challenge.nonce);
+            .any(|h| {
+                auth_params(h.split_once(' ').map_or("", |(_, p)| p))
+                    .iter()
+                    .any(|(k, v)| k.eq_ignore_ascii_case("stale") && v.eq_ignore_ascii_case("true"))
+            });
+        let new = digest
+            .as_ref()
+            .is_none_or(|(d, _)| d.nonce != challenge.nonce);
         if new && (digest.is_none() || stale) {
             *digest = Some((challenge, 0));
             return true;
@@ -628,17 +735,22 @@ impl Client {
         let name = method;
         let method = reqwest::Method::from_bytes(method.as_bytes())?;
         let attempt = |body: String| {
-            let mut request = self.signed(self.http.request(method.clone(), url.clone()), name, url);
+            let mut request =
+                self.signed(self.http.request(method.clone(), url.clone()), name, url);
             for (k, v) in headers {
                 request = request.header(*k, *v);
             }
             request.body(body).send().with_context(|| {
-                t!("sync-dav-couldnt-reach", host = url.host_str().unwrap_or(t!("sync-dav-the-server")))
+                t!(
+                    "sync-dav-couldnt-reach",
+                    host = url.host_str().unwrap_or(t!("sync-dav-the-server"))
+                )
             })
         };
         let mut response = attempt(body.clone())?;
         // RFC 7616 §3.3: asked for Digest (or a fresh nonce), once more.
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED && self.take_challenge(&response) {
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED && self.take_challenge(&response)
+        {
             response = attempt(body)?;
         }
         let status = response.status();
@@ -666,7 +778,10 @@ impl Client {
         if status == reqwest::StatusCode::FORBIDDEN {
             // Only the start: the reason (a precondition element) is there.
             let mut body = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(response, 64 * 1024), &mut body);
+            let _ = std::io::Read::read_to_end(
+                &mut std::io::Read::take(response, 64 * 1024),
+                &mut body,
+            );
             let body = String::from_utf8_lossy(&body);
             bail!(Forbidden(body.chars().take(4096).collect()));
         }
@@ -682,7 +797,10 @@ impl Client {
         {
             bail!(Moved(to));
         }
-        ensure!(status.is_success() || status.as_u16() == 207, Answered(status));
+        ensure!(
+            status.is_success() || status.as_u16() == 207,
+            Answered(status)
+        );
         Ok(response)
     }
 
@@ -709,8 +827,14 @@ impl Client {
                             t!("sync-dav-the-server-sent-picacho-to-an")
                         );
                         ensure!(
-                            same_domain(start.host_str().unwrap_or(""), to.host_str().unwrap_or("")),
-                            t!("sync-dav-the-server-sent-picacho-to-outside", host = to.host_str().unwrap_or(t!("sync-dav-another-server")))
+                            same_domain(
+                                start.host_str().unwrap_or(""),
+                                to.host_str().unwrap_or("")
+                            ),
+                            t!(
+                                "sync-dav-the-server-sent-picacho-to-outside",
+                                host = to.host_str().unwrap_or(t!("sync-dav-another-server"))
+                            )
                         );
                         at = to.clone();
                         continue;
@@ -729,16 +853,15 @@ impl Client {
     }
 
     fn xml(&self, method: &str, url: &url::Url, depth: &str, body: &str) -> Result<String> {
-        body_text(self
-            .send(
-                method,
-                url,
-                &[
-                    ("Depth", depth),
-                    ("Content-Type", "application/xml; charset=utf-8"),
-                ],
-                body.to_owned(),
-            )?)
+        body_text(self.send(
+            method,
+            url,
+            &[
+                ("Depth", depth),
+                ("Content-Type", "application/xml; charset=utf-8"),
+            ],
+            body.to_owned(),
+        )?)
     }
 
     /// Every href of a property at `url` (Depth 0) as written: for those
@@ -757,7 +880,10 @@ impl Client {
         property: &str,
         namespace: &str,
     ) -> Result<Option<url::Url>> {
-        Ok(self.find_hrefs(url, property, namespace)?.into_iter().next())
+        Ok(self
+            .find_hrefs(url, property, namespace)?
+            .into_iter()
+            .next())
     }
     /// Every href of a property at `url` (Depth 0), in the server's order.
     fn find_hrefs(&self, url: &url::Url, property: &str, namespace: &str) -> Result<Vec<url::Url>> {
@@ -786,11 +912,9 @@ impl Client {
         let doc = parse(&text)?;
         let mut out = Vec::new();
         for (href, response) in responses(&doc) {
-            let is_kind = response.descendants().any(|n| {
-                is(&n, kind)
-                    && n.parent()
-                        .is_some_and(|p| is(&p, "resourcetype"))
-            });
+            let is_kind = response
+                .descendants()
+                .any(|n| is(&n, kind) && n.parent().is_some_and(|p| is(&p, "resourcetype")));
             if !is_kind {
                 continue;
             }
@@ -825,9 +949,7 @@ impl Client {
                 response
                     .children()
                     .filter(|p| is(p, "propstat"))
-                    .filter(|p| {
-                        text_of(*p, "status").is_none_or(|s| s.contains(" 200 "))
-                    })
+                    .filter(|p| text_of(*p, "status").is_none_or(|s| s.contains(" 200 ")))
                     .find_map(|p| text_of(p, name))
                     .unwrap_or_default()
             };
@@ -846,9 +968,12 @@ impl Client {
                 .map(str::to_owned)
                 .collect();
             let time = |name: &str| {
-                chrono::NaiveDateTime::parse_from_str(found(name).trim_end_matches('Z'), "%Y%m%dT%H%M%S")
-                    .ok()
-                    .map(|t| t.and_utc().timestamp())
+                chrono::NaiveDateTime::parse_from_str(
+                    found(name).trim_end_matches('Z'),
+                    "%Y%m%dT%H%M%S",
+                )
+                .ok()
+                .map(|t| t.and_utc().timestamp())
             };
             let limits = CalendarLimits {
                 data: response
@@ -933,14 +1058,25 @@ impl Client {
             let (part, truncated) = match self.changes_once(collection, &token, limit) {
                 // RFC 6578 §3.7: a server that won't limit its answer
                 // refuses the limit; asked again without it.
-                Err(e) if limit.is_some() && e.downcast_ref::<Forbidden>().is_some_and(|f| f.0.contains("number-of-matches-within-limits")) => {
+                Err(e)
+                    if limit.is_some()
+                        && e.downcast_ref::<Forbidden>()
+                            .is_some_and(|f| f.0.contains("number-of-matches-within-limits")) =>
+                {
                     limit = None;
                     self.changes_once(collection, &token, None)?
                 }
                 other => other?,
             };
-            all.removed.retain(|r| !part.changed.iter().any(|(h, _)| h == r));
-            all.changed.retain(|(h, _)| !part.removed.contains(h));
+            // By sets: thousands changed against thousands removed made
+            // millions of comparisons.
+            {
+                let changed: std::collections::HashSet<&_> =
+                    part.changed.iter().map(|(h, _)| h).collect();
+                all.removed.retain(|r| !changed.contains(r));
+                let removed: std::collections::HashSet<&_> = part.removed.iter().collect();
+                all.changed.retain(|(h, _)| !removed.contains(h));
+            }
             all.changed.extend(part.changed);
             all.removed.extend(part.removed);
             let moved = part.token != token;
@@ -952,11 +1088,18 @@ impl Client {
         }
         Ok(all)
     }
-    fn changes_once(&self, collection: &url::Url, token: &str, limit: Option<u32>) -> Result<(Changes, bool)> {
+    fn changes_once(
+        &self,
+        collection: &url::Url,
+        token: &str,
+        limit: Option<u32>,
+    ) -> Result<(Changes, bool)> {
         // RFC 6578 §3.7: at most `limit` changes at a time; the server
         // marks a cut-short answer with a 507 on the collection, and the
         // rest are asked for from its new token.
-        let limit = limit.map_or(String::new(), |n| format!("<d:limit><d:nresults>{n}</d:nresults></d:limit>"));
+        let limit = limit.map_or(String::new(), |n| {
+            format!("<d:limit><d:nresults>{n}</d:nresults></d:limit>")
+        });
         let body = format!(
             "<?xml version=\"1.0\"?><d:sync-collection xmlns:d=\"DAV:\"><d:sync-token>{}</d:sync-token><d:sync-level>1</d:sync-level>{limit}<d:prop><d:getetag/></d:prop></d:sync-collection>",
             xml_escape(token)
@@ -999,7 +1142,11 @@ impl Client {
                 .collect();
             // CalDAV's Schedule-Tag with each (RFC 6638 §3.2.10), so an
             // edit can be conditional on it.
-            let tag = if namespace == CALDAV { "<c:schedule-tag/>" } else { "" };
+            let tag = if namespace == CALDAV {
+                "<c:schedule-tag/>"
+            } else {
+                ""
+            };
             let body = format!(
                 "<?xml version=\"1.0\"?><c:{report} xmlns:d=\"DAV:\" xmlns:c=\"{namespace}\"><d:prop><d:getetag/>{tag}<c:{data}/></d:prop>{refs}</c:{report}>"
             );
@@ -1011,7 +1158,13 @@ impl Client {
     /// The user's home for collections of `kind` (`calendar-home-set` or
     /// `addressbook-home-set`), from the server's address as `discover`
     /// finds it.
-    pub fn home(&self, given: &str, service: &str, home_set: &str, namespace: &str) -> Result<url::Url> {
+    pub fn home(
+        &self,
+        given: &str,
+        service: &str,
+        home_set: &str,
+        namespace: &str,
+    ) -> Result<url::Url> {
         let (_, principal) = self.principal(&start_url(given, service)?)?;
         self.find_href(&principal, home_set, namespace)?
             .with_context(|| t!("sync-dav-this-server-doesnt-say-where-your"))
@@ -1052,24 +1205,32 @@ impl Client {
             .map(|r| format!("mailto:{r}"))
             .collect::<Vec<_>>()
             .join(", ");
-        body_text(self
-            .send(
-                "POST",
-                outbox,
-                &[
-                    ("Content-Type", content_type),
-                    ("Originator", originator),
-                    ("Recipient", &recipients),
-                ],
-                body,
-            )?)
+        body_text(self.send(
+            "POST",
+            outbox,
+            &[
+                ("Content-Type", content_type),
+                ("Originator", originator),
+                ("Recipient", &recipients),
+            ],
+            body,
+        )?)
     }
     /// Makes an address book at `href` in `home`: by extended MKCOL (RFC
     /// 5689) where the home's DAV header says `extended-mkcol` (§3.1),
     /// else, as RFC 6352 §6.3.1 lets an older server do, by plain MKCOL
     /// with no body, then PROPPATCH of its resource type and name.
-    pub fn make_address_book(&self, home: &url::Url, href: &url::Url, name: &str, setup: &CollectionSetup) -> Result<()> {
-        let extended = self.compliance(home).map(|c| c.iter().any(|k| k == "extended-mkcol")).unwrap_or(false);
+    pub fn make_address_book(
+        &self,
+        home: &url::Url,
+        href: &url::Url,
+        name: &str,
+        setup: &CollectionSetup,
+    ) -> Result<()> {
+        let extended = self
+            .compliance(home)
+            .map(|c| c.iter().any(|k| k == "extended-mkcol"))
+            .unwrap_or(false);
         if extended {
             return self.make_collection_with(href, false, name, "", setup);
         }
@@ -1077,7 +1238,10 @@ impl Client {
         let description = if setup.description.trim().is_empty() {
             String::new()
         } else {
-            format!("<c:addressbook-description>{}</c:addressbook-description>", xml_escape(setup.description.trim()))
+            format!(
+                "<c:addressbook-description>{}</c:addressbook-description>",
+                xml_escape(setup.description.trim())
+            )
         };
         let body = format!(
             "<?xml version=\"1.0\"?><d:propertyupdate xmlns:d=\"DAV:\" xmlns:c=\"{CARDDAV}\"><d:set><d:prop><d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:displayname>{}</d:displayname>{description}</d:prop></d:set></d:propertyupdate>",
@@ -1088,7 +1252,10 @@ impl Client {
         if !refused.is_empty() {
             // A plain collection was made, not an address book: taken back.
             let _ = self.delete(href, "");
-            bail!(t!("sync-dav-the-server-refused", properties = refused.join(", ")));
+            bail!(t!(
+                "sync-dav-the-server-refused",
+                properties = refused.join(", ")
+            ));
         }
         Ok(())
     }
@@ -1111,9 +1278,15 @@ impl Client {
         let description = if setup.description.trim().is_empty() {
             String::new()
         } else if calendar {
-            format!("<c:calendar-description>{}</c:calendar-description>", xml_escape(setup.description.trim()))
+            format!(
+                "<c:calendar-description>{}</c:calendar-description>",
+                xml_escape(setup.description.trim())
+            )
         } else {
-            format!("<c:addressbook-description>{}</c:addressbook-description>", xml_escape(setup.description.trim()))
+            format!(
+                "<c:addressbook-description>{}</c:addressbook-description>",
+                xml_escape(setup.description.trim())
+            )
         };
         let (method, body) = if calendar {
             let color = if color.is_empty() {
@@ -1122,7 +1295,11 @@ impl Client {
                 format!("<a:calendar-color>{}</a:calendar-color>", xml_escape(color))
             };
             // RFC 4791 §5.2.2: a VCALENDAR holding one VTIMEZONE.
-            let zone = match setup.timezone.as_deref().and_then(|z| crate::sync::ical::vtimezone(z, 2020..=2040)) {
+            let zone = match setup
+                .timezone
+                .as_deref()
+                .and_then(|z| crate::sync::ical::vtimezone(z, 2020..=2040))
+            {
                 Some(tz) => format!(
                     "<c:calendar-timezone>{}</c:calendar-timezone>",
                     xml_escape(&format!(
@@ -1156,15 +1333,27 @@ impl Client {
             // RFC 5689 §3.2, RFC 4791 §5.3.1.2: refused with a 403 whose
             // body names the properties it wouldn't set.
             Err(e) => {
-                let refused = e.downcast_ref::<Forbidden>().map(|f| refused_properties(&f.0)).unwrap_or_default();
+                let refused = e
+                    .downcast_ref::<Forbidden>()
+                    .map(|f| refused_properties(&f.0))
+                    .unwrap_or_default();
                 if refused.is_empty() {
                     return Err(e);
                 }
-                bail!(t!("sync-dav-the-server-refused", properties = refused.join(", ")));
+                bail!(t!(
+                    "sync-dav-the-server-refused",
+                    properties = refused.join(", ")
+                ));
             }
         };
         let refused = refused_properties(&text);
-        ensure!(refused.is_empty(), t!("sync-dav-the-server-refused", properties = refused.join(", ")));
+        ensure!(
+            refused.is_empty(),
+            t!(
+                "sync-dav-the-server-refused",
+                properties = refused.join(", ")
+            )
+        );
         Ok(())
     }
     /// Writes a resource: a new one (`etag` empty, which must not exist
@@ -1231,7 +1420,7 @@ impl Client {
         let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:prop><d:getetag/><c:schedule-tag/></d:prop></d:propfind>";
         let text = self.xml("PROPFIND", href, "0", body)?;
         let doc = parse(&text)?;
-        let found = responses(&doc).into_iter().next().map(|(_, r)| {
+        let found = responses(&doc).next().map(|(_, r)| {
             (
                 text_of(r, "getetag").unwrap_or_default(),
                 text_of(r, "schedule-tag").unwrap_or_default(),
@@ -1261,8 +1450,16 @@ impl Client {
         let refused = doc
             .descendants()
             .filter(|n| is(n, "propstat"))
-            .filter_map(|p| p.children().find(|c| is(c, "status")).and_then(|s| s.text()))
-            .any(|s| !s.split_whitespace().nth(1).is_some_and(|c| c.starts_with('2')));
+            .filter_map(|p| {
+                p.children()
+                    .find(|c| is(c, "status"))
+                    .and_then(|s| s.text())
+            })
+            .any(|s| {
+                !s.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|c| c.starts_with('2'))
+            });
         ensure!(!refused, t!("sync-dav-the-server-didnt-accept-the-new"));
         Ok(())
     }
@@ -1280,11 +1477,13 @@ impl Client {
         let number = |name: &str| text_of(doc.root(), name).and_then(|t| t.parse::<u64>().ok());
         // quota-used-bytes is a SHOULD (RFC 4331 §4): without it, what's
         // left is known and none counted as used.
-        Ok(match (number("quota-used-bytes"), number("quota-available-bytes")) {
-            (Some(used), Some(left)) => Some((used, left)),
-            (None, Some(left)) => Some((0, left)),
-            _ => None,
-        })
+        Ok(
+            match (number("quota-used-bytes"), number("quota-available-bytes")) {
+                (Some(used), Some(left)) => Some((used, left)),
+                (None, Some(left)) => Some((0, left)),
+                _ => None,
+            },
+        )
     }
     /// The account's scheduling inbox (`schedule-inbox-URL`, RFC 6638
     /// §2.2), where a scheduling server delivers invitations and answers.
@@ -1308,12 +1507,12 @@ impl Client {
             let mut q = url.query_pairs_mut();
             match change {
                 AttachmentChange::Add { .. } => q.append_pair("action", "attachment-add"),
-                AttachmentChange::Update { managed_id, .. } => {
-                    q.append_pair("action", "attachment-update").append_pair("managed-id", managed_id)
-                }
-                AttachmentChange::Remove { managed_id } => {
-                    q.append_pair("action", "attachment-remove").append_pair("managed-id", managed_id)
-                }
+                AttachmentChange::Update { managed_id, .. } => q
+                    .append_pair("action", "attachment-update")
+                    .append_pair("managed-id", managed_id),
+                AttachmentChange::Remove { managed_id } => q
+                    .append_pair("action", "attachment-remove")
+                    .append_pair("managed-id", managed_id),
             };
             if !rids.is_empty() {
                 q.append_pair("rid", &rids.join(","));
@@ -1321,7 +1520,17 @@ impl Client {
         }
         let mut request = self.signed(self.http.post(url.clone()), "POST", &url);
         match change {
-            AttachmentChange::Add { name, content_type, data } | AttachmentChange::Update { name, content_type, data, .. } => {
+            AttachmentChange::Add {
+                name,
+                content_type,
+                data,
+            }
+            | AttachmentChange::Update {
+                name,
+                content_type,
+                data,
+                ..
+            } => {
                 request = request
                     .header("Content-Type", *content_type)
                     .header("Content-Disposition", content_disposition(name))
@@ -1333,7 +1542,10 @@ impl Client {
             request = request.header("If-Match", etag);
         }
         let response = request.send().with_context(|| {
-            t!("sync-dav-couldnt-reach", host = url.host_str().unwrap_or(t!("sync-dav-the-server")))
+            t!(
+                "sync-dav-couldnt-reach",
+                host = url.host_str().unwrap_or(t!("sync-dav-the-server"))
+            )
         })?;
         let status = response.status();
         if status == reqwest::StatusCode::PRECONDITION_FAILED {
@@ -1362,7 +1574,13 @@ impl Client {
                 }
             );
         }
-        ensure!(status.is_success(), t!("sync-dav-the-server-didnt-change-the-attachment", status = status));
+        ensure!(
+            status.is_success(),
+            t!(
+                "sync-dav-the-server-didnt-change-the-attachment",
+                status = status
+            )
+        );
         let header = |name: &str| {
             response
                 .headers()
@@ -1372,7 +1590,10 @@ impl Client {
                 .to_owned()
         };
         // RFC 8607 §3.4: the new attachment's id, for updating or removing it.
-        Ok(AttachmentResult { etag: header("ETag"), managed_id: header("Cal-Managed-ID") })
+        Ok(AttachmentResult {
+            etag: header("ETag"),
+            managed_id: header("Cal-Managed-ID"),
+        })
     }
     /// A calendar home's limits on managed attachments (RFC 8607 §6.1–§6.2:
     /// `max-attachment-size`, `max-attachments-per-resource`), where it says.
@@ -1383,7 +1604,10 @@ impl Client {
         let text = self.xml("PROPFIND", url, "0", &body)?;
         let doc = parse(&text)?;
         let number = |name: &str| text_of(doc.root(), name).and_then(|t| t.parse::<u64>().ok());
-        Ok((number("max-attachment-size"), number("max-attachments-per-resource")))
+        Ok((
+            number("max-attachment-size"),
+            number("max-attachments-per-resource"),
+        ))
     }
     /// Whether a calendar collection keeps attachments itself (RFC 8607
     /// `calendar-managed-attachments` in its DAV header).
@@ -1398,24 +1622,56 @@ impl Client {
     /// `to` on the same server, never over one already there
     /// (`Overwrite: F`, §10.6), and only if it is still the version with
     /// `etag`. Returns the ETag at `to`, where the server says.
-    pub fn transfer(&self, from: &url::Url, to: &url::Url, etag: &str, keep_original: bool) -> Result<String> {
-        ensure!(from.origin() == to.origin(), t!("sync-dav-a-copy-or-move-stays-on"));
+    pub fn transfer(
+        &self,
+        from: &url::Url,
+        to: &url::Url,
+        etag: &str,
+        keep_original: bool,
+    ) -> Result<String> {
+        ensure!(
+            from.origin() == to.origin(),
+            t!("sync-dav-a-copy-or-move-stays-on")
+        );
         let mut headers = vec![("Destination", to.as_str()), ("Overwrite", "F")];
         if !etag.is_empty() && !etag.starts_with("W/") {
             headers.push(("If-Match", etag));
         }
-        let response = self.send(if keep_original { "COPY" } else { "MOVE" }, from, &headers, String::new())?;
+        let response = self.send(
+            if keep_original { "COPY" } else { "MOVE" },
+            from,
+            &headers,
+            String::new(),
+        )?;
         // 201 made, 204 replaced; a 207 lists what failed (§9.8.8, §9.9.4).
         if response.status().as_u16() == 207 {
             let text = body_text(response)?;
             let doc = parse(&text)?;
             let failed = responses(&doc).any(|(_, r)| {
-                r.children().find(|c| is(c, "status")).and_then(|s| s.text()).is_some_and(|s| !s.split_whitespace().nth(1).is_some_and(|c| c.starts_with('2')))
+                r.children()
+                    .find(|c| is(c, "status"))
+                    .and_then(|s| s.text())
+                    .is_some_and(|s| {
+                        !s.split_whitespace()
+                            .nth(1)
+                            .is_some_and(|c| c.starts_with('2'))
+                    })
             });
-            ensure!(!failed, t!("sync-dav-the-server-didnt-all-of-it", action = if keep_original { "copy" } else { "move" }));
+            ensure!(
+                !failed,
+                t!(
+                    "sync-dav-the-server-didnt-all-of-it",
+                    action = if keep_original { "copy" } else { "move" }
+                )
+            );
             return Ok(String::new());
         }
-        Ok(response.headers().get("ETag").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned())
+        Ok(response
+            .headers()
+            .get("ETag")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned())
     }
     // Backend-only until the UI calls it: CalDAV and CardDAV writes are
     // guarded by If-Match/If-Schedule-Tag-Match already; a lock is for a
@@ -1433,7 +1689,11 @@ impl Client {
         let response = self.send(
             "LOCK",
             href,
-            &[("Content-Type", "application/xml; charset=utf-8"), ("Depth", "0"), ("Timeout", &timeout)],
+            &[
+                ("Content-Type", "application/xml; charset=utf-8"),
+                ("Depth", "0"),
+                ("Timeout", &timeout),
+            ],
             body,
         )?;
         // The Lock-Token header (§10.5), else the body's locktoken.
@@ -1441,12 +1701,21 @@ impl Client {
             .headers()
             .get("Lock-Token")
             .and_then(|v| v.to_str().ok())
-            .map(|t| t.trim().trim_start_matches('<').trim_end_matches('>').to_owned());
+            .map(|t| {
+                t.trim()
+                    .trim_start_matches('<')
+                    .trim_end_matches('>')
+                    .to_owned()
+            });
         let text = body_text(response)?;
         let token = header.filter(|t| !t.is_empty()).or_else(|| {
             let doc = roxmltree::Document::parse(&text).ok()?;
             let token = doc.descendants().find(|n| is(n, "locktoken"))?;
-            token.descendants().find(|n| is(n, "href"))?.text().map(|t| t.trim().to_owned())
+            token
+                .descendants()
+                .find(|n| is(n, "href"))?
+                .text()
+                .map(|t| t.trim().to_owned())
         });
         token.with_context(|| t!("sync-dav-the-server-didnt-say-the-locks"))
     }
@@ -1454,7 +1723,12 @@ impl Client {
     #[allow(dead_code)]
     /// Releases a lock (UNLOCK, RFC 4918 §9.11).
     pub fn unlock(&self, href: &url::Url, token: &str) -> Result<()> {
-        self.send("UNLOCK", href, &[("Lock-Token", &format!("<{token}>"))], String::new())?;
+        self.send(
+            "UNLOCK",
+            href,
+            &[("Lock-Token", &format!("<{token}>"))],
+            String::new(),
+        )?;
         Ok(())
     }
 
@@ -1545,7 +1819,10 @@ fn parse_changes(collection: &url::Url, text: &str) -> Result<(Changes, bool)> {
         .unwrap_or_default()
         .trim()
         .to_owned();
-    ensure!(!out.token.is_empty(), t!("sync-dav-the-servers-changes-came-without-a"));
+    ensure!(
+        !out.token.is_empty(),
+        t!("sync-dav-the-servers-changes-came-without-a")
+    );
     Ok((out, truncated))
 }
 
@@ -1553,17 +1830,27 @@ fn parse_changes(collection: &url::Url, text: &str) -> Result<(Changes, bool)> {
 /// §3.2, RFC 4791 §5.3.1.2), or any propstat answer, says weren't set: a
 /// non-2xx propstat's property names. Empty for an empty or plain body.
 fn refused_properties(text: &str) -> Vec<String> {
-    let Ok(doc) = roxmltree::Document::parse(text) else { return Vec::new() };
+    let Ok(doc) = roxmltree::Document::parse(text) else {
+        return Vec::new();
+    };
     doc.descendants()
         .filter(|n| is(n, "propstat"))
         .filter(|p| {
             p.children()
                 .find(|c| is(c, "status"))
                 .and_then(|s| s.text())
-                .is_some_and(|s| !s.split_whitespace().nth(1).is_some_and(|c| c.starts_with('2')))
+                .is_some_and(|s| {
+                    !s.split_whitespace()
+                        .nth(1)
+                        .is_some_and(|c| c.starts_with('2'))
+                })
         })
         .flat_map(|p| p.children().filter(|c| is(c, "prop")))
-        .flat_map(|prop| prop.children().filter(|c| c.is_element()).map(|c| c.tag_name().name().to_owned()))
+        .flat_map(|prop| {
+            prop.children()
+                .filter(|c| c.is_element())
+                .map(|c| c.tag_name().name().to_owned())
+        })
         .collect()
 }
 
@@ -1590,10 +1877,21 @@ impl std::error::Error for Forbidden {}
 
 /// A change to a managed attachment (RFC 8607 §3.4–§3.6).
 pub enum AttachmentChange<'a> {
-    Add { name: &'a str, content_type: &'a str, data: Vec<u8> },
+    Add {
+        name: &'a str,
+        content_type: &'a str,
+        data: Vec<u8>,
+    },
     /// Replaces the file with MANAGED-ID `managed_id`.
-    Update { managed_id: &'a str, name: &'a str, content_type: &'a str, data: Vec<u8> },
-    Remove { managed_id: &'a str },
+    Update {
+        managed_id: &'a str,
+        name: &'a str,
+        content_type: &'a str,
+        data: Vec<u8>,
+    },
+    Remove {
+        managed_id: &'a str,
+    },
 }
 /// What the server answered to an attachment change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1610,7 +1908,13 @@ pub struct AttachmentResult {
 pub(crate) fn content_disposition(name: &str) -> String {
     let plain: String = name
         .chars()
-        .map(|c| if c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '%') || c == ' ' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '%') || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if plain == name {
         return format!("attachment;filename=\"{plain}\"");
@@ -1635,7 +1939,10 @@ pub(crate) fn content_disposition(name: &str) -> String {
 pub struct Moved(pub url::Url);
 impl std::fmt::Display for Moved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&t!("sync-dav-the-server-moved-this-to", host = self.0.host_str().unwrap_or(t!("sync-dav-another-address"))))
+        f.write_str(&t!(
+            "sync-dav-the-server-moved-this-to",
+            host = self.0.host_str().unwrap_or(t!("sync-dav-another-address"))
+        ))
     }
 }
 impl std::error::Error for Moved {}
@@ -1646,7 +1953,10 @@ impl std::error::Error for Moved {}
 /// customer's `b.synology.me` for `a.synology.me`, whose suffixes are
 /// shared by many owners), as `same_site` and JMAP's redirects judge.
 fn same_domain(from: &str, to: &str) -> bool {
-    let (from, to) = (from.trim_end_matches('.').to_ascii_lowercase(), to.trim_end_matches('.').to_ascii_lowercase());
+    let (from, to) = (
+        from.trim_end_matches('.').to_ascii_lowercase(),
+        to.trim_end_matches('.').to_ascii_lowercase(),
+    );
     if from.is_empty() || to.is_empty() {
         return false;
     }
@@ -1654,8 +1964,15 @@ fn same_domain(from: &str, to: &str) -> bool {
         return true;
     }
     // Addresses have no domain: only the same one (above).
-    let ip = |h: &str| h.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().is_ok();
-    !ip(&from) && !ip(&to) && psl::domain_str(&from).is_some_and(|d| Some(d) == psl::domain_str(&to))
+    let ip = |h: &str| {
+        h.trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok()
+    };
+    !ip(&from)
+        && !ip(&to)
+        && psl::domain_str(&from).is_some_and(|d| Some(d) == psl::domain_str(&to))
 }
 
 /// Where discovery starts for the address `given` (RFC 6764): the address
@@ -1670,7 +1987,8 @@ pub fn start_url(given: &str, service: &str) -> Result<url::Url> {
     } else {
         format!("https://{given}")
     };
-    let mut start = url::Url::parse(&given).with_context(|| t!("sync-dav-the-servers-address-isnt-valid"))?;
+    let mut start =
+        url::Url::parse(&given).with_context(|| t!("sync-dav-the-servers-address-isnt-valid"))?;
     ensure!(
         start.scheme() == "https" || cfg!(test),
         t!("sync-dav-the-servers-address-must-start-with")
@@ -1726,7 +2044,10 @@ pub fn discover(
         // RFC 4791 §6.2.1, RFC 6352 §7.1.1: a home set may list several
         // homes; the collections in each are the account's.
         let homes = client.find_hrefs(&principal, home_set, namespace)?;
-        ensure!(!homes.is_empty(), t!("sync-dav-this-server-doesnt-list-any-for"));
+        ensure!(
+            !homes.is_empty(),
+            t!("sync-dav-this-server-doesnt-list-any-for")
+        );
         let mut failed = None;
         for home in &homes {
             match client.collections(home, kind) {
@@ -1831,7 +2152,8 @@ pub fn test_server(
                 match listener.accept() {
                     Ok((s, _)) => break s,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        let requests: Vec<String> = seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect();
+                        let requests: Vec<String> =
+                            seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect();
                         assert!(
                             std::time::Instant::now() < deadline,
                             "the test server waited for request {} of {count}; it had {requests:?}",
@@ -1843,7 +2165,9 @@ pub fn test_server(
                 }
             };
             stream.set_nonblocking(false).unwrap();
-            stream.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+                .unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut first = String::new();
             reader.read_line(&mut first).unwrap();
@@ -1857,13 +2181,25 @@ pub fn test_server(
                     length = v.trim().parse().unwrap();
                 }
                 // Conditional headers, for tests to check: kept before the body.
-                if ["if-schedule-tag-match:", "destination:", "overwrite:", "timeout:", "lock-token:"].iter().any(|h| line.to_ascii_lowercase().starts_with(h)) {
+                if [
+                    "if-schedule-tag-match:",
+                    "destination:",
+                    "overwrite:",
+                    "timeout:",
+                    "lock-token:",
+                ]
+                .iter()
+                .any(|h| line.to_ascii_lowercase().starts_with(h))
+                {
                     conditions.push_str(&line);
                 }
                 // "ana:secret", base64; or a Digest answer, which the test
                 // checks itself (it's passed on with the body).
                 auth |= line.contains("Basic YW5hOnNlY3JldA==") || line.contains("Bearer secret");
-                if line.to_ascii_lowercase().starts_with("authorization: digest ") {
+                if line
+                    .to_ascii_lowercase()
+                    .starts_with("authorization: digest ")
+                {
                     auth = true;
                     conditions.push_str(&line);
                 }
@@ -1926,7 +2262,10 @@ mod tests {
     #[test]
     fn service_records_name_a_path() {
         assert_eq!(srv_path(&["path=/dav/".into()]).as_deref(), Some("/dav/"));
-        assert_eq!(srv_path(&["v=1 path=/caldav".into()]).as_deref(), Some("/caldav"));
+        assert_eq!(
+            srv_path(&["v=1 path=/caldav".into()]).as_deref(),
+            Some("/caldav")
+        );
         assert_eq!(srv_path(&["path=elsewhere".into()]), None);
         assert_eq!(srv_path(&[]), None);
     }
@@ -1934,10 +2273,22 @@ mod tests {
     #[test]
     fn hrefs_belong_to_their_collection() {
         let book = url::Url::parse("https://dav.example/books/ana/default/").unwrap();
-        assert!(in_collection("https://dav.example/books/ana/default/1.vcf", &book));
-        assert!(!in_collection("https://dav.example/books/ana/default/", &book));
-        assert!(!in_collection("https://dav.example/books/ana/defaults/1.vcf", &book));
-        assert!(!in_collection("https://other.example/books/ana/default/1.vcf", &book));
+        assert!(in_collection(
+            "https://dav.example/books/ana/default/1.vcf",
+            &book
+        ));
+        assert!(!in_collection(
+            "https://dav.example/books/ana/default/",
+            &book
+        ));
+        assert!(!in_collection(
+            "https://dav.example/books/ana/defaults/1.vcf",
+            &book
+        ));
+        assert!(!in_collection(
+            "https://other.example/books/ana/default/1.vcf",
+            &book
+        ));
     }
 
     #[test]
@@ -1945,7 +2296,10 @@ mod tests {
         let (port, server) = test_server(3, |method, path, body| match (method, path) {
             ("REPORT", "/cal/home/") if body.contains("sync-collection") => {
                 if body.contains("<d:sync-token>old-gone</d:sync-token>") {
-                    return ("403 Forbidden", "<d:error xmlns:d=\"DAV:\"><d:valid-sync-token/></d:error>".into());
+                    return (
+                        "403 Forbidden",
+                        "<d:error xmlns:d=\"DAV:\"><d:valid-sync-token/></d:error>".into(),
+                    );
                 }
                 assert!(body.contains("<d:sync-token>t1</d:sync-token>"));
                 ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/cal/home/a.ics</d:href><d:propstat><d:prop><d:getetag>\"a1\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/home/b.ics</d:href><d:propstat><d:prop><d:getetag>\"b2\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/home/c.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response><d:sync-token>t2</d:sync-token></d:multistatus>".into())
@@ -1986,14 +2340,28 @@ mod tests {
             sync_token: "t2".into(),
             ctag: String::new(),
         };
-        let read = read_collection(&client, &collection, Some(&same), &known, |_| unreachable!(), multiget)?;
+        let read = read_collection(
+            &client,
+            &collection,
+            Some(&same),
+            &known,
+            |_| unreachable!(),
+            multiget,
+        )?;
         assert!(!read.whole && read.fetched.is_empty() && read.kept.len() == 3);
         // Changed: the changes, then only b.
         let before = State {
             sync_token: "t1".into(),
             ctag: String::new(),
         };
-        let read = read_collection(&client, &collection, Some(&before), &known, |_| unreachable!(), multiget)?;
+        let read = read_collection(
+            &client,
+            &collection,
+            Some(&before),
+            &known,
+            |_| unreachable!(),
+            multiget,
+        )?;
         assert_eq!(read.state.sync_token, "t2");
         assert_eq!(read.fetched.len(), 1);
         assert_eq!(read.fetched[0].data, "B");
@@ -2004,7 +2372,14 @@ mod tests {
             sync_token: "old-gone".into(),
             ctag: String::new(),
         };
-        let read = read_collection(&client, &collection, Some(&gone), &known, |_| Ok(vec![]), multiget)?;
+        let read = read_collection(
+            &client,
+            &collection,
+            Some(&gone),
+            &known,
+            |_| Ok(vec![]),
+            multiget,
+        )?;
         assert!(read.whole);
         assert_eq!(server.join().unwrap().len(), 3);
         Ok(())
@@ -2023,7 +2398,11 @@ mod tests {
                 ("201 Created", String::new())
             }
             ("PROPPATCH", _) => {
-                assert!(body.contains("<c:addressbook/>") && body.contains("<d:displayname>Friends</d:displayname>"), "{body}");
+                assert!(
+                    body.contains("<c:addressbook/>")
+                        && body.contains("<d:displayname>Friends</d:displayname>"),
+                    "{body}"
+                );
                 ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/ab/new/</d:href><d:propstat><d:prop><d:resourcetype/></d:prop><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat></d:response></d:multistatus>".into())
             }
             ("DELETE", _) => ("204 No Content", String::new()),
@@ -2031,9 +2410,21 @@ mod tests {
         });
         let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
         let at = |p: &str| url::Url::parse(&format!("http://127.0.0.1:{port}{p}")).unwrap();
-        let err = client.make_address_book(&at("/ab/"), &at("/ab/new/"), "Friends", &CollectionSetup::default()).unwrap_err();
+        let err = client
+            .make_address_book(
+                &at("/ab/"),
+                &at("/ab/new/"),
+                "Friends",
+                &CollectionSetup::default(),
+            )
+            .unwrap_err();
         assert!(err.to_string().contains("resourcetype"), "{err}");
-        let seen: Vec<String> = server.join().unwrap().iter().map(|(m, ..)| m.clone()).collect();
+        let seen: Vec<String> = server
+            .join()
+            .unwrap()
+            .iter()
+            .map(|(m, ..)| m.clone())
+            .collect();
         assert_eq!(seen, ["OPTIONS", "MKCOL", "PROPPATCH", "DELETE"]);
         Ok(())
     }
@@ -2042,7 +2433,8 @@ mod tests {
     /// within the server; LOCK's token is read from its header or body.
     #[test]
     fn copy_move_and_lock() -> Result<()> {
-        let (port, server) = test_server(4, |method, path, body| match (method, path) {
+        let (port, server) = test_server(4, |method, path, body| {
+            match (method, path) {
             ("MOVE", "/a/e.ics") => {
                 let lower = body.to_ascii_lowercase();
                 assert!(lower.contains("destination: http://127.0.0.1:") && lower.contains("/b/e.ics") && lower.contains("overwrite: f"), "{body}");
@@ -2058,12 +2450,31 @@ mod tests {
                 ("204 No Content", String::new())
             }
             _ => ("404 Not Found", String::new()),
+        }
         });
         let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
         let at = |p: &str| url::Url::parse(&format!("http://127.0.0.1:{port}{p}")).unwrap();
-        assert_eq!(client.transfer(&at("/a/e.ics"), &at("/b/e.ics"), "\"1\"", false)?, "\"e-0\"");
-        assert!(client.transfer(&at("/a/f.ics"), &at("/b/f.ics"), "", true).unwrap_err().to_string().contains("copy"));
-        assert!(client.transfer(&at("/a/e.ics"), &url::Url::parse("http://other.example/b/e.ics")?, "", false).is_err());
+        assert_eq!(
+            client.transfer(&at("/a/e.ics"), &at("/b/e.ics"), "\"1\"", false)?,
+            "\"e-0\""
+        );
+        assert!(
+            client
+                .transfer(&at("/a/f.ics"), &at("/b/f.ics"), "", true)
+                .unwrap_err()
+                .to_string()
+                .contains("copy")
+        );
+        assert!(
+            client
+                .transfer(
+                    &at("/a/e.ics"),
+                    &url::Url::parse("http://other.example/b/e.ics")?,
+                    "",
+                    false
+                )
+                .is_err()
+        );
         let token = client.lock(&at("/doc"), "Picacho", 60)?;
         assert_eq!(token, "urn:uuid:e71d4fae-5dec");
         client.unlock(&at("/doc"), &token)?;
@@ -2083,21 +2494,52 @@ mod tests {
         let chosen = Digest::choose(challenges.into_iter()).unwrap();
         assert!(chosen.sha256 && chosen.qop && !chosen.session);
         let cnonce = "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ";
-        let sha = chosen.authorization("Mufasa", "Circle of Life", "GET", "/dir/index.html", 1, cnonce);
-        assert!(sha.contains("response=\"753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1\""), "{sha}");
-        assert!(sha.contains("nc=00000001") && sha.contains("opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\""));
-        let md5 = Digest::parse(challenges[0]).unwrap().authorization("Mufasa", "Circle of Life", "GET", "/dir/index.html", 1, cnonce);
-        assert!(md5.contains("response=\"8ca523f5e9506fed4657c9700eebdbec\""), "{md5}");
+        let sha = chosen.authorization(
+            "Mufasa",
+            "Circle of Life",
+            "GET",
+            "/dir/index.html",
+            1,
+            cnonce,
+        );
+        assert!(
+            sha.contains(
+                "response=\"753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1\""
+            ),
+            "{sha}"
+        );
+        assert!(
+            sha.contains("nc=00000001")
+                && sha.contains("opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\"")
+        );
+        let md5 = Digest::parse(challenges[0]).unwrap().authorization(
+            "Mufasa",
+            "Circle of Life",
+            "GET",
+            "/dir/index.html",
+            1,
+            cnonce,
+        );
+        assert!(
+            md5.contains("response=\"8ca523f5e9506fed4657c9700eebdbec\""),
+            "{md5}"
+        );
         assert!(Digest::parse("Basic realm=\"x\"").is_none());
         assert!(Digest::parse("Digest realm=\"x\", nonce=\"n\", algorithm=SHA-512-256").is_none());
         // A server that wants Digest: asked again with it, and later
         // requests go with it (the count rising) from the start.
         let (port, server) = test_server(3, |_, _, body| {
             if body.to_ascii_lowercase().contains("authorization: digest ") {
-                assert!(body.contains("username=\"ana\"") && body.contains("algorithm=SHA-256"), "{body}");
+                assert!(
+                    body.contains("username=\"ana\"") && body.contains("algorithm=SHA-256"),
+                    "{body}"
+                );
                 ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/</d:href><d:propstat><d:prop><d:quota-available-bytes>5</d:quota-available-bytes></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into())
             } else {
-                ("401 Unauthorized", "Digest realm=\"dav\", qop=\"auth\", algorithm=SHA-256, nonce=\"abc\"".into())
+                (
+                    "401 Unauthorized",
+                    "Digest realm=\"dav\", qop=\"auth\", algorithm=SHA-256, nonce=\"abc\"".into(),
+                )
             }
         });
         let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
@@ -2107,16 +2549,32 @@ mod tests {
         let seen = server.join().unwrap();
         assert!(seen[2].2.contains("nc=00000002"), "{}", seen[2].2);
         // A wrong password stays a sign-in error, not a loop.
-        let (port, server) = test_server(2, |_, _, _| ("401 Unauthorized", "Digest realm=\"dav\", qop=\"auth\", nonce=\"abc\"".into()));
+        let (port, server) = test_server(2, |_, _, _| {
+            (
+                "401 Unauthorized",
+                "Digest realm=\"dav\", qop=\"auth\", nonce=\"abc\"".into(),
+            )
+        });
         let url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))?;
-        let err = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?.quota(&url).unwrap_err();
+        let err = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?
+            .quota(&url)
+            .unwrap_err();
         assert!(err.to_string().contains("user name and password"), "{err}");
         assert_eq!(server.join().unwrap().len(), 2);
         // A token goes as Bearer (RFC 6750 §2.1), and a Digest challenge
         // doesn't make it go as a password.
-        let (port, server) = test_server(1, |_, _, _| ("401 Unauthorized", "Digest realm=\"dav\", nonce=\"abc\"".into()));
+        let (port, server) = test_server(1, |_, _, _| {
+            (
+                "401 Unauthorized",
+                "Digest realm=\"dav\", nonce=\"abc\"".into(),
+            )
+        });
         let url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))?;
-        assert!(Client::with_token("ana", "secret", native_tls::TlsConnector::new()?)?.quota(&url).is_err());
+        assert!(
+            Client::with_token("ana", "secret", native_tls::TlsConnector::new()?)?
+                .quota(&url)
+                .is_err()
+        );
         assert_eq!(server.join().unwrap().len(), 1);
         Ok(())
     }
@@ -2126,25 +2584,52 @@ mod tests {
     /// refusing the limit is asked without one.
     #[test]
     fn sync_collection_asks_with_a_limit_and_continues() -> Result<()> {
-        let item = |h: &str, e: &str| format!("<d:response><d:href>/c/{h}</d:href><d:propstat><d:prop><d:getetag>\"{e}\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>");
+        let item = |h: &str, e: &str| {
+            format!(
+                "<d:response><d:href>/c/{h}</d:href><d:propstat><d:prop><d:getetag>\"{e}\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            )
+        };
         let (port, server) = test_server(3, move |_, path, body| {
             assert_eq!(path, "/c/");
             let limited = body.contains("<d:limit><d:nresults>1000</d:nresults></d:limit>");
             if body.contains("<d:sync-token>t0</d:sync-token>") {
                 assert!(limited, "{body}");
-                ("207 Multi-Status", format!("<d:multistatus xmlns:d=\"DAV:\">{}<d:response><d:href>/c/</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response><d:sync-token>t1</d:sync-token></d:multistatus>", item("a", "1")))
+                (
+                    "207 Multi-Status",
+                    format!(
+                        "<d:multistatus xmlns:d=\"DAV:\">{}<d:response><d:href>/c/</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response><d:sync-token>t1</d:sync-token></d:multistatus>",
+                        item("a", "1")
+                    ),
+                )
             } else if body.contains("<d:sync-token>t1</d:sync-token>") && limited {
-                ("403 Forbidden", "<d:error xmlns:d=\"DAV:\"><d:number-of-matches-within-limits/></d:error>".into())
+                (
+                    "403 Forbidden",
+                    "<d:error xmlns:d=\"DAV:\"><d:number-of-matches-within-limits/></d:error>"
+                        .into(),
+                )
             } else {
                 assert!(!limited);
-                ("207 Multi-Status", format!("<d:multistatus xmlns:d=\"DAV:\">{}<d:sync-token>t2</d:sync-token></d:multistatus>", item("b", "2")))
+                (
+                    "207 Multi-Status",
+                    format!(
+                        "<d:multistatus xmlns:d=\"DAV:\">{}<d:sync-token>t2</d:sync-token></d:multistatus>",
+                        item("b", "2")
+                    ),
+                )
             }
         });
         let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
         let href = url::Url::parse(&format!("http://127.0.0.1:{port}/c/"))?;
         let changes = client.changes(&href, "t0")?;
         assert_eq!(changes.token, "t2");
-        assert_eq!(changes.changed.iter().map(|(h, _)| h.path()).collect::<Vec<_>>(), ["/c/a", "/c/b"]);
+        assert_eq!(
+            changes
+                .changed
+                .iter()
+                .map(|(h, _)| h.path())
+                .collect::<Vec<_>>(),
+            ["/c/a", "/c/b"]
+        );
         assert_eq!(server.join().unwrap().len(), 3);
         Ok(())
     }
@@ -2155,13 +2640,18 @@ mod tests {
     fn elements_are_read_in_their_namespace() {
         let text = "<d:multistatus xmlns:d=\"DAV:\" xmlns:x=\"urn:example\"><x:response><x:href>/fake</x:href></x:response><d:response><d:href>/real</d:href><d:propstat><d:prop><x:getetag>\"no\"</x:getetag><d:getetag>\"yes\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
         let doc = parse(text).unwrap();
-        let found: Vec<(String, Option<String>)> = responses(&doc).map(|(h, r)| (h, text_of(r, "getetag"))).collect();
+        let found: Vec<(String, Option<String>)> = responses(&doc)
+            .map(|(h, r)| (h, text_of(r, "getetag")))
+            .collect();
         assert_eq!(found, [("/real".to_owned(), Some("\"yes\"".to_owned()))]);
         // A default namespace counts as well as a prefix.
-        let plain = parse("<multistatus xmlns=\"DAV:\"><response><href>/a</href></response></multistatus>").unwrap();
+        let plain =
+            parse("<multistatus xmlns=\"DAV:\"><response><href>/a</href></response></multistatus>")
+                .unwrap();
         assert_eq!(responses(&plain).count(), 1);
         // Elements with no namespace at all aren't WebDAV's.
-        let none = parse("<multistatus><response><href>/a</href></response></multistatus>").unwrap();
+        let none =
+            parse("<multistatus><response><href>/a</href></response></multistatus>").unwrap();
         assert_eq!(responses(&none).count(), 0);
     }
 
@@ -2193,21 +2683,30 @@ mod tests {
             ("207 Multi-Status", principal.into())
         });
         let (port, server) = test_server(3, move |_, path, _| match path {
-            "/.well-known/caldav" => ("301 Moved Permanently", format!("http://127.0.0.1:{target}/dav/")),
+            "/.well-known/caldav" => (
+                "301 Moved Permanently",
+                format!("http://127.0.0.1:{target}/dav/"),
+            ),
             "/.well-known/carddav" => ("404 Not Found", String::new()),
             "/" => ("207 Multi-Status", principal.into()),
             _ => ("404 Not Found", String::new()),
         });
         let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
-        let (at, p) = client.principal(&start_url(&format!("http://127.0.0.1:{port}"), "caldav")?)?;
+        let (at, p) =
+            client.principal(&start_url(&format!("http://127.0.0.1:{port}"), "caldav")?)?;
         assert_eq!((at.port(), p.path()), (Some(target), "/p/ana/"));
         target_server.join().unwrap();
-        let (at, p) = client.principal(&start_url(&format!("http://127.0.0.1:{port}"), "carddav")?)?;
+        let (at, p) =
+            client.principal(&start_url(&format!("http://127.0.0.1:{port}"), "carddav")?)?;
         assert_eq!((at.path(), p.path()), ("/", "/p/ana/"));
         assert_eq!(server.join().unwrap().len(), 3);
         // Another host altogether: not followed with the password.
-        let (port, server) = test_server(1, move |_, _, _| ("302 Found", "http://localhost:1/dav/".into()));
-        let err = client.principal(&start_url(&format!("http://127.0.0.1:{port}"), "caldav")?).unwrap_err();
+        let (port, server) = test_server(1, move |_, _, _| {
+            ("302 Found", "http://localhost:1/dav/".into())
+        });
+        let err = client
+            .principal(&start_url(&format!("http://127.0.0.1:{port}"), "caldav")?)
+            .unwrap_err();
         assert!(err.to_string().contains("outside its domain"), "{err}");
         server.join().unwrap();
         Ok(())
@@ -2217,17 +2716,30 @@ mod tests {
     /// both are found, a home that fails doesn't hide the other's.
     #[test]
     fn every_home_in_a_home_set_is_read() -> Result<()> {
-        let calendar = |href: &str| format!("<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>");
-        let (port, server) = test_server(6, move |method, path, _| match (method, path) {
+        let calendar = |href: &str| {
+            format!(
+                "<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            )
+        };
+        let (port, server) = test_server(6, move |method, path, _| {
+            match (method, path) {
             // Not a collection itself: the principal is asked.
             ("PROPFIND", "/.well-known/caldav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/.well-known/caldav</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/p/ana/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", "/p/ana/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/p/ana/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/home1/</d:href><d:href>/home2/</d:href><d:href>/gone/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", "/home1/") => ("207 Multi-Status", format!("<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">{}</d:multistatus>", calendar("/home1/work/"))),
             ("PROPFIND", "/home2/") => ("207 Multi-Status", format!("<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">{}</d:multistatus>", calendar("/home2/shared/"))),
             _ => ("404 Not Found", String::new()),
+        }
         });
         let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
-        let found = discover(&client, &format!("http://127.0.0.1:{port}"), "caldav", "calendar", "calendar-home-set", CALDAV)?;
+        let found = discover(
+            &client,
+            &format!("http://127.0.0.1:{port}"),
+            "caldav",
+            "calendar",
+            "calendar-home-set",
+            CALDAV,
+        )?;
         let paths: Vec<&str> = found.iter().map(|c| c.href.path()).collect();
         assert_eq!(paths, ["/home1/work/", "/home2/shared/"]);
         assert_eq!(server.join().unwrap().len(), 6);
@@ -2240,16 +2752,31 @@ mod tests {
     fn hrefs_stay_on_the_servers_site() {
         let u = |s: &str| url::Url::parse(s).unwrap();
         let base = u("https://caldav.icloud.com/123/principal/");
-        assert!(same_site(&u("https://p42-caldav.icloud.com/123/calendars/"), &base));
+        assert!(same_site(
+            &u("https://p42-caldav.icloud.com/123/calendars/"),
+            &base
+        ));
         assert!(same_site(&u("https://CALDAV.icloud.com./x"), &base));
         assert!(!same_site(&u("https://evil.example/123/"), &base));
         assert!(!same_site(&u("http://caldav.icloud.com/123/"), &base));
         assert!(!same_site(&u("https://icloud.com.evil.example/"), &base));
         // A public suffix shared is no site shared.
-        assert!(!same_site(&u("https://alice.github.io/"), &u("https://bob.github.io/")));
+        assert!(!same_site(
+            &u("https://alice.github.io/"),
+            &u("https://bob.github.io/")
+        ));
         // Addresses by number: the same one, and port.
-        assert!(same_site(&u("http://127.0.0.1:8080/a"), &u("http://127.0.0.1:8080/b")));
-        assert!(!same_site(&u("http://127.0.0.1:8081/a"), &u("http://127.0.0.1:8080/b")));
-        assert!(!same_site(&u("http://10.0.0.1/a"), &u("http://127.0.0.1/b")));
+        assert!(same_site(
+            &u("http://127.0.0.1:8080/a"),
+            &u("http://127.0.0.1:8080/b")
+        ));
+        assert!(!same_site(
+            &u("http://127.0.0.1:8081/a"),
+            &u("http://127.0.0.1:8080/b")
+        ));
+        assert!(!same_site(
+            &u("http://10.0.0.1/a"),
+            &u("http://127.0.0.1/b")
+        ));
     }
 }

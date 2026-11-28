@@ -136,14 +136,16 @@ fn age(text: &str) -> Option<i64> {
     };
     let n: i64 = number.parse().ok().filter(|n| *n > 0 && *n < 100_000)?;
     let day = 86_400;
-    Some(n * match unit {
-        "h" => 3600,
-        "d" => day,
-        "w" => 7 * day,
-        "m" => 30 * day,
-        "y" => 365 * day,
-        _ => return None,
-    })
+    Some(
+        n * match unit {
+            "h" => 3600,
+            "d" => day,
+            "w" => 7 * day,
+            "m" => 30 * day,
+            "y" => 365 * day,
+            _ => return None,
+        },
+    )
 }
 /// IMAP's date (`7-Nov-2026`) of `seconds` ago.
 fn imap_date(seconds_ago: i64) -> String {
@@ -267,12 +269,21 @@ impl Search {
                 // Gmail's X-GM-THRID, where the id is that kind; elsewhere
                 // there is no such key, and the term narrows nothing there.
                 if let Some(part) = thread_criterion(&t.value, can) {
-                    parts.push(if t.negated { format!("NOT ({part})") } else { part });
+                    parts.push(if t.negated {
+                        format!("NOT ({part})")
+                    } else {
+                        part
+                    });
                 }
                 continue;
             }
             // WITHIN's interval is a positive nz-number (RFC 5032 §3).
-            let seconds = || t.value.parse::<i64>().unwrap_or(0).clamp(1, i64::from(u32::MAX));
+            let seconds = || {
+                t.value
+                    .parse::<i64>()
+                    .unwrap_or(0)
+                    .clamp(1, i64::from(u32::MAX))
+            };
             let part = match t.field {
                 Field::Any if can.fuzzy => format!("FUZZY (TEXT {})", v()?),
                 Field::Any => format!("TEXT {}", v()?),
@@ -303,9 +314,17 @@ impl Search {
                 Field::Receipt => any_subject(RECEIPT_SUBJECT_WORDS, string)?,
                 Field::Thread | Field::Category => unreachable!("handled above"),
             };
-            parts.push(if t.negated { format!("NOT ({part})") } else { part });
+            parts.push(if t.negated {
+                format!("NOT ({part})")
+            } else {
+                part
+            });
         }
-        Ok(if parts.is_empty() { "ALL".into() } else { parts.join(" ") })
+        Ok(if parts.is_empty() {
+            "ALL".into()
+        } else {
+            parts.join(" ")
+        })
     }
     /// The search as JMAP filter conditions (RFC 8621 §4.4.1), all of which
     /// a message must match. Words search the whole message (`text`).
@@ -372,8 +391,17 @@ const CODE_SUBJECT_WORDS: &[&str] = &[
     "code", "verif", "passcode", "one-time", "sign in", "sign-in", "login", "log in", "2fa", "otp",
 ];
 const PACKAGE_SUBJECT_WORDS: &[&str] = &[
-    "shipped", "delivered", "delivery", "tracking", "package", "parcel", "shipment", "in transit",
-    "on its way", "on the way", "arriving",
+    "shipped",
+    "delivered",
+    "delivery",
+    "tracking",
+    "package",
+    "parcel",
+    "shipment",
+    "in transit",
+    "on its way",
+    "on the way",
+    "arriving",
 ];
 const RECEIPT_SUBJECT_WORDS: &[&str] = &[
     "receipt", "invoice", "order", "purchase", "payment", "paid", "refund", "rechnung", "quittung",
@@ -386,7 +414,9 @@ fn thread_criterion(thread: &str, can: ImapSearch) -> Option<String> {
     if let Some(id) = thread.strip_prefix("oid:") {
         // RFC 8474 §4: objectid is 1–255 of A-Z a-z 0-9 _ -.
         let valid = (1..=255).contains(&id.len())
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
         return (can.objectid && valid).then(|| format!("THREADID {id}"));
     }
     if let Some(id) = thread.strip_prefix("gm:") {
@@ -454,7 +484,8 @@ impl Term {
                 category == wanted || sorter.prefs.fold(category) == wanted
             }
             Field::Newer | Field::Older => {
-                let cutoff = chrono::Utc::now().timestamp() - self.value.parse::<i64>().unwrap_or(0);
+                let cutoff =
+                    chrono::Utc::now().timestamp() - self.value.parse::<i64>().unwrap_or(0);
                 if self.field == Field::Newer {
                     m.date >= cutoff
                 } else {
@@ -469,9 +500,11 @@ impl Term {
 fn contains_ignoring_ascii_case(text: &str, lower: &str) -> bool {
     let (text, lower) = (text.as_bytes(), lower.as_bytes());
     lower.is_empty()
-        || text
-            .windows(lower.len())
-            .any(|w| w.iter().zip(lower).all(|(a, b)| a.to_ascii_lowercase() == *b))
+        || text.windows(lower.len()).any(|w| {
+            w.iter()
+                .zip(lower)
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        })
 }
 
 /// Splits on whitespace outside double quotes. Each token comes with
@@ -567,7 +600,11 @@ fn term(raw: &str, phrase: bool) -> Option<Term> {
                 return any(lower);
             };
             return Some(Term {
-                field: if key.starts_with("newer") { Field::Newer } else { Field::Older },
+                field: if key.starts_with("newer") {
+                    Field::Newer
+                } else {
+                    Field::Older
+                },
                 value: seconds.to_string(),
                 negated,
             });
@@ -618,22 +655,45 @@ mod tests {
     #[test]
     fn thread_terms_search_the_servers_conversation() {
         let quote = |s: &str| Ok(format!("\"{s}\""));
-        let objectid = ImapSearch { objectid: true, ..ImapSearch::default() };
-        let gmail = ImapSearch { gmail: true, ..ImapSearch::default() };
+        let objectid = ImapSearch {
+            objectid: true,
+            ..ImapSearch::default()
+        };
+        let gmail = ImapSearch {
+            gmail: true,
+            ..ImapSearch::default()
+        };
         let s = Search::parse("thread:oid:T64b478a75b7ea9 report");
-        assert_eq!(s.imap_criteria_with(&quote, objectid).unwrap(), "THREADID T64b478a75b7ea9 TEXT \"report\"");
-        assert_eq!(s.imap_criteria_with(&quote, gmail).unwrap(), "TEXT \"report\"");
+        assert_eq!(
+            s.imap_criteria_with(&quote, objectid).unwrap(),
+            "THREADID T64b478a75b7ea9 TEXT \"report\""
+        );
+        assert_eq!(
+            s.imap_criteria_with(&quote, gmail).unwrap(),
+            "TEXT \"report\""
+        );
         assert_eq!(s.imap_criteria(&quote).unwrap(), "TEXT \"report\"");
         let g = Search::parse("-thread:gm:1278455344230334865");
-        assert_eq!(g.imap_criteria_with(&quote, gmail).unwrap(), "NOT (X-GM-THRID 1278455344230334865)");
+        assert_eq!(
+            g.imap_criteria_with(&quote, gmail).unwrap(),
+            "NOT (X-GM-THRID 1278455344230334865)"
+        );
         // Not an id a server could have: nothing is sent for it.
-        assert_eq!(Search::parse("thread:oid:a.b(c)").imap_criteria_with(&quote, objectid).unwrap(), "ALL");
+        assert_eq!(
+            Search::parse("thread:oid:a.b(c)")
+                .imap_criteria_with(&quote, objectid)
+                .unwrap(),
+            "ALL"
+        );
         assert!(Search::parse("thread:").terms.is_empty());
         assert!(Search::parse("thread:oid:X").jmap_conditions().is_empty());
         let mut m = Mail::default();
         m.set_thread_id("oid:T64b478a75b7ea9");
         assert!(Search::parse("thread:oid:T64b478a75b7ea9").matches(&m));
-        assert!(!Search::parse("thread:oid:t64b478a75b7ea9").matches(&m), "case kept");
+        assert!(
+            !Search::parse("thread:oid:t64b478a75b7ea9").matches(&m),
+            "case kept"
+        );
     }
 
     #[test]
@@ -686,11 +746,29 @@ mod tests {
         let quote = |s: &str| Ok(format!("\"{s}\""));
         let s = Search::parse("newer:2d report");
         assert_eq!(
-            s.imap_criteria_with(&quote, ImapSearch { within: true, fuzzy: true, ..ImapSearch::default() }).unwrap(),
+            s.imap_criteria_with(
+                &quote,
+                ImapSearch {
+                    within: true,
+                    fuzzy: true,
+                    ..ImapSearch::default()
+                }
+            )
+            .unwrap(),
             "YOUNGER 172800 FUZZY (TEXT \"report\")"
         );
-        assert!(Search::parse("older:1y").imap_criteria(&quote).unwrap().starts_with("BEFORE "));
-        assert!(Search::parse("newer:1w").imap_criteria(&quote).unwrap().starts_with("SINCE "));
+        assert!(
+            Search::parse("older:1y")
+                .imap_criteria(&quote)
+                .unwrap()
+                .starts_with("BEFORE ")
+        );
+        assert!(
+            Search::parse("newer:1w")
+                .imap_criteria(&quote)
+                .unwrap()
+                .starts_with("SINCE ")
+        );
         assert_eq!(Search::parse("newer:soon").terms[0].field, Field::Any);
         let mut m = mail();
         m.date = chrono::Utc::now().timestamp() - 3 * 86_400;
@@ -767,11 +845,15 @@ mod tests {
         let quote = |s: &str| -> anyhow::Result<String> { Ok(format!("\"{s}\"")) };
         assert_eq!(Search::parse("").imap_criteria(&quote).unwrap(), "ALL");
         assert_eq!(
-            Search::parse("from:ana -is:read report").imap_criteria(&quote).unwrap(),
+            Search::parse("from:ana -is:read report")
+                .imap_criteria(&quote)
+                .unwrap(),
             "FROM \"ana\" NOT (SEEN) TEXT \"report\""
         );
         assert_eq!(
-            Search::parse("to:team has:attachment").imap_criteria(&quote).unwrap(),
+            Search::parse("to:team has:attachment")
+                .imap_criteria(&quote)
+                .unwrap(),
             "OR TO \"team\" CC \"team\" HEADER Content-Type \"multipart/mixed\""
         );
     }
@@ -793,7 +875,10 @@ mod tests {
         let both = [code.clone(), parcel.clone(), mail()];
         let found = |q: &str, kinds: Option<Arc<Kinds>>| -> Vec<String> {
             let s = Search::parse(q).with_kinds(kinds);
-            both.iter().filter(|m| s.matches(m)).map(|m| m.id.clone()).collect()
+            both.iter()
+                .filter(|m| s.matches(m))
+                .map(|m| m.id.clone())
+                .collect()
         };
         // Before the mail is looked at: by subject and preview.
         assert_eq!(found("has:otp", None), ["code"]);
@@ -806,7 +891,9 @@ mod tests {
         // Looked at: what was worked out decides, as when the body says
         // what the preview didn't.
         let mut kinds = Kinds::default();
-        kinds.checked.extend(["code".into(), "parcel".into(), "1".into()]);
+        kinds
+            .checked
+            .extend(["code".into(), "parcel".into(), "1".into()]);
         kinds.codes.insert("parcel".into());
         kinds.packages.insert("1".into());
         let kinds = Some(Arc::new(kinds));
@@ -833,7 +920,10 @@ mod tests {
         let mail = [receipt.clone(), sent, mail()];
         let found = |q: &str, kinds: Option<Arc<Kinds>>| -> Vec<String> {
             let s = Search::parse(q).with_kinds(kinds);
-            mail.iter().filter(|m| s.matches(m)).map(|m| m.id.clone()).collect()
+            mail.iter()
+                .filter(|m| s.matches(m))
+                .map(|m| m.id.clone())
+                .collect()
         };
         // By subject and sender before the mail is looked at; never sent mail.
         assert_eq!(found("has:receipt", None), ["receipt"]);
@@ -854,14 +944,24 @@ mod tests {
     fn code_mail_and_package_updates_at_servers() {
         let quote = |s: &str| -> anyhow::Result<String> { Ok(format!("\"{s}\"")) };
         let imap = Search::parse("has:otp").imap_criteria(&quote).unwrap();
-        assert!(imap.starts_with("OR (OR (") && imap.contains("SUBJECT \"verif\""), "{imap}");
+        assert!(
+            imap.starts_with("OR (OR (") && imap.contains("SUBJECT \"verif\""),
+            "{imap}"
+        );
         let negated = Search::parse("-has:package").imap_criteria(&quote).unwrap();
         assert!(negated.starts_with("NOT (OR (") && negated.contains("SUBJECT \"delivered\""));
         let receipts = Search::parse("has:receipt").imap_criteria(&quote).unwrap();
-        assert!(receipts.contains("SUBJECT \"receipt\"") && receipts.contains("SUBJECT \"invoice\""));
+        assert!(
+            receipts.contains("SUBJECT \"receipt\"") && receipts.contains("SUBJECT \"invoice\"")
+        );
         let jmap = Search::parse("has:package-update").jmap_conditions();
         assert_eq!(jmap[0]["operator"], "OR");
-        assert!(jmap[0]["conditions"].as_array().unwrap().contains(&serde_json::json!({ "subject": "shipped" })));
+        assert!(
+            jmap[0]["conditions"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!({ "subject": "shipped" }))
+        );
     }
 
     #[test]
@@ -880,7 +980,10 @@ mod tests {
         let s = Search::parse("from:shop invoice \"due date\" -draft is:unread");
         assert_eq!(
             s.text_terms(),
-            (vec!["invoice".to_string(), "due date".to_string()], vec!["draft".to_string()])
+            (
+                vec!["invoice".to_string(), "due date".to_string()],
+                vec!["draft".to_string()]
+            )
         );
         assert_eq!(s.text_query(), "invoice \"due date\" -draft");
         // The preview doesn't say "invoice", so the search alone misses it;

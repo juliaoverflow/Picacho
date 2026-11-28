@@ -25,6 +25,9 @@ PlasmoidItem {
     property bool showAccountLabel: false
     property color accentColor: Kirigami.Theme.highlightColor
     property var execSource: null
+    // The snapshot file's time and size when last read: unchanged, it
+    // isn't read (nor parsed) again.
+    property string snapshotStamp: ""
 
     preferredRepresentation: Plasmoid.formFactor === 2 || Plasmoid.formFactor === 3
         ? compactRepresentation
@@ -37,6 +40,14 @@ PlasmoidItem {
         var base = StandardPaths.writableLocation(StandardPaths.GenericDataLocation).toString();
         if (base.startsWith("file://")) base = decodeURIComponent(base.substring(7));
         return base + "/picacho/widget-snapshot.json";
+    }
+
+    // Where Picacho installed as a Flatpak writes it: its data folder is
+    // inside the sandbox's own.
+    function flatpakSnapshotPath() {
+        var home = StandardPaths.writableLocation(StandardPaths.HomeLocation).toString();
+        if (home.startsWith("file://")) home = decodeURIComponent(home.substring(7));
+        return home + "/.var/app/tech.pinal.picacho/data/picacho/widget-snapshot.json";
     }
 
     function shellQuote(s) {
@@ -128,14 +139,31 @@ PlasmoidItem {
                 execSource.newData.connect(function(sourceName, data) {
                     execSource.disconnectSource(sourceName);
                     if (data && data.stdout) {
-                        try {
-                            root.useSnapshot(JSON.parse(data.stdout));
-                        } catch (e) {}
+                        // The file's stamp, then its text if it changed (or
+                        // what `picacho --widget-json` says, with no file).
+                        var out = data.stdout;
+                        var cut = out.indexOf("\n");
+                        var stamp = cut < 0 ? out : out.substring(0, cut);
+                        var text = cut < 0 ? "" : out.substring(cut + 1);
+                        if (text.trim().length > 0) {
+                            try {
+                                root.useSnapshot(JSON.parse(text));
+                                root.snapshotStamp = stamp;
+                            } catch (e) {}
+                        }
                     }
                 });
             }
             execSource.connectSource(
-                "cat " + shellQuote(snapshotPath()) + " 2>/dev/null || picacho --widget-json 2>/dev/null"
+                // The file Picacho keeps, as installed or as a Flatpak;
+                // Picacho itself is asked only while there is neither and
+                // nothing has been shown yet: it was started every few
+                // seconds, under Flatpak always.
+                "f=" + shellQuote(snapshotPath()) + "; [ -r \"$f\" ] || f=" + shellQuote(flatpakSnapshotPath()) + "; "
+                + "if [ -r \"$f\" ]; then s=$(stat -c %Y.%s \"$f\" 2>/dev/null); echo \"$s\"; "
+                + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || cat \"$f\" 2>/dev/null; "
+                + (root.snapshot ? "" : "else echo; picacho --widget-json 2>/dev/null; ")
+                + "fi"
             );
         } catch (e) {}
     }

@@ -181,7 +181,12 @@ pub(super) struct OrgUi {
 impl OrgUi {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            rule_text: input(t!("organize-text-to-look-for-as-newsletter"), false, window, cx),
+            rule_text: input(
+                t!("organize-text-to-look-for-as-newsletter"),
+                false,
+                window,
+                cx,
+            ),
             rule_header: input(t!("organize-header-name"), false, window, cx),
             rule_name: input(t!("organize-folder-or-label-name"), false, window, cx),
             block: input(t!("organize-address-or-domain-to-block"), false, window, cx),
@@ -190,7 +195,10 @@ impl OrgUi {
             negate: false,
             category: Category::Promotions,
             kind: RuleKind::default(),
-            draft: Rule { enabled: true, ..Rule::default() },
+            draft: Rule {
+                enabled: true,
+                ..Rule::default()
+            },
             editing: None,
         }
     }
@@ -232,7 +240,13 @@ impl MailApp {
     /// stays. Onto another account's mailbox they move to that account
     /// (`Backend::move_to_account`). The unified mailboxes take each
     /// message into its own account's.
-    pub(super) fn drop_mail(&mut self, account: &str, mailbox: &Mailbox, d: &MailDrag, cx: &mut Context<Self>) {
+    pub(super) fn drop_mail(
+        &mut self,
+        account: &str,
+        mailbox: &Mailbox,
+        d: &MailDrag,
+        cx: &mut Context<Self>,
+    ) {
         // A set: a drag of thousands, checked against every listed message.
         let ids: HashSet<&String> = d.ids.iter().collect();
         let dragged: Vec<Mail> = self
@@ -258,8 +272,14 @@ impl MailApp {
             return;
         }
         let (ids, change): (Vec<String>, Change) = match mailbox {
-            Mailbox::Remote(name) => (own.iter().map(|m| m.id.clone()).collect(), Change::MoveTo(name.clone())),
-            Mailbox::Standard(Folder::Starred) => (own.iter().map(|m| m.id.clone()).collect(), Change::Star(true)),
+            Mailbox::Remote(name) => (
+                own.iter().map(|m| m.id.clone()).collect(),
+                Change::MoveTo(name.clone()),
+            ),
+            Mailbox::Standard(Folder::Starred) => (
+                own.iter().map(|m| m.id.clone()).collect(),
+                Change::Star(true),
+            ),
             // All Mail holds everything but Spam, Trash (and the inbox, on
             // Gmail, whose All Mail is its archive): what's elsewhere is
             // archived.
@@ -276,7 +296,10 @@ impl MailApp {
                 (ids, Change::Move(Folder::Archive))
             }
             Mailbox::Standard(Folder::Drafts | Folder::Other) => return,
-            Mailbox::Standard(folder) => (own.iter().map(|m| m.id.clone()).collect(), Change::Move(*folder)),
+            Mailbox::Standard(folder) => (
+                own.iter().map(|m| m.id.clone()).collect(),
+                Change::Move(*folder),
+            ),
         };
         // Already there: nothing to do.
         if let Change::Move(f) = &change
@@ -296,12 +319,21 @@ impl MailApp {
     fn drop_as_drafts(&mut self, account: &str, dragged: Vec<Mail>, cx: &mut Context<Self>) {
         let mut groups: Vec<(Account, Account, Vec<Mail>)> = Vec::new();
         for m in dragged {
-            let Some(from) = self.account_of(&m) else { continue };
-            let to_id = if account == ALL_MAIL { m.account.clone() } else { account.to_owned() };
+            let Some(from) = self.account_of(&m) else {
+                continue;
+            };
+            let to_id = if account == ALL_MAIL {
+                m.account.clone()
+            } else {
+                account.to_owned()
+            };
             let Some(to) = self.accounts.iter().find(|a| a.id == to_id).cloned() else {
                 continue;
             };
-            match groups.iter_mut().find(|(f, t, _)| f.id == from.id && t.id == to.id) {
+            match groups
+                .iter_mut()
+                .find(|(f, t, _)| f.id == from.id && t.id == to.id)
+            {
                 Some((_, _, mails)) => mails.push(m),
                 None => groups.push((from, to, vec![m])),
             }
@@ -333,13 +365,21 @@ impl MailApp {
 
     /// Messages dropped on another account's mailbox: moved there, each
     /// account's in one go. They leave the list once moved.
-    fn move_to_account(&mut self, account: &str, mailbox: &Mailbox, mails: Vec<Mail>, cx: &mut Context<Self>) {
+    fn move_to_account(
+        &mut self,
+        account: &str,
+        mailbox: &Mailbox,
+        mails: Vec<Mail>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(to) = self.accounts.iter().find(|a| a.id == account).cloned() else {
             return;
         };
         let mut groups: Vec<(Account, Vec<Mail>)> = Vec::new();
         for m in mails {
-            let Some(from) = self.account_of(&m) else { continue };
+            let Some(from) = self.account_of(&m) else {
+                continue;
+            };
             match groups.iter_mut().find(|(f, _)| f.id == from.id) {
                 Some((_, list)) => list.push(m),
                 None => groups.push((from, vec![m])),
@@ -348,13 +388,13 @@ impl MailApp {
         if groups.is_empty() {
             return;
         }
-        let name = if to.name.is_empty() { to.email.clone() } else { to.name.clone() };
+        let name = if to.name.is_empty() {
+            to.email.clone()
+        } else {
+            to.name.clone()
+        };
         let n: usize = groups.iter().map(|(_, l)| l.len()).sum();
-        self.notice(
-            t!("organize-moving-to", n = n, name = name),
-            false,
-            cx,
-        );
+        self.notice(t!("organize-moving-to", n = n, name = name), false, cx);
         let mailbox = mailbox.clone();
         self.task(
             cx,
@@ -371,9 +411,15 @@ impl MailApp {
                 }
                 Ok((total, gone))
             },
-            move |this, result: anyhow::Result<(crate::manage::backend::archive::Moved, Vec<String>)>, cx| match result {
+            move |this,
+                  result: anyhow::Result<(crate::manage::backend::archive::Moved, Vec<String>)>,
+                  cx| match result {
                 Ok((moved, gone)) => {
-                    this.notice(moved.notice(crate::manage::backend::archive::Done::MovedTo(&name)), false, cx);
+                    this.notice(
+                        moved.notice(crate::manage::backend::archive::Done::MovedTo(&name)),
+                        false,
+                        cx,
+                    );
                     this.selection.retain(|s| !gone.contains(s));
                     this.messages.retain(|m| !gone.contains(&m.id));
                     if this.selected.as_ref().is_some_and(|s| gone.contains(s)) {
@@ -406,8 +452,12 @@ impl MailApp {
             .items_center()
             .gap(px(4.))
             .flex_shrink_0()
-            .when(self.org.is_pinned(m), |d| d.child(icon_el("pin", 12., c.accent)))
-            .when(self.org.is_muted(m), |d| d.child(icon_el("bell-off", 12., c.muted)))
+            .when(self.org.is_pinned(m), |d| {
+                d.child(icon_el("pin", 12., c.accent))
+            })
+            .when(self.org.is_muted(m), |d| {
+                d.child(icon_el("bell-off", 12., c.muted))
+            })
             .when(count > 1, |d| {
                 d.child(
                     div()
@@ -430,7 +480,11 @@ impl MailApp {
         let mut entries = vec![
             Entry::Separator,
             entry(
-                if self.org.is_pinned(m) { t!("organize-unpin") } else { t!("organize-pin-to-top") },
+                if self.org.is_pinned(m) {
+                    t!("organize-unpin")
+                } else {
+                    t!("organize-pin-to-top")
+                },
                 "pin",
                 Action::Organize(OrgAction::TogglePin(m.id.clone())),
             ),
@@ -443,7 +497,11 @@ impl MailApp {
                 "bell-off",
                 Action::Organize(OrgAction::ToggleMute(m.id.clone())),
             ),
-            entry(t!("organize-print"), "print", Action::Tools(super::tools::ToolAction::Print(m.id.clone()))),
+            entry(
+                t!("organize-print"),
+                "print",
+                Action::Tools(super::tools::ToolAction::Print(m.id.clone())),
+            ),
         ];
         if !m.from.is_empty() {
             entries.push(if self.org.is_blocked(&m.from) {
@@ -583,10 +641,10 @@ impl MailApp {
                     self.notice(t!("organize-type-an-address-or-and-a"), true, cx);
                     return;
                 }
-                if !self.org.is_blocked(&text) || text.starts_with('@') {
-                    if !self.org.blocked.contains(&text) {
-                        self.org.blocked.push(text);
-                    }
+                if (!self.org.is_blocked(&text) || text.starts_with('@'))
+                    && !self.org.blocked.contains(&text)
+                {
+                    self.org.blocked.push(text);
                 }
                 Self::set(&self.org_ui.block, "", w, cx);
                 self.save_org(cx);
@@ -719,26 +777,39 @@ impl MailApp {
                 // What's typed and not yet added is taken as the last
                 // condition and action.
                 let typed = !Self::value(&self.org_ui.rule_text, cx).trim().is_empty()
-                    || (self.org_ui.field == RuleField::Attachment && self.org_ui.draft.conditions.is_empty());
+                    || (self.org_ui.field == RuleField::Attachment
+                        && self.org_ui.draft.conditions.is_empty());
                 if typed && let Err(problem) = self.take_condition(w, cx) {
                     self.notice(problem, true, cx);
                     return;
                 }
-                let chosen = self.org_ui.draft.actions.is_empty() || !Self::value(&self.org_ui.rule_name, cx).trim().is_empty();
+                let chosen = self.org_ui.draft.actions.is_empty()
+                    || !Self::value(&self.org_ui.rule_name, cx).trim().is_empty();
                 if chosen && let Err(problem) = self.take_action(w, cx) {
                     self.notice(problem, true, cx);
                     return;
                 }
-                let rule = Rule { enabled: true, ..self.org_ui.draft.clone() };
+                let rule = Rule {
+                    enabled: true,
+                    ..self.org_ui.draft.clone()
+                };
                 if let Some(problem) = rule.problem() {
                     self.notice(problem, true, cx);
                     return;
                 }
                 match self.org_ui.editing.take() {
-                    Some(i) if i < self.org.rules.len() => self.org.rules[i] = Rule { enabled: self.org.rules[i].enabled, ..rule },
+                    Some(i) if i < self.org.rules.len() => {
+                        self.org.rules[i] = Rule {
+                            enabled: self.org.rules[i].enabled,
+                            ..rule
+                        }
+                    }
                     _ => self.org.rules.push(rule),
                 }
-                self.org_ui.draft = Rule { enabled: true, ..Rule::default() };
+                self.org_ui.draft = Rule {
+                    enabled: true,
+                    ..Rule::default()
+                };
                 self.save_org(cx);
             }
             OrgAction::EditRule(i) => {
@@ -748,7 +819,10 @@ impl MailApp {
                 }
             }
             OrgAction::CancelRule => {
-                self.org_ui.draft = Rule { enabled: true, ..Rule::default() };
+                self.org_ui.draft = Rule {
+                    enabled: true,
+                    ..Rule::default()
+                };
                 self.org_ui.editing = None;
                 Self::set(&self.org_ui.rule_text, "", w, cx);
                 Self::set(&self.org_ui.rule_name, "", w, cx);
@@ -788,7 +862,11 @@ impl MailApp {
 
     /// Adds the condition typed in Settings to the rule being put
     /// together, or says what's missing.
-    fn take_condition(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<(), &'static str> {
+    fn take_condition(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
         let ui = &self.org_ui;
         let value = match ui.field {
             RuleField::Category => ui.category.key().to_owned(),
@@ -797,9 +875,19 @@ impl MailApp {
         };
         let condition = Condition {
             field: ui.field,
-            op: ui.field.ops().contains(&ui.op).then_some(ui.op).or(ui.field.ops().first().copied()).unwrap_or_default(),
+            op: ui
+                .field
+                .ops()
+                .contains(&ui.op)
+                .then_some(ui.op)
+                .or(ui.field.ops().first().copied())
+                .unwrap_or_default(),
             value,
-            header: if ui.field == RuleField::Header { Self::value(&ui.rule_header, cx).trim().to_owned() } else { String::new() },
+            header: if ui.field == RuleField::Header {
+                Self::value(&ui.rule_header, cx).trim().to_owned()
+            } else {
+                String::new()
+            },
             negate: ui.negate,
         };
         if let Some(problem) = condition.problem() {
@@ -835,7 +923,12 @@ impl MailApp {
 
     /// Applies blocked senders, muted conversations and rules to mail that
     /// just arrived in an account's inbox (`organize::apply_to_arrivals`).
-    pub(super) fn apply_arrival_rules(&mut self, account: &str, fresh: Vec<Mail>, cx: &mut Context<Self>) {
+    pub(super) fn apply_arrival_rules(
+        &mut self,
+        account: &str,
+        fresh: Vec<Mail>,
+        cx: &mut Context<Self>,
+    ) {
         if fresh.is_empty() || !self.org.applies_to_arrivals() {
             return;
         }
@@ -847,7 +940,11 @@ impl MailApp {
             move |b| crate::manage::organize::apply_to_arrivals(&b, &a, &fresh),
             move |this, result: anyhow::Result<()>, cx| {
                 if let Err(e) = result {
-                    this.notice(t!("organize-a-rule-couldnt-be-applied", e = format!("{:#}", e)), true, cx);
+                    this.notice(
+                        t!("organize-a-rule-couldnt-be-applied", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    );
                 }
                 this.reload_cached(cx);
                 this.refresh_counts(cx);
@@ -876,8 +973,23 @@ impl MailApp {
                 match result {
                     Ok(0) => this.notice(t!("organize-no-mail-in-your-inboxes-matches"), false, cx),
                     Ok(1) => this.notice(t!("organize-rules-applied-to-1-message"), false, cx),
-                    Ok(n) => this.notice(t!("organize-rules-applied-to-messages", shown = fmt_count(n), count = n), false, cx),
-                    Err(e) => this.notice(t!("organize-rules-couldnt-be-applied-everywhere", e = format!("{:#}", e)), true, cx),
+                    Ok(n) => this.notice(
+                        t!(
+                            "organize-rules-applied-to-messages",
+                            shown = fmt_count(n),
+                            count = n
+                        ),
+                        false,
+                        cx,
+                    ),
+                    Err(e) => this.notice(
+                        t!(
+                            "organize-rules-couldnt-be-applied-everywhere",
+                            e = format!("{:#}", e)
+                        ),
+                        true,
+                        cx,
+                    ),
                 }
                 this.reload_cached(cx);
                 this.refresh_counts(cx);
@@ -993,9 +1105,16 @@ impl MailApp {
                                 .text_size(px(11.))
                                 .text_color(rgb(c.muted))
                                 .child(match count {
-                                    0 => t!("organize-no-messages-found-in-every-accounts").to_owned(),
-                                    1 => t!("organize-1-message-from-every-accounts-mail").to_owned(),
-                                    n => t!("organize-messages-from-every-accounts-mail", shown = fmt_count(n), count = n),
+                                    0 => t!("organize-no-messages-found-in-every-accounts")
+                                        .to_owned(),
+                                    1 => {
+                                        t!("organize-1-message-from-every-accounts-mail").to_owned()
+                                    }
+                                    n => t!(
+                                        "organize-messages-from-every-accounts-mail",
+                                        shown = fmt_count(n),
+                                        count = n
+                                    ),
                                 }),
                         ),
                 )
@@ -1064,13 +1183,16 @@ impl MailApp {
     /// accounts that have such mail in this mailbox are asked for the
     /// search's words, and what they find is listed with the rest.
     fn search_undownloaded_soon(&mut self, typed: String, words: String, cx: &mut Context<Self>) {
-        if words.is_empty() || self.subs_open || self.summary_open || self.folder == Folder::Drafts {
+        if words.is_empty() || self.subs_open || self.summary_open || self.folder == Folder::Drafts
+        {
             return;
         }
         let accounts: Vec<Account> = self
             .accounts
             .iter()
-            .filter(|a| self.shows(&a.id) && a.provider != Provider::Pop3 && !self.account_blocked(&a.id))
+            .filter(|a| {
+                self.shows(&a.id) && a.provider != Provider::Pop3 && !self.account_blocked(&a.id)
+            })
             .cloned()
             .collect();
         if accounts.is_empty() {
@@ -1100,7 +1222,8 @@ impl MailApp {
                             }
                             // One server that can't be reached leaves the
                             // others' matches.
-                            if let Ok(r) = b.search_server(a, &asked, &words, UNDOWNLOADED_RESULTS) {
+                            if let Ok(r) = b.search_server(a, &asked, &words, UNDOWNLOADED_RESULTS)
+                            {
                                 found.extend(r.mails);
                             }
                         }
@@ -1125,8 +1248,12 @@ impl MailApp {
                             .and_then(|(_, ids)| ids.as_deref().cloned())
                             .unwrap_or_default();
                         ids.extend(found.iter().map(|m| m.id.clone()));
-                        let listed: HashSet<String> = this.messages.iter().map(|m| m.id.clone()).collect();
-                        let new: Vec<Mail> = found.into_iter().filter(|m| !listed.contains(&m.id)).collect();
+                        let listed: HashSet<String> =
+                            this.messages.iter().map(|m| m.id.clone()).collect();
+                        let new: Vec<Mail> = found
+                            .into_iter()
+                            .filter(|m| !listed.contains(&m.id))
+                            .collect();
                         if !new.is_empty() {
                             let new = this.backend.with_readable_previews(new);
                             this.messages.extend(new);
@@ -1155,15 +1282,27 @@ impl MailApp {
         cx.spawn(async move |this, cx| {
             loop {
                 let mut attachments = false;
+                // Each phase goes through the messages once a pass, from
+                // where its last batch ended; the text phase is done once
+                // before the attachments', not again before each of their
+                // batches.
+                let mut texts_at = Some(String::new());
+                let mut attachments_at = String::new();
                 loop {
                     let store = store.clone();
+                    let at = (texts_at.take(), std::mem::take(&mut attachments_at));
                     let added = cx
                         .background_executor()
                         .spawn(async move {
-                            match store.index_texts(500)? {
-                                0 => store.index_attachments(20).map(|n| (n, true)),
-                                n => Ok((n, false)),
+                            let (texts, mut attachments) = at;
+                            if let Some(mut texts) = texts {
+                                let n = store.index_texts(&mut texts, 500)?;
+                                if n > 0 {
+                                    return Ok((n, Some(texts), attachments, false));
+                                }
                             }
+                            let n = store.index_attachments(&mut attachments, 20)?;
+                            anyhow::Ok((n, None, attachments, true))
                         })
                         .await;
                     let gone = this.update(cx, |this, _| this.retired).unwrap_or(true);
@@ -1171,15 +1310,21 @@ impl MailApp {
                         return;
                     }
                     match added {
-                        Ok((0, _)) => break,
-                        Ok((_, a)) => attachments |= a,
+                        Ok((0, ..)) => break,
+                        Ok((_, texts, at, a)) => {
+                            texts_at = texts;
+                            attachments_at = at;
+                            attachments |= a;
+                        }
                         Err(e) => {
                             eprintln!("Picacho: the search index couldn't be completed: {e:#}");
                             break;
                         }
                     }
                     // Other work gets the cache in between.
-                    cx.background_executor().timer(Duration::from_millis(150)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
                 }
                 let again = this
                     .update(cx, |this, cx| {
@@ -1305,12 +1450,7 @@ impl MailApp {
                 cx,
             )
             .max_w(px(300.));
-        let small = |t: String| {
-            div()
-                .text_size(px(12.))
-                .text_color(rgb(c.muted))
-                .child(t)
-        };
+        let small = |t: String| div().text_size(px(12.)).text_color(rgb(c.muted)).child(t);
         let row = |id: String, text: String, trailing: AnyElement| {
             div()
                 .id(SharedString::from(id))
@@ -1332,7 +1472,9 @@ impl MailApp {
                 cx,
             ));
         let mut saved = Rows::new().when(org.saved_searches.is_empty(), |rows| {
-            rows.row(small(t!("organize-search-then-choose-save-search-beside").into()))
+            rows.row(small(
+                t!("organize-search-then-choose-save-search-beside").into(),
+            ))
         });
         for (i, s) in org.saved_searches.iter().enumerate() {
             saved = saved.row(row(
@@ -1370,8 +1512,19 @@ impl MailApp {
                 .flex()
                 .gap_2()
                 .items_center()
-                .child(div().flex_1().child(field(Input::new(&self.org_ui.block), c, false)))
-                .child(self.button("add-blocked", t!("organize-block-2"), "", act(OrgAction::AddBlocked), true, cx)),
+                .child(
+                    div()
+                        .flex_1()
+                        .child(field(Input::new(&self.org_ui.block), c, false)),
+                )
+                .child(self.button(
+                    "add-blocked",
+                    t!("organize-block-2"),
+                    "",
+                    act(OrgAction::AddBlocked),
+                    true,
+                    cx,
+                )),
         );
         let mut rules = Rows::new();
         for (i, r) in org.rules.iter().enumerate() {
@@ -1391,21 +1544,48 @@ impl MailApp {
                             .flex_col()
                             .gap(px(2.))
                             .text_size(px(13.))
-                            .when(!r.name.is_empty(), |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(r.name.clone())))
+                            .when(!r.name.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(r.name.clone()),
+                                )
+                            })
                             .child(r.describe())
                             .when(r.stop, |d| d.child(small(t!("organize-then-stop").into())))
-                            .when(editing, |d| d.child(small(t!("organize-being-changed-below").into()))),
+                            .when(editing, |d| {
+                                d.child(small(t!("organize-being-changed-below").into()))
+                            }),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(self.switch(format!("rule-on-{i}"), r.enabled, act(OrgAction::ToggleRule(i)), cx))
+                            .child(self.switch(
+                                format!("rule-on-{i}"),
+                                r.enabled,
+                                act(OrgAction::ToggleRule(i)),
+                                cx,
+                            ))
                             .when(i > 0, |d| {
-                                d.child(self.button(format!("raise-rule-{i}"), t!("organize-move-up"), "chevron-up", act(OrgAction::RaiseRule(i)), false, cx))
+                                d.child(self.button(
+                                    format!("raise-rule-{i}"),
+                                    t!("organize-move-up"),
+                                    "chevron-up",
+                                    act(OrgAction::RaiseRule(i)),
+                                    false,
+                                    cx,
+                                ))
                             })
-                            .child(self.button(format!("edit-rule-{i}"), t!("organize-edit-rule"), "", act(OrgAction::EditRule(i)), false, cx))
+                            .child(self.button(
+                                format!("edit-rule-{i}"),
+                                t!("organize-edit-rule"),
+                                "",
+                                act(OrgAction::EditRule(i)),
+                                false,
+                                cx,
+                            ))
                             .child(self.button(
                                 format!("remove-rule-{i}"),
                                 t!("organize-remove-rule"),
@@ -1467,48 +1647,80 @@ impl MailApp {
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(c.border)))
                         .child(icon_el("close", 10., c.muted))
-                        .on_click(cx.listener(move |this, _, w, cx| this.handle(Action::Organize(remove.clone()), w, cx))),
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.handle(Action::Organize(remove.clone()), w, cx)
+                        })),
                 )
         };
-        let conditions = div().flex().flex_wrap().gap_1().children(
-            draft
-                .conditions
-                .iter()
-                .enumerate()
-                .map(|(i, cond)| chip(format!("rule-condition-{i}"), cond.describe(), OrgAction::RemoveCondition(i))),
-        );
-        let actions = div().flex().flex_wrap().gap_1().children(
-            draft
-                .actions
-                .iter()
-                .enumerate()
-                .map(|(i, a)| chip(format!("rule-action-{i}"), a.label(), OrgAction::RemoveAction(i))),
-        );
+        let conditions =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(draft.conditions.iter().enumerate().map(|(i, cond)| {
+                    chip(
+                        format!("rule-condition-{i}"),
+                        cond.describe(),
+                        OrgAction::RemoveCondition(i),
+                    )
+                }));
+        let actions =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(draft.actions.iter().enumerate().map(|(i, a)| {
+                    chip(
+                        format!("rule-action-{i}"),
+                        a.label(),
+                        OrgAction::RemoveAction(i),
+                    )
+                }));
         let fields = self.segmented(
             "rule-field",
             RuleField::ALL
                 .iter()
-                .map(|f| (f.label().to_owned(), act(OrgAction::RuleField(*f)), ui.field == *f))
+                .map(|f| {
+                    (
+                        f.label().to_owned(),
+                        act(OrgAction::RuleField(*f)),
+                        ui.field == *f,
+                    )
+                })
                 .collect(),
             cx,
         );
         let ops = ui.field.ops();
-        let op = if ops.contains(&ui.op) { ui.op } else { ops.first().copied().unwrap_or_default() };
+        let op = if ops.contains(&ui.op) {
+            ui.op
+        } else {
+            ops.first().copied().unwrap_or_default()
+        };
         let comparisons = (ops.len() > 1).then(|| {
             self.segmented(
                 "rule-op",
-                ops.iter().map(|o| (o.label().to_owned(), act(OrgAction::RuleOp(*o)), op == *o)).collect(),
+                ops.iter()
+                    .map(|o| (o.label().to_owned(), act(OrgAction::RuleOp(*o)), op == *o))
+                    .collect(),
                 cx,
             )
         });
         let value: AnyElement = match ui.field {
-            RuleField::Attachment => small(t!("organize-attachment-condition").into()).into_any_element(),
+            RuleField::Attachment => {
+                small(t!("organize-attachment-condition").into()).into_any_element()
+            }
             RuleField::Category => self
                 .segmented(
                     "rule-category",
                     Category::ALL
                         .iter()
-                        .map(|cat| (cat.label().to_owned(), act(OrgAction::RuleCategory(*cat)), ui.category == *cat))
+                        .map(|cat| {
+                            (
+                                cat.label().to_owned(),
+                                act(OrgAction::RuleCategory(*cat)),
+                                ui.category == *cat,
+                            )
+                        })
                         .collect(),
                     cx,
                 )
@@ -1516,8 +1728,16 @@ impl MailApp {
             RuleField::Header => div()
                 .flex()
                 .gap_2()
-                .child(div().w(px(160.)).child(field(Input::new(&ui.rule_header), c, false)))
-                .child(div().flex_1().child(field(Input::new(&ui.rule_text), c, false)))
+                .child(
+                    div()
+                        .w(px(160.))
+                        .child(field(Input::new(&ui.rule_header), c, false)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .child(field(Input::new(&ui.rule_text), c, false)),
+                )
                 .into_any_element(),
             _ => field(Input::new(&ui.rule_text), c, false).into_any_element(),
         };
@@ -1525,7 +1745,13 @@ impl MailApp {
             "rule-kind",
             RuleKind::ALL
                 .iter()
-                .map(|k| (k.label().to_owned(), act(OrgAction::RuleKind(*k)), ui.kind == *k))
+                .map(|k| {
+                    (
+                        k.label().to_owned(),
+                        act(OrgAction::RuleKind(*k)),
+                        ui.kind == *k,
+                    )
+                })
                 .collect(),
             cx,
         );
@@ -1534,11 +1760,16 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(if ui.editing.is_some() {
-                t!("organize-change-rule")
-            } else {
-                t!("organize-new-rule")
-            }))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if ui.editing.is_some() {
+                        t!("organize-change-rule")
+                    } else {
+                        t!("organize-new-rule")
+                    }),
+            )
             .child(small(t!("organize-when").into()))
             .when(!draft.conditions.is_empty(), |d| d.child(conditions))
             .when(several, |d| {
@@ -1546,8 +1777,16 @@ impl MailApp {
                     self.segmented(
                         "rule-any",
                         vec![
-                            (t!("organize-all-conditions").into(), act(OrgAction::RuleAny(false)), !draft.any),
-                            (t!("organize-any-condition").into(), act(OrgAction::RuleAny(true)), draft.any),
+                            (
+                                t!("organize-all-conditions").into(),
+                                act(OrgAction::RuleAny(false)),
+                                !draft.any,
+                            ),
+                            (
+                                t!("organize-any-condition").into(),
+                                act(OrgAction::RuleAny(true)),
+                                draft.any,
+                            ),
                         ],
                         cx,
                     )
@@ -1562,8 +1801,25 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(self.switch_setting(t!("organize-doesnt-match"), "", "rule-negate".into(), ui.negate, act(OrgAction::RuleNegate), cx).flex_1())
-                    .child(self.button("add-condition", t!("organize-add-condition"), "plus", act(OrgAction::AddCondition), false, cx)),
+                    .child(
+                        self.switch_setting(
+                            t!("organize-doesnt-match"),
+                            "",
+                            "rule-negate".into(),
+                            ui.negate,
+                            act(OrgAction::RuleNegate),
+                            cx,
+                        )
+                        .flex_1(),
+                    )
+                    .child(self.button(
+                        "add-condition",
+                        t!("organize-add-condition"),
+                        "plus",
+                        act(OrgAction::AddCondition),
+                        false,
+                        cx,
+                    )),
             )
             .child(small(t!("organize-then").into()))
             .when(!draft.actions.is_empty(), |d| d.child(actions))
@@ -1573,8 +1829,17 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().when(ui.kind.named(), |d| d.child(field(Input::new(&ui.rule_name), c, false))))
-                    .child(self.button("add-action", t!("organize-add-action"), "plus", act(OrgAction::AddAction), false, cx)),
+                    .child(div().flex_1().when(ui.kind.named(), |d| {
+                        d.child(field(Input::new(&ui.rule_name), c, false))
+                    }))
+                    .child(self.button(
+                        "add-action",
+                        t!("organize-add-action"),
+                        "plus",
+                        act(OrgAction::AddAction),
+                        false,
+                        cx,
+                    )),
             )
             .child(self.switch_setting(
                 t!("organize-stop-other-rules"),
@@ -1600,15 +1865,38 @@ impl MailApp {
                             .child(t!("organize-applying"))
                             .into_any_element()
                     } else {
-                        self.button("apply-rules", t!("organize-apply-rules-now"), "", act(OrgAction::ApplyRulesNow), false, cx)
-                            .into_any_element()
+                        self.button(
+                            "apply-rules",
+                            t!("organize-apply-rules-now"),
+                            "",
+                            act(OrgAction::ApplyRulesNow),
+                            false,
+                            cx,
+                        )
+                        .into_any_element()
                     })
-                    .when(ui.editing.is_some() || !draft.conditions.is_empty() || !draft.actions.is_empty(), |d| {
-                        d.child(self.button("cancel-rule", t!("organize-cancel"), "", act(OrgAction::CancelRule), false, cx))
-                    })
+                    .when(
+                        ui.editing.is_some()
+                            || !draft.conditions.is_empty()
+                            || !draft.actions.is_empty(),
+                        |d| {
+                            d.child(self.button(
+                                "cancel-rule",
+                                t!("organize-cancel"),
+                                "",
+                                act(OrgAction::CancelRule),
+                                false,
+                                cx,
+                            ))
+                        },
+                    )
                     .child(self.button(
                         "add-rule",
-                        if ui.editing.is_some() { t!("organize-save-rule") } else { t!("organize-add-rule") },
+                        if ui.editing.is_some() {
+                            t!("organize-save-rule")
+                        } else {
+                            t!("organize-add-rule")
+                        },
                         "plus",
                         act(OrgAction::SaveRule),
                         true,

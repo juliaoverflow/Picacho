@@ -72,7 +72,11 @@ fn proxies() -> &'static Proxies {
         let hosts = ["http://example.com/", "https://example.com/"]
             .into_iter()
             .filter_map(|u| matcher.intercept(&http::Uri::from_static(u)))
-            .filter_map(|i| i.uri().host().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()))
+            .filter_map(|i| {
+                i.uri()
+                    .host()
+                    .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+            })
             .collect();
         Proxies { matcher, hosts }
     })
@@ -106,7 +110,8 @@ fn proxy_filters_egress_by_environment() -> bool {
 /// themselves: by the environment (which Settings can't turn off), or by
 /// the setting.
 pub(crate) fn proxy_filters_egress() -> bool {
-    proxy_filters_egress_by_environment() || PROXY_SETTING.load(std::sync::atomic::Ordering::Relaxed)
+    proxy_filters_egress_by_environment()
+        || PROXY_SETTING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether the environment says so (Settings shows the setting as on, and
@@ -221,7 +226,10 @@ pub(crate) fn vouched_reaches_inside(url: &url::Url) -> bool {
 pub(crate) fn public_redirects(max: usize) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |attempt| {
         let url = attempt.url();
-        if attempt.previous().len() >= max || (url.scheme() != "https" && !cfg!(test)) || reaches_inside(url) {
+        if attempt.previous().len() >= max
+            || (url.scheme() != "https" && !cfg!(test))
+            || reaches_inside(url)
+        {
             attempt.stop()
         } else {
             attempt.follow()
@@ -245,7 +253,9 @@ impl reqwest::dns::Resolve for PublicOnly {
         Box::pin(async move {
             use std::net::ToSocketAddrs as _;
             let found = tokio::task::spawn_blocking(move || {
-                (host.as_str(), 0).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
+                (host.as_str(), 0)
+                    .to_socket_addrs()
+                    .map(Iterator::collect::<Vec<_>>)
             })
             .await??;
             let public: Vec<std::net::SocketAddr> = found
@@ -276,12 +286,17 @@ pub(crate) fn names_local_address(url: &url::Url) -> bool {
 /// A response's body as text, read up to `limit` bytes: a server could
 /// otherwise answer without end, all of it held in memory. Past the limit,
 /// an error. Not UTF-8 is read as `text()` does, with replacement marks.
-pub(crate) fn bounded_text(response: reqwest::blocking::Response, limit: u64) -> std::io::Result<String> {
+pub(crate) fn bounded_text(
+    response: reqwest::blocking::Response,
+    limit: u64,
+) -> std::io::Result<String> {
     use std::io::Read as _;
     let mut bytes = Vec::new();
     response.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(std::io::Error::other(t!("sync-public-net-the-servers-answer-is-too-large")));
+        return Err(std::io::Error::other(t!(
+            "sync-public-net-the-servers-answer-is-too-large"
+        )));
     }
     Ok(match String::from_utf8(bytes) {
         Ok(text) => text,
@@ -296,14 +311,34 @@ mod tests {
     #[test]
     fn local_and_reserved_addresses_are_not_public() {
         for local in [
-            "127.0.0.1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
-            "::1", "::", "fc00::1", "fe80::1", "fec0::1", "::ffff:127.0.0.1", "::127.0.0.1",
-            "64:ff9b::7f00:1", "64:ff9b::a00:1", "64:ff9b:1::1", "2002:7f00:1::", "2002:a00:1::",
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "::",
+            "fc00::1",
+            "fe80::1",
+            "fec0::1",
+            "::ffff:127.0.0.1",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::1",
+            "2002:7f00:1::",
+            "2002:a00:1::",
             "2001:db8::1",
         ] {
             assert!(!public_ip(local.parse().unwrap()), "{local}");
         }
-        for public in ["93.184.216.34", "2606:4700::1111", "64:ff9b::5db8:d822", "2002:5db8:d822::"] {
+        for public in [
+            "93.184.216.34",
+            "2606:4700::1111",
+            "64:ff9b::5db8:d822",
+            "2002:5db8:d822::",
+        ] {
             assert!(public_ip(public.parse().unwrap()), "{public}");
         }
     }

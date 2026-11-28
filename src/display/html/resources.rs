@@ -27,7 +27,11 @@ const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 const FETCHERS: usize = 6;
 /// What the fetches say they are and accept. A generic name: the app, not
 /// the person reading.
-const USER_AGENT: &str = concat!("Mozilla/5.0 (compatible; Picacho/", env!("CARGO_PKG_VERSION"), ")");
+const USER_AGENT: &str = concat!(
+    "Mozilla/5.0 (compatible; Picacho/",
+    env!("CARGO_PKG_VERSION"),
+    ")"
+);
 const ACCEPT: &str = "image/webp,image/png,image/jpeg,image/gif,image/svg+xml,text/css,font/woff2,font/woff,*/*;q=0.5";
 /// The most pixels one image may have once decoded, and all of an email's
 /// together. Images are decoded whole (4 bytes a pixel) and kept while the
@@ -44,6 +48,9 @@ type Fetch = (Request, Box<dyn NetHandler>);
 /// parser would load past this provider); a raster image within the limits
 /// above, its pixels then counted in `used`. Only the image's header is read.
 fn admit<'a>(bytes: &'a [u8], used: &AtomicU64) -> Option<std::borrow::Cow<'a, [u8]>> {
+    if !font_safe(bytes) {
+        return None;
+    }
     let bytes = super::svg_guard::resource(bytes)?;
     let Some((width, height)) = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
@@ -63,6 +70,57 @@ fn admit<'a>(bytes: &'a [u8], used: &AtomicU64) -> Option<std::borrow::Cow<'a, [
         return None;
     }
     Some(bytes)
+}
+
+/// The most a web font may say it inflates to (all its tables).
+const MAX_FONT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Whether a font Blitz would decode is within bounds: WOFF's decoder
+/// allocates each table at the size its header claims (up to 4 GiB) and
+/// inflates into it, so a font of a few hundred bytes, inline in an email
+/// with remote content blocked, could abort the app out of memory. A WOFF
+/// font is let through only if its tables lie inside the file and claim
+/// no more than `MAX_FONT_BYTES` in all; a WOFF2 one if its whole font
+/// does. Anything else isn't a WOFF font, and is as it was.
+fn font_safe(bytes: &[u8]) -> bool {
+    let be32 = |at: usize| -> Option<u64> {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u64::from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])))
+    };
+    let be16 = |at: usize| -> Option<usize> {
+        bytes
+            .get(at..at + 2)
+            .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+    };
+    if bytes.starts_with(b"wOF2") {
+        return be32(16).is_some_and(|total| total <= MAX_FONT_BYTES);
+    }
+    if !bytes.starts_with(b"wOFF") {
+        return true;
+    }
+    // WOFF 1.0 §3–§4: a 44-byte header, then 20 bytes a table.
+    let check = || -> Option<bool> {
+        let tables = be16(12)?;
+        let total_sfnt = be32(16)?;
+        let meta_orig = be32(32)?;
+        if total_sfnt > MAX_FONT_BYTES || meta_orig > MAX_FONT_BYTES {
+            return Some(false);
+        }
+        let len = bytes.len() as u64;
+        let mut claimed = 0u64;
+        for t in 0..tables {
+            let entry = 44 + t * 20;
+            let (offset, compressed, original) =
+                (be32(entry + 4)?, be32(entry + 8)?, be32(entry + 12)?);
+            claimed += original;
+            if compressed > original || offset + compressed > len || claimed > MAX_FONT_BYTES {
+                return Some(false);
+            }
+        }
+        Some(true)
+    };
+    check().unwrap_or(false)
 }
 
 pub struct Resources {
@@ -124,10 +182,19 @@ impl Resources {
         let mut served = self.served.lock().unwrap_or_else(|e| e.into_inner());
         match served.get(&hash) {
             // Let through before (its pixels counted then): as handed over then.
-            Some(true) => super::svg_guard::resource(bytes).map(|b| b.into_owned()).unwrap_or_default(),
+            Some(true) => super::svg_guard::resource(bytes)
+                .map(|b| b.into_owned())
+                .unwrap_or_default(),
             Some(false) => Vec::new(),
             None => {
-                let admitted = admit(bytes, &self.pixels).map(|b| b.into_owned());
+                // Each local one counts towards `MAX_REQUESTS` as remote
+                // ones do (asked for again, it isn't counted again): with
+                // remote content blocked, `cid:` and `data:` resources
+                // were otherwise unlimited.
+                let within = self.count.fetch_add(1, Ordering::Relaxed) < MAX_REQUESTS;
+                let admitted = within
+                    .then(|| admit(bytes, &self.pixels).map(|b| b.into_owned()))
+                    .flatten();
                 served.insert(hash, admitted.is_some());
                 self.changed.store(true, Ordering::Release);
                 admitted.unwrap_or_default()
@@ -177,7 +244,10 @@ fn shared_client() -> (Arc<Proxies>, Option<reqwest::blocking::Client>) {
 fn client(proxies: &Arc<Proxies>) -> Option<reqwest::blocking::Client> {
     let redirects = proxies.clone();
     let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(reqwest::header::ACCEPT, reqwest::header::HeaderValue::from_static(ACCEPT));
+    headers.insert(
+        reqwest::header::ACCEPT,
+        reqwest::header::HeaderValue::from_static(ACCEPT),
+    );
     reqwest::blocking::Client::builder()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .referer(false)
@@ -227,44 +297,46 @@ fn fetch_all(
         if stopped.load(Ordering::Relaxed) {
             break;
         }
-        let result = client.filter(|_| proxies.admits(&request.url)).and_then(|client| {
-            // This fetch's share of the email's budget, taken before it
-            // starts so fetches at once can't spend the same bytes; what it
-            // doesn't use is given back.
-            let limit = reserve(fetched)?;
-            let mut used = 0;
-            let result = (|| {
-                let mut response = client
-                    .get(request.url.clone())
-                    .send()
-                    .ok()?
-                    .error_for_status()
-                    .ok()?;
-                if response.content_length().is_some_and(|n| n > limit) {
-                    return None;
-                }
-                let resolved = response.url().to_string();
-                let mut bytes = Vec::new();
-                response
-                    .by_ref()
-                    .take(limit + 1)
-                    .read_to_end(&mut bytes)
-                    .ok()?;
-                used = (bytes.len() as u64).min(limit);
-                if bytes.len() as u64 > limit {
-                    return None;
-                }
-                // As fetched, unless `admit` hands over something else (an
-                // SVGZ inflated): no copy of every image.
-                let replaced = match admit(&bytes, pixels)? {
-                    std::borrow::Cow::Borrowed(_) => None,
-                    std::borrow::Cow::Owned(other) => Some(other),
-                };
-                Some((resolved, replaced.unwrap_or(bytes)))
-            })();
-            fetched.fetch_sub(limit - used, Ordering::AcqRel);
-            result
-        });
+        let result = client
+            .filter(|_| proxies.admits(&request.url))
+            .and_then(|client| {
+                // This fetch's share of the email's budget, taken before it
+                // starts so fetches at once can't spend the same bytes; what it
+                // doesn't use is given back.
+                let limit = reserve(fetched)?;
+                let mut used = 0;
+                let result = (|| {
+                    let mut response = client
+                        .get(request.url.clone())
+                        .send()
+                        .ok()?
+                        .error_for_status()
+                        .ok()?;
+                    if response.content_length().is_some_and(|n| n > limit) {
+                        return None;
+                    }
+                    let resolved = response.url().to_string();
+                    let mut bytes = Vec::new();
+                    response
+                        .by_ref()
+                        .take(limit + 1)
+                        .read_to_end(&mut bytes)
+                        .ok()?;
+                    used = (bytes.len() as u64).min(limit);
+                    if bytes.len() as u64 > limit {
+                        return None;
+                    }
+                    // As fetched, unless `admit` hands over something else (an
+                    // SVGZ inflated): no copy of every image.
+                    let replaced = match admit(&bytes, pixels)? {
+                        std::borrow::Cow::Borrowed(_) => None,
+                        std::borrow::Cow::Owned(other) => Some(other),
+                    };
+                    Some((resolved, replaced.unwrap_or(bytes)))
+                })();
+                fetched.fetch_sub(limit - used, Ordering::AcqRel);
+                result
+            });
         if stopped.load(Ordering::Relaxed) {
             break;
         }
@@ -333,7 +405,11 @@ impl Proxies {
         let hosts = ["http://example.com/", "https://example.com/"]
             .into_iter()
             .filter_map(|u| matcher.intercept(&http::Uri::from_static(u)))
-            .filter_map(|i| i.uri().host().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()))
+            .filter_map(|i| {
+                i.uri()
+                    .host()
+                    .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+            })
             .collect();
         Self { matcher, hosts }
     }
@@ -401,11 +477,15 @@ impl reqwest::dns::Resolve for PublicOnly {
         Box::pin(async move {
             use std::net::ToSocketAddrs as _;
             let found = tokio::task::spawn_blocking(move || {
-                (host.as_str(), 0).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
+                (host.as_str(), 0)
+                    .to_socket_addrs()
+                    .map(Iterator::collect::<Vec<_>>)
             })
             .await??;
-            let public: Vec<std::net::SocketAddr> =
-                found.into_iter().filter(|a| proxy || allowed_ip(a.ip())).collect();
+            let public: Vec<std::net::SocketAddr> = found
+                .into_iter()
+                .filter(|a| proxy || allowed_ip(a.ip()))
+                .collect();
             if public.is_empty() {
                 return Err("The address leads to a local network.".into());
             }
@@ -479,6 +559,41 @@ mod tests {
     use blitz_traits::net::{NetHandler, Request};
     use std::prelude::v1::test;
 
+    /// A WOFF font whose tables claim gigabytes (its decoder allocates what
+    /// they claim) isn't handed over, inline or not; a sound one is.
+    #[test]
+    fn woff_fonts_claiming_too_much_are_refused() {
+        let woff = |tables: &[(u32, u32, u32)], len: usize| -> Vec<u8> {
+            let mut out = vec![0u8; len.max(44 + tables.len() * 20)];
+            out[..4].copy_from_slice(b"wOFF");
+            out[12..14].copy_from_slice(&(tables.len() as u16).to_be_bytes());
+            for (i, (offset, compressed, original)) in tables.iter().enumerate() {
+                let at = 44 + i * 20;
+                out[at + 4..at + 8].copy_from_slice(&offset.to_be_bytes());
+                out[at + 8..at + 12].copy_from_slice(&compressed.to_be_bytes());
+                out[at + 12..at + 16].copy_from_slice(&original.to_be_bytes());
+            }
+            out
+        };
+        assert!(font_safe(&woff(&[(64, 16, 16)], 80)));
+        assert!(
+            !font_safe(&woff(&[(64, 16, 0xffff_ff00)], 80)),
+            "a table of 4 GB"
+        );
+        assert!(
+            !font_safe(&woff(&[(64, 16, 20_000_000), (64, 16, 20_000_000)], 80)),
+            "40 MB in all"
+        );
+        assert!(
+            !font_safe(&woff(&[(64, 1000, 2000)], 80)),
+            "past the file's end"
+        );
+        assert!(!font_safe(b"wOFF"), "cut short");
+        let used = AtomicU64::new(0);
+        assert!(admit(&woff(&[(64, 16, 0xffff_ff00)], 80), &used).is_none());
+        assert!(font_safe(b"body { color: red }"));
+    }
+
     /// Fetches at once take their shares of an email's byte budget before
     /// they start, so together they can't spend more than it.
     #[test]
@@ -532,14 +647,19 @@ mod tests {
             if let Ok((mut s, _)) = server.accept() {
                 let mut buf = [0u8; 1024];
                 let _ = std::io::Read::read(&mut s, &mut buf);
-                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
             }
         });
         let proxies = Arc::new(Proxies::with(
             hyper_util::client::proxy::matcher::Matcher::builder().build(),
         ));
-        let response =
-            client(&proxies).unwrap().get(format!("http://localhost:{port}/")).send().unwrap();
+        let response = client(&proxies)
+            .unwrap()
+            .get(format!("http://localhost:{port}/"))
+            .send()
+            .unwrap();
         assert_eq!(response.text().unwrap(), "ok");
     }
 
@@ -549,7 +669,10 @@ mod tests {
     fn proxies_are_known_and_kept_from_the_inside() {
         use hyper_util::client::proxy::matcher::Matcher;
         let proxies = Proxies::with(
-            Matcher::builder().all("http://Proxy.Corp.Example:3128").no("direct.example").build(),
+            Matcher::builder()
+                .all("http://Proxy.Corp.Example:3128")
+                .no("direct.example")
+                .build(),
         );
         assert!(proxies.hosts.contains("proxy.corp.example"));
         let url = |u: &str| url::Url::parse(u).unwrap();
@@ -577,12 +700,27 @@ mod tests {
     #[test]
     fn local_network_addresses_are_not_public() {
         for ip in [
-            "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0",
-            "100.64.0.1", "255.255.255.255", "::1", "fd00::1", "fe80::1", "::ffff:192.168.1.1",
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "255.255.255.255",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
         ] {
             assert!(!public_ip(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["93.184.215.14", "1.1.1.1", "2606:4700::1111", "::ffff:8.8.8.8"] {
+        for ip in [
+            "93.184.215.14",
+            "1.1.1.1",
+            "2606:4700::1111",
+            "::ffff:8.8.8.8",
+        ] {
             assert!(public_ip(ip.parse().unwrap()), "{ip}");
         }
     }
@@ -591,10 +729,22 @@ mod tests {
     /// (its thread and HTTP client); one that isn't, on its first request.
     #[test]
     fn the_fetcher_starts_only_for_remote_content() {
-        let make = |blocked| Resources::new(blocked, Default::default(), Arc::default(), Arc::default(), Arc::default());
+        let make = |blocked| {
+            Resources::new(
+                blocked,
+                Default::default(),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+            )
+        };
         let get = |url: &str| Request::get(url::Url::parse(url).unwrap());
         let blocked = make(true);
-        for url in ["https://example.com/a.png", "data:image/png;base64,AAAA", "cid:part@x"] {
+        for url in [
+            "https://example.com/a.png",
+            "data:image/png;base64,AAAA",
+            "cid:part@x",
+        ] {
             blocked.fetch(0, get(url), Box::new(Ignore));
         }
         assert!(blocked.fetcher.get().is_none());
@@ -604,7 +754,10 @@ mod tests {
         // Cancelled first, so nothing reaches the network.
         open.cancelled.store(true, Ordering::Relaxed);
         open.fetch(0, get("https://example.com/a.png"), Box::new(Ignore));
-        assert!(open.fetcher.get().is_none(), "nothing is fetched once cancelled");
+        assert!(
+            open.fetcher.get().is_none(),
+            "nothing is fetched once cancelled"
+        );
         // A server of the test's own, so nothing leaves the machine.
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/a.png", server.local_addr().unwrap());

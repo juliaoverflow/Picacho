@@ -219,14 +219,16 @@ fn usps_source() -> Vec<u8> {
 }
 
 #[gpui::test]
-fn reader_buttons_work_after_opening_an_html_email_and_visiting_settings(
-    cx: &mut TestAppContext,
-) {
+fn reader_buttons_work_after_opening_an_html_email_and_visiting_settings(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
     cx.update(|_, cx| cx.bind_keys([KeyBinding::new("escape", Close, Some("Mail"))]));
     cx.simulate_resize(size(px(1440.), px(900.)));
     let ids = view.update_in(cx, |this, _, _| {
-        this.messages.iter().take(4).map(|m| m.id.clone()).collect::<Vec<_>>()
+        this.messages
+            .iter()
+            .take(4)
+            .map(|m| m.id.clone())
+            .collect::<Vec<_>>()
     });
     // As cached after a download: the list holds summaries; the cache the
     // HTML and the source, which opening the message reads.
@@ -328,7 +330,9 @@ fn reader_buttons_work_after_opening_an_html_email_and_visiting_settings(
     });
     // Reply all goes back to that reply rather than start a third.
     click(cx, "reply-all".into());
-    view.read_with(cx, |this, _| assert_eq!(this.composers.len(), 2, "Reply all"));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.composers.len(), 2, "Reply all")
+    });
     view.update(cx, |this, _| this.account_issues.clear());
     click(cx, "archive".into());
     assert!(reached(cx), "Archive");
@@ -373,10 +377,15 @@ fn copy_link_address_puts_the_link_on_the_clipboard(cx: &mut TestAppContext) {
     });
     settle(cx);
     let index = view.read_with(cx, |this, _| {
-        let menu = this.menu.as_ref().expect("right-clicking a link opens a menu");
+        let menu = this
+            .menu
+            .as_ref()
+            .expect("right-clicking a link opens a menu");
         menu.entries
             .iter()
-            .position(|e| matches!(e, Entry::Item { label, .. } if label.as_ref() == "Copy Link Address"))
+            .position(
+                |e| matches!(e, Entry::Item { label, .. } if label.as_ref() == "Copy Link Address"),
+            )
             .expect("the menu offers to copy the link")
     });
     let item: &'static str = Box::leak(format!("menu-item-{index}").into_boxed_str());
@@ -397,7 +406,11 @@ fn the_last_open_mailbox_opens_again_after_a_restart(cx: &mut TestAppContext) {
     });
     // A server folder of the second account.
     let receipts = Mailbox::Remote("INBOX/Receipts".into());
-    act(&view, Action::OpenMailbox(second.clone(), receipts.clone()), cx);
+    act(
+        &view,
+        Action::OpenMailbox(second.clone(), receipts.clone()),
+        cx,
+    );
     cx.run_until_parked();
     store.flush();
     let (restarted, cx) = open(store.clone(), cx);
@@ -407,7 +420,11 @@ fn the_last_open_mailbox_opens_again_after_a_restart(cx: &mut TestAppContext) {
         assert_eq!(this.mailbox(), receipts);
     });
     // All Accounts' Starred.
-    act(&restarted, Action::OpenMailbox(fwd::ALL_MAIL.into(), Folder::Starred.into()), cx);
+    act(
+        &restarted,
+        Action::OpenMailbox(fwd::ALL_MAIL.into(), Folder::Starred.into()),
+        cx,
+    );
     cx.run_until_parked();
     store.flush();
     let (restarted, cx) = open(store.clone(), cx);
@@ -454,10 +471,17 @@ fn copied_names_and_addresses_read_back_as_written() {
     ] {
         let both = name_and_address(Some(name), email);
         let parsed = crate::sync::smtp::recipients(&both).unwrap();
-        assert_eq!(parsed, vec![(Some(name.to_owned()), email.to_owned())], "{both}");
+        assert_eq!(
+            parsed,
+            vec![(Some(name.to_owned()), email.to_owned())],
+            "{both}"
+        );
     }
     assert_eq!(name_and_address(None, "ana@example.com"), "ana@example.com");
-    assert_eq!(name_and_address(Some(" "), "ana@example.com"), "ana@example.com");
+    assert_eq!(
+        name_and_address(Some(" "), "ana@example.com"),
+        "ana@example.com"
+    );
 }
 
 #[test]
@@ -471,7 +495,11 @@ fn recipients_can_be_copied_but_only_senders_written_to_and_looked_up() {
             })
             .collect()
     };
-    let sender = labels(address_entries(Some("Ana"), "ana@example.com", Some("ana@example.com")));
+    let sender = labels(address_entries(
+        Some("Ana"),
+        "ana@example.com",
+        Some("ana@example.com"),
+    ));
     assert_eq!(
         sender,
         [
@@ -483,7 +511,10 @@ fn recipients_can_be_copied_but_only_senders_written_to_and_looked_up() {
         ]
     );
     let recipient = labels(address_entries(Some("Ana"), "ana@example.com", None));
-    assert_eq!(recipient, ["Copy Name", "Copy Address", "Copy Name and Address"]);
+    assert_eq!(
+        recipient,
+        ["Copy Name", "Copy Address", "Copy Name and Address"]
+    );
     let bare = labels(address_entries(None, "ana@example.com", None));
     assert_eq!(bare, ["Copy Address"]);
 }
@@ -496,7 +527,10 @@ fn right_clicking_the_sender_offers_to_write_and_find_their_mail(cx: &mut TestAp
     });
     act(&view, Action::Select(id), cx);
     frame(cx);
-    let at = cx.debug_bounds("reader-from").expect("the sender is shown").center();
+    let at = cx
+        .debug_bounds("reader-from")
+        .expect("the sender is shown")
+        .center();
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Right,
         position: at,
@@ -506,7 +540,10 @@ fn right_clicking_the_sender_offers_to_write_and_find_their_mail(cx: &mut TestAp
     });
     cx.run_until_parked();
     let send = view.read_with(cx, |this, _| {
-        let menu = this.menu.as_ref().expect("right-clicking the sender opens a menu");
+        let menu = this
+            .menu
+            .as_ref()
+            .expect("right-clicking the sender opens a menu");
         let find = |name: &str| {
             menu.entries.iter().find_map(|e| match e {
                 Entry::Item { label, action, .. } if label.as_ref() == name => Some(action.clone()),
@@ -584,7 +621,10 @@ fn banner_actions_stay_inside_their_banners_as_the_reader_narrows(cx: &mut TestA
             let b = cx
                 .debug_bounds(selector)
                 .unwrap_or_else(|| panic!("{width}: {banner} is not shown"));
-            assert!(b.right() <= pane.right(), "{width}: {banner} past the reader");
+            assert!(
+                b.right() <= pane.right(),
+                "{width}: {banner} past the reader"
+            );
             for action in actions {
                 let a = cx
                     .debug_bounds(action)
@@ -608,7 +648,11 @@ fn server_search_line_stays_inside_a_narrow_list(cx: &mut TestAppContext) {
     // One IMAP account's inbox, searched: the line offers to search the
     // server too.
     let account = view.read_with(cx, |this, _| this.accounts[0].id.clone());
-    act(&view, Action::OpenMailbox(account, Folder::Inbox.into()), cx);
+    act(
+        &view,
+        Action::OpenMailbox(account, Folder::Inbox.into()),
+        cx,
+    );
     act(&view, Action::SearchFor("plans".into()), cx);
     // The list at its narrowest beside the reader, and narrow windows'
     // full-width lists.
@@ -678,7 +722,10 @@ fn a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it(cx: &mut TestAp
     press(TouchPhase::Ended, cx);
     settle(cx);
     view.read_with(cx, |this, _| {
-        let menu = this.menu.as_ref().expect("lifting the finger opens the menu");
+        let menu = this
+            .menu
+            .as_ref()
+            .expect("lifting the finger opens the menu");
         assert!(
             menu.entries.iter().any(|e| matches!(e,
                 Entry::Item { label, action: Action::CopyText(text), .. }
@@ -794,7 +841,11 @@ fn the_emails_menu_zooms_its_text(cx: &mut TestAppContext) {
 fn delivery_reports_show_each_recipients_outcome(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
     let ids = view.update_in(cx, |this, _, _| {
-        this.messages.iter().take(2).map(|m| m.id.clone()).collect::<Vec<_>>()
+        this.messages
+            .iter()
+            .take(2)
+            .map(|m| m.id.clone())
+            .collect::<Vec<_>>()
     });
     let source = b"From: MAILER-DAEMON@mx.example\r\nSubject: Undelivered\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=z\r\n\r\n--z\r\nContent-Type: text/plain\r\n\r\nIt failed.\r\n--z\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example\r\n\r\nFinal-Recipient: rfc822; gone@example.org\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 User unknown\r\n\r\n--z--\r\n";
     store.save_raw(&ids[0], source).unwrap();
@@ -834,7 +885,13 @@ fn the_reader_hands_the_same_html_to_the_view_each_frame(cx: &mut TestAppContext
     frame(cx);
     frame(cx);
     let prepared = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |this, _| this.prepared_html.borrow().as_ref().map(|p| p.1.clone()).unwrap())
+        view.read_with(cx, |this, _| {
+            this.prepared_html
+                .borrow()
+                .as_ref()
+                .map(|p| p.1.clone())
+                .unwrap()
+        })
     };
     let html = prepared(&view, cx);
     let (started, same) = view.read_with(cx, |this, cx| this.html_view.read(cx).started(&html));
@@ -843,7 +900,10 @@ fn the_reader_hands_the_same_html_to_the_view_each_frame(cx: &mut TestAppContext
         view.update(cx, |_, cx| cx.notify());
         frame(cx);
     }
-    assert_eq!(view.read_with(cx, |this, cx| this.html_view.read(cx).started(&html)), (started, true));
+    assert_eq!(
+        view.read_with(cx, |this, cx| this.html_view.read(cx).started(&html)),
+        (started, true)
+    );
     // Changed: a new document.
     view.update_in(cx, |this, _, cx| {
         this.messages[0].html = Some("<p>Second version, longer than the first one</p>".into());

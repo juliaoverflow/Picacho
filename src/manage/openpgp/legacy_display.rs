@@ -17,7 +17,12 @@ fn rewritten(part_head: &str, content_type: &str, content: &[u8]) -> Vec<u8> {
             continue;
         }
         if !bare.starts_with([' ', '\t']) {
-            let name = bare.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+            let name = bare
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
             keep = name != "content-type" && name != "content-transfer-encoding";
         }
         if keep {
@@ -25,7 +30,9 @@ fn rewritten(part_head: &str, content_type: &str, content: &[u8]) -> Vec<u8> {
             out.push_str("\r\n");
         }
     }
-    out.push_str(&format!("Content-Type: {content_type}\r\nContent-Transfer-Encoding: base64\r\n\r\n"));
+    out.push_str(&format!(
+        "Content-Type: {content_type}\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    ));
     let encoded = base64::engine::general_purpose::STANDARD.encode(content);
     let lines: Vec<&str> = encoded
         .as_bytes()
@@ -37,7 +44,11 @@ fn rewritten(part_head: &str, content_type: &str, content: &[u8]) -> Vec<u8> {
 }
 
 /// A Content-Type value: `mime` and `params` (quoted), with `drop` left out.
-fn content_type(mime: &str, params: &std::collections::BTreeMap<String, String>, drop: &str) -> String {
+fn content_type(
+    mime: &str,
+    params: &std::collections::BTreeMap<String, String>,
+    drop: &str,
+) -> String {
     let mut out = mime.to_owned();
     for (name, value) in params.iter().filter(|(n, _)| *n != drop) {
         let value = value.replace(['\\', '"'], "");
@@ -118,7 +129,9 @@ fn strip_html(content: &[u8]) -> Option<Vec<u8>> {
                 }
                 _ => {
                     depth -= 1;
-                    let after = lower[close..].find('>').map_or(lower.len(), |i| i + close + 1);
+                    let after = lower[close..]
+                        .find('>')
+                        .map_or(lower.len(), |i| i + close + 1);
                     if depth == 0 {
                         break after;
                     }
@@ -152,12 +165,18 @@ pub(super) fn without_elements(payload: &[u8]) -> Vec<u8> {
     crate::sync::mime::collect_leaves(&root, &mut leaves);
     let mut edits = Vec::new();
     for leaf in leaves {
-        let marked = leaf.ctype.params.get("hp-legacy-display").is_some_and(|v| v.trim() == "1");
+        let marked = leaf
+            .ctype
+            .params
+            .get("hp-legacy-display")
+            .is_some_and(|v| v.trim() == "1");
         let mime = leaf.ctype.mimetype.to_ascii_lowercase();
         if !marked || (mime != "text/plain" && mime != "text/html") {
             continue;
         }
-        let Ok(content) = leaf.get_body_raw() else { continue };
+        let Ok(content) = leaf.get_body_raw() else {
+            continue;
+        };
         let stripped = if mime == "text/plain" {
             strip_plain(&content)
         } else {
@@ -178,7 +197,10 @@ pub(super) fn without_elements(payload: &[u8]) -> Vec<u8> {
 /// following the first child of every multipart but
 /// multipart/alternative, all of whose children count; never an
 /// attachment.
-fn main_body_parts<'a>(part: &'a mailparse::ParsedMail<'a>, out: &mut Vec<&'a mailparse::ParsedMail<'a>>) {
+fn main_body_parts<'a>(
+    part: &'a mailparse::ParsedMail<'a>,
+    out: &mut Vec<&'a mailparse::ParsedMail<'a>>,
+) {
     let mime = part.ctype.mimetype.to_ascii_lowercase();
     if mime == "multipart/alternative" {
         for child in &part.subparts {
@@ -196,7 +218,9 @@ fn main_body_parts<'a>(part: &'a mailparse::ParsedMail<'a>, out: &mut Vec<&'a ma
 }
 
 fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// RFC 9788 §5.2.1 step 2: `part` (the body part to be encrypted, CRLF)
@@ -225,7 +249,8 @@ pub(super) fn with_elements(part: &[u8], fields: &[(String, String)]) -> Vec<u8>
         if !(charset == "utf-8" || charset == "utf8" || (ascii && charset == "us-ascii")) {
             continue;
         }
-        let (Ok(content), Some(range)) = (leaf.get_body_raw(), range_in(part, leaf.raw_bytes)) else {
+        let (Ok(content), Some(range)) = (leaf.get_body_raw(), range_in(part, leaf.raw_bytes))
+        else {
             continue;
         };
         let mime = leaf.ctype.mimetype.to_ascii_lowercase();
@@ -271,15 +296,31 @@ mod tests {
     #[test]
     fn plain_text_elements_go_on_and_come_off() {
         let part = b"Content-Type: text/plain; charset=utf-8; format=flowed\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nMeet at noon. =E2=98=80\r\n";
-        let fields = [("Subject".to_owned(), "Pläne".to_owned()), ("Reply-To".to_owned(), "a@b.example".to_owned())];
+        let fields = [
+            ("Subject".to_owned(), "Pläne".to_owned()),
+            ("Reply-To".to_owned(), "a@b.example".to_owned()),
+        ];
         let with = with_elements(part, &fields);
         let parsed = mailparse::parse_mail(&with).unwrap();
-        assert_eq!(parsed.ctype.params.get("hp-legacy-display").map(String::as_str), Some("1"));
-        assert_eq!(parsed.ctype.params.get("format").map(String::as_str), Some("flowed"));
-        assert_eq!(body_of(&with), "Subject: Pläne\r\nReply-To: a@b.example\r\n\r\nMeet at noon. ☀\r\n");
+        assert_eq!(
+            parsed
+                .ctype
+                .params
+                .get("hp-legacy-display")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            parsed.ctype.params.get("format").map(String::as_str),
+            Some("flowed")
+        );
+        assert_eq!(
+            body_of(&with),
+            "Subject: Pläne\r\nReply-To: a@b.example\r\n\r\nMeet at noon. ☀\r\n"
+        );
         let without = without_elements(&with);
         let parsed = mailparse::parse_mail(&without).unwrap();
-        assert!(parsed.ctype.params.get("hp-legacy-display").is_none());
+        assert!(!parsed.ctype.params.contains_key("hp-legacy-display"));
         assert_eq!(body_of(&without), "Meet at noon. ☀\r\n");
         // No fields to show: nothing changes.
         assert_eq!(with_elements(part, &[]), part);
@@ -295,20 +336,34 @@ mod tests {
         let with = with_elements(part, &fields);
         let parsed = mailparse::parse_mail(&with).unwrap();
         let alternative = &parsed.subparts[0];
-        assert_eq!(alternative.subparts[0].get_body().unwrap(), "Subject: <Plans> & more\r\n\r\nHi");
+        assert_eq!(
+            alternative.subparts[0].get_body().unwrap(),
+            "Subject: <Plans> & more\r\n\r\nHi"
+        );
         assert_eq!(
             alternative.subparts[1].get_body().unwrap(),
             "<html><body class=\"x\"><div class=\"header-protection-legacy-display\"><pre>Subject: &lt;Plans&gt; &amp; more</pre></div><p>Hi</p></body></html>"
         );
         for p in &alternative.subparts {
-            assert_eq!(p.ctype.params.get("hp-legacy-display").map(String::as_str), Some("1"));
+            assert_eq!(
+                p.ctype.params.get("hp-legacy-display").map(String::as_str),
+                Some("1")
+            );
         }
-        assert!(parsed.subparts[1].ctype.params.get("hp-legacy-display").is_none());
+        assert!(
+            !parsed.subparts[1]
+                .ctype
+                .params
+                .contains_key("hp-legacy-display")
+        );
         assert_eq!(parsed.subparts[1].get_body().unwrap(), "Notes");
         let without = without_elements(&with);
         let parsed = mailparse::parse_mail(&without).unwrap();
         assert_eq!(parsed.subparts[0].subparts[0].get_body().unwrap(), "Hi");
-        assert_eq!(parsed.subparts[0].subparts[1].get_body().unwrap(), "<html><body class=\"x\"><p>Hi</p></body></html>");
+        assert_eq!(
+            parsed.subparts[0].subparts[1].get_body().unwrap(),
+            "<html><body class=\"x\"><p>Hi</p></body></html>"
+        );
         assert_eq!(parsed.subparts[1].get_body().unwrap(), "Notes");
     }
 
@@ -322,6 +377,9 @@ mod tests {
         let no_blank = b"Content-Type: text/plain; hp-legacy-display=\"1\"\r\n\r\nAll of it\r\n";
         assert_eq!(without_elements(no_blank), no_blank);
         let html = b"Content-Type: text/html; hp-legacy-display=\"1\"\r\n\r\n<body><div class=\"header-protection-legacy-display\"><div>Subject: x</div></div><div class=\"keep\">Body</div></body>";
-        assert_eq!(body_of(&without_elements(html)), "<body><div class=\"keep\">Body</div></body>");
+        assert_eq!(
+            body_of(&without_elements(html)),
+            "<body><div class=\"keep\">Body</div></body>"
+        );
     }
 }

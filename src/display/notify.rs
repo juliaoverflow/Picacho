@@ -105,7 +105,11 @@ pub fn set_background(background: Background) {
     let pending = {
         let mut b = BACKGROUND.lock().unwrap_or_else(|e| e.into_inner());
         *b = Some(background);
-        if window_listening() { Vec::new() } else { take_quick() }
+        if window_listening() {
+            Vec::new()
+        } else {
+            take_quick()
+        }
     };
     for (target, action) in pending {
         in_background(target, &action);
@@ -133,7 +137,10 @@ fn in_background(target: Target, action: &str) {
             .push((target, action.to_owned()));
         return;
     };
-    let Some(change) = quick_change(action) else {
+    // With the app lock on, a button that changes mail does nothing
+    // here: it opens Picacho, which acts once unlocked (`quick_action`).
+    let change = quick_change(action).filter(|_| !locked(&b.backend));
+    let Some(change) = change else {
         let mut target = target;
         if action != "default" {
             target.action = Some(action.to_owned());
@@ -157,7 +164,15 @@ fn in_background(target: Target, action: &str) {
     });
 }
 
+/// Whether the app lock is on: a notification's buttons then change
+/// nothing without Picacho being unlocked first.
+pub fn locked(backend: &Backend) -> bool {
+    crate::manage::applock::LockSettings::load(&backend.store).enabled()
+}
+
 /// Makes `change` to the messages `target` announced, as the window does.
+/// Not for a button pressed while the lock is on (`locked`), unless the
+/// window was unlocked since.
 pub fn act(backend: &Backend, target: &Target, change: Change) -> anyhow::Result<()> {
     let store = &backend.store;
     let a = store
@@ -272,7 +287,15 @@ fn category(buttons: &[(&str, &str)]) -> &'static str {
     }
 }
 /// Whether `action` is one of the buttons.
-#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        windows,
+        target_os = "macos"
+    )),
+    allow(dead_code)
+)]
 fn is_quick(action: &str) -> bool {
     quick_one().iter().any(|(k, _)| *k == action)
 }
@@ -357,13 +380,15 @@ pub fn new_mail(
     // Hiding mail outside Picacho (often with the app lock on): no buttons
     // to archive or delete mail unseen, from a locked phone's lock screen or
     // a computer's notification center, past the app lock.
-    let buttons: &[(&str, &str)] = if crate::manage::applock::hiding() {
-        &[]
-    } else if messages.len() > 1 {
-        &quick_several()
-    } else {
-        &quick_one()
-    };
+    // Nor with the app lock on, whether or not mail is hidden.
+    let buttons: &[(&str, &str)] =
+        if crate::manage::applock::hiding() || crate::manage::applock::lock_on() {
+            &[]
+        } else if messages.len() > 1 {
+            &quick_several()
+        } else {
+            &quick_one()
+        };
     show_with(
         format!("mail:{account}"),
         title,
@@ -414,7 +439,14 @@ pub fn announce(announcement: crate::manage::background::Announcement<'_>) {
             sender,
             subject,
             count,
-        } => new_mail(account, account_id, message, messages, (sender, subject), count),
+        } => new_mail(
+            account,
+            account_id,
+            message,
+            messages,
+            (sender, subject),
+            count,
+        ),
         BackFromSnooze {
             account,
             account_id,
@@ -498,7 +530,11 @@ pub fn announce(announcement: crate::manage::background::Announcement<'_>) {
             if crate::manage::applock::hiding() {
                 t!("notify-its-in-drafts").to_owned()
             } else {
-                t!("notify-its-in-drafts-2", subject = or_untitled(subject), error = error)
+                t!(
+                    "notify-its-in-drafts-2",
+                    subject = or_untitled(subject),
+                    error = error
+                )
             },
             account_id.map(|id| Target::new(id, Folder::Drafts, None)),
         ),
@@ -531,9 +567,17 @@ pub fn reminder(uid: &str, title: &str, body: &str) {
     let hiding = crate::manage::applock::hiding();
     show(
         format!("reminder:{uid}"),
-        if hiding { t!("notify-upcoming-event").to_owned() } else { title.to_owned() },
+        if hiding {
+            t!("notify-upcoming-event").to_owned()
+        } else {
+            title.to_owned()
+        },
         t!("notify-calendar").to_owned(),
-        if hiding { String::new() } else { body.to_owned() },
+        if hiding {
+            String::new()
+        } else {
+            body.to_owned()
+        },
         None,
     );
 }
@@ -554,7 +598,11 @@ fn show_with(
     target: Option<Target>,
     buttons: &[(&'static str, &'static str)],
 ) {
-    let buttons: Vec<(&'static str, &'static str)> = if target.is_some() { buttons.to_vec() } else { Vec::new() };
+    let buttons: Vec<(&'static str, &'static str)> = if target.is_some() {
+        buttons.to_vec()
+    } else {
+        Vec::new()
+    };
     // Android's buttons each carry their own target: Reply opens the app
     // with it, the others reach the service (`Native.quick`).
     #[cfg(target_os = "android")]
@@ -566,7 +614,10 @@ fn show_with(
                 .filter_map(|(key, label)| {
                     let mut t = t.clone();
                     t.action = Some((*key).to_owned());
-                    Some(format!("{key}\t{label}\t{}", serde_json::to_string(&t).ok()?))
+                    Some(format!(
+                        "{key}\t{label}\t{}",
+                        serde_json::to_string(&t).ok()?
+                    ))
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
@@ -600,10 +651,24 @@ fn show_with(
         // Linux, a D-Bus connection) until it is clicked or dismissed, which
         // a notification center can put off for days. At most `WAITING` wait;
         // past them a notification still shows, without opening on a click.
-        #[cfg(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            windows,
+            target_os = "macos"
+        ))]
         let waiting = Waiting::take();
-        #[cfg(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos"))]
-        let target = if waiting.is_some() { target } else { String::new() };
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            windows,
+            target_os = "macos"
+        ))]
+        let target = if waiting.is_some() {
+            target
+        } else {
+            String::new()
+        };
         #[cfg(target_os = "macos")]
         {
             static APP: std::sync::Once = std::sync::Once::new();
@@ -630,7 +695,12 @@ fn show_with(
             note.action("default", t!("notify-open"));
         }
         // Buttons only where a press can be heard (`Waiting`).
-        #[cfg(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            windows,
+            target_os = "macos"
+        ))]
         if !target.is_empty() {
             for (key, label) in &buttons {
                 note.action(key, label);
@@ -642,7 +712,12 @@ fn show_with(
             use notify_rust::NsNotificationExt;
             note.actions_label(t!("notify-actions"));
         }
-        #[cfg(not(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            windows,
+            target_os = "macos"
+        )))]
         let _ = buttons;
         let shown = note
             .appname("Picacho")
@@ -681,28 +756,55 @@ fn show_with(
                 }
             });
         }
-        #[cfg(not(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            windows,
+            target_os = "macos"
+        )))]
         let _ = (shown, target);
     });
 }
 
 /// A place among the notifications waiting for a click (see `show`).
-#[cfg(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    windows,
+    target_os = "macos"
+))]
 struct Waiting;
-#[cfg(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    windows,
+    target_os = "macos"
+))]
 static WAITING_NOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-#[cfg(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    windows,
+    target_os = "macos"
+))]
 impl Waiting {
     const MOST: usize = 32;
     fn take() -> Option<Self> {
         use std::sync::atomic::Ordering;
         WAITING_NOW
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < Self::MOST).then_some(n + 1))
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < Self::MOST).then_some(n + 1)
+            })
             .ok()
             .map(|_| Waiting)
     }
 }
-#[cfg(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    windows,
+    target_os = "macos"
+))]
 impl Drop for Waiting {
     fn drop(&mut self) {
         WAITING_NOW.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
@@ -725,7 +827,10 @@ mod tests {
         // As a notification shown by an earlier version carries it.
         // Without them it's written as before, and read either way.
         let plain = serde_json::to_string(&Target::new("a", Folder::Inbox, Some("m"))).unwrap();
-        assert!(!plain.contains("messages") && !plain.contains("action"), "{plain}");
+        assert!(
+            !plain.contains("messages") && !plain.contains("action"),
+            "{plain}"
+        );
         let old: Target = serde_json::from_str(&plain).unwrap();
         assert!(old.messages.is_empty() && old.action.is_none());
         assert_eq!(quick_change("archive"), Some(Change::Move(Folder::Archive)));

@@ -140,4 +140,10 @@ applock-show-mail-in-desktop-search = Show mail in desktop search
 
 applock-desktop-search-caption = Find messages by subject, people and text from GNOME’s and KDE’s searches while Picacho runs, in a window or in the background. Choosing one opens it in Picacho. Nothing is copied: Picacho answers from its own index. Junk and Trash stay out.
 
-applock-desktop-search-not-while-hidden = Not available while mail is hidden outside Picacho.
+applock-show-mail-in-widgets-while-encrypted = Show mail in widgets while encrypted
+
+applock-show-mail-in-widgets-while-encrypted-caption = Widgets read a file kept outside the encrypted database (and in backups). Off, it says how much mail came but not who sent it or what it’s about.
+
+applock-answer-desktop-search-while-encrypted = Answer desktop search while encrypted
+
+applock-answer-desktop-search-while-encrypted-caption = Any program on your desktop session can ask Picacho’s search. Off, desktop search finds no mail while the database is encrypted.

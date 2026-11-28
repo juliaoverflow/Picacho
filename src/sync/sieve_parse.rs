@@ -39,7 +39,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                     i += 1;
                 }
                 // RFC 5228 §2.3: a bracketed comment ends with `*/`.
-                ensure!(i + 1 < chars.len(), t!("sync-sieve-parse-a-comment-in-the-script-isnt"));
+                ensure!(
+                    i + 1 < chars.len(),
+                    t!("sync-sieve-parse-a-comment-in-the-script-isnt")
+                );
                 i += 2;
             }
             '"' => {
@@ -52,7 +55,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                     s.push(chars[i]);
                     i += 1;
                 }
-                ensure!(i < chars.len(), t!("sync-sieve-parse-a-string-in-the-script-isnt"));
+                ensure!(
+                    i < chars.len(),
+                    t!("sync-sieve-parse-a-string-in-the-script-isnt")
+                );
                 i += 1;
                 out.push(Token::Str(s.replace("\r\n", "\n")));
             }
@@ -78,7 +84,12 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                 while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
                     i += 1;
                 }
-                out.push(Token::Tag(chars[start..i].iter().collect::<String>().to_ascii_lowercase()));
+                out.push(Token::Tag(
+                    chars[start..i]
+                        .iter()
+                        .collect::<String>()
+                        .to_ascii_lowercase(),
+                ));
             }
             c if c.is_ascii_digit() => {
                 let start = i;
@@ -102,7 +113,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                 while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
                     i += 1;
                 }
-                let word: String = chars[start..i].iter().collect::<String>().to_ascii_lowercase();
+                let word: String = chars[start..i]
+                    .iter()
+                    .collect::<String>()
+                    .to_ascii_lowercase();
                 // `text:` starts a multi-line string, to a line holding a
                 // lone dot (RFC 5228 §2.4.2), dots doubled at line starts.
                 if word == "text" && chars.get(i) == Some(&':') {
@@ -118,14 +132,21 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                             i += 1;
                         }
                         // RFC 5228 §2.4.2: it ends at a line of a lone dot.
-                        ensure!(i < chars.len(), t!("sync-sieve-parse-a-text-string-in-the-script"));
+                        ensure!(
+                            i < chars.len(),
+                            t!("sync-sieve-parse-a-text-string-in-the-script")
+                        );
                         let line: String = chars[start..i].iter().collect();
                         let line = line.trim_end_matches('\r');
                         i += 1;
                         if line == "." {
                             break;
                         }
-                        s.push_str(line.strip_prefix('.').filter(|_| line.starts_with("..")).unwrap_or(line));
+                        s.push_str(
+                            line.strip_prefix('.')
+                                .filter(|_| line.starts_with(".."))
+                                .unwrap_or(line),
+                        );
                         s.push('\n');
                     }
                     out.push(Token::Str(s));
@@ -133,7 +154,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                     out.push(Token::Identifier(word));
                 }
             }
-            other => bail!(t!("sync-sieve-parse-the-script-has-a-character-sieve", character = format!("{:?}", other))),
+            other => bail!(t!(
+                "sync-sieve-parse-the-script-has-a-character-sieve",
+                character = format!("{:?}", other)
+            )),
         }
     }
     Ok(out)
@@ -178,7 +202,10 @@ impl Parser {
         t
     }
     fn commands(&mut self, depth: usize) -> Result<Vec<Command>> {
-        ensure!(depth < 32, t!("sync-sieve-parse-the-script-nests-too-deeply"));
+        ensure!(
+            depth < 32,
+            t!("sync-sieve-parse-the-script-nests-too-deeply")
+        );
         let mut out = Vec::new();
         while let Some(t) = self.peek() {
             if *t == Token::Close('}') {
@@ -203,12 +230,20 @@ impl Parser {
             Some(Token::Semicolon) => None,
             Some(Token::Open('{')) => {
                 let block = self.commands(depth + 1)?;
-                ensure!(self.next() == Some(Token::Close('}')), t!("sync-sieve-parse-a-block-in-the-script-isnt"));
+                ensure!(
+                    self.next() == Some(Token::Close('}')),
+                    t!("sync-sieve-parse-a-block-in-the-script-isnt")
+                );
                 Some(block)
             }
             _ => bail!(t!("sync-sieve-parse-a-command-in-the-script-doesnt")),
         };
-        Ok(Command { name, args, tests, block })
+        Ok(Command {
+            name,
+            args,
+            tests,
+            block,
+        })
     }
     fn arguments(&mut self) -> Result<Vec<Arg>> {
         let mut out = Vec::new();
@@ -245,7 +280,10 @@ impl Parser {
         Ok(out)
     }
     fn test_list(&mut self, depth: usize) -> Result<Vec<Test>> {
-        ensure!(self.next() == Some(Token::Open('(')), t!("sync-sieve-parse-a-test-list-in-the-script"));
+        ensure!(
+            self.next() == Some(Token::Open('(')),
+            t!("sync-sieve-parse-a-test-list-in-the-script")
+        );
         let mut out = Vec::new();
         loop {
             out.push(self.test(depth)?);
@@ -258,7 +296,10 @@ impl Parser {
         Ok(out)
     }
     fn test(&mut self, depth: usize) -> Result<Test> {
-        ensure!(depth < 32, t!("sync-sieve-parse-the-script-nests-too-deeply"));
+        ensure!(
+            depth < 32,
+            t!("sync-sieve-parse-the-script-nests-too-deeply")
+        );
         let Some(Token::Identifier(name)) = self.next() else {
             bail!(t!("sync-sieve-parse-the-script-has-something-where-a-2"));
         };
@@ -287,7 +328,10 @@ pub fn read(text: &str) -> Result<Read> {
     let tokens = tokenize(text)?;
     let mut parser = Parser { tokens, at: 0 };
     let commands = parser.commands(0)?;
-    ensure!(parser.peek().is_none(), t!("sync-sieve-parse-the-script-has-an-unmatched-closing"));
+    ensure!(
+        parser.peek().is_none(),
+        t!("sync-sieve-parse-the-script-has-an-unmatched-closing")
+    );
     let mut out = Read::default();
     for c in &commands {
         match c.name.as_str() {
@@ -298,7 +342,9 @@ pub fn read(text: &str) -> Result<Read> {
                 None => out.left_out += 1,
             },
             "include" => {
-                if let Some(Arg::Strings(names)) = c.args.iter().find(|a| matches!(a, Arg::Strings(_))) {
+                if let Some(Arg::Strings(names)) =
+                    c.args.iter().find(|a| matches!(a, Arg::Strings(_)))
+                {
                     out.filters.include = names.first().cloned();
                 }
             }
@@ -313,7 +359,9 @@ pub fn read(text: &str) -> Result<Read> {
 /// One `if test { actions; [stop;] }` as a rule: its test may be
 /// `allof (…)` or `anyof (…)` of several, each perhaps `not`.
 fn rule_of(c: &Command) -> Option<Rule> {
-    let [test] = c.tests.as_slice() else { return None };
+    let [test] = c.tests.as_slice() else {
+        return None;
+    };
     let (parts, any): (&[Test], bool) = match test.name.as_str() {
         "allof" => (&test.tests, false),
         "anyof" => (&test.tests, true),
@@ -326,7 +374,13 @@ fn rule_of(c: &Command) -> Option<Rule> {
             _ => (t, false),
         };
         let r = rule_test(t)?;
-        tests.push(super::sieve::Test { field: r.field, value: r.value, matching: r.matching, negate, header: r.header });
+        tests.push(super::sieve::Test {
+            field: r.field,
+            value: r.value,
+            matching: r.matching,
+            negate,
+            header: r.header,
+        });
     }
     if tests.is_empty() {
         return None;
@@ -360,7 +414,9 @@ fn act_of(action: &Command, keep_copy: &mut bool) -> Option<Act> {
     // RFC 8580's `:fcc` do more than a rule says.
     if action.args.iter().any(|a| match a {
         Arg::Strings(s) => s.iter().any(|s| s.contains("${")),
-        Arg::Tag(t) => matches!(t.as_str(), "flags" | "fcc") || (t == "copy" && action.name == "fileinto"),
+        Arg::Tag(t) => {
+            matches!(t.as_str(), "flags" | "fcc") || (t == "copy" && action.name == "fileinto")
+        }
         _ => false,
     }) {
         return None;
@@ -444,12 +500,23 @@ fn rule_test(t: &Test) -> Option<Rule> {
     }
     match t.name.as_str() {
         "address" | "header" | "envelope" => {
-            let [names, values] = lists.as_slice() else { return None };
-            let [value] = values.as_slice() else { return None };
+            let [names, values] = lists.as_slice() else {
+                return None;
+            };
+            let [value] = values.as_slice() else {
+                return None;
+            };
             rule.value = value.clone();
             let mut names: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
             names.sort();
-            rule.field = match (t.name.as_str(), names.iter().map(String::as_str).collect::<Vec<_>>().as_slice()) {
+            rule.field = match (
+                t.name.as_str(),
+                names
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+            ) {
                 ("envelope", ["to"]) => Field::DeliveredTo,
                 ("envelope", _) => return None,
                 (_, ["from"]) => Field::From,
@@ -465,17 +532,28 @@ fn rule_test(t: &Test) -> Option<Rule> {
             };
         }
         "body" => {
-            let [values] = lists.as_slice() else { return None };
-            let [value] = values.as_slice() else { return None };
+            let [values] = lists.as_slice() else {
+                return None;
+            };
+            let [value] = values.as_slice() else {
+                return None;
+            };
             rule.field = Field::Body;
             rule.value = value.clone();
         }
-        "size" if t.args.contains(&Arg::Tag("over".into())) || t.args.contains(&Arg::Tag("under".into())) => {
+        "size"
+            if t.args.contains(&Arg::Tag("over".into()))
+                || t.args.contains(&Arg::Tag("under".into())) =>
+        {
             let n = t.args.iter().find_map(|a| match a {
                 Arg::Number(n) => Some(*n),
                 _ => None,
             })?;
-            rule.field = if t.args.contains(&Arg::Tag("over".into())) { Field::LargerThan } else { Field::SmallerThan };
+            rule.field = if t.args.contains(&Arg::Tag("over".into())) {
+                Field::LargerThan
+            } else {
+                Field::SmallerThan
+            };
             // Sizes compare by themselves; as Picacho's own rules keep them.
             rule.matching = Match::Contains;
             rule.value = (n / 1024).max(1).to_string();
@@ -489,7 +567,9 @@ fn rule_test(t: &Test) -> Option<Rule> {
 /// dates (RFC 5260 §5), as Roundcube and Picacho write it: read as the
 /// vacation reply with its first and last day. False where it isn't one.
 fn dated_vacation_of(c: &Command, filters: &mut Filters) -> bool {
-    let Some([action]) = c.block.as_deref() else { return false };
+    let Some([action]) = c.block.as_deref() else {
+        return false;
+    };
     if action.name != "vacation" || c.name != "if" {
         return false;
     }
@@ -504,7 +584,9 @@ fn dated_vacation_of(c: &Command, filters: &mut Filters) -> bool {
         let mut args = t.args.clone();
         if let Some(at) = args.iter().position(|a| *a == Arg::Tag("zone".into())) {
             match args.get(at + 1) {
-                Some(Arg::Strings(z)) if z.len() == 1 && (zone.is_empty() || zone == z[0]) => zone = z[0].clone(),
+                Some(Arg::Strings(z)) if z.len() == 1 && (zone.is_empty() || zone == z[0]) => {
+                    zone = z[0].clone()
+                }
                 _ => return false,
             }
             args.drain(at..at + 2);
@@ -522,8 +604,12 @@ fn dated_vacation_of(c: &Command, filters: &mut Filters) -> bool {
         let valued = t.args.contains(&Arg::Tag("value".into()));
         let date = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok();
         match (t.name.as_str(), valued, strings.as_slice()) {
-            ("currentdate", true, ["ge", "date", d]) if date(d) && bounds.0.is_none() => bounds.0 = Some((*d).to_owned()),
-            ("currentdate", true, ["le", "date", d]) if date(d) && bounds.1.is_none() => bounds.1 = Some((*d).to_owned()),
+            ("currentdate", true, ["ge", "date", d]) if date(d) && bounds.0.is_none() => {
+                bounds.0 = Some((*d).to_owned())
+            }
+            ("currentdate", true, ["le", "date", d]) if date(d) && bounds.1.is_none() => {
+                bounds.1 = Some((*d).to_owned())
+            }
             _ => return false,
         }
     }
@@ -598,20 +684,35 @@ mod tests {
         assert_eq!(rules.len(), 4, "{rules:#?}");
         assert!(rules[0].any && rules[0].stop);
         assert_eq!(rules[0].tests().len(), 2);
-        assert_eq!((rules[0].more[0].field, rules[0].more[0].matching), (Field::From, Match::Is));
+        assert_eq!(
+            (rules[0].more[0].field, rules[0].more[0].matching),
+            (Field::From, Match::Is)
+        );
         assert!(!rules[1].any);
         assert!(rules[1].more[0].negate, "not header :contains …");
-        assert_eq!(rules[1].acts().cloned().collect::<Vec<_>>(), [Act::MarkRead, Act::Folder("Newsletters".into())]);
+        assert_eq!(
+            rules[1].acts().cloned().collect::<Vec<_>>(),
+            [Act::MarkRead, Act::Folder("Newsletters".into())]
+        );
         assert_eq!(rules[2].act, Act::Redirect("me@mobile.example".into()));
         assert!(rules[2].keep_copy);
-        assert_eq!((rules[3].field, rules[3].value.as_str()), (Field::LargerThan, "10240"));
+        assert_eq!(
+            (rules[3].field, rules[3].value.as_str()),
+            (Field::LargerThan, "10240")
+        );
         assert_eq!(read.left_out, 0);
         // The vacation reply within its dates (RFC 5260 currentdate).
         let v = &read.filters.vacation;
         assert!(v.on);
         assert_eq!((v.days, v.subject.as_str()), (1, "Out of office"));
-        assert_eq!(v.body, "I am away until January 5th.\n\n.For urgent matters, call the office.\n");
-        assert_eq!((v.from.as_deref(), v.until.as_deref()), (Some("2026-12-20"), Some("2027-01-05")));
+        assert_eq!(
+            v.body,
+            "I am away until January 5th.\n\n.For urgent matters, call the office.\n"
+        );
+        assert_eq!(
+            (v.from.as_deref(), v.until.as_deref()),
+            (Some("2026-12-20"), Some("2027-01-05"))
+        );
     }
 
     #[test]
@@ -635,7 +736,10 @@ mod tests {
         assert_eq!(read.filters.include.as_deref(), Some("after"));
         let v = &read.filters.vacation;
         assert!(v.on);
-        assert_eq!((v.subject.as_str(), v.body.as_str()), ("Away", "Back Monday."));
+        assert_eq!(
+            (v.subject.as_str(), v.body.as_str()),
+            ("Away", "Back Monday.")
+        );
         // :seconds 3600 is under a day: the closest a day count says.
         assert_eq!(v.days, 1);
         assert!(read.left_out >= 4, "{}", read.left_out);
@@ -663,40 +767,101 @@ mod tests {
     fn extensions_parse_and_are_not_mistaken_for_rules() {
         let cases: &[(&str, &str)] = &[
             // RFC 5435 enotify.
-            ("enotify", "require \"enotify\"; if header :contains \"from\" \"boss\" { notify :importance \"1\" :options [\"a\"] :message \"Boss\" \"mailto:me@x.example\"; }"),
-            ("enotify test", "if valid_notify_method \"xmpp:me@x.example\" { keep; }"),
-            ("notify_method_capability", "if notify_method_capability \"xmpp:me@x.example\" \"Online\" [\"yes\"] { keep; }"),
+            (
+                "enotify",
+                "require \"enotify\"; if header :contains \"from\" \"boss\" { notify :importance \"1\" :options [\"a\"] :message \"Boss\" \"mailto:me@x.example\"; }",
+            ),
+            (
+                "enotify test",
+                "if valid_notify_method \"xmpp:me@x.example\" { keep; }",
+            ),
+            (
+                "notify_method_capability",
+                "if notify_method_capability \"xmpp:me@x.example\" \"Online\" [\"yes\"] { keep; }",
+            ),
             // RFC 5293 editheader.
-            ("addheader", "if header :is \"x\" \"y\" { addheader :last \"X-Seen\" \"yes\"; }"),
-            ("deleteheader", "deleteheader :index 1 :last :contains \"X-Spam\" \"yes\";"),
+            (
+                "addheader",
+                "if header :is \"x\" \"y\" { addheader :last \"X-Seen\" \"yes\"; }",
+            ),
+            (
+                "deleteheader",
+                "deleteheader :index 1 :last :contains \"X-Spam\" \"yes\";",
+            ),
             // RFC 7352 duplicate.
-            ("duplicate", "if duplicate :header \"message-id\" :handle \"h\" :seconds 600 :last { discard; }"),
-            ("duplicate uniqueid", "if duplicate :uniqueid \"${id}\" { discard; }"),
+            (
+                "duplicate",
+                "if duplicate :header \"message-id\" :handle \"h\" :seconds 600 :last { discard; }",
+            ),
+            (
+                "duplicate uniqueid",
+                "if duplicate :uniqueid \"${id}\" { discard; }",
+            ),
             // RFC 8580 fcc.
-            ("fcc", "if header :is \"x\" \"y\" { notify :fcc \"Sent\" :create \"mailto:a@x.example\"; }"),
+            (
+                "fcc",
+                "if header :is \"x\" \"y\" { notify :fcc \"Sent\" :create \"mailto:a@x.example\"; }",
+            ),
             // RFC 5229 variables.
             ("set", "set :lower :upperfirst \"name\" \"${1}\";"),
             ("string", "if string :matches \"${name}\" \"a*\" { keep; }"),
-            ("variable folder", "if header :matches \"list-id\" \"*<*.x>\" { fileinto \"Lists/${2}\"; }"),
-            ("variable value", "if header :is \"subject\" \"${x}\" { discard; }"),
+            (
+                "variable folder",
+                "if header :matches \"list-id\" \"*<*.x>\" { fileinto \"Lists/${2}\"; }",
+            ),
+            (
+                "variable value",
+                "if header :is \"subject\" \"${x}\" { discard; }",
+            ),
             // RFC 5235 spamtest and virustest.
-            ("spamtest", "if spamtest :value \"ge\" :comparator \"i;ascii-numeric\" \"5\" { discard; }"),
-            ("spamtest percent", "if spamtest :percent :count \"eq\" \"0\" { keep; }"),
+            (
+                "spamtest",
+                "if spamtest :value \"ge\" :comparator \"i;ascii-numeric\" \"5\" { discard; }",
+            ),
+            (
+                "spamtest percent",
+                "if spamtest :percent :count \"eq\" \"0\" { keep; }",
+            ),
             ("virustest", "if virustest :value \"eq\" \"5\" { discard; }"),
             // RFC 5703 mime, foreverypart, replace, enclose, extracttext.
-            ("mime header", "if header :mime :type \"Content-Type\" \"image\" { discard; }"),
-            ("mime anychild", "if header :mime :anychild :param [\"filename\"] :matches \"Content-Disposition\" \"*.exe\" { discard; }"),
-            ("foreverypart", "foreverypart :name \"outer\" { if exists :mime \"Content-ID\" { break :name \"outer\"; } }"),
+            (
+                "mime header",
+                "if header :mime :type \"Content-Type\" \"image\" { discard; }",
+            ),
+            (
+                "mime anychild",
+                "if header :mime :anychild :param [\"filename\"] :matches \"Content-Disposition\" \"*.exe\" { discard; }",
+            ),
+            (
+                "foreverypart",
+                "foreverypart :name \"outer\" { if exists :mime \"Content-ID\" { break :name \"outer\"; } }",
+            ),
             ("replace", "replace :mime :subject \"Removed\" \"text\";"),
-            ("enclose", "enclose :subject \"Warning\" :headers [\"From\"] \"This was flagged\";"),
-            ("extracttext", "foreverypart { extracttext :first 100 \"body\"; }"),
+            (
+                "enclose",
+                "enclose :subject \"Warning\" :headers [\"From\"] \"This was flagged\";",
+            ),
+            (
+                "extracttext",
+                "foreverypart { extracttext :first 100 \"body\"; }",
+            ),
             // RFC 5232 :flags, RFC 3894 :copy on fileinto.
-            ("fileinto flags", "if header :is \"x\" \"y\" { fileinto :flags \"\\\\Seen\" \"A\"; }"),
-            ("fileinto copy", "if header :is \"x\" \"y\" { fileinto :copy \"A\"; }"),
+            (
+                "fileinto flags",
+                "if header :is \"x\" \"y\" { fileinto :flags \"\\\\Seen\" \"A\"; }",
+            ),
+            (
+                "fileinto copy",
+                "if header :is \"x\" \"y\" { fileinto :copy \"A\"; }",
+            ),
         ];
         for (name, script) in cases {
             let read = read(script).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(read.filters.rules.is_empty(), "{name}: taken for a rule: {:?}", read.filters.rules);
+            assert!(
+                read.filters.rules.is_empty(),
+                "{name}: taken for a rule: {:?}",
+                read.filters.rules
+            );
             assert!(read.left_out >= 1, "{name}: not counted");
         }
     }
@@ -706,7 +871,13 @@ mod tests {
     fn picachos_own_scripts_read_back() {
         use crate::sync::sieve::{Vacation, script};
         let filters = Filters {
-            rules: vec![Rule { field: Field::Subject, value: "x".into(), act: Act::Discard, stop: true, ..Default::default() }],
+            rules: vec![Rule {
+                field: Field::Subject,
+                value: "x".into(),
+                act: Act::Discard,
+                stop: true,
+                ..Default::default()
+            }],
             vacation: Vacation {
                 on: true,
                 subject: "Away".into(),
@@ -718,7 +889,10 @@ mod tests {
             },
             include: None,
         };
-        let ext: Vec<String> = ["vacation", "date", "relational", "vacation-seconds", "fcc"].iter().map(|s| s.to_string()).collect();
+        let ext: Vec<String> = ["vacation", "date", "relational", "vacation-seconds", "fcc"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let read = read(&script(&filters, &ext, &[]).unwrap()).unwrap();
         assert_eq!(read.filters, filters);
         assert_eq!(read.left_out, 0);
@@ -733,9 +907,15 @@ mod tests {
         more.vacation.body = "Content-Type: text/plain\n\nBack soon.\n".into();
         more.vacation.fcc = "Sent".into();
         let text = script(&more, &ext, &[]).unwrap();
-        assert!(text.contains("currentdate :zone \"+0100\" :value \"ge\""), "{text}");
+        assert!(
+            text.contains("currentdate :zone \"+0100\" :value \"ge\""),
+            "{text}"
+        );
         assert!(text.contains("vacation :seconds 3600 :handle"), "{text}");
-        assert!(text.contains(":from \"Ana <ana@example.com>\" :fcc \"Sent\" :mime "), "{text}");
+        assert!(
+            text.contains(":from \"Ana <ana@example.com>\" :fcc \"Sent\" :mime "),
+            "{text}"
+        );
         assert!(text.contains("\"fcc\"") && text.contains("\"vacation-seconds\""));
         assert_eq!(super::read(&text).unwrap().filters, more);
         // Without the extensions, refused rather than written wrong.
@@ -762,16 +942,25 @@ I'm away.
         let read = read(script).unwrap();
         let rules = &read.filters.rules;
         assert_eq!(rules.len(), 5, "{rules:#?}");
-        assert_eq!((rules[0].field, rules[0].matching, rules[0].value.as_str()), (Field::Subject, Match::Contains, "invoice"));
+        assert_eq!(
+            (rules[0].field, rules[0].matching, rules[0].value.as_str()),
+            (Field::Subject, Match::Contains, "invoice")
+        );
         assert_eq!(rules[0].act, Act::Folder("Bills".into()));
         assert!(rules[0].stop);
         assert_eq!(rules[1].act, Act::Star);
         assert!(rules[2].negate && rules[2].keep_copy);
         assert_eq!(rules[2].act, Act::Redirect("me@example.org".into()));
-        assert_eq!((rules[3].field, rules[3].value.as_str()), (Field::LargerThan, "5120"));
+        assert_eq!(
+            (rules[3].field, rules[3].value.as_str()),
+            (Field::LargerThan, "5120")
+        );
         // Any of two tests.
         assert!(rules[4].any);
-        assert_eq!((rules[4].field, rules[4].header.as_str()), (Field::Header, "x-spam"));
+        assert_eq!(
+            (rules[4].field, rules[4].header.as_str()),
+            (Field::Header, "x-spam")
+        );
         assert_eq!(rules[4].more[0].field, Field::Body);
         assert_eq!(read.left_out, 0);
         assert!(read.filters.vacation.on);

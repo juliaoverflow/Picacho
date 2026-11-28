@@ -39,45 +39,45 @@ pub use undo::Moved;
 #[path = "remote_search.rs"]
 mod remote_search;
 pub use remote_search::ServerResults;
-#[path = "large.rs"]
-mod large;
-#[path = "extras.rs"]
-mod extras;
+#[path = "archive.rs"]
+pub mod archive;
+#[path = "calendar.rs"]
+pub mod calendar;
+#[path = "contacts.rs"]
+pub mod contacts;
 #[path = "crl_files.rs"]
 pub mod crl_files;
 #[path = "dav_accounts.rs"]
 pub mod dav_accounts;
-#[path = "archive.rs"]
-pub mod archive;
-#[path = "opened.rs"]
-pub mod opened;
-#[path = "contacts.rs"]
-pub mod contacts;
-#[path = "calendar.rs"]
-pub mod calendar;
-#[path = "pim_sources.rs"]
-pub mod pim_sources;
+#[path = "extras.rs"]
+mod extras;
 #[path = "google_pim.rs"]
 mod google_pim;
+#[path = "large.rs"]
+mod large;
+#[path = "opened.rs"]
+pub mod opened;
+#[path = "pim_sources.rs"]
+pub mod pim_sources;
 #[path = "proton.rs"]
 mod proton;
 #[path = "proton_push.rs"]
 mod proton_push;
 pub use proton_push::ProtonPushed;
-#[path = "jmap.rs"]
-mod jmap;
-#[path = "gmail.rs"]
-mod gmail;
-#[path = "graph.rs"]
-mod graph;
 #[path = "api_filters.rs"]
 mod api_filters;
 #[path = "ews.rs"]
 mod ews;
-pub use jmap::HeldSubmission;
+#[path = "gmail.rs"]
+mod gmail;
+#[path = "graph.rs"]
+mod graph;
+#[path = "jmap.rs"]
+mod jmap;
 pub use crate::sync::fido::{Method as KeyMethod, NeedsPin, Prompt as KeyPrompt};
-pub use proton::ProtonNext;
 pub use extras::ServerNotes;
+pub use jmap::HeldSubmission;
+pub use proton::ProtonNext;
 #[cfg(test)]
 #[path = "dovecot_tests.rs"]
 mod dovecot_tests;
@@ -93,7 +93,11 @@ mod protocol_tests;
 /// What signs a POP3 account in: its access token with single sign-on,
 /// else its password (empty with Kerberos).
 fn pop_secret<'a>(a: &Account, s: &'a Secret) -> &'a str {
-    if a.oauth { &s.access_token } else { &s.password }
+    if a.oauth {
+        &s.access_token
+    } else {
+        &s.password
+    }
 }
 /// A loopback TLS certificate and acceptor, for tests elsewhere.
 #[cfg(test)]
@@ -101,14 +105,11 @@ pub(crate) fn protocol_tests_tls() -> Result<(Vec<u8>, native_tls::TlsAcceptor)>
     protocol_tests::tls_fixture()
 }
 #[cfg(test)]
+#[path = "ews_tests.rs"]
+mod ews_tests;
+#[cfg(test)]
 #[path = "extension_tests.rs"]
 mod extension_tests;
-#[cfg(test)]
-#[path = "reliability_tests.rs"]
-mod reliability_tests;
-#[cfg(test)]
-#[path = "jmap_tests.rs"]
-mod jmap_tests;
 #[cfg(test)]
 #[path = "gmail_tests.rs"]
 mod gmail_tests;
@@ -116,20 +117,23 @@ mod gmail_tests;
 #[path = "graph_tests.rs"]
 mod graph_tests;
 #[cfg(test)]
-#[path = "pim_tests.rs"]
-mod pim_tests;
-#[cfg(test)]
-#[path = "ews_tests.rs"]
-mod ews_tests;
+#[path = "jmap_tests.rs"]
+mod jmap_tests;
 #[cfg(all(test, unix, not(any(target_os = "android", target_os = "ios"))))]
 #[path = "kerberos_tests.rs"]
 mod kerberos_tests;
 #[cfg(test)]
-#[path = "sso_tests.rs"]
-mod sso_tests;
+#[path = "pim_tests.rs"]
+mod pim_tests;
+#[cfg(test)]
+#[path = "reliability_tests.rs"]
+mod reliability_tests;
 #[cfg(test)]
 #[path = "smtp_tests.rs"]
 mod smtp_tests;
+#[cfg(test)]
+#[path = "sso_tests.rs"]
+mod sso_tests;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Change {
     Read(bool),
@@ -251,7 +255,11 @@ fn allowed(result: imap::error::Result<()>, what: impl FnOnce() -> String) -> Re
     match result {
         Ok(()) => Ok(()),
         Err(imap::error::Error::No(why) | imap::error::Error::Bad(why)) => {
-            bail!(t!("manage-backend-the-server-didnt-allow-this-account", what = what(), why = why))
+            bail!(t!(
+                "manage-backend-the-server-didnt-allow-this-account",
+                what = what(),
+                why = why
+            ))
         }
         Err(e) => Err(e).with_context(|| t!("manage-backend-couldnt", what = what())),
     }
@@ -260,7 +268,10 @@ fn allowed(result: imap::error::Result<()>, what: impl FnOnce() -> String) -> Re
 /// subscribed folders, show it too. A server that refuses is no matter.
 fn subscribe(c: &mut Connection, name: &str) -> Result<()> {
     let wire = c.mailbox(name)?;
-    match c.session.run_command_and_check_ok(format!("SUBSCRIBE {wire}")) {
+    match c
+        .session
+        .run_command_and_check_ok(format!("SUBSCRIBE {wire}"))
+    {
         Ok(()) | Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => Ok(()),
         Err(e) => Err(e.into()),
     }
@@ -302,7 +313,10 @@ pub(crate) struct Recent<V> {
 
 impl<V: Clone> Recent<V> {
     fn new() -> Self {
-        Self { found: HashMap::new(), order: std::collections::VecDeque::new() }
+        Self {
+            found: HashMap::new(),
+            order: std::collections::VecDeque::new(),
+        }
     }
     fn insert(&mut self, id: String, value: V) {
         if self.found.insert(id.clone(), value).is_some() {
@@ -602,8 +616,13 @@ impl Backend {
             // was given (OneDrive, for large attachments), asked for again:
             // Microsoft's new sign-in covers only what it names. (Google
             // keeps what was granted, `include_granted_scopes`.)
-            let kept = if account.provider == Provider::Outlook && account.graph() && !account.id.is_empty() {
-                store::read_secret(&account.id).map(|s| s.extra_scopes).unwrap_or_default()
+            let kept = if account.provider == Provider::Outlook
+                && account.graph()
+                && !account.id.is_empty()
+            {
+                store::read_secret(&account.id)
+                    .map(|s| s.extra_scopes)
+                    .unwrap_or_default()
             } else {
                 String::new()
             };
@@ -745,7 +764,8 @@ impl Backend {
         // Exchange: Autodiscover may find its EWS address, kept in the account.
         let mut account = account;
         let checked = if account.ews() {
-            crate::sync::oauth::refresh(&account, &mut secret).and_then(|_| self.check_ews(&mut account, &secret))
+            crate::sync::oauth::refresh(&account, &mut secret)
+                .and_then(|_| self.check_ews(&mut account, &secret))
         } else {
             self.check_login(&account, &mut secret)
         };
@@ -759,7 +779,10 @@ impl Backend {
             }
             return Err(e);
         }
-        ensure!(!cancel.load(Ordering::Relaxed), t!("manage-backend-sign-in-cancelled"));
+        ensure!(
+            !cancel.load(Ordering::Relaxed),
+            t!("manage-backend-sign-in-cancelled")
+        );
         // A replaced sign-in must not keep using the old session.
         self.disconnect(&account.id);
         self.save_credentials(&account.id, &secret)?;
@@ -798,7 +821,10 @@ impl Backend {
                 // Microsoft issued a token, but its IMAP server refused the
                 // mailbox: IMAP is off in Outlook's settings (new accounts),
                 // or the sign-in address is not the mailbox address.
-                return Err(e.context(t!("manage-backend-microsoft-signed-you-in-but-outlooks", email = account.email)));
+                return Err(e.context(t!(
+                    "manage-backend-microsoft-signed-you-in-but-outlooks",
+                    email = account.email
+                )));
             }
             other => other?,
         };
@@ -908,7 +934,11 @@ impl Backend {
                 && !a.identities.iter().any(|i| {
                     i.id != identity.id && i.email.eq_ignore_ascii_case(identity.email.trim())
                 }),
-            t!("manage-backend-already-sends-as", email = a.email, address = identity.email.trim())
+            t!(
+                "manage-backend-already-sends-as",
+                email = a.email,
+                address = identity.email.trim()
+            )
         );
         if let Some(endpoint) = crate::sync::smtp::Endpoint::of_identity(&identity) {
             let secret = match password.filter(|p| !p.is_empty()) {
@@ -990,14 +1020,22 @@ impl Backend {
             .collect();
         ensure!(
             sharing.is_empty(),
-            t!("manage-backend-remove-first-with-this-accounts-sign", accounts = sharing.join(", "), count = sharing.len())
+            t!(
+                "manage-backend-remove-first-with-this-accounts-sign",
+                accounts = sharing.join(", "),
+                count = sharing.len()
+            )
         );
         let lock = self.account_lock(id);
         let _operation = lock.lock().unwrap();
         // Its sign-in given up at the issuer, so the token kept by it is
         // no use to anyone (RFC 7009); best effort, in the background, as
         // finding the endpoint may mean fetching the issuer's metadata.
-        if let Some(a) = self.store.accounts().ok().and_then(|all| all.into_iter().find(|a| a.id == id))
+        if let Some(a) = self
+            .store
+            .accounts()
+            .ok()
+            .and_then(|all| all.into_iter().find(|a| a.id == id))
             && a.oauth
             && a.credentials_of.is_empty()
             && let Ok(secret) = self.credentials(&a)
@@ -1054,9 +1092,18 @@ impl Backend {
         self.readable.lock().unwrap().retain(|_, m| m.account != id);
         // Message ids begin with their account's.
         let mine = format!("{id}:");
-        self.readable_order.lock().unwrap().retain(|m| !m.starts_with(&mine));
-        self.verdicts.lock().unwrap().retain(|m| !m.starts_with(&mine));
-        self.smime_verdicts.lock().unwrap().retain(|m| !m.starts_with(&mine));
+        self.readable_order
+            .lock()
+            .unwrap()
+            .retain(|m| !m.starts_with(&mine));
+        self.verdicts
+            .lock()
+            .unwrap()
+            .retain(|m| !m.starts_with(&mine));
+        self.smime_verdicts
+            .lock()
+            .unwrap()
+            .retain(|m| !m.starts_with(&mine));
         // A missing/inaccessible keychain must not prevent removing local mail.
         let _ = store::secret_entry(id).and_then(|e| e.delete_credential().map_err(Into::into));
         // The account's mail, perhaps most of the cache: its space given back.
@@ -1126,7 +1173,10 @@ impl Backend {
                 .find(|o| o.id == account.credentials_of)
                 .map(|o| o.label().to_owned())
                 .unwrap_or_else(|| t!("manage-backend-the-account-it-was-shared-with").into());
-            bail!(t!("manage-backend-this-account-signs-in-as-sign", owner = owner));
+            bail!(t!(
+                "manage-backend-this-account-signs-in-as-sign",
+                owner = owner
+            ));
         }
         let mut next = account.clone();
         if next.oauth && next.client_secret.is_empty() {
@@ -1160,7 +1210,10 @@ impl Backend {
         if a.api == on {
             return Ok(a.clone());
         }
-        let next = Account { api: on, ..a.clone() };
+        let next = Account {
+            api: on,
+            ..a.clone()
+        };
         let saved = self.reconnect(&next, String::new(), cancel)?;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
@@ -1168,11 +1221,20 @@ impl Backend {
         self.disconnect(&a.id);
         self.gmail.lock().unwrap().remove(&a.id);
         self.graph.lock().unwrap().remove(&a.id);
-        self.layouts.lock().unwrap().retain(|(account, _), _| account != &a.id);
+        self.layouts
+            .lock()
+            .unwrap()
+            .retain(|(account, _), _| account != &a.id);
         self.store.forget_mail(&a.id)?;
         let mine = format!("{}:", a.id);
-        self.readable.lock().unwrap().retain(|_, m| m.account != a.id);
-        self.readable_order.lock().unwrap().retain(|m| !m.starts_with(&mine));
+        self.readable
+            .lock()
+            .unwrap()
+            .retain(|_, m| m.account != a.id);
+        self.readable_order
+            .lock()
+            .unwrap()
+            .retain(|m| !m.starts_with(&mine));
         self.layouts_changed(&a.id);
         Ok(saved)
     }
@@ -1360,9 +1422,10 @@ impl Backend {
             self.store
                 .set_preference(OPENPGP_KEYS, &serde_json::to_string(&ring.others_part())?)?;
         }
-        #[cfg(not(test))]
         if before.own_part() != ring.own_part() {
+            #[cfg(not(test))]
             ring.save()?;
+            crate::manage::openpgp::forget_parsed_secrets();
         }
         *self.keyring.lock().unwrap() = Some(Arc::new(ring));
         self.verdicts.lock().unwrap().clear();
@@ -1373,7 +1436,10 @@ impl Backend {
     /// key was found for. Lookups that fail are skipped.
     pub fn find_keys(&self, emails: &[String]) -> Vec<String> {
         let ring = self.keyring();
-        let missing: Vec<&String> = emails.iter().filter(|e| ring.key_for(e).is_none()).collect();
+        let missing: Vec<&String> = emails
+            .iter()
+            .filter(|e| ring.key_for(e).is_none())
+            .collect();
         if missing.is_empty() || cfg!(test) {
             return Vec::new();
         }
@@ -1398,7 +1464,9 @@ impl Backend {
         // Peer state (Autocrypt 1.1 §2.3), for every message that counts,
         // with or without a header; received now, as it is processed.
         use crate::manage::openpgp::{Peer, key_fingerprint, peer_preference_key};
-        let Some(message) = crate::sync::keys::autocrypt_message(raw, chrono::Utc::now().timestamp()) else {
+        let Some(message) =
+            crate::sync::keys::autocrypt_message(raw, chrono::Utc::now().timestamp())
+        else {
             return;
         };
         let seen_key = peer_preference_key(&message.from);
@@ -1466,7 +1534,8 @@ impl Backend {
                 (r.trim().to_lowercase(), peer)
             })
             .collect();
-        self.keyring().recommend(&peers, own_mutual, reply_to_encrypted)
+        self.keyring()
+            .recommend(&peers, own_mutual, reply_to_encrypted)
     }
     /// Forgets what OpenPGP and S/MIME found of messages read so far, so
     /// each is opened again when next read: a security key was unlocked.
@@ -1513,9 +1582,9 @@ impl Backend {
         let certs = self.certificates();
         // RFC 5280 §5: with revocation lists added, each signer is checked
         // against them; lists that can't be loaded leave it unchecked.
-        let checked = self
-            .smime_crl_check()
-            .and_then(|crls| crate::manage::smime::open_checking_revocation(raw, &certs, &crls).ok());
+        let checked = self.smime_crl_check().and_then(|crls| {
+            crate::manage::smime::open_checking_revocation(raw, &certs, &crls).ok()
+        });
         let (readable, verdict, signer) = match checked {
             Some(opened) => opened?,
             None => crate::manage::smime::open(raw, &certs)?,
@@ -1545,7 +1614,10 @@ impl Backend {
             crate::manage::crypto::Protection::None
         };
         if let Some(id) = id {
-            self.smime_verdicts.lock().unwrap().insert(id.to_owned(), verdict);
+            self.smime_verdicts
+                .lock()
+                .unwrap()
+                .insert(id.to_owned(), verdict);
         }
         Some((protection, readable))
     }
@@ -1786,15 +1858,27 @@ impl Backend {
     /// The name `remote` had before another client renamed it: a cached
     /// mailbox with the same MAILBOXID and UIDVALIDITY (RFC 8474 §4.1, RFC
     /// 3501 §6.3.5) that the server no longer lists.
-    fn renamed_from(&self, c: &mut Connection, a: &Account, remote: &str, selected: &Selected) -> Option<String> {
-        let listed: std::collections::HashSet<String> =
-            c.names(false).ok()?.iter().map(|n| n.name.clone()).collect();
+    fn renamed_from(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        remote: &str,
+        selected: &Selected,
+    ) -> Option<String> {
+        let listed: std::collections::HashSet<String> = c
+            .names(false)
+            .ok()?
+            .iter()
+            .map(|n| n.name.clone())
+            .collect();
         let (old, _) = self
             .store
             .mailbox_ids(&a.id)
             .ok()?
             .into_iter()
-            .find(|(name, id)| *id == selected.mailbox_id && name != remote && !listed.contains(name))?;
+            .find(|(name, id)| {
+                *id == selected.mailbox_id && name != remote && !listed.contains(name)
+            })?;
         let saved = self.store.mailbox_state(&a.id, &old).ok()??;
         (saved.validity == selected.validity).then_some(old)
     }
@@ -1923,12 +2007,18 @@ impl Backend {
             .collect();
         let before = (a.sync.days > 0)
             .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
-        let removed: Vec<String> = vanished.iter().map(|uid| format!("{prefix}{uid}")).collect();
+        let removed: Vec<String> = vanished
+            .iter()
+            .map(|uid| format!("{prefix}{uid}"))
+            .collect();
         self.store
             .apply_changes(mailbox, &a.id, &prefix, &fresh, &flags, &removed, before)?;
         if !removed.is_empty() {
             let gone: std::collections::HashSet<&String> = removed.iter().collect();
-            self.readable.lock().unwrap().retain(|id, _| !gone.contains(id));
+            self.readable
+                .lock()
+                .unwrap()
+                .retain(|id, _| !gone.contains(id));
         }
         self.store.save_mailbox_state(
             &a.id,
@@ -2285,12 +2375,20 @@ impl Backend {
             .collect();
         let mut fetched = 0;
         // Headers alone where TOP works: a batch costs a few KB each.
-        let sizes = if missing.is_empty() { Default::default() } else { pop.list()? };
+        let sizes = if missing.is_empty() {
+            Default::default()
+        } else {
+            pop.list()?
+        };
         let mut headers = Vec::new();
         let listing: Vec<&(u32, String)> = missing.iter().take(batch.min(200)).copied().collect();
         let numbers: Vec<u32> = listing.iter().map(|(n, _)| *n).collect();
         // Many at a time where the server pipelines (RFC 2449 §6.6).
-        let tops = if numbers.is_empty() { Some(Vec::new()) } else { pop.top_many(&numbers, 256 * 1024)? };
+        let tops = if numbers.is_empty() {
+            Some(Vec::new())
+        } else {
+            pop.top_many(&numbers, 256 * 1024)?
+        };
         let whole = tops.is_none();
         for ((number, uid), top) in listing.iter().zip(tops.unwrap_or_default()) {
             // Refused (gone meanwhile): listed with the next check.
@@ -2395,9 +2493,8 @@ impl Backend {
         if result.len() != newest.len() {
             // An expunge can race SEARCH/FETCH. Confirm vanished UIDs before
             // removing them; an incomplete successful FETCH is not a snapshot.
-            let current: std::collections::HashSet<u32> = search(c, a, starred_only)?
-                .into_iter()
-                .collect();
+            let current: std::collections::HashSet<u32> =
+                search(c, a, starred_only)?.into_iter().collect();
             let fetched: std::collections::HashSet<u32> = result.iter().map(|m| m.uid).collect();
             ensure!(
                 newest
@@ -2500,8 +2597,16 @@ impl Backend {
         // message was put here.
         let items = format!(
             "(UID FLAGS RFC822.SIZE INTERNALDATE{}{}{}{} {LIST_HEADERS})",
-            if gmail { " X-GM-MSGID X-GM-THRID X-GM-LABELS" } else { "" },
-            if ext.objectid && !gmail { " EMAILID THREADID" } else { "" },
+            if gmail {
+                " X-GM-MSGID X-GM-THRID X-GM-LABELS"
+            } else {
+                ""
+            },
+            if ext.objectid && !gmail {
+                " EMAILID THREADID"
+            } else {
+                ""
+            },
             if ext.preview { " PREVIEW" } else { "" },
             if ext.savedate { " SAVEDATE" } else { "" },
         );
@@ -2553,7 +2658,10 @@ impl Backend {
             }
             self.note_limit(a, &e);
             match self.throttled_until(&a.id) {
-                Some(until) => e.context(crate::manage::status::Throttled { until, budget: false }),
+                Some(until) => e.context(crate::manage::status::Throttled {
+                    until,
+                    budget: false,
+                }),
                 None => e,
             }
         })
@@ -2561,10 +2669,9 @@ impl Backend {
     /// A POP3 message known by its headers, downloaded whole (RETR) by its
     /// UIDL identity and saved with them.
     fn download_pop(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
-        let uidl = m
-            .id
-            .strip_prefix(&format!("{}:pop:", a.id))
-            .with_context(|| t!("manage-backend-this-message-isnt-from-this-pop3"))?;
+        let uidl =
+            m.id.strip_prefix(&format!("{}:pop:", a.id))
+                .with_context(|| t!("manage-backend-this-message-isnt-from-this-pop3"))?;
         let secret = self.credentials(a)?;
         let mut pop = self.pop_login(a, pop_secret(a, &secret))?;
         let ids = pop.identities(256 * 1024)?;
@@ -2862,7 +2969,14 @@ impl Backend {
         if crate::manage::crypto::is_encrypted(raw) {
             return self.store.save_raw(&m.id, raw);
         }
-        let Ok(mut parsed) = parse_message(raw, a, &m.id, m.folder, &m.remote_folder, m.uid) else {
+        let Ok(mut parsed) = crate::sync::mime::parse_message_summary(
+            raw,
+            a,
+            &m.id,
+            m.folder,
+            &m.remote_folder,
+            m.uid,
+        ) else {
             return self.store.save_raw(&m.id, raw);
         };
         {
@@ -2902,7 +3016,12 @@ impl Backend {
     /// Downloads Proton messages known only by their headers, for
     /// `download_for_parcels`: several asked for at once, rather than one
     /// round trip after another. The account is let go between requests.
-    fn fetch_sources_proton(&self, a: &Account, mails: &[Mail], cancel: &AtomicBool) -> Result<usize> {
+    fn fetch_sources_proton(
+        &self,
+        a: &Account,
+        mails: &[Mail],
+        cancel: &AtomicBool,
+    ) -> Result<usize> {
         /// Messages asked for at once.
         const AT_ONCE: usize = 8;
         let mut stored = 0;
@@ -2927,7 +3046,8 @@ impl Backend {
                 // request's, so the session is let go.
                 let signed_out = !got.is_empty()
                     && got.iter().all(|r| {
-                        r.as_ref().is_err_and(|e| e.downcast_ref::<AccessFailure>().is_some())
+                        r.as_ref()
+                            .is_err_and(|e| e.downcast_ref::<AccessFailure>().is_some())
                     });
                 if signed_out {
                     return Err(got.swap_remove(0).unwrap_err());
@@ -2965,7 +3085,12 @@ impl Backend {
     /// Downloads JMAP messages known only by their headers, for
     /// `download_for_parcels`: each batch's sources found in one request,
     /// and downloaded several at a time.
-    fn fetch_sources_jmap(&self, a: &Account, mails: &[Mail], cancel: &AtomicBool) -> Result<usize> {
+    fn fetch_sources_jmap(
+        &self,
+        a: &Account,
+        mails: &[Mail],
+        cancel: &AtomicBool,
+    ) -> Result<usize> {
         /// Messages per batch, and downloads at a time.
         const PER_BATCH: usize = 25;
         const AT_ONCE: usize = 6;
@@ -3003,7 +3128,11 @@ impl Backend {
                             .collect();
                         handles
                             .into_iter()
-                            .map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!(t!("manage-backend-a-download-failed")))))
+                            .map(|h| {
+                                h.join().unwrap_or_else(|_| {
+                                    Err(anyhow::anyhow!(t!("manage-backend-a-download-failed")))
+                                })
+                            })
                             .collect()
                     });
                     got.extend(part.iter().map(|(m, _)| *m).zip(downloaded));
@@ -3067,18 +3196,21 @@ impl Backend {
             // Flags, labels or a move may have been committed meanwhile;
             // those stay. The body comes from `next`: zero-access mail keeps
             // none in the cache.
-            return Ok(self.store.refresh_message(&kept)?.map_or(next.clone(), |current| {
-                let labels = current.labels().to_vec();
-                let mut next = Mail {
-                    unread: current.unread,
-                    starred: current.starred,
-                    folder: current.folder,
-                    remote_folder: current.remote_folder,
-                    ..next
-                };
-                next.set_labels(labels);
-                next
-            }));
+            return Ok(self
+                .store
+                .refresh_message(&kept)?
+                .map_or(next.clone(), |current| {
+                    let labels = current.labels().to_vec();
+                    let mut next = Mail {
+                        unread: current.unread,
+                        starred: current.starred,
+                        folder: current.folder,
+                        remote_folder: current.remote_folder,
+                        ..next
+                    };
+                    next.set_labels(labels);
+                    next
+                }));
         }
         let waiting = self.wait_for(&a.id);
         let lock = self.account_lock(&a.id);
@@ -3184,13 +3316,19 @@ impl Backend {
         // (`plain` differs from `raw`), but its headers inside are anyone's,
         // even under a forged or bad signature.
         let decrypted = crate::manage::crypto::encrypted_part(raw).is_some()
-            && self.verdicts.lock().unwrap().get(&m.id).is_some_and(|v| v.decrypted);
+            && self
+                .verdicts
+                .lock()
+                .unwrap()
+                .get(&m.id)
+                .is_some_and(|v| v.decrypted);
         if decrypted && plain != raw {
-            let recipients: Vec<String> = crate::sync::smtp::recipients(&format!("{}, {}", m.to, m.cc()))
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(_, a)| a)
-                .collect();
+            let recipients: Vec<String> =
+                crate::sync::smtp::recipients(&format!("{}, {}", m.to, m.cc()))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(_, a)| a)
+                    .collect();
             let gossip = crate::sync::keys::autocrypt_gossip(&plain, &recipients);
             if !gossip.is_empty() {
                 let mut next = crate::manage::openpgp::Keyring::clone(&self.keyring());
@@ -3456,7 +3594,9 @@ impl Backend {
             c.leave(name)?;
             let label = decode_name(name);
             let wire = c.wire(name);
-            allowed(c.session.delete(&wire), || t!("manage-backend-delete", label = label))?;
+            allowed(c.session.delete(&wire), || {
+                t!("manage-backend-delete", label = label)
+            })?;
             // Its subscription goes too (RFC 3501 §6.3.4 leaves it): a
             // folder of that name made later isn't subscribed unasked.
             let _ = c.session.unsubscribe(&wire);
@@ -3530,10 +3670,15 @@ impl Backend {
             }
             for (first, uids) in groups {
                 let selected = c.select_for(first)?;
-                c.require_rights(&first.remote_folder, "te", t!("manage-backend-delete-messages"))?;
+                c.require_rights(
+                    &first.remote_folder,
+                    "te",
+                    t!("manage-backend-delete-messages"),
+                )?;
                 for chunk in uids.chunks(200) {
                     c.erase(chunk)?;
-                    if let Some(mut state) = self.store.mailbox_state(&a.id, &first.remote_folder)?
+                    if let Some(mut state) =
+                        self.store.mailbox_state(&a.id, &first.remote_folder)?
                         && state.validity == selected.validity
                     {
                         state.exists = state.exists.saturating_sub(chunk.len() as u32);
@@ -3719,10 +3864,24 @@ impl Backend {
         // folders' sizes), not the limit; Gmail's API says neither. Not
         // worth failing the account's settings over.
         if a.ews() {
-            return Ok(self.with_ews(a, |s| s.mailbox_size()).ok().flatten().map(|bytes| Quota { used_kib: bytes / 1024, ..Quota::default() }));
+            return Ok(self
+                .with_ews(a, |s| s.mailbox_size())
+                .ok()
+                .flatten()
+                .map(|bytes| Quota {
+                    used_kib: bytes / 1024,
+                    ..Quota::default()
+                }));
         }
         if a.graph() {
-            return Ok(self.with_graph(a, |s| s.mailbox_size()).ok().flatten().map(|bytes| Quota { used_kib: bytes / 1024, ..Quota::default() }));
+            return Ok(self
+                .with_graph(a, |s| s.mailbox_size())
+                .ok()
+                .flatten()
+                .map(|bytes| Quota {
+                    used_kib: bytes / 1024,
+                    ..Quota::default()
+                }));
         }
         if a.native_api() {
             return Ok(None);
@@ -3771,7 +3930,10 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         let mut current = Vec::new();
         for m in mails {
-            ensure!(m.account == a.id, t!("manage-backend-message-belongs-to-another-account"));
+            ensure!(
+                m.account == a.id,
+                t!("manage-backend-message-belongs-to-another-account")
+            );
             let next = self.store.message(&m.id)?.unwrap_or_else(|| m.clone());
             if !change.moved_already(&next) {
                 current.push(next);
@@ -3815,7 +3977,9 @@ impl Backend {
         if a.ews() {
             // Each as it is now (a moved message has a new id).
             let current: Vec<Mail> = current.iter().map(|m| self.ews_current(a, m)).collect();
-            let result = self.replay_offline_ews(a).and_then(|()| self.change_ews(a, &current, &change));
+            let result = self
+                .replay_offline_ews(a)
+                .and_then(|()| self.change_ews(a, &current, &change));
             return match result {
                 Err(e) if crate::sync::retry::later(&e) => self.queue_offline(a, &current, &change),
                 Err(e) => Err(e),
@@ -3826,9 +3990,11 @@ impl Backend {
         }
         if a.native_api() {
             let result = if a.gmail_api() {
-                self.replay_offline_gmail(a).and_then(|()| self.change_gmail(a, &current, &change))
+                self.replay_offline_gmail(a)
+                    .and_then(|()| self.change_gmail(a, &current, &change))
             } else {
-                self.replay_offline_graph(a).and_then(|()| self.change_graph(a, &current, &change))
+                self.replay_offline_graph(a)
+                    .and_then(|()| self.change_graph(a, &current, &change))
             };
             return match result {
                 Err(e) if crate::sync::retry::later(&e) => self.queue_offline(a, &current, &change),
@@ -3847,9 +4013,7 @@ impl Backend {
             return match result {
                 // Offline (or the connection dropped): the change shows
                 // here now and reaches the server with the next connection.
-                Err(e) if crate::sync::retry::later(&e) => {
-                    self.queue_offline(a, &current, &change)
-                }
+                Err(e) if crate::sync::retry::later(&e) => self.queue_offline(a, &current, &change),
                 other => other,
             };
         }
@@ -3872,7 +4036,10 @@ impl Backend {
                 let names = c.names(true)?;
                 ensure!(
                     custom_folders(names).iter().any(|f| &f.name == name),
-                    t!("manage-backend-the-folder-is-no-longer-on", folder = decode_name(name))
+                    t!(
+                        "manage-backend-the-folder-is-no-longer-on",
+                        folder = decode_name(name)
+                    )
                 );
                 Some(name.clone())
             }
@@ -3904,22 +4071,41 @@ impl Backend {
                 _ => t!("manage-backend-change-messages"),
             })?;
             if target.is_some() {
-                c.require_rights(&first.remote_folder, "te", t!("manage-backend-remove-messages"))?;
+                c.require_rights(
+                    &first.remote_folder,
+                    "te",
+                    t!("manage-backend-remove-messages"),
+                )?;
             }
             if matches!(change, Change::Label(_, true)) && !gmail {
                 // Servers say in SELECT whether new keywords stick.
                 ensure!(
                     selected.keywords,
-                    t!("manage-backend-this-server-doesnt-allow-new-labels", folder = decode_name(&first.remote_folder))
+                    t!(
+                        "manage-backend-this-server-doesnt-allow-new-labels",
+                        folder = decode_name(&first.remote_folder)
+                    )
                 );
             }
             if label.is_some() {
-                c.require_rights(&first.remote_folder, "w", t!("manage-backend-change-labels"))?;
+                c.require_rights(
+                    &first.remote_folder,
+                    "w",
+                    t!("manage-backend-change-labels"),
+                )?;
             }
             // RFC 4314 §2.1: \Seen needs `s`, \Flagged and others `w`.
             match &change {
-                Change::Read(_) => c.require_rights(&first.remote_folder, "s", t!("manage-backend-mark-messages-read"))?,
-                Change::Star(_) => c.require_rights(&first.remote_folder, "w", t!("manage-backend-star-messages"))?,
+                Change::Read(_) => c.require_rights(
+                    &first.remote_folder,
+                    "s",
+                    t!("manage-backend-mark-messages-read"),
+                )?,
+                Change::Star(_) => c.require_rights(
+                    &first.remote_folder,
+                    "w",
+                    t!("manage-backend-star-messages"),
+                )?,
                 _ => {}
             }
             // Moving mail into or out of Spam tells the server's spam
@@ -3929,8 +4115,7 @@ impl Backend {
                 Change::Move(Folder::Junk) if first.folder != Folder::Junk => {
                     Some(("$Junk", "$NotJunk"))
                 }
-                Change::Move(to) if first.folder == Folder::Junk && *to != Folder::Trash =>
-                {
+                Change::Move(to) if first.folder == Folder::Junk && *to != Folder::Trash => {
                     Some(("$NotJunk", "$Junk"))
                 }
                 Change::MoveTo(_) if first.folder == Folder::Junk => Some(("$NotJunk", "$Junk")),
@@ -3943,8 +4128,16 @@ impl Backend {
                 let mut moved_to: Option<(u32, Vec<(u32, u32)>)> = None;
                 if let Some((add, remove)) = training {
                     // A server that refuses the keywords still moves the mail.
-                    optional(c.session.uid_store(&set, format!("+FLAGS.SILENT ({add})")).map(|_| ()))?;
-                    optional(c.session.uid_store(&set, format!("-FLAGS.SILENT ({remove})")).map(|_| ()))?;
+                    optional(
+                        c.session
+                            .uid_store(&set, format!("+FLAGS.SILENT ({add})"))
+                            .map(|_| ()),
+                    )?;
+                    optional(
+                        c.session
+                            .uid_store(&set, format!("-FLAGS.SILENT ({remove})"))
+                            .map(|_| ()),
+                    )?;
                 }
                 match change {
                     Change::Mark(mark) => {
@@ -4118,7 +4311,10 @@ impl Backend {
             let _operation = lock.lock().unwrap();
             return self.mark_all_read_ews(a, mailbox);
         }
-        if a.native_api() && mailbox.folder() != Folder::Drafts && !(a.graph() && mailbox.folder().is_virtual()) {
+        if a.native_api()
+            && mailbox.folder() != Folder::Drafts
+            && !(a.graph() && mailbox.folder().is_virtual())
+        {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
             return if a.gmail_api() {
@@ -4224,7 +4420,8 @@ impl Backend {
         self.with_imap(a, |c| {
             let mut stored = shared;
             for group in groups {
-                c.select_for(group[0]).with_context(|| t!("manage-backend-could-not-download-messages-from-their"))?;
+                c.select_for(group[0])
+                    .with_context(|| t!("manage-backend-could-not-download-messages-from-their"))?;
                 let uids: Vec<u32> = group.iter().map(|m| m.uid).collect();
                 for chunk in uids.chunks(10) {
                     // Someone is opening a message: let them have the
@@ -4232,11 +4429,10 @@ impl Backend {
                     if stored > shared && self.someone_waiting(&a.id) {
                         return Ok(stored);
                     }
-                    for f in c
-                        .session
-                        .uid_fetch(uid_set(chunk), "(UID BODY.PEEK[])")?
-                        .iter()
-                    {
+                    let fetched = c.session.uid_fetch(uid_set(chunk), "(UID BODY.PEEK[])")?;
+                    // The chunk saved in one transaction, not two for each.
+                    let mut saving: Vec<(&str, &[u8], Option<Mail>)> = Vec::new();
+                    for f in fetched.iter() {
                         let (Some(uid), Some(raw)) = (f.uid, f.body()) else {
                             continue;
                         };
@@ -4247,26 +4443,34 @@ impl Backend {
                         if raw.len() > MAX_MESSAGE {
                             continue;
                         }
-                        self.store.save_raw(&m.id, raw)?;
+                        stored += 1;
                         // Encrypted mail stays ciphertext on disk; it is read on open.
                         if crate::manage::crypto::is_encrypted(raw) {
-                            stored += 1;
+                            saving.push((&m.id, raw, None));
                             continue;
                         }
                         // Keep summaries small: list views load every row's JSON.
-                        if let Ok(mut parsed) =
-                            parse_message(raw, a, &m.id, m.folder, &m.remote_folder, m.uid)
-                        {
+                        let row = crate::sync::mime::parse_message_summary(
+                            raw,
+                            a,
+                            &m.id,
+                            m.folder,
+                            &m.remote_folder,
+                            m.uid,
+                        )
+                        .ok()
+                        .map(|mut parsed| {
                             let mut next = (*m).clone();
                             next.has_attachments = !parsed.attachments().is_empty();
                             next.set_attachments(parsed.take_attachments());
                             if next.snippet.is_empty() {
                                 next.snippet = parsed.snippet;
                             }
-                            self.store.save_messages(&[next])?;
-                        }
-                        stored += 1;
+                            next
+                        });
+                        saving.push((&m.id, raw, row));
                     }
+                    self.store.save_raws(&saving)?;
                 }
             }
             Ok(stored)
@@ -4300,12 +4504,17 @@ impl Backend {
                     })
                 })
                 .collect();
-            checks.into_iter().map(|c| c.join().ok().flatten()).collect()
+            checks
+                .into_iter()
+                .map(|c| c.join().ok().flatten())
+                .collect()
         });
         if let Some(plan) = checked.into_iter().flatten().next() {
             return Ok(plan);
         }
-        let latest = messages.first().map_or(sub.unsubscribe.as_str(), |m| m.list_unsubscribe.as_str());
+        let latest = messages
+            .first()
+            .map_or(sub.unsubscribe.as_str(), |m| m.list_unsubscribe.as_str());
         Plan::new(None, latest).with_context(|| t!("manage-backend-this-sender-offers-no-way-to"))
     }
     /// Carries out a plan from `unsubscribe_plan`: one click, or a message
@@ -4322,18 +4531,17 @@ impl Backend {
     /// due: whichever comes second while the first is sending, or after it
     /// sent (and so discarded) the draft, gets `Ok(None)` and sends nothing.
     /// It is read again here, so a time changed meanwhile counts.
-    pub fn send_scheduled(
-        &self,
-        a: &Account,
-        id: &str,
-    ) -> Result<Option<(Draft, Vec<String>)>> {
+    pub fn send_scheduled(&self, a: &Account, id: &str) -> Result<Option<(Draft, Vec<String>)>> {
         if !self.scheduled_sending.lock().unwrap().insert(id.to_owned()) {
             return Ok(None);
         }
         struct Claim<'a>(&'a Mutex<HashSet<String>>, &'a str);
         impl Drop for Claim<'_> {
             fn drop(&mut self) {
-                self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(self.1);
+                self.0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(self.1);
             }
         }
         let _claim = Claim(&self.scheduled_sending, id);
@@ -4392,7 +4600,12 @@ impl Backend {
         }
         match self.send_held(a, &d, Some(at)) {
             Ok(_) => Ok(true),
-            Err(e) if e.downcast_ref::<crate::sync::smtp::NoServerHold>().is_some() => Ok(false),
+            Err(e)
+                if e.downcast_ref::<crate::sync::smtp::NoServerHold>()
+                    .is_some() =>
+            {
+                Ok(false)
+            }
             Err(e) => Err(e),
         }
     }
@@ -4421,8 +4634,14 @@ impl Backend {
         // server's SIZE says (shared on a refusal, below), except past what
         // Picacho would build at all.
         let limit = crate::sync::smtp::DEFAULT_LIMIT;
-        let api = a.api_sending() && !(d.send_as.trim().is_empty() && a.identity(&d.identity).is_some_and(|i| i.smtp.is_some()));
-        let over = shares.then_some(if api { limit * 95 / 100 } else { limit * 4 * 9 / 10 });
+        let api = a.api_sending()
+            && !(d.send_as.trim().is_empty()
+                && a.identity(&d.identity).is_some_and(|i| i.smtp.is_some()));
+        let over = shares.then_some(if api {
+            limit * 95 / 100
+        } else {
+            limit * 4 * 9 / 10
+        });
         let mut prepared = outgoing::prepare(&self.store.path, &options, d, over, &share)?;
         let mut result = self.send_held_once(a, &prepared.draft, hold_until);
         if shares
@@ -4438,23 +4657,40 @@ impl Backend {
         let mut notes = result?;
         if !prepared.shared.is_empty() {
             let names: Vec<&str> = prepared.shared.iter().map(|s| s.name.as_str()).collect();
-            notes.push(t!("manage-backend-shared-as-links", count = names.len(), names = names.join(", ")));
+            notes.push(t!(
+                "manage-backend-shared-as-links",
+                count = names.len(),
+                names = names.join(", ")
+            ));
         }
         Ok(notes)
     }
     /// What uploads large attachments to `storage`: a Nextcloud or WebDAV
     /// folder, signed in with `password` (the one kept, without), or a mail
     /// account's Google Drive or OneDrive, with its sign-in.
-    pub fn cloud_sharer(&self, storage: &crate::manage::composing::CloudStorage, password: Option<&str>) -> Result<crate::manage::outgoing::Sharer> {
+    pub fn cloud_sharer(
+        &self,
+        storage: &crate::manage::composing::CloudStorage,
+        password: Option<&str>,
+    ) -> Result<crate::manage::outgoing::Sharer> {
         use crate::manage::composing::CloudKind;
         use crate::manage::outgoing::{AccountCloud, Cloud, DRIVE_BASE, GRAPH_BASE, Sharer};
         if !storage.kind.uses_account() {
             // Without one kept (or a keychain), the storage says if it needs one.
             let password = match password {
                 Some(p) => p.to_owned(),
-                None => crate::manage::store::read_secret_text(crate::manage::outgoing::CLOUD_SECRET).ok().flatten().unwrap_or_default(),
+                None => {
+                    crate::manage::store::read_secret_text(crate::manage::outgoing::CLOUD_SECRET)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default()
+                }
             };
-            return Ok(Sharer::Dav(Cloud::new(storage, &password, self.tls_connector()?)?));
+            return Ok(Sharer::Dav(Cloud::new(
+                storage,
+                &password,
+                self.tls_connector()?,
+            )?));
         }
         let a = self
             .store
@@ -4463,25 +4699,57 @@ impl Backend {
             .find(|a| a.id == storage.account)
             .with_context(|| t!("manage-outgoing-cloud-account-gone"))?;
         let secret = self.credentials(&a)?;
-        let base = gmail::api_base(&a, if storage.kind == CloudKind::GoogleDrive { DRIVE_BASE } else { GRAPH_BASE });
-        Ok(Sharer::Account(AccountCloud::new(storage, &secret.access_token, &base, self.tls_connector()?)?))
+        let base = gmail::api_base(
+            &a,
+            if storage.kind == CloudKind::GoogleDrive {
+                DRIVE_BASE
+            } else {
+                GRAPH_BASE
+            },
+        );
+        Ok(Sharer::Account(AccountCloud::new(
+            storage,
+            &secret.access_token,
+            &base,
+            self.tls_connector()?,
+        )?))
     }
     /// Asks, in the browser, for access to `a`'s Google Drive or OneDrive
     /// (only Picacho's own files on Drive) on top of its mail, and keeps the
     /// sign-in that covers both. Already given, nothing is asked.
-    pub fn connect_cloud(&self, a: &Account, kind: crate::manage::composing::CloudKind, cancel: Arc<std::sync::atomic::AtomicBool>) -> Result<()> {
+    pub fn connect_cloud(
+        &self,
+        a: &Account,
+        kind: crate::manage::composing::CloudKind,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
         use crate::manage::composing::CloudKind;
         match kind {
             CloudKind::GoogleDrive => {
-                ensure!(a.provider == Provider::Gmail && a.oauth && a.sso.is_none(), t!("manage-outgoing-cloud-not-this-account"));
+                ensure!(
+                    a.provider == Provider::Gmail && a.oauth && a.sso.is_none(),
+                    t!("manage-outgoing-cloud-not-this-account")
+                );
                 self.grant_google(a, crate::sync::oauth::GOOGLE_DRIVE, cancel)
             }
             CloudKind::OneDrive => {
-                ensure!(a.provider == Provider::Outlook && a.graph() && a.oauth, t!("manage-outgoing-cloud-not-this-account"));
-                if self.credentials(a)?.extra_scopes.split_whitespace().any(|s| s == crate::sync::oauth::GRAPH_FILES) {
+                ensure!(
+                    a.provider == Provider::Outlook && a.graph() && a.oauth,
+                    t!("manage-outgoing-cloud-not-this-account")
+                );
+                if self
+                    .credentials(a)?
+                    .extra_scopes
+                    .split_whitespace()
+                    .any(|s| s == crate::sync::oauth::GRAPH_FILES)
+                {
                     return Ok(());
                 }
-                let grant = crate::sync::oauth::authorize_with(a, &[crate::sync::oauth::GRAPH_FILES], cancel)?;
+                let grant = crate::sync::oauth::authorize_with(
+                    a,
+                    &[crate::sync::oauth::GRAPH_FILES],
+                    cancel,
+                )?;
                 let (secret, _) = crate::sync::oauth::redeem(a, &grant)?;
                 self.save_credentials(&a.id, &secret)?;
                 self.graph.lock().unwrap().remove(&a.id);
@@ -4490,7 +4758,12 @@ impl Backend {
             _ => Ok(()),
         }
     }
-    fn send_held_once(&self, a: &Account, d: &Draft, hold_until: Option<i64>) -> Result<Vec<String>> {
+    fn send_held_once(
+        &self,
+        a: &Account,
+        d: &Draft,
+        hold_until: Option<i64>,
+    ) -> Result<Vec<String>> {
         // Encrypted with Bcc through Proton's API: one message goes to
         // everyone, so it can't be kept from naming the Bcc recipients' keys
         // (RFC 5322 §3.6.3), and Proton rebuilds each submission from its
@@ -4507,7 +4780,11 @@ impl Backend {
             && !crate::sync::smtp::recipients(&d.bcc)?.is_empty()
         {
             return Err(crate::sync::smtp::EncryptedBccUnsupported {
-                service: if a.provider == Provider::Proton { "Proton".into() } else { a.service_label().into() },
+                service: if a.provider == Provider::Proton {
+                    "Proton".into()
+                } else {
+                    a.service_label().into()
+                },
             }
             .into());
         }
@@ -4521,7 +4798,10 @@ impl Backend {
             let accounts = self.store.accounts()?;
             ensure!(
                 !crate::manage::forwarding::requires_alias(&forwarding, &accounts, &a.id),
-                t!("manage-backend-sends-only-as-its-aliases-settings", email = a.email)
+                t!(
+                    "manage-backend-sends-only-as-its-aliases-settings",
+                    email = a.email
+                )
             );
         }
         crate::manage::forwarding::verify_alias(self, d)?;
@@ -4607,72 +4887,85 @@ impl Backend {
                     receipts_unsupported: a.delivery_receipts && !receipts,
                 }
             } else {
-            let message = crate::sync::smtp::build(a, d, false)?;
-            let (ring, certs) = (self.keyring(), self.certificates());
-            let keys = crate::sync::smtp::Keys { ring: &ring, certs: &certs };
-            let mut raw = crate::sync::smtp::protected(&message, d, &keys)?;
-            // Too large for Microsoft to take whole, and signed or
-            // encrypted: as inline PGP, whose files are each protected on
-            // their own, it can go in pieces. Plain text with OpenPGP only.
-            if a.graph()
-                && crate::sync::graph::Session::too_large_to_send(&raw)
-                && !d.pgp_inline
-                && !d.formatted
-                && !(d.smime || !ring.has_own())
-            {
-                raw = crate::sync::smtp::protected(&message, &Draft { pgp_inline: true, ..d.clone() }, &keys)?;
-                sent_inline = true;
-            }
-            let envelope = message.envelope();
-            let from = envelope
-                .from()
-                .map(|f| f.to_string())
-                .with_context(|| t!("manage-backend-the-message-has-no-sender"))?;
-            let to: Vec<String> = envelope.to().iter().map(|t| t.to_string()).collect();
-            let receipts = if a.provider == Provider::Jmap {
-                // Encryption all the way and delivery reports, as SMTP
-                // asks for them, where the JMAP server can.
-                let options = crate::sync::jmap::SendOptions {
-                    require_tls: a.require_tls,
-                    receipts: a.delivery_receipts.then(|| d.id.clone()),
-                    hold_until,
-                    deliver_by: crate::sync::smtp::DeliverBy::of(a),
-                    ..Default::default()
+                let message = crate::sync::smtp::build(a, d, false)?;
+                let (ring, certs) = (self.keyring(), self.certificates());
+                let keys = crate::sync::smtp::Keys {
+                    ring: &ring,
+                    certs: &certs,
                 };
-                if let Some(at) = hold_until {
-                    let ahead = (at - chrono::Utc::now().timestamp()).max(0) as u64;
-                    let can = self.with_jmap(a, |s| Ok(s.max_delayed_send() >= ahead))?;
-                    if !can {
-                        return Err(crate::sync::smtp::NoServerHold.into());
-                    }
+                let mut raw = crate::sync::smtp::protected(&message, d, &keys)?;
+                // Too large for Microsoft to take whole, and signed or
+                // encrypted: as inline PGP, whose files are each protected on
+                // their own, it can go in pieces. Plain text with OpenPGP only.
+                if a.graph()
+                    && crate::sync::graph::Session::too_large_to_send(&raw)
+                    && !d.pgp_inline
+                    && !d.formatted
+                    && !(d.smime || !ring.has_own())
+                {
+                    raw = crate::sync::smtp::protected(
+                        &message,
+                        &Draft {
+                            pgp_inline: true,
+                            ..d.clone()
+                        },
+                        &keys,
+                    )?;
+                    sent_inline = true;
                 }
-                let submitted = self.send_jmap(a, &from, &to, &raw, &options)?;
-                // Kept by Message-ID, so a sent message can show what became
-                // of it (each recipient's delivery, as the server knows it).
-                self.note_submission(a, &message_id_of(&raw), &submitted.id);
-                submitted.receipts
-            } else if a.gmail_api() {
-                self.send_gmail(a, d, &raw)?;
-                false
-            } else if a.graph() {
-                self.send_graph(a, d, &raw, hold_until)?;
-                false
-            } else if a.ews() {
-                self.send_ews(a, d, &raw, hold_until)?;
-                false
-            } else {
-                self.send_proton(a, &from, &to, &raw)?;
-                false
-            };
-            crate::sync::smtp::Delivered {
-                raw,
-                receipts_unsupported: a.delivery_receipts && !receipts,
-            }
+                let envelope = message.envelope();
+                let from = envelope
+                    .from()
+                    .map(|f| f.to_string())
+                    .with_context(|| t!("manage-backend-the-message-has-no-sender"))?;
+                let to: Vec<String> = envelope.to().iter().map(|t| t.to_string()).collect();
+                let receipts = if a.provider == Provider::Jmap {
+                    // Encryption all the way and delivery reports, as SMTP
+                    // asks for them, where the JMAP server can.
+                    let options = crate::sync::jmap::SendOptions {
+                        require_tls: a.require_tls,
+                        receipts: a.delivery_receipts.then(|| d.id.clone()),
+                        hold_until,
+                        deliver_by: crate::sync::smtp::DeliverBy::of(a),
+                        ..Default::default()
+                    };
+                    if let Some(at) = hold_until {
+                        let ahead = (at - chrono::Utc::now().timestamp()).max(0) as u64;
+                        let can = self.with_jmap(a, |s| Ok(s.max_delayed_send() >= ahead))?;
+                        if !can {
+                            return Err(crate::sync::smtp::NoServerHold.into());
+                        }
+                    }
+                    let submitted = self.send_jmap(a, &from, &to, &raw, &options)?;
+                    // Kept by Message-ID, so a sent message can show what became
+                    // of it (each recipient's delivery, as the server knows it).
+                    self.note_submission(a, &message_id_of(&raw), &submitted.id);
+                    submitted.receipts
+                } else if a.gmail_api() {
+                    self.send_gmail(a, d, &raw)?;
+                    false
+                } else if a.graph() {
+                    self.send_graph(a, d, &raw, hold_until)?;
+                    false
+                } else if a.ews() {
+                    self.send_ews(a, d, &raw, hold_until)?;
+                    false
+                } else {
+                    self.send_proton(a, &from, &to, &raw)?;
+                    false
+                };
+                crate::sync::smtp::Delivered {
+                    raw,
+                    receipts_unsupported: a.delivery_receipts && !receipts,
+                }
             }
         } else {
             let tls = self.tls_connector()?;
             let (ring, certs) = (self.keyring(), self.certificates());
-            let keys = crate::sync::smtp::Keys { ring: &ring, certs: &certs };
+            let keys = crate::sync::smtp::Keys {
+                ring: &ring,
+                certs: &certs,
+            };
             match self.send_by_reference(a, d, &endpoint, &secret, &tls, hold_until, &keys) {
                 // RFC 4468 §3: the server wouldn't fetch it, and nobody was
                 // sent it (the copy in Sent is gone again): send it as itself.
@@ -4683,22 +4976,35 @@ impl Backend {
                     filed_already = true;
                     delivered?
                 }
-                None => crate::sync::smtp::deliver(a, d, &endpoint, &secret, &tls, hold_until, &keys)?,
+                None => {
+                    crate::sync::smtp::deliver(a, d, &endpoint, &secret, &tls, hold_until, &keys)?
+                }
             }
         };
         let sent_raw = delivered.raw;
         let mut notes = Vec::new();
         if !unchecked.is_empty() {
-            notes.push(t!("manage-backend-it-was-encrypted-to-keys-found", count = unchecked.len(), addresses = unchecked.join(", ")));
+            notes.push(t!(
+                "manage-backend-it-was-encrypted-to-keys-found",
+                count = unchecked.len(),
+                addresses = unchecked.join(", ")
+            ));
         }
         if !unprotected.is_empty() {
-            notes.push(t!("manage-backend-it-may-bounce-at", count = unprotected.len(), domains = unprotected.join(", ")));
+            notes.push(t!(
+                "manage-backend-it-may-bounce-at",
+                count = unprotected.len(),
+                domains = unprotected.join(", ")
+            ));
         }
         if sent_inline {
             notes.push(t!("manage-backend-it-went-as-inline-pgp").to_owned());
         }
         if delivered.receipts_unsupported {
-            notes.push(t!("manage-backend-cant-request-delivery-receipts", host = a.smtp_host));
+            notes.push(t!(
+                "manage-backend-cant-request-delivery-receipts",
+                host = a.smtp_host
+            ));
         }
         // Gmail and Outlook save what goes through their own servers
         // themselves. Custom IMAP servers do not, nor does anyone save what
@@ -4738,11 +5044,20 @@ impl Backend {
                 Ok(()) => {}
                 // It will never fit: nothing to try again.
                 Err(e) if e.is::<TooLargeForSent>() => {
-                    notes.push(t!("manage-backend-a-copy-wasnt-saved-in-sent", error = format!("{:#}", e)));
+                    notes.push(t!(
+                        "manage-backend-a-copy-wasnt-saved-in-sent",
+                        error = format!("{:#}", e)
+                    ));
                 }
                 Err(e) => match self.queue_sent_copy(&a.id, &raw) {
-                    Ok(()) => notes.push(t!("manage-backend-a-copy-couldnt-be-saved-in", error = format!("{:#}", e))),
-                    Err(_) => notes.push(t!("manage-backend-a-copy-wasnt-saved-in-sent", error = format!("{:#}", e))),
+                    Ok(()) => notes.push(t!(
+                        "manage-backend-a-copy-couldnt-be-saved-in",
+                        error = format!("{:#}", e)
+                    )),
+                    Err(_) => notes.push(t!(
+                        "manage-backend-a-copy-wasnt-saved-in-sent",
+                        error = format!("{:#}", e)
+                    )),
                 },
             }
         }
@@ -4800,8 +5115,7 @@ impl Backend {
         let id = message_id_of(raw);
         if !id.is_empty() {
             c.select(&sent)?;
-            let found = match c.uid_search(&format!("HEADER Message-ID {}", quote(&id)?))
-            {
+            let found = match c.uid_search(&format!("HEADER Message-ID {}", quote(&id)?)) {
                 Ok(found) => found,
                 // A server that can't search headers: file it anyway.
                 Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => Default::default(),
@@ -4903,7 +5217,14 @@ impl Backend {
             };
             let (validity, uid) = crate::sync::transport::append_uid(&heard)
                 .with_context(|| t!("manage-backend-the-server-didnt-say-where-it"))?;
-            let url = c.submit_url(&a.incoming_host, a.incoming_port, a.login(), &wire, validity, uid);
+            let url = c.submit_url(
+                &a.incoming_host,
+                a.incoming_port,
+                a.login(),
+                &wire,
+                validity,
+                uid,
+            );
             Ok((sent, validity, uid, url))
         });
         let Ok((sent, validity, uid, url)) = filed else {
@@ -4996,7 +5317,8 @@ impl Backend {
         // One that fails is removed: queues read only `.eml` files, so it
         // would otherwise stay (see `tidy_files` for one a crash left).
         let partial = dir.join(format!("{name}.partial"));
-        let written = std::fs::write(&partial, raw).and_then(|()| std::fs::rename(&partial, dir.join(name)));
+        let written =
+            std::fs::write(&partial, raw).and_then(|()| std::fs::rename(&partial, dir.join(name)));
         if written.is_err() {
             let _ = std::fs::remove_file(&partial);
         }
@@ -5012,11 +5334,9 @@ impl Backend {
             return;
         };
         for queue in queues.flatten() {
-            large::remove_older_than(
-                &queue.path(),
-                std::time::Duration::from_secs(86_400),
-                |p| p.extension().is_some_and(|x| x == "partial"),
-            );
+            large::remove_older_than(&queue.path(), std::time::Duration::from_secs(86_400), |p| {
+                p.extension().is_some_and(|x| x == "partial")
+            });
         }
     }
     /// How many copies for Sent are waiting to be saved for an account.
@@ -5103,7 +5423,12 @@ impl Backend {
     /// failing that, queues it), so it doesn't come back as a draft.
     /// A composer may have saved a newer version meanwhile; it keeps its
     /// words, and uploads again next time.
-    pub(super) fn finish_draft_upload(&self, d: &Draft, remote: RemoteDraft, fingerprint: String) -> Result<bool> {
+    pub(super) fn finish_draft_upload(
+        &self,
+        d: &Draft,
+        remote: RemoteDraft,
+        fingerprint: String,
+    ) -> Result<bool> {
         let Some(mut current) = self.store.draft(&d.id)? else {
             return Ok(false);
         };
@@ -5129,7 +5454,14 @@ impl Backend {
         if smime {
             // Sealed to your own certificate, as S/MIME drafts are.
             let certs = self.certificates();
-            return Ok(Some(crate::manage::smime::protect_with(&certs, &raw, &me, &[], false, true)?));
+            return Ok(Some(crate::manage::smime::protect_with(
+                &certs,
+                &raw,
+                &me,
+                &[],
+                false,
+                true,
+            )?));
         }
         let ring = self.keyring();
         let how = crate::manage::openpgp::Protect {
@@ -5138,7 +5470,13 @@ impl Backend {
             subject: d.encrypt_subject,
             ..Default::default()
         };
-        Ok(Some(crate::manage::openpgp::protect(&raw, &me, &[], how, &ring)?))
+        Ok(Some(crate::manage::openpgp::protect(
+            &raw,
+            &me,
+            &[],
+            how,
+            &ring,
+        )?))
     }
     /// For a draft to be encrypted: the address it is sealed to and whether
     /// with S/MIME, or `None` when this device has no key of yours for it.
@@ -5201,10 +5539,15 @@ impl Backend {
             return path;
         }
         let mut used: HashSet<String> = std::fs::read_dir(&dir)
-            .map(|e| e.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect())
+            .map(|e| {
+                e.flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_lowercase())
+                    .collect()
+            })
             .unwrap_or_default();
         let target = dir.join(distinct_name(&name.to_string_lossy(), &mut used));
-        let moved = std::fs::rename(&path, &target).or_else(|_| std::fs::copy(&path, &target).map(|_| ()));
+        let moved =
+            std::fs::rename(&path, &target).or_else(|_| std::fs::copy(&path, &target).map(|_| ()));
         match moved {
             Ok(()) => {
                 if let Some(parent) = path.parent() {
@@ -5221,7 +5564,11 @@ impl Backend {
         let dir = self.draft_files(id);
         std::fs::create_dir_all(&dir)?;
         let mut used: HashSet<String> = std::fs::read_dir(&dir)
-            .map(|e| e.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect())
+            .map(|e| {
+                e.flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_lowercase())
+                    .collect()
+            })
             .unwrap_or_default();
         // The name comes from what was pasted (a web page's `data:` URL
         // among them): never a path out of the draft's folder.
@@ -5343,7 +5690,11 @@ impl Backend {
             let local_ids: HashSet<&str> = locals.iter().map(|d| d.id.as_str()).collect();
             let mut found = Vec::new();
             for &uid in &on_server {
-                if claimed_uids.contains(&uid) || tagged.get(&uid).is_some_and(|id| local_ids.contains(id.as_str())) {
+                if claimed_uids.contains(&uid)
+                    || tagged
+                        .get(&uid)
+                        .is_some_and(|id| local_ids.contains(id.as_str()))
+                {
                     continue;
                 }
                 // Too large to open: skipped before it is downloaded, without
@@ -5351,8 +5702,16 @@ impl Backend {
                 if sizes.get(&uid).is_some_and(|&n| n as usize > MAX_MESSAGE) {
                     continue;
                 }
-                let rows = uid_fetch_rows(&mut c.session, &uid.to_string(), "(UID RFC822.SIZE BODY.PEEK[])")?;
-                let Some(raw) = rows.into_iter().find(|r| r.uid == uid).and_then(|r| r.header) else {
+                let rows = uid_fetch_rows(
+                    &mut c.session,
+                    &uid.to_string(),
+                    "(UID RFC822.SIZE BODY.PEEK[])",
+                )?;
+                let Some(raw) = rows
+                    .into_iter()
+                    .find(|r| r.uid == uid)
+                    .and_then(|r| r.header)
+                else {
                     continue;
                 };
                 if raw.len() > MAX_MESSAGE {
@@ -5416,7 +5775,8 @@ impl Backend {
                 // id: mail another app added meanwhile can't be taken for it.
                 let esearch = c.extensions()?.esearch;
                 let copies = draft_copies(&mut c.session, esearch, &d.id, floor)?;
-                let Some(uid) = given.or_else(|| copies.iter().copied().filter(|u| *u > floor).max())
+                let Some(uid) =
+                    given.or_else(|| copies.iter().copied().filter(|u| *u > floor).max())
                 else {
                     bail!(t!("manage-backend-the-server-didnt-keep-the-uploaded"));
                 };
@@ -5444,7 +5804,9 @@ impl Backend {
                     validity: selected.validity,
                     uid,
                 };
-                if !self.finish_draft_upload(d, remote.clone(), fingerprint)? && c.erase(&[uid]).is_err() {
+                if !self.finish_draft_upload(d, remote.clone(), fingerprint)?
+                    && c.erase(&[uid]).is_err()
+                {
                     // Discarded while uploading: its new copy goes too.
                     self.queue_draft_removal(&a.id, remote)?;
                 }
@@ -5461,7 +5823,10 @@ impl Backend {
         {
             let (plain, verdict, _) = crate::manage::smime::open(raw, &self.certificates())
                 .with_context(|| t!("manage-backend-a-draft-on-the-server-is"))?;
-            ensure!(verdict.decrypted, t!("manage-backend-a-draft-on-the-server-couldnt"));
+            ensure!(
+                verdict.decrypted,
+                t!("manage-backend-a-draft-on-the-server-couldnt")
+            );
             let mut d = self.draft_from(a, id, &plain)?;
             d.encrypt = true;
             d.smime = true;
@@ -5472,12 +5837,16 @@ impl Backend {
             let ring = self.keyring();
             let (plain, verdict) = crate::manage::openpgp::open(raw, &ring)
                 .with_context(|| t!("manage-backend-a-draft-on-the-server-is-2"))?;
-            ensure!(verdict.decrypted, t!("manage-backend-a-draft-on-the-server-couldnt"));
+            ensure!(
+                verdict.decrypted,
+                t!("manage-backend-a-draft-on-the-server-couldnt")
+            );
             let mut d = self.draft_from(a, id, &plain)?;
             d.encrypt = true;
             d.encrypt_subject = mailparse::parse_headers(raw).is_ok_and(|(h, _)| {
                 use mailparse::MailHeaderMap;
-                h.get_first_value("Subject").as_deref() == Some(crate::manage::openpgp::HIDDEN_SUBJECT)
+                h.get_first_value("Subject").as_deref()
+                    == Some(crate::manage::openpgp::HIDDEN_SUBJECT)
             });
             return Ok(d);
         }
@@ -5501,8 +5870,14 @@ impl Backend {
         // Its HTML, formatting and all: Picacho's own formatted drafts, and
         // those written in other apps. Picacho's older drafts kept their
         // formatting as Markdown text instead.
-        let format = header(crate::sync::smtp::FORMAT_HEADER).trim().to_ascii_lowercase();
-        let html = if format == "markdown" { None } else { m.html.clone().filter(|h| !h.trim().is_empty()) };
+        let format = header(crate::sync::smtp::FORMAT_HEADER)
+            .trim()
+            .to_ascii_lowercase();
+        let html = if format == "markdown" {
+            None
+        } else {
+            m.html.clone().filter(|h| !h.trim().is_empty())
+        };
         d.formatted = format == "markdown" || html.is_some();
         let mut leaves = Vec::new();
         collect_leaves(&parsed, &mut leaves);
@@ -5511,7 +5886,12 @@ impl Backend {
         let wanted = |leaf: &mailparse::ParsedMail| -> Option<String> {
             let html = lower.as_deref()?;
             let id = leaf.headers.get_first_value("Content-ID")?;
-            let id = id.trim().trim_start_matches('<').trim_end_matches('>').trim().to_lowercase();
+            let id = id
+                .trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .trim()
+                .to_lowercase();
             (!id.is_empty() && html.contains(&format!("cid:{id}"))).then_some(id)
         };
         let mut pictures: Vec<(String, String)> = Vec::new();
@@ -5574,7 +5954,10 @@ impl Backend {
         // A message too large to download whole: just this part, from the
         // server, under the account's lock. One downloaded already needs no
         // lock: saving its attachment waited behind a whole sync.
-        if let Some(attachment) = m.attachments().iter().find(|x| x.part == part && !x.section.is_empty())
+        if let Some(attachment) = m
+            .attachments()
+            .iter()
+            .find(|x| x.part == part && !x.section.is_empty())
             && !self.store.has_raw(&m.id)?
         {
             let lock = self.account_lock(&a.id);
@@ -5591,7 +5974,10 @@ impl Backend {
                 self.fetch_attachment(c, m, &attachment)
             });
         }
-        let raw = self.store.raw(&m.id)?.with_context(|| t!("manage-backend-open-this-message-first"))?;
+        let raw = self
+            .store
+            .raw(&m.id)?
+            .with_context(|| t!("manage-backend-open-this-message-first"))?;
         // Decrypting may read the account's keys: briefly, under its lock.
         let (_, raw) = {
             let lock = self.account_lock(&a.id);
@@ -5616,17 +6002,31 @@ fn draft_html(html: &str, pictures: &[(String, String)]) -> (String, String) {
     use crate::manage::richtext::{Image, html};
     let mut doc = html::parse(html, false);
     for i in 0..doc.blocks.len() {
-        if !doc.blocks[i].runs.iter().any(|r| r.image.as_ref().is_some_and(|i| i.src.len() > 4 && i.src[..4].eq_ignore_ascii_case("cid:"))) {
+        if !doc.blocks[i].runs.iter().any(|r| {
+            r.image
+                .as_ref()
+                .is_some_and(|i| i.src.len() > 4 && i.src[..4].eq_ignore_ascii_case("cid:"))
+        }) {
             continue;
         }
         for run in &mut doc.block_mut(i).runs {
             let Some(image) = &run.image else { continue };
-            let Some(id) = image.src.get(4..).filter(|_| image.src[..4].eq_ignore_ascii_case("cid:")) else {
+            let Some(id) = image
+                .src
+                .get(4..)
+                .filter(|_| image.src[..4].eq_ignore_ascii_case("cid:"))
+            else {
                 continue;
             };
-            let id = percent_encoding::percent_decode_str(id).decode_utf8_lossy().trim().to_lowercase();
+            let id = percent_encoding::percent_decode_str(id)
+                .decode_utf8_lossy()
+                .trim()
+                .to_lowercase();
             if let Some((_, name)) = pictures.iter().find(|(cid, _)| *cid == id) {
-                run.image = Some(std::rc::Rc::new(Image { src: format!("file:{name}"), ..(**image).clone() }));
+                run.image = Some(std::rc::Rc::new(Image {
+                    src: format!("file:{name}"),
+                    ..(**image).clone()
+                }));
             }
         }
     }
@@ -5689,7 +6089,11 @@ pub(crate) fn picture_extension(mime: &str) -> String {
         .take(16)
         .collect::<String>()
         .to_ascii_lowercase();
-    if extension.is_empty() { "png".into() } else { extension }
+    if extension.is_empty() {
+        "png".into()
+    } else {
+        extension
+    }
 }
 fn distinct_name(name: &str, used: &mut std::collections::HashSet<String>) -> String {
     let path = std::path::Path::new(name);
@@ -5710,7 +6114,10 @@ fn distinct_name(name: &str, used: &mut std::collections::HashSet<String>) -> St
 }
 /// A cached message's UIDVALIDITY, from its id (`account:mailbox:validity:uid`).
 fn validity_of(m: &Mail) -> u32 {
-    m.id.rsplit(':').nth(1).and_then(|v| v.parse().ok()).unwrap_or(0)
+    m.id.rsplit(':')
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The length of the original as kept here.
@@ -5726,7 +6133,10 @@ const BURL_FROM: u64 = 1024 * 1024;
 struct TooLargeForSent(u64);
 impl std::fmt::Display for TooLargeForSent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&t!("manage-backend-its-larger-than-the-server-keeps", kb = self.0 / 1024))
+        f.write_str(&t!(
+            "manage-backend-its-larger-than-the-server-keeps",
+            kb = self.0 / 1024
+        ))
     }
 }
 impl std::error::Error for TooLargeForSent {}
@@ -5757,7 +6167,12 @@ static DRAFT_REMOVALS: Mutex<()> = Mutex::new(());
 /// `X-Picacho-Draft` header. The server is asked to search for the header;
 /// one that finds nothing (some don't search arbitrary headers) has the
 /// messages above `floor` read instead, keeping those that carry the id.
-fn draft_copies(session: &mut ImapSession, esearch: bool, id: &str, floor: u32) -> Result<Vec<u32>> {
+fn draft_copies(
+    session: &mut ImapSession,
+    esearch: bool,
+    id: &str,
+    floor: u32,
+) -> Result<Vec<u32>> {
     let header = crate::sync::smtp::DRAFT_HEADER;
     let found = match uid_search_any(session, esearch, &format!("HEADER {header} {}", quote(id)?)) {
         Ok(found) => found,
@@ -5770,10 +6185,14 @@ fn draft_copies(session: &mut ImapSession, esearch: bool, id: &str, floor: u32) 
         return Ok(found);
     }
     // `n:*` always includes the highest UID, even below n.
-    let newer: Vec<u32> = uid_search_any(session, esearch, &format!("UID {}:*", floor.saturating_add(1)))?
-        .into_iter()
-        .filter(|u| *u > floor)
-        .collect();
+    let newer: Vec<u32> = uid_search_any(
+        session,
+        esearch,
+        &format!("UID {}:*", floor.saturating_add(1)),
+    )?
+    .into_iter()
+    .filter(|u| *u > floor)
+    .collect();
     if newer.is_empty() {
         return Ok(vec![]);
     }
@@ -5881,7 +6300,10 @@ mod layout_tests {
                 ..Mail::default()
             });
         }
-        let bare = |id: &str| Mail { id: id.into(), ..Mail::default() };
+        let bare = |id: &str| Mail {
+            id: id.into(),
+            ..Mail::default()
+        };
         let old = b.with_readable(vec![bare("m0")]).remove(0);
         assert!(old.body.is_none() && old.html.is_none());
         assert_eq!(old.snippet, "Secret");
@@ -5983,12 +6405,16 @@ mod layout_tests {
         let path = std::env::temp_dir().join(format!("picacho-keys-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(Store::open(&path)?);
         let b = Backend::new(store.clone());
-        let bo = pgp::composed::SignedPublicKey::from(crate::manage::openpgp::test_key("Bo <bo@example.se>", ""))
-            .to_bytes()?;
+        let bo = pgp::composed::SignedPublicKey::from(crate::manage::openpgp::test_key(
+            "Bo <bo@example.se>",
+            "",
+        ))
+        .to_bytes()?;
         let mut ring = crate::manage::openpgp::Keyring::clone(&b.keyring());
         ring.add_autocrypt("bo@example.se", &bo)?;
         b.set_keyring(ring.clone())?;
-        let kept: crate::manage::openpgp::Keyring = serde_json::from_str(&store.preference(OPENPGP_KEYS).unwrap())?;
+        let kept: crate::manage::openpgp::Keyring =
+            serde_json::from_str(&store.preference(OPENPGP_KEYS).unwrap())?;
         assert_eq!(kept, ring.others_part());
         let again = Backend::new(store);
         assert!(again.keyring().key_for("bo@example.se").is_some());
@@ -6017,7 +6443,6 @@ mod layout_tests {
         assert_eq!(recent.order.len(), recent.found.len());
     }
 
-
     /// Autocrypt 1.1 §2.3 through `learn_autocrypt`: each counted message
     /// updates the sender's peer state, last_seen without a header; an older
     /// header changes neither the state nor the key kept.
@@ -6038,35 +6463,78 @@ mod layout_tests {
             let header = key.map_or(String::new(), |k| {
                 format!(
                     "Autocrypt: addr=ana@example.org;{} keydata={}\r\n",
-                    if mutual { " prefer-encrypt=mutual;" } else { "" },
+                    if mutual {
+                        " prefer-encrypt=mutual;"
+                    } else {
+                        ""
+                    },
                     base64::engine::general_purpose::STANDARD.encode(k)
                 )
             });
-            format!("From: Ana <ana@example.org>\r\nDate: {date}\r\n{header}Subject: x\r\n\r\nhi").into_bytes()
+            format!("From: Ana <ana@example.org>\r\nDate: {date}\r\n{header}Subject: x\r\n\r\nhi")
+                .into_bytes()
         };
-        let peer = || Peer::from_preference(&b.store.preference(&peer_preference_key("ana@example.org")).unwrap_or_default());
-        let kept = || b.keyring().key_for("ana@example.org").map(|k| crate::manage::openpgp::key_fingerprint(&k.to_bytes().unwrap()).unwrap());
+        let peer = || {
+            Peer::from_preference(
+                &b.store
+                    .preference(&peer_preference_key("ana@example.org"))
+                    .unwrap_or_default(),
+            )
+        };
+        let kept = || {
+            b.keyring()
+                .key_for("ana@example.org")
+                .map(|k| crate::manage::openpgp::key_fingerprint(&k.to_bytes().unwrap()).unwrap())
+        };
         b.learn_autocrypt(&mail("Tue, 1 Oct 2024 10:00:00 +0000", Some(&first), true));
         let october = 1_727_776_800;
-        assert_eq!(peer(), Peer { last_seen: october, autocrypt_timestamp: october, mutual: true, fingerprint: key_fingerprint(&first).unwrap() });
+        assert_eq!(
+            peer(),
+            Peer {
+                last_seen: october,
+                autocrypt_timestamp: october,
+                mutual: true,
+                fingerprint: key_fingerprint(&first).unwrap()
+            }
+        );
         assert_eq!(kept(), key_fingerprint(&first));
         assert_eq!(b.keyring().autocrypt, [key_fingerprint(&first).unwrap()]);
         // Both prefer encryption: encrypt; without ours, available.
         use crate::manage::openpgp::Recommendation;
         let to = ["Ana@example.org".to_owned()];
-        assert_eq!(b.autocrypt_recommendation(true, &to, false), Recommendation::Encrypt);
-        assert_eq!(b.autocrypt_recommendation(false, &to, false), Recommendation::Available);
+        assert_eq!(
+            b.autocrypt_recommendation(true, &to, false),
+            Recommendation::Encrypt
+        );
+        assert_eq!(
+            b.autocrypt_recommendation(false, &to, false),
+            Recommendation::Available
+        );
         // Later mail without a header: last_seen only.
         b.learn_autocrypt(&mail("Fri, 1 Nov 2024 10:00:00 +0000", None, false));
-        assert_eq!((peer().last_seen, peer().autocrypt_timestamp), (october + 31 * 86_400, october));
+        assert_eq!(
+            (peer().last_seen, peer().autocrypt_timestamp),
+            (october + 31 * 86_400, october)
+        );
         // Silent for 31 days isn't stale yet.
-        assert_eq!(b.autocrypt_recommendation(true, &to, false), Recommendation::Encrypt);
+        assert_eq!(
+            b.autocrypt_recommendation(true, &to, false),
+            Recommendation::Encrypt
+        );
         // An older message with another key: nothing changes.
-        b.learn_autocrypt(&mail("Sun, 1 Sep 2024 10:00:00 +0000", Some(&second), false));
+        b.learn_autocrypt(&mail(
+            "Sun, 1 Sep 2024 10:00:00 +0000",
+            Some(&second),
+            false,
+        ));
         assert!(peer().mutual);
         assert_eq!(kept(), key_fingerprint(&first));
         // A newer one: its key and preference.
-        b.learn_autocrypt(&mail("Sat, 2 Nov 2024 10:00:00 +0000", Some(&second), false));
+        b.learn_autocrypt(&mail(
+            "Sat, 2 Nov 2024 10:00:00 +0000",
+            Some(&second),
+            false,
+        ));
         assert!(!peer().mutual);
         assert_eq!(peer().fingerprint, key_fingerprint(&second).unwrap());
         assert_eq!(kept(), key_fingerprint(&second));
@@ -6074,7 +6542,10 @@ mod layout_tests {
         b.learn_autocrypt(&mail("Fri, 1 Jan 2100 00:00:00 +0000", None, false));
         assert!(peer().last_seen <= chrono::Utc::now().timestamp());
         // Mail without Autocrypt since, for more than 35 days: stale.
-        assert_eq!(b.autocrypt_recommendation(true, &to, false), Recommendation::Discourage);
+        assert_eq!(
+            b.autocrypt_recommendation(true, &to, false),
+            Recommendation::Discourage
+        );
         // A reset forgets the state and Autocrypt's key; an older message
         // then counts again.
         b.reset_autocrypt_peer("ana@example.org")?;

@@ -36,6 +36,10 @@ const QUIET_DAYS: i64 = 30;
 /// Receipts widget's).
 pub(super) const WIDGET_WIDTH: f32 = 380.;
 
+/// The model parcels are confirmed with, when it is used, and what a
+/// message's parcels are worked out from (`parcels_wanted`).
+type ParcelsWanted = (Option<Arc<Confirmer>>, (usize, usize, bool));
+
 impl MailApp {
     /// Shows the Summary of an account (or All Accounts) in place of its
     /// list and reader. The parcels shown before stay while it looks again.
@@ -216,8 +220,10 @@ impl MailApp {
                     }
                     Err(e) => {
                         this.summary_downloads = None;
-                        this.summary_error =
-                            Some(t!("summary-couldnt-download-shipping-and-receipt-emails", e = format!("{:#}", e)));
+                        this.summary_error = Some(t!(
+                            "summary-couldnt-download-shipping-and-receipt-emails",
+                            e = format!("{:#}", e)
+                        ));
                     }
                 }
                 cx.notify();
@@ -341,9 +347,17 @@ impl MailApp {
         ));
         entries.push(Entry::Separator);
         entries.push(if t.hidden {
-            entry(t!("summary-show-package"), "eye", Action::HideParcel(key, false))
+            entry(
+                t!("summary-show-package"),
+                "eye",
+                Action::HideParcel(key, false),
+            )
         } else {
-            entry(t!("summary-hide-package"), "eye-off", Action::HideParcel(key, true))
+            entry(
+                t!("summary-hide-package"),
+                "eye-off",
+                Action::HideParcel(key, true),
+            )
         });
         entries
     }
@@ -448,9 +462,11 @@ impl MailApp {
             .on_click(|_, _, cx| cx.stop_propagation())
             // Escape typed in the field reaches here as the field's own
             // action, not the window's Close: it leaves the value as it was.
-            .on_action(cx.listener(|this, _: &gpui_component::input::Escape, w, cx| {
-                this.cancel_parcel_edit(w, cx);
-            }))
+            .on_action(
+                cx.listener(|this, _: &gpui_component::input::Escape, w, cx| {
+                    this.cancel_parcel_edit(w, cx);
+                }),
+            )
             .child(
                 Input::new(&self.parcel_input)
                     .appearance(false)
@@ -476,7 +492,8 @@ impl MailApp {
             self.parcel_search.update(cx, |s, cx| s.focus(w, cx));
             self.load_parcel_texts(cx);
         } else {
-            self.parcel_search.update(cx, |s, cx| s.set_value("", w, cx));
+            self.parcel_search
+                .update(cx, |s, cx| s.set_value("", w, cx));
             self.focus.focus(w, cx);
         }
         cx.notify();
@@ -591,12 +608,19 @@ impl MailApp {
                 })
                 .collect()
         });
-        found.iter().filter_map(|&(i, e)| Some((*listed.get(i)?, e))).collect()
+        found
+            .iter()
+            .filter_map(|&(i, e)| Some((*listed.get(i)?, e)))
+            .collect()
     }
     /// What a search's results depend on, as one number: the query, the
     /// listed items (each by what changes when it does), and the emails'
     /// text loaded so far.
-    pub(super) fn search_key<T: std::hash::Hash>(&self, query: &str, items: impl Iterator<Item = T>) -> u64 {
+    pub(super) fn search_key<T: std::hash::Hash>(
+        &self,
+        query: &str,
+        items: impl Iterator<Item = T>,
+    ) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         query.hash(&mut h);
@@ -621,14 +645,18 @@ impl MailApp {
             return found.clone();
         }
         let found = Rc::new(search());
-        self.search_cache.borrow_mut().insert(name, (key, found.clone()));
+        self.search_cache
+            .borrow_mut()
+            .insert(name, (key, found.clone()));
         found
     }
 
     /// The Summary's parcels as listed: without the hidden, unless they
     /// are asked for on the Packages page.
     pub(super) fn listed_parcels(&self, with_hidden: bool) -> impl Iterator<Item = &Tracked> {
-        self.summary.iter().filter(move |t| with_hidden || !t.hidden)
+        self.summary
+            .iter()
+            .filter(move |t| with_hidden || !t.hidden)
     }
 
     /// The Summary row under an account's (or All Accounts') Inbox in the
@@ -872,9 +900,10 @@ impl MailApp {
                     )
                     .children(self.packages_count(packages)),
             )
-            .children(self.summary_download_status(true, cx).map(|status| {
-                div().px_3().pt_2().child(status).into_any_element()
-            }))
+            .children(
+                self.summary_download_status(true, cx)
+                    .map(|status| div().px_3().pt_2().child(status).into_any_element()),
+            )
             .when(packages == 0, |d| {
                 d.child(
                     div()
@@ -913,13 +942,17 @@ impl MailApp {
                         .border_color(rgb(c.border))
                         .flex()
                         .items_center()
-                        .child(div().flex_1().text_size(px(11.)).text_color(rgb(c.muted)).child(
-                            if packages > shown {
-                                t!("summary-of", shown = shown, packages = packages)
-                            } else {
-                                String::new()
-                            },
-                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(11.))
+                                .text_color(rgb(c.muted))
+                                .child(if packages > shown {
+                                    t!("summary-of", shown = shown, packages = packages)
+                                } else {
+                                    String::new()
+                                }),
+                        )
                         .child(self.summary_link(
                             "summary-view-more",
                             t!("summary-view-more"),
@@ -943,7 +976,11 @@ impl MailApp {
                 .text_size(px(12.))
                 .text_color(rgb(c.muted))
                 .child(if active > 0 {
-                    t!("summary-on-the-way-in-all", active = active, packages = packages)
+                    t!(
+                        "summary-on-the-way-in-all",
+                        active = active,
+                        packages = packages
+                    )
                 } else {
                     t!("summary-in-all", packages = packages)
                 })
@@ -976,7 +1013,9 @@ impl MailApp {
         } else {
             detail.push(date_full(t.updated));
         }
-        let account = all.then(|| self.account_name(&t.latest().account)).flatten();
+        let account = all
+            .then(|| self.account_name(&t.latest().account))
+            .flatten();
         let key = p.key();
         div()
             .id(SharedString::from(format!("summary-widget-package-{i}")))
@@ -999,7 +1038,11 @@ impl MailApp {
                 this.handle(Action::OpenParcel(key.clone()), w, cx)
             }))
             .child(icon_el(
-                if delivered { "package-check" } else { "package" },
+                if delivered {
+                    "package-check"
+                } else {
+                    "package"
+                },
                 16.,
                 if delivered { c.muted } else { c.accent },
             ))
@@ -1113,11 +1156,11 @@ impl MailApp {
                         .max_w(px(420.))
                         // Escape typed in the field reaches here as the
                         // field's own action, not the window's Close.
-                        .on_action(cx.listener(
-                            |this, _: &gpui_component::input::Escape, w, cx| {
+                        .on_action(
+                            cx.listener(|this, _: &gpui_component::input::Escape, w, cx| {
                                 this.handle(Action::SearchParcels(false), w, cx)
-                            },
-                        ))
+                            }),
+                        )
                         .child(field(
                             Input::new(&self.parcel_search)
                                 .prefix(icon_el("search", 13., c.muted))
@@ -1149,13 +1192,17 @@ impl MailApp {
     fn packages_footer(&self) -> AnyElement {
         let c = self.colors();
         div()
-                    .text_size(px(12.))
-                    .text_color(rgb(c.muted))
-                    .child(t!(
-                        "summary-found-in-emails-on-this-device",
-                        shown = fmt_count(self.summary_scanned),
-                        model = if self.find_parcels && self.parcel_model.is_some() { "on" } else { "off" }
-                    ))
+            .text_size(px(12.))
+            .text_color(rgb(c.muted))
+            .child(t!(
+                "summary-found-in-emails-on-this-device",
+                shown = fmt_count(self.summary_scanned),
+                model = if self.find_parcels && self.parcel_model.is_some() {
+                    "on"
+                } else {
+                    "off"
+                }
+            ))
             .into_any_element()
     }
 
@@ -1167,7 +1214,11 @@ impl MailApp {
         div()
             .id("summary-search-button")
             .debug_selector(|| "summary-search-button".into())
-            .size(px(if self.mobile.on { super::mobile::TOUCH } else { 26. }))
+            .size(px(if self.mobile.on {
+                super::mobile::TOUCH
+            } else {
+                26.
+            }))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -1176,18 +1227,26 @@ impl MailApp {
             .cursor_pointer()
             .when(open, |d| d.bg(rgb(c.soft)))
             .hover(move |s| s.bg(rgb(c.border)))
-            .child(icon_el("search", 14., if open { c.accent } else { c.muted }))
+            .child(icon_el(
+                "search",
+                14.,
+                if open { c.accent } else { c.muted },
+            ))
             .tooltip(|w, cx| Tooltip::new(t!("summary-search-packages")).build(w, cx))
-            .on_click(cx.listener(move |this, _, w, cx| {
-                this.handle(Action::SearchParcels(!open), w, cx)
-            }))
+            .on_click(
+                cx.listener(move |this, _, w, cx| this.handle(Action::SearchParcels(!open), w, cx)),
+            )
             .into_any_element()
     }
 
     /// How far downloading shipping mail has got, or why it stopped.
     /// `compact` in the Packages widget: said shortly, as it is narrow.
     /// Either way the words wrap rather than run past the Stop link.
-    pub(super) fn summary_download_status(&self, compact: bool, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn summary_download_status(
+        &self,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let c = self.colors();
         if let Some((done, total)) = self.summary_downloads {
             let done = fmt_count(done);
@@ -1213,7 +1272,11 @@ impl MailApp {
                             .child(if compact {
                                 t!("summary-downloading-emails-of", done = done, total = total)
                             } else {
-                                t!("summary-downloading-shipping-and-receipt-emails-to", done = done, total = total)
+                                t!(
+                                    "summary-downloading-shipping-and-receipt-emails-to",
+                                    done = done,
+                                    total = total
+                                )
                             }),
                     )
                     .child(self.summary_link(
@@ -1269,32 +1332,33 @@ impl MailApp {
     /// What the Packages page shows when it lists no parcel.
     fn packages_empty(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
-            let searched = self.parcel_query(cx).is_some()
-                && self.listed_parcels(self.summary_show_hidden).next().is_some();
-            div()
-                .id("summary-packages-empty")
-                .debug_selector(|| "summary-packages-empty".into())
-                .py_6()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .rounded(px(10.))
-                .border_1()
-                .border_color(rgb(c.border))
-                .text_size(px(13.))
-                .text_color(rgb(c.muted))
-                .child(icon_el("package", 28., c.border))
-                .child(
-                    if searched {
-                        t!("summary-no-packages-match-your-search")
-                    } else if self.summary_loading || self.summary_downloads.is_some() {
-                        t!("summary-looking-through-your-mail-for-packages")
-                    } else {
-                        t!("summary-no-packages-in-this-mail")
-                    },
-                )
-                .into_any_element()
+        let searched = self.parcel_query(cx).is_some()
+            && self
+                .listed_parcels(self.summary_show_hidden)
+                .next()
+                .is_some();
+        div()
+            .id("summary-packages-empty")
+            .debug_selector(|| "summary-packages-empty".into())
+            .py_6()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(rgb(c.border))
+            .text_size(px(13.))
+            .text_color(rgb(c.muted))
+            .child(icon_el("package", 28., c.border))
+            .child(if searched {
+                t!("summary-no-packages-match-your-search")
+            } else if self.summary_loading || self.summary_downloads.is_some() {
+                t!("summary-looking-through-your-mail-for-packages")
+            } else {
+                t!("summary-no-packages-in-this-mail")
+            })
+            .into_any_element()
     }
 
     /// A Summary page that lists many rows (Packages, Receipts): its top,
@@ -1315,9 +1379,12 @@ impl MailApp {
         let total = count + 2;
         let state = {
             let mut lists = self.summary_lists.borrow_mut();
-            let (state, known) = lists
-                .entry(name)
-                .or_insert_with(|| (ListState::new(total, ListAlignment::Top, px(600.)), u64::MAX));
+            let (state, known) = lists.entry(name).or_insert_with(|| {
+                (
+                    ListState::new(total, ListAlignment::Top, px(600.)),
+                    u64::MAX,
+                )
+            });
             if state.item_count() != total {
                 state.reset(total);
                 *known = key;
@@ -1335,14 +1402,20 @@ impl MailApp {
                 let item = match i {
                     0 => SummaryItem::Header,
                     i if i == total - 1 => SummaryItem::Footer,
-                    i => SummaryItem::Row { i: i - 1, first: i == 1, last: i == total - 2 },
+                    i => SummaryItem::Row {
+                        i: i - 1,
+                        first: i == 1,
+                        last: i == total - 2,
+                    },
                 };
                 row(this, item, cx)
             })
         })
         .with_sizing_behavior(ListSizingBehavior::Auto)
         .size_full();
-        super::panes::scroll_frame(list, &scroll).size_full().into_any_element()
+        super::panes::scroll_frame(list, &scroll)
+            .size_full()
+            .into_any_element()
     }
 
     /// The Packages page, its parcels virtualized (see `summary_list`).
@@ -1359,14 +1432,29 @@ impl MailApp {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             for (t, in_email) in &shown {
-                (t.parcel.key(), t.updated, t.history.len(), &t.name, &t.sender, in_email, t.hidden).hash(&mut h);
+                (
+                    t.parcel.key(),
+                    t.updated,
+                    t.history.len(),
+                    &t.name,
+                    &t.sender,
+                    in_email,
+                    t.hidden,
+                )
+                    .hash(&mut h);
             }
             shown.is_empty().hash(&mut h);
             let mut open: Vec<&String> = self.summary_expanded.iter().collect();
             open.sort();
             open.hash(&mut h);
             format!("{:?}", self.parcel_editing).hash(&mut h);
-            (self.summary_search, self.parcel_texts_loading, self.summary_downloads, self.summary_scanned).hash(&mut h);
+            (
+                self.summary_search,
+                self.parcel_texts_loading,
+                self.summary_downloads,
+                self.summary_scanned,
+            )
+                .hash(&mut h);
             (self.dark, self.summary_show_hidden).hash(&mut h);
             h.finish()
         };
@@ -1374,12 +1462,21 @@ impl MailApp {
             let all = this.account.as_deref() == Some(fwd::ALL_MAIL);
             match item {
                 SummaryItem::Header => this.packages_header(cx),
-                SummaryItem::Footer => div().pt_3().child(this.packages_footer()).into_any_element(),
+                SummaryItem::Footer => div()
+                    .pt_3()
+                    .child(this.packages_footer())
+                    .into_any_element(),
                 SummaryItem::Row { i, first, last } => {
                     let rows = this.summary_rows.borrow().clone();
                     // None to list: the one row says why (it has its own border).
-                    let Some((t, in_email)) = rows.get(i).and_then(|&(at, e)| Some((this.summary.get(at)?, e))) else {
-                        return div().pt_3().child(this.packages_empty(cx)).into_any_element();
+                    let Some((t, in_email)) = rows
+                        .get(i)
+                        .and_then(|&(at, e)| Some((this.summary.get(at)?, e)))
+                    else {
+                        return div()
+                            .pt_3()
+                            .child(this.packages_empty(cx))
+                            .into_any_element();
                     };
                     let row = this.package(i, t, all, in_email, cx);
                     this.card_edge(row, first, last)
@@ -1859,7 +1956,11 @@ impl MailApp {
     pub(super) fn found_parcels(&self, m: &Mail) -> Rc<Vec<Parcel>> {
         match self.parcels_wanted(m) {
             Some((None, key)) => self.parcels_now(m, key),
-            Some((Some(_), key)) => self.parcels_found.borrow().get(&m.id, &key).unwrap_or_default(),
+            Some((Some(_), key)) => self
+                .parcels_found
+                .borrow()
+                .get(&m.id, &key)
+                .unwrap_or_default(),
             None => Rc::default(),
         }
     }
@@ -1878,18 +1979,29 @@ impl MailApp {
             return Rc::default();
         }
         let id = m.id.clone();
-        let (subject, body, html, date) = (m.subject.clone(), m.body.clone().unwrap_or_default(), m.html.clone(), m.date);
+        let (subject, body, html, date) = (
+            m.subject.clone(),
+            m.body.clone().unwrap_or_default(),
+            m.html.clone(),
+            m.date,
+        );
         self.infer(
             cx,
             move || parcels::find(&subject, &body, html.as_deref(), date, Some(&model)),
-            move |this, found| this.parcels_found.borrow_mut().finish(&id, key, found.unwrap_or_default()),
+            move |this, found| {
+                this.parcels_found
+                    .borrow_mut()
+                    .finish(&id, key, found.unwrap_or_default())
+            },
         );
         Rc::default()
     }
     /// For `found_parcels`: the model, when it is used, and what the parcels
     /// in `m` are worked out from; None where none are looked for.
-    fn parcels_wanted(&self, m: &Mail) -> Option<(Option<Arc<Confirmer>>, (usize, usize, bool))> {
-        if matches!(m.folder, Folder::Sent | Folder::Drafts) || (m.body.is_none() && m.html.is_none()) {
+    fn parcels_wanted(&self, m: &Mail) -> Option<ParcelsWanted> {
+        if matches!(m.folder, Folder::Sent | Folder::Drafts)
+            || (m.body.is_none() && m.html.is_none())
+        {
             return None;
         }
         let model = self.parcel_model.clone().filter(|_| self.find_parcels);
@@ -1903,10 +2015,16 @@ impl MailApp {
         if let Some(found) = self.parcels_found.borrow().get(&m.id, &key) {
             return found;
         }
-        let found = parcels::find(&m.subject, m.body.as_deref().unwrap_or_default(), m.html.as_deref(), m.date, None);
+        let found = parcels::find(
+            &m.subject,
+            m.body.as_deref().unwrap_or_default(),
+            m.html.as_deref(),
+            m.date,
+            None,
+        );
         let mut cache = self.parcels_found.borrow_mut();
         cache.start(&m.id, &key);
-        cache.finish(&m.id, key.clone(), found);
+        cache.finish(&m.id, key, found);
         cache.get(&m.id, &key).unwrap_or_default()
     }
 
@@ -1923,7 +2041,10 @@ impl MailApp {
                 let mut text = if p.tracking_number.is_empty() {
                     p.title()
                 } else {
-                    t!("summary-tracking-number", tracking_number = p.tracking_number)
+                    t!(
+                        "summary-tracking-number",
+                        tracking_number = p.tracking_number
+                    )
                 };
                 if let Some(carrier) = &p.carrier {
                     text.push_str(&format!(" · {carrier}"));
@@ -2009,7 +2130,10 @@ fn parcel_matches(
             .filter_map(|e| texts.get(&e.sighting.mail_id))
             .any(|text| text.contains(w))
     };
-    words.iter().all(|w| fields.contains(w) || said(w)).then_some(true)
+    words
+        .iter()
+        .all(|w| fields.contains(w) || said(w))
+        .then_some(true)
 }
 
 /// Whether a parcel not delivered has had no news for `QUIET_DAYS`.

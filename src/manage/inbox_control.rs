@@ -29,17 +29,29 @@ use std::collections::BTreeSet;
 
 pub const PREFERENCE: &str = "inbox-control";
 
-/// Whether `address` is `entry`: the same address, or within `entry`'s
-/// `@domain` (or a subdomain of it). Both lowercase.
-fn covers(entry: &str, address: &str) -> bool {
-    if entry.is_empty() || address.is_empty() {
+/// Whether a list holds an entry for `address` (lowercase): the same
+/// address, or an `@domain` it is within (or under). `has` tells for one
+/// entry; asked for the address itself, then `@domain` for its
+/// domain and each domain it is under. A few lookups, rather than going
+/// through every entry (and making a string for each) per message.
+fn listed(address: &str, has: impl Fn(&str) -> bool) -> bool {
+    if address.is_empty() {
         return false;
     }
-    match entry.strip_prefix('@') {
-        Some(domain) => address
-            .rsplit_once('@')
-            .is_some_and(|(_, d)| d == domain || d.ends_with(&format!(".{domain}"))),
-        None => entry == address,
+    if has(address) {
+        return true;
+    }
+    let Some((_, mut domain)) = address.rsplit_once('@') else {
+        return false;
+    };
+    loop {
+        if !domain.is_empty() && has(&format!("@{domain}")) {
+            return true;
+        }
+        match domain.split_once('.') {
+            Some((_, parent)) => domain = parent,
+            None => return false,
+        }
     }
 }
 
@@ -281,7 +293,7 @@ impl InboxControl {
             return false;
         }
         let address = address.trim().to_lowercase();
-        self.vips.iter().any(|v| covers(v, &address))
+        listed(&address, |entry| self.vips.iter().any(|v| v == entry))
     }
     /// Makes `address` (or `@domain`) a VIP, or no longer one when it is.
     /// Returns whether it is one now; `None` for text that is neither.
@@ -310,7 +322,7 @@ impl InboxControl {
     /// Whether `address` was approved, by itself or by its domain.
     pub fn approved(&self, address: &str) -> bool {
         let address = address.trim().to_lowercase();
-        self.screener.approved.iter().any(|a| covers(a, &address))
+        listed(&address, |entry| self.screener.approved.contains(entry))
     }
     /// Lets mail from `address` (or `@domain`) into the inbox.
     pub fn approve(&mut self, address: &str) -> bool {

@@ -130,71 +130,105 @@ fn install_plasmoids(data: &std::path::Path) -> std::io::Result<()> {
     let files: &[(&str, &[u8])] = &[
         (
             "plasma/plasmoids/tech.pinal.picacho.inbox/metadata.json",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/metadata.json"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/metadata.json"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.inbox/contents/config/main.xml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/config/main.xml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/config/main.xml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.inbox/contents/config/config.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/config/config.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/config/config.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.inbox/contents/ui/configGeneral.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/ui/configGeneral.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/ui/configGeneral.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.inbox/contents/ui/main.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/ui/main.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.inbox/contents/ui/main.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.calendar/metadata.json",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.calendar/metadata.json"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.calendar/metadata.json"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.calendar/contents/ui/main.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.calendar/contents/ui/main.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.calendar/contents/ui/main.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.packages/metadata.json",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.packages/metadata.json"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.packages/metadata.json"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.packages/contents/config/main.xml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/config/main.xml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/config/main.xml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.packages/contents/config/config.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/config/config.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/config/config.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.packages/contents/ui/configGeneral.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/ui/configGeneral.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/ui/configGeneral.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.packages/contents/ui/main.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/ui/main.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.packages/contents/ui/main.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.receipts/metadata.json",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/metadata.json"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/metadata.json"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.receipts/contents/config/main.xml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/config/main.xml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/config/main.xml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.receipts/contents/config/config.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/config/config.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/config/config.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.receipts/contents/ui/configGeneral.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/ui/configGeneral.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/ui/configGeneral.qml"
+            ),
         ),
         (
             "plasma/plasmoids/tech.pinal.picacho.receipts/contents/ui/main.qml",
-            include_bytes!("../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/ui/main.qml"),
+            include_bytes!(
+                "../../packaging/linux/plasmoids/tech.pinal.picacho.receipts/contents/ui/main.qml"
+            ),
         ),
     ];
     for (rel, bytes) in files {
@@ -214,7 +248,10 @@ fn named(metadata: &[u8]) -> Vec<u8> {
     let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(metadata) else {
         return metadata.to_vec();
     };
-    let id = json["KPlugin"]["Id"].as_str().unwrap_or_default().to_owned();
+    let id = json["KPlugin"]["Id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let Some(words) = plasmoid_words(&id) else {
         return metadata.to_vec();
     };
@@ -237,10 +274,30 @@ fn named(metadata: &[u8]) -> Vec<u8> {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn plasmoid_words(id: &str) -> Option<fn() -> (&'static str, &'static str)> {
     Some(match id {
-        "tech.pinal.picacho.inbox" => || (t!("widgets-plasmoid-inbox"), t!("widgets-plasmoid-inbox-about")),
-        "tech.pinal.picacho.calendar" => || (t!("widgets-plasmoid-calendar"), t!("widgets-plasmoid-calendar-about")),
-        "tech.pinal.picacho.packages" => || (t!("widgets-plasmoid-packages"), t!("widgets-plasmoid-packages-about")),
-        "tech.pinal.picacho.receipts" => || (t!("widgets-plasmoid-receipts"), t!("widgets-plasmoid-receipts-about")),
+        "tech.pinal.picacho.inbox" => || {
+            (
+                t!("widgets-plasmoid-inbox"),
+                t!("widgets-plasmoid-inbox-about"),
+            )
+        },
+        "tech.pinal.picacho.calendar" => || {
+            (
+                t!("widgets-plasmoid-calendar"),
+                t!("widgets-plasmoid-calendar-about"),
+            )
+        },
+        "tech.pinal.picacho.packages" => || {
+            (
+                t!("widgets-plasmoid-packages"),
+                t!("widgets-plasmoid-packages-about"),
+            )
+        },
+        "tech.pinal.picacho.receipts" => || {
+            (
+                t!("widgets-plasmoid-receipts"),
+                t!("widgets-plasmoid-receipts-about"),
+            )
+        },
         _ => return None,
     })
 }
@@ -295,8 +352,10 @@ mod tests {
     #[test]
     fn plasmoids_are_named_as_their_metadata_names_them() {
         for widget in ["inbox", "calendar", "packages", "receipts"] {
-            let path = format!("packaging/linux/plasmoids/tech.pinal.picacho.{widget}/metadata.json");
-            let file = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path)).unwrap();
+            let path =
+                format!("packaging/linux/plasmoids/tech.pinal.picacho.{widget}/metadata.json");
+            let file = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path))
+                .unwrap();
             let json: serde_json::Value = serde_json::from_slice(&super::named(&file)).unwrap();
             let id = json["KPlugin"]["Id"].as_str().unwrap();
             let (name, about) = crate::i18n::in_source(super::plasmoid_words(id).unwrap());
@@ -309,7 +368,9 @@ mod tests {
     fn localized_keys_are_one_line_each() {
         let keys = super::localized_keys();
         assert!(
-            keys.starts_with("GenericName=Email Client\nComment=Fast, native email for every inbox you have\n"),
+            keys.starts_with(
+                "GenericName=Email Client\nComment=Fast, native email for every inbox you have\n"
+            ),
             "{keys}"
         );
         assert!(

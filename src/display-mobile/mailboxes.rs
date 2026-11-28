@@ -69,7 +69,11 @@ impl MailApp {
     }
 
     /// Every account (and view) with its folders, then Add Account.
-    fn mobile_mailbox_sections(&self, mut body: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+    fn mobile_mailbox_sections(
+        &self,
+        mut body: Stateful<Div>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
         // The workspace on, to switch from, once there's one.
         if !self.workspaces.list.is_empty() {
@@ -135,7 +139,9 @@ impl MailApp {
                     None,
                     true,
                     false,
-                    super::chrome::push(Action::Control(inbox_control::ControlAction::Lens(inbox_control::Lens::Vips))),
+                    super::chrome::push(Action::Control(inbox_control::ControlAction::Lens(
+                        inbox_control::Lens::Vips,
+                    ))),
                     cx,
                 )
                 .into_any_element(),
@@ -150,7 +156,9 @@ impl MailApp {
                     None,
                     true,
                     false,
-                    super::chrome::push(Action::Control(inbox_control::ControlAction::Lens(inbox_control::Lens::Screener))),
+                    super::chrome::push(Action::Control(inbox_control::ControlAction::Lens(
+                        inbox_control::Lens::Screener,
+                    ))),
                     cx,
                 )
                 .into_any_element(),
@@ -579,7 +587,11 @@ impl MailApp {
         } else if d.total > 0 && d.missing > 0 {
             (
                 true,
-                t!("mobile-mailboxes-downloading-of", done = fmt_count(d.total - d.missing), total = fmt_count(d.total)),
+                t!(
+                    "mobile-mailboxes-downloading-of",
+                    done = fmt_count(d.total - d.missing),
+                    total = fmt_count(d.total)
+                ),
             )
         } else if !self.unreachable_accounts().is_empty() {
             (false, t!("mobile-mailboxes-offline").to_owned())
@@ -588,7 +600,11 @@ impl MailApp {
             (
                 false,
                 if unread > 0 {
-                    t!("mobile-mailboxes-unread", shown = fmt_count(unread), count = unread)
+                    t!(
+                        "mobile-mailboxes-unread",
+                        shown = fmt_count(unread),
+                        count = unread
+                    )
                 } else {
                     t!("mobile-mailboxes-up-to-date").to_owned()
                 },
@@ -608,7 +624,11 @@ impl MailApp {
             } else {
                 "chevron-right"
             },
-            if open { t!("mobile-mailboxes-hide-folders") } else { t!("mobile-mailboxes-show-folders") },
+            if open {
+                t!("mobile-mailboxes-hide-folders")
+            } else {
+                t!("mobile-mailboxes-show-folders")
+            },
             act(Action::ToggleAccount(id.to_owned())),
             cx,
         )

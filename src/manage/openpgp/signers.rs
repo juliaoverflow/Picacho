@@ -44,7 +44,10 @@ pub(super) struct Signers<'k> {
 /// (see `unrevoked` and `usable_subkeys`): one that was revoked or has
 /// expired is unknown, not a failure, as what it signed may well predate
 /// that.
-pub(super) fn signers<'k>(signature: &pgp::packet::Signature, public: &'k [SignedPublicKey]) -> Signers<'k> {
+pub(super) fn signers<'k>(
+    signature: &pgp::packet::Signature,
+    public: &'k [SignedPublicKey],
+) -> Signers<'k> {
     // RFC 9580 §5.2.3.35: the fingerprint names the key exactly; the key
     // ID (§5.2.3.12), 64 bits of it, only hints, and many signatures by
     // older apps carry nothing else.
@@ -66,7 +69,10 @@ pub(super) fn signers<'k>(signature: &pgp::packet::Signature, public: &'k [Signe
     let mut named = Vec::new();
     for key in public {
         let primary = names(Verifier::Primary(&key.primary_key));
-        let subkey = key.public_subkeys.iter().any(|sub| names(Verifier::Subkey(&sub.key)));
+        let subkey = key
+            .public_subkeys
+            .iter()
+            .any(|sub| names(Verifier::Subkey(&sub.key)));
         if !(primary || subkey) || unrevoked(std::slice::from_ref(key)).next().is_none() {
             continue;
         }
@@ -80,7 +86,10 @@ pub(super) fn signers<'k>(signature: &pgp::packet::Signature, public: &'k [Signe
         }
     }
     if !named.is_empty() {
-        return Signers { keys: named, named: true };
+        return Signers {
+            keys: named,
+            named: true,
+        };
     }
     let mut all = Vec::new();
     for key in unrevoked(public) {
@@ -89,7 +98,10 @@ pub(super) fn signers<'k>(signature: &pgp::packet::Signature, public: &'k [Signe
             all.push((key, Verifier::Subkey(&sub.key)));
         }
     }
-    Signers { keys: all, named: false }
+    Signers {
+        keys: all,
+        named: false,
+    }
 }
 
 /// The verdict on `signature`, made from `public` (see `signers`), where
@@ -109,7 +121,11 @@ pub(super) fn verdict(
         return Signature::Bad;
     }
     let signers = signers(signature, public);
-    let made_by = signers.keys.iter().find(|(_, verifier)| verifies(*verifier)).map(|(key, _)| *key);
+    let made_by = signers
+        .keys
+        .iter()
+        .find(|(_, verifier)| verifies(*verifier))
+        .map(|(key, _)| *key);
     judged(signature, &signers, made_by, from)
 }
 
@@ -135,7 +151,9 @@ pub(super) fn judged(
 mod tests {
     use super::super::{check, test_key};
     use super::*;
-    use pgp::composed::{ArmorOptions, Deserializable as _, DetachedSignature, SignedSecretKey, SubpacketConfig};
+    use pgp::composed::{
+        ArmorOptions, Deserializable as _, DetachedSignature, SignedSecretKey, SubpacketConfig,
+    };
     use pgp::crypto::hash::HashAlgorithm;
     use pgp::packet::{Subpacket, SubpacketData};
     use pgp::types::{KeyDetails, Password, Timestamp};
@@ -153,7 +171,9 @@ mod tests {
     /// A detached signature by `k`'s signing subkey with only `issuer` as
     /// its issuer subpackets (hashed, as RFC 9580 §5.2.3.35 asks).
     fn signed_with(k: &SignedSecretKey, issuer: Vec<SubpacketData>, content: &[u8]) -> String {
-        let mut hashed = vec![Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::now())).unwrap()];
+        let mut hashed = vec![
+            Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::now())).unwrap(),
+        ];
         hashed.extend(issuer.into_iter().map(|d| Subpacket::regular(d).unwrap()));
         DetachedSignature::sign_binary_data_with_subpackets(
             rand08::thread_rng(),
@@ -161,7 +181,10 @@ mod tests {
             &Password::empty(),
             HashAlgorithm::Sha256,
             content,
-            SubpacketConfig::UserDefined { hashed, unhashed: vec![] },
+            SubpacketConfig::UserDefined {
+                hashed,
+                unhashed: vec![],
+            },
         )
         .unwrap()
         .to_armored_string(ArmorOptions::default())
@@ -169,7 +192,9 @@ mod tests {
     }
 
     fn public(keys: &[&SignedSecretKey]) -> Vec<SignedPublicKey> {
-        keys.iter().map(|k| SignedPublicKey::from((*k).clone())).collect()
+        keys.iter()
+            .map(|k| SignedPublicKey::from((*k).clone()))
+            .collect()
     }
 
     /// RFC 9580 §5.2.3.35 then §5.2.3.12: the signer is found by the Issuer
@@ -181,11 +206,22 @@ mod tests {
         let ring = public(&[&cy, &ana]);
         let sub = signing_key(&ana);
         let good = Signature::Good("Ana <ana@example.org>".into());
-        let by_fingerprint = signed_with(&ana, vec![SubpacketData::IssuerFingerprint(sub.fingerprint())], CONTENT);
-        let by_id = signed_with(&ana, vec![SubpacketData::IssuerKeyId(sub.legacy_key_id())], CONTENT);
+        let by_fingerprint = signed_with(
+            &ana,
+            vec![SubpacketData::IssuerFingerprint(sub.fingerprint())],
+            CONTENT,
+        );
+        let by_id = signed_with(
+            &ana,
+            vec![SubpacketData::IssuerKeyId(sub.legacy_key_id())],
+            CONTENT,
+        );
         let anonymous = signed_with(&ana, vec![], CONTENT);
         for armored in [&by_fingerprint, &by_id, &anonymous] {
-            assert_eq!(check(armored, CONTENT, &ring, Some("ana@example.org")), good);
+            assert_eq!(
+                check(armored, CONTENT, &ring, Some("ana@example.org")),
+                good
+            );
         }
         // Only the named key is tried.
         let (parsed, _) = DetachedSignature::from_string(&by_fingerprint).unwrap();
@@ -200,8 +236,14 @@ mod tests {
         let changed = b"Content-Type: text/plain\r\n\r\nMeet at nine.";
         assert_eq!(check(&by_fingerprint, changed, &ring, None), Signature::Bad);
         assert_eq!(check(&by_id, changed, &ring, None), Signature::Bad);
-        assert_eq!(check(&anonymous, changed, &ring, None), Signature::UnknownKey);
-        assert_eq!(check(&by_fingerprint, CONTENT, &public(&[&cy]), None), Signature::UnknownKey);
+        assert_eq!(
+            check(&anonymous, changed, &ring, None),
+            Signature::UnknownKey
+        );
+        assert_eq!(
+            check(&by_fingerprint, CONTENT, &public(&[&cy]), None),
+            Signature::UnknownKey
+        );
     }
 
     /// A signature made with a broken hash (SHA-1, MD5, RIPEMD-160), or past
@@ -217,18 +259,27 @@ mod tests {
             .can_sign(true)
             .can_encrypt(EncryptionCaps::None)
             .primary_user_id("Ana <ana@example.org>".into());
-        let ana = params.build().unwrap().generate(rand08::thread_rng()).unwrap();
+        let ana = params
+            .build()
+            .unwrap()
+            .generate(rand08::thread_rng())
+            .unwrap();
         let ring = public(&[&ana]);
         let key = &ana.primary_key;
         let made = |hash: HashAlgorithm, created: u32, lasts: Option<u32>| {
             let mut hashed = vec![
-                Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::from_secs(created))).unwrap(),
+                Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::from_secs(
+                    created,
+                )))
+                .unwrap(),
                 Subpacket::regular(SubpacketData::IssuerFingerprint(key.fingerprint())).unwrap(),
             ];
             if let Some(lasts) = lasts {
                 hashed.push(
-                    Subpacket::regular(SubpacketData::SignatureExpirationTime(pgp::types::Duration::from_secs(lasts)))
-                        .unwrap(),
+                    Subpacket::regular(SubpacketData::SignatureExpirationTime(
+                        pgp::types::Duration::from_secs(lasts),
+                    ))
+                    .unwrap(),
                 );
             }
             DetachedSignature::sign_binary_data_with_subpackets(
@@ -237,7 +288,10 @@ mod tests {
                 &Password::empty(),
                 hash,
                 CONTENT,
-                SubpacketConfig::UserDefined { hashed, unhashed: vec![] },
+                SubpacketConfig::UserDefined {
+                    hashed,
+                    unhashed: vec![],
+                },
             )
             .unwrap()
             .to_armored_string(ArmorOptions::default())
@@ -245,11 +299,49 @@ mod tests {
         };
         let now = Timestamp::now().as_secs();
         let good = Signature::Good("Ana <ana@example.org>".into());
-        assert_eq!(check(&made(HashAlgorithm::Sha256, now, None), CONTENT, &ring, None), good);
-        assert_eq!(check(&made(HashAlgorithm::Sha256, now, Some(3600)), CONTENT, &ring, None), good);
-        assert_eq!(check(&made(HashAlgorithm::Sha1, now, None), CONTENT, &ring, None), Signature::Bad);
+        let from = Some("ana@example.org");
+        assert_eq!(
+            check(
+                &made(HashAlgorithm::Sha256, now, None),
+                CONTENT,
+                &ring,
+                from
+            ),
+            good
+        );
+        assert_eq!(
+            check(
+                &made(HashAlgorithm::Sha256, now, Some(3600)),
+                CONTENT,
+                &ring,
+                from
+            ),
+            good
+        );
+        // With no From to compare, not the sender's word.
+        assert_eq!(
+            check(
+                &made(HashAlgorithm::Sha256, now, None),
+                CONTENT,
+                &ring,
+                None
+            ),
+            Signature::OtherSender("Ana <ana@example.org>".into())
+        );
+        assert_eq!(
+            check(&made(HashAlgorithm::Sha1, now, None), CONTENT, &ring, None),
+            Signature::Bad
+        );
         // Made two hours ago, good for one.
-        assert_eq!(check(&made(HashAlgorithm::Sha256, now - 7200, Some(3600)), CONTENT, &ring, None), Signature::Bad);
+        assert_eq!(
+            check(
+                &made(HashAlgorithm::Sha256, now - 7200, Some(3600)),
+                CONTENT,
+                &ring,
+                None
+            ),
+            Signature::Bad
+        );
     }
 
     /// A key ID that matches where the fingerprint names another key is a

@@ -144,9 +144,14 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
             .is_some_and(|a| a.iter().any(|m| m.as_str() == Some(value)))
     };
     let client_auth = if v["token_endpoint_auth_methods_supported"].is_array()
-        && !listed("token_endpoint_auth_methods_supported", "client_secret_basic")
-        && listed("token_endpoint_auth_methods_supported", "client_secret_post")
-    {
+        && !listed(
+            "token_endpoint_auth_methods_supported",
+            "client_secret_basic",
+        )
+        && listed(
+            "token_endpoint_auth_methods_supported",
+            "client_secret_post",
+        ) {
         ClientAuth::Post
     } else {
         ClientAuth::Basic
@@ -222,8 +227,7 @@ pub fn jmap_metadata(host: &str, port: u16) -> Result<Metadata> {
             .map_err(anyhow::Error::from)
             .and_then(bounded_json);
         // A document that can't be used is passed over for the next one.
-        match found.and_then(|v| issued_by(&v, &origin).and_then(|()| parse_metadata(&v)))
-        {
+        match found.and_then(|v| issued_by(&v, &origin).and_then(|()| parse_metadata(&v))) {
             Ok(m) => {
                 KNOWN.lock().unwrap().push((origin, m.clone()));
                 return Ok(m);
@@ -231,9 +235,11 @@ pub fn jmap_metadata(host: &str, port: u16) -> Result<Metadata> {
             Err(e) => last = Some(e),
         }
     }
-    Err(anyhow::anyhow!(
-        t!("sync-oauth-doesnt-offer-browser-sign-in-for", host = host, detail = last.map(|e| format!(" ({e:#})")).unwrap_or_default())
-    ))
+    Err(anyhow::anyhow!(t!(
+        "sync-oauth-doesnt-offer-browser-sign-in-for",
+        host = host,
+        detail = last.map(|e| format!(" ({e:#})")).unwrap_or_default()
+    )))
 }
 /// An organization's identity provider's metadata (OpenID Connect
 /// Discovery, else RFC 8414), from its issuer: `issuer` +
@@ -247,7 +253,8 @@ pub fn sso_metadata(issuer: &str) -> Result<Metadata> {
     if let Some((_, m)) = KNOWN.lock().unwrap().iter().find(|(i, _)| *i == issuer) {
         return Ok(m.clone());
     }
-    let parsed = url::Url::parse(&issuer).with_context(|| t!("sync-oauth-the-sign-in-services-address-isnt"))?;
+    let parsed = url::Url::parse(&issuer)
+        .with_context(|| t!("sync-oauth-the-sign-in-services-address-isnt"))?;
     ensure!(
         parsed.scheme() == "https" || cfg!(test),
         t!("sync-oauth-the-sign-in-services-address-must")
@@ -274,10 +281,21 @@ pub fn sso_metadata(issuer: &str) -> Result<Metadata> {
             .and_then(bounded_json);
         match found.and_then(|v| {
             // OpenID Connect Discovery §4.3: exactly the issuer asked for.
-            let named = v["issuer"].as_str().unwrap_or_default().trim_end_matches('/');
+            let named = v["issuer"]
+                .as_str()
+                .unwrap_or_default()
+                .trim_end_matches('/');
             ensure!(
                 named == issuer,
-                t!("sync-oauth-its-sign-in-settings-are-for", named = if named.is_empty() { t!("sync-oauth-no-issuer") } else { named }, issuer = issuer)
+                t!(
+                    "sync-oauth-its-sign-in-settings-are-for",
+                    named = if named.is_empty() {
+                        t!("sync-oauth-no-issuer")
+                    } else {
+                        named
+                    },
+                    issuer = issuer
+                )
             );
             parse_metadata(&v)
         }) {
@@ -287,16 +305,21 @@ pub fn sso_metadata(issuer: &str) -> Result<Metadata> {
             }
             // A document that answered says more than a missing one.
             Err(e) if last.is_none() || e.downcast_ref::<reqwest::Error>().is_none() => {
-                if last.as_ref().is_none_or(|l: &anyhow::Error| l.downcast_ref::<reqwest::Error>().is_some()) {
+                if last
+                    .as_ref()
+                    .is_none_or(|l: &anyhow::Error| l.downcast_ref::<reqwest::Error>().is_some())
+                {
                     last = Some(e);
                 }
             }
             Err(_) => {}
         }
     }
-    Err(anyhow::anyhow!(
-        t!("sync-oauth-isnt-a-sign-in-service-picacho", issuer = issuer, detail = last.map(|e| format!(" ({e:#})")).unwrap_or_default())
-    ))
+    Err(anyhow::anyhow!(t!(
+        "sync-oauth-isnt-a-sign-in-service-picacho",
+        issuer = issuer,
+        detail = last.map(|e| format!(" ({e:#})")).unwrap_or_default()
+    )))
 }
 /// What to ask an organization's sign-in for: who you are and a refresh
 /// token, plus `extra` (the scopes its mail servers want, from the mail
@@ -322,11 +345,15 @@ pub fn sso_scopes(supported: &[String], extra: &str) -> String {
 /// trailing `/` is allowed, as servers write their origin both ways.
 fn issued_by(v: &serde_json::Value, origin: &str) -> Result<()> {
     match v["issuer"].as_str() {
-        None => Err(anyhow::anyhow!(t!("sync-oauth-its-sign-in-settings-name-no"))),
+        None => Err(anyhow::anyhow!(t!(
+            "sync-oauth-its-sign-in-settings-name-no"
+        ))),
         Some(issuer) if issuer.trim_end_matches('/').eq_ignore_ascii_case(origin) => Ok(()),
-        Some(issuer) => Err(anyhow::anyhow!(
-            t!("sync-oauth-its-sign-in-settings-are-for-2", issuer = issuer, origin = origin)
-        )),
+        Some(issuer) => Err(anyhow::anyhow!(t!(
+            "sync-oauth-its-sign-in-settings-are-for-2",
+            issuer = issuer,
+            origin = origin
+        ))),
     }
 }
 /// Picacho's registration with a server (RFC 7591 §3.2.1), kept in the
@@ -352,16 +379,23 @@ impl Registration {
         #[cfg(test)]
         let text = TEST_REGISTRATIONS.lock().unwrap().get(endpoint).cloned();
         #[cfg(not(test))]
-        let text = crate::manage::store::read_secret_text(&Self::key(endpoint)).ok().flatten();
+        let text = crate::manage::store::read_secret_text(&Self::key(endpoint))
+            .ok()
+            .flatten();
         serde_json::from_str(&text?).ok()
     }
     /// Kept, best effort: one that can't be is registered again next time.
     fn save(&self, endpoint: &str) {
-        let Ok(text) = serde_json::to_string(self) else { return };
+        let Ok(text) = serde_json::to_string(self) else {
+            return;
+        };
         #[cfg(test)]
         {
             let _ = Self::key(endpoint);
-            TEST_REGISTRATIONS.lock().unwrap().insert(endpoint.to_owned(), text);
+            TEST_REGISTRATIONS
+                .lock()
+                .unwrap()
+                .insert(endpoint.to_owned(), text);
         }
         #[cfg(not(test))]
         let _ = crate::manage::store::write_secret_text(&Self::key(endpoint), &text);
@@ -373,7 +407,10 @@ impl Registration {
     fn from_response(v: &serde_json::Value, redirect: &str) -> Result<Self> {
         let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
         let client_id = text("client_id");
-        ensure!(!client_id.is_empty(), t!("sync-oauth-the-server-registered-picacho-without-a"));
+        ensure!(
+            !client_id.is_empty(),
+            t!("sync-oauth-the-server-registered-picacho-without-a")
+        );
         // RFC 7592 §3: the management URI must be https, as the access
         // token is sent to it.
         let uri = text("registration_client_uri");
@@ -381,7 +418,11 @@ impl Registration {
         Ok(Self {
             client_id,
             redirect: redirect.to_owned(),
-            registration_access_token: if managed { text("registration_access_token") } else { String::new() },
+            registration_access_token: if managed {
+                text("registration_access_token")
+            } else {
+                String::new()
+            },
             registration_client_uri: if managed { uri } else { String::new() },
         })
     }
@@ -492,15 +533,18 @@ pub const GRAPH_SCOPES: &str = "openid email profile offline_access https://grap
 /// What a Gmail account that uses the Gmail API asks for: all of its mail,
 /// and its basic settings (filters, the vacation reply), which the mail
 /// scope doesn't cover for changes.
-pub const GMAIL_API_SCOPES: &str =
-    "openid email profile https://mail.google.com/ https://www.googleapis.com/auth/gmail.settings.basic";
+pub const GMAIL_API_SCOPES: &str = "openid email profile https://mail.google.com/ https://www.googleapis.com/auth/gmail.settings.basic";
 
 fn endpoints(account: &Account) -> (&'static str, &'static str, &'static str) {
     match account.provider {
         Provider::Gmail => (
             "https://accounts.google.com/o/oauth2/v2/auth",
             "https://oauth2.googleapis.com/token",
-            if account.api { GMAIL_API_SCOPES } else { "openid email profile https://mail.google.com/" },
+            if account.api {
+                GMAIL_API_SCOPES
+            } else {
+                "openid email profile https://mail.google.com/"
+            },
         ),
         _ => (
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
@@ -556,7 +600,11 @@ pub fn revoke(endpoint: &str, client_id: &str, secret: &Secret) -> Result<()> {
 /// `post_logout_redirect_uri`: nothing listens for the browser's return.
 // Backend-only until the UI calls it:
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn logout_url(end_session: &str, client_id: &str, id_token_hint: Option<&str>) -> Option<url::Url> {
+pub fn logout_url(
+    end_session: &str,
+    client_id: &str,
+    id_token_hint: Option<&str>,
+) -> Option<url::Url> {
     let mut url = url::Url::parse(end_session).ok()?;
     if url.scheme() != "https" && !cfg!(test) {
         return None;
@@ -827,7 +875,8 @@ impl Browser {
             let _ = visitor.join();
             return code;
         }
-        open::that(url.as_str()).with_context(|| t!("sync-oauth-could-not-open-the-system-browser"))?;
+        open::that(url.as_str())
+            .with_context(|| t!("sync-oauth-could-not-open-the-system-browser"))?;
         self.wait(cancel)
     }
     /// On Android, in a Custom Tab over Picacho (or the browser), with the
@@ -842,7 +891,10 @@ impl Browser {
     fn wait(&self, cancel: &AtomicBool) -> Result<String> {
         let start = Instant::now();
         loop {
-            ensure!(!cancel.load(Ordering::Relaxed), t!("sync-oauth-sign-in-cancelled"));
+            ensure!(
+                !cancel.load(Ordering::Relaxed),
+                t!("sync-oauth-sign-in-cancelled")
+            );
             ensure!(
                 start.elapsed() < Duration::from_secs(300),
                 t!("sync-oauth-sign-in-timed-out-please-try")
@@ -867,7 +919,9 @@ impl Browser {
                 Ok((mut stream, _)) => {
                     // A browser that hung up at once: wait for the next one.
                     if stream.set_nonblocking(false).is_err()
-                        || stream.set_read_timeout(Some(Duration::from_secs(2))).is_err()
+                        || stream
+                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .is_err()
                     {
                         continue;
                     }
@@ -924,9 +978,10 @@ impl Browser {
         if let (Some(expected), Some(given)) = (&self.issuer, params.get("iss"))
             && given != expected
         {
-            return Some(Err(anyhow::anyhow!(
-                t!("sync-oauth-the-sign-in-answered-for-another", given = given)
-            )));
+            return Some(Err(anyhow::anyhow!(t!(
+                "sync-oauth-the-sign-in-answered-for-another",
+                given = given
+            ))));
         }
         if let Some(error) = params.get("error") {
             return Some(Err(anyhow::anyhow!(if error == "access_denied" {
@@ -1053,7 +1108,13 @@ fn checked_identity(
     issuer: Issuer<'_>,
     nonce: Option<&str>,
 ) -> Result<(Identity, String)> {
-    checked_identity_at(id_token, client_id, issuer, nonce, chrono::Utc::now().timestamp())
+    checked_identity_at(
+        id_token,
+        client_id,
+        issuer,
+        nonce,
+        chrono::Utc::now().timestamp(),
+    )
 }
 fn checked_identity_at(
     id_token: &str,
@@ -1066,12 +1127,20 @@ fn checked_identity_at(
         return Ok((Identity::default(), String::new()));
     }
     let claims = claims_of(id_token);
-    ensure!(claims.is_object(), t!("sync-oauth-the-sign-ins-id-token-couldnt"));
+    ensure!(
+        claims.is_object(),
+        t!("sync-oauth-the-sign-ins-id-token-couldnt")
+    );
     // Step 2: the issuer must be the one signed in with, so a token from
     // another server (a mix-up) isn't taken for this one's.
     ensure!(
         issuer.accepts(&claims),
-        t!("sync-oauth-the-sign-ins-id-token-came", issuer = claims["iss"].as_str().unwrap_or(t!("sync-oauth-none-named")))
+        t!(
+            "sync-oauth-the-sign-ins-id-token-came",
+            issuer = claims["iss"]
+                .as_str()
+                .unwrap_or(t!("sync-oauth-none-named"))
+        )
     );
     let audiences: Vec<&str> = match &claims["aud"] {
         serde_json::Value::String(a) => vec![a.as_str()],
@@ -1114,7 +1183,10 @@ fn checked_identity_at(
         );
     }
     let subject = claims["sub"].as_str().unwrap_or_default().to_owned();
-    ensure!(!subject.is_empty(), t!("sync-oauth-the-sign-ins-id-token-names"));
+    ensure!(
+        !subject.is_empty(),
+        t!("sync-oauth-the-sign-ins-id-token-names")
+    );
     Ok((identity_of(&claims), subject))
 }
 
@@ -1154,7 +1226,6 @@ impl std::fmt::Debug for Grant {
     }
 }
 
-
 /// Google's calendar and contacts scopes (CalDAV, CardDAV): asked only
 /// when the person chooses to use their Google account for calendars or
 /// contacts, never at sign-in.
@@ -1187,13 +1258,18 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
         return authorize_sso(account, sso, cancel);
     }
     ensure!(
-        more.is_empty() || account.provider == Provider::Gmail || (account.provider == Provider::Outlook && account.graph()),
+        more.is_empty()
+            || account.provider == Provider::Gmail
+            || (account.provider == Provider::Outlook && account.graph()),
         t!("sync-oauth-only-google-accounts-are-asked-for")
     );
     let microsoft = account.provider == Provider::Outlook;
     let browser = Browser::new(if microsoft { "localhost" } else { "127.0.0.1" }, "/")?;
     let (auth, _, base) = endpoints(account);
-    let joined = std::iter::once(base).chain(more.iter().copied()).collect::<Vec<_>>().join(" ");
+    let joined = std::iter::once(base)
+        .chain(more.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
     let scope = joined.as_str();
     let mut url = url::Url::parse(auth)?;
     url.query_pairs_mut().extend_pairs([
@@ -1214,7 +1290,8 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
             .extend_pairs([("access_type", "offline"), ("prompt", "consent")]);
         // What was granted before (calendars, contacts, Drive) stays with
         // the new sign-in, also when signing in again.
-        url.query_pairs_mut().append_pair("include_granted_scopes", "true");
+        url.query_pairs_mut()
+            .append_pair("include_granted_scopes", "true");
     } else {
         url.query_pairs_mut()
             .append_pair("prompt", "select_account");
@@ -1252,9 +1329,10 @@ fn authorize_jmap(account: &Account, cancel: Arc<AtomicBool>) -> Result<Grant> {
     } else if !account.client_id.is_empty() {
         account.client_id.clone()
     } else {
-        bail!(
-            t!("sync-oauth-doesnt-let-mail-apps-sign-in", host = account.incoming_host)
-        );
+        bail!(t!(
+            "sync-oauth-doesnt-let-mail-apps-sign-in",
+            host = account.incoming_host
+        ));
     };
     let mut url = url::Url::parse(&metadata.authorization)?;
     let scope = jmap_scopes(&metadata.scopes);
@@ -1296,11 +1374,16 @@ fn authorize_sso(
 ) -> Result<Grant> {
     let metadata = sso_metadata(&sso.issuer)?;
     let scope = sso_scopes(&metadata.scopes, &account.sso_scope());
-    let kept = metadata.registration.as_deref().and_then(Registration::load);
+    let kept = metadata
+        .registration
+        .as_deref()
+        .and_then(Registration::load);
     // A client id that isn't the one Picacho registered is an
     // administrator's registration, used as given.
     let given = !account.client_id.is_empty()
-        && kept.as_ref().is_none_or(|k| k.client_id != account.client_id);
+        && kept
+            .as_ref()
+            .is_none_or(|k| k.client_id != account.client_id);
     let port = kept.filter(|_| !given).and_then(|k| k.port());
     // Picacho's own Microsoft registration (Exchange through Entra) has
     // `http://localhost` as its redirect, as for Outlook.
@@ -1316,9 +1399,7 @@ fn authorize_sso(
     } else if let Some(endpoint) = &metadata.registration {
         registered(endpoint, &browser.redirect)?
     } else {
-        bail!(
-            t!("sync-oauth-your-organizations-sign-in-doesnt-let")
-        );
+        bail!(t!("sync-oauth-your-organizations-sign-in-doesnt-let"));
     };
     let mut url = url::Url::parse(&metadata.authorization)?;
     url.query_pairs_mut().extend_pairs([
@@ -1354,12 +1435,14 @@ fn authorize_sso(
 /// person may have unticked one (Google's granular consent).
 fn needed_scopes<'a>(account: &Account, requested: &'a str) -> Vec<&'a str> {
     let wanted: &[&str] = match account.provider {
-        Provider::Gmail if account.gmail_api() => {
-            &["https://mail.google.com/", "https://www.googleapis.com/auth/gmail.settings.basic"]
-        }
-        Provider::Outlook if account.graph() => {
-            &["https://graph.microsoft.com/Mail.ReadWrite", "https://graph.microsoft.com/Mail.Send"]
-        }
+        Provider::Gmail if account.gmail_api() => &[
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/gmail.settings.basic",
+        ],
+        Provider::Outlook if account.graph() => &[
+            "https://graph.microsoft.com/Mail.ReadWrite",
+            "https://graph.microsoft.com/Mail.Send",
+        ],
         Provider::Gmail if account.sso.is_none() => &["https://mail.google.com/"],
         Provider::Outlook if account.sso.is_none() => &[
             "https://outlook.office.com/IMAP.AccessAsUser.All",
@@ -1384,9 +1467,8 @@ fn granted_scope(granted: &str, scope: &str) -> bool {
     granted.split_whitespace().any(|g| {
         g == scope
             || (scope.starts_with("https://outlook.office.com/") && g.eq_ignore_ascii_case(scope))
-            || graph.is_some_and(|short| {
-                g.eq_ignore_ascii_case(scope) || g.eq_ignore_ascii_case(short)
-            })
+            || graph
+                .is_some_and(|short| g.eq_ignore_ascii_case(scope) || g.eq_ignore_ascii_case(short))
     })
 }
 
@@ -1417,7 +1499,11 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
         id: client_id,
         secret: &account.client_secret,
         // Google's documentation sends the secret in the body.
-        auth: if jmap { grant.client_auth } else { ClientAuth::Post },
+        auth: if jmap {
+            grant.client_auth
+        } else {
+            ClientAuth::Post
+        },
     };
     let (mut secret, value) = exchange(token, &fields, &client)?;
     secret.client_secret = account.client_secret.clone();
@@ -1437,7 +1523,10 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
             .collect();
         ensure!(
             missing.is_empty(),
-            t!("sync-oauth-the-sign-in-didnt-allow-everything", scopes = missing.join(", "))
+            t!(
+                "sync-oauth-the-sign-in-didnt-allow-everything",
+                scopes = missing.join(", ")
+            )
         );
     }
     let (who, _) = checked_identity(
@@ -1664,14 +1753,18 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<(Secret, Identity)
         .unwrap_or_default();
     ensure!(
         pinal_domains().contains(&domain),
-        t!("sync-oauth-has-no-pinal-mail-address-pinal", account = if who.email.is_empty() {
-            t!("sync-oauth-this-pinal-account")
-        } else {
-            who.email.as_str()
-        }, domain = pinal_domains()
-            .first()
-            .map(String::as_str)
-            .unwrap_or("sonoran.exchange"))
+        t!(
+            "sync-oauth-has-no-pinal-mail-address-pinal",
+            account = if who.email.is_empty() {
+                t!("sync-oauth-this-pinal-account")
+            } else {
+                who.email.as_str()
+            },
+            domain = pinal_domains()
+                .first()
+                .map(String::as_str)
+                .unwrap_or("sonoran.exchange")
+        )
     );
     ensure!(
         !secret.refresh_token.is_empty(),
@@ -1692,7 +1785,10 @@ pub fn pinal(
     let code = request.browser.code(&request.url, &cancel)?;
     answered();
     let signed_in = pinal_redeem(&request, &code)?;
-    ensure!(!cancel.load(Ordering::Relaxed), t!("sync-oauth-sign-in-cancelled"));
+    ensure!(
+        !cancel.load(Ordering::Relaxed),
+        t!("sync-oauth-sign-in-cancelled")
+    );
     Ok(signed_in)
 }
 
@@ -1735,7 +1831,8 @@ fn token_request(
         }
         request
     } else if client.auth == ClientAuth::Basic {
-        let encode = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+        let encode =
+            |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
         request.basic_auth(encode(client.id), Some(encode(client.secret)))
     } else {
         fields.push(("client_id", client.id));
@@ -1760,9 +1857,12 @@ fn exchange(
             .as_i64()
             .map(|n| format!(", AADSTS{n}"))
             .unwrap_or_default();
-        let error = anyhow::anyhow!(
-            t!("sync-oauth-sign-in-failed-at-the-token", status = status, code = code, aadsts = aadsts)
-        );
+        let error = anyhow::anyhow!(t!(
+            "sync-oauth-sign-in-failed-at-the-token",
+            status = status,
+            code = code,
+            aadsts = aadsts
+        ));
         return Err(
             if matches!(
                 value["error"].as_str(),
@@ -1784,7 +1884,10 @@ fn exchange(
     let kind = value["token_type"].as_str().unwrap_or_default();
     ensure!(
         kind.eq_ignore_ascii_case("bearer"),
-        t!("sync-oauth-the-sign-in-issued-a-token", kind = if kind.is_empty() { "untyped" } else { kind })
+        t!(
+            "sync-oauth-the-sign-in-issued-a-token",
+            kind = if kind.is_empty() { "untyped" } else { kind }
+        )
     );
     let secret = Secret {
         access_token,
@@ -1796,11 +1899,23 @@ fn exchange(
 }
 /// Scopes asked for on top of the mail ones, only when chosen: calendars,
 /// contacts, tasks, and storage for large attachments.
-const EXTRA_SCOPES: [&str; 7] = [GOOGLE_CALENDAR, GOOGLE_CONTACTS, GOOGLE_PEOPLE, GOOGLE_DRIVE, GRAPH_FILES, GOOGLE_TASKS, GRAPH_TASKS];
+const EXTRA_SCOPES: [&str; 7] = [
+    GOOGLE_CALENDAR,
+    GOOGLE_CONTACTS,
+    GOOGLE_PEOPLE,
+    GOOGLE_DRIVE,
+    GRAPH_FILES,
+    GOOGLE_TASKS,
+    GRAPH_TASKS,
+];
 
 /// The extra scopes (`EXTRA_SCOPES`) among those `asked`.
 fn extra_asked(asked: &str) -> String {
-    asked.split_whitespace().filter(|s| EXTRA_SCOPES.contains(s)).collect::<Vec<_>>().join(" ")
+    asked
+        .split_whitespace()
+        .filter(|s| EXTRA_SCOPES.contains(s))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What a renewal asks Microsoft for: the account's scopes and the extra
@@ -1925,19 +2040,24 @@ mod tests {
         let handle = std::thread::spawn(move || {
             let mut seen = Vec::new();
             let mut deadline = Instant::now() + Duration::from_secs(30);
-            let incoming = std::iter::from_fn(|| loop {
-                match listener.accept() {
-                    Ok((s, _)) => {
-                        s.set_nonblocking(false).unwrap();
-                        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-                        deadline = Instant::now() + Duration::from_secs(30);
-                        return Some(s);
+            let incoming = std::iter::from_fn(|| {
+                loop {
+                    match listener.accept() {
+                        Ok((s, _)) => {
+                            s.set_nonblocking(false).unwrap();
+                            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                            deadline = Instant::now() + Duration::from_secs(30);
+                            return Some(s);
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                Instant::now() < deadline,
+                                "the test made fewer requests than expected"
+                            );
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("{e}"),
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "the test made fewer requests than expected");
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(e) => panic!("{e}"),
                 }
             });
             for mut s in incoming.take(count) {
@@ -1945,7 +2065,10 @@ mod tests {
                 let n = s.read(&mut buf).unwrap();
                 let text = String::from_utf8_lossy(&buf[..n]).into_owned();
                 let mut first = text.lines().next().unwrap_or("").split(' ');
-                let (method, path) = (first.next().unwrap_or("").to_owned(), first.next().unwrap_or("").to_owned());
+                let (method, path) = (
+                    first.next().unwrap_or("").to_owned(),
+                    first.next().unwrap_or("").to_owned(),
+                );
                 let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_owned();
                 let (status, reply) = respond(&method, &path, &body);
                 write!(
@@ -1975,7 +2098,11 @@ mod tests {
         let error = sso_metadata(&format!("{origin}/realms/mail")).unwrap_err();
         assert!(format!("{error:#}").contains("evil.example"), "{error:#}");
         let seen = server.join().unwrap();
-        assert_eq!(seen.len(), 3, "every discovery location was tried: {seen:?}");
+        assert_eq!(
+            seen.len(),
+            3,
+            "every discovery location was tried: {seen:?}"
+        );
         assert!(seen[1].starts_with("GET /.well-known/oauth-authorization-server/realms/mail"));
         // RFC 8414's form (the path after the well-known part) is found,
         // and its endpoints and registration kept.
@@ -2006,8 +2133,13 @@ mod tests {
             "openid email profile offline_access mail.imap"
         );
         // Only listed ones, but always those the configuration names.
-        let listed: Vec<String> = ["openid", "email", "offline_access"].map(String::from).into();
-        assert_eq!(sso_scopes(&listed, "https://mail.example.edu/imap"), "openid email offline_access https://mail.example.edu/imap");
+        let listed: Vec<String> = ["openid", "email", "offline_access"]
+            .map(String::from)
+            .into();
+        assert_eq!(
+            sso_scopes(&listed, "https://mail.example.edu/imap"),
+            "openid email offline_access https://mail.example.edu/imap"
+        );
         // Registration: a public native client for the loopback redirect.
         let (origin, server) = http_server(1, |method, path, body| {
             assert_eq!((method, path), ("POST", "/register"));
@@ -2017,7 +2149,11 @@ mod tests {
             assert_eq!(v["redirect_uris"][0], "http://127.0.0.1:5555/callback");
             (201, r#"{"client_id":"registered-1"}"#.into())
         });
-        let id = register(&format!("{origin}/register"), "http://127.0.0.1:5555/callback").unwrap();
+        let id = register(
+            &format!("{origin}/register"),
+            "http://127.0.0.1:5555/callback",
+        )
+        .unwrap();
         assert_eq!(id, "registered-1");
         server.join().unwrap();
     }
@@ -2029,7 +2165,10 @@ mod tests {
     fn tokens_are_revoked_where_the_issuer_advertises_it() {
         let mut gmail = Account::new(Provider::Gmail);
         gmail.oauth = true;
-        assert_eq!(revocation_endpoint(&gmail).as_deref(), Some("https://oauth2.googleapis.com/revoke"));
+        assert_eq!(
+            revocation_endpoint(&gmail).as_deref(),
+            Some("https://oauth2.googleapis.com/revoke")
+        );
         let mut outlook = Account::new(Provider::Outlook);
         outlook.oauth = true;
         assert_eq!(revocation_endpoint(&outlook), None);
@@ -2043,20 +2182,36 @@ mod tests {
         let named = documents.clone();
         let (origin, metadata) = http_server(2, move |_, path, _| {
             let documents = named.lock().unwrap().clone();
-            let issuer = path.strip_suffix("/.well-known/openid-configuration").unwrap_or_default();
+            let issuer = path
+                .strip_suffix("/.well-known/openid-configuration")
+                .unwrap_or_default();
             let revocation = if issuer == "/with" {
                 format!(r#","revocation_endpoint":"{documents}/with/revoke""#)
             } else {
                 String::new()
             };
-            (200, format!(r#"{{"issuer":"{documents}{issuer}","authorization_endpoint":"{documents}/a","token_endpoint":"{documents}/t"{revocation}}}"#))
+            (
+                200,
+                format!(
+                    r#"{{"issuer":"{documents}{issuer}","authorization_endpoint":"{documents}/a","token_endpoint":"{documents}/t"{revocation}}}"#
+                ),
+            )
         });
         *documents.lock().unwrap() = origin.clone();
         let mut sso = Account::new(Provider::Imap);
         sso.oauth = true;
-        sso.sso = Some(crate::manage::model::Sso { issuer: format!("{origin}/with"), scope: String::new() });
-        assert_eq!(revocation_endpoint(&sso), Some(format!("{origin}/with/revoke")));
-        sso.sso = Some(crate::manage::model::Sso { issuer: format!("{origin}/without"), scope: String::new() });
+        sso.sso = Some(crate::manage::model::Sso {
+            issuer: format!("{origin}/with"),
+            scope: String::new(),
+        });
+        assert_eq!(
+            revocation_endpoint(&sso),
+            Some(format!("{origin}/with/revoke"))
+        );
+        sso.sso = Some(crate::manage::model::Sso {
+            issuer: format!("{origin}/without"),
+            scope: String::new(),
+        });
         assert_eq!(revocation_endpoint(&sso), None);
         metadata.join().unwrap();
         // The request (RFC 7009 §2.1): the refresh token, hinted, with the
@@ -2078,10 +2233,20 @@ mod tests {
         };
         revoke(&format!("{origin}/revoke"), "picacho", &access_only).unwrap();
         let seen = server.join().unwrap();
-        assert!(seen[0].ends_with("token=rt&token_type_hint=refresh_token&client_id=picacho&client_secret=cs"), "{seen:?}");
-        assert!(seen[1].ends_with("token=at&token_type_hint=access_token&client_id=picacho"), "{seen:?}");
+        assert!(
+            seen[0].ends_with(
+                "token=rt&token_type_hint=refresh_token&client_id=picacho&client_secret=cs"
+            ),
+            "{seen:?}"
+        );
+        assert!(
+            seen[1].ends_with("token=at&token_type_hint=access_token&client_id=picacho"),
+            "{seen:?}"
+        );
         // A refusal (§2.2.1) is an error for the caller to ignore or show.
-        let (origin, server) = http_server(1, |_, _, _| (400, r#"{"error":"unsupported_token_type"}"#.into()));
+        let (origin, server) = http_server(1, |_, _, _| {
+            (400, r#"{"error":"unsupported_token_type"}"#.into())
+        });
         assert!(revoke(&format!("{origin}/revoke"), "picacho", &secret).is_err());
         server.join().unwrap();
     }
@@ -2094,21 +2259,47 @@ mod tests {
         let http = reqwest::blocking::Client::new();
         let fields = [("grant_type", "refresh_token"), ("refresh_token", "rt")];
         let build = |client: TokenClient<'_>| {
-            let r = token_request(&http, "https://id.example/token", &fields, &client).build().unwrap();
-            let auth = r.headers().get("authorization").map(|v| v.to_str().unwrap().to_owned());
+            let r = token_request(&http, "https://id.example/token", &fields, &client)
+                .build()
+                .unwrap();
+            let auth = r
+                .headers()
+                .get("authorization")
+                .map(|v| v.to_str().unwrap().to_owned());
             let body = String::from_utf8(r.body().unwrap().as_bytes().unwrap().to_vec()).unwrap();
             (auth, body)
         };
-        let (auth, body) = build(TokenClient { id: "app:1", secret: "sécret/+", auth: ClientAuth::Basic });
-        let expected = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("app%3A1:s%C3%A9cret%2F%2B"));
+        let (auth, body) = build(TokenClient {
+            id: "app:1",
+            secret: "sécret/+",
+            auth: ClientAuth::Basic,
+        });
+        let expected = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode("app%3A1:s%C3%A9cret%2F%2B")
+        );
         assert_eq!(auth.as_deref(), Some(expected.as_str()));
         assert_eq!(body, "grant_type=refresh_token&refresh_token=rt");
-        let (auth, body) = build(TokenClient { id: "app", secret: "s", auth: ClientAuth::Post });
+        let (auth, body) = build(TokenClient {
+            id: "app",
+            secret: "s",
+            auth: ClientAuth::Post,
+        });
         assert_eq!(auth, None);
-        assert_eq!(body, "grant_type=refresh_token&refresh_token=rt&client_id=app&client_secret=s");
-        let (auth, body) = build(TokenClient { id: "app", secret: "", auth: ClientAuth::Basic });
+        assert_eq!(
+            body,
+            "grant_type=refresh_token&refresh_token=rt&client_id=app&client_secret=s"
+        );
+        let (auth, body) = build(TokenClient {
+            id: "app",
+            secret: "",
+            auth: ClientAuth::Basic,
+        });
         assert_eq!(auth, None);
-        assert_eq!(body, "grant_type=refresh_token&refresh_token=rt&client_id=app");
+        assert_eq!(
+            body,
+            "grant_type=refresh_token&refresh_token=rt&client_id=app"
+        );
         // The method comes from the server's metadata.
         let doc = |methods: serde_json::Value| {
             parse_metadata(&serde_json::json!({
@@ -2120,8 +2311,17 @@ mod tests {
             .unwrap()
             .client_auth
         };
-        assert_eq!(doc(serde_json::json!(["client_secret_post"])), ClientAuth::Post);
-        assert_eq!(doc(serde_json::json!(["client_secret_post", "client_secret_basic"])), ClientAuth::Basic);
+        assert_eq!(
+            doc(serde_json::json!(["client_secret_post"])),
+            ClientAuth::Post
+        );
+        assert_eq!(
+            doc(serde_json::json!([
+                "client_secret_post",
+                "client_secret_basic"
+            ])),
+            ClientAuth::Basic
+        );
         assert_eq!(doc(serde_json::Value::Null), ClientAuth::Basic);
     }
 
@@ -2130,9 +2330,16 @@ mod tests {
     #[test]
     fn token_type_and_granted_scope_are_checked() {
         let (origin, server) = http_server(1, |_, _, _| {
-            (200, r#"{"access_token":"a","token_type":"Bearer","expires_in":60}"#.into())
+            (
+                200,
+                r#"{"access_token":"a","token_type":"Bearer","expires_in":60}"#.into(),
+            )
         });
-        let client = TokenClient { id: "app", secret: "", auth: ClientAuth::Basic };
+        let client = TokenClient {
+            id: "app",
+            secret: "",
+            auth: ClientAuth::Basic,
+        };
         assert!(exchange(&format!("{origin}/t"), &[], &client).is_ok());
         server.join().unwrap();
         let (origin, server) = http_server(1, |_, _, _| {
@@ -2148,26 +2355,50 @@ mod tests {
         let gmail = Account::new(Provider::Gmail);
         let (_, _, asked) = endpoints(&gmail);
         assert_eq!(needed_scopes(&gmail, asked), ["https://mail.google.com/"]);
-        assert!(granted_scope("openid https://mail.google.com/ email", "https://mail.google.com/"));
-        assert!(!granted_scope("openid email profile", "https://mail.google.com/"));
+        assert!(granted_scope(
+            "openid https://mail.google.com/ email",
+            "https://mail.google.com/"
+        ));
+        assert!(!granted_scope(
+            "openid email profile",
+            "https://mail.google.com/"
+        ));
         let outlook = Account::new(Provider::Outlook);
         let (_, _, asked) = endpoints(&outlook);
         assert_eq!(needed_scopes(&outlook, asked).len(), 2);
         // Through Microsoft Graph: its mail scopes, which Microsoft names
         // without the resource in what it grants.
-        let graph = Account { api: true, ..Account::new(Provider::Outlook) };
+        let graph = Account {
+            api: true,
+            ..Account::new(Provider::Outlook)
+        };
         let (_, _, asked) = endpoints(&graph);
         assert_eq!(
             needed_scopes(&graph, asked),
-            ["https://graph.microsoft.com/Mail.ReadWrite", "https://graph.microsoft.com/Mail.Send"]
+            [
+                "https://graph.microsoft.com/Mail.ReadWrite",
+                "https://graph.microsoft.com/Mail.Send"
+            ]
         );
-        assert!(granted_scope("openid Mail.ReadWrite mail.send profile", "https://graph.microsoft.com/Mail.Send"));
-        assert!(!granted_scope("openid Mail.Read", "https://graph.microsoft.com/Mail.ReadWrite"));
-        let gmail_api = Account { api: true, ..Account::new(Provider::Gmail) };
+        assert!(granted_scope(
+            "openid Mail.ReadWrite mail.send profile",
+            "https://graph.microsoft.com/Mail.Send"
+        ));
+        assert!(!granted_scope(
+            "openid Mail.Read",
+            "https://graph.microsoft.com/Mail.ReadWrite"
+        ));
+        let gmail_api = Account {
+            api: true,
+            ..Account::new(Provider::Gmail)
+        };
         let (_, _, asked) = endpoints(&gmail_api);
         assert_eq!(
             needed_scopes(&gmail_api, asked),
-            ["https://mail.google.com/", "https://www.googleapis.com/auth/gmail.settings.basic"]
+            [
+                "https://mail.google.com/",
+                "https://www.googleapis.com/auth/gmail.settings.basic"
+            ]
         );
         // Microsoft writes its scopes in its own case.
         assert!(granted_scope(
@@ -2175,7 +2406,10 @@ mod tests {
             "https://outlook.office.com/imap.accessasuser.all"
         ));
         let jmap = Account::new(Provider::Jmap);
-        assert_eq!(needed_scopes(&jmap, "urn:ietf:params:jmap:mail offline_access"), [crate::sync::jmap::MAIL]);
+        assert_eq!(
+            needed_scopes(&jmap, "urn:ietf:params:jmap:mail offline_access"),
+            [crate::sync::jmap::MAIL]
+        );
         // Not asked for (a server listing other scopes): not required.
         assert!(needed_scopes(&jmap, "offline_access").is_empty());
         assert!(needed_scopes(&Account::new(Provider::Imap), "openid mail").is_empty());
@@ -2197,7 +2431,9 @@ mod tests {
             parse_metadata(&v)
         };
         assert!(doc(serde_json::json!({})).is_ok());
-        assert!(doc(serde_json::json!({"code_challenge_methods_supported": ["plain", "S256"]})).is_ok());
+        assert!(
+            doc(serde_json::json!({"code_challenge_methods_supported": ["plain", "S256"]})).is_ok()
+        );
         assert!(doc(serde_json::json!({"code_challenge_methods_supported": ["plain"]})).is_err());
         assert!(doc(serde_json::json!({"code_challenge_methods_supported": []})).is_err());
         assert!(doc(serde_json::json!({"jwks_uri": "https://id.example/keys"})).is_ok());
@@ -2215,10 +2451,11 @@ mod tests {
         let named = origin_cell.clone();
         let forget = Arc::new(AtomicBool::new(false));
         let forgotten = forget.clone();
-        let (origin, server) = http_server(4, move |method, path, body| {
-            let origin = named.lock().unwrap().clone();
-            let v: serde_json::Value = serde_json::from_str(body).unwrap();
-            match (method, path) {
+        let (origin, server) =
+            http_server(4, move |method, path, body| {
+                let origin = named.lock().unwrap().clone();
+                let v: serde_json::Value = serde_json::from_str(body).unwrap();
+                match (method, path) {
                 ("POST", "/register") => (
                     201,
                     serde_json::json!({
@@ -2235,20 +2472,32 @@ mod tests {
                 }
                 other => panic!("{other:?}"),
             }
-        });
+            });
         *origin_cell.lock().unwrap() = origin.clone();
         let endpoint = format!("{origin}/register");
         // First sign-in: registered, and kept.
         let first = registered(&endpoint, "http://127.0.0.1:5000/callback").unwrap();
         let kept = Registration::load(&endpoint).unwrap();
-        assert_eq!((kept.client_id.as_str(), kept.port()), (first.as_str(), Some(5000)));
+        assert_eq!(
+            (kept.client_id.as_str(), kept.port()),
+            (first.as_str(), Some(5000))
+        );
         assert_eq!(kept.registration_access_token, "rat-1");
         // Again on the same port: no request at all.
-        assert_eq!(registered(&endpoint, "http://127.0.0.1:5000/callback").unwrap(), first);
+        assert_eq!(
+            registered(&endpoint, "http://127.0.0.1:5000/callback").unwrap(),
+            first
+        );
         // On another port: updated, the same client, its token kept.
-        assert_eq!(registered(&endpoint, "http://127.0.0.1:6000/callback").unwrap(), first);
+        assert_eq!(
+            registered(&endpoint, "http://127.0.0.1:6000/callback").unwrap(),
+            first
+        );
         let kept = Registration::load(&endpoint).unwrap();
-        assert_eq!((kept.port(), kept.registration_access_token.as_str()), (Some(6000), "rat-1"));
+        assert_eq!(
+            (kept.port(), kept.registration_access_token.as_str()),
+            (Some(6000), "rat-1")
+        );
         // The server forgot it: registered again.
         forget.store(true, Ordering::Relaxed);
         let again = registered(&endpoint, "http://127.0.0.1:7000000/callback").unwrap();
@@ -2327,12 +2576,21 @@ mod tests {
             }))
         };
         let check = |token: &str| {
-            checked_identity_at(token, "picacho.apps.googleusercontent.com", Issuer::Google, None, NOW)
+            checked_identity_at(
+                token,
+                "picacho.apps.googleusercontent.com",
+                Issuer::Google,
+                None,
+                NOW,
+            )
         };
         // Both of Google's issuer forms.
         for iss in ["https://accounts.google.com", "accounts.google.com"] {
             let (who, sub) = check(&google(iss)).unwrap();
-            assert_eq!((who.email.as_str(), sub.as_str()), ("ana@gmail.com", "1093"));
+            assert_eq!(
+                (who.email.as_str(), sub.as_str()),
+                ("ana@gmail.com", "1093")
+            );
         }
         // Another issuer, or none, is refused.
         assert!(check(&google("https://accounts.google.com.evil.example")).is_err());
@@ -2350,18 +2608,43 @@ mod tests {
                 "preferred_username": "ana@outlook.com", "exp": NOW + 3600,
             }))
         };
-        let check = |token: &str| checked_identity_at(token, "client-guid", Issuer::Microsoft, None, NOW);
+        let check =
+            |token: &str| checked_identity_at(token, "client-guid", Issuer::Microsoft, None, NOW);
         // A personal account's tenant, and an organization's.
-        for tid in ["9188040d-6c67-4c5b-b112-36a304b66dad", "72f988bf-86f1-41af-91ab-2d7cd011db47"] {
+        for tid in [
+            "9188040d-6c67-4c5b-b112-36a304b66dad",
+            "72f988bf-86f1-41af-91ab-2d7cd011db47",
+        ] {
             let iss = format!("https://login.microsoftonline.com/{tid}/v2.0");
-            assert_eq!(check(&microsoft(&iss, tid)).unwrap().0.email, "ana@outlook.com");
+            assert_eq!(
+                check(&microsoft(&iss, tid)).unwrap().0.email,
+                "ana@outlook.com"
+            );
         }
         let tid = "72f988bf-86f1-41af-91ab-2d7cd011db47";
         // The issuer of another tenant than the token's.
-        assert!(check(&microsoft("https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0", tid)).is_err());
+        assert!(
+            check(&microsoft(
+                "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+                tid
+            ))
+            .is_err()
+        );
         // The template itself, or a tenant that isn't a tenant id.
-        assert!(check(&microsoft("https://login.microsoftonline.com/{tenantid}/v2.0", "{tenantid}")).is_err());
-        assert!(check(&microsoft("https://login.microsoftonline.com/x/y/v2.0", "x/y")).is_err());
+        assert!(
+            check(&microsoft(
+                "https://login.microsoftonline.com/{tenantid}/v2.0",
+                "{tenantid}"
+            ))
+            .is_err()
+        );
+        assert!(
+            check(&microsoft(
+                "https://login.microsoftonline.com/x/y/v2.0",
+                "x/y"
+            ))
+            .is_err()
+        );
         // The v1 issuer (sts.windows.net) isn't the v2 endpoint's.
         assert!(check(&microsoft(&format!("https://sts.windows.net/{tid}/"), tid)).is_err());
     }
@@ -2380,8 +2663,20 @@ mod tests {
                     "email": "ana@example.edu", "exp": NOW + 60,
                 }))
             };
-            assert!(checked_identity_at(&token(issuer), client, Issuer::Exact(issuer), None, NOW).is_ok());
-            assert!(checked_identity_at(&token("https://other.example"), client, Issuer::Exact(issuer), None, NOW).is_err());
+            assert!(
+                checked_identity_at(&token(issuer), client, Issuer::Exact(issuer), None, NOW)
+                    .is_ok()
+            );
+            assert!(
+                checked_identity_at(
+                    &token("https://other.example"),
+                    client,
+                    Issuer::Exact(issuer),
+                    None,
+                    NOW
+                )
+                .is_err()
+            );
             // A grant from such a server checks against its metadata's
             // issuer; metadata without one can't be checked against.
             let grant = Grant {
@@ -2395,10 +2690,22 @@ mod tests {
                 scope: String::new(),
             };
             assert!(matches!(grant.issuer(Provider::Jmap, true), Issuer::Exact(i) if i == issuer));
-            let grant = Grant { issuer: None, ..grant };
-            assert!(matches!(grant.issuer(Provider::Imap, true), Issuer::Unknown));
-            assert!(matches!(grant.issuer(Provider::Gmail, false), Issuer::Google));
-            assert!(matches!(grant.issuer(Provider::Outlook, false), Issuer::Microsoft));
+            let grant = Grant {
+                issuer: None,
+                ..grant
+            };
+            assert!(matches!(
+                grant.issuer(Provider::Imap, true),
+                Issuer::Unknown
+            ));
+            assert!(matches!(
+                grant.issuer(Provider::Gmail, false),
+                Issuer::Google
+            ));
+            assert!(matches!(
+                grant.issuer(Provider::Outlook, false),
+                Issuer::Microsoft
+            ));
         }
     }
 
@@ -2420,7 +2727,13 @@ mod tests {
             id_token(claims)
         };
         let check = |token: &str, now: i64| {
-            checked_identity_at(token, "me", Issuer::Exact("https://id.example"), Some("n1"), now)
+            checked_identity_at(
+                token,
+                "me",
+                Issuer::Exact("https://id.example"),
+                Some("n1"),
+                now,
+            )
         };
         assert!(check(&with(serde_json::json!({})), NOW).is_ok());
         // Clock skew: up to CLOCK_SKEW past `exp`, not beyond.
@@ -2432,8 +2745,20 @@ mod tests {
         assert!(check(&with(serde_json::json!({"aud": "other"})), NOW).is_err());
         // Several audiences: `azp` must say this app.
         assert!(check(&with(serde_json::json!({"aud": ["other", "me"]})), NOW).is_err());
-        assert!(check(&with(serde_json::json!({"aud": ["other", "me"], "azp": "other"})), NOW).is_err());
-        assert!(check(&with(serde_json::json!({"aud": ["other", "me"], "azp": "me"})), NOW).is_ok());
+        assert!(
+            check(
+                &with(serde_json::json!({"aud": ["other", "me"], "azp": "other"})),
+                NOW
+            )
+            .is_err()
+        );
+        assert!(
+            check(
+                &with(serde_json::json!({"aud": ["other", "me"], "azp": "me"})),
+                NOW
+            )
+            .is_ok()
+        );
         // One audience, with an `azp` for someone else.
         assert!(check(&with(serde_json::json!({"azp": "other"})), NOW).is_err());
         // The nonce sent, and a subject.
@@ -2441,7 +2766,10 @@ mod tests {
         assert!(check(&with(serde_json::json!({"nonce": null})), NOW).is_err());
         assert!(check(&with(serde_json::json!({"sub": ""})), NOW).is_err());
         // No ID token: no identity, and no error.
-        assert_eq!(check("", NOW).unwrap(), (Identity::default(), String::new()));
+        assert_eq!(
+            check("", NOW).unwrap(),
+            (Identity::default(), String::new())
+        );
         assert!(check("garbage", NOW).is_err());
     }
 
@@ -2479,13 +2807,29 @@ mod tests {
     #[test]
     fn ipv6_loopback_callback_answers() {
         // A system without IPv6 loopback can't run this.
-        let Ok(browser) = Browser::on_ipv6("/callback") else { return };
-        assert!(browser.redirect.starts_with("http://[::1]:"), "{}", browser.redirect);
-        let port = browser.listener.as_ref().unwrap().local_addr().unwrap().port();
+        let Ok(browser) = Browser::on_ipv6("/callback") else {
+            return;
+        };
+        assert!(
+            browser.redirect.starts_with("http://[::1]:"),
+            "{}",
+            browser.redirect
+        );
+        let port = browser
+            .listener
+            .as_ref()
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let state = browser.state.clone();
         let visit = std::thread::spawn(move || {
             let mut s = std::net::TcpStream::connect(("::1", port)).unwrap();
-            write!(s, "GET /callback?state={state}&code=v6 HTTP/1.1\r\nHost: [::1]\r\n\r\n").unwrap();
+            write!(
+                s,
+                "GET /callback?state={state}&code=v6 HTTP/1.1\r\nHost: [::1]\r\n\r\n"
+            )
+            .unwrap();
             let _ = s.read(&mut [0; 512]);
         });
         assert_eq!(browser.wait(&AtomicBool::new(false)).unwrap(), "v6");
@@ -2516,7 +2860,10 @@ mod tests {
         opened(vec![
             "tech.pinal.picacho:/callback?state=forged&code=no".into(),
             "tech.pinal.picacho.evil:/callback?state=x&code=no".into(),
-            format!("tech.pinal.picacho:/callback?state={}&code=reverse", browser.state),
+            format!(
+                "tech.pinal.picacho:/callback?state={}&code=reverse",
+                browser.state
+            ),
         ]);
         assert_eq!(browser.wait(&AtomicBool::new(false)).unwrap(), "reverse");
         assert!(OPENED.lock().unwrap().iter().all(|u| !u.contains("evil")));

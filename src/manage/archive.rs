@@ -45,12 +45,16 @@ impl Moved {
             Done::MovedTo(name) => t!("manage-archive-moved-to", count = self.done, name = name),
         };
         // More to say, joined as the language joins such clauses.
-        let more = |text: String, more: String| t!("manage-archive-and", notice = text, more = more);
+        let more =
+            |text: String, more: String| t!("manage-archive-and", notice = text, more = more);
         if self.skipped > 0 {
             text = more(text, t!("manage-archive-skipped", count = self.skipped));
         }
         if self.marked_deleted > 0 {
-            text = more(text, t!("manage-archive-marked-deleted", count = self.marked_deleted));
+            text = more(
+                text,
+                t!("manage-archive-marked-deleted", count = self.marked_deleted),
+            );
         }
         text
     }
@@ -283,41 +287,49 @@ impl Reading {
 /// An mbox file's lines, with what one line ahead says.
 #[derive(Default)]
 struct MboxLines {
-    line: Vec<u8>,
-    /// Bytes read ahead (for a Content-Length check) that didn't fit.
+    /// Bytes read ahead (for a Content-Length check) that didn't fit,
+    /// from `ahead_at` on: lines are taken from it by moving that along,
+    /// not by moving the rest (megabytes, once per line) to its front.
     ahead: Vec<u8>,
+    ahead_at: usize,
     blank_before: bool,
 }
 impl MboxLines {
     /// The next line, its line end included; `None` at the end.
     fn next(&mut self, reader: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
-        // A very long line's room isn't kept for the short ones after it.
-        if self.line.capacity() > 1024 * 1024 {
-            self.line = Vec::new();
-        }
-        self.line.clear();
-        if !self.ahead.is_empty() {
-            match memchr::memchr(b'\n', &self.ahead) {
+        let mut line = Vec::new();
+        if self.ahead_at < self.ahead.len() {
+            let rest = &self.ahead[self.ahead_at..];
+            match memchr::memchr(b'\n', rest) {
                 Some(at) => {
-                    let rest = self.ahead.split_off(at + 1);
-                    let line = std::mem::replace(&mut self.ahead, rest);
-                    return Ok(Some(line));
+                    let found = rest[..=at].to_vec();
+                    self.ahead_at += at + 1;
+                    if self.ahead_at == self.ahead.len() {
+                        self.take_ahead();
+                    }
+                    return Ok(Some(found));
                 }
-                None => self.line = std::mem::take(&mut self.ahead),
+                None => line = self.take_ahead(),
             }
         }
         // A line is read up to the import limit: a file without line breaks
         // (not mail) isn't held in memory whole.
-        let limit = (MAX_IMPORT as u64 + 1).saturating_sub(self.line.len() as u64);
-        reader.take(limit).read_until(b'\n', &mut self.line)?;
-        Ok((!self.line.is_empty()).then(|| self.line.clone()))
+        let limit = (MAX_IMPORT as u64 + 1).saturating_sub(line.len() as u64);
+        reader.take(limit).read_until(b'\n', &mut line)?;
+        Ok((!line.is_empty()).then_some(line))
+    }
+    /// What is left read ahead, taken.
+    fn take_ahead(&mut self) -> Vec<u8> {
+        let mut ahead = std::mem::take(&mut self.ahead);
+        ahead.drain(..std::mem::take(&mut self.ahead_at).min(ahead.len()));
+        ahead
     }
     /// The next `n` bytes as a message's body, if they end where a message
     /// does: at the end of the file, or followed by a blank line or
     /// directly by a `From ` separator. Otherwise they are left to be read
     /// as lines, and `None` says Content-Length can't be trusted.
     fn exact_body(&mut self, reader: &mut impl BufRead, n: usize) -> Result<Option<Vec<u8>>> {
-        let mut body = std::mem::take(&mut self.ahead);
+        let mut body = self.take_ahead();
         if body.len() < n {
             let want = (n - body.len()) as u64;
             reader.take(want).read_to_end(&mut body)?;
@@ -337,7 +349,9 @@ impl MboxLines {
                 break;
             }
         }
-        let after = rest.strip_prefix(b"\r\n").or_else(|| rest.strip_prefix(b"\n"));
+        let after = rest
+            .strip_prefix(b"\r\n")
+            .or_else(|| rest.strip_prefix(b"\n"));
         let next_line = |bytes: &[u8]| {
             let end = memchr::memchr(b'\n', bytes).unwrap_or(bytes.len());
             let line = &bytes[..end];
@@ -383,7 +397,11 @@ fn separator_date(line: &[u8]) -> Option<i64> {
     let offset = words
         .get(year_at + 1)
         .and_then(|z| {
-            chrono::DateTime::parse_from_str(&format!("2000-01-01 00:00:00 {z}"), "%Y-%m-%d %H:%M:%S %z").ok()
+            chrono::DateTime::parse_from_str(
+                &format!("2000-01-01 00:00:00 {z}"),
+                "%Y-%m-%d %H:%M:%S %z",
+            )
+            .ok()
         })
         .map(|d| d.offset().local_minus_utc())
         .unwrap_or(0);
@@ -497,10 +515,12 @@ impl Backend {
         let mut moved = Moved::default();
         // IMAP servers with MULTIAPPEND take messages in batches, in one
         // command each, rather than one round trip per message.
-        let batching = matches!(a.provider, Provider::Imap | Provider::Gmail | Provider::Outlook)
-            && self
-                .with_imap(a, |c| Ok(c.extensions()?.multiappend))
-                .unwrap_or(false);
+        let batching = matches!(
+            a.provider,
+            Provider::Imap | Provider::Gmail | Provider::Outlook
+        ) && self
+            .with_imap(a, |c| Ok(c.extensions()?.multiappend))
+            .unwrap_or(false);
         let mut batch: Vec<Imported> = Vec::new();
         let flush = |batch: &mut Vec<Imported>, moved: &mut Moved| -> Result<()> {
             if batch.is_empty() {
@@ -564,7 +584,9 @@ impl Backend {
                 }
                 let raw = std::fs::read(path)?;
                 let raw = if crate::sync::msg::is_msg(&raw)
-                    || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msg"))
+                    || path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("msg"))
                 {
                     crate::sync::msg::to_eml(&raw)?
                 } else {
@@ -610,9 +632,12 @@ impl Backend {
                 let folders = s.folders()?;
                 let folder = match super::graph::listing(&folders, mailbox)? {
                     super::graph::Listing::Folder(id) => id,
-                    super::graph::Listing::Everywhere(_) => bail!(t!("manage-proton-choose-one-of-the-accounts-folders")),
+                    super::graph::Listing::Everywhere(_) => {
+                        bail!(t!("manage-proton-choose-one-of-the-accounts-folders"))
+                    }
                 };
-                s.import(raw, &folder, item.read(), item.status.flagged).map(|_| ())
+                s.import(raw, &folder, item.read(), item.status.flagged)
+                    .map(|_| ())
             }),
             Provider::Jmap => self.with_jmap(a, |s| {
                 let places = self.jmap_places(a, s, false)?;
@@ -660,8 +685,17 @@ impl Backend {
     /// `from`: deleted for good, or on Gmail (which deletes only from
     /// Trash) moved to its Trash. Starred adds starred mail to the inbox,
     /// All Mail to Archive; one that couldn't be added stays where it was.
-    pub fn move_to_account(&self, from: &Account, mails: &[Mail], to: &Account, mailbox: &Mailbox) -> Result<Moved> {
-        ensure!(from.id != to.id, t!("manage-archive-these-messages-are-already-in-this"));
+    pub fn move_to_account(
+        &self,
+        from: &Account,
+        mails: &[Mail],
+        to: &Account,
+        mailbox: &Mailbox,
+    ) -> Result<Moved> {
+        ensure!(
+            from.id != to.id,
+            t!("manage-archive-these-messages-are-already-in-this")
+        );
         ensure!(
             mails.iter().all(|m| m.account == from.id),
             t!("manage-archive-message-belongs-to-another-account")
@@ -717,7 +751,12 @@ impl Backend {
     /// `from`): its recipients, subject, text and attachments, to send
     /// again or as a new message. The messages themselves stay. Returns the
     /// new drafts' ids.
-    pub fn copy_as_drafts(&self, from: &Account, mails: &[Mail], to: &Account) -> Result<Vec<String>> {
+    pub fn copy_as_drafts(
+        &self,
+        from: &Account,
+        mails: &[Mail],
+        to: &Account,
+    ) -> Result<Vec<String>> {
         let mut ids = Vec::new();
         let mut first_error = None;
         for m in mails {
@@ -728,7 +767,9 @@ impl Backend {
                 let raw = {
                     let lock = self.account_lock(&from.id);
                     let _operation = lock.lock().unwrap();
-                    self.plaintext(from, &raw).map(|(_, plain)| plain).unwrap_or(raw)
+                    self.plaintext(from, &raw)
+                        .map(|(_, plain)| plain)
+                        .unwrap_or(raw)
                 };
                 let mut d = self.draft_from(to, &id, &raw)?;
                 // A new message, answering nothing.
@@ -758,7 +799,8 @@ impl Backend {
         self.with_imap(a, |c| {
             let remote = remote_name(c.names(false)?, a, mailbox)?;
             let wire = c.wire(&remote);
-            let flags: Vec<Vec<imap::types::Flag<'static>>> = raws.iter().map(Imported::flags).collect();
+            let flags: Vec<Vec<imap::types::Flag<'static>>> =
+                raws.iter().map(Imported::flags).collect();
             let items: Vec<(&[u8], &[imap::types::Flag<'_>], Option<i64>)> = raws
                 .iter()
                 .zip(&flags)
@@ -775,7 +817,9 @@ impl Backend {
                     .zip(uids)
                     .filter_map(|(item, uid)| {
                         let id = format!("{}:{remote}:{validity}:{uid}", a.id);
-                        let mut m = parse_message(&item.raw, a, &id, mailbox.folder(), &remote, uid).ok()?;
+                        let mut m =
+                            parse_message(&item.raw, a, &id, mailbox.folder(), &remote, uid)
+                                .ok()?;
                         item.apply(&mut m);
                         Some(m)
                     })
@@ -990,12 +1034,22 @@ mod tests {
 
         let ids = b.copy_as_drafts(&from, &[m.clone()], &to)?;
         let d = b.store.draft(&ids[0])?.expect("the draft");
-        assert_eq!((d.account.as_str(), d.subject.as_str()), (to.id.as_str(), "Moving"));
+        assert_eq!(
+            (d.account.as_str(), d.subject.as_str()),
+            (to.id.as_str(), "Moving")
+        );
         assert!(d.body.contains("The text") && d.reply_id.is_empty());
-        assert_eq!(b.store.messages(&from.id, inbox.clone(), 10)?.len(), 1, "the message stays");
+        assert_eq!(
+            b.store.messages(&from.id, inbox.clone(), 10)?.len(),
+            1,
+            "the message stays"
+        );
 
         let archive = Mailbox::Standard(Folder::Archive);
-        assert!(b.move_to_account(&from, &[m.clone()], &from, &archive).is_err());
+        assert!(
+            b.move_to_account(&from, &[m.clone()], &from, &archive)
+                .is_err()
+        );
         let moved = b.move_to_account(&from, &[m], &to, &archive)?;
         assert_eq!((moved.done, moved.skipped), (1, 0));
         assert!(b.store.messages(&from.id, inbox, 10)?.is_empty());
@@ -1032,7 +1086,15 @@ mod tests {
         };
         assert_eq!(names(&dir)?, ["mail.mbox", "mail.mbox.partial"]);
         // Into a directory that isn't there: it fails, leaving nothing.
-        assert!(b.export_mailbox(&a, &inbox, &dir.join("gone/x.mbox"), &AtomicBool::new(false)).is_err());
+        assert!(
+            b.export_mailbox(
+                &a,
+                &inbox,
+                &dir.join("gone/x.mbox"),
+                &AtomicBool::new(false)
+            )
+            .is_err()
+        );
         assert_eq!(names(&dir)?, ["mail.mbox", "mail.mbox.partial"]);
         drop(b);
         std::fs::remove_dir_all(path)?;
@@ -1050,7 +1112,10 @@ mod tests {
         assert!(String::from_utf8_lossy(&got[0].raw).contains("\r\n>From twice\r\nFrom once\r\n"));
         assert_eq!(got[0].received, Some(1_795_428_000));
         assert_eq!(got[1].received, Some(1_795_428_000 - 3600));
-        assert_eq!(separator_date(b"From a@x Mon Jan  1 00:00:00 2024"), Some(1_704_067_200));
+        assert_eq!(
+            separator_date(b"From a@x Mon Jan  1 00:00:00 2024"),
+            Some(1_704_067_200)
+        );
     }
 
     /// mboxcl2: a correct Content-Length is the body exactly, `From ` lines
@@ -1065,7 +1130,10 @@ mod tests {
         let got = messages(file.as_bytes());
         assert_eq!(got.len(), 3, "{got:?}");
         let first = String::from_utf8_lossy(&got[0]);
-        assert!(first.ends_with("\r\n\r\nHello\r\nFrom inside the body\r\n>From kept as is\r\n"), "{first}");
+        assert!(
+            first.ends_with("\r\n\r\nHello\r\nFrom inside the body\r\n>From kept as is\r\n"),
+            "{first}"
+        );
         assert!(String::from_utf8_lossy(&got[1]).ends_with("\r\n\r\nshort\r\n"));
         assert!(String::from_utf8_lossy(&got[2]).ends_with("\r\n\r\nlonger than two\r\n"));
     }
@@ -1081,12 +1149,18 @@ mod tests {
             })
         };
         assert_eq!(item("").flags(), [Flag::Seen], "no Status: read, as before");
-        assert!(item("Status: O\r\n").flags().is_empty(), "seen as new, not read");
+        assert!(
+            item("Status: O\r\n").flags().is_empty(),
+            "seen as new, not read"
+        );
         assert_eq!(
             item("Status: RO\r\nX-Status: AFD\r\n").flags(),
             [Flag::Seen, Flag::Answered, Flag::Flagged]
         );
-        assert_eq!(item("Status: RO\r\nX-Status: T\r\n").keywords(), ["$seen", "$draft"]);
+        assert_eq!(
+            item("Status: RO\r\nX-Status: T\r\n").keywords(),
+            ["$seen", "$draft"]
+        );
         let deleted = item("Status: RO\r\nX-Status: D\r\n");
         assert!(deleted.status.deleted && !deleted.flags().contains(&Flag::Deleted));
         let mut m = Mail::default();

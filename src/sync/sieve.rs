@@ -212,7 +212,9 @@ impl Rule {
     }
     /// Every test, the first first.
     pub fn tests(&self) -> Vec<Test> {
-        std::iter::once(self.first_test()).chain(self.more.iter().cloned()).collect()
+        std::iter::once(self.first_test())
+            .chain(self.more.iter().cloned())
+            .collect()
     }
     /// Every action, in order.
     pub fn acts(&self) -> impl Iterator<Item = &Act> {
@@ -327,7 +329,10 @@ fn protocol_string(text: &str) -> Result<String> {
         !text.contains(['\r', '\n', '\0']),
         t!("sync-sieve-the-server-named-a-filter-script")
     );
-    Ok(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")))
+    Ok(format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
 }
 
 /// A Sieve string, quoted.
@@ -355,11 +360,17 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
         require.push("include");
         // :optional (RFC 6609 §3.2): the other script being deleted must
         // not make every message fail delivery.
-        body.push_str(&format!("include :personal :optional {};\r\n", string(other)));
+        body.push_str(&format!(
+            "include :personal :optional {};\r\n",
+            string(other)
+        ));
     }
     let vacation = &filters.vacation;
     if vacation.on {
-        ensure!(has("vacation"), t!("sync-sieve-this-server-cant-send-vacation-replies"));
+        ensure!(
+            has("vacation"),
+            t!("sync-sieve-this-server-cant-send-vacation-replies")
+        );
         ensure!(
             !vacation.body.trim().is_empty(),
             t!("sync-sieve-write-the-vacation-replys-message")
@@ -393,7 +404,11 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
                     && zone[1..].bytes().all(|b| b.is_ascii_digit());
                 ensure!(valid, t!("sync-sieve-enter-the-time-zone-like-0100"));
                 for t in &mut tests {
-                    *t = t.replacen("currentdate ", &format!("currentdate :zone {} ", string(zone)), 1);
+                    *t = t.replacen(
+                        "currentdate ",
+                        &format!("currentdate :zone {} ", string(zone)),
+                        1,
+                    );
                 }
             }
         }
@@ -402,7 +417,10 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
         let period = match vacation.seconds {
             // RFC 6131 §2: :seconds in place of :days.
             Some(s) => {
-                ensure!(has("vacation-seconds"), t!("sync-sieve-this-server-cant-send-vacation-replies-2"));
+                ensure!(
+                    has("vacation-seconds"),
+                    t!("sync-sieve-this-server-cant-send-vacation-replies-2")
+                );
                 require.push("vacation-seconds");
                 format!(":seconds {s}")
             }
@@ -423,7 +441,10 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
         if !vacation.fcc.trim().is_empty() {
             ensure!(has("fcc"), t!("sync-sieve-this-server-cant-keep-copies-of"));
             require.push("fcc");
-            reply.push_str(&format!(" :fcc {}", string(&super::transport::decode_name(vacation.fcc.trim()))));
+            reply.push_str(&format!(
+                " :fcc {}",
+                string(&super::transport::decode_name(vacation.fcc.trim()))
+            ));
         }
         if vacation.mime {
             reply.push_str(" :mime");
@@ -449,7 +470,11 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
         }
         let test = match tests.as_slice() {
             [one] => one.clone(),
-            many => format!("{} ({})", if rule.any { "anyof" } else { "allof" }, many.join(", ")),
+            many => format!(
+                "{} ({})",
+                if rule.any { "anyof" } else { "allof" },
+                many.join(", ")
+            ),
         };
         let mut actions = Vec::new();
         for act in rule.acts() {
@@ -473,7 +498,11 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
     Ok(out)
 }
 /// One test of a rule, in Sieve, noting the extensions it needs.
-fn sieve_test(rule: &Test, has: &impl Fn(&str) -> bool, require: &mut Vec<&'static str>) -> Result<String> {
+fn sieve_test(
+    rule: &Test,
+    has: &impl Fn(&str) -> bool,
+    require: &mut Vec<&'static str>,
+) -> Result<String> {
     let value = rule.value.trim();
     ensure!(
         !value.is_empty() || !rule.field.has_value(),
@@ -481,11 +510,21 @@ fn sieve_test(rule: &Test, has: &impl Fn(&str) -> bool, require: &mut Vec<&'stat
     );
     let m = rule.matching.tag();
     if rule.matching == Match::Regex && rule.field.has_value() && !rule.field.is_size() {
-        ensure!(has("regex"), t!("sync-sieve-this-server-cant-match-patterns-in"));
+        ensure!(
+            has("regex"),
+            t!("sync-sieve-this-server-cant-match-patterns-in")
+        );
         require.push("regex");
     }
     if let Some(ext) = rule.field.needs() {
-        ensure!(has(ext), t!("sync-sieve-this-server-cant-filter-on", label = rule.field.label(), ext = ext));
+        ensure!(
+            has(ext),
+            t!(
+                "sync-sieve-this-server-cant-filter-on",
+                label = rule.field.label(),
+                ext = ext
+            )
+        );
         require.push(ext);
     }
     let kb = || -> Result<u64> {
@@ -506,7 +545,9 @@ fn sieve_test(rule: &Test, has: &impl Fn(&str) -> bool, require: &mut Vec<&'stat
         Field::LargerThan => format!("size :over {}K", kb()?),
         Field::SmallerThan => format!("size :under {}K", kb()?),
         // RFC 5703 §4.2: any part's Content-Disposition saying attachment.
-        Field::Attachment => "header :mime :anychild :contains \"content-disposition\" \"attachment\"".to_owned(),
+        Field::Attachment => {
+            "header :mime :anychild :contains \"content-disposition\" \"attachment\"".to_owned()
+        }
         Field::Header => {
             let name = rule.header.trim();
             ensure!(
@@ -517,15 +558,27 @@ fn sieve_test(rule: &Test, has: &impl Fn(&str) -> bool, require: &mut Vec<&'stat
         }
         Field::DeliveredTo => format!("envelope {m} \"to\" {}", string(value)),
     };
-    Ok(if rule.negate { format!("not {test}") } else { test })
+    Ok(if rule.negate {
+        format!("not {test}")
+    } else {
+        test
+    })
 }
 
 /// One action of a rule, in Sieve, noting the extensions it needs.
-fn sieve_action(act: &Act, keep_copy: bool, has: &impl Fn(&str) -> bool, require: &mut Vec<&'static str>) -> Result<String> {
+fn sieve_action(
+    act: &Act,
+    keep_copy: bool,
+    has: &impl Fn(&str) -> bool,
+    require: &mut Vec<&'static str>,
+) -> Result<String> {
     Ok(match act {
         Act::Inbox => "keep;".to_owned(),
         Act::Folder(name) => {
-            ensure!(has("fileinto"), t!("sync-sieve-this-server-cant-file-mail-into"));
+            ensure!(
+                has("fileinto"),
+                t!("sync-sieve-this-server-cant-file-mail-into")
+            );
             require.push("fileinto");
             // A standard folder by its role (`\\Trash`): the server
             // finds it by its special use (RFC 8579), whatever it's
@@ -536,7 +589,10 @@ fn sieve_action(act: &Act, keep_copy: bool, has: &impl Fn(&str) -> bool, require
                     "Trash" => "Trash",
                     "Archive" => "Archive",
                     "Sent" => "Sent",
-                    other => bail!(t!("sync-sieve-isnt-a-folder-filters-can-use", folder = other)),
+                    other => bail!(t!(
+                        "sync-sieve-isnt-a-folder-filters-can-use",
+                        folder = other
+                    )),
                 };
                 if has("special-use") {
                     require.push("special-use");
@@ -554,7 +610,10 @@ fn sieve_action(act: &Act, keep_copy: bool, has: &impl Fn(&str) -> bool, require
                     ""
                 };
                 // Sieve names folders in UTF-8.
-                format!("fileinto {create}{};", string(&super::transport::decode_name(name)))
+                format!(
+                    "fileinto {create}{};",
+                    string(&super::transport::decode_name(name))
+                )
             }
         }
         Act::MarkRead => {
@@ -589,12 +648,18 @@ fn sieve_action(act: &Act, keep_copy: bool, has: &impl Fn(&str) -> bool, require
             }
         }
         Act::Reject(reason) => {
-            ensure!(has("reject"), t!("sync-sieve-this-server-cant-refuse-mail-from"));
+            ensure!(
+                has("reject"),
+                t!("sync-sieve-this-server-cant-refuse-mail-from")
+            );
             require.push("reject");
             format!("reject {};", string(reason.trim()))
         }
         Act::Label(label) => {
-            ensure!(has("imap4flags"), t!("sync-sieve-this-server-cant-label-mail-from"));
+            ensure!(
+                has("imap4flags"),
+                t!("sync-sieve-this-server-cant-label-mail-from")
+            );
             require.push("imap4flags");
             let keyword = super::transport::keyword(label)?;
             format!("addflag {};", string(&keyword))
@@ -649,7 +714,12 @@ impl Reply {
         if text.starts_with('"') {
             text = words(&text).into_iter().next().unwrap_or_default();
         }
-        Self { ok, text, code, referral }
+        Self {
+            ok,
+            text,
+            code,
+            referral,
+        }
     }
     fn is(&self, code: &str) -> bool {
         self.code
@@ -670,7 +740,10 @@ impl Reply {
             t!("sync-sieve-the-script-is-in-use")
         } else if self.is("REFERRAL") {
             return match self.referral.as_deref() {
-                Some(server) => t!("sync-sieve-the-accounts-filters-are-kept-on", server = server),
+                Some(server) => t!(
+                    "sync-sieve-the-accounts-filters-are-kept-on",
+                    server = server
+                ),
                 None => t!("sync-sieve-the-accounts-filters-are-kept-on-unnamed").to_owned(),
             };
         } else {
@@ -693,7 +766,10 @@ impl<S: Read + Write> Session<S> {
         (&mut self.reader)
             .take(65_537)
             .read_until(b'\n', &mut line)?;
-        ensure!(!line.is_empty(), t!("sync-sieve-the-filter-server-closed-the-connection"));
+        ensure!(
+            !line.is_empty(),
+            t!("sync-sieve-the-filter-server-closed-the-connection")
+        );
         ensure!(
             line.len() <= 65_536,
             t!("sync-sieve-the-filter-servers-reply-is-too")
@@ -704,7 +780,10 @@ impl<S: Read + Write> Session<S> {
     }
     /// A literal's bytes after its `{n}` line, then the rest of that line.
     fn literal(&mut self, len: usize) -> Result<String> {
-        ensure!(len <= 1024 * 1024, t!("sync-sieve-the-filter-server-sent-too-much"));
+        ensure!(
+            len <= 1024 * 1024,
+            t!("sync-sieve-the-filter-server-sent-too-much")
+        );
         let mut data = vec![0; len];
         self.reader.read_exact(&mut data)?;
         Ok(String::from_utf8_lossy(&data).into_owned())
@@ -731,7 +810,10 @@ impl<S: Read + Write> Session<S> {
                         let head = text[..text.rfind('{').unwrap_or(0)].trim().to_owned();
                         let body = self.literal(len)?;
                         self.line()?;
-                        text = format!("{head} \"{}\"", body.replace('\\', "\\\\").replace('"', "\\\""));
+                        text = format!(
+                            "{head} \"{}\"",
+                            body.replace('\\', "\\\\").replace('"', "\\\"")
+                        );
                     }
                     return Ok((data, Reply::new(ok, text)));
                 }
@@ -761,7 +843,11 @@ impl<S: Read + Write> Session<S> {
         let (data, reply) = self.command(line)?;
         ensure!(
             reply.ok,
-            t!("sync-sieve-the-filter-server-refused-to", what = what, explain = reply.explain())
+            t!(
+                "sync-sieve-the-filter-server-refused-to",
+                what = what,
+                explain = reply.explain()
+            )
         );
         Ok(data)
     }
@@ -848,7 +934,11 @@ fn open(
     tls: &native_tls::TlsConnector,
 ) -> Result<(Secured, Opened)> {
     let socket = crate::sync::transport::tcp(&endpoint.host, endpoint.port).with_context(|| {
-        t!("sync-sieve-offers-no-filter-server-managesieve-on", host = endpoint.host, port = endpoint.port)
+        t!(
+            "sync-sieve-offers-no-filter-server-managesieve-on",
+            host = endpoint.host,
+            port = endpoint.port
+        )
     })?;
     let mut plain = Session {
         reader: BufReader::new(socket),
@@ -856,11 +946,17 @@ fn open(
     let (greeting, reply) = plain.response()?;
     ensure!(
         reply.ok,
-        t!("sync-sieve-the-filter-server-refused-the-connection", text = reply.text)
+        t!(
+            "sync-sieve-the-filter-server-refused-the-connection",
+            text = reply.text
+        )
     );
     ensure!(
         capabilities(&greeting).starttls,
-        t!("sync-sieve-s-filter-server-doesnt-offer-encryption", host = endpoint.host)
+        t!(
+            "sync-sieve-s-filter-server-doesnt-offer-encryption",
+            host = endpoint.host
+        )
     );
     plain.expect("STARTTLS", "start-encryption")?;
     ensure!(
@@ -869,7 +965,13 @@ fn open(
     );
     let stream = tls
         .connect(&endpoint.host, plain.reader.into_inner())
-        .map_err(|e| anyhow::anyhow!(t!("sync-sieve-tls-with-s-filter-server-failed", host = endpoint.host, error = e.to_string())))?;
+        .map_err(|e| {
+            anyhow::anyhow!(t!(
+                "sync-sieve-tls-with-s-filter-server-failed",
+                host = endpoint.host,
+                error = e.to_string()
+            ))
+        })?;
     let binding = sasl::binding(&stream);
     let mut session = Session {
         reader: BufReader::new(stream),
@@ -878,7 +980,10 @@ fn open(
     let (lines, reply) = session.response()?;
     ensure!(
         reply.ok,
-        t!("sync-sieve-the-filter-server-failed-after-starttls", text = reply.text)
+        t!(
+            "sync-sieve-the-filter-server-failed-after-starttls",
+            text = reply.text
+        )
     );
     let caps = capabilities(&lines);
     let order: &[sasl::Mechanism] = if endpoint.kerberos {
@@ -888,9 +993,12 @@ fn open(
     } else {
         &sasl::PASSWORD_ORDER
     };
-    let mechanism =
-        sasl::Mechanism::choose_bound(order, caps.sasl.iter().map(String::as_str), !binding.is_empty())
-        .with_context(|| t!("sync-sieve-the-filter-server-offers-no-sign"))?;
+    let mechanism = sasl::Mechanism::choose_bound(
+        order,
+        caps.sasl.iter().map(String::as_str),
+        !binding.is_empty(),
+    )
+    .with_context(|| t!("sync-sieve-the-filter-server-offers-no-sign"))?;
     let mut exchange = sasl::Exchange::new(
         mechanism,
         sasl::Credentials {
@@ -940,17 +1048,21 @@ fn open(
             break;
         }
         if upper.starts_with("NO") || upper.starts_with("BYE") {
-            let parsed = Reply::new(false, reply[if upper.starts_with("NO") { 2 } else { 3 }..].to_owned());
+            let parsed = Reply::new(
+                false,
+                reply[if upper.starts_with("NO") { 2 } else { 3 }..].to_owned(),
+            );
             if let Some(e) = referral(&parsed, endpoint) {
                 return Err(e);
             }
             if parsed.is("TRYLATER") {
                 bail!(t!("sync-sieve-the-filter-server-is-busy-try"));
             }
-            return Err(
-                anyhow::anyhow!(t!("sync-sieve-the-filter-server-refused-the-sign", reply = reply))
-                    .context(crate::manage::status::AccessFailure::Authentication),
-            );
+            return Err(anyhow::anyhow!(t!(
+                "sync-sieve-the-filter-server-refused-the-sign",
+                reply = reply
+            ))
+            .context(crate::manage::status::AccessFailure::Authentication));
         }
         let challenge = match literal_len(&reply) {
             Some(len) => {
@@ -978,7 +1090,13 @@ fn open(
     let mut caps = caps;
     if caps.rfc5804 {
         let (lines, reply) = session.command("CAPABILITY")?;
-        ensure!(reply.ok, t!("sync-sieve-the-filter-server-isnt-answering", explain = reply.explain()));
+        ensure!(
+            reply.ok,
+            t!(
+                "sync-sieve-the-filter-server-isnt-answering",
+                explain = reply.explain()
+            )
+        );
         let after = capabilities(&lines);
         if !after.sieve.is_empty() {
             caps.sieve = after.sieve;
@@ -1013,7 +1131,10 @@ fn referral(reply: &Reply, endpoint: &Endpoint) -> Option<anyhow::Error> {
         .trim_end_matches('.')
         .to_ascii_lowercase();
     let own = endpoint.host.trim_end_matches('.').to_ascii_lowercase();
-    let parent = own.split_once('.').map(|(_, p)| p).filter(|p| p.contains('.'));
+    let parent = own
+        .split_once('.')
+        .map(|(_, p)| p)
+        .filter(|p| p.contains('.'));
     let valid = !host.is_empty()
         && host
             .chars()
@@ -1022,14 +1143,20 @@ fn referral(reply: &Reply, endpoint: &Endpoint) -> Option<anyhow::Error> {
         && (host == own || parent.is_some_and(|p| host == p || host.ends_with(&format!(".{p}"))));
     if !same {
         let host: String = host.chars().filter(|c| !c.is_control()).take(253).collect();
-        return Some(anyhow::anyhow!(
-            t!("sync-sieve-the-filter-server-sends-this-account", host = host)
-        ));
+        return Some(anyhow::anyhow!(t!(
+            "sync-sieve-the-filter-server-sends-this-account",
+            host = host
+        )));
     }
-    let authority: String = authority.chars().filter(|c| !c.is_control()).take(260).collect();
-    Some(anyhow::anyhow!(
-        t!("sync-sieve-this-accounts-filters-are-kept-on", authority = authority)
-    ))
+    let authority: String = authority
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(260)
+        .collect();
+    Some(anyhow::anyhow!(t!(
+        "sync-sieve-this-accounts-filters-are-kept-on",
+        authority = authority
+    )))
 }
 
 fn scripts(session: &mut Secured) -> Result<Vec<(String, bool)>> {
@@ -1051,10 +1178,7 @@ pub fn load(endpoint: &Endpoint, secret: &str, tls: &native_tls::TlsConnector) -
     let extensions = opened.extensions;
     let listed = scripts(&mut session)?;
     let own = if listed.iter().any(|(n, _)| n == SCRIPT) {
-        let data = session.expect(
-            &format!("GETSCRIPT {}", string(SCRIPT)),
-            "read-filters",
-        )?;
+        let data = session.expect(&format!("GETSCRIPT {}", string(SCRIPT)), "read-filters")?;
         data.into_iter().next().and_then(|w| w.into_iter().next())
     } else {
         None
@@ -1064,8 +1188,13 @@ pub fn load(endpoint: &Endpoint, secret: &str, tls: &native_tls::TlsConnector) -
         .iter()
         .find(|(n, a)| *a && n != SCRIPT)
         .and_then(|(name, _)| {
-            let (data, reply) = session.command(&format!("GETSCRIPT {}", protocol_string(name).ok()?)).ok()?;
-            reply.ok.then(|| data.into_iter().next().and_then(|w| w.into_iter().next())).flatten()
+            let (data, reply) = session
+                .command(&format!("GETSCRIPT {}", protocol_string(name).ok()?))
+                .ok()?;
+            reply
+                .ok
+                .then(|| data.into_iter().next().and_then(|w| w.into_iter().next()))
+                .flatten()
         });
     let _ = session.command("LOGOUT");
     let mut state = loaded(extensions, &listed, own.as_deref());
@@ -1128,10 +1257,7 @@ pub fn save(
         }
         // Then removed, so the rules don't come back on the next load.
         if listed.iter().any(|(n, _)| n == SCRIPT) {
-            session.expect(
-                &format!("DELETESCRIPT {}", string(SCRIPT)),
-                "remove",
-            )?;
+            session.expect(&format!("DELETESCRIPT {}", string(SCRIPT)), "remove")?;
         }
     } else {
         let literal = format!("{{{}+}}\r\n{text}", text.len());
@@ -1140,34 +1266,41 @@ pub fn save(
         }
         // Room for it first (HAVESPACE), so a full account says so before
         // anything is uploaded.
-        let (_, space) = session.command(&format!(
-            "HAVESPACE {} {}",
-            string(SCRIPT),
-            text.len()
-        ))?;
-        if !space.ok && (space.is("QUOTA") || !space.text.to_ascii_lowercase().contains("unknown")) {
-            bail!(t!("sync-sieve-the-filter-server-cant-take-the", explain = space.explain()));
+        let (_, space) =
+            session.command(&format!("HAVESPACE {} {}", string(SCRIPT), text.len()))?;
+        if !space.ok && (space.is("QUOTA") || !space.text.to_ascii_lowercase().contains("unknown"))
+        {
+            bail!(t!(
+                "sync-sieve-the-filter-server-cant-take-the",
+                explain = space.explain()
+            ));
         }
         let (_, check) = session.command(&format!("CHECKSCRIPT {literal}"))?;
         if !check.ok && !check.text.to_ascii_lowercase().contains("unknown command") {
-            bail!(t!("sync-sieve-the-filter-server-rejected-the-filters", explain = check.explain()));
+            bail!(t!(
+                "sync-sieve-the-filter-server-rejected-the-filters",
+                explain = check.explain()
+            ));
         }
         // PUTSCRIPT replaces a script in one step (RFC 5804 §2.6), active
         // or not: no second copy that a quota (QUOTA/MAXSCRIPTS) could
         // refuse.
         {
             let (_, put) = session.command(&format!("PUTSCRIPT {} {literal}", string(SCRIPT)))?;
-            ensure!(put.ok, t!("sync-sieve-the-filter-server-refused-to-save", explain = put.explain()));
+            ensure!(
+                put.ok,
+                t!(
+                    "sync-sieve-the-filter-server-refused-to-save",
+                    explain = put.explain()
+                )
+            );
             // The script was saved, with warnings (RFC 5804 §1.3): worth
             // knowing, not a failure.
             if put.is("WARNINGS") {
                 eprintln!("ManageSieve warnings: {}", put.text);
             }
         }
-        session.expect(
-            &format!("SETACTIVE {}", string(SCRIPT)),
-            "turn-on",
-        )?;
+        session.expect(&format!("SETACTIVE {}", string(SCRIPT)), "turn-on")?;
     }
     let _ = session.command("LOGOUT");
     let other = listed
@@ -1191,20 +1324,33 @@ mod tests {
 
     #[test]
     fn several_tests_and_actions_in_one_rule() {
-        let ext: Vec<String> = ["fileinto", "imap4flags", "mime", "mailbox"].map(String::from).to_vec();
+        let ext: Vec<String> = ["fileinto", "imap4flags", "mime", "mailbox"]
+            .map(String::from)
+            .to_vec();
         let mut rule = Rule {
             field: Field::From,
             value: "shop@example.com".into(),
             act: Act::Folder("Receipts".into()),
             also: vec![Act::MarkRead, Act::Label("Bills".into())],
             more: vec![
-                Test { field: Field::Attachment, ..Test::default() },
-                Test { field: Field::SmallerThan, value: "900".into(), negate: true, ..Test::default() },
+                Test {
+                    field: Field::Attachment,
+                    ..Test::default()
+                },
+                Test {
+                    field: Field::SmallerThan,
+                    value: "900".into(),
+                    negate: true,
+                    ..Test::default()
+                },
             ],
             stop: true,
             ..Rule::default()
         };
-        let filters = Filters { rules: vec![rule.clone()], ..Filters::default() };
+        let filters = Filters {
+            rules: vec![rule.clone()],
+            ..Filters::default()
+        };
         let text = script(&filters, &ext, &[]).unwrap();
         assert!(
             text.contains("if allof (address :contains \"from\" \"shop@example.com\", header :mime :anychild :contains \"content-disposition\" \"attachment\", not size :under 900K) {"),
@@ -1214,9 +1360,23 @@ mod tests {
         assert!(text.contains("\"mime\""));
         assert_eq!(read_script(&text).unwrap(), filters);
         // Read as another app's script would be: the same rule.
-        assert_eq!(super::super::sieve_parse::read(&text).unwrap().filters.rules, vec![rule.clone()]);
+        assert_eq!(
+            super::super::sieve_parse::read(&text)
+                .unwrap()
+                .filters
+                .rules,
+            vec![rule.clone()]
+        );
         rule.any = true;
-        let text = script(&Filters { rules: vec![rule], ..Filters::default() }, &ext, &[]).unwrap();
+        let text = script(
+            &Filters {
+                rules: vec![rule],
+                ..Filters::default()
+            },
+            &ext,
+            &[],
+        )
+        .unwrap();
         assert!(text.contains("if anyof ("), "{text}");
         // Without `mime`, attachments can't be tested.
         assert!(script(&filters, &ext[..2], &[]).is_err());
@@ -1237,7 +1397,10 @@ mod tests {
         assert!(r.is("QUOTA") && !r.ok);
         assert_eq!(r.text, "Too big");
         assert!(r.explain().contains("no room"));
-        let r = Reply::new(false, "(REFERRAL \"sieve://sieve2.example.com\") \"Elsewhere\"".into());
+        let r = Reply::new(
+            false,
+            "(REFERRAL \"sieve://sieve2.example.com\") \"Elsewhere\"".into(),
+        );
         assert_eq!(r.referral.as_deref(), Some("sieve://sieve2.example.com"));
         let ep = Endpoint {
             host: "imap.example.com".into(),
@@ -1246,9 +1409,19 @@ mod tests {
             oauth: false,
             kerberos: false,
         };
-        assert!(referral(&r, &ep).unwrap().to_string().contains("sieve2.example.com"));
+        assert!(
+            referral(&r, &ep)
+                .unwrap()
+                .to_string()
+                .contains("sieve2.example.com")
+        );
         let away = Reply::new(false, "(REFERRAL \"sieve://evil.net\")".into());
-        assert!(referral(&away, &ep).unwrap().to_string().contains("outside"));
+        assert!(
+            referral(&away, &ep)
+                .unwrap()
+                .to_string()
+                .contains("outside")
+        );
         let plain = Reply::new(true, "".into());
         assert!(plain.ok && plain.code.is_none());
     }

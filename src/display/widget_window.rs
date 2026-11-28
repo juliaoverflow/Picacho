@@ -144,11 +144,7 @@ impl DesktopWidgetWindow {
         self.account = match &self.account {
             None => self.snapshot.accounts.first().map(|a| a.id.clone()),
             Some(curr) => {
-                let pos = self
-                    .snapshot
-                    .accounts
-                    .iter()
-                    .position(|a| &a.id == curr);
+                let pos = self.snapshot.accounts.iter().position(|a| &a.id == curr);
                 match pos {
                     Some(i) if i + 1 < self.snapshot.accounts.len() => {
                         Some(self.snapshot.accounts[i + 1].id.clone())
@@ -174,13 +170,16 @@ impl DesktopWidgetWindow {
             return self.snapshot.workspace.clone();
         }
         match self.tab {
-            WidgetTab::Packages | WidgetTab::Receipts => t!("widget-window-all-accounts").to_owned(),
+            WidgetTab::Packages | WidgetTab::Receipts => {
+                t!("widget-window-all-accounts").to_owned()
+            }
             _ => t!("widget-window-all-inboxes").to_owned(),
         }
     }
 
     fn render_inbox(&self, c: Colors, unread_only: bool, cx: &mut Context<Self>) -> AnyElement {
-        let msgs = widgets::filtered_messages(&self.snapshot, self.account.as_deref(), unread_only, 25);
+        let msgs =
+            widgets::filtered_messages(&self.snapshot, self.account.as_deref(), unread_only, 25);
         if msgs.is_empty() {
             let empty = if self.snapshot.accounts.is_empty() {
                 t!("widget-window-open-picacho-to-add-an-account")
@@ -356,7 +355,12 @@ impl DesktopWidgetWindow {
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch_action(WidgetAction::Inbox { account: account.clone() }, cx);
+                        this.dispatch_action(
+                            WidgetAction::Inbox {
+                                account: account.clone(),
+                            },
+                            cx,
+                        );
                     }))
                     .flex()
                     .items_baseline()
@@ -491,7 +495,9 @@ impl DesktopWidgetWindow {
         let fit = if height <= 0. {
             usize::MAX
         } else {
-            ((height - 2. * LIST_PAD + ROW_GAP) / (row + ROW_GAP)).floor().max(0.) as usize
+            ((height - 2. * LIST_PAD + ROW_GAP) / (row + ROW_GAP))
+                .floor()
+                .max(0.) as usize
         };
         let anchor = self.list_bounds.clone();
         let measure = canvas(
@@ -524,7 +530,13 @@ impl DesktopWidgetWindow {
             .pt(px(6.))
             .flex()
             .items_center()
-            .child(div().flex_1().text_xs().text_color(rgb(c.muted)).child(t!("widget-window-recent")))
+            .child(
+                div()
+                    .flex_1()
+                    .text_xs()
+                    .text_color(rgb(c.muted))
+                    .child(t!("widget-window-recent")),
+            )
             .when(total > 0, |d| {
                 d.child(
                     div()
@@ -639,9 +651,7 @@ impl DesktopWidgetWindow {
                 detail.push(d);
             }
         }
-        if self.account.is_none()
-            && self.snapshot.accounts.len() > 1
-            && !p.account_label.is_empty()
+        if self.account.is_none() && self.snapshot.accounts.len() > 1 && !p.account_label.is_empty()
         {
             detail.push(p.account_label.clone());
         }
@@ -699,13 +709,15 @@ impl DesktopWidgetWindow {
             .flex()
             .items_start()
             .gap_2()
-            .child(
-                div().mt(px(2.)).child(icon_el(
-                    if delivered { "package-check" } else { "package" },
-                    15.,
-                    if delivered { c.muted } else { c.accent },
-                )),
-            )
+            .child(div().mt(px(2.)).child(icon_el(
+                if delivered {
+                    "package-check"
+                } else {
+                    "package"
+                },
+                15.,
+                if delivered { c.muted } else { c.accent },
+            )))
             .child(
                 div()
                     .flex_1()
@@ -824,9 +836,7 @@ impl DesktopWidgetWindow {
         if !date_str.is_empty() {
             detail.push(date_str);
         }
-        if self.account.is_none()
-            && self.snapshot.accounts.len() > 1
-            && !r.account_label.is_empty()
+        if self.account.is_none() && self.snapshot.accounts.len() > 1 && !r.account_label.is_empty()
         {
             detail.push(r.account_label.clone());
         }
@@ -872,19 +882,15 @@ impl DesktopWidgetWindow {
                     .flex_col()
                     .gap(px(1.))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(c.text))
-                                    .child(r.merchant.clone()),
-                            ),
+                        div().flex().items_center().gap_1().child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(c.text))
+                                .child(r.merchant.clone()),
+                        ),
                     )
                     .child(
                         div()
@@ -928,55 +934,53 @@ impl Render for DesktopWidgetWindow {
 
         let titlebar = window::detached_titlebar(
             window::detached_bar("desktop-widget-titlebar", c)
-                .child(
-                    window::no_drag(
-                        div()
-                            .id("desktop-widget-open-main")
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let action = match this.tab {
-                                    WidgetTab::Calendar => WidgetAction::Calendar,
-                                    WidgetTab::Packages => WidgetAction::Packages {
-                                        account: inbox_account.clone(),
-                                    },
-                                    WidgetTab::Receipts => WidgetAction::Receipts {
-                                        account: inbox_account.clone(),
-                                    },
-                                    _ => WidgetAction::Inbox {
-                                        account: inbox_account.clone(),
-                                    },
-                                };
-                                this.dispatch_action(action, cx);
-                            }))
-                            .child(
+                .child(window::no_drag(
+                    div()
+                        .id("desktop-widget-open-main")
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let action = match this.tab {
+                                WidgetTab::Calendar => WidgetAction::Calendar,
+                                WidgetTab::Packages => WidgetAction::Packages {
+                                    account: inbox_account.clone(),
+                                },
+                                WidgetTab::Receipts => WidgetAction::Receipts {
+                                    account: inbox_account.clone(),
+                                },
+                                _ => WidgetAction::Inbox {
+                                    account: inbox_account.clone(),
+                                },
+                            };
+                            this.dispatch_action(action, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(c.text))
+                                .child("Picacho"),
+                        )
+                        .when(unread > 0, |d| {
+                            d.child(
                                 div()
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .bg(rgb(c.soft))
                                     .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(c.text))
-                                    .child("Picacho"),
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(c.accent))
+                                    .child(if unread > 999 {
+                                        "999+".to_owned()
+                                    } else {
+                                        unread.to_string()
+                                    }),
                             )
-                            .when(unread > 0, |d| {
-                                d.child(
-                                    div()
-                                        .px(px(6.))
-                                        .py(px(1.))
-                                        .rounded_full()
-                                        .bg(rgb(c.soft))
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(c.accent))
-                                        .child(if unread > 999 {
-                                            "999+".to_owned()
-                                        } else {
-                                            unread.to_string()
-                                        }),
-                                )
-                            }),
-                    ),
-                )
+                        }),
+                ))
                 .child(div().flex_1())
                 .child(window::no_drag(
                     div()
@@ -1052,8 +1056,18 @@ impl Render for DesktopWidgetWindow {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .child(tab_btn("widget-tab-inbox", t!("widget-window-inbox"), WidgetTab::Inbox, self.tab == WidgetTab::Inbox))
-            .child(tab_btn("widget-tab-unread", t!("widget-window-unread"), WidgetTab::Unread, self.tab == WidgetTab::Unread))
+            .child(tab_btn(
+                "widget-tab-inbox",
+                t!("widget-window-inbox"),
+                WidgetTab::Inbox,
+                self.tab == WidgetTab::Inbox,
+            ))
+            .child(tab_btn(
+                "widget-tab-unread",
+                t!("widget-window-unread"),
+                WidgetTab::Unread,
+                self.tab == WidgetTab::Unread,
+            ))
             .child(tab_btn(
                 "widget-tab-calendar",
                 t!("widget-window-calendar"),
@@ -1170,12 +1184,19 @@ fn format_event_time(ev: &WidgetEvent) -> String {
     if ev.end > ev.start
         && let Some(end) = Local.timestamp_opt(ev.end, 0).single()
     {
-        return format!("{day} · {start_str} – {}", end.local(t!("dates-calendar-time")));
+        return format!(
+            "{day} · {start_str} – {}",
+            end.local(t!("dates-calendar-time"))
+        );
     }
     format!("{day} · {start_str}")
 }
 
-fn day_label(today: chrono::NaiveDate, tomorrow: chrono::NaiveDate, date: chrono::NaiveDate) -> String {
+fn day_label(
+    today: chrono::NaiveDate,
+    tomorrow: chrono::NaiveDate,
+    date: chrono::NaiveDate,
+) -> String {
     if date == today {
         t!("widget-window-today").to_owned()
     } else if date == tomorrow {
@@ -1212,7 +1233,8 @@ impl MailApp {
         let app = cx.weak_entity();
         let main = w.window_handle();
         let bounds = Bounds::centered(None, size(px(360.), px(460.)), cx);
-        let mut options = window::detached_options(t!("widget-window-picacho-widget").into(), bounds);
+        let mut options =
+            window::detached_options(t!("widget-window-picacho-widget").into(), bounds);
         options.window_min_size = Some(size(px(260.), px(240.)));
         match cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| DesktopWidgetWindow::new(app, main, store, snap, loading, cx));
@@ -1226,7 +1248,14 @@ impl MailApp {
                 self.widget_window = Some(handle.into());
             }
             Err(e) => {
-                self.notice(t!("widget-window-could-not-open-desktop-widget", e = format!("{:#}", e)), true, cx);
+                self.notice(
+                    t!(
+                        "widget-window-could-not-open-desktop-widget",
+                        e = format!("{:#}", e)
+                    ),
+                    true,
+                    cx,
+                );
             }
         }
     }

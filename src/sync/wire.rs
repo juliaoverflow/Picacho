@@ -8,6 +8,9 @@ use std::{
 pub(crate) const RESPONSE_LIMIT: usize = 32 * 1024 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest progress reports (`progressed`) keep one command going: a
+/// server that says it is working forever is taken to be stuck.
+const MAX_PROGRESS: Duration = Duration::from_secs(30 * 60);
 
 /// Applied before TLS so both implicit TLS and STARTTLS use the same limits.
 /// The budget includes TLS framing. Each outgoing command starts a new budget;
@@ -17,6 +20,8 @@ pub(crate) struct Wire {
     socket: TcpStream,
     remaining: usize,
     deadline: Instant,
+    /// When the current command was sent.
+    started: Instant,
     /// While waiting for the server to speak first (IDLE), how long a read
     /// may wait instead of the usual limits. Sending anything ends it.
     patience: Option<Duration>,
@@ -27,6 +32,7 @@ impl Wire {
             socket,
             remaining: RESPONSE_LIMIT,
             deadline: Instant::now() + COMMAND_TIMEOUT,
+            started: Instant::now(),
             patience: None,
         }
     }
@@ -39,8 +45,10 @@ impl Wire {
     /// The server reported progress on a long command (INPROGRESS, RFC
     /// 9585): its response gets a fresh time budget, since it is working
     /// rather than gone. Only time: the byte budget stays.
+    /// No longer than `MAX_PROGRESS` from the command's start, however
+    /// often it says so.
     pub(crate) fn progressed(&mut self) {
-        if self.patience.is_none() {
+        if self.patience.is_none() && self.started.elapsed() < MAX_PROGRESS {
             self.deadline = Instant::now() + COMMAND_TIMEOUT;
         }
     }
@@ -66,7 +74,10 @@ impl Read for Wire {
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
             .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::TimedOut, t!("sync-wire-mail-server-command-timed-out"))
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    t!("sync-wire-mail-server-command-timed-out"),
+                )
             })?;
         let idle = self.patience.unwrap_or(IDLE_TIMEOUT);
         self.socket
@@ -84,6 +95,7 @@ impl Write for Wire {
             self.patience = None;
             self.remaining = RESPONSE_LIMIT;
             self.deadline = Instant::now() + COMMAND_TIMEOUT;
+            self.started = Instant::now();
         }
         Ok(written)
     }

@@ -200,7 +200,9 @@ pub fn is_encrypted(file: &Path) -> Result<bool> {
     let mut f = match std::fs::File::open(file) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e).with_context(|| t!("manage-vault-couldnt-read-the-local-database")),
+        Err(e) => {
+            return Err(e).with_context(|| t!("manage-vault-couldnt-read-the-local-database"));
+        }
     };
     let mut read = 0;
     while read < header.len() {
@@ -255,9 +257,7 @@ pub fn save_key(dir: &Path, keys: &dyn KeyStore, key: &DatabaseKey) -> Result<()
     // Service collection, say) would leave a database nobody can open.
     let back = keys.load(&name)?;
     if back.as_deref().map(|s| s.as_str()) != Some(key.to_hex().as_str()) {
-        bail!(
-            t!("manage-vault-the-system-keychain-didnt-keep-the")
-        );
+        bail!(t!("manage-vault-the-system-keychain-didnt-keep-the"));
     }
     Ok(())
 }

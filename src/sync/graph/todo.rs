@@ -25,11 +25,20 @@ fn text(v: &Value) -> String {
 
 /// A To Do task as a task.
 pub fn task_of(v: &Value) -> Event {
-    let due = v["dueDateTime"]["dateTime"].as_str().and_then(due_of).unwrap_or(0);
+    let due = v["dueDateTime"]["dateTime"]
+        .as_str()
+        .and_then(due_of)
+        .unwrap_or(0);
     let status = v["status"].as_str().unwrap_or("notStarted");
     let completed_at = v["completedDateTime"]["dateTime"]
         .as_str()
-        .and_then(|d| chrono::NaiveDateTime::parse_from_str(d.split('.').next().unwrap_or(d), "%Y-%m-%dT%H:%M:%S").ok())
+        .and_then(|d| {
+            chrono::NaiveDateTime::parse_from_str(
+                d.split('.').next().unwrap_or(d),
+                "%Y-%m-%dT%H:%M:%S",
+            )
+            .ok()
+        })
         .map_or(0, |d| d.and_utc().timestamp());
     // Picacho's own link first, else the first with an address.
     let links = v["linkedResources"].as_array().cloned().unwrap_or_default();
@@ -38,12 +47,23 @@ pub fn task_of(v: &Value) -> Event {
         .find(|l| l["applicationName"].as_str() == Some(APP))
         .map(|l| text(&l["externalId"]))
         .filter(|u| !u.is_empty())
-        .or_else(|| links.iter().map(|l| text(&l["webUrl"])).find(|u| !u.is_empty()))
+        .or_else(|| {
+            links
+                .iter()
+                .map(|l| text(&l["webUrl"]))
+                .find(|u| !u.is_empty())
+        })
         .unwrap_or_default();
     let reminder = v["reminderDateTime"]["dateTime"]
         .as_str()
         .filter(|_| v["isReminderOn"].as_bool() == Some(true))
-        .and_then(|d| chrono::NaiveDateTime::parse_from_str(d.split('.').next().unwrap_or(d), "%Y-%m-%dT%H:%M:%S").ok())
+        .and_then(|d| {
+            chrono::NaiveDateTime::parse_from_str(
+                d.split('.').next().unwrap_or(d),
+                "%Y-%m-%dT%H:%M:%S",
+            )
+            .ok()
+        })
         .map(|d| d.and_utc().timestamp());
     Event {
         uid: text(&v["id"]),
@@ -62,7 +82,13 @@ pub fn task_of(v: &Value) -> Event {
         }
         .to_owned(),
         priority: priority_of(v["importance"].as_str().unwrap_or("normal")),
-        categories: v["categories"].as_array().into_iter().flatten().map(text).filter(|c| !c.is_empty()).collect(),
+        categories: v["categories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(text)
+            .filter(|c| !c.is_empty())
+            .collect(),
         url,
         alarms: match (reminder, due) {
             (Some(at), due) if due != 0 => vec![due - at],
@@ -175,7 +201,12 @@ impl Session {
                 for step in v["checklistItems"].as_array().into_iter().flatten() {
                     let step = step_of(&event.uid, step);
                     if !step.completed && !step.summary.is_empty() {
-                        out.push(RemoteTask { list: l.id.clone(), id: step.uid.clone(), etag: String::new(), event: step });
+                        out.push(RemoteTask {
+                            list: l.id.clone(),
+                            id: step.uid.clone(),
+                            etag: String::new(),
+                            event: step,
+                        });
                     }
                 }
                 out.push(RemoteTask {
@@ -205,11 +236,21 @@ impl Session {
                 for step in v["checklistItems"].as_array().into_iter().flatten() {
                     let step = step_of(&event.uid, step);
                     if step.completed && step.completed_at >= since {
-                        out.push(RemoteTask { list: l.id.clone(), id: step.uid.clone(), etag: String::new(), event: step });
+                        out.push(RemoteTask {
+                            list: l.id.clone(),
+                            id: step.uid.clone(),
+                            etag: String::new(),
+                            event: step,
+                        });
                     }
                 }
                 if event.completed && event.completed_at >= since {
-                    out.push(RemoteTask { list: l.id.clone(), id: event.uid.clone(), etag: text(&v["@odata.etag"]), event });
+                    out.push(RemoteTask {
+                        list: l.id.clone(),
+                        id: event.uid.clone(),
+                        etag: text(&v["@odata.etag"]),
+                        event,
+                    });
                 }
             }
         }
@@ -219,20 +260,36 @@ impl Session {
     /// version. A link given to a task made before is added to it. A
     /// subtask is one of its parent's steps: only its name and whether
     /// it's done are To Do's.
-    pub fn save_todo_task(&self, list: &str, id: Option<&str>, e: &Event, link_added: bool) -> Result<(String, String)> {
+    pub fn save_todo_task(
+        &self,
+        list: &str,
+        id: Option<&str>,
+        e: &Event,
+        link_added: bool,
+    ) -> Result<(String, String)> {
         let tasks = format!("/me/todo/lists/{}/tasks", escape(list));
         let step_json = || json!({"displayName": e.summary, "isChecked": e.completed});
         match id.map(split_step) {
             Some((task, Some(step))) => {
-                let path = Self::p(&format!("{tasks}/{}/checklistItems/{}", escape(task), escape(step)));
+                let path = Self::p(&format!(
+                    "{tasks}/{}/checklistItems/{}",
+                    escape(task),
+                    escape(step)
+                ));
                 self.rest.patch(&path, &step_json())?;
                 return Ok((format!("{task}{STEP}{step}"), String::new()));
             }
             None if !e.parent.is_empty() => {
-                anyhow::ensure!(!e.parent.contains(STEP), t!("sync-todo-steps-have-no-steps"));
+                anyhow::ensure!(
+                    !e.parent.contains(STEP),
+                    t!("sync-todo-steps-have-no-steps")
+                );
                 let path = Self::p(&format!("{tasks}/{}/checklistItems", escape(&e.parent)));
                 let saved = self.rest.post(&path, &step_json())?;
-                return Ok((format!("{}{STEP}{}", e.parent, text(&saved["id"])), String::new()));
+                return Ok((
+                    format!("{}{STEP}{}", e.parent, text(&saved["id"])),
+                    String::new(),
+                ));
             }
             _ => {}
         }
@@ -241,19 +298,29 @@ impl Session {
                 let path = Self::p(&format!("{tasks}/{}", escape(id)));
                 let saved = self.rest.patch(&path, &task_json(e, false))?;
                 if link_added && !e.url.is_empty() {
-                    self.rest.post(&format!("{path}/linkedResources"), &link_json(e))?;
+                    self.rest
+                        .post(&format!("{path}/linkedResources"), &link_json(e))?;
                 }
                 saved
             }
             None => self.rest.post(&Self::p(&tasks), &task_json(e, true))?,
         };
-        let id = saved["id"].as_str().map(str::to_owned).or_else(|| id.map(str::to_owned)).unwrap_or_default();
+        let id = saved["id"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| id.map(str::to_owned))
+            .unwrap_or_default();
         Ok((id, text(&saved["@odata.etag"])))
     }
     /// Removes a task (with its steps), or a step.
     pub fn delete_todo_task(&self, list: &str, id: &str) -> Result<()> {
         let path = match split_step(id) {
-            (task, Some(step)) => format!("/me/todo/lists/{}/tasks/{}/checklistItems/{}", escape(list), escape(task), escape(step)),
+            (task, Some(step)) => format!(
+                "/me/todo/lists/{}/tasks/{}/checklistItems/{}",
+                escape(list),
+                escape(task),
+                escape(step)
+            ),
             (task, None) => format!("/me/todo/lists/{}/tasks/{}", escape(list), escape(task)),
         };
         match self.rest.delete(&Self::p(&path)) {
@@ -285,7 +352,10 @@ mod tests {
             ],
         });
         let e = task_of(&v);
-        assert_eq!((e.uid.as_str(), e.summary.as_str(), e.description.as_str()), ("AAMk1", "Pay rent", "By transfer"));
+        assert_eq!(
+            (e.uid.as_str(), e.summary.as_str(), e.description.as_str()),
+            ("AAMk1", "Pay rent", "By transfer")
+        );
         assert!(e.task && e.all_day && !e.completed);
         assert_eq!(e.start, crate::sync::tasks::due_of("2026-11-30").unwrap());
         assert_eq!((e.priority, e.status.as_str()), (1, "IN-PROCESS"));
@@ -295,11 +365,30 @@ mod tests {
         let back = task_json(&e, true);
         assert_eq!(back["importance"], "high");
         assert_eq!(back["status"], "inProgress");
-        assert_eq!(back["dueDateTime"], json!({"dateTime": "2026-11-30T00:00:00", "timeZone": "UTC"}));
-        assert_eq!(back["linkedResources"][0]["externalId"], "mid:rent@example.org");
-        assert!(back["linkedResources"][0].get("webUrl").is_none(), "a mid: link isn't a web address");
-        let done = task_json(&Event { completed: true, start: 0, ..e.clone() }, false);
-        assert_eq!((&done["status"], &done["dueDateTime"]), (&json!("completed"), &Value::Null));
+        assert_eq!(
+            back["dueDateTime"],
+            json!({"dateTime": "2026-11-30T00:00:00", "timeZone": "UTC"})
+        );
+        assert_eq!(
+            back["linkedResources"][0]["externalId"],
+            "mid:rent@example.org"
+        );
+        assert!(
+            back["linkedResources"][0].get("webUrl").is_none(),
+            "a mid: link isn't a web address"
+        );
+        let done = task_json(
+            &Event {
+                completed: true,
+                start: 0,
+                ..e.clone()
+            },
+            false,
+        );
+        assert_eq!(
+            (&done["status"], &done["dueDateTime"]),
+            (&json!("completed"), &Value::Null)
+        );
         assert!(done.get("linkedResources").is_none());
     }
 
@@ -311,44 +400,94 @@ mod tests {
         let kept = made.clone();
         let server = start(move |r| {
             let path = r.path.clone();
-            kept.lock().unwrap().push((r.method.clone(), path.clone(), r.json()));
-            match (r.method.as_str(), path.split('?').next().unwrap_or_default()) {
-                ("GET", "/v1.0/me/todo/lists") => answer(200, json!({"value": [
-                    {"id": "flag", "displayName": "Flagged email", "wellknownListName": "flaggedEmails"},
-                    {"id": "work", "displayName": "Work", "wellknownListName": "none"},
-                    {"id": "main", "displayName": "Tasks", "wellknownListName": "defaultList"},
-                ]})),
+            kept.lock()
+                .unwrap()
+                .push((r.method.clone(), path.clone(), r.json()));
+            match (
+                r.method.as_str(),
+                path.split('?').next().unwrap_or_default(),
+            ) {
+                ("GET", "/v1.0/me/todo/lists") => answer(
+                    200,
+                    json!({"value": [
+                        {"id": "flag", "displayName": "Flagged email", "wellknownListName": "flaggedEmails"},
+                        {"id": "work", "displayName": "Work", "wellknownListName": "none"},
+                        {"id": "main", "displayName": "Tasks", "wellknownListName": "defaultList"},
+                    ]}),
+                ),
                 ("GET", p) if p.ends_with("/tasks") => {
                     assert!(path.contains("status%20ne%20%27completed%27"), "{path}");
                     if p.contains("/main/") {
-                        answer(200, json!({"value": [{"id": "t1", "title": "One", "status": "notStarted", "@odata.etag": "W/\"1\""}]}))
+                        answer(
+                            200,
+                            json!({"value": [{"id": "t1", "title": "One", "status": "notStarted", "@odata.etag": "W/\"1\""}]}),
+                        )
                     } else {
                         answer(200, json!({"value": []}))
                     }
                 }
-                ("POST", "/v1.0/me/todo/lists/main/tasks") => answer(201, json!({"id": "t2", "@odata.etag": "W/\"2\""})),
-                ("PATCH", "/v1.0/me/todo/lists/main/tasks/t2") => answer(200, json!({"id": "t2", "@odata.etag": "W/\"3\""})),
-                ("POST", "/v1.0/me/todo/lists/main/tasks/t2/linkedResources") => answer(201, json!({"id": "l1"})),
+                ("POST", "/v1.0/me/todo/lists/main/tasks") => {
+                    answer(201, json!({"id": "t2", "@odata.etag": "W/\"2\""}))
+                }
+                ("PATCH", "/v1.0/me/todo/lists/main/tasks/t2") => {
+                    answer(200, json!({"id": "t2", "@odata.etag": "W/\"3\""}))
+                }
+                ("POST", "/v1.0/me/todo/lists/main/tasks/t2/linkedResources") => {
+                    answer(201, json!({"id": "l1"}))
+                }
                 ("DELETE", "/v1.0/me/todo/lists/main/tasks/t2") => (204, String::new(), Vec::new()),
                 ("DELETE", _) => answer(404, json!({"error": {"code": "ErrorItemNotFound"}})),
                 _ => answer(404, json!({"error": {"message": "no such thing"}})),
             }
         });
-        let s = Session::open(&server.base, "token", native_tls::TlsConnector::new().unwrap()).unwrap();
+        let s = Session::open(
+            &server.base,
+            "token",
+            native_tls::TlsConnector::new().unwrap(),
+        )
+        .unwrap();
         let lists = s.todo_lists().unwrap();
-        assert_eq!(lists.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["main", "flag", "work"]);
+        assert_eq!(
+            lists.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
+            ["main", "flag", "work"]
+        );
         assert!(lists[0].default && !lists[1].writable);
         let tasks = s.todo_tasks(&lists).unwrap();
         assert_eq!(tasks.len(), 1);
-        assert_eq!((tasks[0].list.as_str(), tasks[0].id.as_str(), tasks[0].etag.as_str()), ("main", "t1", "W/\"1\""));
-        let new = Event { summary: "Two".into(), task: true, ..Default::default() };
-        assert_eq!(s.save_todo_task("main", None, &new, false).unwrap(), ("t2".into(), "W/\"2\"".into()));
-        let linked = Event { url: "mid:m@x".into(), ..new.clone() };
-        assert_eq!(s.save_todo_task("main", Some("t2"), &linked, true).unwrap().1, "W/\"3\"");
+        assert_eq!(
+            (
+                tasks[0].list.as_str(),
+                tasks[0].id.as_str(),
+                tasks[0].etag.as_str()
+            ),
+            ("main", "t1", "W/\"1\"")
+        );
+        let new = Event {
+            summary: "Two".into(),
+            task: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            s.save_todo_task("main", None, &new, false).unwrap(),
+            ("t2".into(), "W/\"2\"".into())
+        );
+        let linked = Event {
+            url: "mid:m@x".into(),
+            ..new.clone()
+        };
+        assert_eq!(
+            s.save_todo_task("main", Some("t2"), &linked, true)
+                .unwrap()
+                .1,
+            "W/\"3\""
+        );
         s.delete_todo_task("main", "t2").unwrap();
         s.delete_todo_task("main", "gone").unwrap();
         let seen = made.lock().unwrap();
-        let link = seen.iter().find(|(m, p, _)| m == "POST" && p.ends_with("/linkedResources")).unwrap();
+        let link = seen
+            .iter()
+            .find(|(m, p, _)| m == "POST" && p.ends_with("/linkedResources"))
+            .unwrap();
         assert_eq!(link.2["externalId"], "mid:m@x");
     }
 }

@@ -1,6 +1,16 @@
 //! Reader view components.
 use super::*;
 
+/// What the selection summary keeps between frames (`selection_summary`).
+pub(super) struct SelectionCache {
+    /// The list revision, list length, selection size and a hash of its ids.
+    key: (u64, usize, usize, u64),
+    /// The picked messages' places in the list, with their ids.
+    places: Vec<(usize, String)>,
+    /// Who they are from, as shown.
+    who: String,
+}
+
 impl MailApp {
     /// Takes the reader's place while several messages are selected: how
     /// many, from whom, and the actions for all of them.
@@ -11,41 +21,98 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
-        let picked: Vec<&Mail> = self
-            .messages
+        // Which messages are picked, and who they are from, worked out when
+        // the list or the selection changes, not on every frame: going
+        // through every listed message (thousands) on each hover cost
+        // frames. Flags change in place, so they are read each time, from
+        // the picked messages alone.
+        let key = {
+            use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+            let hasher = BuildHasherDefault::<DefaultHasher>::default();
+            let ids = self
+                .selection
+                .iter()
+                .fold(0u64, |all, id| all ^ hasher.hash_one(id));
+            (
+                self.list_revision,
+                self.messages.len(),
+                self.selection.len(),
+                ids,
+            )
+        };
+        let fresh = self.selection_cache.borrow().as_ref().is_some_and(|k| {
+            k.key == key
+                && k.places
+                    .iter()
+                    .all(|&(i, ref id)| self.messages.get(i).is_some_and(|m| &m.id == id))
+        });
+        if !fresh {
+            let places: Vec<(usize, String)> = self
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| self.selection.contains(&m.id))
+                .map(|(i, m)| (i, m.id.clone()))
+                .collect();
+            // The senders, most frequent first (counted in a map: a list
+            // searched for each message was slow with thousands selected).
+            let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+            for (n, &(i, _)) in places.iter().enumerate() {
+                let m = &self.messages[i];
+                let name = if m.sender.trim().is_empty() {
+                    &m.from
+                } else {
+                    &m.sender
+                };
+                counts.entry(name.as_str()).or_insert((0, n)).0 += 1;
+            }
+            // Ties keep the order they were first seen in, as before.
+            let mut senders: Vec<(String, usize, usize)> = counts
+                .into_iter()
+                .map(|(name, (n, first))| (name.to_owned(), n, first))
+                .collect();
+            senders.sort_by_key(|(_, count, first)| (std::cmp::Reverse(*count), *first));
+            let shown = senders.len().min(3);
+            let mut who = senders[..shown]
+                .iter()
+                .map(|(name, ..)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if senders.len() > shown {
+                let more = senders.len() - shown;
+                who = t!(
+                    "reader-names-and-more",
+                    names = who,
+                    count = more,
+                    shown = fmt_count(more)
+                );
+            }
+            *self.selection_cache.borrow_mut() = Some(SelectionCache { key, places, who });
+        }
+        let cache = self.selection_cache.borrow();
+        let cache = cache.as_ref().expect("made above");
+        let picked: Vec<&Mail> = cache
+            .places
             .iter()
-            .filter(|m| self.selection.contains(&m.id))
+            .map(|&(i, _)| &self.messages[i])
             .collect();
         let n = picked.len();
         let unread = picked.iter().filter(|m| m.unread).count();
         let all_starred = n > 0 && picked.iter().all(|m| m.starred);
-        // The senders, most frequent first (counted in a map: a list
-        // searched for each message was slow with thousands selected).
-        let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
-        for (i, m) in picked.iter().enumerate() {
-            let name = if m.sender.trim().is_empty() { &m.from } else { &m.sender };
-            counts.entry(name.as_str()).or_insert((0, i)).0 += 1;
-        }
-        // Ties keep the order they were first seen in, as before.
-        let mut senders: Vec<(String, usize, usize)> =
-            counts.into_iter().map(|(name, (n, first))| (name.to_owned(), n, first)).collect();
-        senders.sort_by_key(|(_, count, first)| (std::cmp::Reverse(*count), *first));
-        let senders: Vec<(String, usize)> = senders.into_iter().map(|(s, n, _)| (s, n)).collect();
-        let shown = senders.len().min(3);
-        let mut who = senders[..shown]
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        if senders.len() > shown {
-            let more = senders.len() - shown;
-            who = t!("reader-names-and-more", names = who, count = more, shown = fmt_count(more));
-        }
+        let who = cache.who.clone();
+        drop(picked);
         let action = |id: &str, label: &str, icon: &str, change: Change| {
-            self.button(id.to_owned(), label, icon, Action::ApplySelection(change), false, cx)
-                .w(px(220.))
-                .justify_start()
-                .bg(rgb(c.bg))
+            self.button(
+                id.to_owned(),
+                label,
+                icon,
+                Action::ApplySelection(change),
+                false,
+                cx,
+            )
+            .w(px(220.))
+            .justify_start()
+            .bg(rgb(c.bg))
         };
         div()
             .id("reader-pane")
@@ -80,7 +147,11 @@ impl MailApp {
                     .debug_selector(|| "selection-summary".into())
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(t!("reader-messages-selected", shown = fmt_count(n), count = n)),
+                    .child(t!(
+                        "reader-messages-selected",
+                        shown = fmt_count(n),
+                        count = n
+                    )),
             )
             .child(
                 div()
@@ -89,7 +160,12 @@ impl MailApp {
                     .text_size(px(12.))
                     .text_color(rgb(c.muted))
                     .child(if unread > 0 {
-                        t!("reader-unread-from", shown = fmt_count(unread), who = who, count = unread)
+                        t!(
+                            "reader-unread-from",
+                            shown = fmt_count(unread),
+                            who = who,
+                            count = unread
+                        )
                     } else {
                         t!("reader-from", who = who)
                     }),
@@ -101,14 +177,34 @@ impl MailApp {
                     .flex_col()
                     .gap_1()
                     .child(if unread > 0 {
-                        action("summary-read", t!("reader-mark-as-read"), "mail-open", Change::Read(true))
+                        action(
+                            "summary-read",
+                            t!("reader-mark-as-read"),
+                            "mail-open",
+                            Change::Read(true),
+                        )
                     } else {
-                        action("summary-unread", t!("reader-mark-as-unread"), "mail", Change::Read(false))
+                        action(
+                            "summary-unread",
+                            t!("reader-mark-as-unread"),
+                            "mail",
+                            Change::Read(false),
+                        )
                     })
                     .child(if all_starred {
-                        action("summary-unstar", t!("reader-unstar"), "star", Change::Star(false))
+                        action(
+                            "summary-unstar",
+                            t!("reader-unstar"),
+                            "star",
+                            Change::Star(false),
+                        )
                     } else {
-                        action("summary-star", t!("reader-star"), "star", Change::Star(true))
+                        action(
+                            "summary-star",
+                            t!("reader-star"),
+                            "star",
+                            Change::Star(true),
+                        )
                     })
                     .when(self.folder != Folder::Archive, |d| {
                         d.child(action(
@@ -162,22 +258,18 @@ impl MailApp {
                     ),
             )
             .child(
-                div()
-                    .mt_2()
-                    .flex()
-                    .gap_1()
-                    .child(
-                        self.button(
-                            "summary-done",
-                            t!("reader-clear-selection"),
-                            "",
-                            Action::StopSelecting,
-                            false,
-                            cx,
-                        )
-                        .text_size(px(12.))
-                        .h(px(30.)),
-                    ),
+                div().mt_2().flex().gap_1().child(
+                    self.button(
+                        "summary-done",
+                        t!("reader-clear-selection"),
+                        "",
+                        Action::StopSelecting,
+                        false,
+                        cx,
+                    )
+                    .text_size(px(12.))
+                    .h(px(30.)),
+                ),
             )
     }
     /// The message's saved choices or the defaults. The open message's are
@@ -260,14 +352,16 @@ impl MailApp {
         let c = self.colors();
         // Several messages picked: what can be done with all of them.
         if self.selection.len() > 1 && !self.subs_open {
-            return self.selection_summary(corners, framed, cx).into_any_element();
+            return self
+                .selection_summary(corners, framed, cx)
+                .into_any_element();
         }
         let Some(m) = self.selected_ref() else {
             self.html_view.update(cx, |view, cx| view.clear(cx));
             return div()
                 .id("reader-pane")
-            .role(Role::Main)
-            .aria_label(t!("reader-message"))
+                .role(Role::Main)
+                .aria_label(t!("reader-message"))
                 .debug_selector(|| "reader-pane".into())
                 .relative()
                 .flex_1()
@@ -327,7 +421,11 @@ impl MailApp {
             })
             .child(self.button(
                 "reply",
-                &if compact { shortcuts::tip("@Reply", "reply", cx) } else { t!("reader-reply").into() },
+                &if compact {
+                    shortcuts::tip("@Reply", "reply", cx)
+                } else {
+                    t!("reader-reply").into()
+                },
                 "reply",
                 Action::Reply(false),
                 false,
@@ -335,7 +433,11 @@ impl MailApp {
             ))
             .child(self.button(
                 "reply-all",
-                &if compact { shortcuts::tip(t!("reader-reply-all"), "reply-all", cx) } else { t!("reader-reply-all-2").into() },
+                &if compact {
+                    shortcuts::tip(t!("reader-reply-all"), "reply-all", cx)
+                } else {
+                    t!("reader-reply-all-2").into()
+                },
                 "reply-all",
                 Action::Reply(true),
                 false,
@@ -343,7 +445,11 @@ impl MailApp {
             ))
             .child(self.button(
                 "forward",
-                &if compact { shortcuts::tip("@Forward", "forward", cx) } else { t!("reader-forward").into() },
+                &if compact {
+                    shortcuts::tip("@Forward", "forward", cx)
+                } else {
+                    t!("reader-forward").into()
+                },
                 "forward",
                 Action::Forward,
                 false,
@@ -375,7 +481,8 @@ impl MailApp {
                 cx,
             ))
             .when(
-                self.account_of(m).is_some_and(|a| a.provider != Provider::Pop3)
+                self.account_of(m)
+                    .is_some_and(|a| a.provider != Provider::Pop3)
                     && !matches!(m.folder, Folder::Drafts | Folder::Sent),
                 |d| {
                     d.child(self.button(
@@ -579,7 +686,13 @@ impl MailApp {
                     .gap_3()
                     .flex_wrap()
                     .mb_6()
-                    .child(sender_picture(&m.initials(), self.brand_marks.get(&m.id), 40., 0, c))
+                    .child(sender_picture(
+                        &m.initials(),
+                        self.brand_marks.get(&m.id),
+                        40.,
+                        0,
+                        c,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -619,11 +732,11 @@ impl MailApp {
                                             .child(format!("<{from}>")),
                                     )
                                     .when_some(self.sent_alias(m), |d, alias| {
-                                        d.child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .child(alias_tag("reader-sent-alias", alias, c)),
-                                        )
+                                        d.child(div().text_size(px(11.)).child(alias_tag(
+                                            "reader-sent-alias",
+                                            alias,
+                                            c,
+                                        )))
                                     }),
                             )
                             .child(self.details_toggle(m, cx)),
@@ -644,20 +757,27 @@ impl MailApp {
         let options = self.reading_options(m);
         let dark = self.email_dark(options);
         // A full-width reader in a narrow window shows the controls as icons.
-        let narrow =
-            super::window::content_size(window).width < px(super::panes::READER_MIN);
+        let narrow = super::window::content_size(window).width < px(super::panes::READER_MIN);
         content = content
             .when(!locked, |d| {
                 d.child(self.rendering_controls(m, options, narrow, cx))
             })
             .child(div().h(px(1.)).bg(rgb(c.border)).mb_6())
             .children((!locked).then(|| self.codes_banner(m, cx)).flatten())
-            .children(if locked { Vec::new() } else { self.parcel_banners(m, cx) })
+            .children(if locked {
+                Vec::new()
+            } else {
+                self.parcel_banners(m, cx)
+            })
             .children((!locked).then(|| self.invitation_card(m, cx)).flatten())
             .children((!locked).then(|| self.delivery_report_card(m)).flatten())
             .children((!locked).then(|| self.security_key_card(m, cx)).flatten())
             .children((!locked).then(|| self.setup_message_card(m, cx)).flatten())
-            .children((!locked).then(|| self.carried_certificates_card(m, cx)).flatten());
+            .children(
+                (!locked)
+                    .then(|| self.carried_certificates_card(m, cx))
+                    .flatten(),
+            );
         if !locked && !self.invitations.contains_key(&m.id) {
             let m = m.clone();
             let view = cx.entity().downgrade();
@@ -674,7 +794,7 @@ impl MailApp {
         }
         // Find in Message shows a plain email as HTML, to mark what it finds.
         let find_plain = (self.find_query(cx).is_some() && !(options.html && m.html.is_some()))
-            .then(|| m.body.clone())
+            .then_some(m.body.as_ref())
             .flatten();
         if locked {
             self.html_view.update(cx, |view, cx| view.clear(cx));
@@ -708,7 +828,9 @@ impl MailApp {
                     .borrow()
                     .as_ref()
                     .filter(|(k, ..)| *k == key)
-                    .map(|(_, shown, quotes, marked, count)| (shown.clone(), *quotes, *marked, *count));
+                    .map(|(_, shown, quotes, marked, count)| {
+                        (shown.clone(), *quotes, *marked, *count)
+                    });
                 let (shown, quotes, marked) = match cached {
                     Some((shown, quotes, marked, count)) => {
                         self.find.count.set(count);
@@ -734,7 +856,14 @@ impl MailApp {
                 };
                 has_quotes = quotes;
                 self.html_view.update(cx, |view, cx| {
-                    view.set_content(&shown, &m.inline, options.block_remote, dark, self.clean_links, cx)
+                    view.set_content(
+                        &shown,
+                        &m.inline,
+                        options.block_remote,
+                        dark,
+                        self.clean_links,
+                        cx,
+                    )
                 });
                 if marked {
                     self.reveal_find(cx);
@@ -742,9 +871,48 @@ impl MailApp {
                 content = content.child(self.html_view.clone());
             } else if let Some(text) = find_plain {
                 has_quotes = false;
-                let marked = Rc::new(self.find_marked(&text, true, cx).unwrap_or_default());
+                // Made into HTML and marked once for what's looked for, as
+                // the HTML above: every frame did it again.
+                let key = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    (
+                        "plain",
+                        &m.id,
+                        text.len(),
+                        self.find_query(cx),
+                        self.find.current,
+                    )
+                        .hash(&mut h);
+                    h.finish()
+                };
+                let cached = self
+                    .prepared_html
+                    .borrow()
+                    .as_ref()
+                    .filter(|(k, ..)| *k == key)
+                    .map(|(_, shown, _, _, count)| (shown.clone(), *count));
+                let marked = match cached {
+                    Some((shown, count)) => {
+                        self.find.count.set(count);
+                        shown
+                    }
+                    None => {
+                        let marked = Rc::new(self.find_marked(text, true, cx).unwrap_or_default());
+                        *self.prepared_html.borrow_mut() =
+                            Some((key, marked.clone(), false, true, self.find.count.get()));
+                        marked
+                    }
+                };
                 self.html_view.update(cx, |view, cx| {
-                    view.set_content(&marked, &m.inline, options.block_remote, dark, self.clean_links, cx)
+                    view.set_content(
+                        &marked,
+                        &m.inline,
+                        options.block_remote,
+                        dark,
+                        self.clean_links,
+                        cx,
+                    )
                 });
                 self.reveal_find(cx);
                 content = content.child(self.html_view.clone());
@@ -776,7 +944,8 @@ impl MailApp {
                                             "body-{}-{}",
                                             m.id, self.quotes_open
                                         )),
-                                        body)
+                                        body,
+                                    )
                                     .selectable(true)
                                     // Its links open as the email's own do
                                     // (warned of on a phone).
@@ -859,7 +1028,11 @@ impl MailApp {
                             .bg(rgb(c.raised))
                             .text_size(px(12.))
                             .whitespace_normal()
-                            .children(text.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
+                            .children(
+                                text.lines()
+                                    .map(|l| div().child(l.to_owned()))
+                                    .collect::<Vec<_>>(),
+                            ),
                     );
                 }
             }
@@ -989,7 +1162,9 @@ impl MailApp {
         self.task(
             cx,
             move |b| Ok(b.delivery_report(&mail)),
-            move |this, result: anyhow::Result<Option<Option<crate::sync::dsn::DeliveryReport>>>, cx| {
+            move |this,
+                  result: anyhow::Result<Option<Option<crate::sync::dsn::DeliveryReport>>>,
+                  cx| {
                 if let Ok(Some(Some(report))) = result {
                     this.delivery_reports.insert(id, Some(report));
                     cx.notify();
@@ -1025,10 +1200,18 @@ impl MailApp {
                     div()
                         .flex()
                         .gap_2()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(r.recipient.clone()))
                         .child(
                             div()
-                                .text_color(rgb(if r.action == Outcome::Failed { c.danger } else { c.muted }))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(r.recipient.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(if r.action == Outcome::Failed {
+                                    c.danger
+                                } else {
+                                    c.muted
+                                }))
                                 .child(format!("{outcome}{status}")),
                         ),
                 )
@@ -1062,7 +1245,11 @@ impl MailApp {
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
-                .child(div().font_weight(FontWeight::MEDIUM).child(t!("reader-delivery-report")))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(t!("reader-delivery-report")),
+                )
                 .children(rows)
                 .into_any_element(),
         )
@@ -1082,13 +1269,82 @@ impl MailApp {
             .flex_col()
             .items_center()
             .gap_3()
-            .child(div().size(px(52.)).flex_shrink_0().rounded(px(16.)).bg(rgb(c.soft)).flex().items_center().justify_center().child(icon_el("lock",22.,c.accent)))
-            .child(div().w_full().text_center().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(t!("reader-this-message-is-encrypted")))
-            .child(div().w_full().text_size(px(12.)).text_color(rgb(c.muted)).text_center().child(t!("reader-enter-your-pinal-password-to-read")))
-            .child(div().w_full().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(t!("reader-password-or-recovery-key")))
-            .child(div().id("unlock-field").debug_selector(|| "unlock-field".into()).w_full().min_w_0().child(field(Input::new(&self.unlock_input), c, unlocking).disabled(unlocking).w_full().h(px(39.)).text_size(px(13.))))
-            .when_some(self.unlock_errors.get(account), |panel, error| panel.child(div().id("unlock-error").debug_selector(|| "unlock-error".into()).w_full().text_size(px(12.)).text_color(rgb(c.danger)).child(error.clone())))
-            .child(self.button("unlock-mail", if unlocking { t!("reader-unlocking") } else { t!("reader-unlock") }, "lock", Action::UnlockMail, true, cx).w_full().flex_shrink_0().when(unlocking, |d| d.opacity(0.7)))
+            .child(
+                div()
+                    .size(px(52.))
+                    .flex_shrink_0()
+                    .rounded(px(16.))
+                    .bg(rgb(c.soft))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon_el("lock", 22., c.accent)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t!("reader-this-message-is-encrypted")),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(12.))
+                    .text_color(rgb(c.muted))
+                    .text_center()
+                    .child(t!("reader-enter-your-pinal-password-to-read")),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t!("reader-password-or-recovery-key")),
+            )
+            .child(
+                div()
+                    .id("unlock-field")
+                    .debug_selector(|| "unlock-field".into())
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        field(Input::new(&self.unlock_input), c, unlocking)
+                            .disabled(unlocking)
+                            .w_full()
+                            .h(px(39.))
+                            .text_size(px(13.)),
+                    ),
+            )
+            .when_some(self.unlock_errors.get(account), |panel, error| {
+                panel.child(
+                    div()
+                        .id("unlock-error")
+                        .debug_selector(|| "unlock-error".into())
+                        .w_full()
+                        .text_size(px(12.))
+                        .text_color(rgb(c.danger))
+                        .child(error.clone()),
+                )
+            })
+            .child(
+                self.button(
+                    "unlock-mail",
+                    if unlocking {
+                        t!("reader-unlocking")
+                    } else {
+                        t!("reader-unlock")
+                    },
+                    "lock",
+                    Action::UnlockMail,
+                    true,
+                    cx,
+                )
+                .w_full()
+                .flex_shrink_0()
+                .when(unlocking, |d| d.opacity(0.7)),
+            )
             .into_any_element()
     }
 }
@@ -1202,7 +1458,12 @@ impl MailApp {
                 c.muted,
             )))
             .tooltip(move |w, cx| {
-                Tooltip::new(if open { t!("reader-hide-details") } else { t!("reader-show-details") }).build(w, cx)
+                Tooltip::new(if open {
+                    t!("reader-hide-details")
+                } else {
+                    t!("reader-show-details")
+                })
+                .build(w, cx)
             })
             .on_click(cx.listener(|this, _, w, cx| this.handle(Action::ToggleDetails, w, cx)))
             .into_any_element()
@@ -1356,7 +1617,11 @@ impl MailApp {
         }
         panel_rows.push(row("date:", text(date_full(m.date))).into_any_element());
         panel_rows.push(
-            row("subject:", text(self.hide_codes(m, &m.subject).into_owned())).into_any_element(),
+            row(
+                "subject:",
+                text(self.hide_codes(m, &m.subject).into_owned()),
+            )
+            .into_any_element(),
         );
         match info.and_then(|i| i.result.as_ref()) {
             None => panel_rows.push(
@@ -1432,12 +1697,17 @@ impl MailApp {
                     );
                 }
                 if !d.signers.is_empty() {
-                    panel_rows.push(row("signers:", self.signer_list(&d.signers)).into_any_element());
+                    panel_rows
+                        .push(row("signers:", self.signer_list(&d.signers)).into_any_element());
                 }
                 // RFC 5280 §6.3, RFC 6960: what Check sender found of the
                 // BIMI: what Check sender found of the sender's logo.
                 if let Some((line, good)) = &d.brand {
-                    let (icon, color) = if *good { ("check", 0x1e8e3e) } else { ("info", c.muted) };
+                    let (icon, color) = if *good {
+                        ("check", 0x1e8e3e)
+                    } else {
+                        ("info", c.muted)
+                    };
                     panel_rows.push(
                         row(
                             "brand:",
@@ -1456,7 +1726,11 @@ impl MailApp {
                 }
                 // S/MIME signers' revocation.
                 if let Some((line, good)) = &d.revocation {
-                    let (icon, color) = if *good { ("lock", 0x1e8e3e) } else { ("warning", c.danger) };
+                    let (icon, color) = if *good {
+                        ("lock", 0x1e8e3e)
+                    } else {
+                        ("warning", c.danger)
+                    };
                     panel_rows.push(
                         row(
                             "revocation:",
@@ -1504,9 +1778,7 @@ impl MailApp {
                                             false,
                                             cx,
                                         )
-                                        .when(!self.mobile.on, |d| {
-                                            d.h(px(24.)).text_size(px(11.5))
-                                        })
+                                        .when(!self.mobile.on, |d| d.h(px(24.)).text_size(px(11.5)))
                                         .border_1()
                                         .border_color(rgb(c.border)),
                                     )
@@ -1526,8 +1798,11 @@ impl MailApp {
                     );
                 } else if !checks.iter().any(|(_, v)| v.is_some()) {
                     panel_rows.push(
-                        row("verified:", text(t!("reader-couldnt-check-the-sender-no-dns").into()))
-                            .into_any_element(),
+                        row(
+                            "verified:",
+                            text(t!("reader-couldnt-check-the-sender-no-dns").into()),
+                        )
+                        .into_any_element(),
                     );
                 }
                 if checks.iter().any(|(_, v)| v.is_some()) {
@@ -1834,7 +2109,9 @@ impl MailApp {
                     (Some(v), _) if v == crate::sync::auth::UNVERIFIABLE => {
                         t!("reader-couldnt-verify-the-signing-key-may").into()
                     }
-                    (Some(v), Some(d)) => t!("reader-with-domain", to_uppercase = v.to_uppercase(), d = d),
+                    (Some(v), Some(d)) => {
+                        t!("reader-with-domain", to_uppercase = v.to_uppercase(), d = d)
+                    }
                     (Some(v), None) => v.to_uppercase(),
                     (None, _) if !checked => t!("reader-not-checked-use-check-sender-in").into(),
                     (None, _) => t!("reader-not-recorded").into(),
@@ -1855,10 +2132,19 @@ impl MailApp {
                     let on = v == view;
                     tabs = tabs.child(
                         div()
-                            .id(SharedString::from(format!("source-tab-{}", v.label().to_lowercase())))
-                            .debug_selector(move || format!("source-tab-{}", v.label().to_lowercase()))
+                            .id(SharedString::from(format!(
+                                "source-tab-{}",
+                                v.label().to_lowercase()
+                            )))
+                            .debug_selector(move || {
+                                format!("source-tab-{}", v.label().to_lowercase())
+                            })
                             .px_2()
-                            .h(px(if self.mobile.on { super::mobile::TOUCH } else { 30. }))
+                            .h(px(if self.mobile.on {
+                                super::mobile::TOUCH
+                            } else {
+                                30.
+                            }))
                             .when(self.mobile.on, |d| d.flex_1().justify_center())
                             .flex()
                             .items_center()
@@ -1894,7 +2180,11 @@ impl MailApp {
                             .debug_selector(|| "original-facts".into())
                             .w_full()
                             .min_w_0()
-                            .px(px(if self.mobile.on { super::mobile::GUTTER } else { 20. }))
+                            .px(px(if self.mobile.on {
+                                super::mobile::GUTTER
+                            } else {
+                                20.
+                            }))
                             .py_4()
                             .flex()
                             .flex_col()
@@ -1905,7 +2195,9 @@ impl MailApp {
                             .child(fact(t!("reader-message-id"), d.message_id.clone()))
                             .child(fact(t!("reader-created-at"), d.date.clone()))
                             .child(fact(t!("reader-from-2"), d.from.clone()))
-                            .when(!d.sender.is_empty(), |e| e.child(fact(t!("reader-sent-by"), d.sender.clone())))
+                            .when(!d.sender.is_empty(), |e| {
+                                e.child(fact(t!("reader-sent-by"), d.sender.clone()))
+                            })
                             .child(fact(t!("reader-to"), d.to.clone()))
                             .child(fact(t!("reader-subject"), d.subject.clone()))
                             .child(fact("SPF", verdict(&d.spf, d.mailed_by.as_ref())))
@@ -1913,13 +2205,20 @@ impl MailApp {
                             .child(fact(
                                 "DMARC",
                                 match &d.dmarc_policy {
-                                    Some(p) if p != "none" => t!("reader-domain-asks-to-failures", verdict = verdict(&d.dmarc, None), p = p),
+                                    Some(p) if p != "none" => t!(
+                                        "reader-domain-asks-to-failures",
+                                        verdict = verdict(&d.dmarc, None),
+                                        p = p
+                                    ),
                                     _ => verdict(&d.dmarc, None),
                                 },
                             ))
                             .when_some(d.arc.clone(), |e, arc| e.child(fact("ARC", arc)))
                             .when(d.partly_signed, |e| {
-                                e.child(fact(t!("reader-note"), t!("reader-only-the-start-of-the-message").into()))
+                                e.child(fact(
+                                    t!("reader-note"),
+                                    t!("reader-only-the-start-of-the-message").into(),
+                                ))
                             })
                             .child(fact(t!("reader-security"), d.security.label().into()))
                             .child(
@@ -1966,49 +2265,55 @@ impl MailApp {
                                 .child(t!("reader-this-message-has-no-html-part")),
                         )
                     })
-                    .when(shown.is_some(), |d| d.child(
-                        div()
-                            .id("original-source")
-                            .debug_selector(|| "original-source".into())
-                            .flex_1()
-                            .min_h_0()
-                            .min_w_0()
-                            // The list measures its lines; laid over this
-                            // area, it can't widen the dialog to fit them.
-                            .relative()
-                            .bg(rgb(c.bg))
-                            .child(
-                                uniform_list("original-lines", lines.len(), move |range, _, _| {
-                                    range
-                                        .map(|i| {
-                                            div()
-                                                .h(px(17.))
-                                                .px_5()
-                                                .whitespace_nowrap()
-                                                .overflow_hidden()
-                                                // Phones resolve no monospace
-                                                // family; GPUI panics on a
-                                                // font it can't find.
-                                                .when(!phone, |d| d.font_family("Menlo"))
-                                                .text_size(px(11.5))
-                                                .text_color(rgb(mono.text))
-                                                .child(lines[i].clone())
-                                        })
-                                        .collect()
-                                })
-                                .track_scroll(&self.original_scroll)
-                                // A phone pans long lines sideways rather
-                                // than cutting them off.
-                                .when(self.mobile.on, |list| {
-                                    list.with_horizontal_sizing_behavior(
-                                        ListHorizontalSizingBehavior::Unconstrained,
+                    .when(shown.is_some(), |d| {
+                        d.child(
+                            div()
+                                .id("original-source")
+                                .debug_selector(|| "original-source".into())
+                                .flex_1()
+                                .min_h_0()
+                                .min_w_0()
+                                // The list measures its lines; laid over this
+                                // area, it can't widen the dialog to fit them.
+                                .relative()
+                                .bg(rgb(c.bg))
+                                .child(
+                                    uniform_list(
+                                        "original-lines",
+                                        lines.len(),
+                                        move |range, _, _| {
+                                            range
+                                                .map(|i| {
+                                                    div()
+                                                        .h(px(17.))
+                                                        .px_5()
+                                                        .whitespace_nowrap()
+                                                        .overflow_hidden()
+                                                        // Phones resolve no monospace
+                                                        // family; GPUI panics on a
+                                                        // font it can't find.
+                                                        .when(!phone, |d| d.font_family("Menlo"))
+                                                        .text_size(px(11.5))
+                                                        .text_color(rgb(mono.text))
+                                                        .child(lines[i].clone())
+                                                })
+                                                .collect()
+                                        },
                                     )
-                                })
-                                .absolute()
-                                .inset_0()
-                                .py_3(),
-                            ),
-                    ))
+                                    .track_scroll(&self.original_scroll)
+                                    // A phone pans long lines sideways rather
+                                    // than cutting them off.
+                                    .when(self.mobile.on, |list| {
+                                        list.with_horizontal_sizing_behavior(
+                                            ListHorizontalSizingBehavior::Unconstrained,
+                                        )
+                                    })
+                                    .absolute()
+                                    .inset_0()
+                                    .py_3(),
+                                ),
+                        )
+                    })
                     .into_any_element()
             }
         };
@@ -2070,10 +2375,8 @@ impl MailApp {
                         .child(icon_el("sparkle", 12., c.accent))
                         .child(s.text.to_owned())
                         .tooltip(|w, cx| {
-                            Tooltip::new(
-                                t!("reader-suggested-by-local-ai-right-click"),
-                            )
-                            .build(w, cx)
+                            Tooltip::new(t!("reader-suggested-by-local-ai-right-click"))
+                                .build(w, cx)
                         })
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.handle(Action::SmartReply(intent.clone()), w, cx)
@@ -2392,10 +2695,14 @@ impl MailApp {
         let shown: std::borrow::Cow<str> = if codes.is_empty() {
             shown
         } else {
-            crate::manage::local_ai::otp::mask(&shown, &codes).into_owned().into()
+            crate::manage::local_ai::otp::mask(&shown, &codes)
+                .into_owned()
+                .into()
         };
         let shown = if self.clean_links {
-            crate::manage::tracking::clean_text(&shown).into_owned().into()
+            crate::manage::tracking::clean_text(&shown)
+                .into_owned()
+                .into()
         } else {
             shown
         };
@@ -2477,7 +2784,9 @@ impl MailApp {
                     .cursor_pointer()
                     .child(icon_el("tag", 11., c.accent))
                     .child(shown.clone())
-                    .tooltip(move |w, cx| Tooltip::new(t!("reader-show-mail-labeled", shown = shown)).build(w, cx))
+                    .tooltip(move |w, cx| {
+                        Tooltip::new(t!("reader-show-mail-labeled", shown = shown)).build(w, cx)
+                    })
                     .on_click(cx.listener(move |this, _, w, cx| this.handle(search.clone(), w, cx)))
                     .child(
                         div()

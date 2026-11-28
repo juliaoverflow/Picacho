@@ -77,7 +77,11 @@ impl CoreMlModel {
         let model = autoreleasepool(|_| {
             unsafe { MLModel::modelWithContentsOfURL_error(&url(compiled)) }.map_err(error)
         })?;
-        Ok(Self { model, dim, one_at_a_time: std::sync::Mutex::new(()) })
+        Ok(Self {
+            model,
+            dim,
+            one_at_a_time: std::sync::Mutex::new(()),
+        })
     }
 
     /// The probability for one sparse feature vector of (index, value).
@@ -139,7 +143,10 @@ impl CoreMlModel {
                 .with_context(|| t!("manage-local-ai-coreml-core-ml-gave-no-probability"))?;
             // Indexing an empty array raises an Objective-C exception, which
             // can't be caught here: it would end the app.
-            ensure!(probability.count() > 0, t!("manage-local-ai-coreml-core-ml-gave-no-probability"));
+            ensure!(
+                probability.count() > 0,
+                t!("manage-local-ai-coreml-core-ml-gave-no-probability")
+            );
             Ok(probability.objectAtIndexedSubscript(0).floatValue())
         }
     }

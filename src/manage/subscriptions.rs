@@ -125,7 +125,11 @@ impl Grouping {
 /// What makes copies of one message (in several folders, or Gmail labels)
 /// the same message.
 pub fn identity(m: &Mail) -> &str {
-    if m.message_id.is_empty() { &m.id } else { &m.message_id }
+    if m.message_id.is_empty() {
+        &m.id
+    } else {
+        &m.message_id
+    }
 }
 
 /// One copy of each message, in the order given. Of several copies, the
@@ -223,7 +227,10 @@ pub fn method(header: &str, one_click: bool) -> Option<Method> {
     // Of a mailto: only one recipient, and its subject, are used: other
     // recipients (in the address or `to=`, `cc=`, `bcc=`) and the body
     // would let a sender have the person's account mail anyone anything.
-    if let Some(mailto) = all.iter().find(|u| u.to_ascii_lowercase().starts_with("mailto:")) {
+    if let Some(mailto) = all
+        .iter()
+        .find(|u| u.to_ascii_lowercase().starts_with("mailto:"))
+    {
         let rest = &mailto["mailto:".len()..];
         let (to, query) = rest.split_once('?').unwrap_or((rest, ""));
         let mut subject = String::new();
@@ -244,7 +251,11 @@ pub fn method(header: &str, one_click: bool) -> Option<Method> {
         if single_address(&to) {
             return Some(Method::Mail {
                 to,
-                subject: if subject.is_empty() { "unsubscribe".into() } else { subject },
+                subject: if subject.is_empty() {
+                    "unsubscribe".into()
+                } else {
+                    subject
+                },
             });
         }
     }
@@ -266,7 +277,12 @@ fn single_address(to: &str) -> bool {
         && !domain.starts_with('.')
         && !domain.ends_with('.')
         && !to.chars().any(|c| {
-            c.is_whitespace() || c.is_control() || matches!(c, ',' | ';' | '<' | '>' | '"' | '(' | ')' | ':' | '\\' | '[' | ']')
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(
+                    c,
+                    ',' | ';' | '<' | '>' | '"' | '(' | ')' | ':' | '\\' | '[' | ']'
+                )
         })
         && !domain.contains('@')
 }
@@ -285,8 +301,14 @@ impl Plan {
     /// then never by one click.
     pub fn new(signed: Option<&SignedUnsubscribe>, latest: &str) -> Option<Self> {
         match signed {
-            Some(s) => method(&s.header, s.one_click).map(|method| Self { method, verified: true }),
-            None => method(latest, false).map(|method| Self { method, verified: false }),
+            Some(s) => method(&s.header, s.one_click).map(|method| Self {
+                method,
+                verified: true,
+            }),
+            None => method(latest, false).map(|method| Self {
+                method,
+                verified: false,
+            }),
         }
     }
     /// Whether the person is asked first: everything but a one-click
@@ -340,14 +362,20 @@ pub fn unsubscribe(
     match &plan.method {
         Method::OneClick(url) => {
             if !plan.verified {
-                bail!(t!("manage-subscriptions-the-senders-request-to-unsubscribe-couldnt"));
+                bail!(t!(
+                    "manage-subscriptions-the-senders-request-to-unsubscribe-couldnt"
+                ));
             }
             // The sender chose the address: it, and wherever it redirects,
             // must be on the internet, not this computer or its network,
             // whether it's reached directly or through a proxy.
-            let target = url::Url::parse(url).with_context(|| t!("manage-subscriptions-the-senders-unsubscribe-address-isnt-valid"))?;
+            let target = url::Url::parse(url).with_context(|| {
+                t!("manage-subscriptions-the-senders-unsubscribe-address-isnt-valid")
+            })?;
             if crate::sync::public_net::reaches_inside(&target) {
-                bail!(t!("manage-subscriptions-the-senders-unsubscribe-address-is-on"));
+                bail!(t!(
+                    "manage-subscriptions-the-senders-unsubscribe-address-is-on"
+                ));
             }
             // Redirects by hand: a client follows 301, 302 and 303 as a GET,
             // and a one-click request must stay a POST (RFC 8058 §3.2).
@@ -379,19 +407,30 @@ pub fn unsubscribe(
                         .get(reqwest::header::LOCATION)
                         .and_then(|l| l.to_str().ok())
                         .and_then(|l| at.join(l).ok())
-                        .with_context(|| t!("manage-subscriptions-the-senders-redirect-had-no-address"))?;
+                        .with_context(|| {
+                            t!("manage-subscriptions-the-senders-redirect-had-no-address")
+                        })?;
                     if next.scheme() != "https" {
-                        bail!(t!("manage-subscriptions-the-sender-redirected-the-request-to"));
+                        bail!(t!(
+                            "manage-subscriptions-the-sender-redirected-the-request-to"
+                        ));
                     }
                     if crate::sync::public_net::reaches_inside(&next) {
-                        bail!(t!("manage-subscriptions-the-sender-redirected-the-request-to-2"));
+                        bail!(t!(
+                            "manage-subscriptions-the-sender-redirected-the-request-to-2"
+                        ));
                     }
                     at = next;
                     continue;
                 }
-                bail!(t!("manage-subscriptions-the-sender-refused-the-request", status = status));
+                bail!(t!(
+                    "manage-subscriptions-the-sender-refused-the-request",
+                    status = status
+                ));
             }
-            bail!(t!("manage-subscriptions-the-sender-redirected-the-request-too"))
+            bail!(t!(
+                "manage-subscriptions-the-sender-redirected-the-request-too"
+            ))
         }
         Method::Mail { to, subject } => {
             let draft = Draft {
@@ -418,9 +457,15 @@ mod tests {
         let h = "<mailto:leave-123@lists.example.com?subject=Unsubscribe%20me>, <https://example.com/u/123>";
         assert_eq!(
             targets(h),
-            ["mailto:leave-123@lists.example.com?subject=Unsubscribe%20me", "https://example.com/u/123"]
+            [
+                "mailto:leave-123@lists.example.com?subject=Unsubscribe%20me",
+                "https://example.com/u/123"
+            ]
         );
-        assert_eq!(method(h, true), Some(Method::OneClick("https://example.com/u/123".into())));
+        assert_eq!(
+            method(h, true),
+            Some(Method::OneClick("https://example.com/u/123".into()))
+        );
         assert_eq!(
             method(h, false),
             Some(Method::Mail {
@@ -439,7 +484,10 @@ mod tests {
     fn mail_goes_to_one_address_with_a_fixed_body() {
         // Two recipients in one address: not mailed, the page is offered.
         let h = "<mailto:a@evil.example,b@victim.example?subject=SUBSCRIBE&body=confirm%20yes>, <https://example.com/u>";
-        assert_eq!(method(h, false), Some(Method::Web("https://example.com/u".into())));
+        assert_eq!(
+            method(h, false),
+            Some(Method::Web("https://example.com/u".into()))
+        );
         for to in [
             "a@evil.example%2Cb@victim.example",
             "a@evil.example;b@victim.example",
@@ -467,7 +515,10 @@ mod tests {
         })
         .unwrap();
         let sent = sent.unwrap();
-        assert_eq!((sent.to.as_str(), sent.body.as_str()), ("leave@lists.example.com", "unsubscribe"));
+        assert_eq!(
+            (sent.to.as_str(), sent.body.as_str()),
+            ("leave@lists.example.com", "unsubscribe")
+        );
     }
 
     #[test]
@@ -479,12 +530,24 @@ mod tests {
         assert!(matches!(plan.method, Method::Mail { .. }));
         assert!(plan.needs_confirmation());
         // Signed, with one-click signed too.
-        let signed = SignedUnsubscribe { header: h.into(), one_click: true };
+        let signed = SignedUnsubscribe {
+            header: h.into(),
+            one_click: true,
+        };
         let plan = Plan::new(Some(&signed), "<https://forged.example/u>").unwrap();
-        assert_eq!(plan, Plan { method: Method::OneClick("https://example.com/u/1".into()), verified: true });
+        assert_eq!(
+            plan,
+            Plan {
+                method: Method::OneClick("https://example.com/u/1".into()),
+                verified: true
+            }
+        );
         assert!(!plan.needs_confirmation());
         // A one-click plan that wasn't verified is refused outright.
-        let forged = Plan { method: Method::OneClick("https://forged.example/u".into()), verified: false };
+        let forged = Plan {
+            method: Method::OneClick("https://forged.example/u".into()),
+            verified: false,
+        };
         assert!(unsubscribe(&forged, "acct", |_| Ok(())).is_err());
     }
 
@@ -521,7 +584,10 @@ mod tests {
             // The same message under another label.
             mail("3", "news@example.com", "<2>", 3),
             mail("4", "deals@shop.com", "<4>", 2),
-            Mail { list_unsubscribe: String::new(), ..mail("5", "friend@x.com", "<5>", 5) },
+            Mail {
+                list_unsubscribe: String::new(),
+                ..mail("5", "friend@x.com", "<5>", 5)
+            },
         ]);
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].address, "news@example.com");
@@ -542,7 +608,11 @@ mod tests {
         assert_eq!(m.list_unsubscribe, "<https://example.com/u/1>");
         assert!(m.one_click);
         // As cached before subscriptions were detected.
-        let old = Mail { list_unsubscribe: String::new(), one_click: false, ..m };
+        let old = Mail {
+            list_unsubscribe: String::new(),
+            one_click: false,
+            ..m
+        };
         store.save_download(&old, raw)?;
         assert!(store.subscriptions(std::slice::from_ref(&a.id))?.is_empty());
         assert_eq!(store.backfill_subscriptions()?, 1);
@@ -568,7 +638,11 @@ mod tests {
         let m = crate::sync::mime::parse_message(raw, &a, &id, Folder::Inbox, "INBOX", 1)?;
         assert_eq!(m.snippet, "Hello there");
         // As cached by the old reading of HTML.
-        let old = Mail { body: Some("96\nHello\u{a0}&zwnj;there".into()), snippet: "96 Hello &zwnj;there".into(), ..m };
+        let old = Mail {
+            body: Some("96\nHello\u{a0}&zwnj;there".into()),
+            snippet: "96 Hello &zwnj;there".into(),
+            ..m
+        };
         store.save_download(&old, raw)?;
         assert_eq!(store.refresh_previews()?, 1);
         let fixed = store.message(&id)?.unwrap();
@@ -580,7 +654,12 @@ mod tests {
         let id = format!("{}:INBOX:1:2", a.id);
         let m = crate::sync::mime::parse_message(raw, &a, &id, Folder::Inbox, "INBOX", 2)?;
         assert_eq!(m.snippet, "Big sale Shop now");
-        let old = Mail { body: None, html: None, snippet: "Big sale&#847; &#847; &zwnj;&nbsp;&#847 Shop now".into(), ..m };
+        let old = Mail {
+            body: None,
+            html: None,
+            snippet: "Big sale&#847; &#847; &zwnj;&nbsp;&#847 Shop now".into(),
+            ..m
+        };
         store.save_download(&old, raw)?;
         assert_eq!(store.refresh_previews()?, 1);
         let fixed = store.message(&id)?.unwrap();
@@ -588,7 +667,12 @@ mod tests {
         assert!(fixed.body.is_none(), "text stays out of the summary");
         // Without a source, the cached preview itself is cleaned.
         let id = format!("{}:INBOX:1:3", a.id);
-        store.save_messages(&[Mail { id: id.clone(), account: a.id.clone(), snippet: "Hi&#847; &zwnj;there".into(), ..Mail::default() }])?;
+        store.save_messages(&[Mail {
+            id: id.clone(),
+            account: a.id.clone(),
+            snippet: "Hi&#847; &zwnj;there".into(),
+            ..Mail::default()
+        }])?;
         assert_eq!(store.refresh_previews()?, 1);
         assert_eq!(store.message(&id)?.unwrap().snippet, "Hi there");
         let _ = std::fs::remove_dir_all(path);

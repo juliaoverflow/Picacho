@@ -101,7 +101,9 @@ pub(crate) fn concepts_in<'a>(
                         // stem of each message (the inbox category model
                         // asks this of every message listed).
                         let bytes = joined.as_bytes();
-                        joined.match_indices(start).any(|(i, _)| i > 0 && bytes[i - 1] == b' ')
+                        joined
+                            .match_indices(start)
+                            .any(|(i, _)| i > 0 && bytes[i - 1] == b' ')
                     } else {
                         words.iter().any(|w| w.starts_with(start))
                     }
@@ -485,7 +487,11 @@ impl Suggester {
     pub fn new(tagger: NativeTagger) -> Result<Self> {
         ensure!(
             tagger.classes() == CLASSES.len(),
-            t!("manage-local-ai-replies-the-reply-model-has-outputs-but", classes = tagger.classes(), count = CLASSES.len())
+            t!(
+                "manage-local-ai-replies-the-reply-model-has-outputs-but",
+                classes = tagger.classes(),
+                count = CLASSES.len()
+            )
         );
         Ok(Self { tagger })
     }

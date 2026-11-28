@@ -10,6 +10,55 @@ pub fn parse_message(
     remote: &str,
     uid: u32,
 ) -> Result<Mail> {
+    parse_message_with(raw, account, id, folder, remote, uid, true)
+}
+
+/// `parse_message` without the parts the HTML shows (`Mail::inline`, left
+/// empty): for what reads a source only for its row (background downloads
+/// and scans), which decoded every inline picture to drop it.
+pub fn parse_message_summary(
+    raw: &[u8],
+    account: &Account,
+    id: &str,
+    folder: Folder,
+    remote: &str,
+    uid: u32,
+) -> Result<Mail> {
+    parse_message_with(raw, account, id, folder, remote, uid, false)
+}
+
+/// A leaf's size once decoded, without decoding it where that can be
+/// avoided: base64 (most attachments) from its count of base64 characters.
+fn decoded_size(part: &mailparse::ParsedMail<'_>) -> usize {
+    match part.get_body_encoded() {
+        mailparse::body::Body::Base64(b) => {
+            let n = b
+                .get_raw()
+                .iter()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+                .count();
+            n * 3 / 4
+        }
+        mailparse::body::Body::QuotedPrintable(b) => {
+            b.get_decoded().map(|d| d.len()).unwrap_or_default()
+        }
+        mailparse::body::Body::SevenBit(b) | mailparse::body::Body::EightBit(b) => {
+            b.get_raw().len()
+        }
+        mailparse::body::Body::Binary(b) => b.get_raw().len(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_message_with(
+    raw: &[u8],
+    account: &Account,
+    id: &str,
+    folder: Folder,
+    remote: &str,
+    uid: u32,
+    with_inline: bool,
+) -> Result<Mail> {
     let p = mailparse::parse_mail(raw)?;
     let header = |name: &str| p.headers.get_first_value(name).unwrap_or_default();
     let mixed = p.ctype.mimetype.eq_ignore_ascii_case("multipart/mixed");
@@ -32,7 +81,8 @@ pub fn parse_message(
     for (index, &(part, alternative)) in leaves.iter().enumerate() {
         // Parts with a Content-ID can be shown in the HTML (`cid:` images),
         // also when listed as attachments.
-        if let Some(content_id) = part.headers.get_first_value("Content-ID")
+        if with_inline
+            && let Some(content_id) = part.headers.get_first_value("Content-ID")
             && !part.ctype.mimetype.starts_with("text/")
             && let Ok(bytes) = part.get_body_raw()
         {
@@ -40,16 +90,21 @@ pub fn parse_message(
         }
         // MHTML (RFC 2557): a part named by the address the HTML uses;
         // relative ones against the message's base.
-        if let Some(location) = part.headers.get_first_value("Content-Location")
+        if with_inline
+            && let Some(location) = part.headers.get_first_value("Content-Location")
             && !part.ctype.mimetype.starts_with("text/html")
             && let Ok(bytes) = part.get_body_raw()
         {
-            let base = p.headers.get_first_value("Content-Base")
+            let base = p
+                .headers
+                .get_first_value("Content-Base")
                 .or_else(|| p.headers.get_first_value("Content-Location"))
                 .and_then(|b| url::Url::parse(b.trim()).ok());
             let absolute = match url::Url::parse(location.trim()) {
                 Ok(u) => Some(u.to_string()),
-                Err(_) => base.and_then(|b| b.join(location.trim()).ok()).map(|u| u.to_string()),
+                Err(_) => base
+                    .and_then(|b| b.join(location.trim()).ok())
+                    .map(|u| u.to_string()),
             };
             if let Some(absolute) = absolute {
                 inline.insert_location(&absolute, bytes);
@@ -63,7 +118,8 @@ pub fn parse_message(
         if filename.is_some() || disposition.disposition == mailparse::DispositionType::Attachment {
             attachments.push(Attachment {
                 name: filename.cloned().unwrap_or_else(|| "attachment".into()),
-                size: part.get_body_raw().map(|b| b.len()).unwrap_or_default(),
+                // Counted, not decoded (a 25 MB attachment, to read its length).
+                size: decoded_size(part),
                 mime: part.ctype.mimetype.clone(),
                 part: index,
                 section: String::new(),
@@ -168,7 +224,10 @@ pub fn parse_message(
         .any(|v| v.trim().trim_matches(['<', '>']).trim().is_empty());
     let required = header("Disposition-Notification-Options")
         .split(';')
-        .any(|o| o.split_once('=').is_some_and(|(_, v)| v.trim().to_ascii_lowercase().starts_with("required")));
+        .any(|o| {
+            o.split_once('=')
+                .is_some_and(|(_, v)| v.trim().to_ascii_lowercase().starts_with("required"))
+        });
     if !(automatic || report || null_path || required) {
         mail.set_receipt_to(receipt_addresses(&header("Disposition-Notification-To")));
     }
@@ -177,7 +236,7 @@ pub fn parse_message(
     mail.set_automatic(machine_sent(&header) || report);
     // A mailing list's identity and addresses (RFC 2919, RFC 2369).
     mail.set_list_id(crate::manage::list_headers::list_id(&header("List-Id")));
-    mail.set_list_links(crate::manage::list_headers::links(&header));
+    mail.set_list_links(crate::manage::list_headers::links(header));
     Ok(mail)
 }
 /// Whether a message's headers say a machine sent it: Auto-Submitted other
@@ -188,7 +247,9 @@ pub(crate) fn machine_sent(header: &dyn Fn(&str) -> String) -> bool {
     (!auto.trim().is_empty() && !auto.trim().eq_ignore_ascii_case("no"))
         || !header("X-Autoreply").trim().is_empty()
         || !header("X-Autorespond").trim().is_empty()
-        || header("Precedence").trim().eq_ignore_ascii_case("auto_reply")
+        || header("Precedence")
+            .trim()
+            .eq_ignore_ascii_case("auto_reply")
 }
 /// Whether an Exchange message class (PR_MESSAGE_CLASS, EWS's ItemClass)
 /// is one a machine sends: an out-of-office or rule's automatic reply
@@ -224,8 +285,16 @@ pub(crate) fn unflow(text: &str, delsp: bool) -> String {
             out.push_str(&">".repeat(depth));
             out.push(' ');
         }
-        let text = if soft && delsp { &line[..line.len() - 1] } else { line };
-        out.push_str(if soft || signature { text } else { text.trim_end_matches(' ') });
+        let text = if soft && delsp {
+            &line[..line.len() - 1]
+        } else {
+            line
+        };
+        out.push_str(if soft || signature {
+            text
+        } else {
+            text.trim_end_matches(' ')
+        });
         if soft {
             open = Some(depth);
         } else {
@@ -264,7 +333,12 @@ pub(crate) fn encoded_words(text: &str) -> String {
     }
     words
         .iter()
-        .map(|w| format!("=?UTF-8?B?{}?=", base64::engine::general_purpose::STANDARD.encode(w)))
+        .map(|w| {
+            format!(
+                "=?UTF-8?B?{}?=",
+                base64::engine::general_purpose::STANDARD.encode(w)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\r\n ")
 }
@@ -277,7 +351,9 @@ pub(crate) fn display_name(name: &str) -> String {
     if !name.is_ascii() {
         return encoded_words(name);
     }
-    if name.contains(['(', ')', '<', '>', '[', ']', ':', ';', '@', '\\', ',', '.', '"']) {
+    if name.contains([
+        '(', ')', '<', '>', '[', ']', ':', ';', '@', '\\', ',', '.', '"',
+    ]) {
         format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
         name.to_owned()
@@ -347,7 +423,10 @@ fn collect_marked_leaves<'a>(
     if p.subparts.is_empty() {
         out.push((p, alternative));
     } else {
-        let here = p.ctype.mimetype.eq_ignore_ascii_case("multipart/alternative");
+        let here = p
+            .ctype
+            .mimetype
+            .eq_ignore_ascii_case("multipart/alternative");
         for part in &p.subparts {
             collect_marked_leaves(part, here, out);
         }
@@ -359,8 +438,23 @@ const HIDDEN_ELEMENTS: [&str; 8] = [
 ];
 /// Elements that end a line of text.
 const BLOCK_ELEMENTS: [&str; 17] = [
-    "br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol",
-    "blockquote", "hr", "section",
+    "br",
+    "p",
+    "div",
+    "tr",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "table",
+    "ul",
+    "ol",
+    "blockquote",
+    "hr",
+    "section",
 ];
 
 pub(crate) fn html_to_text(html: &str) -> String {
@@ -381,7 +475,9 @@ pub(crate) fn html_to_text(html: &str) -> String {
             continue;
         }
         // A `<` that can't open a tag (as in `1 < 2`) is text.
-        if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?') {
+        if !rest[1..]
+            .starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?')
+        {
             if hidden.is_empty() {
                 text.push('<');
             }
@@ -436,7 +532,10 @@ pub(crate) fn html_to_text(html: &str) -> String {
             }
             continue;
         }
-        if hidden.is_empty() && BLOCK_ELEMENTS.contains(&base.as_str()) && (closing || base == "br" || base == "hr") {
+        if hidden.is_empty()
+            && BLOCK_ELEMENTS.contains(&base.as_str())
+            && (closing || base == "br" || base == "hr")
+        {
             text.push('\n');
         } else if hidden.is_empty() && (base == "td" || base == "th") && closing {
             text.push(' ');
@@ -452,7 +551,12 @@ pub(crate) fn html_to_text(html: &str) -> String {
 /// Removes character references that stand for invisible characters, and
 /// turns those for spaces into spaces: what's left of padding escaped twice.
 fn strip_padding_references(text: &str) -> String {
-    if !text.contains("&#") && !text.contains("&zwnj") && !text.contains("&zwj") && !text.contains("&shy") && !text.contains("&nbsp") {
+    if !text.contains("&#")
+        && !text.contains("&zwnj")
+        && !text.contains("&zwj")
+        && !text.contains("&shy")
+        && !text.contains("&nbsp")
+    {
         return text.to_owned();
     }
     decode(text, true)
@@ -520,7 +624,11 @@ pub(crate) fn snippet(body: &str) -> String {
         .chars()
         .filter(|c| !invisible(*c))
         .collect();
-    let words = text.split_whitespace().take(45).collect::<Vec<_>>().join(" ");
+    let words = text
+        .split_whitespace()
+        .take(45)
+        .collect::<Vec<_>>()
+        .join(" ");
     // At most a few lines' worth: a "word" can be a whole encoded blob, and
     // every listed message keeps its preview in memory.
     match words.char_indices().nth(SNIPPET_CHARS) {
@@ -737,13 +845,22 @@ mod tests {
     #[test]
     fn every_receipt_address_is_kept() -> anyhow::Result<()> {
         assert_eq!(
-            receipt_addresses("Ana <ana@example.com>, bo@example.com, Team: cy@example.com, ANA@example.com;"),
+            receipt_addresses(
+                "Ana <ana@example.com>, bo@example.com, Team: cy@example.com, ANA@example.com;"
+            ),
             "ana@example.com, bo@example.com, cy@example.com"
         );
         assert_eq!(receipt_addresses(""), "");
         let a = crate::manage::model::Account::new(crate::manage::model::Provider::Imap);
         let raw = b"From: Ana <ana@example.com>\r\nDisposition-Notification-To: ana@example.com, Bo <bo@example.com>\r\nSubject: Hi\r\n\r\nBody";
-        let m = parse_message(raw, &a, "x:INBOX:1:1", crate::manage::model::Folder::Inbox, "INBOX", 1)?;
+        let m = parse_message(
+            raw,
+            &a,
+            "x:INBOX:1:1",
+            crate::manage::model::Folder::Inbox,
+            "INBOX",
+            1,
+        )?;
         assert_eq!(m.receipt_to(), "ana@example.com, bo@example.com");
         Ok(())
     }
@@ -752,24 +869,50 @@ mod tests {
     fn list_headers_are_parsed() -> anyhow::Result<()> {
         let a = crate::manage::model::Account::new(crate::manage::model::Provider::Imap);
         let raw = b"From: list@example.org\r\nList-Id: Users <users.example.org>\r\nList-Post: <mailto:users@example.org>\r\nList-Help: <https://example.org/help>\r\nSubject: Hi\r\n\r\nBody";
-        let m = parse_message(raw, &a, "x:INBOX:1:1", crate::manage::model::Folder::Inbox, "INBOX", 1)?;
+        let m = parse_message(
+            raw,
+            &a,
+            "x:INBOX:1:1",
+            crate::manage::model::Folder::Inbox,
+            "INBOX",
+            1,
+        )?;
         assert_eq!(m.list_id(), "users.example.org");
-        let kinds: Vec<_> = m.list_links().iter().map(|l| (l.kind, l.uri.as_str())).collect();
+        let kinds: Vec<_> = m
+            .list_links()
+            .iter()
+            .map(|l| (l.kind, l.uri.as_str()))
+            .collect();
         use crate::manage::list_headers::ListLinkKind as K;
-        assert_eq!(kinds, [(K::Help, "https://example.org/help"), (K::Post, "mailto:users@example.org")]);
+        assert_eq!(
+            kinds,
+            [
+                (K::Help, "https://example.org/help"),
+                (K::Post, "mailto:users@example.org")
+            ]
+        );
         Ok(())
     }
     #[test]
     fn flowed_text_round_trips() {
-        let text = format!("{}\n\n> quoted line\n-- \nAna", "word ".repeat(40).trim_end());
+        let text = format!(
+            "{}\n\n> quoted line\n-- \nAna",
+            "word ".repeat(40).trim_end()
+        );
         let sent = crate::sync::smtp::flowed(&text);
         assert!(sent.lines().all(|l| l.chars().count() <= 79), "{sent}");
         assert!(sent.lines().next().unwrap().ends_with(' '));
         assert_eq!(unflow(&sent, false), text);
-        assert_eq!(unflow("a \r\nb\r\n>> c \r\n>> d\r\n", false), "a b\n>> c d\n");
+        assert_eq!(
+            unflow("a \r\nb\r\n>> c \r\n>> d\r\n", false),
+            "a b\n>> c d\n"
+        );
         assert_eq!(unflow("long-  \r\nword", true), "long- word");
         // "From " is stuffed; a typed `>` is a quote (written `> `).
-        assert_eq!(crate::sync::smtp::flowed("From here\n>quoted"), " From here\r\n> quoted");
+        assert_eq!(
+            crate::sync::smtp::flowed("From here\n>quoted"),
+            " From here\r\n> quoted"
+        );
     }
     use super::*;
 
@@ -797,7 +940,11 @@ mod tests {
         collect_leaves(&parsed, &mut leaves);
         assert_eq!(leaves.len(), MAX_LEAVES);
         assert!(m.inline.get("cid:p0@x").is_some());
-        assert!(m.inline.get(&format!("cid:p{}@x", InlineParts::MAX_PARTS)).is_none());
+        assert!(
+            m.inline
+                .get(&format!("cid:p{}@x", InlineParts::MAX_PARTS))
+                .is_none()
+        );
     }
 
     /// The inline parts' total is kept as parts are added and replaced.
@@ -848,26 +995,40 @@ mod tests {
         assert!(!text.contains("96"));
         assert_eq!(snippet(&text), "Big news inside Café & more’s here… A B");
         // Plain-text parts sometimes carry the entities literally.
-        assert_eq!(snippet("Hello &zwnj;&nbsp;&zwnj; there\u{200c}\u{34f}"), "Hello there");
+        assert_eq!(
+            snippet("Hello &zwnj;&nbsp;&zwnj; there\u{200c}\u{34f}"),
+            "Hello there"
+        );
         // Without the `;`, or escaped twice.
         assert_eq!(snippet("A &#847 &#8204 B"), "A B");
         assert_eq!(snippet("A &amp;#847;&amp;zwnj;&amp;nbsp; B"), "A B");
         assert_eq!(html_to_text("<p>A &amp;#847; &amp;#x34f; B</p>"), "A B");
         // Escaped text that isn't padding stays as the sender wrote it.
-        assert_eq!(html_to_text("<p>Write &amp;lt;b&amp;gt; or &amp;#169;</p>"), "Write &lt;b&gt; or &#169;");
+        assert_eq!(
+            html_to_text("<p>Write &amp;lt;b&amp;gt; or &amp;#169;</p>"),
+            "Write &lt;b&gt; or &#169;"
+        );
         // Ampersands that aren't references stay.
-        assert_eq!(decode_entities("Tom & Jerry &unknown; AT&T"), "Tom & Jerry &unknown; AT&T");
+        assert_eq!(
+            decode_entities("Tom & Jerry &unknown; AT&T"),
+            "Tom & Jerry &unknown; AT&T"
+        );
         assert_eq!(html_to_text("1 < 2 and 3 > 2"), "1 < 2 and 3 > 2");
         // An unclosed head (and title) ends where the body starts.
         assert_eq!(
-            html_to_text("<html><head><title>x</title><body><p>Your order shipped</p></body></html>"),
+            html_to_text(
+                "<html><head><title>x</title><body><p>Your order shipped</p></body></html>"
+            ),
             "Your order shipped"
         );
         assert_eq!(
             html_to_text("<html><head><title>Receipt<body><p>Thanks</p>"),
             "Thanks"
         );
-        assert_eq!(html_to_text("<head><meta charset=utf-8><div>Hi</div>"), "Hi");
+        assert_eq!(
+            html_to_text("<head><meta charset=utf-8><div>Hi</div>"),
+            "Hi"
+        );
         assert_eq!(
             html_to_text("<head><style>p { color: red }</style></head><body>Shown</body>"),
             "Shown"
@@ -883,7 +1044,9 @@ mod tests {
         let depth = 50_000;
         let mut raw = String::new();
         for i in 0..depth {
-            raw.push_str(&format!("Content-Type: multipart/mixed; boundary=b{i}\r\n\r\n--b{i}\r\n"));
+            raw.push_str(&format!(
+                "Content-Type: multipart/mixed; boundary=b{i}\r\n\r\n--b{i}\r\n"
+            ));
         }
         raw.push_str("Content-Type: text/plain\r\n\r\nInnermost\r\n");
         let a = Account::new(Provider::Imap);
@@ -1054,7 +1217,9 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             }
             b'(' => {
                 let (end, closed) = run_end(bytes, i, b')');
-                out.push(Token::Comment(&text[i + 1..if closed { end - 1 } else { end }]));
+                out.push(Token::Comment(
+                    &text[i + 1..if closed { end - 1 } else { end }],
+                ));
                 i = end;
             }
             open @ (b'"' | b'<' | b'[') => {
@@ -1083,8 +1248,17 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
 }
 /// `with` protocols that mean TLS (RFC 3848, and Gmail's SMTPS).
 const TLS_PROTOCOLS: [&str; 11] = [
-    "esmtps", "esmtpsa", "lmtps", "lmtpsa", "utf8smtps", "utf8smtpsa", "utf8lmtps",
-    "utf8lmtpsa", "smtps", "smtpsa", "https",
+    "esmtps",
+    "esmtpsa",
+    "lmtps",
+    "lmtpsa",
+    "utf8smtps",
+    "utf8smtpsa",
+    "utf8lmtps",
+    "utf8lmtpsa",
+    "smtps",
+    "smtpsa",
+    "https",
 ];
 /// A clause keyword of a `Received` header (RFC 5321 Section 4.4).
 fn keyword(token: &Token, name: &str) -> bool {
@@ -1102,7 +1276,9 @@ fn comment_ip(comment: &str) -> Option<std::net::IpAddr> {
         .chain(bare)
         .map(|w| {
             let w = w.trim().trim_end_matches(['.', ',']);
-            w.strip_prefix("IPv6:").or_else(|| w.strip_prefix("ipv6:")).unwrap_or(w)
+            w.strip_prefix("IPv6:")
+                .or_else(|| w.strip_prefix("ipv6:"))
+                .unwrap_or(w)
         })
         .find_map(|w| w.parse().ok())
 }
@@ -1302,16 +1478,22 @@ mod details_tests {
         };
         // A sender's HELO name, comment or recipient saying "tls" counts for nothing.
         assert_eq!(
-            security("from tls.attacker.example (tls.attacker.example [203.0.113.9]) by mx.example with ESMTP id 1; Mon, 1 Jan 2024"),
+            security(
+                "from tls.attacker.example (tls.attacker.example [203.0.113.9]) by mx.example with ESMTP id 1; Mon, 1 Jan 2024"
+            ),
             Security::Plain
         );
         assert_eq!(
-            security("from x (version=TLS1_3) ([203.0.113.9]) by mx.example with SMTP for <\"with ESMTPS\"@x.example>; d"),
+            security(
+                "from x (version=TLS1_3) ([203.0.113.9]) by mx.example with SMTP for <\"with ESMTPS\"@x.example>; d"
+            ),
             Security::Plain
         );
         // Even a HELO holding a fake by-clause: the receiver's own is the last.
         assert_eq!(
-            security("from evil by mx.example with ESMTPS (unknown [203.0.113.9]) by mx.example with SMTP; d"),
+            security(
+                "from evil by mx.example with ESMTPS (unknown [203.0.113.9]) by mx.example with SMTP; d"
+            ),
             Security::Plain
         );
         assert_eq!(
@@ -1319,10 +1501,15 @@ mod details_tests {
             Security::Tls
         );
         assert_eq!(
-            security("from a.example (203.0.113.9) by b.outlook.com (10.0.0.1) with Microsoft SMTP Server (version=TLS1_2, cipher=TLS_ECDHE) id 15; d"),
+            security(
+                "from a.example (203.0.113.9) by b.outlook.com (10.0.0.1) with Microsoft SMTP Server (version=TLS1_2, cipher=TLS_ECDHE) id 15; d"
+            ),
             Security::Tls
         );
-        assert_eq!(security("by mx.example with SMTP id 1; d"), Security::Unknown);
+        assert_eq!(
+            security("by mx.example with SMTP id 1; d"),
+            Security::Unknown
+        );
     }
 
     #[test]
@@ -1384,7 +1571,10 @@ mod details_tests {
             b"Received: from [192.0.2.80] (unknown [198.51.100.7]) by mx.example with ESMTPS; d\r\n\r\n",
             false,
         );
-        assert_eq!(literal.arrival.unwrap().ip, Some("198.51.100.7".parse().unwrap()));
+        assert_eq!(
+            literal.arrival.unwrap().ip,
+            Some("198.51.100.7".parse().unwrap())
+        );
     }
 
     #[test]

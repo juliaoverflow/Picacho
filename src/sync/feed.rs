@@ -33,10 +33,15 @@ pub fn address(url: &str) -> Result<url::Url> {
     let rewritten = ["webcals://", "webcal://"]
         .iter()
         .find(|p| lower.starts_with(*p))
-        .map_or_else(|| given.to_owned(), |p| format!("https://{}", &given[p.len()..]));
-    let parsed = url::Url::parse(&rewritten).with_context(|| t!("sync-feed-isnt-a-calendar-address", url = given))?;
+        .map_or_else(
+            || given.to_owned(),
+            |p| format!("https://{}", &given[p.len()..]),
+        );
+    let parsed = url::Url::parse(&rewritten)
+        .with_context(|| t!("sync-feed-isnt-a-calendar-address", url = given))?;
     ensure!(
-        matches!(parsed.scheme(), "https" | "http") && parsed.host_str().is_some_and(|h| !h.is_empty()),
+        matches!(parsed.scheme(), "https" | "http")
+            && parsed.host_str().is_some_and(|h| !h.is_empty()),
         t!("sync-feed-isnt-a-calendar-address", url = given)
     );
     Ok(parsed)
@@ -75,12 +80,21 @@ pub fn fetch(url: &str, validators: &str, tls: native_tls::TlsConnector) -> Resu
     if !modified.trim().is_empty() {
         request = request.header(header::IF_MODIFIED_SINCE, modified.trim());
     }
-    let response = request.send().with_context(|| t!("sync-feed-couldnt-reach", host = host))?;
+    let response = request
+        .send()
+        .with_context(|| t!("sync-feed-couldnt-reach", host = host))?;
     let status = response.status();
     if status == reqwest::StatusCode::NOT_MODIFIED {
         return Ok(Fetched::Unchanged);
     }
-    ensure!(status.is_success(), t!("sync-feed-answered", host = host, status = status.to_string()));
+    ensure!(
+        status.is_success(),
+        t!(
+            "sync-feed-answered",
+            host = host,
+            status = status.to_string()
+        )
+    );
     let value = |name: header::HeaderName| {
         response
             .headers()
@@ -94,11 +108,17 @@ pub fn fetch(url: &str, validators: &str, tls: native_tls::TlsConnector) -> Resu
         use std::io::Read as _;
         let mut out = Vec::new();
         response.take(MOST + 1).read_to_end(&mut out)?;
-        ensure!(out.len() as u64 <= MOST, t!("sync-feed-is-too-large", host = host));
+        ensure!(
+            out.len() as u64 <= MOST,
+            t!("sync-feed-is-too-large", host = host)
+        );
         out
     };
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    ensure!(text.contains("BEGIN:VCALENDAR"), t!("sync-feed-isnt-a-calendar", host = host));
+    ensure!(
+        text.contains("BEGIN:VCALENDAR"),
+        t!("sync-feed-isnt-a-calendar", host = host)
+    );
     Ok(Fetched::Changed { text, validators })
 }
 
@@ -129,7 +149,8 @@ pub fn read(text: &str, calendar: &str, since: i64) -> Feed {
     // By UID, in the order first seen: the series is the one without a
     // RECURRENCE-ID, the others its changed occurrences.
     let mut order: Vec<String> = Vec::new();
-    let mut by_uid: std::collections::HashMap<String, (Option<ical::Event>, Vec<ical::Event>)> = Default::default();
+    let mut by_uid: std::collections::HashMap<String, (Option<ical::Event>, Vec<ical::Event>)> =
+        Default::default();
     for mut e in parsed.events.into_iter().filter(|e| !e.task) {
         // Kept as fields: a feed's events are never written back.
         e.source.clear();
@@ -146,7 +167,9 @@ pub fn read(text: &str, calendar: &str, since: i64) -> Feed {
         }
     }
     for uid in order {
-        let Some((series, overrides)) = by_uid.remove(&uid) else { continue };
+        let Some((series, overrides)) = by_uid.remove(&uid) else {
+            continue;
+        };
         let (event, overrides) = match series {
             Some(s) => (s, overrides),
             // Only changed occurrences: each stands alone.
@@ -200,14 +223,24 @@ fn calendar_property(text: &str, names: &[&str]) -> String {
         if depth != 1 {
             continue;
         }
-        let Some((head, value)) = line.split_once(':') else { continue };
-        let name = head.split(';').next().unwrap_or_default().to_ascii_uppercase();
+        let Some((head, value)) = line.split_once(':') else {
+            continue;
+        };
+        let name = head
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
         if let Some(rank) = names.iter().position(|n| *n == name) {
             found.push((rank, unescape(value)));
         }
     }
     found.sort_by_key(|(rank, _)| *rank);
-    found.into_iter().map(|(_, v)| v.trim().to_owned()).find(|v| !v.is_empty()).unwrap_or_default()
+    found
+        .into_iter()
+        .map(|(_, v)| v.trim().to_owned())
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
 }
 
 fn unescape(value: &str) -> String {
@@ -233,9 +266,18 @@ mod tests {
 
     #[test]
     fn webcal_addresses_are_read_over_https() {
-        assert_eq!(address("webcal://example.org/h.ics").unwrap().as_str(), "https://example.org/h.ics");
-        assert_eq!(address(" WEBCALS://example.org/h.ics ").unwrap().as_str(), "https://example.org/h.ics");
-        assert_eq!(address("https://example.org/h.ics").unwrap().scheme(), "https");
+        assert_eq!(
+            address("webcal://example.org/h.ics").unwrap().as_str(),
+            "https://example.org/h.ics"
+        );
+        assert_eq!(
+            address(" WEBCALS://example.org/h.ics ").unwrap().as_str(),
+            "https://example.org/h.ics"
+        );
+        assert_eq!(
+            address("https://example.org/h.ics").unwrap().scheme(),
+            "https"
+        );
         assert!(address("ftp://example.org/h.ics").is_err());
         assert!(address("not an address").is_err());
         assert!(address("file:///etc/passwd").is_err());
@@ -280,7 +322,10 @@ mod tests {
                 }
                 let fresh = !head.to_ascii_lowercase().contains("if-none-match: \"v1\"");
                 let reply = if fresh {
-                    format!("HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{HOLIDAYS}", HOLIDAYS.len())
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{HOLIDAYS}",
+                        HOLIDAYS.len()
+                    )
                 } else {
                     "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n".to_owned()
                 };

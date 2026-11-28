@@ -27,7 +27,9 @@
 //! Mail never goes to the system's search while it is hidden outside
 //! Picacho, nor copies of it while the database is encrypted: turning
 //! either on takes it back out (`allowed`, `set_enabled`).
-use super::store::{Store, SystemSearchMessage, SYSTEM_SEARCH_PREFERENCE, SYSTEM_SEARCH_PUSH_PREFERENCE};
+use super::store::{
+    SYSTEM_SEARCH_PREFERENCE, SYSTEM_SEARCH_PUSH_PREFERENCE, Store, SystemSearchMessage,
+};
 use anyhow::Result;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -69,8 +71,42 @@ pub fn enabled(store: &Store) -> bool {
 /// (notifications and widgets say only how much came), nor, where the
 /// system keeps copies in an index of its own, while the database is
 /// encrypted.
+///
+/// Where nothing is copied (the desktop's search asks Picacho, on Linux),
+/// an encrypted database still keeps it off unless asked for
+/// (`WHEN_ENCRYPTED`): any program on the session bus could otherwise
+/// search what encrypting it keeps out of reach.
 pub fn allowed(store: &Store) -> bool {
-    AVAILABLE && !crate::manage::applock::hides_contents(store) && !(PUSHES && store.encrypted())
+    AVAILABLE
+        && !crate::manage::applock::hides_contents(store)
+        && !(store.encrypted()
+            && (PUSHES || store.preference(WHEN_ENCRYPTED).as_deref() != Some("true")))
+}
+
+/// Answers the desktop's search though the database is encrypted ("true").
+const WHEN_ENCRYPTED: &str = "system_search_when_encrypted";
+
+/// Whether the desktop's search is answered though the database is
+/// encrypted (Linux, where nothing is copied out of it).
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "freebsd", test)),
+    allow(dead_code)
+)]
+pub fn when_encrypted(store: &Store) -> bool {
+    store.preference(WHEN_ENCRYPTED).as_deref() == Some("true")
+}
+
+/// Answers the desktop's search though the database is encrypted, or not.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "freebsd", test)),
+    allow(dead_code)
+)]
+pub fn set_when_encrypted(store: &Store, on: bool) -> Result<()> {
+    if on {
+        store.set_preference(WHEN_ENCRYPTED, "true")
+    } else {
+        store.remove_preference(WHEN_ENCRYPTED)
+    }
 }
 
 /// Turns mail in the system's search on (where it is given copies, every
@@ -103,7 +139,10 @@ pub struct Status {
     pub error: Option<String>,
 }
 
-static STATUS: Mutex<Status> = Mutex::new(Status { waiting: 0, error: None });
+static STATUS: Mutex<Status> = Mutex::new(Status {
+    waiting: 0,
+    error: None,
+});
 
 /// What the worker last did.
 pub fn status() -> Status {
@@ -128,7 +167,10 @@ pub fn poke() {
 /// process (later calls do nothing): the worker giving it copies, or on
 /// Linux the D-Bus service it asks, which opens a result chosen with `open`
 /// (the message's link).
-#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(unused_variables))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "freebsd")),
+    allow(unused_variables)
+)]
 pub fn start(store: Arc<Store>, open: fn(String)) {
     if !AVAILABLE {
         return;
@@ -225,11 +267,14 @@ fn run_round(store: &Store) -> Result<()> {
         let changes: Vec<Change> = items
             .into_iter()
             .map(|item| {
-                let entry = item.now.filter(|m| listed_mailbox(&m.mailbox)).map(|m| Entry {
-                    link: link(&m.account, &item.id),
-                    id: item.id.clone(),
-                    message: m,
-                });
+                let entry = item
+                    .now
+                    .filter(|m| listed_mailbox(&m.mailbox))
+                    .map(|m| Entry {
+                        link: link(&m.account, &item.id),
+                        id: item.id.clone(),
+                        message: m,
+                    });
                 Change {
                     id: item.id,
                     queued: item.queued,
@@ -239,7 +284,7 @@ fn run_round(store: &Store) -> Result<()> {
             })
             .collect();
         let names = platform::apply(&changes)?;
-        let done: Vec<(String, i64, Option<(String, String)>)> = changes
+        let done: Vec<crate::manage::store::SystemSearchDone> = changes
             .into_iter()
             .zip(names)
             .map(|(c, name)| {
@@ -276,7 +321,10 @@ pub fn link(account: &str, id: &str) -> String {
 }
 
 /// A message to put in the system's search.
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios", windows)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios", windows)),
+    allow(dead_code)
+)]
 pub struct Entry {
     /// Its `picacho:` link (`link`).
     pub link: String,
@@ -285,7 +333,10 @@ pub struct Entry {
 }
 
 /// What the system's search should have of one queued message.
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios", windows)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios", windows)),
+    allow(dead_code)
+)]
 pub struct Change {
     pub id: String,
     queued: i64,
@@ -335,7 +386,11 @@ pub fn link_for_file(path: &std::path::Path) -> Option<String> {
             return None;
         }
         let mut head = Vec::new();
-        std::fs::File::open(&path).ok()?.take(16 * 1024).read_to_end(&mut head).ok()?;
+        std::fs::File::open(&path)
+            .ok()?
+            .take(16 * 1024)
+            .read_to_end(&mut head)
+            .ok()?;
         link_in(&head)
     }
     #[cfg(not(windows))]
@@ -347,7 +402,16 @@ pub fn link_for_file(path: &std::path::Path) -> Option<String> {
 
 /// The name a sender goes by in the system's search: "Ana <ana@x>", or
 /// the address alone.
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios", target_os = "linux", target_os = "freebsd", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "freebsd",
+        test
+    )),
+    allow(dead_code)
+)]
 fn person(name: &str, address: &str) -> String {
     let name = name.trim();
     let address = address.trim();
@@ -361,7 +425,10 @@ fn person(name: &str, address: &str) -> String {
 }
 
 /// Separates a header's people ("Ana <ana@x>, bo@y") into names and addresses.
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios", test)),
+    allow(dead_code)
+)]
 fn people(header: &str) -> (Vec<String>, Vec<String>) {
     let mut names = Vec::new();
     let mut addresses = Vec::new();
@@ -403,7 +470,10 @@ pub fn eml(entry: &Entry) -> Vec<u8> {
     };
     let from = match (m.sender.trim(), m.from.trim()) {
         (name, address) if !name.is_empty() && name != address => {
-            format!("{} <{address}>", encoded_words(name).replace(['"', '\\'], ""))
+            format!(
+                "{} <{address}>",
+                encoded_words(name).replace(['"', '\\'], "")
+            )
         }
         (_, address) => address.to_owned(),
     };
@@ -416,7 +486,10 @@ pub fn eml(entry: &Entry) -> Vec<u8> {
     }
     // Only a Message-ID in its brackets, without spaces: anything else
     // would be read as more headers or garbled.
-    if m.message_id.starts_with('<') && m.message_id.ends_with('>') && !m.message_id.contains(char::is_whitespace) {
+    if m.message_id.starts_with('<')
+        && m.message_id.ends_with('>')
+        && !m.message_id.contains(char::is_whitespace)
+    {
         header("Message-ID", &m.message_id);
     }
     header(LINK_HEADER, &entry.link);
@@ -448,7 +521,9 @@ pub fn eml(entry: &Entry) -> Vec<u8> {
 /// Search (`eml`): its `LINK_HEADER`, when it is a link to a message.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn link_in(bytes: &[u8]) -> Option<String> {
-    let head = bytes.split(|&b| b == b'\n').take_while(|l| !l.iter().all(|b| b.is_ascii_whitespace()));
+    let head = bytes
+        .split(|&b| b == b'\n')
+        .take_while(|l| !l.iter().all(|b| b.is_ascii_whitespace()));
     for line in head.take(64) {
         let line = std::str::from_utf8(line).ok()?.trim_end();
         let Some((name, value)) = line.split_once(':') else {
@@ -475,11 +550,25 @@ pub fn file_name(entry: &Entry) -> String {
     let digest = sha2::Sha256::digest(entry.id.as_bytes());
     let tag: String = digest[..5].iter().map(|b| format!("{b:02x}")).collect();
     let subject = entry.message.subject.trim();
-    let subject = if subject.is_empty() { t!("manage-system-search-no-subject") } else { subject };
+    let subject = if subject.is_empty() {
+        t!("manage-system-search-no-subject")
+    } else {
+        subject
+    };
     // Short enough for a path well under Windows' 260 characters.
     // Folders' separators first: `safe_file_name` would keep only what
     // follows the last.
-    let short: String = subject.chars().take(80).map(|c| if matches!(c, '/' | '\\' | '%') { '_' } else { c }).collect();
+    let short: String = subject
+        .chars()
+        .take(80)
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '%') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
     let safe = crate::manage::backend::opened::safe_file_name(&short);
     format!("{safe} ({tag}).eml")
 }
@@ -523,9 +612,18 @@ mod tests {
         // The file reads back as the message it was made from.
         use mailparse::MailHeaderMap as _;
         let parsed = mailparse::parse_mail(&bytes).unwrap();
-        assert_eq!(parsed.headers.get_first_value("Subject").as_deref(), Some("Plans for Friday / Café?"));
-        assert_eq!(parsed.headers.get_first_value("From").as_deref(), Some("Ana Núñez <ana@example.org>"));
-        assert_eq!(parsed.get_body().unwrap().replace("\r\n", "\n").trim_end(), "Lunch?\nSee you.\n.\nend");
+        assert_eq!(
+            parsed.headers.get_first_value("Subject").as_deref(),
+            Some("Plans for Friday / Café?")
+        );
+        assert_eq!(
+            parsed.headers.get_first_value("From").as_deref(),
+            Some("Ana Núñez <ana@example.org>")
+        );
+        assert_eq!(
+            parsed.get_body().unwrap().replace("\r\n", "\n").trim_end(),
+            "Lunch?\nSee you.\n.\nend"
+        );
         assert_eq!(link_in(&bytes).as_deref(), Some(e.link.as_str()));
     }
 
@@ -538,11 +636,25 @@ mod tests {
         let text = String::from_utf8(bytes.clone()).unwrap();
         let head = text.split("\r\n\r\n").next().unwrap();
         assert!(!head.lines().any(|l| l.starts_with("Bcc")), "{head}");
-        assert_eq!(head.lines().filter(|l| l.starts_with("X-Picacho-Link:")).count(), 1, "{head}");
+        assert_eq!(
+            head.lines()
+                .filter(|l| l.starts_with("X-Picacho-Link:"))
+                .count(),
+            1,
+            "{head}"
+        );
         assert_eq!(link_in(&bytes).as_deref(), Some(e.link.as_str()));
         // Only a message's link is taken from a file.
-        assert_eq!(link_in(b"X-Picacho-Link: picacho://widget/compose\r\n\r\n"), None);
-        assert_eq!(link_in(b"Subject: x\r\n\r\nX-Picacho-Link: picacho://widget/message?account=a&id=b\r\n"), None);
+        assert_eq!(
+            link_in(b"X-Picacho-Link: picacho://widget/compose\r\n\r\n"),
+            None
+        );
+        assert_eq!(
+            link_in(
+                b"Subject: x\r\n\r\nX-Picacho-Link: picacho://widget/message?account=a&id=b\r\n"
+            ),
+            None
+        );
     }
 
     #[test]
@@ -582,11 +694,22 @@ mod tests {
         std::fs::create_dir_all(&store_dir)?;
         windows_search::init(&store_dir);
         let folder = windows_search::folder().unwrap().to_owned();
-        assert!(folder.starts_with(directories::ProjectDirs::from("tech", "pinal", "picacho").unwrap().data_local_dir()));
+        assert!(
+            folder.starts_with(
+                directories::ProjectDirs::from("tech", "pinal", "picacho")
+                    .unwrap()
+                    .data_local_dir()
+            )
+        );
         let _apartment = windows_search::Apartment::new();
         windows_search::prepare()?;
         assert!(folder.is_dir());
-        let put = |e: Entry, listed: Option<(String, String)>| Change { id: e.id.clone(), queued: 1, entry: Some(e), listed };
+        let put = |e: Entry, listed: Option<(String, String)>| Change {
+            id: e.id.clone(),
+            queued: 1,
+            entry: Some(e),
+            listed,
+        };
         let names = windows_search::apply(&[put(entry(), None)])?;
         let first = names[0].clone().unwrap();
         let path = folder.join(&first);
@@ -594,7 +717,10 @@ mod tests {
         assert_eq!(link_for_file(&path).as_deref(), Some(entry().link.as_str()));
         // Dated as the message, for search results' order.
         let modified = std::fs::metadata(&path)?.modified()?;
-        assert_eq!(modified.duration_since(std::time::UNIX_EPOCH)?.as_secs(), 1_700_000_000);
+        assert_eq!(
+            modified.duration_since(std::time::UNIX_EPOCH)?.as_secs(),
+            1_700_000_000
+        );
         // An email file elsewhere opens as itself.
         let elsewhere = store_dir.join("note.eml");
         std::fs::copy(&path, &elsewhere)?;
@@ -607,7 +733,12 @@ mod tests {
         assert_ne!(second, first);
         assert!(!path.exists() && folder.join(&second).is_file());
         // Gone (or moved to the trash): no file.
-        let gone = Change { id: entry().id, queued: 2, entry: None, listed: Some(("acct-1".into(), second.clone())) };
+        let gone = Change {
+            id: entry().id,
+            queued: 2,
+            entry: None,
+            listed: Some(("acct-1".into(), second.clone())),
+        };
         assert_eq!(windows_search::apply(&[gone])?, [None]);
         assert!(!folder.join(&second).exists());
         let _ = windows_search::warning();
@@ -636,7 +767,8 @@ mod tests {
     #[test]
     fn the_store_queues_changes_while_on() -> Result<()> {
         use crate::manage::model::{Folder, Mail};
-        let dir = std::env::temp_dir().join(format!("picacho-system-search-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("picacho-system-search-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&dir)?;
         let mail = |id: &str, subject: &str| Mail {
             id: id.into(),
@@ -649,29 +781,59 @@ mod tests {
             ..Mail::default()
         };
         store.save_messages(&[mail("m1", "First")])?;
-        assert_eq!(store.system_search_waiting()?, 0, "nothing is queued while off");
+        assert_eq!(
+            store.system_search_waiting()?,
+            0,
+            "nothing is queued while off"
+        );
         store.set_preference(SYSTEM_SEARCH_PUSH_PREFERENCE, "true")?;
         store.system_search_queue_all()?;
         let items = store.system_search_items(10)?;
         assert_eq!(items.len(), 1);
         let now = items[0].now.clone().unwrap();
-        assert_eq!((now.subject.as_str(), now.text.as_str(), now.mailbox.as_str()), ("First", "Hello there", "inbox"));
-        store.system_search_done(&[("m1".into(), items[0].queued, Some(("a".into(), "First.eml".into())))])?;
+        assert_eq!(
+            (
+                now.subject.as_str(),
+                now.text.as_str(),
+                now.mailbox.as_str()
+            ),
+            ("First", "Hello there", "inbox")
+        );
+        store.system_search_done(&[(
+            "m1".into(),
+            items[0].queued,
+            Some(("a".into(), "First.eml".into())),
+        )])?;
         assert_eq!(store.system_search_waiting()?, 0);
         // Flags change nothing it lists; words do.
         let mut read = mail("m1", "First");
         read.unread = true;
         store.save_messages(&[read])?;
-        assert_eq!(store.system_search_waiting()?, 0, "a flag isn't a change for it");
+        assert_eq!(
+            store.system_search_waiting()?,
+            0,
+            "a flag isn't a change for it"
+        );
         store.save_messages(&[mail("m1", "First, again"), mail("m2", "Second")])?;
         let items = store.system_search_items(10)?;
-        assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["m1", "m2"]);
+        assert_eq!(
+            items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["m1", "m2"]
+        );
         assert_eq!(items[0].listed, Some(("a".into(), "First.eml".into())));
         // Queued again while being handed over: stays queued.
         store.save_messages(&[mail("m2", "Second, edited")])?;
-        store.system_search_done(&items.iter().map(|i| (i.id.clone(), i.queued, None)).collect::<Vec<_>>())?;
+        store.system_search_done(
+            &items
+                .iter()
+                .map(|i| (i.id.clone(), i.queued, None))
+                .collect::<Vec<_>>(),
+        )?;
         let left = store.system_search_items(10)?;
-        assert_eq!(left.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["m2"]);
+        assert_eq!(
+            left.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["m2"]
+        );
         assert!(store.system_search_listed()?.is_empty());
         store.system_search_forget()?;
         // Off: nothing more is queued.

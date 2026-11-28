@@ -13,7 +13,10 @@ pub fn find_matches(hay: &str, needle: &str, match_case: bool) -> Vec<Range<usiz
         return vec![];
     }
     if match_case {
-        return hay.match_indices(needle).map(|(i, m)| i..i + m.len()).collect();
+        return hay
+            .match_indices(needle)
+            .map(|(i, m)| i..i + m.len())
+            .collect();
     }
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
     let needle: Vec<char> = needle.chars().map(fold).collect();
@@ -21,7 +24,11 @@ pub fn find_matches(hay: &str, needle: &str, match_case: bool) -> Vec<Range<usiz
     let mut out = Vec::new();
     let mut i = 0;
     while i + needle.len() <= chars.len() {
-        if chars[i..i + needle.len()].iter().zip(&needle).all(|((_, a), b)| fold(*a) == *b) {
+        if chars[i..i + needle.len()]
+            .iter()
+            .zip(&needle)
+            .all(|((_, a), b)| fold(*a) == *b)
+        {
             let start = chars[i].0;
             let end = chars.get(i + needle.len()).map_or(hay.len(), |(j, _)| *j);
             out.push(start..end);
@@ -56,7 +63,9 @@ pub fn block_rule(before: &str) -> Option<BlockRule> {
     if !before.is_empty() && before.len() <= 6 && before.chars().all(|c| c == '#') {
         return Some(BlockRule::Heading(before.len() as u8));
     }
-    let digits = before.strip_suffix('.').or_else(|| before.strip_suffix(')'))?;
+    let digits = before
+        .strip_suffix('.')
+        .or_else(|| before.strip_suffix(')'))?;
     if (1..=4).contains(&digits.len()) && digits.chars().all(|c| c.is_ascii_digit()) {
         return digits.parse().ok().map(BlockRule::Numbers);
     }
@@ -98,16 +107,23 @@ pub fn inline_rule(before: &str) -> Option<InlineRule> {
         ("_", InlineMark::Italic),
     ];
     for (marker, mark) in RULES {
-        let Some(body) = before.strip_suffix(marker) else { continue };
+        let Some(body) = before.strip_suffix(marker) else {
+            continue;
+        };
         // `**` typed: its first `*` isn't an italic's end.
         if marker.len() == 1 && body.ends_with(marker) {
             continue;
         }
         let close = body.len()..before.len();
         // The latest opening marker before it, with text between.
-        let Some(open) = body.rfind(marker) else { continue };
+        let Some(open) = body.rfind(marker) else {
+            continue;
+        };
         let inner = &body[open + marker.len()..];
-        if inner.is_empty() || inner.starts_with(char::is_whitespace) || inner.ends_with(char::is_whitespace) {
+        if inner.is_empty()
+            || inner.starts_with(char::is_whitespace)
+            || inner.ends_with(char::is_whitespace)
+        {
             continue;
         }
         // One `*` that is half of a `**` belongs to a bold.
@@ -118,9 +134,17 @@ pub fn inline_rule(before: &str) -> Option<InlineRule> {
             continue;
         }
         let prev = body[..open].chars().next_back();
-        let opens = prev.is_none_or(|c| c.is_whitespace() || (c.is_ascii_punctuation() && c.to_string() != marker[..1]) || "([{\"'«“‘".contains(c));
+        let opens = prev.is_none_or(|c| {
+            c.is_whitespace()
+                || (c.is_ascii_punctuation() && c.to_string() != marker[..1])
+                || "([{\"'«“‘".contains(c)
+        });
         if opens {
-            return Some(InlineRule { mark, open: open..open + marker.len(), close });
+            return Some(InlineRule {
+                mark,
+                open: open..open + marker.len(),
+                close,
+            });
         }
     }
     None
@@ -136,7 +160,10 @@ pub fn is_rule_line(text: &str) -> bool {
 /// code block ("```", with or without a language name).
 pub fn is_fence_line(text: &str) -> bool {
     let t = text.trim();
-    t.starts_with("```") && t[3..].chars().all(|c| c.is_alphanumeric() || c == '-' || c == '+')
+    t.starts_with("```")
+        && t[3..]
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '+')
 }
 
 /// How well `query` matches an entry named `label` with `keywords` (a
@@ -150,7 +177,10 @@ pub fn rank(query: &str, label: &str, keywords: &str) -> Option<u8> {
     if label.starts_with(&q) {
         return Some(0);
     }
-    if label.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
+    if label
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.starts_with(&q))
+    {
         return Some(1);
     }
     let keywords = keywords.to_lowercase();

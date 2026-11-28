@@ -162,11 +162,14 @@ impl Render for Recovery {
             .flex_wrap()
             .justify_end()
             .gap_2()
-            .child(
-                self.button("recovery-quit", t!("recovery-quit"), Tone::Plain, c, cx, |_, _, cx| {
-                    cx.quit()
-                }),
-            );
+            .child(self.button(
+                "recovery-quit",
+                t!("recovery-quit"),
+                Tone::Plain,
+                c,
+                cx,
+                |_, _, cx| cx.quit(),
+            ));
         if start_over {
             buttons = buttons.child(self.button(
                 "recovery-start-over",

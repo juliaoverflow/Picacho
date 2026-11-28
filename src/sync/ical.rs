@@ -88,7 +88,9 @@ impl Attendee {
     /// Whether the server says it couldn't deliver to them (RFC 6638
     /// §7.3, RFC 5545 §3.8.8.3: a status of class 3 or 5).
     pub fn delivery_failed(&self) -> bool {
-        self.schedule_status.iter().any(|s| s.starts_with('3') || s.starts_with('5'))
+        self.schedule_status
+            .iter()
+            .any(|s| s.starts_with('3') || s.starts_with('5'))
     }
     /// The parameters RFC 6638 defines, as written in front of `extra`.
     fn scheduling_params(&self) -> String {
@@ -313,11 +315,24 @@ impl Event {
                 && let Some((name, params, value)) = split_line(&line)
                 && name == "ATTACH"
             {
-                let inline = param(&params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("BINARY"));
-                let uri = if inline { String::new() } else { value.trim().to_owned() };
-                let file = param(&params, "FILENAME").map(str::to_owned).unwrap_or_else(|| {
-                    uri.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("").to_owned()
-                });
+                let inline =
+                    param(&params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("BINARY"));
+                let uri = if inline {
+                    String::new()
+                } else {
+                    value.trim().to_owned()
+                };
+                let file = param(&params, "FILENAME")
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        uri.split(['?', '#'])
+                            .next()
+                            .unwrap_or("")
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("")
+                            .to_owned()
+                    });
                 out.push(Attachment {
                     uri,
                     name: file,
@@ -433,7 +448,8 @@ impl Event {
                 }
                 continue;
             }
-            let (Some(a), Some((name, params, value))) = (current.as_mut(), split_line(&line)) else {
+            let (Some(a), Some((name, params, value))) = (current.as_mut(), split_line(&line))
+            else {
                 continue;
             };
             if depth != 1 {
@@ -442,11 +458,14 @@ impl Event {
             match name.as_str() {
                 "ACTION" => a.action = value.trim().to_ascii_uppercase(),
                 "TRIGGER" => {
-                    a.before = if param(&params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME")) {
+                    a.before = if param(&params, "VALUE")
+                        .is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME"))
+                    {
                         parse_time(&value, &[]).map_or(0, |(t, _)| self.start - t)
                     } else {
                         let d = parse_duration(&value).unwrap_or(0);
-                        if param(&params, "RELATED").is_some_and(|r| r.eq_ignore_ascii_case("END")) {
+                        if param(&params, "RELATED").is_some_and(|r| r.eq_ignore_ascii_case("END"))
+                        {
                             -(d + length)
                         } else {
                             -d
@@ -474,10 +493,37 @@ impl Event {
 /// read (`Event::url`) but kept as it came, with its parameters, unless
 /// it was changed (`url_kept`).
 const MODELLED: [&str; 31] = [
-    "COMMENT", "BEGIN", "END", "UID", "DTSTAMP", "SEQUENCE", "DTSTART", "DTEND", "DUE", "DURATION",
-    "EXDATE", "RDATE", "RECURRENCE-ID", "STATUS", "SUMMARY", "LOCATION", "DESCRIPTION",
-    "RRULE", "ORGANIZER", "ATTENDEE", "COMPLETED", "PERCENT-COMPLETE", "LAST-MODIFIED",
-    "X-PICACHO", "GEO", "CATEGORIES", "CLASS", "COLOR", "IMAGE", "CONFERENCE", "PRIORITY",
+    "COMMENT",
+    "BEGIN",
+    "END",
+    "UID",
+    "DTSTAMP",
+    "SEQUENCE",
+    "DTSTART",
+    "DTEND",
+    "DUE",
+    "DURATION",
+    "EXDATE",
+    "RDATE",
+    "RECURRENCE-ID",
+    "STATUS",
+    "SUMMARY",
+    "LOCATION",
+    "DESCRIPTION",
+    "RRULE",
+    "ORGANIZER",
+    "ATTENDEE",
+    "COMPLETED",
+    "PERCENT-COMPLETE",
+    "LAST-MODIFIED",
+    "X-PICACHO",
+    "GEO",
+    "CATEGORIES",
+    "CLASS",
+    "COLOR",
+    "IMAGE",
+    "CONFERENCE",
+    "PRIORITY",
 ];
 
 /// The lines of a component (unfolded, BEGIN and END included) that
@@ -511,8 +557,10 @@ fn kept_lines(lines: &[String]) -> String {
             let simple = kind == "VALARM"
                 && block.iter().all(|l| {
                     let n = split_line(l).map(|(n, ..)| n).unwrap_or_default();
-                    matches!(n.as_str(), "BEGIN" | "END" | "TRIGGER" | "DESCRIPTION" | "UID" | "X-WR-ALARMUID")
-                        || (n == "ACTION" && l.to_ascii_uppercase().ends_with(":DISPLAY"))
+                    matches!(
+                        n.as_str(),
+                        "BEGIN" | "END" | "TRIGGER" | "DESCRIPTION" | "UID" | "X-WR-ALARMUID"
+                    ) || (n == "ACTION" && l.to_ascii_uppercase().ends_with(":DISPLAY"))
                 });
             if !simple {
                 out.extend(block.iter().cloned());
@@ -552,11 +600,17 @@ pub fn parse_free_busy(text: &str) -> Vec<FreeBusy> {
             continue;
         };
         match name.as_str() {
-            "BEGIN" if value.eq_ignore_ascii_case("VFREEBUSY") => current = Some(FreeBusy::default()),
+            "BEGIN" if value.eq_ignore_ascii_case("VFREEBUSY") => {
+                current = Some(FreeBusy::default())
+            }
             "END" if value.eq_ignore_ascii_case("VFREEBUSY") => out.extend(current.take()),
             "ATTENDEE" => {
                 if let Some(fb) = current.as_mut() {
-                    fb.attendee = value.trim().trim_start_matches("mailto:").trim_start_matches("MAILTO:").to_owned();
+                    fb.attendee = value
+                        .trim()
+                        .trim_start_matches("mailto:")
+                        .trim_start_matches("MAILTO:")
+                        .to_owned();
                 }
             }
             "FREEBUSY" => {
@@ -565,8 +619,12 @@ pub fn parse_free_busy(text: &str) -> Vec<FreeBusy> {
                     continue;
                 }
                 for period in value.split(',') {
-                    let Some((from, to)) = period.split_once('/') else { continue };
-                    let Some((start, _)) = parse_time(from, &[]) else { continue };
+                    let Some((from, to)) = period.split_once('/') else {
+                        continue;
+                    };
+                    let Some((start, _)) = parse_time(from, &[]) else {
+                        continue;
+                    };
                     let end = parse_time(to, &[])
                         .map(|(t, _)| t)
                         .or_else(|| parse_duration(to).map(|d| start + d));
@@ -587,7 +645,12 @@ pub fn free_busy_request(organizer: &str, attendees: &[String], from: i64, to: i
     let mut lines = vec![
         "BEGIN:VCALENDAR".to_owned(),
         "VERSION:2.0".to_owned(),
-        concat!("PRODID:-//Pinal Technologies//Picacho ", env!("CARGO_PKG_VERSION"), "//EN").to_owned(),
+        concat!(
+            "PRODID:-//Pinal Technologies//Picacho ",
+            env!("CARGO_PKG_VERSION"),
+            "//EN"
+        )
+        .to_owned(),
         "METHOD:REQUEST".to_owned(),
         "BEGIN:VFREEBUSY".to_owned(),
         format!("UID:{}", uuid::Uuid::new_v4()),
@@ -890,7 +953,13 @@ impl Observance {
                 let first = NaiveDate::from_ymd_opt(year, month, 1)?;
                 let days = first
                     .with_month(month % 12 + 1)
-                    .and_then(|d| if month == 12 { d.with_year(year + 1) } else { Some(d) })
+                    .and_then(|d| {
+                        if month == 12 {
+                            d.with_year(year + 1)
+                        } else {
+                            Some(d)
+                        }
+                    })
                     .map_or(31, |next| (next - first).num_days() as u32);
                 let matching: Vec<NaiveDate> = (0..days)
                     .filter_map(|d| first.checked_add_days(chrono::Days::new(d.into())))
@@ -903,7 +972,9 @@ impl Observance {
                 };
                 matching.get(pick)?.and_time(time)
             }
-            (Some(month), None, Some(day)) => NaiveDate::from_ymd_opt(year, month, day as u32)?.and_time(time),
+            (Some(month), None, Some(day)) => {
+                NaiveDate::from_ymd_opt(year, month, day as u32)?.and_time(time)
+            }
             _ if year == self.start.year() => self.start,
             _ => return None,
         };
@@ -914,11 +985,17 @@ impl Observance {
         let mut out = Vec::new();
         for y in [year - 1, year] {
             if let Some(at) = self.onset_in(y) {
-                out.push((at.and_utc().timestamp() - i64::from(self.offset_from), self.offset_to));
+                out.push((
+                    at.and_utc().timestamp() - i64::from(self.offset_from),
+                    self.offset_to,
+                ));
             }
         }
         for r in &self.rdates {
-            out.push((r.and_utc().timestamp() - i64::from(self.offset_from), self.offset_to));
+            out.push((
+                r.and_utc().timestamp() - i64::from(self.offset_from),
+                self.offset_to,
+            ));
         }
         out
     }
@@ -936,16 +1013,28 @@ fn parse_offset(text: &str) -> Option<i32> {
     Some(sign * (n(0..2)? * 3600 + n(2..4)? * 60 + n(4..6)?))
 }
 
-/// A calendar's own time zones (VTIMEZONE, RFC 5545 §3.6.5), by TZID.
+/// A calendar's own time zones (VTIMEZONE, RFC 5545 §3.6.5), by TZID:
+/// their observances, and their RDATE onsets (UTC, the offset from then)
+/// sorted once, as each time read looks them up.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Zones(std::collections::HashMap<String, Vec<Observance>>);
+pub(crate) struct Zones(std::collections::HashMap<String, Zone>);
+/// A zone's observances, and its RDATE onsets (UTC, the offset from then).
+type Zone = (Vec<Observance>, Vec<(i64, i32)>);
+/// The most observances, and RDATE onsets, a zone is read with: past
+/// these a calendar is made to be slow, not to say when clocks change.
+const MAX_OBSERVANCES: usize = 1000;
+const MAX_ZONE_RDATES: usize = 10_000;
+/// The furthest a UTC offset may be (RFC 5545 allows up to ±23:59:59).
+const MAX_OFFSET: i64 = 24 * 3600;
 impl Zones {
     fn read(lines: &[String]) -> Self {
         let mut zones: std::collections::HashMap<String, Vec<Observance>> = Default::default();
         let mut tzid = None;
         let mut current: Option<Observance> = None;
         for line in lines {
-            let Some((name, _, value)) = split_line(line) else { continue };
+            let Some((name, _, value)) = split_line(line) else {
+                continue;
+            };
             let upper = value.trim().to_ascii_uppercase();
             match name.as_str() {
                 "BEGIN" if upper == "VTIMEZONE" => tzid = Some(String::new()),
@@ -960,27 +1049,41 @@ impl Zones {
                 }
                 "END" if upper == "STANDARD" || upper == "DAYLIGHT" => {
                     if let (Some(o), Some(t)) = (current.take(), tzid.as_ref()) {
-                        zones.entry(t.clone()).or_default().push(o);
+                        let observances = zones.entry(t.clone()).or_default();
+                        if observances.len() < MAX_OBSERVANCES {
+                            observances.push(o);
+                        }
                     }
                 }
                 _ => {
                     let Some(o) = current.as_mut() else { continue };
                     match name.as_str() {
                         "DTSTART" => {
-                            if let Ok(t) = NaiveDateTime::parse_from_str(value.trim(), "%Y%m%dT%H%M%S") {
+                            if let Ok(t) =
+                                NaiveDateTime::parse_from_str(value.trim(), "%Y%m%dT%H%M%S")
+                            {
                                 o.start = t;
                             }
                         }
                         "TZOFFSETTO" => o.offset_to = parse_offset(&value).unwrap_or(0),
                         "TZOFFSETFROM" => o.offset_from = parse_offset(&value).unwrap_or(0),
-                        "RDATE" => o.rdates.extend(
-                            value
-                                .split(',')
-                                .filter_map(|v| NaiveDateTime::parse_from_str(v.trim(), "%Y%m%dT%H%M%S").ok()),
-                        ),
+                        "RDATE" => {
+                            let room = MAX_ZONE_RDATES.saturating_sub(o.rdates.len());
+                            o.rdates.extend(
+                                value
+                                    .split(',')
+                                    .filter_map(|v| {
+                                        NaiveDateTime::parse_from_str(v.trim(), "%Y%m%dT%H%M%S")
+                                            .ok()
+                                    })
+                                    .take(room),
+                            )
+                        }
                         "RRULE" => {
                             for part in value.split(';') {
-                                let Some((k, v)) = part.split_once('=') else { continue };
+                                let Some((k, v)) = part.split_once('=') else {
+                                    continue;
+                                };
                                 match k.to_ascii_uppercase().as_str() {
                                     "BYMONTH" => o.month = v.parse().ok(),
                                     "BYMONTHDAY" => o.month_day = v.parse().ok(),
@@ -995,8 +1098,13 @@ impl Zones {
                                         let v = v.split(',').next().unwrap_or(v);
                                         if v.len() >= 2 && v.is_ascii() {
                                             let (n, d) = v.split_at(v.len() - 2);
-                                            let n = if n.is_empty() { 1 } else { n.parse().unwrap_or(1) };
-                                            o.day = weekday(&d.to_ascii_uppercase()).map(|w| (n, w));
+                                            let n = if n.is_empty() {
+                                                1
+                                            } else {
+                                                n.parse().unwrap_or(1)
+                                            };
+                                            o.day =
+                                                weekday(&d.to_ascii_uppercase()).map(|w| (n, w));
                                         }
                                     }
                                     _ => {}
@@ -1008,24 +1116,64 @@ impl Zones {
                 }
             }
         }
-        Self(zones)
+        Self(
+            zones
+                .into_iter()
+                .map(|(tzid, mut observances)| {
+                    let mut rdates: Vec<(i64, i32)> = observances
+                        .iter()
+                        .flat_map(|o| {
+                            o.rdates.iter().map(|r| {
+                                (
+                                    r.and_utc().timestamp() - i64::from(o.offset_from),
+                                    o.offset_to,
+                                )
+                            })
+                        })
+                        .take(MAX_ZONE_RDATES)
+                        .collect();
+                    rdates.sort_unstable();
+                    // Kept here, sorted, rather than in each observance.
+                    for o in &mut observances {
+                        o.rdates = Vec::new();
+                    }
+                    (tzid, (observances, rdates))
+                })
+                .collect(),
+        )
     }
     /// The UTC instant of local time `t` in the zone `tzid`, if this
     /// calendar defines it.
     fn to_utc(&self, tzid: &str, t: NaiveDateTime) -> Option<i64> {
         use chrono::Datelike;
-        let observances = self.0.get(tzid)?;
+        let (observances, rdates) = self.0.get(tzid)?;
         let year = t.year();
-        let mut onsets: Vec<(i64, i32)> = observances.iter().flat_map(|o| o.onsets(year)).collect();
-        onsets.sort();
         let wall = t.and_utc().timestamp();
         // The offset in force: the last onset before, tried with each
-        // candidate offset (the result must agree with it).
+        // candidate offset (the result must agree with it). The rules'
+        // onsets this year and last, and the RDATEs, sorted once: only
+        // those near `wall` can be the last before it.
         let mut offset = observances.first().map_or(0, |o| o.offset_from);
-        for (at, to) in &onsets {
-            if wall - i64::from(*to) >= *at {
-                offset = *to;
+        let mut last: Option<(i64, i32)> = None;
+        let mut consider = |(at, to): (i64, i32)| {
+            if wall - i64::from(to) >= at && last.is_none_or(|l| (at, to) > l) {
+                last = Some((at, to));
             }
+        };
+        for onset in observances.iter().flat_map(|o| o.onsets(year)) {
+            consider(onset);
+        }
+        // Past the first that agrees, going back, none later can: those
+        // before `wall - MAX_OFFSET` all agree, so the walk stops there.
+        let end = rdates.partition_point(|(at, _)| *at <= wall + MAX_OFFSET);
+        for &onset in rdates[..end].iter().rev() {
+            if wall - i64::from(onset.1) >= onset.0 {
+                consider(onset);
+                break;
+            }
+        }
+        if let Some((_, to)) = last {
+            offset = to;
         }
         Some(wall - i64::from(offset))
     }
@@ -1106,7 +1254,11 @@ fn split_params(line: &str, known: &[&str]) -> (Vec<(String, String)>, String) {
         let k = k.trim().to_ascii_uppercase();
         if known.contains(&k.as_str()) {
             // A list value (FEATURE=AUDIO,VIDEO) stays a list; quotes go.
-            let v = v.split(',').map(|p| caret_decode(p.trim_matches('"'))).collect::<Vec<_>>().join(",");
+            let v = v
+                .split(',')
+                .map(|p| caret_decode(p.trim_matches('"')))
+                .collect::<Vec<_>>()
+                .join(",");
             found.push((k, v));
         } else {
             rest.push(piece);
@@ -1148,8 +1300,16 @@ fn attendee(line: &str, value: &str, params: &[(String, String)]) -> Attendee {
     let extra = raw_params(line)
         .into_iter()
         .filter(|p| {
-            let k = p.split('=').next().unwrap_or("").trim().to_ascii_uppercase();
-            !matches!(k.as_str(), "CN" | "PARTSTAT" | "SCHEDULE-STATUS" | "SCHEDULE-AGENT" | "SCHEDULE-FORCE-SEND")
+            let k = p
+                .split('=')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_uppercase();
+            !matches!(
+                k.as_str(),
+                "CN" | "PARTSTAT" | "SCHEDULE-STATUS" | "SCHEDULE-AGENT" | "SCHEDULE-FORCE-SEND"
+            )
         })
         .collect::<Vec<_>>()
         .join(";");
@@ -1160,9 +1320,16 @@ fn attendee(line: &str, value: &str, params: &[(String, String)]) -> Attendee {
         extra,
         // RFC 6638 §7.3: a list of statuses, quoted where several.
         schedule_status: param(params, "SCHEDULE-STATUS")
-            .map(|s| s.split(',').map(|c| c.trim().trim_matches('"').to_owned()).filter(|c| !c.is_empty()).collect())
+            .map(|s| {
+                s.split(',')
+                    .map(|c| c.trim().trim_matches('"').to_owned())
+                    .filter(|c| !c.is_empty())
+                    .collect()
+            })
             .unwrap_or_default(),
-        schedule_agent: param(params, "SCHEDULE-AGENT").unwrap_or_default().to_ascii_uppercase(),
+        schedule_agent: param(params, "SCHEDULE-AGENT")
+            .unwrap_or_default()
+            .to_ascii_uppercase(),
         force_send: String::new(),
     }
 }
@@ -1309,7 +1476,9 @@ pub fn task_alarms(source: &str, due: i64) -> Vec<i64> {
             depth -= 1;
             continue;
         }
-        let Some((name, params, value)) = split_line(&line) else { continue };
+        let Some((name, params, value)) = split_line(&line) else {
+            continue;
+        };
         match (depth, current.as_mut()) {
             (1, _) if name == "DTSTART" => start = parse_time(&value, &params).map(|(t, _)| t),
             (2, Some(a)) => match name.as_str() {
@@ -1328,16 +1497,28 @@ pub fn task_alarms(source: &str, due: i64) -> Vec<i64> {
         if !matches!(a.action.as_str(), "DISPLAY" | "AUDIO" | "") {
             continue;
         }
-        let Some((value, params)) = a.trigger else { continue };
+        let Some((value, params)) = a.trigger else {
+            continue;
+        };
         let at = if param(&params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME")) {
             parse_time(&value, &[]).map(|(t, _)| t)
         } else {
             let from_end = param(&params, "RELATED").is_some_and(|r| r.eq_ignore_ascii_case("END"));
-            parse_duration(&value).map(|d| if from_end { due + d } else { start.unwrap_or(due) + d })
+            parse_duration(&value).map(|d| {
+                if from_end {
+                    due + d
+                } else {
+                    start.unwrap_or(due) + d
+                }
+            })
         };
         let Some(at) = at else { continue };
         // RFC 5545 §3.8.6.2: REPEAT and DURATION together, or neither.
-        let repeats = if a.interval > 0 { a.repeat.min(MOST_REPEATS) } else { 0 };
+        let repeats = if a.interval > 0 {
+            a.repeat.min(MOST_REPEATS)
+        } else {
+            0
+        };
         for fires in (0..=repeats).map(|n| at + i64::from(n) * a.interval) {
             if a.acknowledged.is_some_and(|ack| ack >= fires) {
                 continue;
@@ -1353,7 +1534,11 @@ pub fn task_alarms(source: &str, due: i64) -> Vec<i64> {
 
 /// When a done task was done: as it says, else now.
 fn done_at(e: &Event) -> i64 {
-    if e.completed_at > 0 { e.completed_at } else { Utc::now().timestamp() }
+    if e.completed_at > 0 {
+        e.completed_at
+    } else {
+        Utc::now().timestamp()
+    }
 }
 
 /// Whether `line` is a component's own URL (not one in an alarm: those
@@ -1402,8 +1587,13 @@ fn task_lines(e: &Event, url_kept: bool) -> Vec<String> {
 /// A component's source without its BEGIN and END lines, sub-components
 /// whole: what `url_kept` reads as it reads `Event::kept`.
 fn own_source_lines(source: &str) -> String {
-    let lines: Vec<String> = unfold(source).into_iter().filter(|l| !l.is_empty()).collect();
-    let inner = lines.get(1..lines.len().saturating_sub(1)).unwrap_or_default();
+    let lines: Vec<String> = unfold(source)
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect();
+    let inner = lines
+        .get(1..lines.len().saturating_sub(1))
+        .unwrap_or_default();
     inner.join("\r\n")
 }
 
@@ -1446,7 +1636,10 @@ pub fn update_task(e: &Event) -> String {
         let (name, params) = split_line(line).map(|(n, p, _)| (n, p)).unwrap_or_default();
         let parent = name == "RELATED-TO" && names_parent(&params);
         let url = name == "URL" && !url_kept;
-        if nested == 0 && upper != "BEGIN:VTODO" && (edited.contains(&name.as_str()) || parent || url) {
+        if nested == 0
+            && upper != "BEGIN:VTODO"
+            && (edited.contains(&name.as_str()) || parent || url)
+        {
             continue;
         }
         out.push(line.clone());
@@ -1480,7 +1673,14 @@ pub fn update_task(e: &Event) -> String {
             }
             out.extend(task_lines(e, url_kept));
             if !e.categories.is_empty() {
-                out.push(format!("CATEGORIES:{}", e.categories.iter().map(|c| escape(c)).collect::<Vec<_>>().join(",")));
+                out.push(format!(
+                    "CATEGORIES:{}",
+                    e.categories
+                        .iter()
+                        .map(|c| escape(c))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ));
             }
         }
     }
@@ -1560,7 +1760,12 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                 {
                     let block = source.get(alarm_at..).unwrap_or_default();
                     let simple = kept_lines(
-                        &[vec![String::new()], block.to_vec(), vec![line.clone(), String::new()]].concat(),
+                        &[
+                            vec![String::new()],
+                            block.to_vec(),
+                            vec![line.clone(), String::new()],
+                        ]
+                        .concat(),
                     )
                     .is_empty();
                     if simple {
@@ -1622,11 +1827,16 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
         {
             let from_end = param(&params, "RELATED").is_some_and(|r| r.eq_ignore_ascii_case("END"));
             // An absolute trigger (VALUE=DATE-TIME) is kept as relative.
-            *slot = if param(&params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME")) {
+            *slot = if param(&params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME"))
+            {
                 parse_time(&value, &[]).map(|(t, _)| Trigger::At(t))
             } else {
                 parse_duration(&value).map(|d| {
-                    if from_end { Trigger::FromEnd(d) } else { Trigger::FromStart(d) }
+                    if from_end {
+                        Trigger::FromEnd(d)
+                    } else {
+                        Trigger::FromStart(d)
+                    }
                 })
             };
         }
@@ -1700,23 +1910,44 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                     e.parent = value.trim().to_owned();
                 }
                 "GEO" => e.geo = value.trim().to_owned(),
-                "CATEGORIES" => e.categories.extend(
-                    text_list(&value).into_iter().filter(|c| !c.is_empty()),
-                ),
+                "CATEGORIES" => e
+                    .categories
+                    .extend(text_list(&value).into_iter().filter(|c| !c.is_empty())),
                 "CLASS" => e.class = value.trim().to_ascii_uppercase(),
                 "COLOR" => e.color = value.trim().to_owned(),
                 "IMAGE" => {
                     let (known, extra) = split_params(line, &["FMTTYPE", "DISPLAY"]);
-                    let get = |k: &str| known.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
-                    e.images.push(Image { uri: value.trim().to_owned(), media_type: get("FMTTYPE"), display: get("DISPLAY"), extra });
+                    let get = |k: &str| {
+                        known
+                            .iter()
+                            .find(|(n, _)| n == k)
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or_default()
+                    };
+                    e.images.push(Image {
+                        uri: value.trim().to_owned(),
+                        media_type: get("FMTTYPE"),
+                        display: get("DISPLAY"),
+                        extra,
+                    });
                 }
                 "CONFERENCE" => {
                     let (known, extra) = split_params(line, &["LABEL", "FEATURE"]);
-                    let get = |k: &str| known.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                    let get = |k: &str| {
+                        known
+                            .iter()
+                            .find(|(n, _)| n == k)
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or_default()
+                    };
                     e.conferences.push(Conference {
                         uri: value.trim().to_owned(),
                         label: get("LABEL"),
-                        features: get("FEATURE").split(',').map(|f| f.trim().to_ascii_uppercase()).filter(|f| !f.is_empty()).collect(),
+                        features: get("FEATURE")
+                            .split(',')
+                            .map(|f| f.trim().to_ascii_uppercase())
+                            .filter(|f| !f.is_empty())
+                            .collect(),
                         extra,
                     });
                 }
@@ -1948,7 +2179,9 @@ impl Rule {
         let mut text = t!("sync-ical-every", unit = unit, interval = self.interval);
         // Each detail is a phrase of its own ("on Monday", "until Nov 26"),
         // joined to the rest as the language joins them.
-        let detail = |text: String, detail: String| t!("sync-ical-repeat-detail", repeat = text, detail = detail);
+        let detail = |text: String, detail: String| {
+            t!("sync-ical-repeat-detail", repeat = text, detail = detail)
+        };
         let end = |text: String, end: String| t!("sync-ical-repeat-end", repeat = text, end = end);
         if !self.by_month.is_empty() {
             let months: Vec<String> = self
@@ -1982,7 +2215,10 @@ impl Rule {
             && (weekdays_only || weekend_only)
         {
             let kind = if weekdays_only { "weekday" } else { "weekend" };
-            text = detail(text, t!("sync-ical-on-the-nth-kind-of-day", pos = *pos, kind = kind));
+            text = detail(
+                text,
+                t!("sync-ical-on-the-nth-kind-of-day", pos = *pos, kind = kind),
+            );
         } else if !self.by_day.is_empty() {
             let days: Vec<String> = self
                 .by_day
@@ -2177,13 +2413,44 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
     // The series without its source text, to copy for each repeat: each had
     // a copy of it (thousands, for a large invitation), and an occurrence is
     // shown, never saved from (saving reads the series).
+    //
+    // Nor what only writing the series needs (`kept`, which holds inline
+    // attachments, and its EXDATEs and RDATEs), nor pictures written into
+    // it (VALUE=BINARY): a 1 MiB invitation repeated 5,000 times made
+    // gigabytes of copies. A long description is cut to fit a budget
+    // shared by the copies.
+    const COPIES_BUDGET: usize = 32 * 1024 * 1024;
+    let mut description = series.description.clone();
+    let room = (COPIES_BUDGET / starts.len().max(1)).max(1024);
+    if description.len() > room {
+        let mut cut = room;
+        while !description.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        description.truncate(cut);
+        description.push('…');
+    }
     let bare = Event {
         source: String::new(),
+        kept: String::new(),
+        exdates: Vec::new(),
+        rdates: Vec::new(),
+        images: series
+            .images
+            .iter()
+            .filter(|i| {
+                let uri = i.uri.trim_start().to_ascii_lowercase();
+                uri.starts_with("http:") || uri.starts_with("https:")
+            })
+            .cloned()
+            .collect(),
+        description,
         ..series.clone()
     };
+    let exdates: std::collections::HashSet<i64> = series.exdates.iter().copied().collect();
     let mut out = Vec::new();
     for start in starts {
-        if series.exdates.contains(&start) {
+        if exdates.contains(&start) {
             continue;
         }
         // The latest THISANDFUTURE change at or before this one applies
@@ -2457,7 +2724,14 @@ pub fn reply(event: &Event, me: &str, my_name: &str, status: PartStat) -> Result
             if organizer.name.is_empty() {
                 String::new()
             } else {
-                format!(";CN=\"{}\"", organizer.name.replace('^', "^^").replace('"', "^'").replace('\n', "^n"))
+                format!(
+                    ";CN=\"{}\"",
+                    organizer
+                        .name
+                        .replace('^', "^^")
+                        .replace('"', "^'")
+                        .replace('\n', "^n")
+                )
             },
             organizer.email
         ),
@@ -2467,7 +2741,13 @@ pub fn reply(event: &Event, me: &str, my_name: &str, status: PartStat) -> Result
             if my_name.is_empty() {
                 String::new()
             } else {
-                format!(";CN=\"{}\"", my_name.replace('^', "^^").replace('"', "^'").replace('\n', "^n"))
+                format!(
+                    ";CN=\"{}\"",
+                    my_name
+                        .replace('^', "^^")
+                        .replace('"', "^'")
+                        .replace('\n', "^n")
+                )
             }
         ),
         "END:VEVENT".to_owned(),
@@ -2625,14 +2905,23 @@ pub fn without_schedule_status(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in unfold(text) {
         let upper = line.to_ascii_uppercase();
-        if (upper.starts_with("ORGANIZER;") || upper.starts_with("ATTENDEE;")) && upper.contains("SCHEDULE-STATUS=") {
+        if (upper.starts_with("ORGANIZER;") || upper.starts_with("ATTENDEE;"))
+            && upper.contains("SCHEDULE-STATUS=")
+        {
             let colon = quote_aware_colon(&line).unwrap_or(line.len());
             let name = &line[..line.find(';').unwrap_or(colon)];
             let kept: Vec<&str> = raw_params(&line)
                 .into_iter()
-                .filter(|p| !p.trim().to_ascii_uppercase().starts_with("SCHEDULE-STATUS="))
+                .filter(|p| {
+                    !p.trim()
+                        .to_ascii_uppercase()
+                        .starts_with("SCHEDULE-STATUS=")
+                })
                 .collect();
-            let head = std::iter::once(name).chain(kept).collect::<Vec<_>>().join(";");
+            let head = std::iter::once(name)
+                .chain(kept)
+                .collect::<Vec<_>>()
+                .join(";");
             out.push_str(&fold(&format!("{head}{}", &line[colon..])));
         } else {
             out.push_str(&fold(&line));
@@ -2730,7 +3019,11 @@ pub fn vtimezone(tzid: &str, years: std::ops::RangeInclusive<i32>) -> Option<Str
         // In summer time where the first change lowers the offset (the
         // southern hemisphere's January).
         let (first, before, after_first) = changes[0];
-        let opening = if after_first < before { "DAYLIGHT" } else { "STANDARD" };
+        let opening = if after_first < before {
+            "DAYLIGHT"
+        } else {
+            "STANDARD"
+        };
         lines.extend([
             format!("BEGIN:{opening}"),
             "DTSTART:19700101T000000".to_owned(),
@@ -2755,13 +3048,25 @@ pub fn vtimezone(tzid: &str, years: std::ops::RangeInclusive<i32>) -> Option<Str
                 .with_day(1)
                 .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
                 .map_or(31, |n| n.pred_opt().map_or(31, |p| p.day()));
-            let nth = if wall.day() + 7 > days_in_month { -1 } else { nth };
-            let day = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][wall.weekday().num_days_from_monday() as usize];
-            let kind = if after > before { "DAYLIGHT" } else { "STANDARD" };
+            let nth = if wall.day() + 7 > days_in_month {
+                -1
+            } else {
+                nth
+            };
+            let day = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+                [wall.weekday().num_days_from_monday() as usize];
+            let kind = if after > before {
+                "DAYLIGHT"
+            } else {
+                "STANDARD"
+            };
             lines.extend([
                 format!("BEGIN:{kind}"),
                 format!("DTSTART:{}", local(*at, *before)),
-                format!("RRULE:FREQ=YEARLY;BYMONTH={};BYDAY={nth}{day}", wall.month()),
+                format!(
+                    "RRULE:FREQ=YEARLY;BYMONTH={};BYDAY={nth}{day}",
+                    wall.month()
+                ),
                 format!("TZOFFSETFROM:{}", utc_offset(*before)),
                 format!("TZOFFSETTO:{}", utc_offset(*after)),
                 format!("TZNAME:{}", abbreviation(*at)),
@@ -2770,7 +3075,11 @@ pub fn vtimezone(tzid: &str, years: std::ops::RangeInclusive<i32>) -> Option<Str
         }
         for (at, before, after) in changes.iter().filter(|c| !last_year.contains(c)) {
             // The later offset of a pair is summer time (DAYLIGHT).
-            let kind = if after > before { "DAYLIGHT" } else { "STANDARD" };
+            let kind = if after > before {
+                "DAYLIGHT"
+            } else {
+                "STANDARD"
+            };
             lines.extend([
                 format!("BEGIN:{kind}"),
                 // DTSTART is in the local time before the change.
@@ -2842,12 +3151,22 @@ pub fn with_timezones(text: &str) -> String {
         .filter_map(|t| vtimezone(t, first..=last))
         .collect();
     // Before the first component, after the calendar's own properties.
-    let at = ["\r\nBEGIN:VEVENT", "\r\nBEGIN:VTODO", "\r\nBEGIN:VFREEBUSY", "\r\nEND:VCALENDAR"]
-        .iter()
-        .filter_map(|m| text.find(m))
-        .min();
+    let at = [
+        "\r\nBEGIN:VEVENT",
+        "\r\nBEGIN:VTODO",
+        "\r\nBEGIN:VFREEBUSY",
+        "\r\nEND:VCALENDAR",
+    ]
+    .iter()
+    .filter_map(|m| text.find(m))
+    .min();
     match at {
-        Some(i) => format!("{}\r\n{}{}", &text[..i], blocks.trim_end_matches("\r\n"), &text[i..]),
+        Some(i) => format!(
+            "{}\r\n{}{}",
+            &text[..i],
+            blocks.trim_end_matches("\r\n"),
+            &text[i..]
+        ),
         None => text.to_owned(),
     }
 }
@@ -2899,7 +3218,14 @@ pub fn write_event(e: &Event) -> String {
         } else if !e.cancelled {
             // RFC 5545 §3.8.1.11: a task's other open state (IN-PROCESS) stays.
             let open = matches!(e.status.as_str(), "IN-PROCESS" | "NEEDS-ACTION");
-            lines.push(format!("STATUS:{}", if open { e.status.as_str() } else { "NEEDS-ACTION" }));
+            lines.push(format!(
+                "STATUS:{}",
+                if open {
+                    e.status.as_str()
+                } else {
+                    "NEEDS-ACTION"
+                }
+            ));
         }
     } else {
         lines.push(at("DTSTART", e.start));
@@ -2942,7 +3268,14 @@ pub fn write_event(e: &Event) -> String {
         lines.push(format!("CLASS:{}", e.class));
     }
     if !e.categories.is_empty() {
-        lines.push(format!("CATEGORIES:{}", e.categories.iter().map(|c| escape(c)).collect::<Vec<_>>().join(",")));
+        lines.push(format!(
+            "CATEGORIES:{}",
+            e.categories
+                .iter()
+                .map(|c| escape(c))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
     }
     if !e.geo.is_empty() {
         lines.push(format!("GEO:{}", e.geo));
@@ -2965,25 +3298,68 @@ pub fn write_event(e: &Event) -> String {
     };
     for i in &e.images {
         // RFC 7986 §5.10: VALUE=URI unless the data is inline.
-        let extra = if i.extra.is_empty() { "VALUE=URI".to_owned() } else { i.extra.clone() };
-        lines.push(with("IMAGE", &[("FMTTYPE", param_value(&i.media_type)), ("DISPLAY", param_value(&i.display))], &extra, &i.uri));
+        let extra = if i.extra.is_empty() {
+            "VALUE=URI".to_owned()
+        } else {
+            i.extra.clone()
+        };
+        lines.push(with(
+            "IMAGE",
+            &[
+                ("FMTTYPE", param_value(&i.media_type)),
+                ("DISPLAY", param_value(&i.display)),
+            ],
+            &extra,
+            &i.uri,
+        ));
     }
     for c in &e.conferences {
         // RFC 7986 §5.11: VALUE=URI is required.
-        let extra = if c.extra.to_ascii_uppercase().contains("VALUE=") { c.extra.clone() } else if c.extra.is_empty() { "VALUE=URI".to_owned() } else { format!("VALUE=URI;{}", c.extra) };
-        let features = c.features.iter().map(|f| param_value(f)).collect::<Vec<_>>().join(",");
-        lines.push(with("CONFERENCE", &[("FEATURE", features), ("LABEL", param_value(&c.label))], &extra, &c.uri));
+        let extra = if c.extra.to_ascii_uppercase().contains("VALUE=") {
+            c.extra.clone()
+        } else if c.extra.is_empty() {
+            "VALUE=URI".to_owned()
+        } else {
+            format!("VALUE=URI;{}", c.extra)
+        };
+        let features = c
+            .features
+            .iter()
+            .map(|f| param_value(f))
+            .collect::<Vec<_>>()
+            .join(",");
+        lines.push(with(
+            "CONFERENCE",
+            &[("FEATURE", features), ("LABEL", param_value(&c.label))],
+            &extra,
+            &c.uri,
+        ));
     }
     let person = |p: &Attendee| -> String {
         if p.name.is_empty() {
             String::new()
         } else {
-            format!(";CN=\"{}\"", p.name.replace('^', "^^").replace('"', "^'").replace('\n', "^n"))
+            format!(
+                ";CN=\"{}\"",
+                p.name
+                    .replace('^', "^^")
+                    .replace('"', "^'")
+                    .replace('\n', "^n")
+            )
         }
     };
     if let Some(o) = e.organizer.as_ref().filter(|o| !o.email.is_empty()) {
-        let extra = if o.extra.is_empty() { String::new() } else { format!(";{}", o.extra) };
-        lines.push(format!("ORGANIZER{extra}{}{}:mailto:{}", o.scheduling_params(), person(o), o.email));
+        let extra = if o.extra.is_empty() {
+            String::new()
+        } else {
+            format!(";{}", o.extra)
+        };
+        lines.push(format!(
+            "ORGANIZER{extra}{}{}:mailto:{}",
+            o.scheduling_params(),
+            person(o),
+            o.email
+        ));
     }
     for at in &e.attendees {
         // Its own parameters where it came with them; a new guest is a
@@ -3040,7 +3416,11 @@ enum Trigger {
 /// A reminder's TRIGGER: seconds before the start as `-PT15M`, `-P1D`
 /// (and `-PT90S` where it isn't whole minutes).
 fn trigger(before: i64) -> String {
-    let (sign, s) = if before >= 0 { ("-", before) } else { ("", -before) };
+    let (sign, s) = if before >= 0 {
+        ("-", before)
+    } else {
+        ("", -before)
+    };
     if s % 86_400 == 0 && s > 0 {
         format!("{sign}P{}D", s / 86_400)
     } else if s % 3600 == 0 && s > 0 {
@@ -3106,9 +3486,16 @@ mod tests {
     /// reminders aren't doubled, and a modelled property isn't also kept.
     #[test]
     fn edited_events_from_other_apps_lose_and_double_nothing() {
-        for (name, text) in [("google", GOOGLE), ("icloud", ICLOUD), ("nextcloud", NEXTCLOUD)] {
+        for (name, text) in [
+            ("google", GOOGLE),
+            ("icloud", ICLOUD),
+            ("nextcloud", NEXTCLOUD),
+        ] {
             let mut events = parse(text).events;
-            let series_at = events.iter().position(|e| e.recurrence_id.is_none()).unwrap();
+            let series_at = events
+                .iter()
+                .position(|e| e.recurrence_id.is_none())
+                .unwrap();
             let original_series = events.remove(series_at);
             let original_overrides = events;
             for e in std::iter::once(&original_series).chain(&original_overrides) {
@@ -3123,24 +3510,40 @@ mod tests {
                         depth -= 1;
                     } else if depth == 0 {
                         let n = split_line(&line).unwrap().0;
-                        assert!(!MODELLED.contains(&n.as_str()), "{name}: {n} is modelled and kept");
+                        assert!(
+                            !MODELLED.contains(&n.as_str()),
+                            "{name}: {n} is modelled and kept"
+                        );
                     }
                 }
             }
             // Edited here: written from the fields, each changed
             // occurrence too.
-            let edit = |e: &Event| Event { summary: format!("{} (edited)", e.summary), source: String::new(), ..e.clone() };
+            let edit = |e: &Event| Event {
+                summary: format!("{} (edited)", e.summary),
+                source: String::new(),
+                ..e.clone()
+            };
             let series = edit(&original_series);
             let overrides: Vec<Event> = original_overrides.iter().map(edit).collect();
             let written = to_store_all(&series, &overrides);
             let back = parse(&written).events;
             assert_eq!(back.len(), 1 + overrides.len(), "{name}");
-            let pairs = std::iter::once((&original_series, &back[0])).chain(original_overrides.iter().zip(&back[1..]));
+            let pairs = std::iter::once((&original_series, &back[0]))
+                .chain(original_overrides.iter().zip(&back[1..]));
             for (before, after) in pairs {
-                assert_eq!(after.summary, format!("{} (edited)", before.summary), "{name}");
+                assert_eq!(
+                    after.summary,
+                    format!("{} (edited)", before.summary),
+                    "{name}"
+                );
                 assert_eq!(after.alarms, before.alarms, "{name}: reminders");
                 assert_eq!(after.kept, before.kept, "{name}: kept");
-                assert_eq!((after.start, after.end, after.recurrence_id), (before.start, before.end, before.recurrence_id), "{name}");
+                assert_eq!(
+                    (after.start, after.end, after.recurrence_id),
+                    (before.start, before.end, before.recurrence_id),
+                    "{name}"
+                );
                 assert_eq!(after.attendees, before.attendees, "{name}");
                 assert_eq!(after.exdates, before.exdates, "{name}");
                 // Each of the component's own properties is there as
@@ -3149,7 +3552,16 @@ mod tests {
                 let now = own_lines(&after.source);
                 for line in &was {
                     let n = split_line(line).unwrap().0;
-                    if matches!(n.as_str(), "SUMMARY" | "DTSTART" | "DTEND" | "RECURRENCE-ID" | "EXDATE" | "ATTENDEE" | "ORGANIZER") {
+                    if matches!(
+                        n.as_str(),
+                        "SUMMARY"
+                            | "DTSTART"
+                            | "DTEND"
+                            | "RECURRENCE-ID"
+                            | "EXDATE"
+                            | "ATTENDEE"
+                            | "ORGANIZER"
+                    ) {
                         // Written from fields, perhaps with parameters in
                         // another order; compared through the fields above.
                         continue;
@@ -3162,16 +3574,47 @@ mod tests {
                     );
                 }
                 // As many reminders, none doubled.
-                let (alarms_was, alarms_now) = (alarm_blocks(&before.source), alarm_blocks(&after.source));
-                assert_eq!(alarms_now.len(), alarms_was.len(), "{name}: {:#?}", alarms_now);
+                let (alarms_was, alarms_now) =
+                    (alarm_blocks(&before.source), alarm_blocks(&after.source));
+                assert_eq!(
+                    alarms_now.len(),
+                    alarms_was.len(),
+                    "{name}: {:#?}",
+                    alarms_now
+                );
                 // A rich reminder comes back exactly as it was.
-                for block in alarms_was.iter().filter(|b| !kept_lines(&[vec![String::new(), "BEGIN:VALARM".into()], (*b).clone(), vec!["END:VALARM".into(), String::new()]].concat()).is_empty()) {
-                    assert_eq!(alarms_now.iter().filter(|b| *b == block).count(), 1, "{name}: {block:?}");
+                for block in alarms_was.iter().filter(|b| {
+                    !kept_lines(
+                        &[
+                            vec![String::new(), "BEGIN:VALARM".into()],
+                            (*b).clone(),
+                            vec!["END:VALARM".into(), String::new()],
+                        ]
+                        .concat(),
+                    )
+                    .is_empty()
+                }) {
+                    assert_eq!(
+                        alarms_now.iter().filter(|b| *b == block).count(),
+                        1,
+                        "{name}: {block:?}"
+                    );
                 }
             }
             // Written again unchanged, nothing grows.
             let (s2, o2) = back.split_first().unwrap();
-            let again = to_store_all(&Event { source: String::new(), ..s2.clone() }, &o2.iter().map(|o| Event { source: String::new(), ..o.clone() }).collect::<Vec<_>>());
+            let again = to_store_all(
+                &Event {
+                    source: String::new(),
+                    ..s2.clone()
+                },
+                &o2.iter()
+                    .map(|o| Event {
+                        source: String::new(),
+                        ..o.clone()
+                    })
+                    .collect::<Vec<_>>(),
+            );
             assert_eq!(unfold(&again).len(), unfold(&written).len(), "{name}");
         }
     }
@@ -3203,10 +3646,16 @@ mod tests {
         let e = parse(NEXTCLOUD).events.remove(0);
         assert_eq!(e.coordinates(), Some((48.208176, 16.373819)));
         assert_eq!(e.categories, ["Work", "Finance"]);
-        assert_eq!((e.class.as_str(), e.color.as_str()), ("CONFIDENTIAL", "darkslateblue"));
+        assert_eq!(
+            (e.class.as_str(), e.color.as_str()),
+            ("CONFIDENTIAL", "darkslateblue")
+        );
         assert_eq!(e.conferences.len(), 1);
         let c = &e.conferences[0];
-        assert_eq!((c.uri.as_str(), c.label.as_str()), ("https://cloud.example.at/call/x7y8z9", "Talk"));
+        assert_eq!(
+            (c.uri.as_str(), c.label.as_str()),
+            ("https://cloud.example.at/call/x7y8z9", "Talk")
+        );
         assert_eq!(c.features, ["AUDIO", "VIDEO"]);
         for name in ["GEO:", "CATEGORIES:", "CLASS:", "COLOR:", "CONFERENCE"] {
             assert!(!e.kept.contains(name), "{name} kept too");
@@ -3214,9 +3663,22 @@ mod tests {
         // Several CATEGORIES lines, an escaped comma, an image.
         let mut e = parse("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:i\r\nDTSTART:20261124T090000Z\r\nCATEGORIES:A\\, B,C\r\nCATEGORIES:D\r\nIMAGE;VALUE=URI;DISPLAY=BADGE;FMTTYPE=image/png:https://x.example/i.png\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").events.remove(0);
         assert_eq!(e.categories, ["A, B", "C", "D"]);
-        assert_eq!(e.images, [Image { uri: "https://x.example/i.png".into(), media_type: "image/png".into(), display: "BADGE".into(), extra: "VALUE=URI".into() }]);
+        assert_eq!(
+            e.images,
+            [Image {
+                uri: "https://x.example/i.png".into(),
+                media_type: "image/png".into(),
+                display: "BADGE".into(),
+                extra: "VALUE=URI".into()
+            }]
+        );
         e.geo = "-33.8688;151.2093".into();
-        e.conferences.push(Conference { uri: "tel:+1-555-0100".into(), label: "Dial in; PIN 42".into(), features: vec!["PHONE".into()], extra: "VALUE=URI".into() });
+        e.conferences.push(Conference {
+            uri: "tel:+1-555-0100".into(),
+            label: "Dial in; PIN 42".into(),
+            features: vec!["PHONE".into()],
+            extra: "VALUE=URI".into(),
+        });
         e.source.clear();
         let back = parse(&to_store(&e)).events.remove(0);
         assert_eq!(back.categories, e.categories);
@@ -3224,7 +3686,9 @@ mod tests {
         assert_eq!(back.conferences, e.conferences);
         assert_eq!(back.coordinates(), Some((-33.8688, 151.2093)));
         assert!(back.kept.is_empty(), "{}", back.kept);
-        assert!(to_store(&e).contains("CONFERENCE;VALUE=URI;FEATURE=PHONE;LABEL=\"Dial in; PIN 42\":tel:+1-555-0100"));
+        assert!(to_store(&e).contains(
+            "CONFERENCE;VALUE=URI;FEATURE=PHONE;LABEL=\"Dial in; PIN 42\":tel:+1-555-0100"
+        ));
     }
 
     /// An event cached by an earlier version (these properties still in
@@ -3245,7 +3709,14 @@ mod tests {
         }
         // Read again, they're fields, and still once each.
         let back = parse(&text).events.remove(0);
-        assert_eq!((back.categories.len(), back.class.as_str(), back.conferences.len()), (1, "PRIVATE", 1));
+        assert_eq!(
+            (
+                back.categories.len(),
+                back.class.as_str(),
+                back.conferences.len()
+            ),
+            (1, "PRIVATE", 1)
+        );
         assert!(back.kept.is_empty());
     }
 
@@ -3258,19 +3729,32 @@ mod tests {
         assert_eq!(r.len(), 3);
         assert_eq!((r[0].action.as_str(), r[0].before), ("DISPLAY", 900));
         let email = r.iter().find(|a| a.action == "EMAIL").unwrap();
-        assert_eq!((email.before, email.attendees.as_slice()), (3600, ["chris@cloud.example.at".to_owned()].as_slice()));
+        assert_eq!(
+            (email.before, email.attendees.as_slice()),
+            (3600, ["chris@cloud.example.at".to_owned()].as_slice())
+        );
         assert_eq!(email.description, "Starts in an hour");
         let repeating = r.iter().find(|a| a.repeat > 0).unwrap();
-        assert_eq!((repeating.before, repeating.repeat, repeating.interval), (300, 2, 300));
+        assert_eq!(
+            (repeating.before, repeating.repeat, repeating.interval),
+            (300, 2, 300)
+        );
         let details = e.details();
-        assert!(details.contains(&("Join", "Talk: https://cloud.example.at/call/x7y8z9".into())), "{details:?}");
+        assert!(
+            details.contains(&("Join", "Talk: https://cloud.example.at/call/x7y8z9".into())),
+            "{details:?}"
+        );
         assert!(details.contains(&("Categories", "Work, Finance".into())));
         assert!(details.contains(&("Privacy", "Confidential".into())));
         assert!(details.contains(&("Reminders", "email 60 min before".into())));
         // A place is named, so GEO isn't shown as one.
         assert!(!details.iter().any(|(l, _)| *l == "Where"));
         let icloud = parse(ICLOUD).events.remove(0).reminders();
-        assert!(icloud.iter().any(|a| a.action == "AUDIO" && a.before == 7200));
+        assert!(
+            icloud
+                .iter()
+                .any(|a| a.action == "AUDIO" && a.before == 7200)
+        );
         assert!(icloud.iter().any(|a| a.action == "NONE"));
         assert!(icloud.iter().any(|a| a.acknowledged && a.before == 86_400));
     }
@@ -3283,23 +3767,49 @@ mod tests {
         let e = parse(text).events.remove(0);
         assert_eq!(e.attendees[0].schedule_status, ["3.7", "5.1"]);
         assert!(e.attendees[0].delivery_failed() && !e.attendees[1].delivery_failed());
-        assert_eq!((e.organizer.as_ref().unwrap().schedule_agent.as_str(), e.attendees[1].schedule_agent.as_str()), ("SERVER", "NONE"));
+        assert_eq!(
+            (
+                e.organizer.as_ref().unwrap().schedule_agent.as_str(),
+                e.attendees[1].schedule_agent.as_str()
+            ),
+            ("SERVER", "NONE")
+        );
         // Sent as it came (its source): the server's status is taken out.
         let stored = without_schedule_status(&to_store(&e));
         assert!(!stored.contains("SCHEDULE-STATUS"), "{stored}");
-        assert!(stored.contains("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:gone@x.example") && stored.contains("ATTENDEE;SCHEDULE-AGENT=NONE:mailto:bo@x.example"), "{stored}");
+        assert!(
+            stored.contains("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:gone@x.example")
+                && stored.contains("ATTENDEE;SCHEDULE-AGENT=NONE:mailto:bo@x.example"),
+            "{stored}"
+        );
         // Written from fields: the agent kept, the status not, a forced send.
-        let mut edited = Event { source: String::new(), ..e };
+        let mut edited = Event {
+            source: String::new(),
+            ..e
+        };
         edited.attendees[0].force_send = "REQUEST".into();
         let written = to_store(&edited);
         assert!(!written.contains("SCHEDULE-STATUS"));
-        assert!(written.contains("ORGANIZER;SCHEDULE-AGENT=SERVER:mailto:ana@x.example"), "{written}");
-        assert!(unfold(&written).iter().any(|l| l.starts_with("ATTENDEE;") && l.contains("SCHEDULE-FORCE-SEND=REQUEST") && l.ends_with("gone@x.example")), "{written}");
+        assert!(
+            written.contains("ORGANIZER;SCHEDULE-AGENT=SERVER:mailto:ana@x.example"),
+            "{written}"
+        );
+        assert!(
+            unfold(&written).iter().any(|l| l.starts_with("ATTENDEE;")
+                && l.contains("SCHEDULE-FORCE-SEND=REQUEST")
+                && l.ends_with("gone@x.example")),
+            "{written}"
+        );
         // An agent already named isn't overridden for Picacho's own.
         let ours = parse(&scheduled_by_client(&written)).events.remove(0);
         assert_eq!(ours.attendees[1].schedule_agent, "NONE");
         assert_eq!(ours.organizer.unwrap().schedule_agent, "SERVER");
-        assert_eq!(scheduled_by_client(&written).matches("SCHEDULE-AGENT=CLIENT").count(), 1);
+        assert_eq!(
+            scheduled_by_client(&written)
+                .matches("SCHEDULE-AGENT=CLIENT")
+                .count(),
+            1
+        );
     }
 
     /// A guest's list parameter (RFC 5545 §3.2.4 DELEGATED-FROM) is
@@ -3308,7 +3818,10 @@ mod tests {
     fn attendee_list_parameters_stay_lists() {
         let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART:20261124T090000Z\r\nATTENDEE;DELEGATED-FROM=\"mailto:a@x.example\",\"mailto:b@x.example\";PARTSTAT=ACCEPTED;SCHEDULE-STATUS=2.0:mailto:c@x.example\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let mut e = parse(text).events.remove(0);
-        assert_eq!(e.attendees[0].extra, "DELEGATED-FROM=\"mailto:a@x.example\",\"mailto:b@x.example\"");
+        assert_eq!(
+            e.attendees[0].extra,
+            "DELEGATED-FROM=\"mailto:a@x.example\",\"mailto:b@x.example\""
+        );
         e.source.clear();
         let written = unfold(&to_store(&e)).join("\n");
         assert!(written.contains("ATTENDEE;DELEGATED-FROM=\"mailto:a@x.example\",\"mailto:b@x.example\";PARTSTAT=ACCEPTED:mailto:c@x.example"), "{written}");
@@ -3322,17 +3835,28 @@ mod tests {
         e.summary = "Review (moved)".into();
         e.source.clear();
         let written = unfold(&to_store(&e)).join("\n");
-        for kept in ["CATEGORIES:Work,Q4", "CLASS:PRIVATE", "ATTACH:https://x.example/agenda.pdf", "COLOR:teal", "ACTION:EMAIL"] {
+        for kept in [
+            "CATEGORIES:Work,Q4",
+            "CLASS:PRIVATE",
+            "ATTACH:https://x.example/agenda.pdf",
+            "COLOR:teal",
+            "ACTION:EMAIL",
+        ] {
             assert!(written.contains(kept), "{kept} in {written}");
         }
         assert!(written.contains("ROLE=OPT-PARTICIPANT") && written.contains("CUTYPE=ROOM"));
         assert_eq!(written.matches("BEGIN:VALARM").count(), 2);
-        assert_eq!(extra_param(&e.attendees[0].extra, "role").as_deref(), Some("OPT-PARTICIPANT"));
+        assert_eq!(
+            extra_param(&e.attendees[0].extra, "role").as_deref(),
+            Some("OPT-PARTICIPANT")
+        );
     }
     #[test]
     fn quoted_parameters_and_answers_in_source() {
-        let (_, params, value) =
-            split_line("ATTENDEE;CN=\"Doe; Jane\";X-NOTE=say ^'hi^';PARTSTAT=NEEDS-ACTION:mailto:j@x.org").unwrap();
+        let (_, params, value) = split_line(
+            "ATTENDEE;CN=\"Doe; Jane\";X-NOTE=say ^'hi^';PARTSTAT=NEEDS-ACTION:mailto:j@x.org",
+        )
+        .unwrap();
         assert_eq!(param(&params, "CN"), Some("Doe; Jane"));
         assert_eq!(param(&params, "X-NOTE"), Some("say \"hi\""));
         assert_eq!(value, "mailto:j@x.org");
@@ -3342,7 +3866,9 @@ mod tests {
         assert!(changed.contains("ATTENDEE;CN=\"Doe; J\";PARTSTAT=ACCEPTED:mailto:j@x.org"));
         assert!(set_partstat_in_source(source, "other@x.org", PartStat::Accepted).is_none());
         // An alarm before the start, and one from the end.
-        let cal = parse("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nBEGIN:VALARM\r\nTRIGGER;RELATED=END:-PT30S\r\nEND:VALARM\r\nDTSTART:20261124T090000Z\r\nDTEND:20261124T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        let cal = parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nBEGIN:VALARM\r\nTRIGGER;RELATED=END:-PT30S\r\nEND:VALARM\r\nDTSTART:20261124T090000Z\r\nDTEND:20261124T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        );
         assert_eq!(cal.events[0].alarms, vec![-3570]);
         assert_eq!(trigger(90), "-PT90S");
     }
@@ -3354,18 +3880,27 @@ mod tests {
     fn rapid_rules_from_long_ago_are_bounded() {
         let started = std::time::Instant::now();
         let now = chrono::Utc::now().timestamp();
-        let rapid = rrule_event("DTSTART:19700102T000000Z\nDTEND:19700102T000001Z\nRRULE:FREQ=SECONDLY");
+        let rapid =
+            rrule_event("DTSTART:19700102T000000Z\nDTEND:19700102T000001Z\nRRULE:FREQ=SECONDLY");
         let _ = occurrences(&rapid[0], &[], now, now + 86_400);
         // One that never happens ends too.
-        let never = rrule_event("DTSTART:19700102T000000Z\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=31");
+        let never =
+            rrule_event("DTSTART:19700102T000000Z\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=31");
         let _ = occurrences(&never[0], &[], now, now + 86_400);
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     /// A value an invitation gave can't break its line and add a property.
     #[test]
     fn written_lines_carry_no_line_breaks() {
-        assert_eq!(fold("UID:abc\rATTACH:http://x\n"), "UID:abcATTACH:http://x\r\n");
+        assert_eq!(
+            fold("UID:abc\rATTACH:http://x\n"),
+            "UID:abcATTACH:http://x\r\n"
+        );
     }
 
     /// A day that isn't ASCII is refused, not cut inside a character.
@@ -3386,11 +3921,16 @@ mod tests {
         // Read back by Picacho's own VTIMEZONE reading: 1 July 2030 12:00
         // in Berlin is 10:00 UTC, past the range given.
         let custom = tz.replace("Europe/Berlin", "Custom Berlin");
-        let cal = parse(&format!("BEGIN:VCALENDAR\r\n{custom}BEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=Custom Berlin:20300701T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"));
+        let cal = parse(&format!(
+            "BEGIN:VCALENDAR\r\n{custom}BEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=Custom Berlin:20300701T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        ));
         assert_eq!(cal.events[0].start, 1_909_130_400);
         // Sydney starts the year in summer time.
         let sydney = vtimezone("Australia/Sydney", 2026..=2026).unwrap();
-        assert!(sydney.starts_with("BEGIN:VTIMEZONE\r\nTZID:Australia/Sydney\r\nBEGIN:DAYLIGHT"), "{sydney}");
+        assert!(
+            sydney.starts_with("BEGIN:VTIMEZONE\r\nTZID:Australia/Sydney\r\nBEGIN:DAYLIGHT"),
+            "{sydney}"
+        );
         let fixed = vtimezone("Asia/Kolkata", 2026..=2026).unwrap();
         assert!(fixed.contains("TZOFFSETTO:+0530") && !fixed.contains("DAYLIGHT"));
         assert!(vtimezone("Not/AZone", 2026..=2026).is_none());
@@ -3428,8 +3968,14 @@ mod tests {
         assert_eq!(e.attendees[0].email, "qa@example.com");
         assert_eq!(e.attendees[0].status, Some(PartStat::NeedsAction));
         // Kept whole: the alarm's lines, and each BEGIN with its END.
-        assert!(e.source.contains("BEGIN:VALARM\r\nTRIGGER:-P0DT0H10M0S\r\n"));
-        assert_eq!(e.source.matches("BEGIN:").count(), e.source.matches("END:").count());
+        assert!(
+            e.source
+                .contains("BEGIN:VALARM\r\nTRIGGER:-P0DT0H10M0S\r\n")
+        );
+        assert_eq!(
+            e.source.matches("BEGIN:").count(),
+            e.source.matches("END:").count()
+        );
         assert!(e.source.ends_with("END:VALARM\r\nEND:VEVENT\r\n"));
     }
 
@@ -3444,7 +3990,10 @@ mod tests {
         assert_eq!(back.events[0].start, e.start);
         assert!(r.lines().all(|l| l.len() <= 76));
         // RFC 5546 §3.2.3: an answer to one occurrence names it.
-        let one = Event { recurrence_id: Some(e.start), ..e.clone() };
+        let one = Event {
+            recurrence_id: Some(e.start),
+            ..e.clone()
+        };
         let r = reply(&one, "qa@example.com", "QA", PartStat::Declined).unwrap();
         assert_eq!(parse(&r).events[0].recurrence_id, Some(e.start));
         assert!(r.contains("RECURRENCE-ID:20261124T090000Z"), "{r}");
@@ -3664,7 +4213,9 @@ mod tests {
 
     #[test]
     fn reminders_tasks_and_free_busy() {
-        let cal = parse("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261124T090000Z\r\nDTEND:20261124T100000Z\r\nSUMMARY:Dentist\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:PT0M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:t\r\nSUMMARY:Taxes\r\nDUE;VALUE=DATE:20261130\r\nEND:VTODO\r\nEND:VCALENDAR\r\n");
+        let cal = parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261124T090000Z\r\nDTEND:20261124T100000Z\r\nSUMMARY:Dentist\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:PT0M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:t\r\nSUMMARY:Taxes\r\nDUE;VALUE=DATE:20261130\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+        );
         assert_eq!(cal.events.len(), 2);
         let e = &cal.events[0];
         assert_eq!(e.alarms, [900, -3600]);
@@ -3674,7 +4225,12 @@ mod tests {
         assert_eq!(t.summary, "Taxes");
         assert!(t.start > 0);
         // Written again, they read the same.
-        let back = parse(&to_store(&Event { source: String::new(), ..e.clone() })).events.remove(0);
+        let back = parse(&to_store(&Event {
+            source: String::new(),
+            ..e.clone()
+        }))
+        .events
+        .remove(0);
         assert_eq!(back.alarms, [900, -3600]);
         let mut done = t.clone();
         done.completed = true;
@@ -3686,7 +4242,9 @@ mod tests {
         // A task in a message isn't an invitation.
         let mail = "Content-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VTODO\r\nUID:t\r\nDUE:20261130T090000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
         assert!(from_message(mail.as_bytes()).is_none_or(|c| c.events.is_empty()));
-        let fb = parse_free_busy("BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VFREEBUSY\r\nATTENDEE:mailto:bo@example.se\r\nFREEBUSY;FBTYPE=BUSY:20261124T090000Z/20261124T100000Z,20261124T130000Z/PT30M\r\nFREEBUSY;FBTYPE=FREE:20261124T100000Z/20261124T130000Z\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n");
+        let fb = parse_free_busy(
+            "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VFREEBUSY\r\nATTENDEE:mailto:bo@example.se\r\nFREEBUSY;FBTYPE=BUSY:20261124T090000Z/20261124T100000Z,20261124T130000Z/PT30M\r\nFREEBUSY;FBTYPE=FREE:20261124T100000Z/20261124T130000Z\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n",
+        );
         assert_eq!(fb.len(), 1);
         assert_eq!(fb[0].attendee, "bo@example.se");
         assert_eq!(fb[0].busy.len(), 2);
@@ -3714,9 +4272,20 @@ mod tests {
         // changes nothing.
         let back = parse(&text).events.remove(0);
         // Read back with the agent now named (RFC 6638 §7.1), else the same.
-        let agentless = |a: &Attendee| Attendee { schedule_agent: String::new(), ..a.clone() };
-        assert!(back.attendees.iter().chain(&back.organizer).all(|a| a.schedule_agent == "CLIENT"));
-        assert_eq!(back.attendees.iter().map(agentless).collect::<Vec<_>>(), e.attendees);
+        let agentless = |a: &Attendee| Attendee {
+            schedule_agent: String::new(),
+            ..a.clone()
+        };
+        assert!(
+            back.attendees
+                .iter()
+                .chain(&back.organizer)
+                .all(|a| a.schedule_agent == "CLIENT")
+        );
+        assert_eq!(
+            back.attendees.iter().map(agentless).collect::<Vec<_>>(),
+            e.attendees
+        );
         assert_eq!(back.organizer.as_ref().map(agentless), e.organizer);
         assert_eq!(scheduled_by_client(&text), text);
         let server = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nATTENDEE;SCHEDULE-AGENT=SERVER:mailto:a@b.c\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
@@ -3748,7 +4317,9 @@ mod tests {
     fn task_valarms_are_reminders_before_it_is_due() {
         let alarm = |lines: &str| format!("BEGIN:VALARM\r\n{lines}END:VALARM\r\n");
         let todo = |extra: &str, alarms: &str| {
-            format!("BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t\r\nSUMMARY:Taxes\r\n{extra}DUE:20261130T170000Z\r\n{alarms}END:VTODO\r\nEND:VCALENDAR\r\n")
+            format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t\r\nSUMMARY:Taxes\r\n{extra}DUE:20261130T170000Z\r\n{alarms}END:VTODO\r\nEND:VCALENDAR\r\n"
+            )
         };
         let alarms = [
             alarm("ACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT1H\r\n"),
@@ -3756,22 +4327,37 @@ mod tests {
             alarm("ACTION:AUDIO\r\nTRIGGER:PT0S\r\n"),
             alarm("ACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20261130T163000Z\r\n"),
             alarm("ACTION:EMAIL\r\nTRIGGER;RELATED=END:-PT2H\r\nATTENDEE:mailto:me@x.example\r\n"),
-            alarm("ACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT3H\r\nACKNOWLEDGED:20261130T150000Z\r\n"),
+            alarm(
+                "ACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT3H\r\nACKNOWLEDGED:20261130T150000Z\r\n",
+            ),
             alarm("ACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT20M\r\nREPEAT:2\r\nDURATION:PT5M\r\n"),
         ]
         .concat();
-        let t = parse_tasks(&todo("DTSTART:20261130T090000Z\r\n", &alarms)).pop().unwrap();
+        let t = parse_tasks(&todo("DTSTART:20261130T090000Z\r\n", &alarms))
+            .pop()
+            .unwrap();
         let mut got = t.alarms.clone();
         got.sort();
         assert_eq!(got, [600, 900, 1200, 1800, 3600, 8 * 3600]);
         // Without DTSTART, relative to the start is to DUE, as apps write it.
-        let t = parse_tasks(&todo("", &alarm("ACTION:DISPLAY\r\nTRIGGER:-PT15M\r\n"))).pop().unwrap();
+        let t = parse_tasks(&todo("", &alarm("ACTION:DISPLAY\r\nTRIGGER:-PT15M\r\n")))
+            .pop()
+            .unwrap();
         assert_eq!(t.alarms, [900]);
         // With its due date moved, they move with it; none without one.
         assert_eq!(task_alarms(&t.source, t.start + 3600), [900]);
         assert!(task_alarms(&t.source, 0).is_empty());
         // Written from its fields, they're relative to DUE and read back so.
-        let new = Event { uid: "n".into(), summary: "New".into(), start: t.start, end: t.start, task: true, utc: true, alarms: vec![1800], ..Default::default() };
+        let new = Event {
+            uid: "n".into(),
+            summary: "New".into(),
+            start: t.start,
+            end: t.start,
+            task: true,
+            utc: true,
+            alarms: vec![1800],
+            ..Default::default()
+        };
         let text = task_to_store(&new);
         assert!(text.contains("TRIGGER;RELATED=END:-PT30M"), "{text}");
         assert_eq!(parse_tasks(&text).pop().unwrap().alarms, [1800]);
@@ -3784,35 +4370,102 @@ mod tests {
     fn tasks_keep_their_priority_tags_parent_and_link() {
         let text = "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:sub\r\nSUMMARY:Forms\r\nPRIORITY:2\r\nCATEGORIES:Home,Money\r\nRELATED-TO:taxes\r\nRELATED-TO;RELTYPE=SIBLING:other\r\nURL;VALUE=URI:mid:a%2Fb@example.org\r\nCOMPLETED:20261101T100000Z\r\nSTATUS:COMPLETED\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
         let t = parse_tasks(text).pop().unwrap();
-        assert_eq!((t.priority, t.parent.as_str(), t.url.as_str()), (2, "taxes", "mid:a%2Fb@example.org"));
+        assert_eq!(
+            (t.priority, t.parent.as_str(), t.url.as_str()),
+            (2, "taxes", "mid:a%2Fb@example.org")
+        );
         assert_eq!(t.categories, ["Home", "Money"]);
         assert!(t.completed);
         assert_eq!(t.completed_at, 1_793_527_200);
         // A sibling is kept as it came, the parent is the field.
-        assert!(t.kept.contains("RELTYPE=SIBLING") && !t.kept.contains("RELATED-TO:taxes"), "{}", t.kept);
+        assert!(
+            t.kept.contains("RELTYPE=SIBLING") && !t.kept.contains("RELATED-TO:taxes"),
+            "{}",
+            t.kept
+        );
         // Written from its fields: each once, the link as it came.
-        let written = write_event(&Event { source: String::new(), ..t.clone() });
-        for line in ["PRIORITY:2", "RELATED-TO:taxes", "RELATED-TO;RELTYPE=SIBLING:other", "URL;VALUE=URI:mid:a%2Fb@example.org", "COMPLETED:20261101T100000Z"] {
+        let written = write_event(&Event {
+            source: String::new(),
+            ..t.clone()
+        });
+        for line in [
+            "PRIORITY:2",
+            "RELATED-TO:taxes",
+            "RELATED-TO;RELTYPE=SIBLING:other",
+            "URL;VALUE=URI:mid:a%2Fb@example.org",
+            "COMPLETED:20261101T100000Z",
+        ] {
             assert_eq!(written.matches(line).count(), 1, "{line} in {written}");
         }
         assert_eq!(written.matches("URL").count(), 1, "{written}");
         // Edited: the link unchanged stays as it was; priority, tags and
         // parent are written from the fields.
-        let edited = Event { priority: 9, categories: vec!["Work".into()], parent: String::new(), completed: false, completed_at: 0, ..t.clone() };
+        let edited = Event {
+            priority: 9,
+            categories: vec!["Work".into()],
+            parent: String::new(),
+            completed: false,
+            completed_at: 0,
+            ..t.clone()
+        };
         let updated = update_task(&edited);
-        assert!(updated.contains("PRIORITY:9") && !updated.contains("PRIORITY:2"), "{updated}");
-        assert!(updated.contains("CATEGORIES:Work") && !updated.contains("Money"), "{updated}");
-        assert!(!updated.contains("RELATED-TO:taxes") && updated.contains("RELTYPE=SIBLING"), "{updated}");
-        assert!(updated.contains("URL;VALUE=URI:mid:a%2Fb@example.org"), "{updated}");
-        assert!(updated.contains("STATUS:NEEDS-ACTION") && !updated.contains("COMPLETED:"), "{updated}");
+        assert!(
+            updated.contains("PRIORITY:9") && !updated.contains("PRIORITY:2"),
+            "{updated}"
+        );
+        assert!(
+            updated.contains("CATEGORIES:Work") && !updated.contains("Money"),
+            "{updated}"
+        );
+        assert!(
+            !updated.contains("RELATED-TO:taxes") && updated.contains("RELTYPE=SIBLING"),
+            "{updated}"
+        );
+        assert!(
+            updated.contains("URL;VALUE=URI:mid:a%2Fb@example.org"),
+            "{updated}"
+        );
+        assert!(
+            updated.contains("STATUS:NEEDS-ACTION") && !updated.contains("COMPLETED:"),
+            "{updated}"
+        );
         // A new link replaces the old one.
-        let relinked = update_task(&Event { url: "mid:new@example.org".into(), ..edited.clone() });
-        assert!(relinked.contains("URL:mid:new@example.org") && !relinked.contains("a%2Fb"), "{relinked}");
-        let back = parse_tasks(&format!("BEGIN:VCALENDAR\r\n{relinked}END:VCALENDAR\r\n")).pop().unwrap();
-        assert_eq!((back.priority, back.url.as_str(), back.parent.as_str()), (9, "mid:new@example.org", ""));
+        let relinked = update_task(&Event {
+            url: "mid:new@example.org".into(),
+            ..edited.clone()
+        });
+        assert!(
+            relinked.contains("URL:mid:new@example.org") && !relinked.contains("a%2Fb"),
+            "{relinked}"
+        );
+        let back = parse_tasks(&format!("BEGIN:VCALENDAR\r\n{relinked}END:VCALENDAR\r\n"))
+            .pop()
+            .unwrap();
+        assert_eq!(
+            (back.priority, back.url.as_str(), back.parent.as_str()),
+            (9, "mid:new@example.org", "")
+        );
         // A new task made here with them all.
-        let new = Event { uid: "n".into(), summary: "Call".into(), task: true, utc: true, priority: 1, parent: "p".into(), url: "mid:x@y".into(), categories: vec!["A".into()], ..Default::default() };
+        let new = Event {
+            uid: "n".into(),
+            summary: "Call".into(),
+            task: true,
+            utc: true,
+            priority: 1,
+            parent: "p".into(),
+            url: "mid:x@y".into(),
+            categories: vec!["A".into()],
+            ..Default::default()
+        };
         let back = parse_tasks(&task_to_store(&new)).pop().unwrap();
-        assert_eq!((back.priority, back.parent.as_str(), back.url.as_str(), back.categories.clone()), (1, "p", "mid:x@y", vec!["A".to_owned()]));
+        assert_eq!(
+            (
+                back.priority,
+                back.parent.as_str(),
+                back.url.as_str(),
+                back.categories.clone()
+            ),
+            (1, "p", "mid:x@y", vec!["A".to_owned()])
+        );
     }
 }

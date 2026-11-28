@@ -38,7 +38,9 @@ fn sender<'a>(
     // One of the account's own addresses at its provider, routed to as an
     // alias (a Proton address): From names it, and the provider sends it.
     if !d.from_address.trim().is_empty() {
-        let name = Some(d.from_name.trim()).filter(|n| !n.is_empty()).map_or_else(|| a.name.clone(), str::to_owned);
+        let name = Some(d.from_name.trim())
+            .filter(|n| !n.is_empty())
+            .map_or_else(|| a.name.clone(), str::to_owned);
         let from = Mailbox::new(
             Some(name),
             d.from_address
@@ -121,7 +123,11 @@ pub(crate) fn build_to(
         if d.formatted {
             // How the draft is read back: its HTML part, or (as Picacho
             // wrote them before) its text as Markdown.
-            let format = if d.html.is_empty() { "markdown" } else { "html" };
+            let format = if d.html.is_empty() {
+                "markdown"
+            } else {
+                "html"
+            };
             builder = builder.raw_header(raw_header(FORMAT_HEADER, format.into()));
         }
     } else {
@@ -239,7 +245,11 @@ pub(crate) fn build_to(
     // every message look like it had some.
     if d.attachments.is_empty() {
         return Ok(if d.formatted {
-            builder.multipart(MultiPart::alternative().singlepart(plain()).singlepart(html()))?
+            builder.multipart(
+                MultiPart::alternative()
+                    .singlepart(plain())
+                    .singlepart(html()),
+            )?
         } else {
             builder.singlepart(plain())?
         });
@@ -274,9 +284,13 @@ pub(crate) fn build_to(
                     .body(bytes, content_type(&image.path)),
             );
         }
-        MultiPart::alternative().singlepart(plain()).multipart(related)
+        MultiPart::alternative()
+            .singlepart(plain())
+            .multipart(related)
     } else if d.formatted {
-        MultiPart::alternative().singlepart(plain()).singlepart(html())
+        MultiPart::alternative()
+            .singlepart(plain())
+            .singlepart(html())
     } else {
         MultiPart::alternative().singlepart(plain())
     };
@@ -333,13 +347,21 @@ pub(crate) fn flowed(text: &str) -> String {
         } else {
             prefix.to_owned()
         };
-        let rest = if quotes > 0 { rest.strip_prefix(' ').unwrap_or(rest) } else { rest };
+        let rest = if quotes > 0 {
+            rest.strip_prefix(' ').unwrap_or(rest)
+        } else {
+            rest
+        };
         let mut current = String::new();
         let words: Vec<&str> = rest.split(' ').collect();
         let room = WIDTH.saturating_sub(lead.chars().count()).max(20);
         for (i, word) in words.iter().enumerate() {
             let last = i + 1 == words.len();
-            let piece = if last { (*word).to_owned() } else { format!("{word} ") };
+            let piece = if last {
+                (*word).to_owned()
+            } else {
+                format!("{word} ")
+            };
             if !current.is_empty() && current.chars().count() + word.chars().count() > room {
                 // A soft break: the line ends in its space.
                 out.push_str(&lead);
@@ -538,7 +560,10 @@ pub(crate) fn server_limits<'a>(lines: impl Iterator<Item = &'a str>) -> ServerL
             // "MT-PRIORITY MIXER" (a profile, or none).
             Some("MT-PRIORITY") => {
                 limits.mt_priority = true;
-                limits.mt_profile = words.next().map(str::to_ascii_uppercase).unwrap_or_default();
+                limits.mt_profile = words
+                    .next()
+                    .map(str::to_ascii_uppercase)
+                    .unwrap_or_default();
             }
             // "DELIVERBY 240" (or no minimum).
             Some("DELIVERBY") => {
@@ -551,7 +576,9 @@ pub(crate) fn server_limits<'a>(lines: impl Iterator<Item = &'a str>) -> ServerL
                 // URL (`imap://imap.example.com`, RFC 4468 §3).
                 let schemes: Vec<String> = words.map(str::to_ascii_lowercase).collect();
                 limits.burl_imap = schemes.is_empty()
-                    || schemes.iter().any(|s| s == "imap" || s.starts_with("imap://"));
+                    || schemes
+                        .iter()
+                        .any(|s| s == "imap" || s.starts_with("imap://"));
             }
             // "LIMITS RCPTMAX=100 MAILMAX=1000 RCPTDOMAINMAX=10"
             Some("LIMITS") => {
@@ -721,7 +748,11 @@ impl Reply {
     /// the first line only.
     fn text(&self) -> String {
         let code = self.enhanced().map(|_| {
-            self.lines[0].split_whitespace().next().unwrap_or("").to_owned()
+            self.lines[0]
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_owned()
         });
         let mut out = String::new();
         for (i, line) in self.lines.iter().enumerate() {
@@ -744,7 +775,8 @@ impl Reply {
         if !self.enhanced {
             return None;
         }
-        enhanced_code(self.lines.first()?).filter(|(class, ..)| u16::from(*class) == self.code / 100)
+        enhanced_code(self.lines.first()?)
+            .filter(|(class, ..)| u16::from(*class) == self.code / 100)
     }
     /// "Too many recipients" (RFC 5321 §4.5.3.1.10): 452, or 4.5.3. The
     /// recipients refused for it go in another transaction.
@@ -947,7 +979,10 @@ impl<S: Read + Write + Patience> Session<S> {
             if matches!(reply.code, 500 | 502) {
                 // HELO takes a domain, not an address literal (RFC 5321
                 // §4.1.1.1).
-                self.expect("HELO localhost.localdomain", "The outgoing server refused HELO")?;
+                self.expect(
+                    "HELO localhost.localdomain",
+                    "The outgoing server refused HELO",
+                )?;
                 self.enhanced = false;
                 return Ok(ServerLimits::default());
             }
@@ -980,7 +1015,10 @@ impl<S: Read + Write + Patience> Session<S> {
             sasl::Mechanism::choose_bound(order, limits.auth.iter().map(String::as_str), bound)
                 .with_context(|| {
                     if limits.auth.is_empty() {
-                        t!("sync-smtp-offers-no-sign-in-method-picacho", host = endpoint.host)
+                        t!(
+                            "sync-smtp-offers-no-sign-in-method-picacho",
+                            host = endpoint.host
+                        )
                     } else {
                         t!(
                             "sync-smtp-offers-no-sign-in-method-it-offers",
@@ -1288,7 +1326,9 @@ pub(crate) fn deliver(
     } else {
         let message = build(a, d, false)?;
         let bytes = protected(&message, d, keys)?;
-        deliver_bytes(a, d, &message, bytes, endpoint, secret, tls, hold_until, None)?
+        deliver_bytes(
+            a, d, &message, bytes, endpoint, secret, tls, hold_until, None,
+        )?
     };
     // RFC 5322 §3.6.3: what went out has no Bcc field; the sender's own
     // copy (in Sent) keeps it, so it shows whom the message also went to.
@@ -1323,12 +1363,16 @@ fn deliver_bcc_apart(
     if !recipients(&d.to)?.is_empty() || !recipients(&d.cc)?.is_empty() {
         let message = build_to(a, &visible, false, None, Some(&message_id))?;
         let bytes = protected(&message, &visible, keys)?;
-        delivered = Some(deliver_bytes(a, &visible, &message, bytes, endpoint, secret, tls, hold_until, None)?);
+        delivered = Some(deliver_bytes(
+            a, &visible, &message, bytes, endpoint, secret, tls, hold_until, None,
+        )?);
     }
     for (_, address) in recipients(&d.bcc)? {
         let message = build_to(a, &visible, false, Some(&address), Some(&message_id))?;
         let bytes = protected(&message, &visible, keys)?;
-        let alone = deliver_bytes(a, &visible, &message, bytes, endpoint, secret, tls, hold_until, None);
+        let alone = deliver_bytes(
+            a, &visible, &message, bytes, endpoint, secret, tls, hold_until, None,
+        );
         let alone = match delivered {
             Some(_) => alone.with_context(|| {
                 t!("sync-smtp-the-message-went-to-its-other", address = address)
@@ -1430,7 +1474,12 @@ pub(crate) fn deliver_bytes(
         data_size(&bytes)
     };
     if size > limit {
-        return Err(MessageTooLarge { size, limit, host: endpoint.host.clone() }.into());
+        return Err(MessageTooLarge {
+            size,
+            limit,
+            host: endpoint.host.clone(),
+        }
+        .into());
     }
     if a.require_tls {
         ensure!(
@@ -1561,7 +1610,10 @@ pub(crate) fn deliver_bytes(
     let batch = limits.rcpt_max.unwrap_or(usize::MAX).max(1);
     let mut sent = 0;
     while !pending.is_empty() {
-        if limits.mail_max.is_some_and(|max| sent > 0 && sent % max == 0) {
+        if limits
+            .mail_max
+            .is_some_and(|max| sent > 0 && sent % max == 0)
+        {
             // The server's limit per connection (RFC 9422 MAILMAX): the
             // rest go over a new one.
             let _ = session.command("QUIT");
@@ -1733,7 +1785,13 @@ pub(crate) fn protected(message: &Message, d: &Draft, keys: &Keys) -> Result<Vec
         let to: Vec<String> = envelope.to().iter().map(|t| t.to_string()).collect();
         // RFC 9788 §5.2.1: hide-subject applies to S/MIME as to OpenPGP.
         return crate::manage::smime::protect_with_options(
-            keys.certs, &raw, &from, &to, d.sign, d.encrypt, d.encrypt_subject,
+            keys.certs,
+            &raw,
+            &from,
+            &to,
+            d.sign,
+            d.encrypt,
+            d.encrypt_subject,
         );
     }
     // Mail from an address with a key tells recipients' apps that key
@@ -1996,29 +2054,37 @@ pub(crate) fn receipt(
     let subject = encoded(&subject);
     // The sender's Message-ID is theirs to write (and decoded, so CR/LF can
     // hide in an encoded word): kept to one line so it can't add headers.
-    let original: String = m
-        .message_id
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
+    let original: String = m.message_id.chars().filter(|c| !c.is_control()).collect();
     let original = original.trim();
     // The same for the addresses, which come from the sender's
     // Disposition-Notification-To; all of them are written (RFC 8098 §2.1).
     let to: Vec<String> = to
         .iter()
-        .map(|t| t.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ',')).collect())
+        .map(|t| {
+            t.chars()
+                .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ','))
+                .collect()
+        })
         .collect();
     let mut out = String::new();
     out.push_str(&format!("From: {name} <{}>\r\n", a.email));
     out.push_str(&format!(
         "To: {}\r\n",
-        to.iter().map(|t| format!("<{t}>")).collect::<Vec<_>>().join(", ")
+        to.iter()
+            .map(|t| format!("<{t}>"))
+            .collect::<Vec<_>>()
+            .join(", ")
     ));
     out.push_str(&format!("Subject: {subject}\r\n"));
     out.push_str(&format!("Date: {}\r\n", now.to_rfc2822()));
-    out.push_str(&format!("Message-ID: <{}@{domain}>\r\n", uuid::Uuid::new_v4()));
+    out.push_str(&format!(
+        "Message-ID: <{}@{domain}>\r\n",
+        uuid::Uuid::new_v4()
+    ));
     if !original.is_empty() {
-        out.push_str(&format!("In-Reply-To: {original}\r\nReferences: {original}\r\n"));
+        out.push_str(&format!(
+            "In-Reply-To: {original}\r\nReferences: {original}\r\n"
+        ));
     }
     out.push_str("Auto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\n");
     out.push_str(&format!(
@@ -2031,13 +2097,16 @@ pub(crate) fn receipt(
     // RFC 6533 §6: a report naming an address or message id that isn't
     // ASCII is message/global-disposition-notification, its addresses of
     // type utf-8 (which reads UTF-8 as is, as message/global does).
-    let international = !a.email.is_ascii()
-        || !original.is_ascii()
-        || !original_recipient.is_ascii();
+    let international =
+        !a.email.is_ascii() || !original.is_ascii() || !original_recipient.is_ascii();
     out.push_str(&format!(
         "--{boundary}\r\nContent-Type: message/{}disposition-notification\r\n{}\r\n",
         if international { "global-" } else { "" },
-        if international { "Content-Transfer-Encoding: 8bit\r\n" } else { "" },
+        if international {
+            "Content-Transfer-Encoding: 8bit\r\n"
+        } else {
+            ""
+        },
     ));
     out.push_str(&format!(
         "Reporting-UA: Picacho; Picacho {}\r\n",
@@ -2049,9 +2118,16 @@ pub(crate) fn receipt(
         .filter(|c| !c.is_control())
         .collect();
     if original_recipient.contains(';') {
-        out.push_str(&format!("Original-Recipient: {}\r\n", original_recipient.trim()));
+        out.push_str(&format!(
+            "Original-Recipient: {}\r\n",
+            original_recipient.trim()
+        ));
     }
-    let address_type = if a.email.is_ascii() { "rfc822" } else { "utf-8" };
+    let address_type = if a.email.is_ascii() {
+        "rfc822"
+    } else {
+        "utf-8"
+    };
     out.push_str(&format!("Final-Recipient: {address_type};{}\r\n", a.email));
     if !original.is_empty() {
         out.push_str(&format!("Original-Message-ID: {original}\r\n"));
@@ -2067,7 +2143,12 @@ fn has_global_part(bytes: &[u8]) -> bool {
     let Ok(mail) = mailparse::parse_mail(bytes) else {
         return false;
     };
-    let global = |m: &mailparse::ParsedMail| m.ctype.mimetype.to_ascii_lowercase().starts_with("message/global");
+    let global = |m: &mailparse::ParsedMail| {
+        m.ctype
+            .mimetype
+            .to_ascii_lowercase()
+            .starts_with("message/global")
+    };
     global(&mail) || mail.subparts.iter().any(global)
 }
 /// Whether a message can't go as 7- or 8-bit text (RFC 6152): it has a
@@ -2158,17 +2239,28 @@ fn inline_images(markdown: &str, attachments: &[std::path::PathBuf], from: &str)
     inline_images_named(file_images(markdown), attachments, from)
 }
 /// As `inline_images`, for pictures named by attachment `names`.
-fn inline_images_named(names: Vec<String>, attachments: &[std::path::PathBuf], from: &str) -> InlineImages {
+fn inline_images_named(
+    names: Vec<String>,
+    attachments: &[std::path::PathBuf],
+    from: &str,
+) -> InlineImages {
     let mut found = InlineImages::default();
     let domain = new_message_id(from);
-    let domain = domain.trim_end_matches('>').rsplit_once('@').map_or("localhost", |(_, d)| d).to_owned();
+    let domain = domain
+        .trim_end_matches('>')
+        .rsplit_once('@')
+        .map_or("localhost", |(_, d)| d)
+        .to_owned();
     for name in names {
         if found.images.iter().any(|i| i.name == name) {
             continue;
         }
         let matching: Vec<&std::path::PathBuf> = attachments
             .iter()
-            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name.as_str()))
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy() == name.as_str())
+            })
             .collect();
         // Two attachments of one name: which is meant can't be told.
         if let [path] = matching[..] {
@@ -2310,8 +2402,25 @@ fn rewrite_file_images(
                 .alt
                 .chars()
                 .flat_map(|c| {
-                    let special = matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '!' | '<' | '>' | '#' | '&');
-                    (escape && special).then_some('\\').into_iter().chain(std::iter::once(c))
+                    let special = matches!(
+                        c,
+                        '\\' | '`'
+                            | '*'
+                            | '_'
+                            | '['
+                            | ']'
+                            | '('
+                            | ')'
+                            | '!'
+                            | '<'
+                            | '>'
+                            | '#'
+                            | '&'
+                    );
+                    (escape && special)
+                        .then_some('\\')
+                        .into_iter()
+                        .chain(std::iter::once(c))
                 })
                 .collect();
             let replacement = match resolve(name) {
@@ -2337,25 +2446,13 @@ fn html_compiled(markdown: &str) -> String {
 }
 /// An HTML signature as sent: without scripts, frames, forms, event
 /// handlers or `javascript:` addresses, which no mail app runs anyway.
+///
+/// Parsed as HTML and written back with only what the composer keeps
+/// (`richtext::html::sanitize_fragment`): patterns over the text missed
+/// `<img/onerror=…>`, entities in `javascript:` and tags inside tags, and
+/// signatures can come from a provider (JMAP, Gmail).
 fn safe_signature_html(html: &str) -> String {
-    static UNSAFE: std::sync::LazyLock<Vec<regex::Regex>> = std::sync::LazyLock::new(|| {
-        let mut res: Vec<regex::Regex> = ["script", "style", "iframe", "object", "embed", "form", "template"]
-            .iter()
-            .map(|tag| regex::Regex::new(&format!(r"(?is)<{tag}\b.*?</\s*{tag}\s*>")).unwrap())
-            .collect();
-        res.extend([
-            regex::Regex::new(r"(?is)</?(script|iframe|object|embed|form|input|button|textarea|select|meta|link|base|template)\b[^>]*>").unwrap(),
-            regex::Regex::new(r#"(?is)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).unwrap(),
-            regex::Regex::new(r#"(?is)(href|src)\s*=\s*(["']?)\s*(javascript|vbscript|data:text/html)[^"'\s>]*(["']?)"#).unwrap(),
-        ]);
-        res
-    });
-    let mut out = html.to_owned();
-    let last = UNSAFE.len() - 1;
-    for (i, re) in UNSAFE.iter().enumerate() {
-        out = re.replace_all(&out, if i == last { "$1=\"#\"" } else { "" }).into_owned();
-    }
-    out
+    crate::manage::richtext::html::sanitize_fragment(html)
 }
 /// A body's HTML in the document every formatted message is sent in. Its
 /// class lets a draft read back leave the wrapper out (`richtext::html`).
@@ -2425,7 +2522,10 @@ pub(crate) fn markdown_fragment(markdown: &str, signature_html: &str) -> String 
                 c => src.push(c),
             }
         }
-        html = html.replace(&format!("src=\"{}\"", placeholder(i)), &format!("src=\"{src}\""));
+        html = html.replace(
+            &format!("src=\"{}\"", placeholder(i)),
+            &format!("src=\"{src}\""),
+        );
     }
     html
 }
@@ -2482,11 +2582,26 @@ mod tests {
     fn enhanced_codes_and_completions_are_strict() {
         assert_eq!(enhanced_code("5.1.1 no such user"), Some((5, 1, 1)));
         assert_eq!(enhanced_code("5.1234.1 odd"), None);
-        let r = Reply { code: 354, lines: vec!["go ahead".into()], enhanced: true };
+        let r = Reply {
+            code: 354,
+            lines: vec!["go ahead".into()],
+            enhanced: true,
+        };
         assert!(!r.positive());
-        let r = Reply { code: 250, lines: vec!["5.0.0 mismatched".into()], enhanced: true };
+        let r = Reply {
+            code: 250,
+            lines: vec!["5.0.0 mismatched".into()],
+            enhanced: true,
+        };
         assert_eq!(r.enhanced(), None);
-        let limits = server_limits(["SIZE", "BURL imap://imap.example.com", "LIMITS RCPTDOMAINMAX=2"].into_iter());
+        let limits = server_limits(
+            [
+                "SIZE",
+                "BURL imap://imap.example.com",
+                "LIMITS RCPTDOMAINMAX=2",
+            ]
+            .into_iter(),
+        );
         assert!(limits.size_offered && limits.size.is_none() && limits.burl_imap);
         assert_eq!(limits.rcpt_domain_max, Some(2));
     }
@@ -2519,7 +2634,31 @@ mod tests {
         let edited = body.replace("Acme", "Acme Ltd");
         let html = html_body_signed(&edited, sig, &InlineImages::default());
         assert!(!html.contains("<b>Sam Lee</b>") && html.contains("Acme Ltd"));
-        assert_eq!(safe_signature_html("<a href=\"javascript:alert(1)\">x</a>"), "<a href=\"#\">x</a>");
+        assert_eq!(
+            safe_signature_html("<a href=\"javascript:alert(1)\">x</a>"),
+            "<a>x</a>"
+        );
+        for bad in [
+            "<img/onerror=alert(1) src=x>",
+            "<a href=\"&#106;avascript:alert(1)\">x</a>",
+            "<svg><script>alert(1)</script></svg>",
+            "<scr<script>ipt>alert(1)</script>",
+            "<math><mtext><img src=x onerror=alert(1)></mtext></math>",
+            "<div style=\"background:\\75 rl(javascript:alert(1))\">x</div>",
+        ] {
+            let safe = safe_signature_html(bad).to_ascii_lowercase();
+            assert!(
+                !safe.contains("onerror")
+                    && !safe.contains("javascript")
+                    && !safe.contains("<script")
+                    && !safe.contains("<svg"),
+                "{bad} → {safe}"
+            );
+        }
+        assert_eq!(
+            safe_signature_html("<b>Sam</b> &amp; co<br>"),
+            "<b>Sam</b> &amp; co<br>"
+        );
     }
 
     /// RFC 1870 §4: the size declared for DATA counts bare CR and LF as
@@ -2546,7 +2685,11 @@ mod tests {
         assert_eq!(by(true, true).parameter(0), "3600;NT");
         assert_eq!(by(false, false).parameter(7200), "7200;R");
         assert_eq!(by(true, true).parameter(7200), "3600;NT");
-        let long = DeliverBy { seconds: 10_000_000_000, notify: false, trace: false };
+        let long = DeliverBy {
+            seconds: 10_000_000_000,
+            notify: false,
+            trace: false,
+        };
         assert_eq!(long.parameter(0), "999999999;R");
     }
 
@@ -2555,7 +2698,9 @@ mod tests {
     fn future_release_keeps_to_the_servers_interval_and_date() {
         let limits = server_limits(["FUTURERELEASE 604800 2030-01-01T00:00:00Z"].into_iter());
         assert_eq!(limits.future_release, 604_800);
-        let end = chrono::DateTime::parse_from_rfc3339("2030-01-01T00:00:00Z").unwrap().timestamp();
+        let end = chrono::DateTime::parse_from_rfc3339("2030-01-01T00:00:00Z")
+            .unwrap()
+            .timestamp();
         assert_eq!(limits.future_release_until, Some(end));
         let now = end - 10 * 86_400;
         assert_eq!(hold_seconds(&limits, now + 3600, now), Some(3600));
@@ -2591,7 +2736,12 @@ mod tests {
                 .split_inclusive(|b| *b == b'\n')
                 .map(|line| line.len() - usize::from(line.starts_with(b"..")))
                 .sum();
-            assert_eq!(data_size(message), kept, "{:?}", String::from_utf8_lossy(message));
+            assert_eq!(
+                data_size(message),
+                kept,
+                "{:?}",
+                String::from_utf8_lossy(message)
+            );
         }
         assert_eq!(data_size(b"a\nb"), 6);
     }
@@ -2602,7 +2752,10 @@ mod tests {
         assert_eq!(dot_stuffed(b"a"), b"a\r\n.\r\n");
         assert_eq!(dot_stuffed(b""), b".\r\n");
         // Bare line endings, as smuggling uses them, become CRLF.
-        assert_eq!(dot_stuffed(b"a\n.\nb\r.\r\nc"), b"a\r\n..\r\nb\r\n..\r\nc\r\n.\r\n");
+        assert_eq!(
+            dot_stuffed(b"a\n.\nb\r.\r\nc"),
+            b"a\r\n..\r\nb\r\n..\r\nc\r\n.\r\n"
+        );
         // Across the pieces it is written in, as in one.
         let long: Vec<u8> = b".x\r\n".repeat(200_000);
         let stuffed = dot_stuffed(&long);
@@ -2626,14 +2779,20 @@ mod tests {
         let raw = String::from_utf8(receipt(
             &a,
             &m,
-            &["ana@example.com>\r\nX-Evil: 1".into(), "bo@example.com".into()],
+            &[
+                "ana@example.com>\r\nX-Evil: 1".into(),
+                "bo@example.com".into(),
+            ],
             "rfc822;qa@example.com\r\nX-Evil: 2",
         ))?;
         let headers = raw.split("\r\n\r\n").next().unwrap_or_default();
         assert!(!headers.contains("\r\nBcc:"), "{headers}");
         assert!(!headers.contains("\r\nX-Evil:"), "{headers}");
         // Every address that asked is told (RFC 8098 §2.1).
-        assert!(headers.contains("\r\nTo: <ana@example.comX-Evil: 1>, <bo@example.com>\r\n"), "{headers}");
+        assert!(
+            headers.contains("\r\nTo: <ana@example.comX-Evil: 1>, <bo@example.com>\r\n"),
+            "{headers}"
+        );
         let d = Draft {
             to: "ana@example.com".into(),
             subject: "Re: Hi".into(),
@@ -2651,12 +2810,24 @@ mod tests {
     fn sent_mail_carries_the_autocrypt_header_and_preference() -> Result<()> {
         let mut a = Account::new(crate::manage::model::Provider::Imap);
         a.email = "me@example.com".into();
-        let d = Draft { to: "ana@example.com".into(), subject: "Hi".into(), ..Draft::default() };
+        let d = Draft {
+            to: "ana@example.com".into(),
+            subject: "Hi".into(),
+            ..Draft::default()
+        };
         let message = build(&a, &d, false)?;
         let mut ring = crate::manage::openpgp::Keyring::default();
         let certs = crate::manage::smime::Certificates::default();
         let sent = |ring: &crate::manage::openpgp::Keyring| {
-            let raw = protected(&message, &d, &Keys { ring, certs: &certs }).unwrap();
+            let raw = protected(
+                &message,
+                &d,
+                &Keys {
+                    ring,
+                    certs: &certs,
+                },
+            )
+            .unwrap();
             String::from_utf8_lossy(&raw).into_owned()
         };
         assert!(!sent(&ring).contains("Autocrypt:"));
@@ -2665,10 +2836,16 @@ mod tests {
                 .to_armored_string(Default::default())?,
         );
         let plain = sent(&ring);
-        assert!(plain.starts_with("Autocrypt: addr=me@example.com; keydata="), "{plain}");
+        assert!(
+            plain.starts_with("Autocrypt: addr=me@example.com; keydata="),
+            "{plain}"
+        );
         ring.set_prefers_mutual("me@example.com", true);
         let mutual = sent(&ring);
-        assert!(mutual.starts_with("Autocrypt: addr=me@example.com; prefer-encrypt=mutual; keydata="), "{mutual}");
+        assert!(
+            mutual.starts_with("Autocrypt: addr=me@example.com; prefer-encrypt=mutual; keydata="),
+            "{mutual}"
+        );
         Ok(())
     }
 
@@ -2694,7 +2871,8 @@ mod tests {
     fn pictures_in_the_body_go_inline_by_content_id() -> Result<()> {
         let mut a = Account::new(crate::manage::model::Provider::Imap);
         a.email = "me@example.com".into();
-        let (dir, attachments) = with_files(&[("Pasted image.png", b"\x89PNG-1"), ("notes.pdf", b"%PDF")]);
+        let (dir, attachments) =
+            with_files(&[("Pasted image.png", b"\x89PNG-1"), ("notes.pdf", b"%PDF")]);
         let d = Draft {
             to: "ana@example.com".into(),
             subject: "Look".into(),
@@ -2711,7 +2889,10 @@ mod tests {
         assert_eq!(alternative.subparts[0].ctype.mimetype, "text/plain");
         let related = &alternative.subparts[1];
         assert_eq!(related.ctype.mimetype, "multipart/related");
-        assert_eq!(related.ctype.params.get("type").map(String::as_str), Some("text/html"));
+        assert_eq!(
+            related.ctype.params.get("type").map(String::as_str),
+            Some("text/html")
+        );
         let html = related.subparts[0].get_body()?;
         let image = &related.subparts[1];
         assert_eq!(image.ctype.mimetype, "image/png");
@@ -2720,7 +2901,10 @@ mod tests {
         let cid = cid.trim().trim_start_matches('<').trim_end_matches('>');
         assert!(cid.ends_with("@example.com"), "{cid}");
         assert!(html.contains(&format!("src=\"cid:{cid}\"")), "{html}");
-        assert_eq!(image.get_content_disposition().disposition, mailparse::DispositionType::Inline);
+        assert_eq!(
+            image.get_content_disposition().disposition,
+            mailparse::DispositionType::Inline
+        );
         assert_eq!(image.get_body_raw()?, b"\x89PNG-1");
         // The PDF stays an attachment, and only it; the code span is text.
         assert_eq!(parsed.subparts.len(), 2);
@@ -2728,9 +2912,15 @@ mod tests {
         assert!(html.contains("<code>![x](file:notes.pdf)</code>"), "{html}");
         // No local name or `file:` address goes out as a picture's source;
         // the plain text reads the alt text.
-        assert!(!html.contains("src=\"file:") && !html.contains("Pasted image.png"), "{html}");
+        assert!(
+            !html.contains("src=\"file:") && !html.contains("Pasted image.png"),
+            "{html}"
+        );
         let plain = alternative.subparts[0].get_body()?;
-        assert!(plain.contains("Pasted image") && !plain.contains("<file:"), "{plain}");
+        assert!(
+            plain.contains("Pasted image") && !plain.contains("<file:"),
+            "{plain}"
+        );
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -2758,10 +2948,16 @@ mod tests {
         let html = parsed.subparts[0].subparts[1].get_body()?;
         // Its alt text as text (Markdown's alt is plain: emphasis dropped).
         assert!(html.contains("<p>My photo and "), "{html}");
-        assert!(html.contains("<img src=\"https://example.com/a.png\" alt=\"web\" />"), "{html}");
+        assert!(
+            html.contains("<img src=\"https://example.com/a.png\" alt=\"web\" />"),
+            "{html}"
+        );
         // Unchanged where there are no `file:` pictures.
         assert_eq!(
-            html_body_with("![web](https://example.com/a.png)", &InlineImages::default()),
+            html_body_with(
+                "![web](https://example.com/a.png)",
+                &InlineImages::default()
+            ),
             html_body("![web](https://example.com/a.png)")
         );
         std::fs::remove_dir_all(dir)?;
@@ -2788,11 +2984,16 @@ mod tests {
         assert_eq!(parsed.subparts[0].ctype.mimetype, "multipart/alternative");
         assert_eq!(parsed.subparts[0].subparts[1].ctype.mimetype, "text/html");
         assert_eq!(
-            parsed.subparts[0].subparts[1].get_body()?.replace("\r\n", "\n"),
+            parsed.subparts[0].subparts[1]
+                .get_body()?
+                .replace("\r\n", "\n"),
             html_body(&d.body)
         );
         assert_eq!(parsed.subparts[0].subparts[0].get_body()?, flowed(&d.body));
-        assert_eq!(parsed.subparts[1].get_content_disposition().disposition, mailparse::DispositionType::Attachment);
+        assert_eq!(
+            parsed.subparts[1].get_content_disposition().disposition,
+            mailparse::DispositionType::Attachment
+        );
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -2806,7 +3007,9 @@ mod tests {
         let formatted = |part: SinglePart| String::from_utf8_lossy(&part.formatted()).into_owned();
         let global = formatted(attachment_part(
             "fwd.eml".into(),
-            "From: Jörg <jörg@bücher.example>\r\nSubject: Grüße\r\n\r\nHallo\r\n".as_bytes().to_vec(),
+            "From: Jörg <jörg@bücher.example>\r\nSubject: Grüße\r\n\r\nHallo\r\n"
+                .as_bytes()
+                .to_vec(),
             kind.clone(),
         ));
         assert!(global.contains("Content-Type: message/global"), "{global}");
@@ -2833,13 +3036,25 @@ mod tests {
         };
         let to = ["ana@example.com".to_owned()];
         let raw = String::from_utf8(receipt(&a, &m, &to, "")).unwrap();
-        assert!(raw.contains("Content-Type: message/global-disposition-notification\r\n"), "{raw}");
-        assert!(raw.contains("Final-Recipient: utf-8;jörg@bücher.example\r\n"), "{raw}");
+        assert!(
+            raw.contains("Content-Type: message/global-disposition-notification\r\n"),
+            "{raw}"
+        );
+        assert!(
+            raw.contains("Final-Recipient: utf-8;jörg@bücher.example\r\n"),
+            "{raw}"
+        );
         assert!(has_global_part(raw.as_bytes()));
         a.email = "me@example.com".into();
         let raw = String::from_utf8(receipt(&a, &m, &to, "rfc822;me@example.com")).unwrap();
-        assert!(raw.contains("Content-Type: message/disposition-notification\r\n"), "{raw}");
-        assert!(raw.contains("Final-Recipient: rfc822;me@example.com\r\n"), "{raw}");
+        assert!(
+            raw.contains("Content-Type: message/disposition-notification\r\n"),
+            "{raw}"
+        );
+        assert!(
+            raw.contains("Final-Recipient: rfc822;me@example.com\r\n"),
+            "{raw}"
+        );
         assert!(!has_global_part(raw.as_bytes()));
     }
 
@@ -2957,7 +3172,11 @@ mod tests {
         assert!(modern.chunking && modern.require_tls && modern.starttls);
         assert_eq!(modern.auth, ["LOGIN", "SCRAM-SHA-256", "PLAIN"]);
         let limited = server_limits(
-            ["ENHANCEDSTATUSCODES", "LIMITS RCPTMAX=50 MAILMAX=0 RCPTDOMAINMAX=5"].into_iter(),
+            [
+                "ENHANCEDSTATUSCODES",
+                "LIMITS RCPTMAX=50 MAILMAX=0 RCPTDOMAINMAX=5",
+            ]
+            .into_iter(),
         );
         assert!(limited.enhanced && !modern.enhanced);
         assert_eq!((limited.rcpt_max, limited.mail_max), (Some(50), None));
@@ -3007,14 +3226,26 @@ mod tests {
     #[test]
     fn refused_burl_is_its_own_error() {
         let mut s = scripted("554 5.7.0 URL not authorized\r\n");
-        let e = s.burl("imap://ana@imap.example/Sent;UIDVALIDITY=1/;UID=2;urlauth=submit+ana:internal:00").unwrap_err();
+        let e = s
+            .burl(
+                "imap://ana@imap.example/Sent;UIDVALIDITY=1/;UID=2;urlauth=submit+ana:internal:00",
+            )
+            .unwrap_err();
         assert!(e.downcast_ref::<BurlRefused>().is_some(), "{e:#}");
-        assert!(format!("{e:#}").contains("couldn't fetch the message"), "{e:#}");
+        assert!(
+            format!("{e:#}").contains("couldn't fetch the message"),
+            "{e:#}"
+        );
         let mut s = scripted("250 2.0.0 Queued\r\n");
         assert!(s.burl("imap://x").is_ok());
         // Any other refusal isn't one.
         let mut s = scripted("554 5.3.4 Too big\r\n");
-        assert!(s.data(b"x").unwrap_err().downcast_ref::<BurlRefused>().is_none());
+        assert!(
+            s.data(b"x")
+                .unwrap_err()
+                .downcast_ref::<BurlRefused>()
+                .is_none()
+        );
     }
 
     /// RFC 2034 and RFC 3463: once EHLO offers ENHANCEDSTATUSCODES, every
@@ -3029,12 +3260,18 @@ mod tests {
         let mut s = scripted(&format!("{ehlo}550-5.7.1 Relaying\r\n550 5.7.1 denied\r\n"));
         s.ehlo().unwrap();
         let e = text(s.expect("RSET", "Refused").unwrap_err());
-        assert_eq!(e, "Refused: The server refused this by its policy (550 5.7.1 Relaying denied)");
+        assert_eq!(
+            e,
+            "Refused: The server refused this by its policy (550 5.7.1 Relaying denied)"
+        );
         // DATA refused before the message.
         let mut s = scripted(&format!("{ehlo}554 5.3.4 Too big\r\n"));
         s.ehlo().unwrap();
         let e = text(s.data(b"x").unwrap_err());
-        assert!(e.contains("The message is too large (554 5.3.4 Too big)"), "{e}");
+        assert!(
+            e.contains("The message is too large (554 5.3.4 Too big)"),
+            "{e}"
+        );
         // DATA refused after it: no longer taken as accepted.
         let mut s = scripted(&format!("{ehlo}354 go\r\n550 5.7.26 DMARC\r\n"));
         s.ehlo().unwrap();
@@ -3080,7 +3317,10 @@ mod tests {
         };
         let gone = reply(550, "5.1.1 <x@example.com>: Recipient address rejected");
         assert_eq!(gone.enhanced(), Some((5, 1, 1)));
-        assert!(gone.explained().starts_with("That mailbox doesn't exist (550 5.1.1"));
+        assert!(
+            gone.explained()
+                .starts_with("That mailbox doesn't exist (550 5.1.1")
+        );
         let plain = reply(550, "No such user here");
         assert_eq!(plain.enhanced(), None);
         assert_eq!(plain.explained(), "550 No such user here");
@@ -3099,7 +3339,12 @@ mod tests {
         let script = "250 2.1.0 OK\r\n250 2.1.5 OK\r\n452 4.5.3 Too many recipients\r\n";
         let mut session = scripted(script);
         session.enhanced = true;
-        let rcpt = |t: &lettre::Address| format!("RCPT TO:<{t}> ORCPT=rfc822;{}", xtext(AsRef::<str>::as_ref(t)));
+        let rcpt = |t: &lettre::Address| {
+            format!(
+                "RCPT TO:<{t}> ORCPT=rfc822;{}",
+                xtext(AsRef::<str>::as_ref(t))
+            )
+        };
         let replies =
             transaction(&mut session, "MAIL FROM:<me@x.org>", &[&a, &b], &rcpt, true).unwrap();
         assert_eq!(replies.len(), 3);
@@ -3126,7 +3371,10 @@ mod tests {
         let id = |m: &Message| message_id_of(m);
         let first = id(&build(&a, &d, false)?);
         let second = id(&build(&a, &d, false)?);
-        assert!(first.starts_with('<') && first.ends_with("@example.com>"), "{first}");
+        assert!(
+            first.starts_with('<') && first.ends_with("@example.com>"),
+            "{first}"
+        );
         assert_ne!(first, second);
         assert_eq!(first.len(), "<@example.com>".len() + 32);
         let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();

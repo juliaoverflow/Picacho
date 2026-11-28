@@ -50,7 +50,7 @@ Picacho is a fast, native email client written in Rust with GPUI. It runs withou
 
 ## Build
 
-Requirements: Rust 1.100 or later. On macOS 12 or later, Xcode with its command-line tools; if GPUI reports a missing Metal compiler, run `xcodebuild -downloadComponent MetalToolchain`. Credentials are kept in the system keychain on each platform: macOS Keychain, Windows Credential Manager, or the Secret Service on Linux.
+Requirements: Rust 1.100 or later. On macOS 12 or later, Xcode with its command-line tools; if GPUI reports a missing Metal compiler, run `xcodebuild -downloadComponent MetalToolchain`. Credentials are kept in the system keychain on each platform: macOS Keychain, Windows Credential Manager, or the Secret Service on Linux (inside Flatpak, a keyring file in the sandbox encrypted with a key from the Secret portal).
 
 Create an optimized, locally signed macOS application bundle:
 

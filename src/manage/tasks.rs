@@ -74,7 +74,11 @@ impl TaskDraft {
         let from = m.from.trim();
         if !from.is_empty() {
             let when = chrono::DateTime::from_timestamp(m.date, 0)
-                .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
                 .unwrap_or_default();
             notes.push(t!("manage-tasks-from-email", from = from, when = when));
         }
@@ -89,7 +93,11 @@ impl TaskDraft {
 
 /// The first line of `text`, not too long to name a task.
 fn first_line(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
     match line.char_indices().nth(120) {
         Some((at, _)) => format!("{}…", line[..at].trim_end()),
         None => line.to_owned(),
@@ -118,7 +126,11 @@ const MID: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
 /// A link to the email with Message-ID `id` (RFC 2392): what opens it here
 /// again (`links::open_email_link`); empty without one.
 pub fn mail_link(id: &str) -> String {
-    let id = id.trim().trim_start_matches('<').trim_end_matches('>').trim();
+    let id = id
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .trim();
     if id.is_empty() {
         return String::new();
     }
@@ -147,7 +159,11 @@ impl Due {
         let Some(at) = chrono::DateTime::from_timestamp(e.start, 0) else {
             return Self::Someday;
         };
-        let day = if e.all_day { at.date_naive() } else { at.with_timezone(&chrono::Local).date_naive() };
+        let day = if e.all_day {
+            at.date_naive()
+        } else {
+            at.with_timezone(&chrono::Local).date_naive()
+        };
         match day.cmp(&today) {
             std::cmp::Ordering::Less => Self::Overdue,
             std::cmp::Ordering::Equal => Self::Today,
@@ -161,20 +177,31 @@ impl Due {
 /// Returns each with how deep it is (0, or 1 for a subtask).
 pub fn ordered(tasks: Vec<Stored>) -> Vec<(Stored, usize)> {
     let rank = |s: &Stored| {
-        let due = if s.event.start == 0 { i64::MAX } else { s.event.start };
-        let priority = if s.event.priority == 0 { 10 } else { s.event.priority };
+        let due = if s.event.start == 0 {
+            i64::MAX
+        } else {
+            s.event.start
+        };
+        let priority = if s.event.priority == 0 {
+            10
+        } else {
+            s.event.priority
+        };
         (due, priority, s.event.summary.to_lowercase())
     };
-    let uids: std::collections::HashSet<String> = tasks.iter().map(|t| t.event.uid.clone()).collect();
-    let (mut top, mut subs): (Vec<Stored>, Vec<Stored>) =
-        tasks.into_iter().partition(|t| t.event.parent.is_empty() || !uids.contains(&t.event.parent));
+    let uids: std::collections::HashSet<String> =
+        tasks.iter().map(|t| t.event.uid.clone()).collect();
+    let (mut top, mut subs): (Vec<Stored>, Vec<Stored>) = tasks
+        .into_iter()
+        .partition(|t| t.event.parent.is_empty() || !uids.contains(&t.event.parent));
     top.sort_by_key(rank);
     subs.sort_by_key(rank);
     let mut out = Vec::with_capacity(top.len() + subs.len());
     for t in top {
         let uid = t.event.uid.clone();
         out.push((t, 0));
-        let (mine, rest): (Vec<Stored>, Vec<Stored>) = subs.into_iter().partition(|s| s.event.parent == uid);
+        let (mine, rest): (Vec<Stored>, Vec<Stored>) =
+            subs.into_iter().partition(|s| s.event.parent == uid);
         subs = rest;
         out.extend(mine.into_iter().map(|s| (s, 1)));
     }
@@ -194,26 +221,37 @@ impl Backend {
                 .flat_map(|id| self.in_calendar_source(&id, || self.task_list_choices()))
                 .collect();
         }
-        let Some(server) = self.calendar_server() else { return Vec::new() };
+        let Some(server) = self.calendar_server() else {
+            return Vec::new();
+        };
         if server.feed {
             return Vec::new();
         }
         if !server.jmap_account.is_empty() || server.tasks_only {
-            return self.task_lists().into_iter().filter(|l| l.writable).collect();
+            return self
+                .task_lists()
+                .into_iter()
+                .filter(|l| l.writable)
+                .collect();
         }
         if !server.dav() {
             return Vec::new();
         }
         self.calendars()
             .into_iter()
-            .filter(|c| c.writable && (c.components.is_empty() || c.components.iter().any(|k| k == "VTODO")))
+            .filter(|c| {
+                c.writable && (c.components.is_empty() || c.components.iter().any(|k| k == "VTODO"))
+            })
             .collect()
     }
 
     /// Adds a task as written in the Tasks view: in the list chosen, else
     /// where new tasks go.
     pub fn add_task_draft(&self, d: &TaskDraft) -> Result<Stored> {
-        ensure!(!d.summary.trim().is_empty(), t!("manage-calendar-give-the-task-a-name"));
+        ensure!(
+            !d.summary.trim().is_empty(),
+            t!("manage-calendar-give-the-task-a-name")
+        );
         if !within_one() {
             // In the list chosen; a subtask with its parent; else in the
             // list chosen for new tasks, or where new events go where it
@@ -232,11 +270,16 @@ impl Backend {
             let id = id.unwrap_or_else(|| {
                 let takes = |id: &String| {
                     self.in_calendar_source(id, || {
-                        self.calendar_server().is_some_and(|s| !s.jmap_account.is_empty()) || self.task_calendar().is_some()
+                        self.calendar_server()
+                            .is_some_and(|s| !s.jmap_account.is_empty())
+                            || self.task_calendar().is_some()
                     })
                 };
                 let first = self.default_calendar_source();
-                std::iter::once(first.clone()).chain(self.calendar_source_ids()).find(takes).unwrap_or(first)
+                std::iter::once(first.clone())
+                    .chain(self.calendar_source_ids())
+                    .find(takes)
+                    .unwrap_or(first)
             });
             return self.in_calendar_source(&id, || self.add_task_draft(&d));
         }
@@ -246,13 +289,18 @@ impl Backend {
         let list = if !d.list.is_empty() {
             d.list.clone()
         } else if !d.parent.is_empty()
-            && let Some(p) = self.calendar_tasks().into_iter().find(|t| t.event.uid == d.parent)
+            && let Some(p) = self
+                .calendar_tasks()
+                .into_iter()
+                .find(|t| t.event.uid == d.parent)
         {
             p.calendar
         } else if let Some(a) = self.calendar_jmap(&server)? {
             self.jmap_task_list(&a)?
         } else {
-            self.task_calendar().with_context(|| t!("manage-calendar-none-of-your-calendars-can-take"))?.href
+            self.task_calendar()
+                .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take"))?
+                .href
         };
         let mut event = Event {
             uid: format!("{}@picacho", uuid::Uuid::new_v4()),
@@ -261,7 +309,11 @@ impl Backend {
             ..Default::default()
         };
         apply(&mut event, d);
-        let stored = Stored { event, calendar: list.clone(), ..Default::default() };
+        let stored = Stored {
+            event,
+            calendar: list.clone(),
+            ..Default::default()
+        };
         let saved = self.calendar_save(&server, &list, &stored)?;
         let mut tasks = self.calendar_tasks();
         tasks.push(saved.clone());
@@ -274,7 +326,10 @@ impl Backend {
     /// as the server has it. A task moved to another list is made there
     /// and taken out of the one it was in.
     pub fn edit_task_draft(&self, uid: &str, d: &TaskDraft) -> Result<Stored> {
-        ensure!(!d.summary.trim().is_empty(), t!("manage-calendar-give-the-task-a-name"));
+        ensure!(
+            !d.summary.trim().is_empty(),
+            t!("manage-calendar-give-the-task-a-name")
+        );
         if let Some(id) = self.route_event(uid) {
             return self.in_calendar_source(&id, || self.edit_task_draft(uid, d));
         }
@@ -316,18 +371,26 @@ impl Backend {
     /// Outside any source.
     fn move_task(&self, task: Stored, to: &str) -> Result<Stored> {
         let uid = task.event.uid.clone();
-        let from = self.calendar_source_of_event(&uid).with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
-        let target = self.calendar_source_of(to).with_context(|| t!("manage-tasks-not-a-task-list"))?;
+        let from = self
+            .calendar_source_of_event(&uid)
+            .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
+        let target = self
+            .calendar_source_of(to)
+            .with_context(|| t!("manage-tasks-not-a-task-list"))?;
         let children: Vec<Stored> = self
             .in_calendar_source(&from, || self.calendar_tasks())
             .into_iter()
             .filter(|t| t.event.parent == uid && t.calendar == task.calendar)
             .collect();
-        let jmap = self.in_calendar_source(&target, || self.calendar_server()).is_some_and(|s| !s.jmap_account.is_empty());
+        let jmap = self
+            .in_calendar_source(&target, || self.calendar_server())
+            .is_some_and(|s| !s.jmap_account.is_empty());
         if from == target && jmap {
             // Its list changed in place (`taskListIds`); its subtasks with it.
             return self.in_calendar_source(&from, || {
-                let server = self.calendar_server().with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+                let server = self
+                    .calendar_server()
+                    .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
                 let mut tasks = self.calendar_tasks();
                 let mut saved = None;
                 for t in std::iter::once(task.clone()).chain(children.clone()) {
@@ -345,7 +408,9 @@ impl Backend {
             });
         }
         let made = self.in_calendar_source(&target, || {
-            let server = self.calendar_server().with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+            let server = self
+                .calendar_server()
+                .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
             let mut new = task.clone();
             new.calendar = to.to_owned();
             new.href = String::new();
@@ -371,7 +436,9 @@ impl Backend {
             new.etag = String::new();
             new.schedule_tag = String::new();
             let saved = self.in_calendar_source(&target, || {
-                let server = self.calendar_server().with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+                let server = self
+                    .calendar_server()
+                    .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
                 let saved = self.calendar_save(&server, to, &new)?;
                 let mut tasks = self.calendar_tasks();
                 tasks.push(saved.clone());
@@ -393,18 +460,29 @@ impl Backend {
     /// checked steps, Google's completed tasks. Returns how many there are.
     pub fn sync_completed_tasks(&self) -> Result<usize> {
         if !within_one() {
-            return together(self.each_calendar_source(|| self.sync_completed_tasks()), |id| self.calendar_source_label(id));
+            return together(
+                self.each_calendar_source(|| self.sync_completed_tasks()),
+                |id| self.calendar_source_label(id),
+            );
         }
-        let server = self.calendar_server().with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
         let now = chrono::Utc::now().timestamp();
         let since = now - DONE_FOR;
         let found: Vec<Stored> = if server.feed {
             return Ok(0);
         } else if server.tasks_only {
             let (prefix, read) = if let Some(a) = self.calendar_graph(&server)? {
-                ("todo", self.with_graph_calendars(&a, |s| s.todo_completed(&s.todo_lists()?, since))?)
+                (
+                    "todo",
+                    self.with_graph_calendars(&a, |s| s.todo_completed(&s.todo_lists()?, since))?,
+                )
             } else if let Some(a) = self.calendar_google(&server)? {
-                ("gtasks", self.with_google(&a, |s| s.completed_tasks(&s.task_lists()?, since))?)
+                (
+                    "gtasks",
+                    self.with_google(&a, |s| s.completed_tasks(&s.task_lists()?, since))?,
+                )
             } else {
                 return Ok(0);
             };
@@ -431,7 +509,13 @@ impl Backend {
                 .into_iter()
                 .filter(|c| c.components.is_empty() || c.components.iter().any(|k| k == "VTODO"))
                 .collect();
-            caldav::completed_tasks(&server, &self.calendar_password()?, self.tls_connector()?, &calendars, since)?
+            caldav::completed_tasks(
+                &server,
+                &self.calendar_password()?,
+                self.tls_connector()?,
+                &calendars,
+                since,
+            )?
         } else {
             return Ok(0);
         };
@@ -441,7 +525,11 @@ impl Backend {
                 // As the server has it; when it was done as known here
                 // where the server doesn't say.
                 Some(h) => {
-                    let at = if t.event.completed_at > 0 { t.event.completed_at } else { h.event.completed_at };
+                    let at = if t.event.completed_at > 0 {
+                        t.event.completed_at
+                    } else {
+                        h.event.completed_at
+                    };
                     *h = t;
                     h.event.completed_at = at;
                 }
@@ -459,7 +547,10 @@ impl Backend {
     /// The list new tasks go to when none is chosen (its href), where it
     /// is still there.
     pub fn default_task_list(&self) -> Option<String> {
-        let chosen = self.store.preference(DEFAULT_TASK_LIST).filter(|l| !l.is_empty())?;
+        let chosen = self
+            .store
+            .preference(DEFAULT_TASK_LIST)
+            .filter(|l| !l.is_empty())?;
         pim_sources::outside(Pim::Calendar, || self.task_list_choices())
             .iter()
             .any(|l| l.href == chosen)
@@ -485,7 +576,9 @@ impl Backend {
         self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)
     }
     fn own_done(&self) -> Vec<Stored> {
-        self.cal_pref(TASKS_DONE).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+        self.cal_pref(TASKS_DONE)
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default()
     }
     /// The tasks done lately, newest first; outside any source, every
     /// source's.
@@ -507,7 +600,11 @@ impl Backend {
             let id = self
                 .calendar_source_ids()
                 .into_iter()
-                .find(|id| self.in_calendar_source(id, || self.own_done().iter().any(|t| t.event.uid == uid)))
+                .find(|id| {
+                    self.in_calendar_source(id, || {
+                        self.own_done().iter().any(|t| t.event.uid == uid)
+                    })
+                })
                 .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
             return self.in_calendar_source(&id, || self.reopen_task(uid));
         }
@@ -542,7 +639,10 @@ impl Backend {
             }
             return Ok(());
         }
-        if self.cal_pref(TASKS_DONE).is_some_and(|d| !d.is_empty() && d != "[]") {
+        if self
+            .cal_pref(TASKS_DONE)
+            .is_some_and(|d| !d.is_empty() && d != "[]")
+        {
             self.set_cal_pref(TASKS_DONE, "[]")?;
         }
         Ok(())
@@ -561,7 +661,12 @@ impl Backend {
             .accounts()
             .unwrap_or_default()
             .into_iter()
-            .filter(|a| matches!(MailProvider::of(a), Some(MailProvider::Graph | MailProvider::Google)) && a.oauth)
+            .filter(|a| {
+                matches!(
+                    MailProvider::of(a),
+                    Some(MailProvider::Graph | MailProvider::Google)
+                ) && a.oauth
+            })
             .filter(|a| !taken.contains(&a.id))
             .collect()
     }
@@ -603,7 +708,10 @@ impl Backend {
     /// Microsoft Graph: asks, in the browser, for `scope` on top of what the
     /// account was given, and keeps the sign-in that covers it all.
     fn grant_graph(&self, a: &Account, scope: &str, cancel: Arc<AtomicBool>) -> Result<()> {
-        ensure!(a.graph() && a.oauth, t!("manage-tasks-only-outlook-and-google"));
+        ensure!(
+            a.graph() && a.oauth,
+            t!("manage-tasks-only-outlook-and-google")
+        );
         let secret = self.credentials(a)?;
         let mut asked: Vec<&str> = secret.extra_scopes.split_whitespace().collect();
         if asked.contains(&scope) {
@@ -621,24 +729,28 @@ impl Backend {
     /// the tasks still to do in them.
     pub(super) fn sync_remote_tasks(&self, server: &caldav::Server) -> Result<usize> {
         let now = chrono::Utc::now().timestamp();
-        let (prefix, lists, found): (&str, Vec<RemoteList>, Vec<RemoteTask>) = if let Some(a) = self.calendar_graph(server)? {
-            let (lists, found) = self.with_graph_calendars(&a, |s| {
-                let lists = s.todo_lists()?;
-                let found = s.todo_tasks(&lists)?;
-                Ok((lists, found))
-            })?;
-            ("todo", lists, found)
-        } else if let Some(a) = self.calendar_google(server)? {
-            let (lists, found) = self.with_google(&a, |s| {
-                let lists = s.task_lists()?;
-                let found = s.tasks(&lists)?;
-                Ok((lists, found))
-            })?;
-            ("gtasks", lists, found)
-        } else {
-            bail!(t!("manage-tasks-only-outlook-and-google"));
-        };
-        if let Some(first) = lists.iter().find(|l| l.default && l.writable).or(lists.iter().find(|l| l.writable))
+        let (prefix, lists, found): (&str, Vec<RemoteList>, Vec<RemoteTask>) =
+            if let Some(a) = self.calendar_graph(server)? {
+                let (lists, found) = self.with_graph_calendars(&a, |s| {
+                    let lists = s.todo_lists()?;
+                    let found = s.todo_tasks(&lists)?;
+                    Ok((lists, found))
+                })?;
+                ("todo", lists, found)
+            } else if let Some(a) = self.calendar_google(server)? {
+                let (lists, found) = self.with_google(&a, |s| {
+                    let lists = s.task_lists()?;
+                    let found = s.tasks(&lists)?;
+                    Ok((lists, found))
+                })?;
+                ("gtasks", lists, found)
+            } else {
+                bail!(t!("manage-tasks-only-outlook-and-google"));
+            };
+        if let Some(first) = lists
+            .iter()
+            .find(|l| l.default && l.writable)
+            .or(lists.iter().find(|l| l.writable))
             && self.cal_pref(DEFAULT).is_none_or(|d| d.is_empty())
         {
             self.set_cal_pref(DEFAULT, &format!("{prefix}:{}", first.id))?;
@@ -673,22 +785,54 @@ impl Backend {
     }
     /// Saves a task in a source of tasks alone, in list `calendar`. Its UID
     /// becomes its id there (`sync::tasks`).
-    pub(super) fn save_remote_task(&self, server: &caldav::Server, calendar: &str, stored: &Stored) -> Result<Stored> {
-        ensure!(stored.event.task, t!("manage-tasks-this-account-keeps-only-tasks"));
-        let before = self.calendar_tasks().into_iter().find(|t| !stored.href.is_empty() && t.href == stored.href);
-        let (prefix, list) = calendar.split_once(':').with_context(|| t!("manage-tasks-not-a-task-list"))?;
-        let id = stored.href.split_once(':').map(|(_, id)| id).filter(|i| !i.is_empty());
-        let (id, etag) = match (prefix, self.calendar_graph(server)?, self.calendar_google(server)?) {
+    pub(super) fn save_remote_task(
+        &self,
+        server: &caldav::Server,
+        calendar: &str,
+        stored: &Stored,
+    ) -> Result<Stored> {
+        ensure!(
+            stored.event.task,
+            t!("manage-tasks-this-account-keeps-only-tasks")
+        );
+        let before = self
+            .calendar_tasks()
+            .into_iter()
+            .find(|t| !stored.href.is_empty() && t.href == stored.href);
+        let (prefix, list) = calendar
+            .split_once(':')
+            .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+        let id = stored
+            .href
+            .split_once(':')
+            .map(|(_, id)| id)
+            .filter(|i| !i.is_empty());
+        let (id, etag) = match (
+            prefix,
+            self.calendar_graph(server)?,
+            self.calendar_google(server)?,
+        ) {
             ("todo", Some(a), _) => {
-                let link_added = !stored.event.url.is_empty() && before.is_some_and(|b| b.event.url != stored.event.url);
-                self.with_graph_calendars(&a, |s| s.save_todo_task(list, id, &stored.event, link_added))?
+                let link_added = !stored.event.url.is_empty()
+                    && before.is_some_and(|b| b.event.url != stored.event.url);
+                self.with_graph_calendars(&a, |s| {
+                    s.save_todo_task(list, id, &stored.event, link_added)
+                })?
             }
-            ("gtasks", _, Some(a)) => self.with_google(&a, |s| s.save_task(list, id, &stored.event))?,
+            ("gtasks", _, Some(a)) => {
+                self.with_google(&a, |s| s.save_task(list, id, &stored.event))?
+            }
             _ => bail!(t!("manage-tasks-not-a-task-list")),
         };
-        ensure!(!id.is_empty(), t!("manage-tasks-the-service-didnt-say-which-task"));
+        ensure!(
+            !id.is_empty(),
+            t!("manage-tasks-the-service-didnt-say-which-task")
+        );
         let saved = Stored {
-            event: Event { uid: id.clone(), ..stored.event.clone() },
+            event: Event {
+                uid: id.clone(),
+                ..stored.event.clone()
+            },
             calendar: calendar.to_owned(),
             href: format!("{prefix}:{id}"),
             etag,
@@ -698,13 +842,28 @@ impl Backend {
         Ok(saved)
     }
     /// Removes a task from a source of tasks alone.
-    pub(super) fn delete_remote_task(&self, server: &caldav::Server, stored: &Stored) -> Result<()> {
-        let Some((prefix, id)) = stored.href.split_once(':').filter(|(_, id)| !id.is_empty()) else {
+    pub(super) fn delete_remote_task(
+        &self,
+        server: &caldav::Server,
+        stored: &Stored,
+    ) -> Result<()> {
+        let Some((prefix, id)) = stored.href.split_once(':').filter(|(_, id)| !id.is_empty())
+        else {
             return Ok(());
         };
-        let list = stored.calendar.split_once(':').map(|(_, l)| l).unwrap_or_default();
-        match (prefix, self.calendar_graph(server)?, self.calendar_google(server)?) {
-            ("todo", Some(a), _) => self.with_graph_calendars(&a, |s| s.delete_todo_task(list, id))?,
+        let list = stored
+            .calendar
+            .split_once(':')
+            .map(|(_, l)| l)
+            .unwrap_or_default();
+        match (
+            prefix,
+            self.calendar_graph(server)?,
+            self.calendar_google(server)?,
+        ) {
+            ("todo", Some(a), _) => {
+                self.with_graph_calendars(&a, |s| s.delete_todo_task(list, id))?
+            }
             ("gtasks", _, Some(a)) => self.with_google(&a, |s| s.delete_task(list, id))?,
             _ => bail!(t!("manage-tasks-not-a-task-list")),
         }
@@ -717,14 +876,22 @@ impl Backend {
 
     /// What's kept here of a source's tasks that its service doesn't keep.
     fn kept(&self) -> std::collections::BTreeMap<String, Kept> {
-        self.cal_pref(TASK_EXTRAS).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+        self.cal_pref(TASK_EXTRAS)
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default()
     }
     /// Keeps what a task service doesn't of task `t`, just saved there.
     fn keep_extras(&self, t: &Stored) -> Result<()> {
-        let Some(keeps) = Keeps::of(&t.href) else { return Ok(()) };
+        let Some(keeps) = Keeps::of(&t.href) else {
+            return Ok(());
+        };
         let mut kept = self.kept();
         let mine = Kept::of(&t.event, &keeps);
-        let changed = if mine == Kept::default() { kept.remove(&t.event.uid).is_some() } else { kept.insert(t.event.uid.clone(), mine.clone()) != Some(mine) };
+        let changed = if mine == Kept::default() {
+            kept.remove(&t.event.uid).is_some()
+        } else {
+            kept.insert(t.event.uid.clone(), mine.clone()) != Some(mine)
+        };
         if changed {
             self.set_cal_pref(TASK_EXTRAS, &serde_json::to_string(&kept)?)?;
         }
@@ -775,10 +942,22 @@ impl Keeps {
         let (prefix, id) = href.split_once(':')?;
         match prefix {
             // Google: a due day, notes (and the link on them).
-            "gtasks" => Some(Self { due: true, notes: true, url: true, ..Default::default() }),
+            "gtasks" => Some(Self {
+                due: true,
+                notes: true,
+                url: true,
+                ..Default::default()
+            }),
             // A To Do step: its name alone.
             "todo" if id.contains(crate::sync::graph::todo::STEP) => Some(Self::default()),
-            "todo" => Some(Self { some_priority: true, tags: true, due: true, notes: true, url: true, ..Default::default() }),
+            "todo" => Some(Self {
+                some_priority: true,
+                tags: true,
+                due: true,
+                notes: true,
+                url: true,
+                ..Default::default()
+            }),
             _ => None,
         }
     }
@@ -814,15 +993,27 @@ impl Kept {
     fn of(e: &Event, keeps: &Keeps) -> Self {
         Self {
             priority: if keeps.priority { 0 } else { e.priority },
-            tags: if keeps.tags { Vec::new() } else { e.categories.clone() },
+            tags: if keeps.tags {
+                Vec::new()
+            } else {
+                e.categories.clone()
+            },
             due: match (keeps.due, keeps.due_time) {
                 (false, _) => e.start,
                 (true, false) if !e.all_day => e.start,
                 _ => 0,
             },
             all_day: !keeps.due && e.all_day,
-            notes: if keeps.notes { String::new() } else { e.description.clone() },
-            url: if keeps.url { String::new() } else { e.url.clone() },
+            notes: if keeps.notes {
+                String::new()
+            } else {
+                e.description.clone()
+            },
+            url: if keeps.url {
+                String::new()
+            } else {
+                e.url.clone()
+            },
         }
     }
     /// Puts it back on task `e` as read from the service, where the
@@ -852,7 +1043,8 @@ impl Kept {
                 e.all_day = self.all_day;
             }
         } else if !keeps.due_time && self.due != 0 && e.start != 0 && e.all_day {
-            let day = chrono::DateTime::from_timestamp(self.due, 0).map(|d| d.with_timezone(&chrono::Local).date_naive());
+            let day = chrono::DateTime::from_timestamp(self.due, 0)
+                .map(|d| d.with_timezone(&chrono::Local).date_naive());
             let due = chrono::DateTime::from_timestamp(e.start, 0).map(|d| d.date_naive());
             if day.is_some() && day == due {
                 e.start = self.due;

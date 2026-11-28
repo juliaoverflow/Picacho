@@ -54,6 +54,14 @@ KCM.SimpleKCM {
         return base + "/picacho/widget-snapshot.json";
     }
 
+    // Where Picacho installed as a Flatpak writes it: its data folder is
+    // inside the sandbox's own.
+    function flatpakSnapshotPath() {
+        var home = StandardPaths.writableLocation(StandardPaths.HomeLocation).toString();
+        if (home.startsWith("file://")) home = decodeURIComponent(home.substring(7));
+        return home + "/.var/app/tech.pinal.picacho/data/picacho/widget-snapshot.json";
+    }
+
     function shellQuote(s) {
         return "'" + s.replace(/'/g, "'\\''") + "'";
     }
@@ -74,7 +82,8 @@ KCM.SimpleKCM {
                 });
             }
             execSource.connectSource(
-                "cat " + shellQuote(snapshotPath()) + " 2>/dev/null || picacho --widget-json 2>/dev/null"
+                "f=" + shellQuote(snapshotPath()) + "; [ -r \"$f\" ] || f=" + shellQuote(flatpakSnapshotPath()) + "; "
+                + "cat \"$f\" 2>/dev/null || picacho --widget-json 2>/dev/null"
             );
         } catch (e) {}
     }

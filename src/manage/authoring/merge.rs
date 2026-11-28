@@ -26,7 +26,10 @@ pub fn parse_csv(bytes: &[u8]) -> Result<Sheet> {
         Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
     };
     let first = text.lines().next().unwrap_or("");
-    let delimiter = [',', ';', '\t'].into_iter().max_by_key(|d| first.matches(*d).count()).unwrap_or(',');
+    let delimiter = [',', ';', '\t']
+        .into_iter()
+        .max_by_key(|d| first.matches(*d).count())
+        .unwrap_or(',');
     let mut records: Vec<Vec<String>> = Vec::new();
     let mut record: Vec<String> = Vec::new();
     let mut field = String::new();
@@ -97,28 +100,45 @@ impl Sheet {
     pub fn email_column(&self) -> Option<usize> {
         let named = self.columns.iter().position(|c| {
             let k = key(c);
-            matches!(k.as_str(), "email" | "e_mail" | "email_address" | "e_mail_address" | "mail" | "address" | "to")
+            matches!(
+                k.as_str(),
+                "email" | "e_mail" | "email_address" | "e_mail_address" | "mail" | "address" | "to"
+            )
         });
         named.or_else(|| {
             (0..self.columns.len()).find(|&i| {
-                let looks = self.rows.iter().filter(|r| r.get(i).is_some_and(|v| is_address(v))).count();
+                let looks = self
+                    .rows
+                    .iter()
+                    .filter(|r| r.get(i).is_some_and(|v| is_address(v)))
+                    .count();
                 looks * 2 > self.rows.len()
             })
         })
     }
     fn column(&self, names: &[&str]) -> Option<usize> {
-        self.columns.iter().position(|c| names.contains(&key(c).as_str()))
+        self.columns
+            .iter()
+            .position(|c| names.contains(&key(c).as_str()))
     }
     /// Row `i`'s values by placeholder name.
     pub fn values(&self, i: usize) -> Vec<(String, String)> {
         let row = &self.rows[i];
-        self.columns.iter().zip(row).map(|(c, v)| (key(c), v.clone())).collect()
+        self.columns
+            .iter()
+            .zip(row)
+            .map(|(c, v)| (key(c), v.clone()))
+            .collect()
     }
     /// The name row `i` gives its recipient: a "name" column, else its
     /// first and last names.
     pub fn name(&self, i: usize) -> String {
         let row = &self.rows[i];
-        let get = |c: Option<usize>| c.and_then(|c| row.get(c)).map(|v| v.trim().to_owned()).unwrap_or_default();
+        let get = |c: Option<usize>| {
+            c.and_then(|c| row.get(c))
+                .map(|v| v.trim().to_owned())
+                .unwrap_or_default()
+        };
         let name = get(self.column(&["name", "full_name", "fullname", "display_name"]));
         if !name.is_empty() {
             return name;
@@ -132,8 +152,15 @@ impl Sheet {
 /// Whether `v` looks like one email address.
 pub fn is_address(v: &str) -> bool {
     let v = v.trim();
-    let Some((local, domain)) = v.rsplit_once('@') else { return false };
-    !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !v.contains(char::is_whitespace) && !v.contains([',', ';', '<', '>'])
+    let Some((local, domain)) = v.rsplit_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !v.contains(char::is_whitespace)
+        && !v.contains([',', ';', '<', '>'])
 }
 
 /// `draft` for row `i` of `sheet`: to the row's address (named as the row
@@ -141,16 +168,37 @@ pub fn is_address(v: &str) -> bool {
 /// in their placeholders (and `base`'s, the sender's and today's, for the
 /// rest). A new draft of its own, without Cc or Bcc. `None` for a row
 /// without an address.
-pub fn personalize(draft: &Draft, base: &Placeholders, sheet: &Sheet, email_column: usize, i: usize) -> Option<Draft> {
+pub fn personalize(
+    draft: &Draft,
+    base: &Placeholders,
+    sheet: &Sheet,
+    email_column: usize,
+    i: usize,
+) -> Option<Draft> {
     let email = sheet.rows.get(i)?.get(email_column)?.trim().to_owned();
     if !is_address(&email) {
         return None;
     }
     let name = sheet.name(i);
     let values = sheet.values(i);
-    let p = Placeholders { name: name.clone(), email: email.clone(), ..base.clone() };
-    let subject = fill_placeholders_with(&draft.subject, &Placeholders { subject: draft.subject.clone(), ..p.clone() }, &values, false);
-    let p = Placeholders { subject: subject.clone(), ..p };
+    let p = Placeholders {
+        name: name.clone(),
+        email: email.clone(),
+        ..base.clone()
+    };
+    let subject = fill_placeholders_with(
+        &draft.subject,
+        &Placeholders {
+            subject: draft.subject.clone(),
+            ..p.clone()
+        },
+        &values,
+        false,
+    );
+    let p = Placeholders {
+        subject: subject.clone(),
+        ..p
+    };
     let to = if name.is_empty() {
         email
     } else if name.contains([',', '"', '<', '>', ';', '@']) {
@@ -193,7 +241,10 @@ const QUEUE: &str = "mail_merge_queue";
 
 impl Queue {
     pub fn load(store: &crate::manage::store::Store) -> Option<Queue> {
-        store.preference(QUEUE).filter(|j| !j.is_empty()).and_then(|j| serde_json::from_str(&j).ok())
+        store
+            .preference(QUEUE)
+            .filter(|j| !j.is_empty())
+            .and_then(|j| serde_json::from_str(&j).ok())
     }
     pub fn save(&self, store: &crate::manage::store::Store) -> Result<()> {
         store.set_preference(QUEUE, &serde_json::to_string(self)?)
@@ -209,14 +260,19 @@ impl Queue {
             if let Some(i) = q.remaining.iter().position(|d| d.id == id) {
                 let d = q.remaining.remove(i);
                 // Taken, until it is sent: a stop in between says so.
-                q.failed.push(format!("{} ({})", d.to, t!("manage-merge-interrupted")));
+                q.failed
+                    .push(format!("{} ({})", d.to, t!("manage-merge-interrupted")));
             }
             q.save(store)?;
         }
         Ok(())
     }
     /// Message `id` went (`error` None) or couldn't.
-    pub fn done(store: &crate::manage::store::Store, to: &str, error: Option<String>) -> Result<()> {
+    pub fn done(
+        store: &crate::manage::store::Store,
+        to: &str,
+        error: Option<String>,
+    ) -> Result<()> {
         if let Some(mut q) = Queue::load(store) {
             let interrupted = format!("{to} ({})", t!("manage-merge-interrupted"));
             q.failed.retain(|f| *f != interrupted);
@@ -237,7 +293,13 @@ mod tests {
     fn csv_is_read_with_quotes_delimiters_and_encodings() {
         let s = parse_csv(b"\xef\xbb\xbfEmail,First Name,Note\r\nana@example.org,Ana,\"Hi, \"\"you\"\"\nline two\"\r\n\r\nbo@example.org,Bo\n").unwrap();
         assert_eq!(s.columns, ["Email", "First Name", "Note"]);
-        assert_eq!(s.rows, [vec!["ana@example.org", "Ana", "Hi, \"you\"\nline two"], vec!["bo@example.org", "Bo", ""]]);
+        assert_eq!(
+            s.rows,
+            [
+                vec!["ana@example.org", "Ana", "Hi, \"you\"\nline two"],
+                vec!["bo@example.org", "Bo", ""]
+            ]
+        );
         let s = parse_csv(b"name;mail\nZo\xe9;zoe@example.org").unwrap();
         assert_eq!(s.rows[0], ["Zoé", "zoe@example.org"]);
         assert_eq!(s.email_column(), Some(1));
@@ -260,7 +322,10 @@ mod tests {
             formatted: true,
             ..Draft::default()
         };
-        let base = Placeholders { my_name: "Sam".into(), ..Placeholders::default() };
+        let base = Placeholders {
+            my_name: "Sam".into(),
+            ..Placeholders::default()
+        };
         let column = sheet.email_column().unwrap();
         let d = personalize(&draft, &base, &sheet, column, 0).unwrap();
         assert_eq!(d.to, "Ana Lopez <ana@example.org>");

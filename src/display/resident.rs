@@ -207,7 +207,10 @@ fn event_loop(
     // delegate (made with the event loop) handles other activities.
     #[cfg(target_os = "macos")]
     {
-        crate::manage::system_search::spotlight::handle_activities(c"TaoAppDelegateParent", open_result);
+        crate::manage::system_search::spotlight::handle_activities(
+            c"TaoAppDelegateParent",
+            open_result,
+        );
     }
     let proxy = event_loop.create_proxy();
     std::thread::Builder::new()

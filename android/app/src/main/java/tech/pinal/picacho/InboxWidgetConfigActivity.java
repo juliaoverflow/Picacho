@@ -37,8 +37,13 @@ public final class InboxWidgetConfigActivity extends Activity {
 
         Intent intent = getIntent();
         if (intent != null) {
-            appWidgetId = intent.getIntExtra(
-                    AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            try {
+                appWidgetId = intent.getIntExtra(
+                        AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            } catch (RuntimeException e) {
+                // Extras another app made unreadable: nothing to configure.
+                appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+            }
         }
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             finish();

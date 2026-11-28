@@ -332,7 +332,9 @@ impl MailApp {
     }
     pub(super) fn save_tree(&self) {
         if let Ok(json) = serde_json::to_string(&self.tree) {
-            self.backend.store.set_preference_soon("sidebar_tree", &json);
+            self.backend
+                .store
+                .set_preference_soon("sidebar_tree", &json);
         }
     }
     /// Brings the arrangement up to date after accounts are added or removed.
@@ -382,15 +384,27 @@ impl MailApp {
                 "folder-closed",
                 Action::NewFolder(parent.clone()),
             ),
-            entry(t!("tree-new-separator"), "minus", Action::NewSeparator(parent)),
+            entry(
+                t!("tree-new-separator"),
+                "minus",
+                Action::NewSeparator(parent),
+            ),
         ]
     }
     pub(super) fn folder_entries(&self, id: &str) -> Vec<Entry> {
         let id = id.to_owned();
         vec![
-            entry(t!("tree-rename"), "compose", Action::RenameFolder(id.clone())),
             entry(
-                if self.open(&id) { t!("tree-collapse") } else { t!("tree-expand") },
+                t!("tree-rename"),
+                "compose",
+                Action::RenameFolder(id.clone()),
+            ),
+            entry(
+                if self.open(&id) {
+                    t!("tree-collapse")
+                } else {
+                    t!("tree-expand")
+                },
                 "chevron-down",
                 Action::ToggleGroup(id.clone()),
             ),
@@ -1127,7 +1141,11 @@ impl MailApp {
                             cx,
                         ),
                         FolderRow::New { parent, depth } => {
-                            match self.new_folder_row(id, parent.as_deref(), 14. + *depth as f32 * 14.) {
+                            match self.new_folder_row(
+                                id,
+                                parent.as_deref(),
+                                14. + *depth as f32 * 14.,
+                            ) {
                                 Some(el) => el,
                                 None => continue,
                             }
@@ -1486,7 +1504,12 @@ impl MailApp {
                                 .rail_button(
                                     format!("rail-{id}-{}", folder.key()),
                                     if count > 0 {
-                                        t!("tree-unread", label = folder.label(), shown = fmt_count(count), count = count)
+                                        t!(
+                                            "tree-unread",
+                                            label = folder.label(),
+                                            shown = fmt_count(count),
+                                            count = count
+                                        )
                                     } else {
                                         folder.label().into()
                                     },
@@ -1756,7 +1779,10 @@ pub(super) fn ordered_folders(folders: &[RemoteFolder], order: &[String]) -> Vec
     };
     let rank = |f: &RemoteFolder| {
         (
-            order.iter().position(|n| *n == f.name).unwrap_or(usize::MAX),
+            order
+                .iter()
+                .position(|n| *n == f.name)
+                .unwrap_or(usize::MAX),
             f.name.to_lowercase(),
         )
     };
@@ -1800,8 +1826,14 @@ impl MailApp {
     /// An account's server folders in the sidebar's order.
     pub(super) fn ordered_folders(&self, account: &str) -> Vec<RemoteFolder> {
         ordered_folders(
-            self.folders.get(account).map(Vec::as_slice).unwrap_or_default(),
-            self.folder_order.get(account).map(Vec::as_slice).unwrap_or_default(),
+            self.folders
+                .get(account)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+            self.folder_order
+                .get(account)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
         )
     }
     /// The rows under an account's inbox: its server folders, and a new one
@@ -1813,7 +1845,9 @@ impl MailApp {
             (_, Some((a, FolderEdit::New(parent), _))) if a == account => Some(parent.clone()),
             _ => None,
         };
-        let at = adding.as_ref().map(|parent| end_of(&ordered, parent.as_deref()));
+        let at = adding
+            .as_ref()
+            .map(|parent| end_of(&ordered, parent.as_deref()));
         let mut rows: Vec<FolderRow> = ordered.into_iter().map(FolderRow::Folder).collect();
         if let (Some(parent), Some(at)) = (adding, at) {
             let depth = parent
@@ -1896,14 +1930,32 @@ mod folder_order_tests {
         // By name, children under their parents (not after "Projects-old").
         assert_eq!(
             names(&ordered_folders(&folders, &[])),
-            ["Alpha", "Projects", "Projects/2023", "Projects/2024", "Projects-old", "Zebra"]
+            [
+                "Alpha",
+                "Projects",
+                "Projects/2023",
+                "Projects/2024",
+                "Projects-old",
+                "Zebra"
+            ]
         );
         // Placed folders stay where they were put; others follow by name.
-        let order = ["Zebra".to_owned(), "Projects".into(), "Projects/2024".into()];
+        let order = [
+            "Zebra".to_owned(),
+            "Projects".into(),
+            "Projects/2024".into(),
+        ];
         let ordered = ordered_folders(&folders, &order);
         assert_eq!(
             names(&ordered),
-            ["Zebra", "Projects", "Projects/2024", "Projects/2023", "Alpha", "Projects-old"]
+            [
+                "Zebra",
+                "Projects",
+                "Projects/2024",
+                "Projects/2023",
+                "Alpha",
+                "Projects-old"
+            ]
         );
         // New folders go at the end of their parent, or of the list.
         assert_eq!(end_of(&ordered, Some("Projects")), 4);
@@ -1987,4 +2039,3 @@ mod tests {
         assert_eq!(serde_json::from_str::<Vec<Node>>(&json).unwrap(), t);
     }
 }
-

@@ -47,25 +47,43 @@ fn markdown_typed_formats_as_it_is_typed(cx: &mut TestAppContext) {
     assert_eq!(html(&composer, cx), "<ul><li>one</li></ul>");
     cx.simulate_keystrokes("enter enter");
     type_chars(cx, "3. three");
-    assert_eq!(html(&composer, cx), "<ul><li>one</li></ul><ol start=\"3\"><li>three</li></ol>");
+    assert_eq!(
+        html(&composer, cx),
+        "<ul><li>one</li></ul><ol start=\"3\"><li>three</li></ol>"
+    );
     cx.simulate_keystrokes("enter enter");
     type_chars(cx, "> said");
-    assert!(html(&composer, cx).ends_with("<blockquote><div>said</div></blockquote>"), "{}", html(&composer, cx));
-    composer.update_in(cx, |c, _, cx| c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx)));
+    assert!(
+        html(&composer, cx).ends_with("<blockquote><div>said</div></blockquote>"),
+        "{}",
+        html(&composer, cx)
+    );
+    composer.update_in(cx, |c, _, cx| {
+        c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx))
+    });
     type_chars(cx, "## Title");
     assert_eq!(html(&composer, cx), "<h2>Title</h2>");
-    composer.update_in(cx, |c, _, cx| c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx)));
+    composer.update_in(cx, |c, _, cx| {
+        c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx))
+    });
     type_chars(cx, "a **bold** and *slanted* `code` ~~gone~~ more");
-    assert_eq!(html(&composer, cx), "<div>a <b>bold</b> and <i>slanted</i> <code>code</code> <s>gone</s> more</div>");
+    assert_eq!(
+        html(&composer, cx),
+        "<div>a <b>bold</b> and <i>slanted</i> <code>code</code> <s>gone</s> more</div>"
+    );
     // Undone, the markers come back (and the text typed after goes first).
-    composer.update_in(cx, |c, _, cx| c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx)));
+    composer.update_in(cx, |c, _, cx| {
+        c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx))
+    });
     type_chars(cx, "**hi**");
     assert_eq!(html(&composer, cx), "<div><b>hi</b></div>");
     cx.simulate_keystrokes("secondary-z");
     frame(cx);
     assert_eq!(html(&composer, cx), "<div>**hi**</div>");
     // A rule.
-    composer.update_in(cx, |c, _, cx| c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx)));
+    composer.update_in(cx, |c, _, cx| {
+        c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx))
+    });
     type_chars(cx, "---");
     cx.simulate_keystrokes("enter");
     type_chars(cx, "after");
@@ -77,7 +95,10 @@ fn markdown_typed_formats_as_it_is_typed(cx: &mut TestAppContext) {
     });
     frame(cx);
     type_chars(cx, "- **x**");
-    assert_eq!(html(&composer, cx), "<div>-&nbsp;**x**</div>".replace("&nbsp;", " "));
+    assert_eq!(
+        html(&composer, cx),
+        "<div>-&nbsp;**x**</div>".replace("&nbsp;", " ")
+    );
 }
 
 /// "/" opens the slash menu; typing narrows it, Enter runs the choice
@@ -107,7 +128,15 @@ fn the_slash_menu_inserts_blocks_and_tables(cx: &mut TestAppContext) {
         composer.read_with(cx, |c, cx| {
             let r = c.rich.read(cx);
             let t = r.doc.table_at(0).expect("a table");
-            t.rows.iter().map(|row| row.cells.iter().map(|cell| r.doc.block(cell.blocks.start).text()).collect::<Vec<_>>()).collect::<Vec<_>>()
+            t.rows
+                .iter()
+                .map(|row| {
+                    row.cells
+                        .iter()
+                        .map(|cell| r.doc.block(cell.blocks.start).text())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
         })
     };
     assert_eq!(cells(cx), [vec!["a", "c", ""], vec!["", "", ""]]);
@@ -116,7 +145,9 @@ fn the_slash_menu_inserts_blocks_and_tables(cx: &mut TestAppContext) {
     frame(cx);
     assert_eq!(cells(cx).len(), 3);
     // Escape closes the menu, leaving what was typed.
-    composer.update_in(cx, |c, _, cx| c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx)));
+    composer.update_in(cx, |c, _, cx| {
+        c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx))
+    });
     type_chars(cx, "x /qu");
     assert!(cx.debug_bounds("rich-slash-menu").is_some());
     cx.simulate_keystrokes("escape");
@@ -124,7 +155,9 @@ fn the_slash_menu_inserts_blocks_and_tables(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("rich-slash-menu").is_none());
     assert_eq!(html(&composer, cx), "<div>x /qu</div>");
     // A quote, from the menu.
-    composer.update_in(cx, |c, _, cx| c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx)));
+    composer.update_in(cx, |c, _, cx| {
+        c.rich.update(cx, |r, cx| r.set_doc(Doc::empty(), cx))
+    });
     type_chars(cx, "/quote");
     cx.simulate_keystrokes("enter");
     type_chars(cx, "q");
@@ -137,7 +170,9 @@ fn the_slash_menu_inserts_blocks_and_tables(cx: &mut TestAppContext) {
 fn tables_grow_shrink_and_take_widths(cx: &mut TestAppContext) {
     use super::rich_editor::TableOp;
     let (composer, cx) = formatted(cx);
-    composer.update_in(cx, |c, w, cx| c.rich.update(cx, |r, cx| r.insert_table(2, 2, Some(w), cx)));
+    composer.update_in(cx, |c, w, cx| {
+        c.rich.update(cx, |r, cx| r.insert_table(2, 2, Some(w), cx))
+    });
     frame(cx);
     composer.update_in(cx, |c, w, cx| {
         c.rich.update(cx, |r, cx| {
@@ -163,7 +198,10 @@ fn tables_grow_shrink_and_take_widths(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("table-menu").is_some());
     assert!(cx.debug_bounds("table-delete-row").is_some());
-    composer.update_in(cx, |c, w, cx| c.rich.update(cx, |r, cx| r.table_op(TableOp::DeleteTable, Some(w), cx)));
+    composer.update_in(cx, |c, w, cx| {
+        c.rich
+            .update(cx, |r, cx| r.table_op(TableOp::DeleteTable, Some(w), cx))
+    });
     assert!(!composer.read_with(cx, |c, cx| c.rich.read(cx).in_table()));
 }
 
@@ -188,8 +226,13 @@ fn find_and_replace_in_both_editors(cx: &mut TestAppContext) {
     composer.update_in(cx, |c, w, cx| c.replace_found(true, w, cx));
     assert_eq!(html(&composer, cx), "<div>dog, dog and dog</div>");
     // One step to undo.
-    composer.update_in(cx, |c, w, cx| c.rich.update(cx, |r, cx| r.undo(Some(w), cx)));
-    assert_eq!(composer.read_with(cx, |c, cx| c.rich.read(cx).plain()), "Cat, dog and CAT");
+    composer.update_in(cx, |c, w, cx| {
+        c.rich.update(cx, |r, cx| r.undo(Some(w), cx))
+    });
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.rich.read(cx).plain()),
+        "Cat, dog and CAT"
+    );
     // Plain text.
     composer.update_in(cx, |c, w, cx| {
         c.set_formatted(false, w, cx);
@@ -199,7 +242,10 @@ fn find_and_replace_in_both_editors(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(composer.read_with(cx, |c, cx| c.find_count(cx)), 2);
     composer.update_in(cx, |c, w, cx| c.replace_found(true, w, cx));
-    assert_eq!(composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string()), "1 two 1");
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string()),
+        "1 two 1"
+    );
     assert_eq!(composer.read_with(cx, |c, _| c.find_current()), Some(0));
 }
 
@@ -212,8 +258,16 @@ fn colors_fonts_and_sizes_style_the_selection(cx: &mut TestAppContext) {
     composer.update_in(cx, |c, w, cx| {
         c.rich.update(cx, |r, cx| {
             r.select_range(Pos::new(0, 4), Pos::new(0, 7), cx);
-            r.set_color(Some(crate::manage::richtext::Color::rgb(0xd9, 0x30, 0x25)), Some(w), cx);
-            r.set_highlight(Some(crate::manage::richtext::Color::rgb(0xff, 0xf4, 0x75)), Some(w), cx);
+            r.set_color(
+                Some(crate::manage::richtext::Color::rgb(0xd9, 0x30, 0x25)),
+                Some(w),
+                cx,
+            );
+            r.set_highlight(
+                Some(crate::manage::richtext::Color::rgb(0xff, 0xf4, 0x75)),
+                Some(w),
+                cx,
+            );
             r.select_range(Pos::new(0, 0), Pos::new(0, 3), cx);
             r.set_size(Some(32.), Some(w), cx);
             r.set_family(Some("Georgia".into()), Some(w), cx);
@@ -221,8 +275,14 @@ fn colors_fonts_and_sizes_style_the_selection(cx: &mut TestAppContext) {
     });
     frame(cx);
     let out = html(&composer, cx);
-    assert!(out.contains("color:#d93025") && out.contains("background-color:#fff475"), "{out}");
-    assert!(out.contains("font-family:Georgia") && out.contains("font-size:32px"), "{out}");
+    assert!(
+        out.contains("color:#d93025") && out.contains("background-color:#fff475"),
+        "{out}"
+    );
+    assert!(
+        out.contains("font-family:Georgia") && out.contains("font-size:32px"),
+        "{out}"
+    );
     let active = composer.read_with(cx, |c, cx| c.rich.read(cx).active());
     assert_eq!(active.size, Some(32.));
     assert_eq!(active.family.as_deref(), Some("Georgia"));
@@ -249,7 +309,10 @@ fn emoji_are_picked_into_the_text(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("emoji-menu").is_some());
     composer.update_in(cx, |c, w, cx| c.pick("👋", w, cx));
-    assert_eq!(composer.read_with(cx, |c, cx| c.rich.read(cx).plain()), "Hi 👋");
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.rich.read(cx).plain()),
+        "Hi 👋"
+    );
     assert!(!composer.read_with(cx, |c, _| c.emoji_open()));
     type_chars(cx, " /emo");
     cx.simulate_keystrokes("enter");
@@ -262,7 +325,10 @@ fn emoji_are_picked_into_the_text(cx: &mut TestAppContext) {
         c.body.update(cx, |s, cx| s.set_selected_range(6..6, cx));
         c.pick("👍", w, cx);
     });
-    assert_eq!(composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string()), "Plain 👍");
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string()),
+        "Plain 👍"
+    );
 }
 
 /// Mail merge makes a message per row of the spreadsheet with an
@@ -284,7 +350,11 @@ fn mail_merge_personalizes_a_message_per_row(cx: &mut TestAppContext) {
     assert_eq!(drafts.len(), 2);
     assert_eq!(drafts[0].to, "Ana <ana@example.org>");
     assert_eq!(drafts[0].subject, "Hello Ana");
-    assert!(drafts[0].html.contains("Dear Ana of Acme,"), "{}", drafts[0].html);
+    assert!(
+        drafts[0].html.contains("Dear Ana of Acme,"),
+        "{}",
+        drafts[0].html
+    );
     assert_eq!(drafts[1].body, "Dear Cy of Beta,");
     assert_ne!(drafts[0].id, drafts[1].id);
 }
@@ -301,7 +371,10 @@ fn snippets_are_inserted_and_saved(cx: &mut TestAppContext) {
     view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
     let composer = view.read_with(cx, |this, _| this.composers[0].clone());
     composer.update_in(cx, |c, w, cx| {
-        c.options.snippets = vec![crate::manage::composing::Snippet { name: "Office hours".into(), body: "**Mon–Fri**, 9–5 ({weekday})".into() }];
+        c.options.snippets = vec![crate::manage::composing::Snippet {
+            name: "Office hours".into(),
+            body: "**Mon–Fri**, 9–5 ({weekday})".into(),
+        }];
         c.set_formatted(true, w, cx);
         c.rich.update(cx, |r, cx| {
             r.set_doc(Doc::empty(), cx);
@@ -313,8 +386,14 @@ fn snippets_are_inserted_and_saved(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     frame(cx);
     let out = html(&composer, cx);
-    assert!(out.starts_with("<div>Hours: <b>Mon–Fri</b>, 9–5 ("), "{out}");
-    assert!(!out.contains("{weekday}") && !out.contains("/office"), "{out}");
+    assert!(
+        out.starts_with("<div>Hours: <b>Mon–Fri</b>, 9–5 ("),
+        "{out}"
+    );
+    assert!(
+        !out.contains("{weekday}") && !out.contains("/office"),
+        "{out}"
+    );
     // Plain text, from the templates menu's list.
     composer.update_in(cx, |c, w, cx| {
         c.set_formatted(false, w, cx);
@@ -333,7 +412,11 @@ fn snippets_are_inserted_and_saved(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let kept = view.read_with(cx, |this, _| this.compose_options.snippets.clone());
-    assert!(kept.iter().any(|s| s.body == "Best regards," && s.name == "Best regards,"), "{kept:?}");
+    assert!(
+        kept.iter()
+            .any(|s| s.body == "Best regards," && s.name == "Best regards,"),
+        "{kept:?}"
+    );
 }
 
 /// In a plain message, find's matches are highlighted by the text field
@@ -347,10 +430,15 @@ fn plain_text_matches_are_highlighted(cx: &mut TestAppContext) {
         c.find_typed("one", "", w, cx);
     });
     cx.run_until_parked();
-    let active = |cx: &mut VisualTestContext| composer.read_with(cx, |c, cx| c.body.read(cx).search_session().is_active());
+    let active = |cx: &mut VisualTestContext| {
+        composer.read_with(cx, |c, cx| c.body.read(cx).search_session().is_active())
+    };
     assert!(active(cx));
     composer.update_in(cx, |c, w, cx| c.find_next(w, cx));
-    assert_eq!(composer.read_with(cx, |c, cx| c.body.read(cx).selected_range()), 8..11);
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.body.read(cx).selected_range()),
+        8..11
+    );
     composer.update_in(cx, |c, w, cx| c.close_find(w, cx));
     assert!(!active(cx));
 }
@@ -368,7 +456,9 @@ fn a_mail_merge_goes_on_with_its_composer_closed(cx: &mut TestAppContext) {
     });
     let (drafts, _) = composer.update(cx, |c, cx| c.merge_drafts(cx));
     let id = composer.read_with(cx, |c, _| c.draft.id.clone());
-    composer.update(cx, |_, cx| cx.emit(super::composer::ComposerEvent::Merge(drafts)));
+    composer.update(cx, |_, cx| {
+        cx.emit(super::composer::ComposerEvent::Merge(drafts))
+    });
     cx.run_until_parked();
     composer.update(cx, |_, cx| cx.emit(super::composer::ComposerEvent::Close));
     for _ in 0..10 {
@@ -376,11 +466,24 @@ fn a_mail_merge_goes_on_with_its_composer_closed(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     // The test servers take no mail: both fail, said once all were tried.
-    let (status, error, open) = view.read_with(cx, |this, _| (this.status.clone(), this.error, this.composers.len()));
+    let (status, error, open) = view.read_with(cx, |this, _| {
+        (this.status.clone(), this.error, this.composers.len())
+    });
     assert_eq!(open, 0);
-    assert!(error && status.contains("Sent 0 of 2") && status.contains("ana@example.org") && status.contains("bo@example.org"), "{status}");
+    assert!(
+        error
+            && status.contains("Sent 0 of 2")
+            && status.contains("ana@example.org")
+            && status.contains("bo@example.org"),
+        "{status}"
+    );
     let accounts = view.read_with(cx, |this, _| this.accounts.clone());
-    assert!(accounts.iter().any(|a| store.drafts(&a.id).unwrap().iter().any(|d| d.id == id)), "the draft is kept");
+    assert!(
+        accounts
+            .iter()
+            .any(|a| store.drafts(&a.id).unwrap().iter().any(|d| d.id == id)),
+        "the draft is kept"
+    );
 }
 
 /// A mail merge left unfinished (Picacho quit) goes on at the next check
@@ -414,16 +517,32 @@ fn an_unfinished_mail_merge_goes_on_after_a_restart(cx: &mut TestAppContext) {
     }
     // The test servers take no mail: both are said to have failed, of 3.
     let (status, error) = view.read_with(cx, |this, _| (this.status.clone(), this.error));
-    assert!(error && status.contains("Sent 1 of 3") && status.contains("cy@example.org") && status.contains("di@example.org"), "{status}");
+    assert!(
+        error
+            && status.contains("Sent 1 of 3")
+            && status.contains("cy@example.org")
+            && status.contains("di@example.org"),
+        "{status}"
+    );
     assert!(!status.contains("stopped while"), "{status}");
     assert!(Queue::load(&store).is_none());
     // Taken before sending, a message isn't sent twice after a stop.
-    let q = Queue { draft: "d".into(), account: account.clone(), total: 1, remaining: vec![left("ed@example.org")], failed: vec![] };
+    let q = Queue {
+        draft: "d".into(),
+        account: account.clone(),
+        total: 1,
+        remaining: vec![left("ed@example.org")],
+        failed: vec![],
+    };
     q.save(&store).unwrap();
     Queue::take(&store, &q.remaining[0].id).unwrap();
     let kept = Queue::load(&store).unwrap();
     assert!(kept.remaining.is_empty());
-    assert!(kept.failed[0].starts_with("ed@example.org (Picacho stopped"), "{:?}", kept.failed);
+    assert!(
+        kept.failed[0].starts_with("ed@example.org (Picacho stopped"),
+        "{:?}",
+        kept.failed
+    );
     Queue::done(&store, "ed@example.org", None).unwrap();
     assert!(Queue::load(&store).unwrap().failed.is_empty());
 }

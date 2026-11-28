@@ -42,63 +42,75 @@ impl MailApp {
                 .filter(|_| server.jmap_account.is_empty())
                 .and_then(|id| self.accounts.iter().find(|a| a.id == id));
             Rows::new()
-                .row(self.setting_row(
-                    &server.url,
-                    &t!(
-                        "contacts-signed-in-as-read-read-again",
-                        how = if account.is_some() { "account" } else { "password" },
-                        user = server.user,
-                        email = account.map(|a| a.email.as_str()).unwrap_or_default(),
-                        synced = synced
-                    ),
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            self.button(
-                                "contacts-sync",
-                                if busy { t!("contacts-reading") } else { t!("contacts-read-now") },
-                                "refresh",
-                                Action::SyncContacts,
+                .row(
+                    self.setting_row(
+                        &server.url,
+                        &t!(
+                            "contacts-signed-in-as-read-read-again",
+                            how = if account.is_some() {
+                                "account"
+                            } else {
+                                "password"
+                            },
+                            user = server.user,
+                            email = account.map(|a| a.email.as_str()).unwrap_or_default(),
+                            synced = synced
+                        ),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                self.button(
+                                    "contacts-sync",
+                                    if busy {
+                                        t!("contacts-reading")
+                                    } else {
+                                        t!("contacts-read-now")
+                                    },
+                                    "refresh",
+                                    Action::SyncContacts,
+                                    false,
+                                    cx,
+                                )
+                                .when(busy, |d| d.opacity(0.6)),
+                            )
+                            .child(self.button(
+                                "contacts-disconnect",
+                                t!("contacts-disconnect"),
+                                "close",
+                                Action::DisconnectContacts,
                                 false,
                                 cx,
+                            )),
+                    ),
+                )
+                .row(
+                    self.setting_row(
+                        t!("contacts-new-address-book"),
+                        "",
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("address-book-name")
+                                    .w(px(200.))
+                                    .max_w_full()
+                                    .child(field(Input::new(&self.collection_name), c, busy)),
                             )
-                            .when(busy, |d| d.opacity(0.6)),
-                        )
-                        .child(self.button(
-                            "contacts-disconnect",
-                            t!("contacts-disconnect"),
-                            "close",
-                            Action::DisconnectContacts,
-                            false,
-                            cx,
-                        )),
-                ))
-                .row(self.setting_row(
-                    t!("contacts-new-address-book"),
-                    "",
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("address-book-name")
-                                .w(px(200.))
-                                .max_w_full()
-                                .child(field(Input::new(&self.collection_name), c, busy)),
-                        )
-                        .child(self.button(
-                            "address-book-create",
-                            t!("contacts-make-address-book"),
-                            "plus",
-                            Action::CreateAddressBook,
-                            false,
-                            cx,
-                        )),
-                ))
+                            .child(self.button(
+                                "address-book-create",
+                                t!("contacts-make-address-book"),
+                                "plus",
+                                Action::CreateAddressBook,
+                                false,
+                                cx,
+                            )),
+                    ),
+                )
                 .row(self.address_books_list(&server, cx))
         } else {
             Rows::new().row(
@@ -114,14 +126,30 @@ impl MailApp {
                             .child(t!("contacts-read-and-edit-your-address-books")),
                     )
                     .children(self.jmap_sources("contacts-jmap", Action::ConnectJmapContacts, cx))
-                    .child(labelled(t!("contacts-server"), "contacts-url", &self.contacts_url))
-                    .child(labelled(t!("contacts-user-name"), "contacts-user", &self.contacts_user))
-                    .child(labelled(t!("contacts-password"), "contacts-password", &self.contacts_password))
+                    .child(labelled(
+                        t!("contacts-server"),
+                        "contacts-url",
+                        &self.contacts_url,
+                    ))
+                    .child(labelled(
+                        t!("contacts-user-name"),
+                        "contacts-user",
+                        &self.contacts_user,
+                    ))
+                    .child(labelled(
+                        t!("contacts-password"),
+                        "contacts-password",
+                        &self.contacts_password,
+                    ))
                     .child(
                         div().flex().child(
                             self.button(
                                 "contacts-connect",
-                                if busy { t!("contacts-connecting") } else { t!("contacts-connect") },
+                                if busy {
+                                    t!("contacts-connecting")
+                                } else {
+                                    t!("contacts-connect")
+                                },
                                 "plus",
                                 Action::ConnectContacts,
                                 true,
@@ -141,40 +169,47 @@ impl MailApp {
                     .child(e),
             )
         });
-        let files = Rows::new().row(self.setting_row(
-            t!("contacts-vcard-files"),
-            "",
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(self.button(
-                    "contacts-import",
-                    t!("contacts-import"),
-                    "upload",
-                    Action::ImportContacts,
-                    false,
-                    cx,
-                ))
-                .child(self.button(
-                    "contacts-export",
-                    t!("contacts-export"),
-                    "download",
-                    Action::ExportContacts,
-                    false,
-                    cx,
-                ))
-                .when(cards.iter().any(|c| !crate::manage::backend::contacts::from_server(c)), |d| {
-                    d.child(self.button(
-                        "contacts-clear",
-                        t!("contacts-remove-those-on-this-computer"),
-                        "trash",
-                        Action::ClearImportedContacts,
+        let files = Rows::new().row(
+            self.setting_row(
+                t!("contacts-vcard-files"),
+                "",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(self.button(
+                        "contacts-import",
+                        t!("contacts-import"),
+                        "upload",
+                        Action::ImportContacts,
                         false,
                         cx,
                     ))
-                }),
-        ));
+                    .child(self.button(
+                        "contacts-export",
+                        t!("contacts-export"),
+                        "download",
+                        Action::ExportContacts,
+                        false,
+                        cx,
+                    ))
+                    .when(
+                        cards
+                            .iter()
+                            .any(|c| !crate::manage::backend::contacts::from_server(c)),
+                        |d| {
+                            d.child(self.button(
+                                "contacts-clear",
+                                t!("contacts-remove-those-on-this-computer"),
+                                "trash",
+                                Action::ClearImportedContacts,
+                                false,
+                                cx,
+                            ))
+                        },
+                    ),
+            ),
+        );
         self.settings_column()
             .child(
                 div()
@@ -188,11 +223,16 @@ impl MailApp {
                             .px_1()
                             .text_size(px(12.))
                             .text_color(rgb(c.muted))
-                            .child(t!("contacts-in-your-address-book-the-composer", count = count)),
+                            .child(t!(
+                                "contacts-in-your-address-book-the-composer",
+                                count = count
+                            )),
                     ),
             )
             .child(self.settings_group(t!("contacts-contacts-server-carddav"), server_rows))
-            .when(first || !self.backend.contacts_sources().is_empty(), |d| d.child(self.contacts_sources_group(first, cx)))
+            .when(first || !self.backend.contacts_sources().is_empty(), |d| {
+                d.child(self.contacts_sources_group(first, cx))
+            })
             .child(self.settings_group(t!("contacts-files"), files))
             .into_any_element()
     }
@@ -206,7 +246,10 @@ impl MailApp {
         for (id, server, synced) in self.backend.contacts_sources() {
             let when = synced
                 .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-                .map(|t| t.with_timezone(&chrono::Local).local(t!("dates-month-day-time")))
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .local(t!("dates-month-day-time"))
+                })
                 .unwrap_or_else(|| t!("contacts-never").to_owned());
             let kind = if !server.google_account.is_empty() {
                 "google"
@@ -219,30 +262,32 @@ impl MailApp {
             } else {
                 "carddav"
             };
-            rows = rows.row(self.setting_row(
-                &self.backend.contacts_source_label(&id),
-                &t!("contacts-source-caption", kind = kind, synced = when),
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(self.button(
-                        SharedString::from(format!("contacts-source-sync-{id}")),
-                        t!("contacts-read-now"),
-                        "refresh",
-                        Action::SyncContactsSource(id.clone()),
-                        false,
-                        cx,
-                    ))
-                    .child(self.button(
-                        SharedString::from(format!("contacts-source-remove-{id}")),
-                        t!("contacts-remove"),
-                        "close",
-                        Action::RemoveContactsSource(id.clone()),
-                        false,
-                        cx,
-                    )),
-            ));
+            rows = rows.row(
+                self.setting_row(
+                    &self.backend.contacts_source_label(&id),
+                    &t!("contacts-source-caption", kind = kind, synced = when),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(self.button(
+                            SharedString::from(format!("contacts-source-sync-{id}")),
+                            t!("contacts-read-now"),
+                            "refresh",
+                            Action::SyncContactsSource(id.clone()),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            SharedString::from(format!("contacts-source-remove-{id}")),
+                            t!("contacts-remove"),
+                            "close",
+                            Action::RemoveContactsSource(id.clone()),
+                            false,
+                            cx,
+                        )),
+                ),
+            );
         }
         if first {
             let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
@@ -250,7 +295,12 @@ impl MailApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(text))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted))
+                            .child(text),
+                    )
                     .child(div().id(id).child(field(Input::new(input), c, busy)))
             };
             rows = rows.row(
@@ -260,22 +310,49 @@ impl MailApp {
                     .flex_col()
                     .gap_3()
                     .max_w(px(420.))
-                    .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!("contacts-add-another-account")))
-                    .children(self.jmap_sources("contacts-add-jmap", Action::ConnectJmapContacts, cx))
-                    .child(labelled(t!("contacts-server"), "contacts-url", &self.contacts_url))
-                    .child(labelled(t!("contacts-user-name"), "contacts-user", &self.contacts_user))
-                    .child(labelled(t!("contacts-password"), "contacts-password", &self.contacts_password))
-                    .child(div().flex().child(
-                        self.button(
-                            "contacts-connect",
-                            if busy { t!("contacts-connecting") } else { t!("contacts-add-address-books") },
-                            "plus",
-                            Action::ConnectContacts,
-                            false,
-                            cx,
-                        )
-                        .when(busy, |d| d.opacity(0.6)),
-                    )),
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted))
+                            .child(t!("contacts-add-another-account")),
+                    )
+                    .children(self.jmap_sources(
+                        "contacts-add-jmap",
+                        Action::ConnectJmapContacts,
+                        cx,
+                    ))
+                    .child(labelled(
+                        t!("contacts-server"),
+                        "contacts-url",
+                        &self.contacts_url,
+                    ))
+                    .child(labelled(
+                        t!("contacts-user-name"),
+                        "contacts-user",
+                        &self.contacts_user,
+                    ))
+                    .child(labelled(
+                        t!("contacts-password"),
+                        "contacts-password",
+                        &self.contacts_password,
+                    ))
+                    .child(
+                        div().flex().child(
+                            self.button(
+                                "contacts-connect",
+                                if busy {
+                                    t!("contacts-connecting")
+                                } else {
+                                    t!("contacts-add-address-books")
+                                },
+                                "plus",
+                                Action::ConnectContacts,
+                                false,
+                                cx,
+                            )
+                            .when(busy, |d| d.opacity(0.6)),
+                        ),
+                    ),
             );
         }
         self.settings_group(t!("contacts-more-address-books"), rows)
@@ -312,7 +389,8 @@ impl MailApp {
             }
             Action::SyncContacts => {
                 self.contacts_run(cx, |b| {
-                    b.sync_contacts().map(|n| t!("contacts-read-contacts", n = n))
+                    b.sync_contacts()
+                        .map(|n| t!("contacts-read-contacts", n = n))
                 });
             }
             Action::DisconnectContacts => {
@@ -405,17 +483,21 @@ impl MailApp {
                 }
                 self.contacts_busy = true;
                 // The storage with them; not worth failing the list for.
-                self.task(cx, |b| Ok((b.address_books()?, b.contacts_quota().ok().flatten())), |this, result, cx| {
-                    this.contacts_busy = false;
-                    match result {
-                        Ok((books, quota)) => {
-                            this.address_books = Some(books);
-                            this.contacts_quota = quota;
+                self.task(
+                    cx,
+                    |b| Ok((b.address_books()?, b.contacts_quota().ok().flatten())),
+                    |this, result, cx| {
+                        this.contacts_busy = false;
+                        match result {
+                            Ok((books, quota)) => {
+                                this.address_books = Some(books);
+                                this.contacts_quota = quota;
+                            }
+                            Err(e) => this.contacts_error = Some(format!("{e:#}")),
                         }
-                        Err(e) => this.contacts_error = Some(format!("{e:#}")),
-                    }
-                    cx.notify();
-                });
+                        cx.notify();
+                    },
+                );
             }
             Action::RenameAddressBook(href) => {
                 let name = self.collection_name.read(cx).value().trim().to_owned();
@@ -424,7 +506,8 @@ impl MailApp {
                     cx.notify();
                     return;
                 }
-                self.collection_name.update(cx, |i, cx| i.set_text("", w, cx));
+                self.collection_name
+                    .update(cx, |i, cx| i.set_text("", w, cx));
                 if let Some(books) = &mut self.address_books {
                     for b in books.iter_mut().filter(|b| b.0 == href) {
                         b.1 = name.clone();
@@ -446,7 +529,8 @@ impl MailApp {
             }
             Action::CreateAddressBook => {
                 let name = self.collection_name.read(cx).value().trim().to_owned();
-                self.collection_name.update(cx, |i, cx| i.set_text("", w, cx));
+                self.collection_name
+                    .update(cx, |i, cx| i.set_text("", w, cx));
                 self.contacts_run(cx, move |b| {
                     b.create_address_book(&name)?;
                     Ok(t!("contacts-made-the-address-book", name = name))
@@ -507,14 +591,18 @@ impl MailApp {
                         .iter()
                         .filter_map(|m| {
                             all.iter()
-                                .find(|c| c.emails.iter().any(|e| e.eq_ignore_ascii_case(m)) || c.name.eq_ignore_ascii_case(m))
+                                .find(|c| {
+                                    c.emails.iter().any(|e| e.eq_ignore_ascii_case(m))
+                                        || c.name.eq_ignore_ascii_case(m)
+                                })
                                 .map(|c| c.uid.clone())
                         })
                         .collect();
                 }
                 self.contact_editing = None;
                 self.contacts_run(cx, move |b| {
-                    b.save_contact(card).map(|c| t!("contacts-saved", name = c.name))
+                    b.save_contact(card)
+                        .map(|c| t!("contacts-saved", name = c.name))
                 });
             }
             Action::RemoveContact(uid) => {
@@ -529,14 +617,25 @@ impl MailApp {
 
     /// The server's address books, with Rename (to the name in the field
     /// above) and Delete; listed when asked.
-    fn address_books_list(&self, server: &crate::sync::carddav::Server, cx: &Context<Self>) -> AnyElement {
+    fn address_books_list(
+        &self,
+        server: &crate::sync::carddav::Server,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let Some(books) = &self.address_books else {
             return self
                 .setting(
                     t!("contacts-address-books"),
                     t!("contacts-rename-or-delete-the-servers-address"),
-                    self.button("address-books-list", t!("contacts-show"), "list", Action::ListAddressBooks, false, cx),
+                    self.button(
+                        "address-books-list",
+                        t!("contacts-show"),
+                        "list",
+                        Action::ListAddressBooks,
+                        false,
+                        cx,
+                    ),
                 )
                 .into_any_element();
         };
@@ -585,17 +684,21 @@ impl MailApp {
         }
         let storage = self.contacts_quota.map(|(used, left)| {
             let mb = |b: u64| b as f64 / 1_048_576.0;
-            t!("contacts-the-server-keeps-mb-of-yours", used = format!("{:.0}", mb(used)), left = format!("{:.0}", mb(left)))
+            t!(
+                "contacts-the-server-keeps-mb-of-yours",
+                used = format!("{:.0}", mb(used)),
+                left = format!("{:.0}", mb(left))
+            )
         });
         self.setting(
             t!("contacts-address-books"),
             &{
-                    let rename = t!("contacts-rename-uses-the-name-written-in");
-                    match storage {
-                        Some(storage) => crate::i18n::sentences(rename, &storage),
-                        None => rename.to_owned(),
-                    }
-                },
+                let rename = t!("contacts-rename-uses-the-name-written-in");
+                match storage {
+                    Some(storage) => crate::i18n::sentences(rename, &storage),
+                    None => rename.to_owned(),
+                }
+            },
             list,
         )
         .into_any_element()
@@ -654,7 +757,15 @@ impl MailApp {
             (&self.contact_birthday, card.birthday.clone()),
             (&self.contact_title, card.title.clone()),
             (&self.contact_nicknames, card.nicknames.join(", ")),
-            (&self.contact_links, card.urls.iter().chain(&card.impps).cloned().collect::<Vec<_>>().join(", ")),
+            (
+                &self.contact_links,
+                card.urls
+                    .iter()
+                    .chain(&card.impps)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
             (&self.contact_anniversary, card.anniversary.clone()),
             (&self.contact_members, {
                 let all = self.backend.contacts();
@@ -741,7 +852,11 @@ impl MailApp {
                             t!("contacts-edit-contact-2")
                         }),
                 )
-                .child(labelled(t!("contacts-name"), "contact-name", &self.contact_name))
+                .child(labelled(
+                    t!("contacts-name"),
+                    "contact-name",
+                    &self.contact_name,
+                ))
                 .child(labelled(
                     t!("contacts-email-addresses-separated-by-commas"),
                     "contact-emails",
@@ -752,14 +867,46 @@ impl MailApp {
                     "contact-phones",
                     &self.contact_phones,
                 ))
-                .child(labelled(t!("contacts-organization"), "contact-org", &self.contact_org))
-                .child(labelled(t!("contacts-note"), "contact-note", &self.contact_note))
-                .child(labelled(t!("contacts-postal-addresses"), "contact-addresses", &self.contact_addresses))
-                .child(labelled(t!("contacts-birthday"), "contact-birthday", &self.contact_birthday))
-                .child(labelled(t!("contacts-job-title"), "contact-title", &self.contact_title))
-                .child(labelled(t!("contacts-nicknames"), "contact-nicknames", &self.contact_nicknames))
-                .child(labelled(t!("contacts-web-and-chat"), "contact-links", &self.contact_links))
-                .child(labelled(t!("contacts-anniversary"), "contact-anniversary", &self.contact_anniversary))
+                .child(labelled(
+                    t!("contacts-organization"),
+                    "contact-org",
+                    &self.contact_org,
+                ))
+                .child(labelled(
+                    t!("contacts-note"),
+                    "contact-note",
+                    &self.contact_note,
+                ))
+                .child(labelled(
+                    t!("contacts-postal-addresses"),
+                    "contact-addresses",
+                    &self.contact_addresses,
+                ))
+                .child(labelled(
+                    t!("contacts-birthday"),
+                    "contact-birthday",
+                    &self.contact_birthday,
+                ))
+                .child(labelled(
+                    t!("contacts-job-title"),
+                    "contact-title",
+                    &self.contact_title,
+                ))
+                .child(labelled(
+                    t!("contacts-nicknames"),
+                    "contact-nicknames",
+                    &self.contact_nicknames,
+                ))
+                .child(labelled(
+                    t!("contacts-web-and-chat"),
+                    "contact-links",
+                    &self.contact_links,
+                ))
+                .child(labelled(
+                    t!("contacts-anniversary"),
+                    "contact-anniversary",
+                    &self.contact_anniversary,
+                ))
                 .child(labelled(
                     t!("contacts-members-makes-it-a-group"),
                     "contact-members",
@@ -834,9 +981,11 @@ impl MailApp {
                 !filter.is_empty()
                     && self.backend.contacts_source_ids().iter().any(|id| {
                         self.backend.in_contacts_source(id, || {
-                            self.backend
-                                .contacts_server()
-                                .is_some_and(|s| s.jmap_account.is_empty() && s.google_account.is_empty() && s.proton_account.is_empty())
+                            self.backend.contacts_server().is_some_and(|s| {
+                                s.jmap_account.is_empty()
+                                    && s.google_account.is_empty()
+                                    && s.proton_account.is_empty()
+                            })
                         })
                     }),
                 |d| {
@@ -882,10 +1031,7 @@ impl MailApp {
                     .items_center()
                     .gap_3()
                     .child(match card.photo_bytes().and_then(|b| photo_image(&b)) {
-                        Some(image) => img(image)
-                            .size(px(24.))
-                            .rounded_full()
-                            .into_any_element(),
+                        Some(image) => img(image).size(px(24.)).rounded_full().into_any_element(),
                         None => icon_el(if card.group { "user" } else { "contact" }, 16., c.muted)
                             .into_any_element(),
                     })
@@ -965,5 +1111,8 @@ fn photo_image(bytes: &[u8]) -> Option<std::sync::Arc<gpui::Image>> {
         [b'G', b'I', b'F', ..] => gpui::ImageFormat::Gif,
         _ => return None,
     };
-    Some(std::sync::Arc::new(gpui::Image::from_bytes(format, bytes.to_vec())))
+    Some(std::sync::Arc::new(gpui::Image::from_bytes(
+        format,
+        bytes.to_vec(),
+    )))
 }

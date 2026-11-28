@@ -139,8 +139,12 @@ fn parse_set_into(set: &str, out: &mut Vec<u32>, elsewhere: usize) -> Result<()>
             None => (part, part),
         };
         let (a, b): (u32, u32) = (
-            a.trim().parse().with_context(|| t!("sync-imap-ext-invalid-imap-sequence-set"))?,
-            b.trim().parse().with_context(|| t!("sync-imap-ext-invalid-imap-sequence-set"))?,
+            a.trim()
+                .parse()
+                .with_context(|| t!("sync-imap-ext-invalid-imap-sequence-set"))?,
+            b.trim()
+                .parse()
+                .with_context(|| t!("sync-imap-ext-invalid-imap-sequence-set"))?,
         );
         let (lo, hi) = (a.min(b), a.max(b));
         ensure!(lo > 0, t!("sync-imap-ext-invalid-imap-uid-0"));
@@ -187,7 +191,10 @@ pub(crate) fn multisearch(
     criteria: &str,
     utf8: bool,
 ) -> Result<Vec<Found>> {
-    ensure!(literals_only(criteria), t!("sync-imap-ext-invalid-imap-search"));
+    ensure!(
+        literals_only(criteria),
+        t!("sync-imap-ext-invalid-imap-search")
+    );
     if names.is_empty() {
         return Ok(Vec::new());
     }
@@ -309,9 +316,16 @@ pub(crate) fn search_uids(
     selected: &Selected,
     criteria: &str,
 ) -> Result<Vec<u32>> {
-    ensure!(literals_only(criteria), t!("sync-imap-ext-invalid-imap-search"));
+    ensure!(
+        literals_only(criteria),
+        t!("sync-imap-ext-invalid-imap-search")
+    );
     let mut uids = if ext.esearch {
-        let data = run_with_literals(session, literals, &format!("UID SEARCH RETURN (ALL) {criteria}"))?;
+        let data = run_with_literals(
+            session,
+            literals,
+            &format!("UID SEARCH RETURN (ALL) {criteria}"),
+        )?;
         esearch_uids(&data)?
     } else if criteria.contains('\n') {
         // A search with literals: its SEARCH reply read here, as the imap
@@ -431,7 +445,11 @@ pub(crate) fn run_with_literals(
 ) -> imap::error::Result<Vec<u8>> {
     let parts = synchronizing_parts(command);
     match literals {
-        Some(literals) if parts.iter().any(|p| matches!(p, super::stream::Part::Literal(_))) => {
+        Some(literals)
+            if parts
+                .iter()
+                .any(|p| matches!(p, super::stream::Part::Literal(_))) =>
+        {
             let line = literals.command(&parts);
             session.run_command_and_read_response(line)
         }
@@ -464,7 +482,7 @@ fn synchronizing_parts(command: &str) -> Vec<super::stream::Part<'_>> {
             Some((open, n)) => {
                 // `Literals::command` announces each literal itself.
                 parts.push(Part::Text(&command[start..open]));
-                parts.push(Part::Literal(command[after..after + n].as_bytes()));
+                parts.push(Part::Literal(&command.as_bytes()[after..after + n]));
                 start = after + n;
                 at = start;
             }
@@ -519,13 +537,22 @@ pub(crate) fn sorted_search(
                 None => line,
             };
             for word in line.split_ascii_whitespace() {
-                out.push(word.parse::<u32>().with_context(|| t!("sync-imap-ext-invalid-imap-sort-response"))?);
+                out.push(
+                    word.parse::<u32>()
+                        .with_context(|| t!("sync-imap-ext-invalid-imap-sort-response"))?,
+                );
             }
         }
         return Ok(out);
     }
     let charset = search_charset(criteria, utf8);
-    let mut uids = search_uids(session, literals, ext, selected, &format!("{charset}{criteria}"))?;
+    let mut uids = search_uids(
+        session,
+        literals,
+        ext,
+        selected,
+        &format!("{charset}{criteria}"),
+    )?;
     uids.reverse();
     Ok(uids)
 }
@@ -548,11 +575,17 @@ pub(crate) fn newest_search(
     // UID. ESORT's set loses the order, so the page is sorted again; it is
     // only `limit` UIDs.
     if ext.sort && ext.esort && ext.partial && limit > 0 {
-        let charset = if utf8 || !criteria.is_ascii() { "UTF-8" } else { "US-ASCII" };
+        let charset = if utf8 || !criteria.is_ascii() {
+            "UTF-8"
+        } else {
+            "US-ASCII"
+        };
         let data = run_with_literals(
             session,
             literals,
-            &format!("UID SORT RETURN (COUNT PARTIAL 1:{limit}) (REVERSE DATE) {charset} {criteria}"),
+            &format!(
+                "UID SORT RETURN (COUNT PARTIAL 1:{limit}) (REVERSE DATE) {charset} {criteria}"
+            ),
         )?;
         let (page, count) = partial_uids(&data)?;
         let count = count.unwrap_or(page.len());
@@ -560,7 +593,14 @@ pub(crate) fn newest_search(
             return Ok((page, count));
         }
         let set = super::imap::uid_ranges(&page);
-        let ordered = sorted_search(session, literals, ext, selected, &format!("UID {set}"), utf8)?;
+        let ordered = sorted_search(
+            session,
+            literals,
+            ext,
+            selected,
+            &format!("UID {set}"),
+            utf8,
+        )?;
         return Ok((ordered.into_iter().take(limit).collect(), count));
     }
     if !ext.sort && ext.partial && ext.esearch && limit > 0 {
@@ -624,7 +664,11 @@ fn parse_threads(line: &str) -> Result<Vec<Vec<u32>>> {
     let mut number = String::new();
     let flush = |number: &mut String, current: &mut Vec<u32>| -> Result<()> {
         if !number.is_empty() {
-            current.push(number.parse().with_context(|| t!("sync-imap-ext-invalid-imap-thread-response"))?);
+            current.push(
+                number
+                    .parse()
+                    .with_context(|| t!("sync-imap-ext-invalid-imap-thread-response"))?,
+            );
             number.clear();
         }
         Ok(())
@@ -679,7 +723,10 @@ pub(crate) fn select_qresync(
     } else {
         format!(" {}", super::imap::uid_ranges(known))
     };
-    let command = format!("SELECT {} (QRESYNC ({validity} {modseq}{known}))", quote(&wire)?);
+    let command = format!(
+        "SELECT {} (QRESYNC ({validity} {modseq}{known}))",
+        quote(&wire)?
+    );
     let data = session.run_command_and_read_response(command)?;
     // Where a mailbox was selected before, its end is marked `[CLOSED]`
     // (RFC 7162 §3.2.11): what came before is about that one, not this.
@@ -825,7 +872,8 @@ pub(crate) fn notify_personal(session: &mut ImapSession, condstore: bool) -> Res
 /// folder list should be read again. One answer for however many lines.
 pub(crate) fn mailbox_list_changed(heard: &[u8]) -> bool {
     String::from_utf8_lossy(heard).lines().any(|line| {
-        line.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("* LIST "))
+        line.get(..7)
+            .is_some_and(|start| start.eq_ignore_ascii_case("* LIST "))
     })
 }
 /// Whether a NOTIFY session lost events ([NOTIFICATIONOVERFLOW], RFC 5465
@@ -833,7 +881,9 @@ pub(crate) fn mailbox_list_changed(heard: &[u8]) -> bool {
 /// changed.
 pub(crate) fn notification_overflow(heard: &[u8]) -> bool {
     const CODE: &[u8] = b"[NOTIFICATIONOVERFLOW]";
-    heard.windows(CODE.len()).any(|w| w.eq_ignore_ascii_case(CODE))
+    heard
+        .windows(CODE.len())
+        .any(|w| w.eq_ignore_ascii_case(CODE))
 }
 /// The mailboxes a NOTIFY session's untagged STATUS lines name, as the
 /// cache keeps their names.
@@ -970,7 +1020,11 @@ fn rfc2231(params: &[(&str, &str)], key: &str) -> Option<String> {
             None if rest.is_empty() => ("", true),
             None => (rest, false),
         };
-        let index = if number.is_empty() { 0 } else { number.parse().ok()? };
+        let index = if number.is_empty() {
+            0
+        } else {
+            number.parse().ok()?
+        };
         pieces.push((index, encoded, v));
     }
     if pieces.is_empty() {
@@ -985,7 +1039,8 @@ fn rfc2231(params: &[(&str, &str)], key: &str) -> Option<String> {
             if i == 0 {
                 // charset'language'
                 let mut parts = value.splitn(3, '\'');
-                if let (Some(cs), Some(_), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
+                if let (Some(cs), Some(_), Some(rest)) = (parts.next(), parts.next(), parts.next())
+                {
                     if !cs.is_empty() {
                         charset = cs.to_owned();
                     }
@@ -1012,7 +1067,8 @@ fn rfc2231(params: &[(&str, &str)], key: &str) -> Option<String> {
             bytes.extend_from_slice(value.as_bytes());
         }
     }
-    let encoding = encoding_rs::Encoding::for_label(charset.as_bytes()).unwrap_or(encoding_rs::UTF_8);
+    let encoding =
+        encoding_rs::Encoding::for_label(charset.as_bytes()).unwrap_or(encoding_rs::UTF_8);
     Some(encoding.decode(&bytes).0.into_owned())
 }
 /// A parameter value, with RFC 2047 encoded words decoded.
@@ -1041,8 +1097,13 @@ pub(crate) fn binary_sizes(
     if sections.is_empty() {
         return Ok(out);
     }
-    let items: Vec<String> = sections.iter().map(|s| format!("BINARY.SIZE[{s}]")).collect();
-    let data = match session.run_command_and_read_response(format!("UID FETCH {uid} (UID {})", items.join(" "))) {
+    let items: Vec<String> = sections
+        .iter()
+        .map(|s| format!("BINARY.SIZE[{s}]"))
+        .collect();
+    let data = match session
+        .run_command_and_read_response(format!("UID FETCH {uid} (UID {})", items.join(" ")))
+    {
         Ok(data) => data,
         Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(out),
         Err(e) => return Err(e.into()),
@@ -1081,7 +1142,10 @@ pub(crate) fn fetch_part(
     );
     ensure!(
         leaf.size <= limit,
-        t!("sync-imap-ext-this-part-is-larger-than-picacho", megabytes = limit / (1024 * 1024))
+        t!(
+            "sync-imap-ext-this-part-is-larger-than-picacho",
+            megabytes = limit / (1024 * 1024)
+        )
     );
     if ext.binary {
         let data = session.run_command_and_read_response(format!(
@@ -1125,7 +1189,9 @@ pub(crate) fn decode_part(raw: &[u8], encoding: &str) -> Result<Vec<u8>> {
     // The server names the encoding, and it is put in a header line here:
     // only a name (a line break would add headers of the server's own).
     ensure!(
-        encoding.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+        encoding
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
         t!("sync-imap-ext-the-server-named-an-invalid-transfer")
     );
     let mut wrapped = format!(
@@ -1164,7 +1230,11 @@ mod tests {
             Some("Café.pdf")
         );
         assert_eq!(
-            rfc2231(&[("NAME*1", "rt.txt"), ("NAME*0*", "iso-8859-1'en'%E9")], "name").as_deref(),
+            rfc2231(
+                &[("NAME*1", "rt.txt"), ("NAME*0*", "iso-8859-1'en'%E9")],
+                "name"
+            )
+            .as_deref(),
             Some("ért.txt")
         );
         assert_eq!(rfc2231(&[("name", "plain.txt")], "name"), None);
@@ -1176,16 +1246,28 @@ mod tests {
         let imap_proto::Response::Fetch(_, attributes) = &responses(data).unwrap()[0] else {
             panic!("not a fetch")
         };
-        assert!(attributes.contains(&imap_proto::AttributeValue::BinarySize { section: vec![3, 1], size: 77 }));
+        assert!(
+            attributes.contains(&imap_proto::AttributeValue::BinarySize {
+                section: vec![3, 1],
+                size: 77
+            })
+        );
     }
     #[test]
     fn closed_splits_a_reselect_and_overflow_is_seen() {
-        let data = b"* 3 FETCH (UID 9 FLAGS ())\r\n* OK [CLOSED] previous mailbox\r\n* 1 EXISTS\r\n";
+        let data =
+            b"* 3 FETCH (UID 9 FLAGS ())\r\n* OK [CLOSED] previous mailbox\r\n* 1 EXISTS\r\n";
         assert_eq!(after_closed(data), b"* 1 EXISTS\r\n");
         assert_eq!(after_closed(b"* 1 EXISTS\r\n"), b"* 1 EXISTS\r\n");
-        assert!(notification_overflow(b"* OK [NOTIFICATIONOVERFLOW] lost\r\n"));
-        assert!(mailbox_list_changed(b"* LIST () \"/\" \"Projects/2027\"\r\n* list (\\NonExistent) \"/\" Old\r\n"));
-        assert!(!mailbox_list_changed(b"* STATUS Work (MESSAGES 4)\r\n* 3 EXISTS\r\n"));
+        assert!(notification_overflow(
+            b"* OK [NOTIFICATIONOVERFLOW] lost\r\n"
+        ));
+        assert!(mailbox_list_changed(
+            b"* LIST () \"/\" \"Projects/2027\"\r\n* list (\\NonExistent) \"/\" Old\r\n"
+        ));
+        assert!(!mailbox_list_changed(
+            b"* STATUS Work (MESSAGES 4)\r\n* 3 EXISTS\r\n"
+        ));
         assert!(!notification_overflow(b"* OK still here\r\n"));
     }
     use super::*;
@@ -1236,11 +1318,26 @@ mod tests {
         assert!(literals_only("TEXT {5}\r\ncaf\u{e9}"));
         // 8-bit text is a literal: LITERAL+ where it can, else synchronizing.
         let plain = Extensions::default();
-        let plus = Extensions { literal_plus: true, ..Extensions::default() };
-        assert_eq!(search_string("caf\u{e9}", &plain, false).unwrap(), "{5}\r\ncaf\u{e9}");
-        assert_eq!(search_string("caf\u{e9}", &plus, false).unwrap(), "{5+}\r\ncaf\u{e9}");
-        assert_eq!(search_string("caf\u{e9}", &plain, true).unwrap(), "\"caf\u{e9}\"");
-        assert_eq!(search_string("a \"b\"", &plain, false).unwrap(), "\"a \\\"b\\\"\"");
+        let plus = Extensions {
+            literal_plus: true,
+            ..Extensions::default()
+        };
+        assert_eq!(
+            search_string("caf\u{e9}", &plain, false).unwrap(),
+            "{5}\r\ncaf\u{e9}"
+        );
+        assert_eq!(
+            search_string("caf\u{e9}", &plus, false).unwrap(),
+            "{5+}\r\ncaf\u{e9}"
+        );
+        assert_eq!(
+            search_string("caf\u{e9}", &plain, true).unwrap(),
+            "\"caf\u{e9}\""
+        );
+        assert_eq!(
+            search_string("a \"b\"", &plain, false).unwrap(),
+            "\"a \\\"b\\\"\""
+        );
         use super::super::stream::Part;
         let parts = synchronizing_parts("UID SEARCH TEXT {5}\r\ncaf\u{e9} FROM {2+}\r\n\u{e9}");
         assert!(matches!(
@@ -1248,7 +1345,10 @@ mod tests {
             [Part::Text("UID SEARCH TEXT "), Part::Literal(l), Part::Text(" FROM {2+}\r\n\u{e9}")]
                 if *l == "caf\u{e9}".as_bytes()
         ));
-        assert!(matches!(synchronizing_parts("UID SEARCH ALL").as_slice(), [Part::Text("UID SEARCH ALL")]));
+        assert!(matches!(
+            synchronizing_parts("UID SEARCH ALL").as_slice(),
+            [Part::Text("UID SEARCH ALL")]
+        ));
         assert!(literals_only("TEXT \"a\""));
         assert!(!literals_only("TEXT {3+}\r\nabc\r\nLOGOUT"));
         assert!(!literals_only("TEXT {9+}\r\nab\r\nLOGOUT"));

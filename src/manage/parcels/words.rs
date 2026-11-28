@@ -421,9 +421,10 @@ fn status_among(text: &str, table: &[(Status, &[&str])], news_only: bool) -> Opt
                 }
                 if news_only
                     && !matches!(
-                    status,
-                    Status::Processing | Status::Problem | Status::OutForDelivery
-                ) {
+                        status,
+                        Status::Processing | Status::Problem | Status::OutForDelivery
+                    )
+                {
                     let start = lower[..at]
                         .char_indices()
                         .rev()
@@ -545,11 +546,9 @@ pub(crate) fn order_numbers(subject: &str, text: &str) -> Vec<String> {
 /// its subject or first lines.
 pub(super) fn about_parcels(subject: &str, text: &str) -> bool {
     let head: String = text.chars().take(4000).collect();
-    [subject, head.as_str()].iter().any(|s| {
-        parcel_concepts(s)
-            .iter()
-            .any(|c| PARCEL_WORDS.contains(c))
-    })
+    [subject, head.as_str()]
+        .iter()
+        .any(|s| parcel_concepts(s).iter().any(|c| PARCEL_WORDS.contains(c)))
 }
 
 /// Whether a subject says a delivery moved: such mail is downloaded for
@@ -581,7 +580,12 @@ pub(super) fn contents(subject: &str) -> Option<String> {
 fn normalize_name(name: &str) -> String {
     let name: String = name
         .chars()
-        .filter(|c| !matches!(c, '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '"' | '“' | '”' | '«' | '»'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '"' | '“' | '”' | '«' | '»'
+            )
+        })
         .collect();
     let lower = name.to_lowercase();
     let lower = match lower.find(" and ") {
@@ -638,7 +642,11 @@ pub(super) fn products(subject: &str, text: &str) -> Vec<String> {
         if !(shortened || quoted) {
             continue;
         }
-        let name = normalize_name(line.split(['"', '“']).find(|p| p.contains("...") || p.contains('…')).unwrap_or(line));
+        let name = normalize_name(
+            line.split(['"', '“'])
+                .find(|p| p.contains("...") || p.contains('…'))
+                .unwrap_or(line),
+        );
         let letters = name.chars().filter(|c| c.is_alphabetic()).count();
         if letters < 8 || name.chars().count() > 120 || out.contains(&name) {
             continue;

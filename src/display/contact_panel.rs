@@ -16,6 +16,9 @@ pub(super) const PANEL_WIDTH: f32 = 300.;
 const BESIDE: f32 = PANEL_WIDTH + 540.;
 /// The preference keeping whether the panel is open ("1") or not.
 const PREFERENCE: &str = "contact_panel";
+/// How long a message stays selected before its person is read: arrowing
+/// through the list reads only the message it stops at.
+const SETTLE: Duration = Duration::from_millis(150);
 
 /// The panel's state.
 pub(super) struct ContactPanel {
@@ -25,7 +28,10 @@ pub(super) struct ContactPanel {
     for_message: String,
     /// The message whose person is being read.
     loading: Option<String>,
-    generation: u64,
+    /// Raised for each reading, and to forget them: a reading whose number
+    /// is no longer this one stops (the background checks it between its
+    /// steps), and what it found is dropped.
+    generation: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl ContactPanel {
@@ -35,7 +41,7 @@ impl ContactPanel {
             person: None,
             for_message: String::new(),
             loading: None,
-            generation: 0,
+            generation: Default::default(),
         }
     }
 }
@@ -56,19 +62,29 @@ pub(super) enum PanelAction {
 }
 
 impl MailApp {
-    pub(super) fn panel_action(&mut self, action: PanelAction, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn panel_action(
+        &mut self,
+        action: PanelAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match action {
             PanelAction::Toggle => {
                 self.contact_panel.open = !self.contact_panel.open;
-                self.backend
-                    .store
-                    .set_preference_soon(PREFERENCE, if self.contact_panel.open { "1" } else { "0" });
+                self.backend.store.set_preference_soon(
+                    PREFERENCE,
+                    if self.contact_panel.open { "1" } else { "0" },
+                );
             }
             PanelAction::OpenEvent(start) => {
                 use calendar_views::{AppView, CalAction};
                 self.cal_action(CalAction::Open(AppView::Calendar), w, cx);
                 if let Some(day) = chrono::DateTime::from_timestamp(start, 0) {
-                    self.cal_action(CalAction::OpenDay(day.with_timezone(&chrono::Local).date_naive()), w, cx);
+                    self.cal_action(
+                        CalAction::OpenDay(day.with_timezone(&chrono::Local).date_naive()),
+                        w,
+                        cx,
+                    );
                 }
             }
             PanelAction::EditContact(uid) => {
@@ -95,7 +111,9 @@ impl MailApp {
     fn forget_contact_panel(&mut self) {
         self.contact_panel.for_message.clear();
         self.contact_panel.loading = None;
-        self.contact_panel.generation += 1;
+        self.contact_panel
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether the panel shows beside the reader now (on a desktop, open,
@@ -120,7 +138,9 @@ impl MailApp {
         let own: HashSet<String> = self
             .accounts
             .iter()
-            .flat_map(|a| std::iter::once(a.email.clone()).chain(a.identities.iter().map(|i| i.email.clone())))
+            .flat_map(|a| {
+                std::iter::once(a.email.clone()).chain(a.identities.iter().map(|i| i.email.clone()))
+            })
             .map(|e| e.trim().to_lowercase())
             .collect();
         let Some((name, address)) = lib::counterpart(m, &own) else {
@@ -131,24 +151,77 @@ impl MailApp {
         };
         // The person already shown (another message of theirs): kept
         // while they are read again.
-        if self.contact_panel.person.as_ref().is_some_and(|p| p.address != address) {
+        if self
+            .contact_panel
+            .person
+            .as_ref()
+            .is_some_and(|p| p.address != address)
+        {
             self.contact_panel.person = None;
         }
-        self.contact_panel.generation += 1;
-        let generation = self.contact_panel.generation;
+        use std::sync::atomic::Ordering::Relaxed;
+        let current = self.contact_panel.generation.clone();
+        let generation = current.fetch_add(1, Relaxed) + 1;
         self.contact_panel.loading = Some(m.id.clone());
-        let accounts: Vec<String> = self.workspace_accounts().into_iter().map(|a| a.id).collect();
+        let accounts: Vec<String> = self
+            .workspace_accounts()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
         let workspace = self.workspace().cloned();
         let open = m.id.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            let _ = this.update(cx, move |this, cx| {
+                if current.load(Relaxed) == generation {
+                    this.read_contact_panel(
+                        generation,
+                        current,
+                        (name, address),
+                        accounts,
+                        workspace,
+                        open,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the person `who` (name, address) of the message `open` for
+    /// the panel, in the background, unless reading `generation` is
+    /// overtaken first.
+    #[allow(clippy::too_many_arguments)]
+    fn read_contact_panel(
+        &mut self,
+        generation: u64,
+        current: Arc<std::sync::atomic::AtomicU64>,
+        (name, address): (String, String),
+        accounts: Vec<String>,
+        workspace: Option<crate::manage::workspaces::Workspace>,
+        open: String,
+        cx: &mut Context<Self>,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let latest = current.clone();
         self.task(
             cx,
             move |b| {
+                // Another message selected meanwhile: what's found is dropped.
+                let overtaken = || current.load(Relaxed) != generation;
+                anyhow::ensure!(!overtaken(), "overtaken");
                 let cards = match workspace.as_ref().filter(|w| w.contacts.is_some()) {
                     Some(w) => b.contacts_in(|id| w.shows_contacts(id)),
                     None => b.contacts(),
                 };
                 let card = lib::card_for(&cards, &address).cloned();
-                let mail = b.store.mail_with(&address, &accounts, lib::PANEL_RECENT * 6)?;
+                drop(cards);
+                anyhow::ensure!(!overtaken(), "overtaken");
+                let mail = b
+                    .store
+                    .mail_with(&address, &accounts, lib::PANEL_RECENT * 6)?;
+                anyhow::ensure!(!overtaken(), "overtaken");
                 let now = chrono::Utc::now().timestamp();
                 let until = now + lib::PANEL_EVENT_DAYS * 86_400;
                 let agenda = match workspace.as_ref().filter(|w| w.calendars.is_some()) {
@@ -159,7 +232,7 @@ impl MailApp {
                 Ok(Person::from_mail(address, name, card, mail, &open, events))
             },
             move |this, result, cx| {
-                if generation != this.contact_panel.generation {
+                if latest.load(Relaxed) != generation {
                     return;
                 }
                 let panel = &mut this.contact_panel;
@@ -179,11 +252,19 @@ impl MailApp {
     /// The reader's button that opens or closes the panel.
     pub(super) fn contact_panel_toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
         let open = self.contact_panel.open;
-        let label = if open { t!("contact-panel-hide") } else { t!("contact-panel-show") };
+        let label = if open {
+            t!("contact-panel-hide")
+        } else {
+            t!("contact-panel-show")
+        };
         self.button(
             "contact-panel-toggle",
             &shortcuts::tip(label, "toggle-contact-panel", cx),
-            if open { "panel-right-close" } else { "panel-right-open" },
+            if open {
+                "panel-right-close"
+            } else {
+                "panel-right-open"
+            },
             Action::ContactPanel(PanelAction::Toggle),
             false,
             cx,
@@ -197,7 +278,11 @@ impl MailApp {
         let c = self.colors();
         let over = width < BESIDE;
         let loading = self.contact_panel.loading.as_deref() == Some(m.id.as_str());
-        let person = self.contact_panel.person.as_ref().filter(|_| self.contact_panel.for_message == m.id || loading);
+        let person = self
+            .contact_panel
+            .person
+            .as_ref()
+            .filter(|_| self.contact_panel.for_message == m.id || loading);
         let content: AnyElement = match person {
             Some(p) => self.panel_person(p, cx).into_any_element(),
             None if loading || self.contact_panel.for_message != m.id => div()
@@ -226,7 +311,9 @@ impl MailApp {
             .bg(rgb(c.surface))
             .border_l_1()
             .border_color(rgb(c.border))
-            .when(over, |d| d.absolute().top_0().right_0().bottom_0().shadow_lg())
+            .when(over, |d| {
+                d.absolute().top_0().right_0().bottom_0().shadow_lg()
+            })
             // The email underneath mustn't take presses meant for the panel.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -248,7 +335,9 @@ impl MailApp {
                             .text_color(rgb(c.muted))
                             .child(t!("contact-panel-contact")),
                     )
-                    .when(loading && person.is_some(), |d| d.child(spinner(12., c.muted)))
+                    .when(loading && person.is_some(), |d| {
+                        d.child(spinner(12., c.muted))
+                    })
                     .child(
                         self.button(
                             "contact-panel-close",
@@ -301,8 +390,18 @@ impl MailApp {
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
         };
-        let empty = |text: &'static str| div().py_1().text_size(px(12.)).text_color(rgb(c.muted)).child(text);
-        let name = if p.name.trim().is_empty() { p.address.clone() } else { p.name.clone() };
+        let empty = |text: &'static str| {
+            div()
+                .py_1()
+                .text_size(px(12.))
+                .text_color(rgb(c.muted))
+                .child(text)
+        };
+        let name = if p.name.trim().is_empty() {
+            p.address.clone()
+        } else {
+            p.name.clone()
+        };
         let card = p.card.as_ref();
         let facts: Vec<(&'static str, String)> = card
             .map(|card| {
@@ -331,8 +430,16 @@ impl MailApp {
             .unwrap_or_default();
         let compose = Action::ComposeTo(name_and_address(Some(&p.name), &p.address));
         let contact = match card {
-            Some(card) => (t!("contact-panel-edit-contact"), "user-pen", PanelAction::EditContact(card.uid.clone())),
-            None => (t!("contact-panel-add-contact"), "user-plus", PanelAction::AddContact(p.name.clone(), p.address.clone())),
+            Some(card) => (
+                t!("contact-panel-edit-contact"),
+                "user-pen",
+                PanelAction::EditContact(card.uid.clone()),
+            ),
+            None => (
+                t!("contact-panel-add-contact"),
+                "user-plus",
+                PanelAction::AddContact(p.name.clone(), p.address.clone()),
+            ),
         };
         let browse = Action::Attachments(super::attachments::LibAction::Open {
             account: ALL_MAIL.into(),
@@ -392,26 +499,46 @@ impl MailApp {
                     .flex_wrap()
                     .gap_1()
                     .child(
-                        self.button("contact-panel-email", t!("contact-panel-email"), "compose", compose, false, cx)
-                            .h(px(30.))
-                            .text_size(px(12.))
-                            .border_1()
-                            .border_color(rgb(c.border)),
+                        self.button(
+                            "contact-panel-email",
+                            t!("contact-panel-email"),
+                            "compose",
+                            compose,
+                            false,
+                            cx,
+                        )
+                        .h(px(30.))
+                        .text_size(px(12.))
+                        .border_1()
+                        .border_color(rgb(c.border)),
                     )
                     .child(
-                        self.button("contact-panel-card", contact.0, contact.1, Action::ContactPanel(contact.2), false, cx)
-                            .h(px(30.))
-                            .text_size(px(12.))
-                            .border_1()
-                            .border_color(rgb(c.border)),
+                        self.button(
+                            "contact-panel-card",
+                            contact.0,
+                            contact.1,
+                            Action::ContactPanel(contact.2),
+                            false,
+                            cx,
+                        )
+                        .h(px(30.))
+                        .text_size(px(12.))
+                        .border_1()
+                        .border_color(rgb(c.border)),
                     ),
             )
             // Their latest mail.
             .child(label(t!("contact-panel-recent-mail")))
-            .when(p.recent.is_empty(), |d| d.child(empty(t!("contact-panel-no-other-mail"))))
+            .when(p.recent.is_empty(), |d| {
+                d.child(empty(t!("contact-panel-no-other-mail")))
+            })
             .children(p.recent.iter().enumerate().map(|(i, m)| {
                 let open = Action::OpenSummaryMail(m.account.clone(), m.mailbox(), m.id.clone());
-                let subject = if m.subject.trim().is_empty() { t!("contact-panel-no-subject").to_owned() } else { m.subject.clone() };
+                let subject = if m.subject.trim().is_empty() {
+                    t!("contact-panel-no-subject").to_owned()
+                } else {
+                    m.subject.clone()
+                };
                 row(format!("contact-panel-mail-{i}"), open)
                     .aria_label(subject.clone())
                     .child(
@@ -427,41 +554,92 @@ impl MailApp {
                                     .truncate()
                                     .child(subject),
                             )
-                            .child(div().text_size(px(11.)).text_color(rgb(c.muted)).truncate().child(m.snippet.clone())),
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(c.muted))
+                                    .truncate()
+                                    .child(m.snippet.clone()),
+                            ),
                     )
-                    .child(div().flex_shrink_0().text_size(px(11.)).text_color(rgb(c.muted)).child(date_short(m.date)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .text_color(rgb(c.muted))
+                            .child(date_short(m.date)),
+                    )
             }))
             // What they sent or were sent.
             .child(label(t!("contact-panel-shared-attachments")))
-            .when(p.attachments.is_empty(), |d| d.child(empty(t!("contact-panel-no-attachments"))))
+            .when(p.attachments.is_empty(), |d| {
+                d.child(empty(t!("contact-panel-no-attachments")))
+            })
             .children(p.attachments.iter().enumerate().map(|(i, item)| {
                 let a = item.attachment();
-                row(format!("contact-panel-attachment-{i}"), Action::ContactPanel(PanelAction::OpenAttachment(item.clone())))
-                    .aria_label(a.name.clone())
-                    .child(icon_el(item.kind().icon(), 16., c.muted))
-                    .child(div().flex_1().min_w_0().text_size(px(12.5)).truncate().child(a.name.clone()))
-                    .child(div().flex_shrink_0().text_size(px(11.)).text_color(rgb(c.muted)).child(human_size(a.size as u64)))
+                row(
+                    format!("contact-panel-attachment-{i}"),
+                    Action::ContactPanel(PanelAction::OpenAttachment(item.clone())),
+                )
+                .aria_label(a.name.clone())
+                .child(icon_el(item.kind().icon(), 16., c.muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.5))
+                        .truncate()
+                        .child(a.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(rgb(c.muted))
+                        .child(human_size(a.size as u64)),
+                )
             }))
             .when(!p.attachments.is_empty(), |d| {
-                d.child(div().mt_1().child(self.link("contact-panel-browse", t!("contact-panel-browse-attachments"), browse, cx)))
+                d.child(div().mt_1().child(self.link(
+                    "contact-panel-browse",
+                    t!("contact-panel-browse-attachments"),
+                    browse,
+                    cx,
+                )))
             })
             // What is ahead with them.
             .child(label(t!("contact-panel-upcoming-events")))
-            .when(p.events.is_empty(), |d| d.child(empty(t!("contact-panel-no-events"))))
+            .when(p.events.is_empty(), |d| {
+                d.child(empty(t!("contact-panel-no-events")))
+            })
             .children(p.events.iter().enumerate().map(|(i, e)| {
                 let when = event_when(e);
-                row(format!("contact-panel-event-{i}"), Action::ContactPanel(PanelAction::OpenEvent(e.start)))
-                    .aria_label(e.summary.clone())
-                    .child(icon_el("calendar", 15., c.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_size(px(12.5)).truncate().child(e.summary.clone()))
-                            .child(div().text_size(px(11.)).text_color(rgb(c.muted)).truncate().child(when)),
-                    )
+                row(
+                    format!("contact-panel-event-{i}"),
+                    Action::ContactPanel(PanelAction::OpenEvent(e.start)),
+                )
+                .aria_label(e.summary.clone())
+                .child(icon_el("calendar", 15., c.accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .truncate()
+                                .child(e.summary.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(c.muted))
+                                .truncate()
+                                .child(when),
+                        ),
+                )
             }))
     }
 }
@@ -484,6 +662,9 @@ fn event_when(e: &crate::sync::ical::Event) -> String {
     if e.all_day {
         format(&start, t!("dates-weekday-month-day"))
     } else {
-        format(&start.with_timezone(&chrono::Local), t!("dates-weekday-month-day-time"))
+        format(
+            &start.with_timezone(&chrono::Local),
+            t!("dates-weekday-month-day-time"),
+        )
     }
 }

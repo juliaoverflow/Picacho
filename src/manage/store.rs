@@ -33,6 +33,13 @@ pub struct Store {
     /// list-changing write. Absent for an account not changed since launch.
     list_revisions: Mutex<HashMap<String, u64>>,
     list_changes: std::sync::atomic::AtomicU64,
+    /// Raised by every write to the preferences, whichever connection makes
+    /// it (`watch_preferences`): what the interface checks on each frame,
+    /// rather than reading preferences.
+    preference_changes: Arc<std::sync::atomic::AtomicU64>,
+    /// Each account's labels as `labels` last found them, with its list
+    /// revision then: read again only once its messages changed.
+    labels: Mutex<HashMap<String, (u64, Vec<String>)>>,
     readers: Vec<Mutex<Connection>>,
     next_reader: std::sync::atomic::AtomicUsize,
     prefs: Arc<PrefQueue>,
@@ -44,6 +51,9 @@ pub struct Store {
     /// What `widget_scans` last found in each account, with the account's
     /// scan generation then.
     widget_scans: Mutex<HashMap<String, WidgetScan>>,
+    /// What `widget_scans` last summarized, with what it summarized: the
+    /// accounts' generations, the parcel version and the hour.
+    widget_summary: Mutex<Option<WidgetSummary>>,
     /// How many times an account's messages were listed for `parcels` and
     /// `receipts` (`scan_rows`), for tests.
     #[cfg(test)]
@@ -109,7 +119,11 @@ impl Drop for Writer<'_> {
         use std::sync::atomic::Ordering;
         // A rolled-back write counts too: an extra rebuild, never a stale list.
         let dirty = std::mem::take(
-            &mut *self.store.list_dirty.lock().unwrap_or_else(|e| e.into_inner()),
+            &mut *self
+                .store
+                .list_dirty
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
         );
         if !dirty.is_empty() {
             let change = self.store.list_changes.fetch_add(1, Ordering::AcqRel) + 1;
@@ -135,8 +149,10 @@ fn connect(file: &Path, key: Option<&DatabaseKey>) -> Result<Connection> {
             key.sql_literal().as_str()
         )))?;
         // A wrong key only shows once a page is read.
-        db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get::<_, i64>(0))
-            .context(vault::KeyProblem::Wrong)?;
+        db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .context(vault::KeyProblem::Wrong)?;
     }
     db.busy_timeout(BUSY_TIMEOUT)?;
     // The write-ahead log is cut back to this after each checkpoint; left
@@ -146,6 +162,17 @@ fn connect(file: &Path, key: Option<&DatabaseKey>) -> Result<Connection> {
     // FULL, a disk flush on each of its many small writes. In WAL mode,
     // NORMAL loses no committed data on a crash of the app.
     db.pragma_update(None, "synchronous", "NORMAL")?;
+    // SQLite's default page cache is 2 MiB a connection: with the database
+    // encrypted, every page read again past it is decrypted again. More on
+    // a computer than a phone; temporary B-trees (sorts, DISTINCT) in
+    // memory rather than in files.
+    let cache_kib: i64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+        4096
+    } else {
+        16384
+    };
+    db.pragma_update(None, "cache_size", -cache_kib)?;
+    db.pragma_update(None, "temp_store", "MEMORY")?;
     Ok(db)
 }
 
@@ -179,7 +206,30 @@ fn prepare_writer(db: &mut Connection, list_dirty: &Arc<Mutex<HashSet<String>>>)
     db.execute_batch(
         "CREATE TEMP TRIGGER list_inserted AFTER INSERT ON main.messages BEGIN SELECT picacho_list_changed(NEW.account); END;
          CREATE TEMP TRIGGER list_deleted AFTER DELETE ON main.messages BEGIN SELECT picacho_list_changed(OLD.account); END;
-         CREATE TEMP TRIGGER list_updated AFTER UPDATE OF account, folder, date, data ON main.messages BEGIN SELECT picacho_list_changed(NEW.account); SELECT picacho_list_changed(OLD.account); END;",
+         CREATE TEMP TRIGGER list_updated AFTER UPDATE OF account, folder, date, data ON main.messages BEGIN SELECT picacho_list_changed(NEW.account); SELECT picacho_list_changed(OLD.account); END;
+         CREATE TEMP TRIGGER list_text_inserted AFTER INSERT ON main.message_bodies BEGIN SELECT picacho_list_changed(account) FROM main.messages WHERE id=NEW.id; END;
+         CREATE TEMP TRIGGER list_text_updated AFTER UPDATE OF body, html ON main.message_bodies BEGIN SELECT picacho_list_changed(account) FROM main.messages WHERE id=NEW.id; END;
+         CREATE TEMP TRIGGER list_text_deleted AFTER DELETE ON main.message_bodies BEGIN SELECT picacho_list_changed(account) FROM main.messages WHERE id=OLD.id; END;",
+    )?;
+    Ok(())
+}
+
+/// Has every write `db` makes to the preferences raise `changes`.
+fn watch_preferences(db: &Connection, changes: &Arc<std::sync::atomic::AtomicU64>) -> Result<()> {
+    let changes = changes.clone();
+    db.create_scalar_function(
+        "picacho_preference_changed",
+        0,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+        move |_| {
+            changes.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            Ok(0i64)
+        },
+    )?;
+    db.execute_batch(
+        "CREATE TEMP TRIGGER IF NOT EXISTS preference_inserted AFTER INSERT ON main.preferences BEGIN SELECT picacho_preference_changed(); END;
+         CREATE TEMP TRIGGER IF NOT EXISTS preference_updated AFTER UPDATE ON main.preferences BEGIN SELECT picacho_preference_changed(); END;
+         CREATE TEMP TRIGGER IF NOT EXISTS preference_deleted AFTER DELETE ON main.preferences BEGIN SELECT picacho_preference_changed(); END;",
     )?;
     Ok(())
 }
@@ -229,7 +279,9 @@ impl Store {
         // state the database is in. Not a reason not to open: it is tried
         // again on the next opening or switch.
         if let Err(e) = crate::manage::sealed_files::resume(path, &*keys, key.as_ref()) {
-            eprintln!("Picacho: draft files haven't all followed the database's encryption yet: {e:#}");
+            eprintln!(
+                "Picacho: draft files haven't all followed the database's encryption yet: {e:#}"
+            );
         }
         // Partial downloads are raw mail: never kept in the clear beside an
         // encrypted database (`large.rs` seals them), even ones an older
@@ -283,12 +335,84 @@ impl Store {
         if has_source == 0 {
             db.execute_batch("ALTER TABLE messages ADD COLUMN source BLOB;")?;
         }
+        // Saved sources live in `message_sources`, not in their message's
+        // row: SQLite writes a changed row whole, so with the source in it
+        // marking a message read copied all of its source (up to
+        // `MAX_SOURCE`) into the log again. `downloaded` says whether a
+        // row has one, kept by the triggers below, for the `downloaded`
+        // index. A database from before is moved over once, here.
+        let has_downloaded: i64 = db.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='downloaded'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_downloaded == 0 {
+            db.execute_batch(
+                "ALTER TABLE messages ADD COLUMN downloaded INTEGER NOT NULL DEFAULT 0;
+                 -- On `raw` and `source`, which `downloaded` replaces.
+                 DROP INDEX IF EXISTS downloaded;
+                 DROP TRIGGER IF EXISTS scan_generation_update;",
+            )?;
+        }
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS message_sources (id TEXT PRIMARY KEY, raw BLOB, source BLOB);
+             -- Sources an older build kept in `messages` (all of them, before
+             -- this table; since, those it downloads again), for
+             -- `move_sources` to find without reading every row.
+             CREATE INDEX IF NOT EXISTS legacy_sources ON messages(id) WHERE raw IS NOT NULL OR source IS NOT NULL;
+             CREATE TRIGGER IF NOT EXISTS message_sources_saved AFTER INSERT ON message_sources BEGIN
+               UPDATE messages SET downloaded=1 WHERE id=NEW.id AND downloaded=0;
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_sources_dropped AFTER DELETE ON message_sources BEGIN
+               UPDATE messages SET downloaded=0 WHERE id=OLD.id AND downloaded<>0;
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_sources_forget AFTER DELETE ON messages BEGIN
+               DELETE FROM message_sources WHERE id=OLD.id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_sources_renamed AFTER UPDATE OF id ON messages BEGIN
+               UPDATE OR REPLACE message_sources SET id=NEW.id WHERE id=OLD.id;
+             END;",
+        )?;
+        let moved = move_sources(&mut db)?;
+        if moved > 0 {
+            eprintln!("Picacho: moved {moved} saved message sources into their own table");
+        }
+        // Messages' text and HTML live in `message_bodies`, not in their
+        // row's JSON (`data`): SQLite writes a changed row whole, so marking
+        // a message read rewrote its text too, and every trigger and list
+        // query reading `data` went through it (its overflow pages,
+        // decrypted again under SQLCipher). A database from before is moved
+        // over once, here, with the triggers that read the text from `data`
+        // taken away first (they are made again below, reading it from
+        // `message_bodies`); moving changes no message's words, so nothing
+        // is indexed again.
+        let has_bodies: i64 = db.query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='message_bodies'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_bodies == 0 {
+            db.execute_batch(
+                "DROP TRIGGER IF EXISTS message_text_insert;
+                 DROP TRIGGER IF EXISTS message_text_update;
+                 DROP TRIGGER IF EXISTS scan_generation_update;
+                 DROP TRIGGER IF EXISTS system_search_push_update;
+                 CREATE TABLE message_bodies (id TEXT PRIMARY KEY, body TEXT, html TEXT);",
+            )?;
+            let moved = move_bodies(&mut db)?;
+            if moved > 0 {
+                eprintln!("Picacho: moved {moved} messages' text into its own table");
+            }
+        }
         db.execute_batch(&format!(
             // What background downloads count and pick, without reading
             // rows: download progress is counted up to every 400 ms while
             // mail downloads. (`downloads` was an earlier form of it.)
             "DROP INDEX IF EXISTS downloads;
-             CREATE INDEX IF NOT EXISTS downloaded ON messages(account, date, json_extract(data,'$.size'), {NOT_DOWNLOADED});
+             CREATE INDEX IF NOT EXISTS downloaded ON messages(account, date, json_extract(data,'$.size'), downloaded);
+             -- Only those not downloaded, which background downloads pick
+             -- (`missing`): the index above has them among every message.
+             CREATE INDEX IF NOT EXISTS pending ON messages(account, date, json_extract(data,'$.size')) WHERE downloaded=0;
              -- Copies of one Gmail message (one per label), for sharing a
              -- downloaded source between them (`share_gmail_raw`, `gmail_raw`).
              CREATE INDEX IF NOT EXISTS gmail ON messages(account, {GMAIL_ID}) WHERE {GMAIL_ID} > 0;
@@ -305,7 +429,9 @@ impl Store {
              -- JSON, bodies and all, before.
              CREATE INDEX IF NOT EXISTS message_id ON messages(json_extract(data,'$.message_id'));
              CREATE INDEX IF NOT EXISTS starred ON messages(account, date) WHERE json_extract(data,'$.starred');
-             CREATE INDEX IF NOT EXISTS with_attachments ON messages(account) WHERE json_extract(data,'$.has_attachments');"
+             CREATE INDEX IF NOT EXISTS with_attachments ON messages(account) WHERE json_extract(data,'$.has_attachments');
+             -- The Attachments view's newest first (`attachment_mail`).
+             CREATE INDEX IF NOT EXISTS with_attachments_date ON messages(account, date) WHERE json_extract(data,'$.has_attachments');"
         ))?;
         // Each account's scan generation (`scan_generation`): changed by
         // every write to its messages that changes what `parcels` and
@@ -313,18 +439,21 @@ impl Store {
         // account's mail needn't be looked through again. Flags and the like
         // leave it.
         let fields = [
-            "$.folder", "$.remote_folder", "$.subject", "$.snippet", "$.from", "$.sender",
-            "$.message_id", "$.pending",
+            "$.folder",
+            "$.remote_folder",
+            "$.subject",
+            "$.snippet",
+            "$.from",
+            "$.sender",
+            "$.message_id",
+            "$.pending",
         ];
-        let mut differs: Vec<String> = fields
+        let differs: Vec<String> = fields
             .iter()
             .map(|f| format!("json_extract(OLD.data,'{f}') IS NOT json_extract(NEW.data,'{f}')"))
             .collect();
-        differs.push("(json_type(OLD.data,'$.body')='text') IS NOT (json_type(NEW.data,'$.body')='text')".into());
-        differs.push(
-            "(coalesce(json_extract(OLD.data,'$.html'),'')!='') IS NOT (coalesce(json_extract(NEW.data,'$.html'),'')!='')"
-                .into(),
-        );
+        // Whether a message has text or HTML is in `message_bodies`: its
+        // triggers below bump the generation when that changes.
         let bump = |who: &str| {
             format!(
                 "INSERT INTO scan_generation (account, generation) VALUES ({who}.account, 1)
@@ -335,9 +464,9 @@ impl Store {
             "CREATE TABLE IF NOT EXISTS scan_generation (account TEXT PRIMARY KEY, generation INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TRIGGER IF NOT EXISTS scan_generation_insert AFTER INSERT ON messages BEGIN {new} END;
              CREATE TRIGGER IF NOT EXISTS scan_generation_delete AFTER DELETE ON messages BEGIN {old} END;
-             CREATE TRIGGER IF NOT EXISTS scan_generation_update AFTER UPDATE OF account, folder, date, data, raw, source ON messages
+             CREATE TRIGGER IF NOT EXISTS scan_generation_update AFTER UPDATE OF account, folder, date, data, downloaded ON messages
                WHEN OLD.account IS NOT NEW.account OR OLD.folder IS NOT NEW.folder OR OLD.date IS NOT NEW.date
-                 OR (OLD.raw IS NULL AND OLD.source IS NULL) IS NOT (NEW.raw IS NULL AND NEW.source IS NULL)
+                 OR OLD.downloaded IS NOT NEW.downloaded
                  OR (OLD.data IS NOT NEW.data AND ({differs}))
              BEGIN {new} {old} END;",
             new = bump("NEW"),
@@ -389,8 +518,7 @@ impl Store {
                UPDATE OR REPLACE message_attachment_text SET id=NEW.id WHERE id=OLD.id;
              END;
              CREATE TRIGGER IF NOT EXISTS message_text_update AFTER UPDATE OF data ON messages
-               WHEN json_extract(OLD.data,'$.body') IS NOT json_extract(NEW.data,'$.body')
-                 OR json_extract(OLD.data,'$.subject') IS NOT json_extract(NEW.data,'$.subject')
+               WHEN json_extract(OLD.data,'$.subject') IS NOT json_extract(NEW.data,'$.subject')
                  OR json_extract(OLD.data,'$.snippet') IS NOT json_extract(NEW.data,'$.snippet')
              BEGIN
                DELETE FROM message_text WHERE rowid IN (SELECT rid FROM message_text_ids WHERE id IN (OLD.id, NEW.id));
@@ -432,20 +560,96 @@ impl Store {
             queue_new = "DELETE FROM system_search_queue WHERE id=NEW.id; INSERT INTO system_search_queue(id) VALUES (NEW.id);",
             queue_old = "DELETE FROM system_search_queue WHERE id=OLD.id; INSERT INTO system_search_queue(id) VALUES (OLD.id);",
             on = SYSTEM_SEARCH_ON,
-            words = ["$.subject", "$.snippet", "$.body", "$.from", "$.sender", "$.to", "$.cc", "$.message_id"]
+            words = ["$.subject", "$.snippet", "$.from", "$.sender", "$.to", "$.cc", "$.message_id"]
                 .iter()
                 .map(|f| format!("json_extract(OLD.data,'{f}') IS NOT json_extract(NEW.data,'{f}')"))
                 .collect::<Vec<_>>()
                 .join(" OR "),
         ))?;
+        // Messages' text and HTML (`message_bodies`): kept with their message
+        // (gone with it, renamed with it), and what the triggers above did
+        // when a message's text changed, done when its row here does: the
+        // scan generation where having text changed, the full-text index,
+        // and the system's search queue. `write_messages` writes a
+        // message's text before its row, so a new message is indexed once,
+        // by the row's own trigger (the text's finds no row yet).
+        let reindex = |who: &str| {
+            format!(
+                "DELETE FROM message_text WHERE rowid IN (SELECT rid FROM message_text_ids WHERE id={who}.id);
+                 DELETE FROM message_text_ids WHERE id={who}.id;
+                 INSERT INTO message_text(subject, people, body, attachments) SELECT {TEXT_COLUMNS} FROM messages WHERE messages.id={who}.id;
+                 INSERT INTO message_text_ids SELECT {who}.id, last_insert_rowid() FROM messages WHERE messages.id={who}.id;"
+            )
+        };
+        let bump_body = |who: &str, when: &str| {
+            format!(
+                "INSERT INTO scan_generation (account, generation) SELECT account, 1 FROM messages WHERE id={who}.id{when}
+                   ON CONFLICT(account) DO UPDATE SET generation = generation + 1;"
+            )
+        };
+        let has_text =
+            |who: &str| format!("({who}.body IS NOT NULL OR coalesce({who}.html,'')<>'')");
+        let queue = |who: &str| {
+            format!(
+                "DELETE FROM system_search_queue WHERE id={who}.id AND EXISTS (SELECT 1 FROM messages WHERE id={who}.id);
+                 INSERT INTO system_search_queue(id) SELECT {who}.id FROM messages WHERE id={who}.id;"
+            )
+        };
+        db.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS message_bodies_forget AFTER DELETE ON messages BEGIN
+               DELETE FROM message_bodies WHERE id=OLD.id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_renamed AFTER UPDATE OF id ON messages BEGIN
+               UPDATE OR REPLACE message_bodies SET id=NEW.id WHERE id=OLD.id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_inserted AFTER INSERT ON message_bodies BEGIN
+               {bump_new}
+               {reindex_new}
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_updated AFTER UPDATE OF body, html ON message_bodies
+               WHEN {had} IS NOT {has} BEGIN
+               {bump_new}
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_reindexed AFTER UPDATE OF body ON message_bodies
+               WHEN OLD.body IS NOT NEW.body BEGIN
+               {reindex_new}
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_deleted AFTER DELETE ON message_bodies BEGIN
+               {bump_old}
+               {reindex_old}
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_search_insert AFTER INSERT ON message_bodies WHEN {on} BEGIN
+               {queue_new}
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_search_update AFTER UPDATE OF body ON message_bodies
+               WHEN {on} AND OLD.body IS NOT NEW.body BEGIN
+               {queue_new}
+             END;
+             CREATE TRIGGER IF NOT EXISTS message_bodies_search_delete AFTER DELETE ON message_bodies WHEN {on} BEGIN
+               {queue_old}
+             END;",
+            bump_new = bump_body("NEW", ""),
+            bump_old = bump_body("OLD", ""),
+            had = has_text("OLD"),
+            has = has_text("NEW"),
+            reindex_new = reindex("NEW"),
+            reindex_old = reindex("OLD"),
+            on = SYSTEM_SEARCH_ON,
+            queue_new = queue("NEW"),
+            queue_old = queue("OLD"),
+        ))?;
         let list_dirty: Arc<Mutex<HashSet<String>>> = Arc::default();
         prepare_writer(&mut db, &list_dirty)?;
+        let preference_changes: Arc<std::sync::atomic::AtomicU64> = Arc::default();
+        watch_preferences(&db, &preference_changes)?;
         let readers = (0..READERS)
             .map(|_| Ok(Mutex::new(connect_reader(&file, key.as_ref())?)))
             .collect::<Result<Vec<_>>>()?;
         let prefs = Arc::new(PrefQueue::default());
         let (tx, rx) = mpsc::channel::<()>();
-        let pref_db = Arc::new(Mutex::new(connect(&file, key.as_ref())?));
+        let pref_db = connect(&file, key.as_ref())?;
+        watch_preferences(&pref_db, &preference_changes)?;
+        let pref_db = Arc::new(Mutex::new(pref_db));
         let writer = pref_db.clone();
         let queue = prefs.clone();
         let thread = std::thread::Builder::new()
@@ -456,6 +660,8 @@ impl Store {
             list_dirty,
             list_revisions: Default::default(),
             list_changes: Default::default(),
+            preference_changes,
+            labels: Default::default(),
             readers,
             next_reader: Default::default(),
             prefs,
@@ -463,6 +669,7 @@ impl Store {
             pref_tx: Mutex::new(Some(tx)),
             pref_thread: Mutex::new(Some(thread)),
             widget_scans: Default::default(),
+            widget_summary: Default::default(),
             #[cfg(test)]
             scan_rows_calls: Default::default(),
             key: Mutex::new(key),
@@ -531,7 +738,8 @@ impl Store {
             // its temporary database in use, and checkpointing every
             // database then failed ("database table is locked") right after
             // a switch, so a second switch in one session never worked.
-            held.writer.execute_batch("PRAGMA main.wal_checkpoint(TRUNCATE);")?;
+            held.writer
+                .execute_batch("PRAGMA main.wal_checkpoint(TRUNCATE);")?;
             let literal = match &new_key {
                 Some(key) => key.sql_literal(),
                 None => zeroize::Zeroizing::new(String::new()),
@@ -570,7 +778,8 @@ impl Store {
         }
         drop(std::mem::replace(&mut *held.prefs, closed()?));
         let replaced = (|| -> Result<()> {
-            std::fs::rename(&converting, &file).with_context(|| t!("manage-store-couldnt-replace-the-local-database"))?;
+            std::fs::rename(&converting, &file)
+                .with_context(|| t!("manage-store-couldnt-replace-the-local-database"))?;
             // The old file's log and index, now empty, are not the new one's.
             for suffix in ["-wal", "-shm"] {
                 let mut name = file.clone().into_os_string();
@@ -588,11 +797,14 @@ impl Store {
             let mut db = connect(&file, key.as_ref())?;
             db.execute_batch("PRAGMA journal_mode=WAL;")?;
             prepare_writer(&mut db, &self.list_dirty)?;
+            watch_preferences(&db, &self.preference_changes)?;
             *held.writer = db;
             for r in held.readers.iter_mut() {
                 **r = connect_reader(&file, key.as_ref())?;
             }
-            *held.prefs = connect(&file, key.as_ref())?;
+            let prefs = connect(&file, key.as_ref())?;
+            watch_preferences(&prefs, &self.preference_changes)?;
+            *held.prefs = prefs;
             Ok(())
         })();
         if let Err(e) = replaced {
@@ -630,7 +842,11 @@ impl Store {
     fn hold_all(&self) -> HeldConnections<'_> {
         loop {
             if let Ok(writer) = self.db.try_lock() {
-                let readers: Vec<_> = self.readers.iter().map_while(|r| r.try_lock().ok()).collect();
+                let readers: Vec<_> = self
+                    .readers
+                    .iter()
+                    .map_while(|r| r.try_lock().ok())
+                    .collect();
                 if readers.len() == self.readers.len()
                     && let Ok(prefs) = self.pref_db.try_lock()
                 {
@@ -791,7 +1007,13 @@ impl Store {
             "DELETE FROM preferences WHERE substr(key,1,length(?1))=?1",
             [format!("jmap_state:{id}:")],
         )?;
-        for table in ["messages", "mailbox_state", "offline_changes", "parcel_scan", "receipt_scan"] {
+        for table in [
+            "messages",
+            "mailbox_state",
+            "offline_changes",
+            "parcel_scan",
+            "receipt_scan",
+        ] {
             tx.execute(&format!("DELETE FROM {table} WHERE account=?1"), [id])?;
         }
         tx.commit()?;
@@ -815,22 +1037,33 @@ impl Store {
         self.query_messages(account, mailbox.into(), limit, false)
     }
     /// Adds up to `batch` cached messages not yet in the full-text index
-    /// (cached before it, or by an earlier build) to it. Returns how many;
-    /// 0 once every message is in it.
-    pub fn index_texts(&self, batch: usize) -> Result<usize> {
-        let mut db = self.write();
-        let tx = db.transaction()?;
+    /// (cached before it, or by an earlier build) to it, those after
+    /// `after` by id, and moves `after` past them. Returns how many; 0 once
+    /// every message after `after` is in it. A pass starts from `""` and
+    /// goes on from where the last batch ended, so the messages are looked
+    /// through once, not again for each batch; ones saved meanwhile are
+    /// indexed as they are saved (the triggers).
+    pub fn index_texts(&self, after: &mut String, batch: usize) -> Result<usize> {
+        // Found with a reader: the writer isn't held while looking.
         let ids: Vec<String> = {
-            let mut q = tx.prepare(
-                "SELECT m.id FROM messages m LEFT JOIN message_text_ids t ON t.id=m.id WHERE t.id IS NULL LIMIT ?1",
+            let db = self.read();
+            let mut q = db.prepare_cached(
+                "SELECT m.id FROM messages m LEFT JOIN message_text_ids t ON t.id=m.id
+                 WHERE m.id>?1 AND t.id IS NULL ORDER BY m.id LIMIT ?2",
             )?;
-            q.query_map([batch as i64], |r| r.get(0))?
+            q.query_map(params![after.as_str(), batch as i64], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?
         };
+        let Some(last) = ids.last() else {
+            return Ok(0);
+        };
+        let mut db = self.write();
+        let tx = db.transaction()?;
         for id in &ids {
             index_text(&tx, id)?;
         }
         tx.commit()?;
+        after.clone_from(last);
         Ok(ids.len())
     }
 }
@@ -849,7 +1082,10 @@ impl Store {
         )?;
         let rows = queued
             .query_map([limit as i64], |r| {
-                let listed = match (r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?) {
+                let listed = match (
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ) {
                     (Some(account), Some(name)) => Some((account, name)),
                     _ => None,
                 };
@@ -862,20 +1098,32 @@ impl Store {
             let now = message
                 .query_row(params![id, SYSTEM_SEARCH_TEXT], system_search_message)
                 .optional()?;
-            out.push(SystemSearchItem { id, queued, now, listed });
+            out.push(SystemSearchItem {
+                id,
+                queued,
+                now,
+                listed,
+            });
         }
         Ok(out)
     }
     /// Each of `ids` still here, as the system's search shows it, with
     /// at most `text` characters of its text, in their order.
     #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
-    pub fn system_search_messages(&self, ids: &[String], text: usize) -> Result<Vec<(String, SystemSearchMessage)>> {
+    pub fn system_search_messages(
+        &self,
+        ids: &[String],
+        text: usize,
+    ) -> Result<Vec<(String, SystemSearchMessage)>> {
         use rusqlite::OptionalExtension;
         let db = self.read();
         let mut message = db.prepare_cached(SYSTEM_SEARCH_MESSAGE)?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
-            if let Some(m) = message.query_row(params![id, text as i64], system_search_message).optional()? {
+            if let Some(m) = message
+                .query_row(params![id, text as i64], system_search_message)
+                .optional()?
+            {
                 out.push((id.clone(), m));
             }
         }
@@ -884,16 +1132,19 @@ impl Store {
     /// Records what the system's search now has of queued messages: each
     /// `(id, place in the queue, listed as)`, `None` for nothing. A message
     /// queued again meanwhile (a new place) stays queued.
-    pub fn system_search_done(&self, done: &[(String, i64, Option<(String, String)>)]) -> Result<()> {
+    pub fn system_search_done(&self, done: &[SystemSearchDone]) -> Result<()> {
         if done.is_empty() {
             return Ok(());
         }
         let mut db = self.write();
         let tx = db.transaction()?;
         {
-            let mut keep = tx.prepare_cached("INSERT OR REPLACE INTO system_search (id, account, name) VALUES (?1, ?2, ?3)")?;
+            let mut keep = tx.prepare_cached(
+                "INSERT OR REPLACE INTO system_search (id, account, name) VALUES (?1, ?2, ?3)",
+            )?;
             let mut forget = tx.prepare_cached("DELETE FROM system_search WHERE id=?1")?;
-            let mut dequeue = tx.prepare_cached("DELETE FROM system_search_queue WHERE id=?1 AND seq=?2")?;
+            let mut dequeue =
+                tx.prepare_cached("DELETE FROM system_search_queue WHERE id=?1 AND seq=?2")?;
             for (id, queued, listed) in done {
                 match listed {
                     Some((account, name)) => keep.execute(params![id, account, name])?,
@@ -916,9 +1167,9 @@ impl Store {
     }
     /// How many messages wait for the system's search.
     pub fn system_search_waiting(&self) -> Result<usize> {
-        let n: i64 = self
-            .read()
-            .query_row("SELECT COUNT(*) FROM system_search_queue", [], |r| r.get(0))?;
+        let n: i64 =
+            self.read()
+                .query_row("SELECT COUNT(*) FROM system_search_queue", [], |r| r.get(0))?;
         Ok(n as usize)
     }
     /// Everything listed in the system's search: `(id, account, name)`.
@@ -941,42 +1192,66 @@ impl Store {
 
 impl Store {
     /// Reads the text of up to `batch` downloaded messages' attachments
-    /// that haven't been read yet (`attachment_text::extract`), and indexes
-    /// it with the rest of each message. Returns how many messages were
-    /// read; 0 once every downloaded message with attachments has been.
-    pub fn index_attachments(&self, batch: usize) -> Result<usize> {
-        // Read without the write lock: inflating and parsing sources takes
-        // a while, and checks and downloads write meanwhile.
-        let found: Vec<(String, String)> = {
+    /// that haven't been read yet (`attachment_text::extract`), those after
+    /// `after` by id, and indexes it with the rest of each message; moves
+    /// `after` past them. Returns how many messages were read; 0 once every
+    /// downloaded message with attachments after `after` has been. As for
+    /// `index_texts`, a pass starts from `""`; a message downloaded behind
+    /// it is read by the next pass.
+    ///
+    /// Sources are read one at a time, each let go before the next is read,
+    /// and a batch stops once it has read `SOURCE_BATCH_BYTES` of them: what
+    /// `batch` limits is rows, and a source may be tens of megabytes.
+    pub fn index_attachments(&self, after: &mut String, batch: usize) -> Result<usize> {
+        // Which, and how large, first: their sizes without their contents
+        // (SQLite's length() of a blob doesn't read it).
+        let candidates: Vec<(String, usize)> = {
             let db = self.read();
-            let mut q = db.prepare(&format!(
-                "SELECT m.id, {SOURCE_COLUMNS} FROM messages m LEFT JOIN message_attachment_text a ON a.id=m.id
-                 WHERE a.id IS NULL AND json_extract(m.data,'$.has_attachments') AND {DOWNLOADED_M} LIMIT ?1"
+            let mut q = db.prepare_cached(&format!(
+                "SELECT s.id, ifnull(length(s.raw),0)+ifnull(length(s.source),0)
+                 FROM message_sources s JOIN messages m ON m.id=s.id
+                 LEFT JOIN message_attachment_text a ON a.id=s.id
+                 WHERE s.id>?1 AND a.id IS NULL AND json_extract(m.data,'$.has_attachments') AND {DOWNLOADED_M}
+                 ORDER BY s.id LIMIT ?2"
             ))?;
-            let rows = q
-                .query_map([batch as i64], |r| Ok((r.get::<_, String>(0)?, source_columns(r, 1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(q);
-            drop(db);
-            rows.into_iter()
-                .map(|(id, (raw, source))| {
-                    // A source that can't be read has no text to find. Nor
-                    // has one whose reading panics: it is kept as read (with
-                    // no text) rather than tried, and panicking, every time.
-                    let text = unpack(raw, source)
-                        .ok()
-                        .flatten()
-                        .and_then(|raw| {
-                            std::panic::catch_unwind(|| crate::manage::attachment_text::extract(&raw)).ok()
-                        })
-                        .unwrap_or_default();
-                    (id, text)
-                })
-                .collect()
+            q.query_map(params![after.as_str(), batch as i64], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize))
+            })?
+            .collect::<rusqlite::Result<_>>()?
         };
-        if found.is_empty() {
-            return Ok(0);
+        // Read without the write lock, nor a reader held while parsing:
+        // inflating and parsing sources takes a while, and checks and
+        // downloads write meanwhile.
+        let mut found: Vec<(String, String)> = Vec::new();
+        let mut bytes = 0;
+        for (id, size) in candidates {
+            if !found.is_empty() && bytes + size > SOURCE_BATCH_BYTES {
+                break;
+            }
+            bytes += size;
+            let source = {
+                use rusqlite::OptionalExtension;
+                let db = self.read();
+                let mut q = db.prepare_cached(&format!(
+                    "SELECT {SOURCE_COLUMNS} FROM message_sources s WHERE s.id=?1"
+                ))?;
+                q.query_row([&id], |r| source_columns(r, 0)).optional()?
+            };
+            // A source that can't be read has no text to find. Nor has one
+            // whose reading panics: it is kept as read (with no text) rather
+            // than tried, and panicking, every time.
+            let text = source
+                .and_then(|(raw, source)| unpack(raw, source).ok().flatten())
+                .and_then(|raw| {
+                    std::panic::catch_unwind(|| crate::manage::attachment_text::extract(&raw)).ok()
+                })
+                .unwrap_or_default();
+            found.push((id, text));
         }
+        let Some((last, _)) = found.last() else {
+            return Ok(0);
+        };
+        let last = last.clone();
         let mut db = self.write();
         let tx = db.transaction()?;
         {
@@ -990,13 +1265,19 @@ impl Store {
             }
         }
         tx.commit()?;
+        *after = last;
         Ok(found.len())
     }
     /// Messages whose subject, people, text or attachments' text hold every
     /// one of `words` (each a phrase, its last word's start enough) and
     /// none of `without`, in any account, best matches first: the local
     /// full-text search, which needs no server.
-    pub fn search_texts(&self, words: &[String], without: &[String], limit: usize) -> Result<Vec<String>> {
+    pub fn search_texts(
+        &self,
+        words: &[String],
+        without: &[String],
+        limit: usize,
+    ) -> Result<Vec<String>> {
         let Some(query) = fts_query(words, without) else {
             return Ok(Vec::new());
         };
@@ -1014,7 +1295,11 @@ impl Store {
     /// is in no local index, so only a server's search finds it.
     pub fn has_undownloaded(&self, account: &str, mailbox: &Mailbox) -> Result<bool> {
         use rusqlite::OptionalExtension;
-        let which = if mailbox.folder().is_virtual() { "1" } else { "folder=?2" };
+        let which = if mailbox.folder().is_virtual() {
+            "1"
+        } else {
+            "folder=?2"
+        };
         Ok(self
             .read()
             .query_row(
@@ -1030,9 +1315,48 @@ impl Store {
     pub fn summaries(&self, account: &str, mailbox: impl Into<Mailbox>) -> Result<Vec<Mail>> {
         self.query_messages(account, mailbox.into(), usize::MAX >> 1, true)
     }
+    /// The cached messages of a mailbox dated `since` or later, each only
+    /// as its id, account and date: what a check compares with what the
+    /// server listed. From the (account, folder, date) index alone, no row
+    /// read or parsed: `summaries` read and parsed every row of the mailbox
+    /// (tens of thousands) on every check. A virtual mailbox (no index of
+    /// its own) is read as `summaries` reads it.
+    pub fn cached_since(
+        &self,
+        account: &str,
+        mailbox: impl Into<Mailbox>,
+        since: i64,
+    ) -> Result<Vec<Mail>> {
+        let mailbox = mailbox.into();
+        if mailbox.folder().is_virtual() {
+            return Ok(self
+                .summaries(account, mailbox)?
+                .into_iter()
+                .filter(|m| m.date >= since)
+                .collect());
+        }
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT id, date FROM messages WHERE account=?1 AND folder=?2 AND date>=?3",
+        )?;
+        let rows = q.query_map(params![account, mailbox.key(), since], |r| {
+            Ok(Mail {
+                id: r.get(0)?,
+                account: account.to_owned(),
+                date: r.get(1)?,
+                ..Default::default()
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
     /// The newest `limit` cached messages in a mailbox, without bodies: what
     /// a check reports (new mail to announce, flags), not what is read.
-    pub fn newest(&self, account: &str, mailbox: impl Into<Mailbox>, limit: usize) -> Result<Vec<Mail>> {
+    pub fn newest(
+        &self,
+        account: &str,
+        mailbox: impl Into<Mailbox>,
+        limit: usize,
+    ) -> Result<Vec<Mail>> {
         self.query_messages(account, mailbox.into(), limit, true)
     }
     /// Cached message identities that start with `prefix`.
@@ -1044,9 +1368,8 @@ impl Store {
         let db = self.read();
         // A range of the primary key (ids sort bytewise): only the matching
         // rows are visited, not every message of the account.
-        let mut q = db.prepare_cached(
-            "SELECT id FROM messages WHERE id >= ?2 AND id < ?3 AND account=?1",
-        )?;
+        let mut q =
+            db.prepare_cached("SELECT id FROM messages WHERE id >= ?2 AND id < ?3 AND account=?1")?;
         let end = format!("{prefix}\u{10FFFF}");
         let ids = q
             .query_map(params![account, prefix, end], |r| r.get(0))?
@@ -1078,17 +1401,19 @@ impl Store {
     ) -> Result<Vec<Mail>> {
         let folder = mailbox.folder();
         let db = self.read();
-        let data = if summaries {
-            "json_remove(data,'$.body','$.html')"
+        // Summaries without their text (no longer in `data`); whole
+        // messages with it, from `message_bodies`.
+        let (data, bodies) = if summaries {
+            ("data", "")
         } else {
-            "data"
+            (FULL_DATA, BODIES)
         };
         // All Mail is everything but drafts; Starred, the starred mail. An
         // ordinary mailbox is asked for alone, so that SQLite reads it from
         // the (account, folder, date) index rather than scanning and
         // sorting every message of the account.
         let which = virtual_listed(folder).unwrap_or("folder=?2");
-        let mut q = db.prepare(&format!("SELECT {data} FROM messages WHERE account=?1 AND {which} ORDER BY date DESC, id DESC LIMIT ?3"))?;
+        let mut q = db.prepare(&format!("SELECT {data} FROM messages {bodies} WHERE account=?1 AND {which} ORDER BY date DESC, id DESC LIMIT ?3"))?;
         let mut rows = q.query(params![
             account,
             mailbox.key(),
@@ -1156,12 +1481,16 @@ impl Store {
     }
     /// The unread messages of `mailbox`, without bodies, newest first:
     /// what marking it read changes. Read mail isn't read at all.
-    pub fn unread_summaries(&self, account: &str, mailbox: impl Into<Mailbox>) -> Result<Vec<Mail>> {
+    pub fn unread_summaries(
+        &self,
+        account: &str,
+        mailbox: impl Into<Mailbox>,
+    ) -> Result<Vec<Mail>> {
         let mailbox = mailbox.into();
         let which = virtual_rows(mailbox.folder()).unwrap_or("folder=?2");
         let db = self.read();
         let mut q = db.prepare(&format!(
-            "SELECT json_remove(data,'$.body','$.html') FROM messages WHERE account=?1 AND {which} AND json_extract(data,'$.unread') ORDER BY date DESC, id DESC"
+            "SELECT data FROM messages WHERE account=?1 AND {which} AND json_extract(data,'$.unread') ORDER BY date DESC, id DESC"
         ))?;
         let mut rows = q.query(params![account, mailbox.key()])?;
         let mut out = Vec::new();
@@ -1180,7 +1509,9 @@ impl Store {
             // the account into memory only to count them cost as much as
             // its whole cache, on every sidebar count.
             let n: i64 = self.read().query_row(
-                &format!("SELECT COUNT(DISTINCT {LISTED_ONCE}) FROM messages WHERE account=?1 AND {rows}"),
+                &format!(
+                    "SELECT COUNT(DISTINCT {LISTED_ONCE}) FROM messages WHERE account=?1 AND {rows}"
+                ),
                 params![account, mailbox.key()],
                 |r| r.get(0),
             )?;
@@ -1201,12 +1532,20 @@ impl Store {
             // As listed (`query_messages`): each message once, as its newest
             // copy, unread or not; by the database, not read whole.
             let db = self.read();
+            // The unread ones (the `unread` index) with no newer copy listed
+            // (the `message_id` index): numbering every message of the
+            // account by its Message-ID sorted them all, to keep a few.
             let mut q = db.prepare_cached(&format!(
-                "SELECT id FROM (
-                    SELECT id, json_extract(data,'$.unread') AS unread,
-                           ROW_NUMBER() OVER (PARTITION BY {LISTED_ONCE} ORDER BY date DESC, id DESC) AS n
-                    FROM messages WHERE account=?1 AND {rows}
-                 ) WHERE n=1 AND unread ORDER BY id"
+                "SELECT id FROM messages WHERE account=?1 AND {rows} AND json_extract(data,'$.unread')
+                   AND NOT EXISTS (
+                     SELECT 1 FROM messages o
+                     WHERE json_extract(messages.data,'$.message_id') <> ''
+                       AND json_extract(o.data,'$.message_id') = json_extract(messages.data,'$.message_id')
+                       AND o.account=?1
+                       AND (o.date > messages.date OR (o.date = messages.date AND o.id > messages.id))
+                       AND {inner})
+                 ORDER BY id",
+                inner = rows.replace("data", "o.data").replace("folder", "o.folder"),
             ))?;
             let ids = q
                 .query_map(params![account, mailbox.key()], |r| r.get(0))?
@@ -1235,14 +1574,18 @@ impl Store {
         let from = format!("{account}:{old}:");
         let to = format!("{account}:{new}:");
         let end = format!("{from}\u{10FFFF}");
-        let rekey = |id: &str| -> Option<String> { id.strip_prefix(&from).map(|rest| format!("{to}{rest}")) };
+        let rekey = |id: &str| -> Option<String> {
+            id.strip_prefix(&from).map(|rest| format!("{to}{rest}"))
+        };
         let (thread_from, thread_to) = (format!("t:{old}:"), format!("t:{new}:"));
         let mut db = self.write();
         let tx = db.transaction()?;
         // Messages: read whole (their JSON holds the id, folder and thread),
         // rewritten, and the source columns carried over untouched.
         let rows: Vec<(String, String)> = {
-            let mut q = tx.prepare("SELECT id, data FROM messages WHERE id >= ?2 AND id < ?3 AND account=?1")?;
+            let mut q = tx.prepare(
+                "SELECT id, data FROM messages WHERE id >= ?2 AND id < ?3 AND account=?1",
+            )?;
             q.query_map(params![account, from, end], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?
         };
@@ -1258,7 +1601,7 @@ impl Store {
                 m.set_thread_id(thread);
             }
             tx.execute(
-                "UPDATE messages SET id=?2, folder=?3, data=?4 WHERE id=?1",
+                "UPDATE messages SET id=?2, folder=?3, data=json_remove(?4,'$.body','$.html') WHERE id=?1",
                 params![id, next, m.mailbox().key(), serde_json::to_string(&m)?],
             )?;
         }
@@ -1266,14 +1609,19 @@ impl Store {
         // in their sightings (`mail_id`).
         for table in ["parcel_scan", "receipt_scan"] {
             let rows: Vec<(String, String)> = {
-                let mut q = tx.prepare(&format!("SELECT id, data FROM {table} WHERE id >= ?2 AND id < ?3 AND account=?1"))?;
+                let mut q = tx.prepare(&format!(
+                    "SELECT id, data FROM {table} WHERE id >= ?2 AND id < ?3 AND account=?1"
+                ))?;
                 q.query_map(params![account, from, end], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?
             };
             for (id, data) in rows {
                 let Some(next) = rekey(&id) else { continue };
                 let data = data.replace(&format!("\"{from}"), &format!("\"{to}"));
-                tx.execute(&format!("UPDATE {table} SET id=?2, data=?3 WHERE id=?1"), params![id, next, data])?;
+                tx.execute(
+                    &format!("UPDATE {table} SET id=?2, data=?3 WHERE id=?1"),
+                    params![id, next, data],
+                )?;
             }
         }
         // The folder's sync state (UIDVALIDITY, MODSEQ, …) moves with it.
@@ -1291,7 +1639,10 @@ impl Store {
             let mut d: Draft = serde_json::from_str(&data)?;
             if let Some(next) = rekey(&d.original) {
                 d.original = next;
-                tx.execute("UPDATE drafts SET data=?2 WHERE id=?1", params![id, serde_json::to_string(&d)?])?;
+                tx.execute(
+                    "UPDATE drafts SET data=?2 WHERE id=?1",
+                    params![id, serde_json::to_string(&d)?],
+                )?;
             }
         }
         // Changes queued offline replay against the new name, with the same
@@ -1302,7 +1653,8 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?
         };
         for (seq, data) in queued {
-            let mut change: crate::manage::backend::offline::QueuedChange = serde_json::from_str(&data)?;
+            let mut change: crate::manage::backend::offline::QueuedChange =
+                serde_json::from_str(&data)?;
             let mut touched = false;
             for m in &mut change.mails {
                 if let Some(next) = rekey(&m.id) {
@@ -1321,19 +1673,26 @@ impl Store {
                 touched = true;
             }
             if touched {
-                tx.execute("UPDATE offline_changes SET data=?2 WHERE seq=?1", params![seq, serde_json::to_string(&change)?])?;
+                tx.execute(
+                    "UPDATE offline_changes SET data=?2 WHERE seq=?1",
+                    params![seq, serde_json::to_string(&change)?],
+                )?;
             }
         }
         // Reading choices, keyed by (account, message id).
         let readings: Vec<(String, String)> = {
             let lo = format!("reading:[{},", serde_json::to_string(account)?);
             let hi = format!("{lo}\u{10FFFF}");
-            let mut q = tx.prepare("SELECT key, value FROM preferences WHERE key >= ?1 AND key < ?2")?;
+            let mut q =
+                tx.prepare("SELECT key, value FROM preferences WHERE key >= ?1 AND key < ?2")?;
             q.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?
         };
         for (key, value) in readings {
-            let Ok((acct, id)) = serde_json::from_str::<(String, String)>(&key["reading:".len()..]) else { continue };
+            let Ok((acct, id)) = serde_json::from_str::<(String, String)>(&key["reading:".len()..])
+            else {
+                continue;
+            };
             if let Some(next) = rekey(&id) {
                 tx.execute("DELETE FROM preferences WHERE key=?1", [&key])?;
                 tx.execute(
@@ -1346,10 +1705,16 @@ impl Store {
         let snooze_key = format!("snoozed:{account}");
         let snoozed: Option<String> = {
             use rusqlite::OptionalExtension;
-            tx.query_row("SELECT value FROM preferences WHERE key=?1", [&snooze_key], |r| r.get(0)).optional()?
+            tx.query_row(
+                "SELECT value FROM preferences WHERE key=?1",
+                [&snooze_key],
+                |r| r.get(0),
+            )
+            .optional()?
         };
         if let Some(value) = snoozed
-            && let Ok(mut list) = serde_json::from_str::<Vec<crate::manage::backend::snooze::Snoozed>>(&value)
+            && let Ok(mut list) =
+                serde_json::from_str::<Vec<crate::manage::backend::snooze::Snoozed>>(&value)
             && list.iter().any(|s| s.folder == old)
         {
             for s in &mut list {
@@ -1388,7 +1753,9 @@ impl Store {
         let mut db = self.write();
         let tx = db.transaction()?;
         let current: Option<String> = tx
-            .query_row("SELECT data FROM messages WHERE id=?1", [&read.id], |r| r.get(0))
+            .query_row("SELECT data FROM messages WHERE id=?1", [&read.id], |r| {
+                r.get(0)
+            })
             .optional()?;
         let Some(current) = current else {
             return Ok(None);
@@ -1413,10 +1780,7 @@ impl Store {
         let mut db = self.write();
         let tx = db.transaction()?;
         write_messages(&tx, std::slice::from_ref(mail))?;
-        tx.execute(
-            "UPDATE messages SET raw=NULL, source=?2 WHERE id=?1",
-            params![mail.id, pack(raw)?],
-        )?;
+        tx.execute(SAVE_SOURCE, params![mail.id, pack(raw)?])?;
         tx.commit()?;
         Ok(())
     }
@@ -1451,7 +1815,7 @@ impl Store {
         tx.execute("DELETE FROM messages WHERE account=?1 AND json_extract(data,'$.remote_folder')=?2 AND substr(id,1,?3)<>?4", params![account, remote, prefix.chars().count(), prefix])?;
         if *starred_only {
             let old: Vec<(String, String)> = {
-                let mut q = tx.prepare("SELECT id,data FROM messages WHERE account=?1 AND json_extract(data,'$.remote_folder')=?2 AND json_extract(data,'$.starred')")?;
+                let mut q = tx.prepare(&format!("SELECT id,{FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND json_extract(data,'$.remote_folder')=?2 AND json_extract(data,'$.starred')"))?;
                 q.query_map(params![account, remote], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?
             };
@@ -1470,7 +1834,8 @@ impl Store {
             };
             for id in old {
                 if !keep.contains(&id) {
-                    tx.prepare_cached("DELETE FROM messages WHERE id=?1")?.execute([id])?;
+                    tx.prepare_cached("DELETE FROM messages WHERE id=?1")?
+                        .execute([id])?;
                 }
             }
         }
@@ -1485,7 +1850,7 @@ impl Store {
     ) -> Result<Vec<crate::manage::subscriptions::Subscription>> {
         let db = self.read();
         let mut q = db.prepare(
-            "SELECT json_remove(data,'$.body','$.html') FROM messages WHERE account=?1 AND json_extract(data,'$.list_unsubscribe') IS NOT NULL",
+            "SELECT data FROM messages WHERE account=?1 AND json_extract(data,'$.list_unsubscribe') IS NOT NULL",
         )?;
         // Counted as read: every message from a list was held at once
         // before, tens of thousands in a large mailbox.
@@ -1564,7 +1929,13 @@ impl Store {
             let listed = self.scan_rows(account)?;
             self.parcels_in(account, &listed, model, &mut out)?;
         }
-        let ParcelsFound { found, mut to_download, scanned, looked_at, with_parcels } = out;
+        let ParcelsFound {
+            found,
+            mut to_download,
+            scanned,
+            looked_at,
+            with_parcels,
+        } = out;
         to_download.sort_by_key(|a| std::cmp::Reverse(a.0));
         Ok(ParcelScan {
             tracked: crate::manage::parcels::summarize(found),
@@ -1599,7 +1970,10 @@ impl Store {
             q.query_map([account], |r| {
                 let data: String = r.get(3)?;
                 let data = (data != "[]").then_some(data);
-                Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? != 0, r.get(2)?, data)))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    (r.get::<_, i64>(1)? != 0, r.get(2)?, data),
+                ))
             })?
             .collect::<rusqlite::Result<_>>()?
         };
@@ -1650,7 +2024,8 @@ impl Store {
                 && (row.date >= download_since || parcels::delivery_news(&row.subject))
                 && parcels::looks_like_shipping(&row.subject, &row.snippet, &row.from)
             {
-                out.to_download.push((row.date, account.to_owned(), row.id.clone()));
+                out.to_download
+                    .push((row.date, account.to_owned(), row.id.clone()));
             }
         }
         // In batches, so other work gets the cache in between. Each
@@ -1665,7 +2040,10 @@ impl Store {
                 let readable = serde_json::from_str::<Mail>(&data)
                     .ok()
                     .map(|mail| ParcelText::of(mail, raw.as_deref()));
-                let found = readable.as_ref().filter(|_| !with_model).map(|r| r.find(None));
+                let found = readable
+                    .as_ref()
+                    .filter(|_| !with_model)
+                    .map(|r| r.find(None));
                 (id, readable, found)
             });
             for (id, readable, found) in read {
@@ -1750,7 +2128,11 @@ impl Store {
             let listed = self.scan_rows(account)?;
             self.receipts_in(account, &listed, &mut out)?;
         }
-        let ReceiptsFound { found, mut to_download, scanned } = out;
+        let ReceiptsFound {
+            found,
+            mut to_download,
+            scanned,
+        } = out;
         to_download.sort_by_key(|a| std::cmp::Reverse(a.0));
         Ok(ReceiptScan {
             listed: crate::manage::receipts::summarize(found),
@@ -1759,19 +2141,27 @@ impl Store {
         })
     }
     /// `receipts` for one account, whose messages are `listed`, added to `out`.
-    fn receipts_in(&self, account: &str, listed: &[ScanRow], out: &mut ReceiptsFound) -> Result<()> {
+    fn receipts_in(
+        &self,
+        account: &str,
+        listed: &[ScanRow],
+        out: &mut ReceiptsFound,
+    ) -> Result<()> {
         use crate::manage::parcels::Sighting;
         use crate::manage::receipts::{self, MailText, Receipt};
         let download_since = chrono::Utc::now().timestamp() - PARCEL_DOWNLOAD_DAYS * 86_400;
         // As `parcels`: none kept for messages that hold no receipt.
         let cached: HashMap<String, (bool, i64, Option<String>)> = {
             let db = self.read();
-            let mut q = db
-                .prepare("SELECT id, state, version, data FROM receipt_scan WHERE account=?1")?;
+            let mut q =
+                db.prepare("SELECT id, state, version, data FROM receipt_scan WHERE account=?1")?;
             q.query_map([account], |r| {
                 let data: String = r.get(3)?;
                 let data = (data != "null").then_some(data);
-                Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? != 0, r.get(2)?, data)))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    (r.get::<_, i64>(1)? != 0, r.get(2)?, data),
+                ))
             })?
             .collect::<rusqlite::Result<_>>()?
         };
@@ -1779,8 +2169,7 @@ impl Store {
         let mut results: HashMap<String, Option<Receipt>> = HashMap::new();
         let mut unread: Vec<&ScanRow> = Vec::new();
         for row in listed {
-            if row.pending || matches!(row.folder(), Folder::Sent | Folder::Drafts | Folder::Junk)
-            {
+            if row.pending || matches!(row.folder(), Folder::Sent | Folder::Drafts | Folder::Junk) {
                 continue;
             }
             out.scanned += 1;
@@ -1789,7 +2178,8 @@ impl Store {
                 && row.date >= download_since
                 && receipts::worth_downloading(&row.subject, &from)
             {
-                out.to_download.push((row.date, account.to_owned(), row.id.clone()));
+                out.to_download
+                    .push((row.date, account.to_owned(), row.id.clone()));
             }
             match cached.get(&row.id) {
                 Some((state, v, data)) if *state == row.content && *v == RECEIPT_SCAN => {
@@ -1892,7 +2282,11 @@ impl Store {
         use rusqlite::OptionalExtension;
         Ok(self
             .read()
-            .query_row("SELECT generation FROM scan_generation WHERE account=?1", [account], |r| r.get(0))
+            .query_row(
+                "SELECT generation FROM scan_generation WHERE account=?1",
+                [account],
+                |r| r.get(0),
+            )
             .optional()?
             .unwrap_or(0))
     }
@@ -1906,14 +2300,34 @@ impl Store {
         &self,
         accounts: &[String],
         model: Option<&crate::manage::local_ai::parcel::Confirmer>,
-    ) -> Result<(Vec<crate::manage::parcels::Tracked>, Vec<crate::manage::receipts::Listed>)> {
+    ) -> Result<(
+        Vec<crate::manage::parcels::Tracked>,
+        Vec<crate::manage::receipts::Listed>,
+    )> {
         let version = Self::parcel_version(model);
         let mut parcels = Vec::new();
         let mut receipts = Vec::new();
+        // Summarized again only when something it summarizes changed, or
+        // an hour on (what's late depends on the time): each widget publish
+        // otherwise summarized every account's findings again.
+        let mut key: Vec<(String, i64)> = Vec::with_capacity(accounts.len());
         for account in accounts {
-            // Read before looking: a change while looking makes the next
-            // call look again.
-            let generation = self.scan_generation(account)?;
+            key.push((account.clone(), self.scan_generation(account)?));
+        }
+        let hour = chrono::Utc::now().timestamp() / 3600;
+        if let Some(kept) = self
+            .widget_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && kept.key == key
+            && kept.parcel_version == version
+            && kept.hour == hour
+        {
+            return Ok((kept.parcels.clone(), kept.receipts.clone()));
+        }
+        for (account, generation) in &key {
+            let generation = *generation;
             let kept = self
                 .widget_scans
                 .lock()
@@ -1921,7 +2335,9 @@ impl Store {
                 .get(account)
                 .filter(|k| k.generation == generation)
                 .cloned();
-            let parcels_kept = kept.as_ref().and_then(|k| (k.parcel_version == version).then(|| k.parcels.clone()));
+            let parcels_kept = kept
+                .as_ref()
+                .and_then(|k| (k.parcel_version == version).then(|| k.parcels.clone()));
             let receipts_kept = kept.as_ref().map(|k| k.receipts.clone());
             let (found_parcels, found_receipts) = match (parcels_kept, receipts_kept) {
                 (Some(p), Some(r)) => (p, r),
@@ -1943,50 +2359,72 @@ impl Store {
                             Arc::new(out.found)
                         }
                     };
-                    self.widget_scans.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                        account.clone(),
-                        WidgetScan { generation, parcel_version: version, parcels: p.clone(), receipts: r.clone() },
-                    );
+                    self.widget_scans
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(
+                            account.clone(),
+                            WidgetScan {
+                                generation,
+                                parcel_version: version,
+                                parcels: p.clone(),
+                                receipts: r.clone(),
+                            },
+                        );
                     (p, r)
                 }
             };
             parcels.extend(found_parcels.iter().cloned());
             receipts.extend(found_receipts.iter().cloned());
         }
-        Ok((crate::manage::parcels::summarize(parcels), crate::manage::receipts::summarize(receipts)))
+        let summary = (
+            crate::manage::parcels::summarize(parcels),
+            crate::manage::receipts::summarize(receipts),
+        );
+        *self
+            .widget_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(WidgetSummary {
+            key,
+            parcel_version: version,
+            hour,
+            parcels: summary.0.clone(),
+            receipts: summary.1.clone(),
+        });
+        Ok(summary)
     }
     /// An account's messages as `parcels` and `receipts` look through
     /// them, without their text.
     fn scan_rows(&self, account: &str) -> Result<Vec<ScanRow>> {
         #[cfg(test)]
-        self.scan_rows_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.scan_rows_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let db = self.read();
         let mut q = db.prepare(&format!(
             "SELECT id, json_extract(data,'$.folder'), json_extract(data,'$.remote_folder'), date, \
              coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.snippet'),''), \
              coalesce(json_extract(data,'$.from'),''), coalesce(json_extract(data,'$.sender'),''), \
              coalesce(json_extract(data,'$.message_id'),''), \
-             (json_type(data,'$.body')='text' OR coalesce(json_extract(data,'$.html'),'')!='' OR {DOWNLOADED}), \
+             (b.body IS NOT NULL OR coalesce(b.html,'')!='' OR {DOWNLOADED}), \
              coalesce(json_extract(data,'$.pending'),0) \
-             FROM messages WHERE account=?1"
+             FROM messages {BODIES} WHERE account=?1"
         ))?;
-        Ok(q
-            .query_map([account], |r| {
-                Ok(ScanRow {
-                    id: r.get(0)?,
-                    folder: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    remote: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    date: r.get(3)?,
-                    subject: r.get(4)?,
-                    snippet: r.get(5)?,
-                    from: r.get(6)?,
-                    sender: r.get(7)?,
-                    message_id: r.get(8)?,
-                    content: r.get::<_, i64>(9)? != 0,
-                    pending: r.get::<_, i64>(10)? != 0,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+        Ok(q.query_map([account], |r| {
+            Ok(ScanRow {
+                id: r.get(0)?,
+                folder: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                remote: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                date: r.get(3)?,
+                subject: r.get(4)?,
+                snippet: r.get(5)?,
+                from: r.get(6)?,
+                sender: r.get(7)?,
+                message_id: r.get(8)?,
+                content: r.get::<_, i64>(9)? != 0,
+                pending: r.get::<_, i64>(10)? != 0,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
     }
     /// The kept data and saved source of messages, by id: (id, data, raw,
     /// source), for `unpack`, handed to `each` a batch at a time. A batch
@@ -2004,14 +2442,16 @@ impl Store {
             let rows = {
                 let db = self.read();
                 let mut q = db.prepare_cached(&format!(
-                    "SELECT data, {SOURCE_COLUMNS} FROM messages WHERE id=?1"
+                    "SELECT {FULL_DATA}, {SOURCE_COLUMNS} FROM messages {SOURCES} {BODIES_ON} WHERE messages.id=?1"
                 ))?;
                 let mut rows = Vec::new();
                 let mut bytes = 0;
                 while rows.len() < max_rows && bytes < SOURCE_BATCH_BYTES {
                     let Some(id) = ids.next() else { break };
                     if let Some(r) = q
-                        .query_map([id], |r| Ok((r.get::<_, String>(0)?, source_columns(r, 1)?)))?
+                        .query_map([id], |r| {
+                            Ok((r.get::<_, String>(0)?, source_columns(r, 1)?))
+                        })?
                         .next()
                     {
                         let (data, (raw, source)) = r?;
@@ -2136,7 +2576,9 @@ impl Store {
         }
         // A tracking number is shaped like a code: package updates aren't
         // code mail.
-        let Kinds { codes, packages, .. } = &mut kinds;
+        let Kinds {
+            codes, packages, ..
+        } = &mut kinds;
         codes.retain(|id| !packages.contains(id));
         Ok(kinds)
     }
@@ -2146,10 +2588,12 @@ impl Store {
     pub fn subscription_mail(&self, account: &str, address: &str) -> Result<Vec<Mail>> {
         let db = self.read();
         let mut q = db.prepare(
-            "SELECT json_remove(data,'$.body','$.html') FROM messages WHERE account=?1 AND lower(trim(json_extract(data,'$.from')))=?2 AND json_extract(data,'$.list_unsubscribe') IS NOT NULL ORDER BY json_extract(data,'$.date') DESC",
+            "SELECT data FROM messages WHERE account=?1 AND lower(trim(json_extract(data,'$.from')))=?2 AND json_extract(data,'$.list_unsubscribe') IS NOT NULL ORDER BY date DESC, id DESC",
         )?;
         let mut out = Vec::new();
-        for row in q.query_map(params![account, address.trim().to_lowercase()], |r| r.get::<_, String>(0))? {
+        for row in q.query_map(params![account, address.trim().to_lowercase()], |r| {
+            r.get::<_, String>(0)
+        })? {
             if let Ok(mail) = serde_json::from_str::<Mail>(&row?)
                 && crate::manage::subscriptions::Subscription::of(&mail).is_some()
             {
@@ -2160,21 +2604,32 @@ impl Store {
     }
     /// The newest `limit` messages from `address` in `account` that offer
     /// to unsubscribe, newest first, each once, outside Junk and Trash.
-    pub fn subscription_messages(&self, account: &str, address: &str, limit: usize) -> Result<Vec<Mail>> {
+    pub fn subscription_messages(
+        &self,
+        account: &str,
+        address: &str,
+        limit: usize,
+    ) -> Result<Vec<Mail>> {
         let db = self.read();
         let mut q = db.prepare(
-            "SELECT json_remove(data,'$.body','$.html') FROM messages WHERE account=?1 AND lower(trim(json_extract(data,'$.from')))=?2 AND json_extract(data,'$.list_unsubscribe') IS NOT NULL ORDER BY json_extract(data,'$.date') DESC",
+            "SELECT data FROM messages WHERE account=?1 AND lower(trim(json_extract(data,'$.from')))=?2 AND json_extract(data,'$.list_unsubscribe') IS NOT NULL ORDER BY date DESC, id DESC",
         )?;
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
-        for row in q.query_map(params![account, address.trim().to_lowercase()], |r| r.get::<_, String>(0))? {
+        for row in q.query_map(params![account, address.trim().to_lowercase()], |r| {
+            r.get::<_, String>(0)
+        })? {
             let Ok(mail) = serde_json::from_str::<Mail>(&row?) else {
                 continue;
             };
             if crate::manage::subscriptions::Subscription::of(&mail).is_none() {
                 continue;
             }
-            let identity = if mail.message_id.is_empty() { mail.id.clone() } else { mail.message_id.clone() };
+            let identity = if mail.message_id.is_empty() {
+                mail.id.clone()
+            } else {
+                mail.message_id.clone()
+            };
             if seen.insert(identity) {
                 out.push(mail);
                 if out.len() == limit {
@@ -2203,8 +2658,13 @@ impl Store {
         };
         let key = mailbox.map_or_else(String::new, Mailbox::key);
         let db = self.read();
+        // The newest ids first, by the `with_attachments_date` index; only
+        // the rows kept are then read: sorting the rows themselves read
+        // every match's JSON, text and all, before the limit.
         let mut q = db.prepare(&format!(
-            "SELECT json_remove(data,'$.body','$.html') FROM messages WHERE account=?1 AND json_extract(data,'$.has_attachments') AND {which} ORDER BY date DESC, id DESC LIMIT ?3"
+            "SELECT data FROM messages WHERE id IN
+               (SELECT id FROM messages WHERE account=?1 AND json_extract(data,'$.has_attachments') AND {which} ORDER BY date DESC, id DESC LIMIT ?3)
+             ORDER BY date DESC, id DESC"
         ))?;
         let mut out = Vec::new();
         let mut unlisted = 0;
@@ -2230,7 +2690,11 @@ impl Store {
     /// The messages whose attachments' text (read by `index_attachments`)
     /// holds every one of `words`, each a phrase, its last word's start
     /// enough: up to `limit` of them, in any account.
-    pub fn attachment_text_matches(&self, words: &[String], limit: usize) -> Result<HashSet<String>> {
+    pub fn attachment_text_matches(
+        &self,
+        words: &[String],
+        limit: usize,
+    ) -> Result<HashSet<String>> {
         let Some(query) = fts_column_query("attachments", words) else {
             return Ok(HashSet::new());
         };
@@ -2257,8 +2721,12 @@ impl Store {
         let query = query.replace("\"*", "\"");
         let db = self.read();
         let mut q = db.prepare_cached(
-            "SELECT json_remove(m.data,'$.body','$.html') FROM message_text f JOIN message_text_ids t ON t.rid=f.rowid JOIN messages m ON m.id=t.id
-             WHERE message_text MATCH ?1 AND m.folder NOT IN ('drafts','junk','trash') ORDER BY m.date DESC, m.id DESC LIMIT ?2",
+            // The newest ids first, then only those rows read (as
+            // `attachment_mail`): a frequent sender has thousands.
+            "SELECT data FROM messages WHERE id IN
+               (SELECT m.id FROM message_text f JOIN message_text_ids t ON t.rid=f.rowid JOIN messages m ON m.id=t.id
+                WHERE message_text MATCH ?1 AND m.folder NOT IN ('drafts','junk','trash') ORDER BY m.date DESC, m.id DESC LIMIT ?2)
+             ORDER BY date DESC, id DESC",
         )?;
         // Some found are only near the address (another account's copy,
         // a similar address): a few more are read than are kept.
@@ -2268,7 +2736,9 @@ impl Store {
             let Ok(mail) = serde_json::from_str::<Mail>(row.get_ref(0)?.as_str()?) else {
                 continue;
             };
-            if accounts.contains(&mail.account) && crate::manage::attachments::involves(&mail, &address) {
+            if accounts.contains(&mail.account)
+                && crate::manage::attachments::involves(&mail, &address)
+            {
                 mails.push(mail);
             }
         }
@@ -2286,7 +2756,7 @@ impl Store {
         let ids: Vec<String> = {
             let db = self.read();
             let mut q = db.prepare(&format!(
-                "SELECT id FROM messages WHERE {DOWNLOADED} OR json_type(data,'$.body')='text' OR json_extract(data,'$.snippet')<>''"
+                "SELECT id FROM messages {BODIES} WHERE {DOWNLOADED} OR b.body IS NOT NULL OR json_extract(data,'$.snippet')<>''"
             ))?;
             q.query_map([], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?
@@ -2343,15 +2813,15 @@ impl Store {
             let mut db = self.write();
             let tx = db.transaction()?;
             for (id, body, snippet) in &updates {
-                match body {
-                    Some(body) => tx.prepare_cached("UPDATE messages SET data=json_set(data,'$.body',?2,'$.snippet',?3) WHERE id=?1")?.execute(
-                        params![id, body, snippet],
-                    )?,
-                    None => tx.execute(
-                        "UPDATE messages SET data=json_set(data,'$.snippet',?2) WHERE id=?1",
-                        params![id, snippet],
-                    )?,
-                };
+                // The text is in `message_bodies`; the preview in the row.
+                if let Some(body) = body {
+                    tx.prepare_cached("UPDATE message_bodies SET body=?2 WHERE id=?1")?
+                        .execute(params![id, body])?;
+                }
+                tx.prepare_cached(
+                    "UPDATE messages SET data=json_set(data,'$.snippet',?2) WHERE id=?1",
+                )?
+                .execute(params![id, snippet])?;
             }
             tx.commit()?;
             changed += updates.len();
@@ -2387,7 +2857,7 @@ impl Store {
             let rows: Vec<(String, Vec<u8>)> = {
                 let db = self.read();
                 let mut q = db.prepare(&format!(
-                    "SELECT {SOURCE_COLUMNS} FROM messages WHERE id=?1 AND json_extract(data,'$.list_unsubscribe') IS NULL"
+                    "SELECT {SOURCE_COLUMNS} FROM messages {SOURCES} WHERE messages.id=?1 AND json_extract(data,'$.list_unsubscribe') IS NULL"
                 ))?;
                 let mut rows = Vec::new();
                 for id in chunk {
@@ -2403,14 +2873,19 @@ impl Store {
             };
             let mut found = Vec::new();
             for (id, head) in rows {
-                if !head.windows(16).any(|w| w.eq_ignore_ascii_case(b"list-unsubscribe")) {
+                if !head
+                    .windows(16)
+                    .any(|w| w.eq_ignore_ascii_case(b"list-unsubscribe"))
+                {
                     continue;
                 }
                 let Ok((headers, _)) = mailparse::parse_headers(&head) else {
                     continue;
                 };
                 use mailparse::MailHeaderMap;
-                let header = headers.get_first_value("List-Unsubscribe").unwrap_or_default();
+                let header = headers
+                    .get_first_value("List-Unsubscribe")
+                    .unwrap_or_default();
                 if header.trim().is_empty() {
                     continue;
                 }
@@ -2443,7 +2918,7 @@ impl Store {
         let json: Option<String> = self
             .read()
             .query_row(
-                "SELECT data FROM messages WHERE json_extract(data,'$.message_id')=?1 ORDER BY date DESC LIMIT 1",
+                &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE json_extract(data,'$.message_id')=?1 ORDER BY date DESC LIMIT 1"),
                 [message_id],
                 |r| r.get(0),
             )
@@ -2456,7 +2931,7 @@ impl Store {
     pub fn copies_of(&self, account: &str, message_id: &str) -> Result<Vec<Mail>> {
         let db = self.read();
         let mut q = db.prepare_cached(
-            "SELECT data FROM messages WHERE json_extract(data,'$.message_id')=?2 AND account=?1 ORDER BY date DESC",
+            &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE json_extract(data,'$.message_id')=?2 AND account=?1 ORDER BY date DESC"),
         )?;
         let rows = q.query_map(params![account, message_id], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
@@ -2471,7 +2946,7 @@ impl Store {
     pub fn sent_between(&self, account: &str, from: i64, to: i64) -> Result<Vec<Mail>> {
         let db = self.read();
         let mut q = db.prepare_cached(
-            "SELECT data FROM messages WHERE account=?1 AND folder='sent' AND date BETWEEN ?2 AND ?3",
+            &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND folder='sent' AND date BETWEEN ?2 AND ?3"),
         )?;
         let rows = q.query_map(params![account, from, to], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
@@ -2508,9 +2983,11 @@ impl Store {
     ) -> Result<Vec<Mail>> {
         let db = self.read();
         let mut q = db.prepare_cached(
-            "SELECT data FROM messages WHERE account=?1 AND date>=?2 AND (instr(coalesce(json_extract(data,'$.references'),''),?3)>0 OR (?4<>'' AND json_extract(data,'$.thread_id')=?4))",
+            &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND date>=?2 AND (instr(coalesce(json_extract(data,'$.references'),''),?3)>0 OR (?4<>'' AND json_extract(data,'$.thread_id')=?4))"),
         )?;
-        let rows = q.query_map(params![account, since, message_id, thread], |r| r.get::<_, String>(0))?;
+        let rows = q.query_map(params![account, since, message_id, thread], |r| {
+            r.get::<_, String>(0)
+        })?;
         let mut out = Vec::new();
         for json in rows {
             if let Ok(m) = serde_json::from_str(&json?) {
@@ -2524,7 +3001,9 @@ impl Store {
         use rusqlite::OptionalExtension;
         Ok(self
             .read()
-            .prepare_cached(&format!("SELECT 1 FROM messages WHERE id=?1 AND {DOWNLOADED}"))?
+            .prepare_cached(&format!(
+                "SELECT 1 FROM messages WHERE id=?1 AND {DOWNLOADED}"
+            ))?
             .query_row([id], |_| Ok(()))
             .optional()?
             .is_some())
@@ -2550,11 +3029,17 @@ impl Store {
         let mut db = self.write();
         let tx = db.transaction()?;
         {
-            let mut q = tx.prepare_cached(
-                "UPDATE messages SET raw=(SELECT raw FROM messages WHERE id=?1), source=(SELECT source FROM messages WHERE id=?1) WHERE id=?2",
+            // `to` ends with what `from` has, nothing included.
+            let mut copy = tx.prepare_cached(
+                "INSERT INTO message_sources (id, raw, source) SELECT m.id, s.raw, s.source FROM messages m, message_sources s
+                 WHERE m.id=?2 AND s.id=?1 ON CONFLICT(id) DO UPDATE SET raw=excluded.raw, source=excluded.source",
+            )?;
+            let mut clear = tx.prepare_cached(
+                "DELETE FROM message_sources WHERE id=?2 AND NOT EXISTS (SELECT 1 FROM message_sources WHERE id=?1)",
             )?;
             for (from, to) in pairs {
-                q.execute(params![from, to])?;
+                copy.execute(params![from, to])?;
+                clear.execute(params![from, to])?;
             }
         }
         tx.commit()?;
@@ -2586,7 +3071,9 @@ impl Store {
         // SQLite's limit on bound parameters, with room.
         for chunk in ids.chunks(500) {
             let marks = vec!["?"; chunk.len()].join(",");
-            let mut q = db.prepare(&format!("SELECT data FROM messages WHERE id IN ({marks})"))?;
+            let mut q = db.prepare(&format!(
+                "SELECT {FULL_DATA} FROM messages {BODIES} WHERE id IN ({marks})"
+            ))?;
             let mut rows = q.query(rusqlite::params_from_iter(chunk.iter()))?;
             while let Some(row) = rows.next()? {
                 let mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
@@ -2599,7 +3086,11 @@ impl Store {
         use rusqlite::OptionalExtension;
         let json: Option<String> = self
             .read()
-            .query_row("SELECT data FROM messages WHERE id=?1", [id], |r| r.get(0))
+            .query_row(
+                &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE id=?1"),
+                [id],
+                |r| r.get(0),
+            )
             .optional()?;
         json.map(|s| serde_json::from_str(&s).map_err(Into::into))
             .transpose()
@@ -2622,7 +3113,8 @@ impl Store {
         let keep: std::collections::HashSet<_> = ids.iter().collect();
         for id in old {
             if !keep.contains(&id) {
-                tx.prepare_cached("DELETE FROM messages WHERE id=?1")?.execute([id])?;
+                tx.prepare_cached("DELETE FROM messages WHERE id=?1")?
+                    .execute([id])?;
             }
         }
         tx.commit()?;
@@ -2639,7 +3131,8 @@ impl Store {
         const BATCH_BYTES: u64 = 16 * 1024 * 1024;
         let ids: Vec<(String, u64)> = {
             let db = self.read();
-            let mut q = db.prepare("SELECT id, length(raw) FROM messages WHERE raw IS NOT NULL")?;
+            let mut q =
+                db.prepare("SELECT id, length(raw) FROM message_sources WHERE raw IS NOT NULL")?;
             q.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.max(0) as u64)))?
                 .collect::<rusqlite::Result<_>>()?
         };
@@ -2661,7 +3154,8 @@ impl Store {
         for chunk in &batches {
             let rows: Vec<(String, Vec<u8>)> = {
                 let db = self.read();
-                let mut q = db.prepare("SELECT raw FROM messages WHERE id=?1 AND raw IS NOT NULL")?;
+                let mut q =
+                    db.prepare("SELECT raw FROM message_sources WHERE id=?1 AND raw IS NOT NULL")?;
                 let mut rows = Vec::new();
                 for id in chunk {
                     if let Some(raw) = q.query_map([id], |r| r.get::<_, Vec<u8>>(0))?.next() {
@@ -2669,7 +3163,9 @@ impl Store {
                         let source = match raw.strip_prefix(LEGACY_PACKED) {
                             // Compressed already. A damaged one is left as it
                             // is (reading it says so), not moved.
-                            Some(packed) if inflate(packed, MAX_SOURCE, true).is_ok() => packed.to_vec(),
+                            Some(packed) if inflate(packed, MAX_SOURCE, true).is_ok() => {
+                                packed.to_vec()
+                            }
                             Some(_) => continue,
                             None => pack(&raw)?,
                         };
@@ -2682,7 +3178,7 @@ impl Store {
             let tx = db.transaction()?;
             for (id, source) in &rows {
                 // Unless it was saved again meanwhile (into `source`, then).
-                packed += tx.prepare_cached("UPDATE messages SET source=?2, raw=NULL WHERE id=?1 AND raw IS NOT NULL")?.execute(
+                packed += tx.prepare_cached("UPDATE message_sources SET source=?2, raw=NULL WHERE id=?1 AND raw IS NOT NULL")?.execute(
                     params![id, source],
                 )?;
             }
@@ -2715,7 +3211,8 @@ impl Store {
             while rows.next()?.is_some() {}
         }
         // The main database only, as in `set_encrypted`.
-        self.write().execute_batch("PRAGMA main.wal_checkpoint(TRUNCATE);")?;
+        self.write()
+            .execute_batch("PRAGMA main.wal_checkpoint(TRUNCATE);")?;
         Ok(())
     }
     /// Rebuilds a database made before free pages were given back, so that
@@ -2763,9 +3260,9 @@ impl Store {
             self.free_pages()?;
             return Ok(true);
         }
-        if let Err(e) =
-            db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA main.wal_checkpoint(TRUNCATE);")
-        {
+        if let Err(e) = db.execute_batch(
+            "PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA main.wal_checkpoint(TRUNCATE);",
+        ) {
             let week = 7 * 24 * 60 * 60;
             db.execute(PUT_PREFERENCE, params![RETRY, (now + week).to_string()])?;
             return Err(e).with_context(|| t!("manage-store-couldnt-compact-the-mail-cache"));
@@ -2777,13 +3274,30 @@ impl Store {
         let saved = self
             .read()
             .query_row(
-                &format!("SELECT {SOURCE_COLUMNS} FROM messages WHERE id=?1"),
+                "SELECT raw, source FROM message_sources WHERE id=?1",
                 [id],
                 |r| source_columns(r, 0),
             )
             .optional()?;
         match saved {
             Some((raw, source)) => unpack(raw, source),
+            None => Ok(None),
+        }
+    }
+    /// The first `limit` bytes of a message's saved source, at most: its
+    /// header section, without inflating the rest (up to `MAX_SOURCE`).
+    pub fn raw_head(&self, id: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+        use rusqlite::OptionalExtension;
+        let saved = self
+            .read()
+            .query_row(
+                "SELECT raw, source FROM message_sources WHERE id=?1",
+                [id],
+                |r| source_columns(r, 0),
+            )
+            .optional()?;
+        match saved {
+            Some((raw, source)) => unpack_head(raw, source, limit),
             None => Ok(None),
         }
     }
@@ -2805,7 +3319,11 @@ impl Store {
         }
         let mut db = self.write();
         let tx = db.transaction()?;
-        let lowest: i64 = tx.query_row("SELECT COALESCE(MIN(seq), 1) FROM offline_changes", [], |r| r.get(0))?;
+        let lowest: i64 = tx.query_row(
+            "SELECT COALESCE(MIN(seq), 1) FROM offline_changes",
+            [],
+            |r| r.get(0),
+        )?;
         // Numbers below every row's, in order (`seq` may go below 1).
         let first = lowest - older.len() as i64;
         for (i, (data, messages)) in older.iter().enumerate() {
@@ -2820,7 +3338,9 @@ impl Store {
     /// `account`'s queued changes, oldest first: (its number, JSON).
     pub fn queued_changes(&self, account: &str) -> Result<Vec<(i64, String)>> {
         let db = self.read();
-        let mut q = db.prepare_cached("SELECT seq, data FROM offline_changes WHERE account=?1 ORDER BY seq")?;
+        let mut q = db.prepare_cached(
+            "SELECT seq, data FROM offline_changes WHERE account=?1 ORDER BY seq",
+        )?;
         let rows = q
             .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
@@ -2839,7 +3359,8 @@ impl Store {
     }
     /// Takes a queued change off the queue (sent, or let go).
     pub fn dequeue_change(&self, seq: i64) -> Result<()> {
-        self.write().execute("DELETE FROM offline_changes WHERE seq=?1", [seq])?;
+        self.write()
+            .execute("DELETE FROM offline_changes WHERE seq=?1", [seq])?;
         Ok(())
     }
     /// Whether message `id`'s source is saved here, without reading it (a
@@ -2858,10 +3379,10 @@ impl Store {
     }
     pub fn save_raw(&self, id: &str, raw: &[u8]) -> Result<()> {
         let source = pack(raw)?;
-        self.db.lock().unwrap().execute(
-            "UPDATE messages SET raw=NULL, source=?2 WHERE id=?1",
-            params![id, source],
-        )?;
+        self.db
+            .lock()
+            .unwrap()
+            .execute(SAVE_SOURCE, params![id, source])?;
         Ok(())
     }
     /// `save_raw` and, where given, the message's row brought up to date
@@ -2871,12 +3392,45 @@ impl Store {
         let source = pack(raw)?;
         let mut db = self.write();
         let tx = db.transaction()?;
-        tx.execute("UPDATE messages SET raw=NULL, source=?2 WHERE id=?1", params![id, source])?;
+        tx.execute(SAVE_SOURCE, params![id, source])?;
         if let Some(row) = row {
             write_messages(&tx, std::slice::from_ref(row))?;
         }
         tx.commit()?;
         Ok(())
+    }
+    /// `save_raw_with` for a batch of downloaded messages, in one
+    /// transaction: each compressed first, before the writer is taken.
+    pub fn save_raws(&self, items: &[(&str, &[u8], Option<Mail>)]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let packed: Vec<(&str, Vec<u8>, Option<&Mail>)> = items
+            .iter()
+            .map(|(id, raw, row)| Ok((*id, pack(raw)?, row.as_ref())))
+            .collect::<Result<_>>()?;
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        for (id, source, row) in &packed {
+            tx.execute(SAVE_SOURCE, params![id, source])?;
+            if let Some(row) = row {
+                write_messages(&tx, std::slice::from_ref(*row))?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    /// A batch of downloaded sources (and their rows) to save together:
+    /// `SourceBatch::push` each as it downloads; they are saved in one
+    /// transaction once `SOURCE_BATCH_BYTES` of them are held, and the rest
+    /// when the batch is finished or dropped (a download failing midway
+    /// keeps those before it, as saving each at once did).
+    pub fn source_batch(&self) -> SourceBatch<'_> {
+        SourceBatch {
+            store: self,
+            items: Vec::new(),
+            bytes: 0,
+        }
     }
     /// One accepted remote command is one local transaction. Earlier confirmed
     /// groups remain committed if a later mailbox rejects a bulk operation.
@@ -2905,7 +3459,7 @@ impl Store {
     ) -> Result<Vec<Mail>> {
         let db = self.read();
         let mut q = db.prepare(&format!(
-            "SELECT data FROM messages WHERE account=?1 AND {NOT_DOWNLOADED} AND date >= ?4
+            "SELECT {FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND {NOT_DOWNLOADED} AND date >= ?4
              AND json_extract(data,'$.size') <= ?2 ORDER BY date DESC, id DESC LIMIT ?3"
         ))?;
         q.query_map(params![account, max_size, limit, since], |r| {
@@ -2956,7 +3510,9 @@ impl Store {
                  AND {GMAIL_ID}=?2 AND {DOWNLOADED} LIMIT 1"
             ))?;
             let wanted = missing
-                .query_map([account], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                .query_map([account], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut pairs = Vec::new();
             for (id, gmail_id) in wanted {
@@ -2977,8 +3533,8 @@ impl Store {
         let mut filled = 0;
         {
             let mut copy = tx.prepare(&format!(
-                "UPDATE messages SET (raw, source)=(SELECT raw, source FROM messages WHERE id=?2)
-                 WHERE id=?1 AND {NOT_DOWNLOADED}"
+                "INSERT INTO message_sources (id, raw, source) SELECT m.id, s.raw, s.source FROM messages m, message_sources s
+                 WHERE m.id=?1 AND m.{NOT_DOWNLOADED} AND s.id=?2 ON CONFLICT(id) DO NOTHING"
             ))?;
             for (id, from) in &pairs {
                 filled += copy.execute(params![id, from])?;
@@ -3000,7 +3556,7 @@ impl Store {
             .read()
             .query_row(
                 &format!(
-                    "SELECT {SOURCE_COLUMNS} FROM messages WHERE account=?1 AND {DOWNLOADED}
+                    "SELECT {SOURCE_COLUMNS} FROM messages {SOURCES} WHERE account=?1 AND {DOWNLOADED}
                      AND {EMAIL_ID} <> '' AND {EMAIL_ID}=?2 LIMIT 1"
                 ),
                 params![account, email_id],
@@ -3022,7 +3578,7 @@ impl Store {
             .read()
             .query_row(
                 &format!(
-                    "SELECT {SOURCE_COLUMNS} FROM messages WHERE account=?1 AND {DOWNLOADED}
+                    "SELECT {SOURCE_COLUMNS} FROM messages {SOURCES} WHERE account=?1 AND {DOWNLOADED}
                      AND {GMAIL_ID} > 0 AND {GMAIL_ID}=?2 LIMIT 1"
                 ),
                 params![account, gmail_id as i64],
@@ -3116,8 +3672,12 @@ impl Store {
             let id = format!("{prefix}{uid}");
             let data: Option<String> = {
                 use rusqlite::OptionalExtension;
-                tx.query_row("SELECT data FROM messages WHERE id=?1", [&id], |r| r.get(0))
-                    .optional()?
+                tx.query_row(
+                    &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE id=?1"),
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?
             };
             if let Some(data) = data {
                 let mut mail: Mail = serde_json::from_str(&data)?;
@@ -3164,8 +3724,12 @@ impl Store {
         for (id, thread) in ids {
             let data: Option<String> = {
                 use rusqlite::OptionalExtension;
-                tx.query_row("SELECT data FROM messages WHERE id=?1", [id], |r| r.get(0))
-                    .optional()?
+                tx.query_row(
+                    &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE id=?1"),
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?
             };
             if let Some(data) = data {
                 let mut mail: Mail = serde_json::from_str(&data)?;
@@ -3192,7 +3756,34 @@ impl Store {
         Ok(())
     }
     /// The labels on an account's cached mail, sorted.
+    ///
+    /// Kept while the account's messages don't change (`list_revision`):
+    /// finding them reads every message's JSON. `cached_labels` gives what
+    /// was found without reading.
     pub fn labels(&self, account: &str) -> Result<Vec<String>> {
+        let revision = self.list_revision(account);
+        if let Some(labels) = self.cached_labels(account) {
+            return Ok(labels);
+        }
+        let found = self.read_labels(account)?;
+        self.labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(account.to_owned(), (revision, found.clone()));
+        Ok(found)
+    }
+    /// The account's labels if `labels` found them since its messages last
+    /// changed: no query, for the interface's thread.
+    pub fn cached_labels(&self, account: &str) -> Option<Vec<String>> {
+        let revision = self.list_revision(account);
+        self.labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(account)
+            .filter(|(seen, _)| *seen == revision)
+            .map(|(_, labels)| labels.clone())
+    }
+    fn read_labels(&self, account: &str) -> Result<Vec<String>> {
         let db = self.read();
         let mut q = db.prepare(
             "SELECT DISTINCT l.value FROM messages, json_each(json_extract(messages.data,'$.labels')) AS l
@@ -3278,7 +3869,10 @@ impl Store {
         Ok(out)
     }
     /// Keeps `looks` (see `looks`), in one write.
-    pub fn save_looks(&self, looks: &[(String, u64, crate::manage::categories::Content)]) -> Result<()> {
+    pub fn save_looks(
+        &self,
+        looks: &[(String, u64, crate::manage::categories::Content)],
+    ) -> Result<()> {
         if looks.is_empty() {
             return Ok(());
         }
@@ -3343,7 +3937,9 @@ impl Store {
         use rusqlite::OptionalExtension;
         let data: Option<String> = self
             .write()
-            .query_row("DELETE FROM drafts WHERE id=?1 RETURNING data", [id], |r| r.get(0))
+            .query_row("DELETE FROM drafts WHERE id=?1 RETURNING data", [id], |r| {
+                r.get(0)
+            })
             .optional()?;
         Ok(match data {
             Some(data) => Some(serde_json::from_str(&data)?),
@@ -3356,6 +3952,13 @@ impl Store {
             .unwrap()
             .execute("DELETE FROM drafts WHERE id=?1", [id])?;
         Ok(())
+    }
+    /// A number that changes whenever a preference may have: compared with
+    /// one taken before, whether anything read from them must be read
+    /// again. Costs no query.
+    pub fn preference_revision(&self) -> u64 {
+        self.preference_changes
+            .load(std::sync::atomic::Ordering::Acquire)
     }
     pub fn preference(&self, key: &str) -> Option<String> {
         if let Some(value) = self
@@ -3376,16 +3979,14 @@ impl Store {
     /// Writes a preference now, after any set to be written soon.
     pub fn set_preference(&self, key: &str, value: &str) -> Result<()> {
         self.flush();
-        self.write().execute(
-            PUT_PREFERENCE,
-            params![key, value],
-        )?;
+        self.write().execute(PUT_PREFERENCE, params![key, value])?;
         Ok(())
     }
     /// Removes a preference, after any set to be written soon.
     pub fn remove_preference(&self, key: &str) -> Result<()> {
         self.flush();
-        self.write().execute("DELETE FROM preferences WHERE key=?1", [key])?;
+        self.write()
+            .execute("DELETE FROM preferences WHERE key=?1", [key])?;
         Ok(())
     }
     /// Sets a preference without waiting for the cache, which a long
@@ -3401,6 +4002,9 @@ impl Store {
             state.pending.insert(key.to_owned(), value.to_owned());
             ticket
         };
+        // It reads back changed from now.
+        self.preference_changes
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let sent = self
             .pref_tx
             .lock()
@@ -3433,7 +4037,10 @@ impl Store {
             }
             if !state.busy(key) {
                 return match state.failed.get(key) {
-                    Some(why) => Err(anyhow::anyhow!(t!("manage-store-couldnt-save-this-setting", why = why))),
+                    Some(why) => Err(anyhow::anyhow!(t!(
+                        "manage-store-couldnt-save-this-setting",
+                        why = why
+                    ))),
                     None => Ok(()),
                 };
             }
@@ -3479,7 +4086,10 @@ fn remove_database_files(file: &Path) {
 impl Drop for Store {
     fn drop(&mut self) {
         // Closing the channel ends the writer once the queue is written.
-        self.pref_tx.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.pref_tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(thread) = self
             .pref_thread
             .lock()
@@ -3501,11 +4111,30 @@ impl Drop for Store {
 //
 // Builds of this change before the column was added kept the compressed
 // source in `raw` behind `LEGACY_PACKED`; those still read, and are moved.
+//
+// Both columns are in `message_sources`, one row per downloaded message,
+// not in `messages` (see `move_sources`); `messages.downloaded` says
+// which have one.
 
-/// Saved sources' columns, in the order `unpack` and `unpack_head` take them.
-const SOURCE_COLUMNS: &str = "raw, source";
+/// A `messages` row's JSON with its text and HTML put back from
+/// `message_bodies` (joined with `BODIES`), as the whole message reads.
+const FULL_DATA: &str = "CASE WHEN b.body IS NULL AND b.html IS NULL THEN messages.data ELSE json_set(messages.data,'$.body',b.body,'$.html',b.html) END";
+/// `messages` rows' text and HTML, as `b`, for `FULL_DATA`. `USING`, so an
+/// unqualified `id` still names the message's.
+const BODIES: &str = "LEFT JOIN message_bodies b USING (id)";
+/// The same, joined after another table (`SOURCES`), by `messages.id`.
+const BODIES_ON: &str = "LEFT JOIN message_bodies b ON b.id=messages.id";
+/// Saved sources' columns, in the order `unpack` and `unpack_head` take
+/// them, of `message_sources` joined as `s` (`SOURCES`).
+const SOURCE_COLUMNS: &str = "s.raw, s.source";
+/// `messages` rows' saved sources, as `s`.
+const SOURCES: &str = "LEFT JOIN message_sources s ON s.id=messages.id";
+/// Saves message ?1's source, compressed (?2), if the message is cached.
+const SAVE_SOURCE: &str =
+    "INSERT INTO message_sources (id, raw, source) SELECT id, NULL, ?2 FROM messages WHERE id=?1
+     ON CONFLICT(id) DO UPDATE SET raw=NULL, source=excluded.source";
 /// The rows whose source has been downloaded.
-const DOWNLOADED: &str = "(raw IS NOT NULL OR source IS NOT NULL)";
+const DOWNLOADED: &str = "downloaded<>0";
 /// How messages are read for parcels (see `Store::parcels`): what was
 /// found by an earlier way is found again. Raise it whenever `parcels`
 /// finds differently, or the Summary keeps the old findings.
@@ -3550,27 +4179,90 @@ pub struct ParcelScan {
 /// message id), and the messages looked at.
 #[derive(Default)]
 struct ParcelsFound {
-    found: Vec<(crate::manage::parcels::Parcel, crate::manage::parcels::Sighting)>,
+    found: Vec<(
+        crate::manage::parcels::Parcel,
+        crate::manage::parcels::Sighting,
+    )>,
     to_download: Vec<(i64, String, String)>,
     scanned: usize,
     looked_at: HashSet<String>,
     with_parcels: HashSet<String>,
 }
 
+/// See `Store::source_batch`.
+pub struct SourceBatch<'a> {
+    store: &'a Store,
+    items: Vec<(String, Vec<u8>, Option<Mail>)>,
+    bytes: usize,
+}
+impl SourceBatch<'_> {
+    pub fn push(&mut self, id: &str, raw: Vec<u8>, row: Option<Mail>) -> Result<()> {
+        self.bytes += raw.len();
+        self.items.push((id.to_owned(), raw, row));
+        if self.bytes >= SOURCE_BATCH_BYTES {
+            self.flush()?;
+        }
+        Ok(())
+    }
+    /// Saves what is held.
+    pub fn finish(mut self) -> Result<()> {
+        self.flush()
+    }
+    fn flush(&mut self) -> Result<()> {
+        let items = std::mem::take(&mut self.items);
+        self.bytes = 0;
+        let refs: Vec<(&str, &[u8], Option<Mail>)> = items
+            .iter()
+            .map(|(id, raw, row)| (id.as_str(), raw.as_slice(), row.clone()))
+            .collect();
+        self.store.save_raws(&refs)
+    }
+}
+impl Drop for SourceBatch<'_> {
+    fn drop(&mut self) {
+        if !self.items.is_empty()
+            && let Err(e) = self.flush()
+        {
+            eprintln!("Picacho: downloaded messages couldn't be saved: {e:#}");
+        }
+    }
+}
+
+/// What `Store::widget_scans` last summarized, and from what.
+struct WidgetSummary {
+    key: Vec<(String, i64)>,
+    parcel_version: i64,
+    hour: i64,
+    parcels: Vec<crate::manage::parcels::Tracked>,
+    receipts: Vec<crate::manage::receipts::Listed>,
+}
 /// What `Store::widget_scans` found in an account's mail, and the
 /// account's scan generation and the way of reading parcels then.
 #[derive(Clone)]
 struct WidgetScan {
     generation: i64,
     parcel_version: i64,
-    parcels: Arc<Vec<(crate::manage::parcels::Parcel, crate::manage::parcels::Sighting)>>,
-    receipts: Arc<Vec<(crate::manage::receipts::Receipt, crate::manage::parcels::Sighting)>>,
+    parcels: Arc<
+        Vec<(
+            crate::manage::parcels::Parcel,
+            crate::manage::parcels::Sighting,
+        )>,
+    >,
+    receipts: Arc<
+        Vec<(
+            crate::manage::receipts::Receipt,
+            crate::manage::parcels::Sighting,
+        )>,
+    >,
 }
 
 /// What `Store::receipts_in` found, added up over accounts.
 #[derive(Default)]
 struct ReceiptsFound {
-    found: Vec<(crate::manage::receipts::Receipt, crate::manage::parcels::Sighting)>,
+    found: Vec<(
+        crate::manage::receipts::Receipt,
+        crate::manage::parcels::Sighting,
+    )>,
     to_download: Vec<(i64, String, String)>,
     scanned: usize,
 }
@@ -3721,7 +4413,7 @@ fn fill_from(mail: &mut Mail, raw: Option<&[u8]>) {
 }
 /// The rows whose source hasn't been. Written exactly as the `downloaded`
 /// index has it, so that the download counts are read from the index.
-const NOT_DOWNLOADED: &str = "(raw IS NULL AND source IS NULL)";
+const NOT_DOWNLOADED: &str = "downloaded=0";
 /// A row's EMAILID, written exactly as the `email_id` index has it; queries
 /// ask for it `<> ''`, the index's condition, so SQLite uses it.
 const EMAIL_ID: &str = "json_extract(data,'$.email_id')";
@@ -3751,8 +4443,7 @@ fn virtual_listed(folder: Folder) -> Option<&'static str> {
 }
 /// What a virtual mailbox lists a message once by: its Message-ID, else its
 /// id (as `query_messages` does).
-const LISTED_ONCE: &str =
-    "CASE WHEN json_extract(data,'$.message_id') <> '' THEN json_extract(data,'$.message_id') ELSE id END";
+const LISTED_ONCE: &str = "CASE WHEN json_extract(data,'$.message_id') <> '' THEN json_extract(data,'$.message_id') ELSE id END";
 /// What earlier builds of this change put before a compressed source they
 /// kept in `raw`. No downloaded message starts with a NUL.
 const LEGACY_PACKED: &[u8] = b"\0PZ1";
@@ -3780,7 +4471,10 @@ fn pack(raw: &[u8]) -> Result<Vec<u8>> {
 /// just its first `limit` bytes.
 fn inflate(packed: &[u8], limit: u64, whole: bool) -> Result<Vec<u8>> {
     use std::io::Read;
-    let capacity = packed.len().saturating_mul(3).min(usize::try_from(limit).unwrap_or(usize::MAX));
+    let capacity = packed
+        .len()
+        .saturating_mul(3)
+        .min(usize::try_from(limit).unwrap_or(usize::MAX));
     let mut raw = Vec::with_capacity(capacity);
     flate2::read::DeflateDecoder::new(packed)
         .take(limit.saturating_add(u64::from(whole)))
@@ -3788,7 +4482,10 @@ fn inflate(packed: &[u8], limit: u64, whole: bool) -> Result<Vec<u8>> {
         .with_context(|| t!("manage-store-a-saved-message-source-is-damaged"))?;
     ensure!(
         !whole || raw.len() as u64 <= limit,
-        t!("manage-store-a-saved-message-source-is-damaged-2", limit = limit)
+        t!(
+            "manage-store-a-saved-message-source-is-damaged-2",
+            limit = limit
+        )
     );
     Ok(raw)
 }
@@ -3821,14 +4518,104 @@ fn unpack(raw: Option<Vec<u8>>, source: Option<Vec<u8>>) -> Result<Option<Vec<u8
 /// A row's whole saved source for a background scan, or `None` when it
 /// can't be read or is larger than `MAX_SCAN_SOURCE`.
 fn unpack_scan(raw: Option<Vec<u8>>, source: Option<Vec<u8>>) -> Option<Vec<u8>> {
-    read_source(raw, source, MAX_SCAN_SOURCE, true).ok().flatten()
+    read_source(raw, source, MAX_SCAN_SOURCE, true)
+        .ok()
+        .flatten()
 }
 /// The first `limit` bytes of a row's saved source (its headers come first).
-fn unpack_head(raw: Option<Vec<u8>>, source: Option<Vec<u8>>, limit: u64) -> Result<Option<Vec<u8>>> {
+fn unpack_head(
+    raw: Option<Vec<u8>>,
+    source: Option<Vec<u8>>,
+    limit: u64,
+) -> Result<Option<Vec<u8>>> {
     read_source(raw, source, limit, false)
 }
+/// Moves sources kept in `messages` (by builds from before
+/// `message_sources`) into `message_sources`, in place of any there (the
+/// one in `messages` is the later), a batch at a time. Each source is read
+/// out first and its row emptied and marked `downloaded` in one write, so
+/// the row, source and all, isn't written twice. Returns how many moved.
+fn move_sources(db: &mut Connection) -> Result<usize> {
+    // As `pack_saved_sources`: a few large sources per batch at most.
+    const BATCH_BYTES: usize = 16 * 1024 * 1024;
+    let mut moved = 0;
+    loop {
+        let tx = db.transaction()?;
+        let mut rows = Vec::new();
+        {
+            // Word for word the `legacy_sources` index's condition.
+            let mut q = tx.prepare_cached(
+                "SELECT id, raw, source FROM messages WHERE raw IS NOT NULL OR source IS NOT NULL LIMIT 50",
+            )?;
+            let mut found = q.query([])?;
+            let mut bytes = 0;
+            while bytes < BATCH_BYTES
+                && let Some(r) = found.next()?
+            {
+                let (id, (raw, source)): (String, _) = (r.get(0)?, source_columns(r, 1)?);
+                bytes += raw.as_ref().map_or(0, Vec::len) + source.as_ref().map_or(0, Vec::len);
+                rows.push((id, raw, source));
+            }
+        }
+        if rows.is_empty() {
+            break;
+        }
+        for (id, raw, source) in &rows {
+            tx.prepare_cached(
+                "UPDATE messages SET raw=NULL, source=NULL, downloaded=1 WHERE id=?1",
+            )?
+            .execute([id])?;
+            tx.prepare_cached(
+                "INSERT INTO message_sources (id, raw, source) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET raw=excluded.raw, source=excluded.source",
+            )?
+            .execute(params![id, raw, source])?;
+        }
+        tx.commit()?;
+        moved += rows.len();
+    }
+    Ok(moved)
+}
+/// Moves messages' text and HTML out of their rows' JSON into
+/// `message_bodies` (see `Store::open`), a range of rows at a time, each in
+/// one transaction. Returns how many rows had any.
+fn move_bodies(db: &mut Connection) -> Result<usize> {
+    const RANGE: i64 = 1000;
+    let (first, last): (Option<i64>, Option<i64>) =
+        db.query_row("SELECT min(rowid), max(rowid) FROM messages", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let (Some(first), Some(last)) = (first, last) else {
+        return Ok(0);
+    };
+    let has = "(json_type(data,'$.body') IS NOT NULL OR json_type(data,'$.html') IS NOT NULL)";
+    let mut moved = 0;
+    let mut from = first - 1;
+    while from < last {
+        let to = from + RANGE;
+        let tx = db.transaction()?;
+        tx.execute(
+            "INSERT INTO message_bodies (id, body, html)
+                 SELECT id,
+                        CASE WHEN json_type(data,'$.body')='text' THEN json_extract(data,'$.body') END,
+                        CASE WHEN json_type(data,'$.html')='text' THEN json_extract(data,'$.html') END
+                 FROM messages WHERE rowid>?1 AND rowid<=?2 AND (json_type(data,'$.body')='text' OR json_type(data,'$.html')='text')
+                 ON CONFLICT(id) DO UPDATE SET body=excluded.body, html=excluded.html",
+            params![from, to],
+        )?;
+        moved += tx.execute(
+            &format!("UPDATE messages SET data=json_remove(data,'$.body','$.html') WHERE rowid>?1 AND rowid<=?2 AND {has}"),
+            params![from, to],
+        )?;
+        tx.commit()?;
+        from = to;
+    }
+    Ok(moved)
+}
 /// The source columns of a row read with `SOURCE_COLUMNS` from `first` on.
-fn source_columns(r: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
+/// A saved source's two columns (`raw`, `source`), as read.
+type SourceColumnsRead = (Option<Vec<u8>>, Option<Vec<u8>>);
+fn source_columns(r: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<SourceColumnsRead> {
     Ok((r.get(first)?, r.get(first + 1)?))
 }
 
@@ -3843,10 +4630,7 @@ fn write_preferences(db: &Mutex<Connection>, queue: &PrefQueue, rx: mpsc::Receiv
         let db = db.lock().unwrap_or_else(|e| e.into_inner());
         let db = db.unchecked_transaction()?;
         for (key, value) in batch {
-            db.execute(
-                PUT_PREFERENCE,
-                params![key, value],
-            )?;
+            db.execute(PUT_PREFERENCE, params![key, value])?;
         }
         db.commit()?;
         Ok(())
@@ -3892,7 +4676,16 @@ fn write_preferences(db: &Mutex<Connection>, queue: &PrefQueue, rx: mpsc::Receiv
 const SECRET_SERVICE: &str = "com.pinal.native-mail";
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn secret_entry(id: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(SECRET_SERVICE, id).with_context(|| t!("manage-store-cannot-access-the-system-keychain"))
+    // Inside Flatpak: the Secret portal's keyring, not the host's whole
+    // Secret Service (`portal_keyring`).
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if crate::manage::portal_keyring::sandboxed() {
+        return Ok(keyring::Entry {
+            inner: crate::manage::portal_keyring::entry(SECRET_SERVICE, id),
+        });
+    }
+    keyring::Entry::new(SECRET_SERVICE, id)
+        .with_context(|| t!("manage-store-cannot-access-the-system-keychain"))
 }
 /// iOS keeps credentials in the app's own Keychain (Protected Data); Android
 /// keeps them in the app's SharedPreferences, encrypted with a key held by the
@@ -3911,9 +4704,13 @@ pub fn secret_entry(id: &str) -> Result<keyring_core::Entry> {
                 .map_err(|e| e.to_string())
         });
     if let Err(e) = &*STORE {
-        anyhow::bail!(t!("manage-store-cannot-access-the-system-keychain-2", error = e));
+        anyhow::bail!(t!(
+            "manage-store-cannot-access-the-system-keychain-2",
+            error = e
+        ));
     }
-    keyring_core::Entry::new(SECRET_SERVICE, id).with_context(|| t!("manage-store-cannot-access-the-system-keychain"))
+    keyring_core::Entry::new(SECRET_SERVICE, id)
+        .with_context(|| t!("manage-store-cannot-access-the-system-keychain"))
 }
 pub fn read_secret(id: &str) -> Result<Secret> {
     serde_json::from_str(
@@ -3933,7 +4730,10 @@ pub fn read_secret_text(id: &str) -> Result<Option<String>> {
         return Ok(None);
     };
     // Kept in parts (see `write_secret_text`): the rest are `id#1`, `id#2`…
-    let Some(parts) = first.strip_prefix(SPLIT).and_then(|n| n.parse::<usize>().ok()) else {
+    let Some(parts) = first
+        .strip_prefix(SPLIT)
+        .and_then(|n| n.parse::<usize>().ok())
+    else {
         return Ok(Some(first));
     };
     let mut text = String::new();
@@ -3949,8 +4749,9 @@ fn read_one_secret(id: &str) -> Result<Option<String>> {
     match secret_entry(id)?.get_password() {
         Ok(text) => Ok(Some(text)),
         Err(KeychainError::NoEntry) => Ok(None),
-        Err(e) => Err(anyhow::Error::new(e)
-            .context(t!("manage-store-the-keychain-entry-is-locked-or"))),
+        Err(e) => {
+            Err(anyhow::Error::new(e).context(t!("manage-store-the-keychain-entry-is-locked-or")))
+        }
     }
 }
 /// What begins an entry kept in parts, followed by how many there are.
@@ -4004,11 +4805,18 @@ fn remove_parts_after(id: &str, kept: usize) {
         }
     }
 }
-/// Removes a keychain entry; one that isn't there is already removed.
+/// Removes a keychain entry; one that isn't there is already removed. With
+/// it go the parts a long one was written in (`write_secret_text`): left,
+/// they kept most of the secret (an OpenPGP keyring) in the keychain.
 pub fn delete_secret(id: &str) -> Result<()> {
     match secret_entry(id)?.delete_credential() {
-        Ok(()) | Err(KeychainError::NoEntry) => Ok(()),
-        Err(e) => Err(anyhow::Error::new(e).context(t!("manage-store-could-not-remove-a-keychain-entry"))),
+        Ok(()) | Err(KeychainError::NoEntry) => {
+            remove_parts_after(id, 0);
+            Ok(())
+        }
+        Err(e) => {
+            Err(anyhow::Error::new(e).context(t!("manage-store-could-not-remove-a-keychain-entry")))
+        }
     }
 }
 pub fn write_secret(id: &str, s: &Secret) -> Result<()> {
@@ -4026,23 +4834,107 @@ mod tests {
         Ok((p, s))
     }
 
+    /// Messages' text lives in `message_bodies`, not their rows' JSON: a
+    /// flag changed rewrites a small row; whole messages read it back; it
+    /// is searched; and a database from before has it moved over on open,
+    /// still found by its words.
+    #[test]
+    fn message_text_is_kept_apart_from_its_row() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let mut m = Mail {
+            id: "a:1".into(),
+            account: "a".into(),
+            folder: Folder::Inbox,
+            subject: "Hello".into(),
+            body: Some("The quokka report is attached.".into()),
+            html: Some("<p>The quokka report</p>".into()),
+            date: 5,
+            unread: true,
+            ..Mail::default()
+        };
+        store.save_messages(std::slice::from_ref(&m))?;
+        let data: String =
+            store
+                .read()
+                .query_row("SELECT data FROM messages WHERE id='a:1'", [], |r| r.get(0))?;
+        assert!(!data.contains("quokka"), "{data}");
+        let read = store.message("a:1")?.unwrap();
+        assert_eq!(
+            (read.body.as_deref(), read.html.as_deref()),
+            (m.body.as_deref(), m.html.as_deref())
+        );
+        assert!(store.summaries("a", Folder::Inbox)?[0].body.is_none());
+        assert_eq!(
+            store.search_texts(&words(&["quokka"]), &[], 10)?,
+            vec!["a:1".to_string()]
+        );
+        // A flag: the text stays.
+        m.unread = false;
+        store.save_messages(std::slice::from_ref(&m))?;
+        assert_eq!(store.message("a:1")?.unwrap().body, m.body);
+        // The text changed: searched by its new words.
+        m.body = Some("Now about wombats.".into());
+        store.save_messages(std::slice::from_ref(&m))?;
+        assert!(store.search_texts(&words(&["quokka"]), &[], 10)?.is_empty());
+        assert_eq!(
+            store.search_texts(&words(&["wombats"]), &[], 10)?,
+            vec!["a:1".to_string()]
+        );
+        // As an older build kept it: the text in the row.
+        store.write().execute_batch(
+            "UPDATE messages SET data=json_set(data,'$.body','Kept in the row, a numbat.','$.html',NULL) WHERE id='a:1';
+             DROP TABLE message_bodies;",
+        )?;
+        drop(store);
+        let store = Store::open(&p)?;
+        let data: String =
+            store
+                .read()
+                .query_row("SELECT data FROM messages WHERE id='a:1'", [], |r| r.get(0))?;
+        assert!(
+            !data.contains("numbat") && !data.contains("\"body\""),
+            "{data}"
+        );
+        assert_eq!(
+            store.message("a:1")?.unwrap().body.as_deref(),
+            Some("Kept in the row, a numbat.")
+        );
+        assert_eq!(
+            store.search_texts(&words(&["wombats"]), &[], 10)?,
+            vec!["a:1".to_string()]
+        );
+        // Gone with its message.
+        store.delete_ids("a", &["a:1".to_string()])?;
+        let left: i64 = store
+            .read()
+            .query_row("SELECT COUNT(*) FROM message_bodies", [], |r| r.get(0))?;
+        assert_eq!(left, 0);
+        drop(store);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+
     /// Starred and All Mail are counted, and their unread found, by the
     /// database as they list (each message once, by its newest copy), not
     /// by reading every message.
     #[test]
     fn virtual_mailboxes_count_as_they_list() -> Result<()> {
         let (p, store) = temp_store()?;
-        let mail = |id: &str, folder: Folder, message_id: &str, date: i64, unread: bool, starred: bool| Mail {
-            id: id.into(),
-            account: id.split(':').next().unwrap_or_default().into(),
-            folder,
-            message_id: message_id.into(),
-            date,
-            unread,
-            starred,
-            subject: id.into(),
-            ..Mail::default()
-        };
+        let mail =
+            |id: &str, folder: Folder, message_id: &str, date: i64, unread: bool, starred: bool| {
+                Mail {
+                    id: id.into(),
+                    account: id.split(':').next().unwrap_or_default().into(),
+                    folder,
+                    message_id: message_id.into(),
+                    date,
+                    unread,
+                    starred,
+                    subject: id.into(),
+                    ..Mail::default()
+                }
+            };
         store.save_messages(&[
             // One message under two labels: its newer copy is read.
             mail("a:inbox:1", Folder::Inbox, "<1@x>", 10, true, true),
@@ -4055,15 +4947,29 @@ mod tests {
         ])?;
         for folder in [Folder::Starred, Folder::All] {
             let listed = store.summaries("a", folder)?;
-            assert_eq!(store.count_messages("a", folder)?, listed.len(), "{folder:?}");
-            let mut unread: Vec<String> = listed.into_iter().filter(|m| m.unread).map(|m| m.id).collect();
+            assert_eq!(
+                store.count_messages("a", folder)?,
+                listed.len(),
+                "{folder:?}"
+            );
+            let mut unread: Vec<String> = listed
+                .into_iter()
+                .filter(|m| m.unread)
+                .map(|m| m.id)
+                .collect();
             unread.sort();
             assert_eq!(store.unread_ids("a", folder)?, unread, "{folder:?}");
         }
         assert_eq!(store.count_messages("a", Folder::Starred)?, 3);
         assert_eq!(store.count_messages("a", Folder::All)?, 4);
-        assert_eq!(store.unread_ids("a", Folder::All)?, ["a:inbox:2", "a:inbox:3"]);
-        assert_eq!(store.by_message_id("<2@x>")?.map(|m| m.id).as_deref(), Some("a:inbox:2"));
+        assert_eq!(
+            store.unread_ids("a", Folder::All)?,
+            ["a:inbox:2", "a:inbox:3"]
+        );
+        assert_eq!(
+            store.by_message_id("<2@x>")?.map(|m| m.id).as_deref(),
+            Some("a:inbox:2")
+        );
         drop(store);
         let _ = std::fs::remove_dir_all(p);
         Ok(())
@@ -4108,27 +5014,53 @@ mod tests {
         };
         let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         store.save_messages(&[mail("1", "Meet at the zanzibarquay at noon")])?;
-        store.save_raw("1", b"From: ana@example.com\r\n\r\nMeet at the zanzibarquay at noon\r\n")?;
+        store.save_raw(
+            "1",
+            b"From: ana@example.com\r\n\r\nMeet at the zanzibarquay at noon\r\n",
+        )?;
         store.set_preference("secretpref", "pinecone-value")?;
-        store.save_draft(&Draft { id: "d1".into(), account: "a".into(), ..Draft::default() })?;
+        store.save_draft(&Draft {
+            id: "d1".into(),
+            account: "a".into(),
+            ..Draft::default()
+        })?;
         store.set_preference_soon("queued", "still-written");
         assert!(!store.encrypted());
-        assert!(files_hold(&p, b"zanzibarquay")?, "a plain database holds its text as is");
+        assert!(
+            files_hold(&p, b"zanzibarquay")?,
+            "a plain database holds its text as is"
+        );
 
         store.set_encrypted(true)?;
         assert!(store.encrypted());
         assert!(vault::is_encrypted(&p.join(vault::DATABASE_FILE))?);
         assert!(!p.join(vault::CONVERTING_FILE).exists());
         // Everything is read as before, and written as before.
-        assert_eq!(store.message("1")?.and_then(|m| m.body).as_deref(), Some("Meet at the zanzibarquay at noon"));
+        assert_eq!(
+            store.message("1")?.and_then(|m| m.body).as_deref(),
+            Some("Meet at the zanzibarquay at noon")
+        );
         assert!(store.raw("1")?.is_some());
-        assert_eq!(store.search_texts(&words(&["zanzibarquay"]), &[], 10)?, vec!["1".to_string()]);
-        assert_eq!(store.preference("secretpref").as_deref(), Some("pinecone-value"));
+        assert_eq!(
+            store.search_texts(&words(&["zanzibarquay"]), &[], 10)?,
+            vec!["1".to_string()]
+        );
+        assert_eq!(
+            store.preference("secretpref").as_deref(),
+            Some("pinecone-value")
+        );
         assert_eq!(store.preference("queued").as_deref(), Some("still-written"));
-        assert!(store.drafts("a").is_ok_and(|d| d.iter().any(|d| d.id == "d1")));
+        assert!(
+            store
+                .drafts("a")
+                .is_ok_and(|d| d.iter().any(|d| d.id == "d1"))
+        );
         let before = store.list_revision("a");
         store.save_messages(&[mail("2", "A second note about the pinecone")])?;
-        assert!(store.list_revision("a") > before, "lists still hear of changes");
+        assert!(
+            store.list_revision("a") > before,
+            "lists still hear of changes"
+        );
         store.set_preference_soon("later", "written-encrypted");
         store.flush();
         store.free_pages()?;
@@ -4138,22 +5070,32 @@ mod tests {
         assert!(!files_hold(&p, b"SQLite format 3")?);
         // Not without the key, nor with another.
         let missing = Store::open_with_keys(&p, Arc::new(vault::MemoryKeys::default()));
-        assert_eq!(missing.err().as_ref().and_then(vault::key_problem), Some(vault::KeyProblem::Missing));
+        assert_eq!(
+            missing.err().as_ref().and_then(vault::key_problem),
+            Some(vault::KeyProblem::Missing)
+        );
         let other: Arc<vault::MemoryKeys> = Arc::default();
         let name = std::fs::read_to_string(p.join(vault::KEY_NAME_FILE))?;
         other.save(&name, &"ab".repeat(32))?;
         let wrong = Store::open_with_keys(&p, other);
-        assert_eq!(wrong.err().as_ref().and_then(vault::key_problem), Some(vault::KeyProblem::Wrong));
+        assert_eq!(
+            wrong.err().as_ref().and_then(vault::key_problem),
+            Some(vault::KeyProblem::Wrong)
+        );
         assert!(
             Connection::open(p.join(vault::DATABASE_FILE))?
-                .query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get::<_, i64>(0))
+                .query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
+                    .get::<_, i64>(0))
                 .is_err()
         );
 
         let store = Store::open_with_keys(&p, keys.clone())?;
         assert!(store.encrypted());
         assert_eq!(store.message("2")?.map(|m| m.id).as_deref(), Some("2"));
-        assert_eq!(store.preference("later").as_deref(), Some("written-encrypted"));
+        assert_eq!(
+            store.preference("later").as_deref(),
+            Some("written-encrypted")
+        );
         // Turning it on again changes nothing.
         store.set_encrypted(true)?;
 
@@ -4164,14 +5106,22 @@ mod tests {
         store.set_encrypted(false)?;
         assert!(!store.encrypted());
         assert!(!vault::is_encrypted(&p.join(vault::DATABASE_FILE))?);
-        assert_eq!(store.search_texts(&words(&["pinecone"]), &[], 10)?, vec!["2".to_string()]);
+        assert_eq!(
+            store.search_texts(&words(&["pinecone"]), &[], 10)?,
+            vec!["2".to_string()]
+        );
         let name = std::fs::read_to_string(p.join(vault::KEY_NAME_FILE))?;
         assert!(keys.load(&name)?.is_none(), "the key is forgotten");
         drop(store);
         // Plain again: opened without any key.
         let store = Store::open_with_keys(&p, Arc::new(vault::MemoryKeys::default()))?;
-        assert_eq!(store.preference("secretpref").as_deref(), Some("pinecone-value"));
-        let mode: String = store.read().query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        assert_eq!(
+            store.preference("secretpref").as_deref(),
+            Some("pinecone-value")
+        );
+        let mode: String = store
+            .read()
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
         assert_eq!(mode, "wal");
         drop(store);
         std::fs::remove_dir_all(p)?;
@@ -4197,8 +5147,14 @@ mod tests {
         std::fs::create_dir_all(&partials)?;
         std::fs::write(partials.join("0123"), b"Subject: raw mail")?;
         store.set_encrypted(true)?;
-        assert!(!files_hold(&p, b"Secret budget")?, "the draft's file is sealed");
-        assert!(!partials.join("0123").exists(), "plain partial downloads are gone");
+        assert!(
+            !files_hold(&p, b"Secret budget")?,
+            "the draft's file is sealed"
+        );
+        assert!(
+            !partials.join("0123").exists(),
+            "plain partial downloads are gone"
+        );
         assert!(!p.join(sealed_files::JOURNAL).exists());
 
         // Decrypting with a file no key here opens: an error, the database
@@ -4216,21 +5172,30 @@ mod tests {
         std::fs::remove_file(&stranger)?;
         store.set_encrypted(false)?;
         assert!(!p.join(sealed_files::JOURNAL).exists());
-        assert!(keys.load(&kept)?.is_none(), "forgotten once every file followed");
+        assert!(
+            keys.load(&kept)?.is_none(),
+            "forgotten once every file followed"
+        );
 
         // A crash after the database was encrypted, before its files were:
         // opening the store again seals them.
         store.set_encrypted(true)?;
         drop(store);
         std::fs::write(&file, b"Secret budget")?;
-        std::fs::write(p.join(sealed_files::JOURNAL), "picacho draft files migration 1\n")?;
+        std::fs::write(
+            p.join(sealed_files::JOURNAL),
+            "picacho draft files migration 1\n",
+        )?;
         std::fs::create_dir_all(&partials)?;
         std::fs::write(partials.join("0123"), b"Subject: raw mail")?;
         let store = Store::open_with_keys(&p, keys.clone())?;
         assert!(store.encrypted());
         assert!(!files_hold(&p, b"Secret budget")?, "sealed on opening");
         assert!(!p.join(sealed_files::JOURNAL).exists());
-        assert!(!partials.join("0123").exists(), "plain partial downloads are gone on opening");
+        assert!(
+            !partials.join("0123").exists(),
+            "plain partial downloads are gone on opening"
+        );
         assert_eq!(sealed_files::read(&file)?, b"Secret budget");
         drop(store);
         sealed_files::set_key(&p, None);
@@ -4315,7 +5280,14 @@ mod tests {
         let other = mail("INBOX", 3);
         s.save_messages(&[a.clone(), b.clone(), neighbour.clone(), other.clone()])?;
         s.save_raw(&a.id, b"From: a@example.com\r\n\r\nDownloaded.\r\n")?;
-        let state = MailboxState { validity: 7, uid_next: 3, exists: 2, modseq: Some(9), days: 30, ..Default::default() };
+        let state = MailboxState {
+            validity: 7,
+            uid_next: 3,
+            exists: 2,
+            modseq: Some(9),
+            days: 30,
+            ..Default::default()
+        };
         s.save_mailbox_state("demo", old, Some(&state))?;
         let sighting = format!(r#"[{{"mail_id":"{}"}}]"#, a.id);
         for table in ["parcel_scan", "receipt_scan"] {
@@ -4324,12 +5296,32 @@ mod tests {
                 params![a.id, sighting],
             )?;
         }
-        s.save_draft(&Draft { id: "d1".into(), account: "demo".into(), original: b.id.clone(), ..Draft::default() })?;
-        let queued = |mails: Vec<Mail>, change| crate::manage::backend::offline::QueuedChange { mails, change, at: 1 };
+        s.save_draft(&Draft {
+            id: "d1".into(),
+            account: "demo".into(),
+            original: b.id.clone(),
+            ..Draft::default()
+        })?;
+        let queued = |mails: Vec<Mail>, change| crate::manage::backend::offline::QueuedChange {
+            mails,
+            change,
+            at: 1,
+        };
         use crate::manage::backend::Change;
-        s.queue_change("demo", 1, &serde_json::to_string(&queued(vec![a.clone()], Change::Read(true)))?)?;
-        s.queue_change("demo", 1, &serde_json::to_string(&queued(vec![other.clone()], Change::MoveTo(old.into())))?)?;
-        s.set_preference(&crate::manage::reading::message_key("demo", &b.id), "remote")?;
+        s.queue_change(
+            "demo",
+            1,
+            &serde_json::to_string(&queued(vec![a.clone()], Change::Read(true)))?,
+        )?;
+        s.queue_change(
+            "demo",
+            1,
+            &serde_json::to_string(&queued(vec![other.clone()], Change::MoveTo(old.into())))?,
+        )?;
+        s.set_preference(
+            &crate::manage::reading::message_key("demo", &b.id),
+            "remote",
+        )?;
         let snoozed = vec![crate::manage::backend::snooze::Snoozed {
             message_id: "<s@x>".into(),
             subject: "s".into(),
@@ -4345,19 +5337,37 @@ mod tests {
 
         let a2 = format!("demo:{new}:7:1");
         let moved = s.message(&a2)?.expect("re-keyed");
-        assert_eq!((moved.remote_folder.as_str(), moved.mailbox()), (new, Mailbox::Remote(new.into())));
+        assert_eq!(
+            (moved.remote_folder.as_str(), moved.mailbox()),
+            (new, Mailbox::Remote(new.into()))
+        );
         assert_eq!(moved.thread_id(), format!("t:{new}:7:1"));
-        assert!(s.raw(&a2)?.is_some(), "the downloaded source stays: nothing to fetch again");
+        assert!(
+            s.raw(&a2)?.is_some(),
+            "the downloaded source stays: nothing to fetch again"
+        );
         assert!(s.message(&format!("demo:{new}:7:2"))?.is_some());
         assert!(s.message(&neighbour.id)?.is_some() && s.message(&other.id)?.is_some());
         assert_eq!(s.mailbox_state("demo", new)?, Some(state));
         assert!(s.mailbox_state("demo", old)?.is_none());
         assert_eq!(s.drafts("demo")?[0].original, format!("demo:{new}:7:2"));
-        let changes: Vec<String> = s.queued_changes("demo")?.into_iter().map(|(_, d)| d).collect();
+        let changes: Vec<String> = s
+            .queued_changes("demo")?
+            .into_iter()
+            .map(|(_, d)| d)
+            .collect();
         assert!(changes[0].contains(&a2), "{}", changes[0]);
-        assert!(changes[1].contains(&format!("\"MoveTo\":\"{new}\"")), "{}", changes[1]);
+        assert!(
+            changes[1].contains(&format!("\"MoveTo\":\"{new}\"")),
+            "{}",
+            changes[1]
+        );
         assert_eq!(
-            s.preference(&crate::manage::reading::message_key("demo", &format!("demo:{new}:7:2"))).as_deref(),
+            s.preference(&crate::manage::reading::message_key(
+                "demo",
+                &format!("demo:{new}:7:2")
+            ))
+            .as_deref(),
             Some("remote")
         );
         assert!(s.preference("snoozed:demo").unwrap().contains(new));
@@ -4402,8 +5412,15 @@ mod tests {
         }
         s.save_messages(&ms)?;
         let starred = s.unread_summaries("demo", Folder::Starred)?;
-        assert!(starred.iter().all(|m| m.unread && m.starred && m.body.is_none()));
-        assert_eq!(starred.len(), ms.iter().filter(|m| m.unread && m.starred).count());
+        assert!(
+            starred
+                .iter()
+                .all(|m| m.unread && m.starred && m.body.is_none())
+        );
+        assert_eq!(
+            starred.len(),
+            ms.iter().filter(|m| m.unread && m.starred).count()
+        );
         s.mark_mailbox_read("demo", Folder::Starred)?;
         for m in &ms {
             let now = s.message(&m.id)?.unwrap();
@@ -4438,13 +5455,56 @@ mod tests {
             s.save_raw(&m.id, &noise)?;
         }
         let mut batches = Vec::new();
-        s.source_batches(ms.iter().map(|m| m.id.as_str()).chain(["gone"]), PARCEL_BATCH, |rows| {
-            batches.push(rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
-            Ok(())
-        })?;
+        s.source_batches(
+            ms.iter().map(|m| m.id.as_str()).chain(["gone"]),
+            PARCEL_BATCH,
+            |rows| {
+                batches.push(rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+                Ok(())
+            },
+        )?;
         assert!(batches.iter().all(|b| b.len() <= 3), "{batches:?}");
         let all: Vec<String> = batches.concat();
         assert_eq!(all, ms.iter().map(|m| m.id.clone()).collect::<Vec<_>>());
+        drop(s);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+    /// Attachments' text is read a byte budget at a time, not `batch` whole
+    /// sources, and a pass goes through the messages once.
+    #[test]
+    fn attachment_indexing_is_bounded_by_bytes() -> Result<()> {
+        let (p, s) = temp_store()?;
+        let mut ms = demo_mail();
+        for m in &mut ms {
+            m.has_attachments = true;
+        }
+        s.save_messages(&ms)?;
+        let size = SOURCE_BATCH_BYTES / 3 + 1;
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let noise: Vec<u8> = (0..size)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect();
+        for m in &ms {
+            s.save_raw(&m.id, &noise)?;
+        }
+        let mut at = String::new();
+        let mut batches = Vec::new();
+        loop {
+            let n = s.index_attachments(&mut at, 100)?;
+            if n == 0 {
+                break;
+            }
+            batches.push(n);
+        }
+        assert!(batches.iter().all(|&n| (1..=3).contains(&n)), "{batches:?}");
+        assert_eq!(batches.iter().sum::<usize>(), ms.len());
+        assert_eq!(s.index_attachments(&mut String::new(), 100)?, 0);
         drop(s);
         std::fs::remove_dir_all(p)?;
         Ok(())
@@ -4459,7 +5519,11 @@ mod tests {
         let raw = vec![b'a'; MAX_SCAN_SOURCE as usize + 1024];
         s.save_raw(&ms[0].id, &raw)?;
         assert_eq!(s.raw(&ms[0].id)?.map(|r| r.len()), Some(raw.len()));
-        let (kept, source) = s.read().query_row("SELECT raw, source FROM messages WHERE id=?1", [&ms[0].id], |r| source_columns(r, 0))?;
+        let (kept, source) = s.read().query_row(
+            "SELECT raw, source FROM message_sources WHERE id=?1",
+            [&ms[0].id],
+            |r| source_columns(r, 0),
+        )?;
         assert!(unpack_scan(kept, source).is_none());
         drop(s);
         std::fs::remove_dir_all(p)?;
@@ -4491,7 +5555,10 @@ mod tests {
         ])?;
         assert_eq!(search(&["ramen"])?, vec!["1".to_string()]);
         assert_eq!(search(&["octo"])?, vec!["2".to_string()]);
-        assert_eq!(search(&["ana@example.com", "invoice"])?, vec!["2".to_string()]);
+        assert_eq!(
+            search(&["ana@example.com", "invoice"])?,
+            vec!["2".to_string()]
+        );
         assert_eq!(search(&["needle"])?, vec!["3".to_string()]);
         // A phrase, and words left out.
         assert_eq!(search(&["ramen place"])?, vec!["1".to_string()]);
@@ -4510,10 +5577,15 @@ mod tests {
         store.delete_ids("a", &["1".to_string()])?;
         assert!(search(&["pizza"])?.is_empty());
         // Cached before the index: taken in by `index_texts`.
-        store.write().execute_batch("DELETE FROM message_text; DELETE FROM message_text_ids;")?;
+        store
+            .write()
+            .execute_batch("DELETE FROM message_text; DELETE FROM message_text_ids;")?;
         assert!(search(&["invoice"])?.is_empty());
-        assert_eq!(store.index_texts(100)?, 2);
-        assert_eq!(store.index_texts(100)?, 0);
+        let mut at = String::new();
+        assert_eq!(store.index_texts(&mut at, 1)?, 1);
+        assert_eq!(store.index_texts(&mut at, 1)?, 1);
+        assert_eq!(store.index_texts(&mut at, 1)?, 0);
+        assert_eq!(store.index_texts(&mut String::new(), 100)?, 0, "all in it");
         assert_eq!(search(&["invoice"])?, vec!["2".to_string()]);
         // Attachments' text, once the message is downloaded.
         let raw = "From: ana@example.com\r\nSubject: Report\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n--b\r\nContent-Type: text/csv; name=\"q3.csv\"\r\nContent-Disposition: attachment; filename=\"q3.csv\"\r\n\r\nregion,revenue\r\nPatagonia,1200\r\n--b--\r\n";
@@ -4521,14 +5593,28 @@ mod tests {
         report.has_attachments = true;
         store.save_messages(&[report.clone()])?;
         assert!(search(&["patagonia"])?.is_empty());
-        assert_eq!(store.index_attachments(10)?, 0, "not downloaded yet");
+        assert_eq!(
+            store.index_attachments(&mut String::new(), 10)?,
+            0,
+            "not downloaded yet"
+        );
         store.save_raw("4", raw.as_bytes())?;
-        assert_eq!(store.index_attachments(10)?, 1);
-        assert_eq!(store.index_attachments(10)?, 0, "read once");
+        let mut at = String::new();
+        assert_eq!(store.index_attachments(&mut at, 10)?, 1);
+        assert_eq!(at, "4");
+        assert_eq!(store.index_attachments(&mut at, 10)?, 0);
+        assert_eq!(
+            store.index_attachments(&mut String::new(), 10)?,
+            0,
+            "read once"
+        );
         assert_eq!(search(&["patagonia"])?, vec!["4".to_string()]);
         assert_eq!(search(&["q3.csv"])?, vec!["4".to_string()]);
         // Kept when the message changes, gone with it.
-        store.save_messages(&[Mail { subject: "Report (final)".into(), ..report }])?;
+        store.save_messages(&[Mail {
+            subject: "Report (final)".into(),
+            ..report
+        }])?;
         assert_eq!(search(&["patagonia", "final"])?, vec!["4".to_string()]);
         store.delete_ids("a", &["4".to_string()])?;
         assert!(search(&["patagonia"])?.is_empty());
@@ -4541,8 +5627,11 @@ mod tests {
             )?;
         }
         let store = Store::open(&p)?;
-        assert!(store.index_texts(100)? > 0);
-        assert_eq!(store.search_texts(&words(&["invoice"]), &[], 10)?, vec!["2".to_string()]);
+        assert!(store.index_texts(&mut String::new(), 100)? > 0);
+        assert_eq!(
+            store.search_texts(&words(&["invoice"]), &[], 10)?,
+            vec!["2".to_string()]
+        );
         drop(store);
         std::fs::remove_dir_all(p)?;
         Ok(())
@@ -4552,13 +5641,25 @@ mod tests {
     fn removing_an_account_forgets_its_preferences() -> Result<()> {
         let (p, s) = temp_store()?;
         for id in ["gone", "gone2"] {
-            for key in ["offline_changes", "draft_removals", "avatar", "traffic", "folder_order"] {
+            for key in [
+                "offline_changes",
+                "draft_removals",
+                "avatar",
+                "traffic",
+                "folder_order",
+            ] {
                 s.set_preference(&format!("{key}:{id}"), "x")?;
             }
             s.set_preference(&format!("jmap_state:{id}:inbox"), "x")?;
         }
         s.remove_account("gone")?;
-        for key in ["offline_changes", "draft_removals", "avatar", "traffic", "folder_order"] {
+        for key in [
+            "offline_changes",
+            "draft_removals",
+            "avatar",
+            "traffic",
+            "folder_order",
+        ] {
             assert_eq!(s.preference(&format!("{key}:gone")), None, "{key}");
             assert!(s.preference(&format!("{key}:gone2")).is_some(), "{key}");
         }
@@ -4588,12 +5689,15 @@ mod tests {
         let plan: Vec<String> = {
             let db = s.read();
             let mut q = db.prepare(&format!(
-                "EXPLAIN QUERY PLAN SELECT {SOURCE_COLUMNS} FROM messages WHERE account=?1 AND {DOWNLOADED} AND {EMAIL_ID} <> '' AND {EMAIL_ID}=?2 LIMIT 1"
+                "EXPLAIN QUERY PLAN SELECT {SOURCE_COLUMNS} FROM messages {SOURCES} WHERE account=?1 AND {DOWNLOADED} AND {EMAIL_ID} <> '' AND {EMAIL_ID}=?2 LIMIT 1"
             ))?;
             q.query_map(params!["demo", "M1"], |r| r.get::<_, String>(3))?
                 .collect::<rusqlite::Result<_>>()?
         };
-        assert!(plan.iter().any(|d| d.contains("INDEX email_id")), "{plan:?}");
+        assert!(
+            plan.iter().any(|d| d.contains("INDEX email_id")),
+            "{plan:?}"
+        );
         drop(s);
         std::fs::remove_dir_all(p)?;
         Ok(())
@@ -4654,7 +5758,10 @@ mod tests {
         let older = s.set_preference_soon("sort", "oldest");
         let newer = s.set_preference_soon("sort", "oldest");
         let e = s.preference_saved("sort", newer).unwrap_err();
-        assert!(format!("{e:#}").contains("Couldn't save this setting"), "{e:#}");
+        assert!(
+            format!("{e:#}").contains("Couldn't save this setting"),
+            "{e:#}"
+        );
         // Only the latest change of a key reports, so a failure shows once.
         assert!(s.preference_saved("sort", older).is_ok());
         // The value saved before is what reads back.
@@ -4805,9 +5912,9 @@ pub struct MailboxSnapshot<'a> {
 /// the people on it, its whole text (or its preview where the text isn't
 /// downloaded), and its attachments' text where it was read
 /// (`message_attachment_text`).
-const TEXT_COLUMNS: &str = "coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.sender'),'')||' '||coalesce(json_extract(data,'$.from'),'')||' '||coalesce(json_extract(data,'$.to'),'')||' '||coalesce(json_extract(data,'$.cc'),''), coalesce(json_extract(data,'$.body'), json_extract(data,'$.snippet'), ''), coalesce((SELECT text FROM message_attachment_text a WHERE a.id=messages.id),'')";
+const TEXT_COLUMNS: &str = "coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.sender'),'')||' '||coalesce(json_extract(data,'$.from'),'')||' '||coalesce(json_extract(data,'$.to'),'')||' '||coalesce(json_extract(data,'$.cc'),''), coalesce((SELECT b.body FROM message_bodies b WHERE b.id=messages.id), json_extract(data,'$.snippet'), ''), coalesce((SELECT text FROM message_attachment_text a WHERE a.id=messages.id),'')";
 /// The same, of a trigger's NEW row.
-const TEXT_COLUMNS_NEW: &str = "coalesce(json_extract(NEW.data,'$.subject'),''), coalesce(json_extract(NEW.data,'$.sender'),'')||' '||coalesce(json_extract(NEW.data,'$.from'),'')||' '||coalesce(json_extract(NEW.data,'$.to'),'')||' '||coalesce(json_extract(NEW.data,'$.cc'),''), coalesce(json_extract(NEW.data,'$.body'), json_extract(NEW.data,'$.snippet'), ''), coalesce((SELECT text FROM message_attachment_text a WHERE a.id=NEW.id),'')";
+const TEXT_COLUMNS_NEW: &str = "coalesce(json_extract(NEW.data,'$.subject'),''), coalesce(json_extract(NEW.data,'$.sender'),'')||' '||coalesce(json_extract(NEW.data,'$.from'),'')||' '||coalesce(json_extract(NEW.data,'$.to'),'')||' '||coalesce(json_extract(NEW.data,'$.cc'),''), coalesce((SELECT b.body FROM message_bodies b WHERE b.id=NEW.id), json_extract(NEW.data,'$.snippet'), ''), coalesce((SELECT text FROM message_attachment_text a WHERE a.id=NEW.id),'')";
 
 /// The preference that turns the system's search on (`system_search`).
 pub const SYSTEM_SEARCH_PREFERENCE: &str = "system_search";
@@ -4816,11 +5923,15 @@ pub const SYSTEM_SEARCH_PREFERENCE: &str = "system_search";
 pub const SYSTEM_SEARCH_PUSH_PREFERENCE: &str = "system_search_push";
 /// Whether messages are queued for the system's search, for the triggers
 /// (word for word `SYSTEM_SEARCH_PUSH_PREFERENCE` set to "true").
-const SYSTEM_SEARCH_ON: &str = "(SELECT value FROM preferences WHERE key='system_search_push')='true'";
+const SYSTEM_SEARCH_ON: &str =
+    "(SELECT value FROM preferences WHERE key='system_search_push')='true'";
 /// The longest text of a message given to the system's search, in characters.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 const SYSTEM_SEARCH_TEXT: i64 = 32 * 1024;
 
+/// What the system's search now has of a queued message: its id, its
+/// place in the queue, and what it is listed as (account, name), if anything.
+pub type SystemSearchDone = (String, i64, Option<(String, String)>);
 /// A message as the system's search is given it (`Store::system_search_items`).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -4846,7 +5957,7 @@ const SYSTEM_SEARCH_MESSAGE: &str = "SELECT account, folder, date,
    coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.from'),''),
    coalesce(json_extract(data,'$.sender'),''), coalesce(json_extract(data,'$.to'),''),
    coalesce(json_extract(data,'$.cc'),''),
-   substr(coalesce(json_extract(data,'$.body'), json_extract(data,'$.snippet'), ''), 1, ?2),
+   substr(coalesce((SELECT b.body FROM message_bodies b WHERE b.id=messages.id), json_extract(data,'$.snippet'), ''), 1, ?2),
    coalesce(json_extract(data,'$.message_id'),'')
  FROM messages WHERE id=?1";
 
@@ -4881,7 +5992,7 @@ pub struct SystemSearchItem {
 }
 
 /// `DOWNLOADED`, of the row named `m`.
-const DOWNLOADED_M: &str = "(m.raw IS NOT NULL OR m.source IS NOT NULL)";
+const DOWNLOADED_M: &str = "m.downloaded<>0";
 
 /// Puts message `id` in the full-text index as it is now, in place of what
 /// the index had of it.
@@ -4938,10 +6049,25 @@ fn fts_column_query(column: &str, words: &[String]) -> Option<String> {
 }
 
 fn write_messages(tx: &rusqlite::Transaction<'_>, messages: &[Mail]) -> Result<()> {
-    // Compiled once per connection, not once per message.
-    let mut q = tx.prepare_cached("INSERT INTO messages(id,account,folder,date,data) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET folder=excluded.folder,date=excluded.date,data=excluded.data WHERE folder IS NOT excluded.folder OR date IS NOT excluded.date OR data IS NOT excluded.data")?;
+    // Compiled once per connection, not once per message. The text and HTML
+    // go to `message_bodies`, written only where they changed, and first
+    // (see `Store::open`); the row's JSON is kept without them.
+    let mut q = tx.prepare_cached("INSERT INTO messages(id,account,folder,date,data) VALUES (?1,?2,?3,?4,json_remove(?5,'$.body','$.html')) ON CONFLICT(id) DO UPDATE SET folder=excluded.folder,date=excluded.date,data=excluded.data WHERE folder IS NOT excluded.folder OR date IS NOT excluded.date OR data IS NOT excluded.data")?;
+    let mut text = tx.prepare_cached("INSERT INTO message_bodies(id,body,html) VALUES (?1,?2,?3) ON CONFLICT(id) DO UPDATE SET body=excluded.body,html=excluded.html WHERE body IS NOT excluded.body OR html IS NOT excluded.html")?;
+    let mut no_text = tx.prepare_cached("DELETE FROM message_bodies WHERE id=?1")?;
     for m in messages {
-        q.execute(params![m.id,m.account,m.mailbox().key(),m.date,serde_json::to_string(m)?])?;
+        if m.body.is_none() && m.html.is_none() {
+            no_text.execute([&m.id])?;
+        } else {
+            text.execute(params![m.id, m.body, m.html])?;
+        }
+        q.execute(params![
+            m.id,
+            m.account,
+            m.mailbox().key(),
+            m.date,
+            serde_json::to_string(m)?
+        ])?;
     }
     Ok(())
 }
@@ -4953,7 +6079,8 @@ mod snapshot_tests {
 
     /// A message with a large, very compressible source, saved without it.
     fn big_source(store: &Store, a: &Account, i: usize) -> Result<(String, Vec<u8>)> {
-        let mut raw = format!("Subject: Hi {i}\r\nList-Unsubscribe: <https://x/u>\r\n\r\n").into_bytes();
+        let mut raw =
+            format!("Subject: Hi {i}\r\nList-Unsubscribe: <https://x/u>\r\n\r\n").into_bytes();
         raw.extend(b"The same paragraph, again and again. ".repeat(20_000));
         let id = format!("{}:{i}", a.id);
         let mut m = parse_message(&raw, a, &id, Folder::Inbox, "INBOX", i as u32)?;
@@ -4962,8 +6089,15 @@ mod snapshot_tests {
         store.save_messages(std::slice::from_ref(&m))?;
         Ok((id, raw))
     }
-    fn columns(store: &Store, id: &str) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
-        Ok(store.read().query_row("SELECT raw, source FROM messages WHERE id=?1", [id], |r| source_columns(r, 0))?)
+    /// Keeps ?2 in message ?1's `raw`, as builds from before compressed
+    /// sources did.
+    const KEEP_RAW: &str = "INSERT INTO message_sources (id, raw) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET raw=excluded.raw";
+    fn columns(store: &Store, id: &str) -> Result<SourceColumnsRead> {
+        Ok(store.read().query_row(
+            "SELECT raw, source FROM message_sources WHERE id=?1",
+            [id],
+            |r| source_columns(r, 0),
+        )?)
     }
 
     /// Sources are saved compressed in `source` and read back as
@@ -4990,15 +6124,21 @@ mod snapshot_tests {
         // Kept in `raw` before: as downloaded, or compressed behind the
         // earlier marker. Both still read.
         for (i, (id, raw)) in saved.iter().enumerate().skip(1) {
-            let kept = if i % 2 == 0 { [LEGACY_PACKED, &pack(raw)?].concat() } else { raw.clone() };
-            store.write().execute("UPDATE messages SET raw=?2 WHERE id=?1", params![id, kept])?;
+            let kept = if i % 2 == 0 {
+                [LEGACY_PACKED, &pack(raw)?].concat()
+            } else {
+                raw.clone()
+            };
+            store.write().execute(KEEP_RAW, params![id, kept])?;
         }
         for (id, raw) in &saved {
             assert_eq!(store.raw(id)?.as_ref(), Some(raw));
         }
         // Headers are read from every kind.
         assert_eq!(store.backfill_subscriptions()?, 6);
-        store.write().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        store
+            .write()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         let before = std::fs::metadata(path.join("mail.sqlite3"))?.len();
         assert_eq!(store.pack_saved_sources()?, 5);
         for (id, raw) in &saved {
@@ -5006,40 +6146,148 @@ mod snapshot_tests {
             assert!(kept.is_none() && source.is_some(), "moved into `source`");
             assert_eq!(store.raw(id)?.as_ref(), Some(raw));
         }
-        let mode: i64 = store.read().query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+        let mode: i64 = store
+            .read()
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
         assert_eq!(mode, 2, "a new database frees pages as it goes");
-        // Five sources of some 740 KB each are given back (the text kept
-        // in `data` stays).
+        // The three kept as downloaded, some 740 KB each, are given back
+        // but for their compressed copies (the text kept in `data` stays).
         let after = std::fs::metadata(path.join("mail.sqlite3"))?.len();
-        assert!(before - after > 3_000_000, "{before} -> {after}");
+        assert!(before - after > 2_000_000, "{before} -> {after}");
         assert_eq!(store.pack_saved_sources()?, 0, "once");
         assert!(!store.compact_on_quit()?, "nothing to rebuild");
         let _ = std::fs::remove_dir_all(path);
         Ok(())
     }
 
-    /// A build from before sources were compressed reads only `raw`: it
-    /// finds compressed ones absent, and downloads them again, rather than
-    /// reading compressed bytes as mail. What it saves there is read
-    /// first, and moved into `source` by the next pass.
+    /// A build from before `message_sources` reads sources only from
+    /// `messages`: it finds them absent, and downloads them again, rather
+    /// than reading them wrongly. What it saves there is the later copy,
+    /// moved over at the next opening, then compressed by the next pass.
     #[test]
-    fn older_builds_see_compressed_sources_as_not_downloaded() -> Result<()> {
+    fn older_builds_see_moved_sources_as_not_downloaded() -> Result<()> {
         let path = std::env::temp_dir().join(format!("picacho-older-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&path)?;
         let a = Account::new(Provider::Imap);
         let (id, raw) = big_source(&store, &a, 1)?;
         store.save_raw(&id, &raw)?;
-        let older: Option<Vec<u8>> =
-            store.read().query_row("SELECT raw FROM messages WHERE id=?1", [&id], |r| r.get(0))?;
-        assert!(older.is_none(), "an older build sees nothing downloaded");
-        assert_eq!(store.download_counts(1 << 40, &[(a.id.clone(), 0)])?, (1, 0));
+        let older: (Option<Vec<u8>>, Option<Vec<u8>>) =
+            store
+                .read()
+                .query_row("SELECT raw, source FROM messages WHERE id=?1", [&id], |r| {
+                    source_columns(r, 0)
+                })?;
+        assert_eq!(
+            older,
+            (None, None),
+            "an older build sees nothing downloaded"
+        );
+        assert_eq!(
+            store.download_counts(1 << 40, &[(a.id.clone(), 0)])?,
+            (1, 0)
+        );
         // Downloaded again by an older build, which knows only `raw`.
         let again = [raw.as_slice(), b"\r\nAgain"].concat();
-        store.write().execute("UPDATE messages SET raw=?2 WHERE id=?1", params![id, again])?;
+        store
+            .write()
+            .execute("UPDATE messages SET raw=?2 WHERE id=?1", params![id, again])?;
+        drop(store);
+        let store = Store::open(&path)?;
         assert_eq!(store.raw(&id)?, Some(again.clone()), "the later copy");
+        let older: (Option<Vec<u8>>, Option<Vec<u8>>) =
+            store
+                .read()
+                .query_row("SELECT raw, source FROM messages WHERE id=?1", [&id], |r| {
+                    source_columns(r, 0)
+                })?;
+        assert_eq!(older, (None, None), "moved out of the row");
         assert_eq!(store.pack_saved_sources()?, 1);
         assert_eq!(columns(&store, &id)?.0, None);
         assert_eq!(store.raw(&id)?, Some(again));
+        assert_eq!(
+            store.download_counts(1 << 40, &[(a.id.clone(), 0)])?,
+            (1, 0)
+        );
+        let _ = std::fs::remove_dir_all(path);
+        Ok(())
+    }
+
+    /// A database from before `message_sources` has its sources moved out
+    /// of `messages` when opened: still read, counted as downloaded, and
+    /// gone with their message or following its new id. Then changing a
+    /// message's flags writes its small row, not its source again.
+    #[test]
+    fn sources_move_out_of_messages_and_flags_leave_them() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("picacho-sources-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path)?;
+        let ms = demo_mail();
+        {
+            // As builds from before kept sources: in the message's row.
+            let old = Connection::open(path.join("mail.sqlite3"))?;
+            old.execute_batch(
+                "PRAGMA journal_mode=WAL; CREATE TABLE messages (id TEXT PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, date INTEGER NOT NULL, data TEXT NOT NULL, raw BLOB, source BLOB);",
+            )?;
+            for (i, m) in ms.iter().take(3).enumerate() {
+                let source = (i < 2)
+                    .then(|| pack(format!("Subject: {i}\r\n\r\nbody").as_bytes()))
+                    .transpose()?;
+                old.execute(
+                    "INSERT INTO messages VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)",
+                    params![
+                        m.id,
+                        m.account,
+                        m.mailbox().key(),
+                        m.date,
+                        serde_json::to_string(m)?,
+                        source
+                    ],
+                )?;
+            }
+        }
+        let store = Store::open(&path)?;
+        let left: i64 = store.read().query_row(
+            "SELECT COUNT(*) FROM messages WHERE raw IS NOT NULL OR source IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(left, 0);
+        assert_eq!(
+            store.raw(&ms[0].id)?,
+            Some(b"Subject: 0\r\n\r\nbody".to_vec())
+        );
+        assert!(store.has_raw(&ms[1].id)? && !store.has_raw(&ms[2].id)?);
+        assert_eq!(store.downloaded_ids(&ms[0].account, "")?.len(), 2);
+        // Renamed and deleted rows take their sources along.
+        store
+            .write()
+            .execute("UPDATE messages SET id='renamed' WHERE id=?1", [&ms[1].id])?;
+        assert!(store.has_raw("renamed")? && store.raw(&ms[1].id)?.is_none());
+        store
+            .write()
+            .execute("DELETE FROM messages WHERE id='renamed'", [])?;
+        let sources: i64 =
+            store
+                .read()
+                .query_row("SELECT COUNT(*) FROM message_sources", [], |r| r.get(0))?;
+        assert_eq!(sources, 1);
+        // A large source, then its message marked read: the log grows by
+        // pages of the row, not the source's megabytes.
+        let big: Vec<u8> = (0..4_000_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        store.save_raw(&ms[0].id, &big)?;
+        store
+            .write()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        let wal = path.join("mail.sqlite3-wal");
+        store.write().execute(
+            "UPDATE messages SET data=json_set(data,'$.unread',json(CASE WHEN json_extract(data,'$.unread') THEN 'false' ELSE 'true' END)) WHERE id=?1",
+            [&ms[0].id],
+        )?;
+        let grew = std::fs::metadata(&wal)?.len();
+        assert!(grew < 1_000_000, "the log grew by {grew} bytes");
+        assert_eq!(store.raw(&ms[0].id)?, Some(big));
+        drop(store);
         let _ = std::fs::remove_dir_all(path);
         Ok(())
     }
@@ -5053,8 +6301,14 @@ mod snapshot_tests {
         let large = pack(&vec![b'a'; 4096])?;
         assert!(inflate(&large, 4095, true).is_err(), "past the limit");
         assert_eq!(inflate(&large, 4096, true)?.len(), 4096);
-        assert_eq!(unpack_head(None, Some(large.clone()), 100)?.map(|h| h.len()), Some(100));
-        assert_eq!(unpack_head(Some(vec![b'b'; 300]), None, 100)?.map(|h| h.len()), Some(100));
+        assert_eq!(
+            unpack_head(None, Some(large.clone()), 100)?.map(|h| h.len()),
+            Some(100)
+        );
+        assert_eq!(
+            unpack_head(Some(vec![b'b'; 300]), None, 100)?.map(|h| h.len()),
+            Some(100)
+        );
         let legacy = [LEGACY_PACKED, &large].concat();
         assert_eq!(unpack(Some(legacy), None)?.map(|s| s.len()), Some(4096));
         Ok(())
@@ -5076,17 +6330,24 @@ mod snapshot_tests {
         let a = Account::new(Provider::Imap);
         for i in 0..30 {
             let (id, raw) = big_source(&store, &a, i)?;
-            store.write().execute("UPDATE messages SET raw=?2 WHERE id=?1", params![id, raw])?;
+            store.write().execute(KEEP_RAW, params![id, raw])?;
         }
         assert_eq!(store.pack_saved_sources()?, 30);
         // Read where the rebuild ran: a reader connection may still report
         // the database's mode as it found it.
         let pragma = |name: &str| -> Result<i64> {
-            Ok(store.db.lock().unwrap().query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
+            Ok(store
+                .db
+                .lock()
+                .unwrap()
+                .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
         };
         assert_eq!(pragma("auto_vacuum")?, 0);
         let free = pragma("freelist_count")?;
-        assert!(free * pragma("page_size")? > 16 * 1024 * 1024, "{free} pages free");
+        assert!(
+            free * pragma("page_size")? > 16 * 1024 * 1024,
+            "{free} pages free"
+        );
         {
             let _writing = store.write();
             assert!(!store.compact_on_quit()?, "another write holds the cache");
@@ -5099,14 +6360,27 @@ mod snapshot_tests {
         // The pages the moved sources freed are given back (what's kept,
         // the text and its full-text index, stays).
         let freed = (free * pragma("page_size")?) as u64;
-        assert!(before.saturating_sub(after) >= freed * 3 / 4, "{before} -> {after}, {freed} free");
+        assert!(
+            before.saturating_sub(after) >= freed * 3 / 4,
+            "{before} -> {after}, {freed} free"
+        );
         assert!(!store.compact_on_quit()?, "once");
-        assert_eq!(store.raw(&format!("{}:7", a.id))?.map(|s| s.len()), Some(big_source_len(7)));
+        assert_eq!(
+            store.raw(&format!("{}:7", a.id))?.map(|s| s.len()),
+            Some(big_source_len(7))
+        );
         // Mail deleted later, in a database that gives pages back when
         // asked: they are given back at quitting too.
         let noise = |i: u32| -> Vec<u8> {
             let mut x = 0x9E37_79B9u32 ^ i;
-            (0..1_000_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect()
+            (0..1_000_000)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    x as u8
+                })
+                .collect()
         };
         for i in 0..30u32 {
             store.save_raw(&format!("{}:{i}", a.id), &noise(i))?;
@@ -5130,7 +6404,14 @@ mod snapshot_tests {
     fn unchanged_saves_write_nothing() -> Result<()> {
         let path = std::env::temp_dir().join(format!("picacho-noop-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&path)?;
-        let state = MailboxState { validity: 1, uid_next: 9, exists: 8, modseq: Some(3), days: 0, ..Default::default() };
+        let state = MailboxState {
+            validity: 1,
+            uid_next: 9,
+            exists: 8,
+            modseq: Some(3),
+            days: 0,
+            ..Default::default()
+        };
         store.set_preference("folders:a", "[]")?;
         store.save_mailbox_state("a", "INBOX", Some(&state))?;
         let wal = path.join("mail.sqlite3-wal");
@@ -5141,10 +6422,16 @@ mod snapshot_tests {
         }
         assert_eq!(std::fs::metadata(&wal)?.len(), before, "nothing written");
         store.set_preference("folders:a", "[1]")?;
-        let next = MailboxState { uid_next: 10, ..state };
+        let next = MailboxState {
+            uid_next: 10,
+            ..state
+        };
         store.save_mailbox_state("a", "INBOX", Some(&next))?;
         assert_eq!(store.preference("folders:a").as_deref(), Some("[1]"));
-        assert_eq!(store.mailbox_state("a", "INBOX")?.map(|s| s.uid_next), Some(10));
+        assert_eq!(
+            store.mailbox_state("a", "INBOX")?.map(|s| s.uid_next),
+            Some(10)
+        );
         let _ = std::fs::remove_dir_all(path);
         Ok(())
     }
@@ -5158,14 +6445,16 @@ mod snapshot_tests {
         let plan = |sql: &str| -> Result<String> {
             let db = store.read();
             let mut q = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-            let rows: Vec<String> = q.query_map([], |r| r.get(3))?.collect::<rusqlite::Result<_>>()?;
+            let rows: Vec<String> = q
+                .query_map([], |r| r.get(3))?
+                .collect::<rusqlite::Result<_>>()?;
             Ok(rows.join("; "))
         };
         for (sql, index) in [
             ("SELECT account, folder, COUNT(*) FROM messages WHERE json_extract(data,'$.unread') GROUP BY account, folder", "unread"),
             ("SELECT data FROM messages WHERE account='a' AND json_extract(data,'$.list_unsubscribe') IS NOT NULL", "subscribed"),
             (format!("SELECT COUNT(*), COALESCE(SUM({NOT_DOWNLOADED}),0) FROM messages WHERE account='a' AND date >= 0 AND json_extract(data,'$.size') <= 9").as_str(), "COVERING INDEX downloaded"),
-            (format!("SELECT data FROM messages WHERE account='a' AND {NOT_DOWNLOADED} AND date >= 0 AND json_extract(data,'$.size') <= 9 ORDER BY date DESC, id DESC LIMIT 5").as_str(), "INDEX downloaded"),
+            (format!("SELECT data FROM messages WHERE account='a' AND {NOT_DOWNLOADED} AND date >= 0 AND json_extract(data,'$.size') <= 9 ORDER BY date DESC, id DESC LIMIT 5").as_str(), "INDEX pending"),
         ] {
             let plan = plan(sql)?;
             let index = if index.contains("INDEX") { index.to_owned() } else { format!("INDEX {index}") };
@@ -5187,7 +6476,10 @@ mod snapshot_tests {
         let path = std::env::temp_dir().join(format!("picacho-backfill-{}", uuid::Uuid::new_v4()));
         let store = Store::open(&path)?;
         let raw = b"From: News <news@shop.example>\r\nSubject: Sale\r\nList-Unsubscribe: <https://shop.example/u>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\nBody";
-        let accounts = [Account::new(Provider::Proton), Account::new(Provider::Proton)];
+        let accounts = [
+            Account::new(Provider::Proton),
+            Account::new(Provider::Proton),
+        ];
         for a in &accounts {
             let id = format!("{}:1", a.id);
             let mut m = parse_message(raw, a, &id, Folder::Inbox, "INBOX", 1)?;
@@ -5198,11 +6490,17 @@ mod snapshot_tests {
             store.save_raw(&id, raw)?;
         }
         assert!(store.subscriptions(&[accounts[0].id.clone()])?.is_empty());
-        assert_eq!(store.backfill_subscriptions_in(&[accounts[0].id.clone()])?, 1);
+        assert_eq!(
+            store.backfill_subscriptions_in(&[accounts[0].id.clone()])?,
+            1
+        );
         let found = store.subscriptions(&[accounts[0].id.clone()])?;
         assert_eq!(found.len(), 1);
         assert!(found[0].one_click);
-        assert!(store.subscriptions(&[accounts[1].id.clone()])?.is_empty(), "not asked about");
+        assert!(
+            store.subscriptions(&[accounts[1].id.clone()])?.is_empty(),
+            "not asked about"
+        );
         let _ = std::fs::remove_dir_all(path);
         Ok(())
     }
@@ -5218,10 +6516,24 @@ mod snapshot_tests {
         let store = Store::open(&path)?;
         let a = Account::new(Provider::Imap);
         let id = format!("{}:INBOX:1:7", a.id);
-        let mail = parse_message(b"Subject: Hi\r\n\r\nBody", &a, &id, Folder::Inbox, "INBOX", 7)?;
+        let mail = parse_message(
+            b"Subject: Hi\r\n\r\nBody",
+            &a,
+            &id,
+            Folder::Inbox,
+            "INBOX",
+            7,
+        )?;
         let other = Account::new(Provider::Imap);
         let other_id = format!("{}:INBOX:1:1", other.id);
-        let other_mail = parse_message(b"Subject: Other\r\n\r\nBody", &other, &other_id, Folder::Inbox, "INBOX", 1)?;
+        let other_mail = parse_message(
+            b"Subject: Other\r\n\r\nBody",
+            &other,
+            &other_id,
+            Folder::Inbox,
+            "INBOX",
+            1,
+        )?;
         store.save_messages(std::slice::from_ref(&other_mail))?;
         let other_revision = store.list_revision(&other.id);
         assert!(other_revision > 0);
@@ -5229,17 +6541,27 @@ mod snapshot_tests {
         store.save_messages(std::slice::from_ref(&mail))?;
         let saved = store.list_revision(&a.id);
         assert!(saved > start, "new mail");
-        assert_eq!(store.list_revision(&other.id), other_revision, "another account's mail");
+        assert_eq!(
+            store.list_revision(&other.id),
+            other_revision,
+            "another account's mail"
+        );
         store.save_messages(std::slice::from_ref(&mail))?;
         assert_eq!(store.list_revision(&a.id), saved, "the same mail again");
         store.save_raw(&id, b"Subject: Hi\r\n\r\nBody")?;
         store.set_preference("x", "y")?;
         assert_eq!(store.list_revision(&a.id), saved, "not what lists show");
-        let read = Mail { unread: !mail.unread, ..mail.clone() };
+        let read = Mail {
+            unread: !mail.unread,
+            ..mail.clone()
+        };
         store.save_messages(std::slice::from_ref(&read))?;
         let flagged = store.list_revision(&a.id);
         assert!(flagged > saved, "a changed flag");
-        assert_eq!(store.summaries(&a.id, Folder::Inbox)?[0].unread, read.unread);
+        assert_eq!(
+            store.summaries(&a.id, Folder::Inbox)?[0].unread,
+            read.unread
+        );
         store.delete_ids(&a.id, std::slice::from_ref(&id))?;
         let deleted = store.list_revision(&a.id);
         assert!(deleted > flagged, "a removal");
@@ -5320,7 +6642,7 @@ mod snapshot_tests {
             "INBOX",
             1,
         )?;
-        store.db.lock().unwrap().execute_batch("CREATE TRIGGER fail_raw BEFORE UPDATE OF raw ON messages BEGIN SELECT RAISE(ABORT,'fixture write failure'); END;")?;
+        store.db.lock().unwrap().execute_batch("CREATE TRIGGER fail_raw BEFORE INSERT ON message_sources BEGIN SELECT RAISE(ABORT,'fixture write failure'); END;")?;
         assert!(store.save_download(&mail, b"raw").is_err());
         assert!(store.message(&mail.id)?.is_none());
         drop(store);

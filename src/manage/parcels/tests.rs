@@ -655,18 +655,21 @@ fn orders_and_pickups_are_not_in_transit() {
     // Ready for pickup is named so, not "Out for delivery".
     let mut ready = found[0].clone();
     ready.status = Some(Status::PickupAvailable);
-    let tracked = summarize_at(vec![(
-        ready,
-        Sighting {
-            account: "a".into(),
-            mail_id: "m".into(),
-            message_id: "<m@shop>".into(),
-            mailbox: crate::manage::model::Folder::Inbox.into(),
-            subject: "Ready".into(),
-            sender: "Shop".into(),
-            sent: 0,
-        },
-    )], 0);
+    let tracked = summarize_at(
+        vec![(
+            ready,
+            Sighting {
+                account: "a".into(),
+                mail_id: "m".into(),
+                message_id: "<m@shop>".into(),
+                mailbox: crate::manage::model::Folder::Inbox.into(),
+                subject: "Ready".into(),
+                sender: "Shop".into(),
+                sent: 0,
+            },
+        )],
+        0,
+    );
     assert_eq!(tracked[0].status_label(), "Ready for pickup");
 }
 
@@ -735,10 +738,20 @@ fn parcels_report() {
         return;
     };
     let store = crate::manage::store::Store::open(std::path::Path::new(&dir)).unwrap();
-    let accounts: Vec<String> = store.accounts().unwrap().into_iter().map(|a| a.id).collect();
+    let accounts: Vec<String> = store
+        .accounts()
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
     let started = std::time::Instant::now();
     let scan = store.parcels(&accounts, None).unwrap();
-    println!("look: {:?}, scanned {}, parcels {}", started.elapsed(), scan.scanned, scan.tracked.len());
+    println!(
+        "look: {:?}, scanned {}, parcels {}",
+        started.elapsed(),
+        scan.scanned,
+        scan.tracked.len()
+    );
     let started = std::time::Instant::now();
     let _ = store.parcels(&accounts, None).unwrap();
     println!("again (cached): {:?}", started.elapsed());
@@ -751,7 +764,12 @@ fn parcels_report() {
     let started = std::time::Instant::now();
     let texts = store.parcel_search_texts(&ids).unwrap();
     let size: usize = texts.values().map(String::len).sum();
-    println!("search texts: {:?}, {} emails, {} KB", started.elapsed(), texts.len(), size / 1024);
+    println!(
+        "search texts: {:?}, {} emails, {} KB",
+        started.elapsed(),
+        texts.len(),
+        size / 1024
+    );
     // What the mail search's has:otp, has:package-update and has:receipt
     // find, with and without the sign-in code model; code mail's subjects,
     // digits hidden.
@@ -764,7 +782,9 @@ fn parcels_report() {
             continue;
         }
         let started = std::time::Instant::now();
-        let kinds = store.mail_kinds(&accounts, None, detector.as_ref(), None).unwrap();
+        let kinds = store
+            .mail_kinds(&accounts, None, detector.as_ref(), None)
+            .unwrap();
         println!(
             "mail kinds (code model {with_model}): {:?}, checked {}, codes {}, package updates {}, receipts {}",
             started.elapsed(),
@@ -797,7 +817,10 @@ fn parcels_report() {
     for t in &scan.tracked {
         *labels.entry(t.status_label()).or_default() += 1;
     }
-    println!("by status: {labels:?}, to download {}", scan.to_download.len());
+    println!(
+        "by status: {labels:?}, to download {}",
+        scan.to_download.len()
+    );
     // Which parcels' messages a reading of headers and previews alone
     // would pass over.
     let db = db_for(&dir);
@@ -827,7 +850,9 @@ fn parcels_report() {
         return;
     };
     for t in &scan.tracked {
-        if filter == "stuck" && t.done() { continue; }
+        if filter == "stuck" && t.done() {
+            continue;
+        }
         println!(
             "\n[{}] {} {:?} {:?} stage {} {} days ago",
             t.status_label(),
@@ -841,7 +866,9 @@ fn parcels_report() {
             println!(
                 "   {:>16} {} | {} | {}",
                 format!("{:?}", e.status),
-                chrono::DateTime::from_timestamp(e.at, 0).unwrap().format("%Y-%m-%d"),
+                chrono::DateTime::from_timestamp(e.at, 0)
+                    .unwrap()
+                    .format("%Y-%m-%d"),
                 e.sighting.sender.chars().take(30).collect::<String>(),
                 e.sighting.subject.chars().take(90).collect::<String>()
             );
@@ -864,7 +891,7 @@ fn parcels_show() {
     let store = crate::manage::store::Store::open(std::path::Path::new(&dir)).unwrap();
     let id: String = db_for(&dir)
         .query_row(
-            "SELECT id FROM messages WHERE json_extract(data,'$.subject') LIKE ?1 AND (raw IS NOT NULL OR source IS NOT NULL) ORDER BY date DESC LIMIT 1",
+            "SELECT id FROM messages WHERE json_extract(data,'$.subject') LIKE ?1 AND downloaded<>0 ORDER BY date DESC LIMIT 1",
             [format!("%{want}%")],
             |r| r.get(0),
         )
@@ -879,7 +906,11 @@ fn parcels_show() {
         .body
         .clone()
         .unwrap_or_else(|| crate::sync::mime::html_to_text(parsed.html.as_deref().unwrap_or("")));
-    println!("SUBJECT {}\n---\n{}\n---", m.subject, text.chars().take(2500).collect::<String>());
+    println!(
+        "SUBJECT {}\n---\n{}\n---",
+        m.subject,
+        text.chars().take(2500).collect::<String>()
+    );
     println!(
         "{:#?}",
         find(&m.subject, &text, parsed.html.as_deref(), m.date, None)
@@ -919,7 +950,10 @@ fn told(number: &str, orders: &[&str], status: Status) -> Parcel {
     }
 }
 fn ids(t: &Tracked) -> Vec<&str> {
-    t.history.iter().map(|e| e.sighting.mail_id.as_str()).collect()
+    t.history
+        .iter()
+        .map(|e| e.sighting.mail_id.as_str())
+        .collect()
 }
 const DAY: i64 = 86_400;
 
@@ -932,13 +966,43 @@ fn an_orders_shipments_are_told_apart_by_what_is_in_them() {
     let tracked = summarize_at(
         vec![
             (told("", &["114-1"], Status::Processing), seen("ordered", 0)),
-            (with(told("", &["114-1"], Status::Shipped), "1 luggage item"), seen("s1", DAY)),
-            (with(told("", &["114-1"], Status::Shipped), "1 device accessories item"), seen("s2", DAY)),
-            (with(told("", &["114-1"], Status::Delivered), "1 device accessories item"), seen("d2", 2 * DAY)),
-            (with(told("", &["114-1"], Status::Delivered), "1 luggage item"), seen("d1", 3 * DAY)),
+            (
+                with(told("", &["114-1"], Status::Shipped), "1 luggage item"),
+                seen("s1", DAY),
+            ),
+            (
+                with(
+                    told("", &["114-1"], Status::Shipped),
+                    "1 device accessories item",
+                ),
+                seen("s2", DAY),
+            ),
+            (
+                with(
+                    told("", &["114-1"], Status::Delivered),
+                    "1 device accessories item",
+                ),
+                seen("d2", 2 * DAY),
+            ),
+            (
+                with(told("", &["114-1"], Status::Delivered), "1 luggage item"),
+                seen("d1", 3 * DAY),
+            ),
             // One shipment of two orders' items, named by the other order.
-            (with(told("", &["114-2"], Status::Shipped), "2 items: video games, light bulbs"), seen("s3", DAY)),
-            (with(told("", &["114-3", "114-2"], Status::Delivered), "2 items: video games, light bulbs"), seen("d3", 2 * DAY)),
+            (
+                with(
+                    told("", &["114-2"], Status::Shipped),
+                    "2 items: video games, light bulbs",
+                ),
+                seen("s3", DAY),
+            ),
+            (
+                with(
+                    told("", &["114-3", "114-2"], Status::Delivered),
+                    "2 items: video games, light bulbs",
+                ),
+                seen("d3", 2 * DAY),
+            ),
         ],
         10 * DAY,
     );
@@ -966,16 +1030,52 @@ fn a_shop_and_its_carrier_are_joined_by_product_or_by_dates() {
             // The shop's "order shipped", and its package (under another
             // number on the way) delivered, sharing only a product cut at
             // different lengths.
-            (with(told("", &["7301"], Status::Shipped), "hard shell travel case for mous"), seen("shop", 0)),
-            (with(told("AP00123456789012", &[], Status::InTransit), "hard shell travel case for mouse m7/m"), seen("ap", DAY)),
-            (with(told("SPXABC012345678901", &[], Status::Delivered), "hard shell travel case for mouse m7/m"), seen("spx", 6 * DAY)),
+            (
+                with(
+                    told("", &["7301"], Status::Shipped),
+                    "hard shell travel case for mous",
+                ),
+                seen("shop", 0),
+            ),
+            (
+                with(
+                    told("AP00123456789012", &[], Status::InTransit),
+                    "hard shell travel case for mouse m7/m",
+                ),
+                seen("ap", DAY),
+            ),
+            (
+                with(
+                    told("SPXABC012345678901", &[], Status::Delivered),
+                    "hard shell travel case for mouse m7/m",
+                ),
+                seen("spx", 6 * DAY),
+            ),
             // Another order of the same thing, both only shipped: two.
-            (with(told("", &["9999"], Status::Shipped), "hard shell travel case for mous"), seen("other", 40 * DAY)),
-            (with(told("", &["9998"], Status::Shipped), "hard shell travel case for mous"), seen("third", 40 * DAY)),
+            (
+                with(
+                    told("", &["9999"], Status::Shipped),
+                    "hard shell travel case for mous",
+                ),
+                seen("other", 40 * DAY),
+            ),
+            (
+                with(
+                    told("", &["9998"], Status::Shipped),
+                    "hard shell travel case for mous",
+                ),
+                seen("third", 40 * DAY),
+            ),
             // A carrier's parcel without an order, and a shop's delivery of
             // an order without a number: the only ones that fit.
-            (told("799531274483", &[], Status::InTransit), seen("fedex", 100 * DAY)),
-            (told("", &["40517"], Status::Delivered), seen("p2r", 102 * DAY)),
+            (
+                told("799531274483", &[], Status::InTransit),
+                seen("fedex", 100 * DAY),
+            ),
+            (
+                told("", &["40517"], Status::Delivered),
+                seen("p2r", 102 * DAY),
+            ),
         ],
         200 * DAY,
     );
@@ -999,14 +1099,31 @@ fn an_order_of_several_parcels_tells_each_and_old_news_is_probably_delivered() {
     let tracked = summarize_at(
         vec![
             (expected, seen("usps1", 0)),
-            (told("9261290983497923666238", &["US-1"], Status::InTransit), seen("usps2", 0)),
-            (told("", &["US-1"], Status::Delivered), seen("shop", 5 * DAY)),
-            (told("1Z879E930346834440", &[], Status::Shipped), seen("ups", 0)),
-            (told("1Z410E7W0392751591", &[], Status::OutForDelivery), seen("today", 0)),
+            (
+                told("9261290983497923666238", &["US-1"], Status::InTransit),
+                seen("usps2", 0),
+            ),
+            (
+                told("", &["US-1"], Status::Delivered),
+                seen("shop", 5 * DAY),
+            ),
+            (
+                told("1Z879E930346834440", &[], Status::Shipped),
+                seen("ups", 0),
+            ),
+            (
+                told("1Z410E7W0392751591", &[], Status::OutForDelivery),
+                seen("today", 0),
+            ),
         ],
         20 * DAY,
     );
-    let by = |n: &str| tracked.iter().find(|t| t.parcel.tracking_number == n).unwrap();
+    let by = |n: &str| {
+        tracked
+            .iter()
+            .find(|t| t.parcel.tracking_number == n)
+            .unwrap()
+    };
     // The shop's "delivered" for the order is each parcel's.
     assert!(by("9261292700768711948021").delivered());
     assert!(by("9261290983497923666238").delivered());
@@ -1048,12 +1165,18 @@ fn reads_what_a_shipment_holds_and_when_it_is_expected() {
         expected("USPS® Expected Delivery on Friday, March 7, 2025 arriving by 9:00pm").as_deref(),
         Some("2025-03-07")
     );
-    assert_eq!(expected("Estimated delivery: Mar 10").as_deref(), Some("2025-03-10"));
+    assert_eq!(
+        expected("Estimated delivery: Mar 10").as_deref(),
+        Some("2025-03-10")
+    );
     assert_eq!(
         expected("Your shipment is scheduled for delivery tomorrow").as_deref(),
         Some("2025-03-06")
     );
-    assert_eq!(expected("Your package is arriving today").as_deref(), Some("2025-03-05"));
+    assert_eq!(
+        expected("Your package is arriving today").as_deref(),
+        Some("2025-03-05")
+    );
     assert_eq!(expected("Your order has shipped"), None);
 }
 
@@ -1079,7 +1202,10 @@ fn finds_shops_own_package_numbers_and_not_rewards_orders() {
         )
         .is_empty()
     );
-    assert_eq!(status_in("Your Returns Label Is Ready", ""), Some(Status::Returned));
+    assert_eq!(
+        status_in("Your Returns Label Is Ready", ""),
+        Some(Status::Returned)
+    );
     assert_eq!(
         status_in("Your order 507112233445 is about to ship", ""),
         Some(Status::Processing)
@@ -1090,8 +1216,14 @@ fn finds_shops_own_package_numbers_and_not_rewards_orders() {
 fn picked_up_after_ready_for_pickup_is_delivered() {
     let tracked = summarize_at(
         vec![
-            (told("", &["BBY01-800000123456"], Status::PickupAvailable), seen("ready", 0)),
-            (told("", &["BBY01-800000123456"], Status::Shipped), seen("picked", DAY)),
+            (
+                told("", &["BBY01-800000123456"], Status::PickupAvailable),
+                seen("ready", 0),
+            ),
+            (
+                told("", &["BBY01-800000123456"], Status::Shipped),
+                seen("picked", DAY),
+            ),
         ],
         2 * DAY,
     );
@@ -1116,7 +1248,10 @@ fn a_status_set_by_hand_holds_as_the_parcel_grows_and_can_be_taken_back() {
     assert_eq!(tracked[0].status_label(), "Delivered");
     // Its tracking number arrives later: still found by its order.
     let mut grown = first;
-    grown.push((told("1Z5R89390357567127", &["A-1"], Status::InTransit), seen("t1", 2 * DAY)));
+    grown.push((
+        told("1Z5R89390357567127", &["A-1"], Status::InTransit),
+        seen("t1", 2 * DAY),
+    ));
     let mut tracked = summarize_at(grown, 3 * DAY);
     assert_eq!(tracked.len(), 1);
     apply_overrides(&mut tracked, std::slice::from_ref(&set));
@@ -1128,7 +1263,12 @@ fn a_status_set_by_hand_holds_as_the_parcel_grows_and_can_be_taken_back() {
     // Taken back: what its emails say.
     apply_overrides(&mut tracked, &[]);
     assert_eq!(
-        (tracked[0].stage, tracked[0].manual, tracked[0].hidden, tracked[0].trouble),
+        (
+            tracked[0].stage,
+            tracked[0].manual,
+            tracked[0].hidden,
+            tracked[0].trouble
+        ),
         (2, None, false, None)
     );
 }
@@ -1148,7 +1288,11 @@ fn a_delivery_whose_order_follows_a_heading_naming_the_order_is_found() {
     assert_eq!(found[0].order.as_deref(), Some("507112233445"));
     assert_eq!(found[0].status, Some(Status::Delivered));
     // It joins the parcel the order's other emails gave a number.
-    let mut out_for_delivery = told("420950549261290336128704133837", &["507112233445"], Status::OutForDelivery);
+    let mut out_for_delivery = told(
+        "420950549261290336128704133837",
+        &["507112233445"],
+        Status::OutForDelivery,
+    );
     out_for_delivery.source = Source::Link;
     let tracked = summarize_at(
         vec![
@@ -1172,11 +1316,23 @@ fn the_same_product_twice_goes_to_the_parcel_expected_that_day() {
     let tracked = summarize_at(
         vec![
             // Two orders of one thing, the second expected first.
-            (with(told("", &["A-1"], Status::Shipped), Some("1970-01-11")), seen("s1", DAY)),
-            (with(told("", &["A-2"], Status::Shipped), Some("1970-01-06")), seen("s2", 2 * DAY)),
+            (
+                with(told("", &["A-1"], Status::Shipped), Some("1970-01-11")),
+                seen("s1", DAY),
+            ),
+            (
+                with(told("", &["A-2"], Status::Shipped), Some("1970-01-06")),
+                seen("s2", 2 * DAY),
+            ),
             // Deliveries naming no order: the first on the second's day.
-            (with(told("", &[], Status::Delivered), None), seen("d-early", 5 * DAY)),
-            (with(told("", &[], Status::Delivered), None), seen("d-late", 10 * DAY)),
+            (
+                with(told("", &[], Status::Delivered), None),
+                seen("d-early", 5 * DAY),
+            ),
+            (
+                with(told("", &[], Status::Delivered), None),
+                seen("d-late", 10 * DAY),
+            ),
         ],
         12 * DAY,
     );
@@ -1198,19 +1354,42 @@ fn a_return_naming_one_shipment_of_an_order_is_about_that_one() {
     };
     let tracked = summarize_at(
         vec![
-            (told("", &["112-8"], Status::Processing), titled("ordered", 0, "Ordered: \"Acme Z790 Board...\" and 4 more items")),
-            (with(told("", &["112-8"], Status::Shipped), "acme z790 board pro wifi"), seen("s1", DAY)),
-            (with(told("", &["112-8"], Status::Shipped), "acme nvme ssd 2tb"), seen("s2", DAY)),
+            (
+                told("", &["112-8"], Status::Processing),
+                titled(
+                    "ordered",
+                    0,
+                    "Ordered: \"Acme Z790 Board...\" and 4 more items",
+                ),
+            ),
+            (
+                with(
+                    told("", &["112-8"], Status::Shipped),
+                    "acme z790 board pro wifi",
+                ),
+                seen("s1", DAY),
+            ),
+            (
+                with(told("", &["112-8"], Status::Shipped), "acme nvme ssd 2tb"),
+                seen("s2", DAY),
+            ),
             (
                 told("", &["112-8"], Status::Returned),
-                titled("return", 10 * DAY, "Your return of Acme Z790 Board Pro WiFi7..."),
+                titled(
+                    "return",
+                    10 * DAY,
+                    "Your return of Acme Z790 Board Pro WiFi7...",
+                ),
             ),
         ],
         12 * DAY,
     );
     let mut got: Vec<Vec<&str>> = tracked.iter().map(ids).collect();
     got.sort();
-    assert_eq!(got, [vec!["return", "s1", "ordered"], vec!["s2", "ordered"]]);
+    assert_eq!(
+        got,
+        [vec!["return", "s1", "ordered"], vec!["s2", "ordered"]]
+    );
     let returned = tracked.iter().find(|t| ids(t).contains(&"return")).unwrap();
     assert!(returned.finished() && !returned.done());
 }
@@ -1219,7 +1398,10 @@ fn a_return_naming_one_shipment_of_an_order_is_about_that_one() {
 fn a_parcel_on_its_way_with_no_news_for_weeks_is_probably_delivered() {
     let tracked = summarize_at(
         vec![
-            (told("9261290983497923666238", &[], Status::Shipped), seen("usps", 0)),
+            (
+                told("9261290983497923666238", &[], Status::Shipped),
+                seen("usps", 0),
+            ),
             (told("", &["K-1"], Status::Processing), seen("ordered", 0)),
         ],
         30 * DAY,
@@ -1235,7 +1417,15 @@ fn a_parcel_on_its_way_with_no_news_for_weeks_is_probably_delivered() {
 /// not a place to cut a character in half.
 #[test]
 fn bullets_before_a_status_do_not_panic() {
-    for text in ["Order 123 • Out for delivery", "•out for delivery", "Paket •• out for delivery today"] {
-        assert_eq!(super::words::status_in(text, ""), Some(Status::OutForDelivery), "{text}");
+    for text in [
+        "Order 123 • Out for delivery",
+        "•out for delivery",
+        "Paket •• out for delivery today",
+    ] {
+        assert_eq!(
+            super::words::status_in(text, ""),
+            Some(Status::OutForDelivery),
+            "{text}"
+        );
     }
 }

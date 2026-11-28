@@ -348,9 +348,8 @@ impl MailApp {
             _ => None,
         };
         // A screen pushed just now slides in over the one it came from.
-        let pushing = dragged.is_none()
-            && self.mobile.slide == Slide::Push
-            && self.mobile.slide_at.is_some();
+        let pushing =
+            dragged.is_none() && self.mobile.slide == Slide::Push && self.mobile.slide_at.is_some();
         let beneath = if dragged.is_some() || pushing {
             self.mobile_beneath(screen, insets, window, cx)
         } else {
@@ -1090,7 +1089,11 @@ impl MailApp {
             // Every masked field (passwords, PINs, API keys, passphrases)
             // asks for the password keyboard, whatever it was listed as: a
             // plain one learned and synced what was typed.
-            let keys = if state.presentation().is_masked() { Keys::Password } else { keys };
+            let keys = if state.presentation().is_masked() {
+                Keys::Password
+            } else {
+                keys
+            };
             out.push((state.focus_handle(cx), keys));
         };
         for (i, state) in self.form.iter().enumerate() {
@@ -1139,10 +1142,20 @@ impl MailApp {
         add(&self.fwd_contact_new, Keys::Email);
         // Masked, so the password keyboard (see `add`): not listed before,
         // they got the platform's plain keyboard.
-        for state in [&self.calendar_password, &self.contacts_password, &self.key_passphrase, &self.fwd_pass_password] {
+        for state in [
+            &self.calendar_password,
+            &self.contacts_password,
+            &self.key_passphrase,
+            &self.fwd_pass_password,
+        ] {
             add(state, Keys::Password);
         }
-        for state in [&self.cal.interval, &self.cal.month_day, &self.cal.count, &self.cal.until] {
+        for state in [
+            &self.cal.interval,
+            &self.cal.month_day,
+            &self.cal.count,
+            &self.cal.until,
+        ] {
             add(state, Keys::Text);
         }
         for state in [

@@ -34,7 +34,8 @@ pub(super) fn may_be_conversation(subject: &str, key: &str) -> bool {
     let subject = subject.trim();
     if subject.is_ascii() && key.is_ascii() {
         return subject.len() >= key.len()
-            && subject.as_bytes()[subject.len() - key.len()..].eq_ignore_ascii_case(key.as_bytes());
+            && subject.as_bytes()[subject.len() - key.len()..]
+                .eq_ignore_ascii_case(key.as_bytes());
     }
     // Lowercased a character at a time, from the end. Lowercasing a whole
     // string turns a final Σ into ς, one character alone into σ: they count
@@ -68,7 +69,12 @@ use std::collections::{HashMap, HashSet};
 /// conversation (`key` being its `conversation_subject`), each message
 /// once however many labels or folders it's under: `conversation`'s rule,
 /// which grouping the list (`group`) shares.
-fn members(messages: &[Mail], m: &Mail, key: &str, candidates: impl Iterator<Item = usize>) -> Vec<usize> {
+fn members(
+    messages: &[Mail],
+    m: &Mail,
+    key: &str,
+    candidates: impl Iterator<Item = usize>,
+) -> Vec<usize> {
     let mut seen = HashSet::new();
     candidates
         .filter(|&i| belongs(m, key, &messages[i]))
@@ -87,7 +93,9 @@ fn belongs(m: &Mail, key: &str, x: &Mail) -> bool {
         return false;
     }
     let replyish = |x: &Mail| !x.references().is_empty() || x.subject.trim().to_lowercase() != key;
-    let linked = |a: &Mail, b: &Mail| !b.message_id.is_empty() && a.references().contains(b.message_id.as_str());
+    let linked = |a: &Mail, b: &Mail| {
+        !b.message_id.is_empty() && a.references().contains(b.message_id.as_str())
+    };
     // Permanent server thread ids (not IMAP THREAD's, which only cover
     // one mailbox) settle it either way.
     let permanent = |x: &Mail| !x.thread_id().is_empty() && !x.thread_id().starts_with("t:");
@@ -150,13 +158,22 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
         }
         let account = x.account.as_str();
         if !x.thread_id().is_empty() {
-            by_thread.entry((account, x.thread_id())).or_default().push(i);
+            by_thread
+                .entry((account, x.thread_id()))
+                .or_default()
+                .push(i);
         }
         if !x.message_id.is_empty() {
-            by_id.entry((account, trim(&x.message_id))).or_default().push(i);
+            by_id
+                .entry((account, trim(&x.message_id)))
+                .or_default()
+                .push(i);
         }
         for r in referenced(x.references()) {
-            referring.entry((account, r.to_owned())).or_default().push(i);
+            referring
+                .entry((account, r.to_owned()))
+                .or_default()
+                .push(i);
         }
         if key.chars().count() > 2 {
             let reply = !x.references().is_empty() || x.subject.trim().to_lowercase() != key;
@@ -207,7 +224,11 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
                 candidates.extend(v);
             }
         }
-        let subject_rows = if permanent(m) { &by_subject_loose } else { &by_subject };
+        let subject_rows = if permanent(m) {
+            &by_subject_loose
+        } else {
+            &by_subject
+        };
         if let Some((all, replies)) = subject_rows.get(&(account, key.clone())) {
             let replyish = !m.references().is_empty() || m.subject.trim().to_lowercase() != *key;
             candidates.extend(if replyish { all } else { replies });
@@ -334,11 +355,29 @@ mod tests {
     #[test]
     fn the_quick_subject_check_keeps_every_match() {
         let subjects = [
-            "Plans", "Re: Plans", "  RE:  fwd: PLANS  ", "Re[2]: Plans", "Re (3): plans",
-            "AW: Plans", "Réf: Plans", "Re: Café plans", "Re: CAFÉ PLANS", "Plans B",
-            "Other plans", "Re: ", "", "Re: İstanbul", "Re: KK plans",
-            "Re: ΣΟΦΙΑΣ", "σοφιας", "🎁 Sale!", "Re: 🎁 SALE!",
-            "Fwd: Café", "cafÉ", "Straße", "STRASSE",
+            "Plans",
+            "Re: Plans",
+            "  RE:  fwd: PLANS  ",
+            "Re[2]: Plans",
+            "Re (3): plans",
+            "AW: Plans",
+            "Réf: Plans",
+            "Re: Café plans",
+            "Re: CAFÉ PLANS",
+            "Plans B",
+            "Other plans",
+            "Re: ",
+            "",
+            "Re: İstanbul",
+            "Re: KK plans",
+            "Re: ΣΟΦΙΑΣ",
+            "σοφιας",
+            "🎁 Sale!",
+            "Re: 🎁 SALE!",
+            "Fwd: Café",
+            "cafÉ",
+            "Straße",
+            "STRASSE",
         ];
         for subject in subjects {
             for other in subjects {
@@ -430,9 +469,21 @@ mod tests {
             let whole = conversation(&messages, &messages[row]).len();
             assert_eq!(counts.get(&row).copied().unwrap_or(1), whole, "row {row}");
         }
-        assert_eq!(counts.get(&0), Some(&4), "by References and by a reply's subject");
-        assert_eq!(counts.get(&2), Some(&2), "by Gmail's thread, whatever the subjects");
-        assert_eq!(counts.get(&5), None, "newsletters reusing a subject stay apart");
+        assert_eq!(
+            counts.get(&0),
+            Some(&4),
+            "by References and by a reply's subject"
+        );
+        assert_eq!(
+            counts.get(&2),
+            Some(&2),
+            "by Gmail's thread, whatever the subjects"
+        );
+        assert_eq!(
+            counts.get(&5),
+            None,
+            "newsletters reusing a subject stay apart"
+        );
         // The same message under two labels counts once, and is one row.
         let mut copy = mail("2", "Re: Lunch", "<1@x>", 8);
         copy.id = "2-label".into();

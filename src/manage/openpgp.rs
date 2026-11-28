@@ -12,18 +12,17 @@ use crate::manage::store;
 use anyhow::{Context, Result, bail, ensure};
 use pgp::composed::{
     ArmorOptions, CleartextSignedMessage, Deserializable, DetachedSignature, Message,
-    MessageBuilder, SignedPublicKey,
-    SignedSecretKey,
+    MessageBuilder, SignedPublicKey, SignedSecretKey,
 };
 use pgp::crypto::{hash::HashAlgorithm, sym::SymmetricKeyAlgorithm};
 use pgp::types::{KeyDetails, Password, SigningKey};
 use serde::{Deserialize, Serialize};
 
-pub mod keys;
+mod autocrypt;
 /// Your keys on OpenPGP cards (security keys).
 pub mod card;
-mod autocrypt;
 mod inline;
+pub mod keys;
 mod legacy_display;
 mod nested;
 mod protected;
@@ -125,7 +124,11 @@ pub struct FromMismatch {
 impl FromMismatch {
     /// RFC 9788 §4.4.2: a warning that shows both From fields.
     pub fn label(&self) -> String {
-        t!("manage-openpgp-warning-the-sender-inside-the-message", protected = self.protected, outer = self.outer)
+        t!(
+            "manage-openpgp-warning-the-sender-inside-the-message",
+            protected = self.protected,
+            outer = self.outer
+        )
     }
 }
 
@@ -138,15 +141,26 @@ impl Verdict {
         let good = matches!(self.signature, Signature::Good(_))
             && self.from_mismatch.is_none()
             && self.uncovered.is_empty();
-        let mut warnings: Vec<String> = self.from_mismatch.iter().map(FromMismatch::label).collect();
+        let mut warnings: Vec<String> =
+            self.from_mismatch.iter().map(FromMismatch::label).collect();
         if !self.uncovered.is_empty() {
             warnings.push(if self.decrypted {
-                t!("manage-openpgp-files-not-encrypted", files = self.uncovered.join(", "))
+                t!(
+                    "manage-openpgp-files-not-encrypted",
+                    files = self.uncovered.join(", ")
+                )
             } else {
-                t!("manage-openpgp-files-not-signed", files = self.uncovered.join(", "))
+                t!(
+                    "manage-openpgp-files-not-signed",
+                    files = self.uncovered.join(", ")
+                )
             });
         }
-        let line = signed.into_iter().chain(warnings).collect::<Vec<_>>().join(". ");
+        let line = signed
+            .into_iter()
+            .chain(warnings)
+            .collect::<Vec<_>>()
+            .join(". ");
         (!line.is_empty()).then_some((line, good))
     }
 }
@@ -197,7 +211,9 @@ fn by_primary(signature: &pgp::packet::Signature, key: &SignedPublicKey) -> bool
     if fingerprints.is_empty() && ids.is_empty() {
         return true;
     }
-    fingerprints.iter().any(|f| **f == key.primary_key.fingerprint())
+    fingerprints
+        .iter()
+        .any(|f| **f == key.primary_key.fingerprint())
         || ids.iter().any(|id| **id == key.primary_key.legacy_key_id())
 }
 
@@ -223,7 +239,9 @@ fn live_users(key: &SignedPublicKey) -> Vec<String> {
             let newest = u
                 .signatures
                 .iter()
-                .filter(|s| by_primary(s, key) && (certifies(s) || s.typ() == Some(T::CertRevocation)))
+                .filter(|s| {
+                    by_primary(s, key) && (certifies(s) || s.typ() == Some(T::CertRevocation))
+                })
                 .max_by_key(|s| s.created().map(|t| t.as_secs()));
             newest.is_none_or(certifies)
         })
@@ -237,7 +255,10 @@ fn live_users(key: &SignedPublicKey) -> Vec<String> {
 /// another), and not past its own expiration time (§5.2.3.18).
 fn acceptable_signature(signature: &pgp::packet::Signature) -> bool {
     use pgp::crypto::hash::HashAlgorithm as H;
-    if matches!(signature.hash_alg(), None | Some(H::None | H::Md5 | H::Sha1 | H::Ripemd160)) {
+    if matches!(
+        signature.hash_alg(),
+        None | Some(H::None | H::Md5 | H::Sha1 | H::Ripemd160)
+    ) {
         return false;
     }
     let created = signature.created().map_or(0, |t| t.as_secs());
@@ -275,10 +296,18 @@ struct Parsed<K> {
 /// Keys by the SHA-256 of their armored text; `None` for text that isn't one.
 type ParsedKeys<K> = std::collections::HashMap<[u8; 32], Option<std::sync::Arc<K>>>;
 const PARSED_KEYS: usize = 8192;
-static PARSED_PUBLIC: Parsed<SignedPublicKey> = Parsed { keys: std::sync::LazyLock::new(Default::default) };
-static PARSED_SECRET: Parsed<SignedSecretKey> = Parsed { keys: std::sync::LazyLock::new(Default::default) };
+static PARSED_PUBLIC: Parsed<SignedPublicKey> = Parsed {
+    keys: std::sync::LazyLock::new(Default::default),
+};
+static PARSED_SECRET: Parsed<SignedSecretKey> = Parsed {
+    keys: std::sync::LazyLock::new(Default::default),
+};
 impl<K> Parsed<K> {
-    fn get(&self, armored: &str, parse: impl FnOnce(&str) -> Option<K>) -> Option<std::sync::Arc<K>> {
+    fn get(
+        &self,
+        armored: &str,
+        parse: impl FnOnce(&str) -> Option<K>,
+    ) -> Option<std::sync::Arc<K>> {
         use sha2::Digest as _;
         let id: [u8; 32] = sha2::Sha256::digest(armored.as_bytes()).into();
         if let Some(kept) = self.keys.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
@@ -293,13 +322,27 @@ impl<K> Parsed<K> {
         key
     }
 }
+/// Forgets the secret keys kept parsed: when Picacho locks, and when the
+/// keyring changes (a removed key isn't kept in memory). They are parsed
+/// again from the keychain when next needed.
+pub fn forget_parsed_secrets() {
+    PARSED_SECRET
+        .keys
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
 /// An armored public key as parsed (see `Parsed`).
 fn parsed_public(armored: &str) -> Option<std::sync::Arc<SignedPublicKey>> {
-    PARSED_PUBLIC.get(armored, |k| SignedPublicKey::from_string(k).ok().map(|(k, _)| k))
+    PARSED_PUBLIC.get(armored, |k| {
+        SignedPublicKey::from_string(k).ok().map(|(k, _)| k)
+    })
 }
 /// An armored secret key as parsed (see `Parsed`).
 fn parsed_secret(armored: &str) -> Option<std::sync::Arc<SignedSecretKey>> {
-    PARSED_SECRET.get(armored, |k| SignedSecretKey::from_string(k).ok().map(|(k, _)| k))
+    PARSED_SECRET.get(armored, |k| {
+        SignedSecretKey::from_string(k).ok().map(|(k, _)| k)
+    })
 }
 fn read_public(armored: &str) -> Option<SignedPublicKey> {
     parsed_public(armored).map(|k| SignedPublicKey::clone(&k))
@@ -322,9 +365,8 @@ impl Keyring {
     #[cfg_attr(test, allow(dead_code))]
     pub fn load() -> Result<Self> {
         Ok(match store::read_secret_text(KEYRING)? {
-            Some(json) => {
-                serde_json::from_str(&json).with_context(|| t!("manage-openpgp-the-openpgp-keyring-couldnt-be-read"))?
-            }
+            Some(json) => serde_json::from_str(&json)
+                .with_context(|| t!("manage-openpgp-the-openpgp-keyring-couldnt-be-read"))?,
             None => Self::default(),
         })
     }
@@ -376,18 +418,12 @@ impl Keyring {
         *self != self.own_part()
     }
     pub fn secret_keys(&self) -> Vec<SignedSecretKey> {
-        self.secret
-            .iter()
-            .filter_map(|k| read_secret(k))
-            .collect()
+        self.secret.iter().filter_map(|k| read_secret(k)).collect()
     }
     /// Everyone's public keys, your own included.
     pub fn public_keys(&self) -> Vec<SignedPublicKey> {
-        let mut keys: Vec<SignedPublicKey> = self
-            .public
-            .iter()
-            .filter_map(|k| read_public(k))
-            .collect();
+        let mut keys: Vec<SignedPublicKey> =
+            self.public.iter().filter_map(|k| read_public(k)).collect();
         keys.extend(self.secret_keys().into_iter().map(SignedPublicKey::from));
         keys.extend(self.cards.iter().filter_map(card::CardKey::certificate));
         keys
@@ -406,7 +442,10 @@ impl Keyring {
     }
     /// What can decrypt: your keys here and your cards.
     pub(crate) fn secrets(&self) -> Secrets {
-        Secrets { keys: self.secret_keys(), cards: self.cards.clone() }
+        Secrets {
+            keys: self.secret_keys(),
+            cards: self.cards.clone(),
+        }
     }
     /// Your public key for `email`: of a key here, else of a card.
     pub fn own_public(&self, email: &str) -> Option<SignedPublicKey> {
@@ -428,8 +467,10 @@ impl Keyring {
     /// keys, where it may have been imported before.
     pub fn add_card(&mut self, key: card::CardKey) {
         let fp = key.fingerprint();
-        self.cards.retain(|c| c.ident != key.ident && c.fingerprint() != fp);
-        self.public.retain(|k| parsed_public(k).is_none_or(|k| fingerprint(&*k) != fp));
+        self.cards
+            .retain(|c| c.ident != key.ident && c.fingerprint() != fp);
+        self.public
+            .retain(|k| parsed_public(k).is_none_or(|k| fingerprint(&*k) != fp));
         self.found.retain(|f| *f != fp);
         self.cards.push(key);
     }
@@ -457,7 +498,9 @@ impl Keyring {
             })
             .collect();
         for c in &self.cards {
-            let Some(public) = c.certificate() else { continue };
+            let Some(public) = c.certificate() else {
+                continue;
+            };
             out.push(KeyInfo {
                 fingerprint: fingerprint(&public),
                 users: users(&public),
@@ -469,11 +512,7 @@ impl Keyring {
                 card: Some(c.name.clone()),
             });
         }
-        for k in self
-            .public
-            .iter()
-            .filter_map(|k| read_public(k))
-        {
+        for k in self.public.iter().filter_map(|k| read_public(k)) {
             let fp = fingerprint(&k);
             out.push(KeyInfo {
                 expires: keys::expires(&k),
@@ -494,12 +533,16 @@ impl Keyring {
     pub fn import(&mut self, armored: &str, passphrase: &str) -> Result<usize> {
         let mut added = 0;
         let text = armored.trim();
-        ensure!(!text.is_empty(), t!("manage-openpgp-paste-or-choose-an-armored-openpgp"));
+        ensure!(
+            !text.is_empty(),
+            t!("manage-openpgp-paste-or-choose-an-armored-openpgp")
+        );
         if text.contains("PRIVATE KEY BLOCK") {
             let (keys, _) = SignedSecretKey::from_armor_many(text.as_bytes())
                 .with_context(|| t!("manage-openpgp-that-secret-key-couldnt-be-read"))?;
             for key in keys {
-                let key = key.with_context(|| t!("manage-openpgp-that-secret-key-couldnt-be-read"))?;
+                let key =
+                    key.with_context(|| t!("manage-openpgp-that-secret-key-couldnt-be-read"))?;
                 key.verify_bindings()
                     .with_context(|| t!("manage-openpgp-that-keys-signatures-dont-check-out"))?;
                 let key = unprotect(key, passphrase)?;
@@ -518,7 +561,8 @@ impl Keyring {
             let (keys, _) = SignedPublicKey::from_armor_many(text.as_bytes())
                 .with_context(|| t!("manage-openpgp-that-public-key-couldnt-be-read"))?;
             for key in keys {
-                let key = key.with_context(|| t!("manage-openpgp-that-public-key-couldnt-be-read"))?;
+                let key =
+                    key.with_context(|| t!("manage-openpgp-that-public-key-couldnt-be-read"))?;
                 key.verify_bindings()
                     .with_context(|| t!("manage-openpgp-that-keys-signatures-dont-check-out"))?;
                 // A revocation certificate for one of your own keys goes
@@ -574,8 +618,7 @@ impl Keyring {
         let fp = fingerprint(&key);
         let kept = self.each_public().any(|k| {
             let f = fingerprint(&*k);
-            has_address(&k, email)
-                && (!self.found.contains(&f) || (self.checked(&f) && f != fp))
+            has_address(&k, email) && (!self.found.contains(&f) || (self.checked(&f) && f != fp))
         });
         if kept {
             return Ok(false);
@@ -672,7 +715,9 @@ impl Keyring {
         self.dnssec.retain(|f| f != fp);
         self.autocrypt.retain(|f| f != fp);
         self.secret.retain(|k| {
-            parsed_secret(k).is_none_or(|k| fingerprint(&SignedPublicKey::from(SignedSecretKey::clone(&k))) != fp)
+            parsed_secret(k).is_none_or(|k| {
+                fingerprint(&SignedPublicKey::from(SignedSecretKey::clone(&k))) != fp
+            })
         });
         self.public
             .retain(|k| parsed_public(k).is_none_or(|k| fingerprint(&*k) != fp));
@@ -688,7 +733,9 @@ impl Keyring {
     /// and that hasn't expired. Other people's keys first, then your own.
     pub fn key_for(&self, email: &str) -> Option<SignedPublicKey> {
         let usable = |k: &SignedPublicKey| {
-            has_address(k, email) && k.details.revocation_signatures.is_empty() && !primary_expired(k)
+            has_address(k, email)
+                && k.details.revocation_signatures.is_empty()
+                && !primary_expired(k)
         };
         self.each_public()
             .find(|k| usable(k))
@@ -752,8 +799,14 @@ fn merge_public(mut into: SignedPublicKey, from: SignedPublicKey) -> SignedPubli
             }
         }
     }
-    add(&mut into.details.revocation_signatures, from.details.revocation_signatures);
-    add(&mut into.details.direct_signatures, from.details.direct_signatures);
+    add(
+        &mut into.details.revocation_signatures,
+        from.details.revocation_signatures,
+    );
+    add(
+        &mut into.details.direct_signatures,
+        from.details.direct_signatures,
+    );
     for user in from.details.users {
         match into.details.users.iter_mut().find(|u| u.id == user.id) {
             Some(kept) => add(&mut kept.signatures, user.signatures),
@@ -834,7 +887,11 @@ fn signed_parts(raw: &[u8]) -> Option<(Vec<u8>, String)> {
     {
         return None;
     }
-    let boundary = parsed.ctype.params.get("boundary").filter(|b| !b.is_empty())?;
+    let boundary = parsed
+        .ctype
+        .params
+        .get("boundary")
+        .filter(|b| !b.is_empty())?;
     let text = latin1(raw);
     let delimiter = format!("--{boundary}");
     // The first part, byte for byte between its delimiters (RFC 3156 §5).
@@ -920,7 +977,9 @@ fn unrevoked(public: &[SignedPublicKey]) -> impl Iterator<Item = &SignedPublicKe
 }
 /// A key's subkeys bound to it, not revoked, not expired, and (where their
 /// binding says what they're for) for signing.
-fn usable_subkeys(key: &SignedPublicKey) -> impl Iterator<Item = &pgp::composed::SignedPublicSubKey> {
+fn usable_subkeys(
+    key: &SignedPublicKey,
+) -> impl Iterator<Item = &pgp::composed::SignedPublicSubKey> {
     use pgp::packet::SignatureType;
     key.public_subkeys.iter().filter(|sub| {
         let binding = sub
@@ -928,7 +987,9 @@ fn usable_subkeys(key: &SignedPublicKey) -> impl Iterator<Item = &pgp::composed:
             .iter()
             .filter(|s| s.typ() == Some(SignatureType::SubkeyBinding))
             .max_by_key(|s| s.created().map(|t| t.as_secs()));
-        !sub.signatures.iter().any(|s| s.typ() == Some(SignatureType::SubkeyRevocation))
+        !sub.signatures
+            .iter()
+            .any(|s| s.typ() == Some(SignatureType::SubkeyRevocation))
             && bound(key, sub)
             && binding.is_some_and(|b| {
                 !past(sub.key.created_at().as_secs(), b.key_expiration_time())
@@ -996,16 +1057,23 @@ fn primary_expired(key: &SignedPublicKey) -> bool {
         )
         .filter(|s| by_primary(s, key))
         .max_by_key(|s| s.created().map(|t| t.as_secs()));
-    newest.is_some_and(|s| past(key.primary_key.created_at().as_secs(), s.key_expiration_time()))
+    newest.is_some_and(|s| {
+        past(
+            key.primary_key.created_at().as_secs(),
+            s.key_expiration_time(),
+        )
+    })
 }
 
 /// The verdict for a good signature by `key` on a message from `from`
 /// (its From address): Good when the key is for that address, else
-/// OtherSender. Without a From to compare (none given), Good.
+/// OtherSender. Without a From to compare (none, or one with no
+/// address), OtherSender too: Good would vouch for whatever sender the
+/// message shows.
 fn good_from(key: &SignedPublicKey, from: Option<&str>) -> Signature {
     match from {
-        Some(from) if !has_address(key, from) => Signature::OtherSender(signer_name(key)),
-        _ => Signature::Good(signer_name(key)),
+        Some(from) if has_address(key, from) => Signature::Good(signer_name(key)),
+        _ => Signature::OtherSender(signer_name(key)),
     }
 }
 
@@ -1027,7 +1095,12 @@ fn signer_name(key: &SignedPublicKey) -> String {
 
 /// Checks a detached signature over `content` against your keyring, with
 /// the key it names (see `signers`).
-fn check(signature: &str, content: &[u8], keys: &[SignedPublicKey], from: Option<&str>) -> Signature {
+fn check(
+    signature: &str,
+    content: &[u8],
+    keys: &[SignedPublicKey],
+    from: Option<&str>,
+) -> Signature {
     let Ok((signature, _)) = DetachedSignature::from_string(signature) else {
         return Signature::Bad;
     };
@@ -1078,19 +1151,29 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
         // Every signed layer's signatures, each checked against the key it
         // names (see `nested::message_signature`); and, for RFC 9788
         // §4.4.1.2, the keys whose signature checked out.
-        let (mut signature, signers) = nested::message_signature_and_signers(&opened, &public, from.as_deref());
+        let (mut signature, signers) =
+            nested::message_signature_and_signers(&opened, &public, from.as_deref());
         let outer = from_latin1(&outer);
         let mut full = outer.clone();
         full.extend_from_slice(&inner);
         // A multipart/signed message inside the encryption (sign, then encrypt).
         if let Some((content, sig)) = signed_parts(&full) {
             signature = nested::combine(
-                Verdict { decrypted: true, signature, ..Default::default() },
-                Verdict { decrypted: true, signature: check(&sig, &content, &public, from.as_deref()), ..Default::default() },
+                Verdict {
+                    decrypted: true,
+                    signature,
+                    ..Default::default()
+                },
+                Verdict {
+                    decrypted: true,
+                    signature: check(&sig, &content, &public, from.as_deref()),
+                    ..Default::default()
+                },
             )
             .signature;
-            let from_mismatch =
-                protected::from_mismatch(&outer, &content, |a| signed_by_key_for(&sig, &content, &public, a));
+            let from_mismatch = protected::from_mismatch(&outer, &content, |a| {
+                signed_by_key_for(&sig, &content, &public, a)
+            });
             // RFC 9788 §4.5: the Cryptographic Payload is the signed part,
             // whose headers are the protected ones.
             return Some((
@@ -1103,8 +1186,9 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
                 },
             ));
         }
-        let from_mismatch =
-            protected::from_mismatch(&outer, &inner, |a| signers.iter().any(|k| has_address(k, a)));
+        let from_mismatch = protected::from_mismatch(&outer, &inner, |a| {
+            signers.iter().any(|k| has_address(k, a))
+        });
         return Some((
             shown(&outer, &inner),
             Verdict {
@@ -1119,8 +1203,9 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
         Some((content, sig)) => {
             let public = ring.public_keys();
             let signature = check(&sig, &content, &public, from.as_deref());
-            let from_mismatch =
-                protected::from_mismatch(raw, &content, |a| signed_by_key_for(&sig, &content, &public, a));
+            let from_mismatch = protected::from_mismatch(raw, &content, |a| {
+                signed_by_key_for(&sig, &content, &public, a)
+            });
             Some((
                 shown(&outer_headers(raw), &content),
                 Verdict {
@@ -1132,15 +1217,30 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
             ))
         }
         // Not PGP/MIME: inline PGP, or PGP/MIME a list wrapped in a part.
-        None => open_inline(raw, ring, from.as_deref(), depth).or_else(|| open_nested(raw, ring, depth)),
+        None => {
+            open_inline(raw, ring, from.as_deref(), depth).or_else(|| open_nested(raw, ring, depth))
+        }
     }
 }
 
 /// RFC 9788 §4.4.1.2: whether the detached `signature` over `content` is
 /// valid and made by a key whose user id is `address`.
-fn signed_by_key_for(signature: &str, content: &[u8], public: &[SignedPublicKey], address: &str) -> bool {
-    let keys: Vec<SignedPublicKey> = public.iter().filter(|k| has_address(k, address)).cloned().collect();
-    !keys.is_empty() && matches!(check(signature, content, &keys, None), Signature::Good(_))
+fn signed_by_key_for(
+    signature: &str,
+    content: &[u8],
+    public: &[SignedPublicKey],
+    address: &str,
+) -> bool {
+    let keys: Vec<SignedPublicKey> = public
+        .iter()
+        .filter(|k| has_address(k, address))
+        .cloned()
+        .collect();
+    !keys.is_empty()
+        && matches!(
+            check(signature, content, &keys, Some(address)),
+            Signature::Good(_)
+        )
 }
 
 /// The message shown for `outer` (its outer header fields) and `payload`
@@ -1170,7 +1270,12 @@ fn shown_payload(payload: &[u8]) -> Vec<u8> {
 /// cleartext-signed message or an armored encrypted one. The readable
 /// message is its headers with the text as a plain UTF-8 body, and its
 /// files after it (see `inline::attachments`).
-fn open_inline(raw: &[u8], ring: &Keyring, from: Option<&str>, depth: &mut usize) -> Option<(Vec<u8>, Verdict)> {
+fn open_inline(
+    raw: &[u8],
+    ring: &Keyring,
+    from: Option<&str>,
+    depth: &mut usize,
+) -> Option<(Vec<u8>, Verdict)> {
     let parsed = mailparse::parse_mail(raw).ok()?;
     let text_part = if parsed.subparts.is_empty() {
         &parsed
@@ -1178,7 +1283,9 @@ fn open_inline(raw: &[u8], ring: &Keyring, from: Option<&str>, depth: &mut usize
         // A list footer may follow in its own part: the first plain text.
         let mut leaves = Vec::new();
         crate::sync::mime::collect_leaves(&parsed, &mut leaves);
-        leaves.into_iter().find(|p| p.ctype.mimetype.eq_ignore_ascii_case("text/plain"))?
+        leaves
+            .into_iter()
+            .find(|p| p.ctype.mimetype.eq_ignore_ascii_case("text/plain"))?
     };
     if !text_part.ctype.mimetype.eq_ignore_ascii_case("text/plain") {
         return None;
@@ -1191,17 +1298,24 @@ fn open_inline(raw: &[u8], ring: &Keyring, from: Option<&str>, depth: &mut usize
                     signed: &dyn Fn(&[u8], &[u8]) -> bool,
                     sealed: &dyn Fn(&Message<'_>) -> bool| {
         let mut out = outer_headers(raw);
-        let mut part = b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n".to_vec();
+        let mut part =
+            b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"
+                .to_vec();
         part.extend_from_slice(text.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes());
         let files = if parsed.subparts.is_empty() {
-            inline::Files { parts: Vec::new(), uncovered: Vec::new() }
+            inline::Files {
+                parts: Vec::new(),
+                uncovered: Vec::new(),
+            }
         } else {
             inline::attachments(&parsed, text_part, &ring.secrets(), depth, signed, sealed)
         };
         if files.parts.is_empty() {
             out.extend_from_slice(&part);
         } else {
-            out.extend_from_slice(&inline::mixed(std::iter::once(part).chain(files.parts).collect()));
+            out.extend_from_slice(&inline::mixed(
+                std::iter::once(part).chain(files.parts).collect(),
+            ));
         }
         (out, files.uncovered)
     };
@@ -1272,10 +1386,17 @@ fn open_inline(raw: &[u8], ring: &Keyring, from: Option<&str>, depth: &mut usize
         // only those signed as the text is (anyone can encrypt a file to
         // you and add it on the way).
         let sealed = |m: &Message<'_>| match &signature {
-            Signature::Good(_) | Signature::OtherSender(_) => nested::message_signature(m, &public, from) == signature,
+            Signature::Good(_) | Signature::OtherSender(_) => {
+                nested::message_signature(m, &public, from) == signature
+            }
             _ => true,
         };
-        let (shown, uncovered) = readable(&String::from_utf8_lossy(&inner), *depth, &|_, _| false, &sealed);
+        let (shown, uncovered) = readable(
+            &String::from_utf8_lossy(&inner),
+            *depth,
+            &|_, _| false,
+            &sealed,
+        );
         return Some((
             shown,
             Verdict {
@@ -1294,7 +1415,11 @@ fn open_inline(raw: &[u8], ring: &Keyring, from: Option<&str>, depth: &mut usize
 /// its own; the footer, not covered by the signature, is left out.
 fn open_nested(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>, Verdict)> {
     let parsed = mailparse::parse_mail(raw).ok()?;
-    if !parsed.ctype.mimetype.eq_ignore_ascii_case("multipart/mixed") {
+    if !parsed
+        .ctype
+        .mimetype
+        .eq_ignore_ascii_case("multipart/mixed")
+    {
         return None;
     }
     let first = parsed.subparts.first()?;
@@ -1443,9 +1568,9 @@ pub fn protect(
     let own = ring.signer(from);
     let mut content = part.clone();
     if how.sign {
-        let key = own.as_ref().with_context(|| {
-            t!("manage-openpgp-theres-no-openpgp-key-of-yours", from = from)
-        })?;
+        let key = own
+            .as_ref()
+            .with_context(|| t!("manage-openpgp-theres-no-openpgp-key-of-yours", from = from))?;
         let signature = key
             .with(|signer| {
                 Ok(DetachedSignature::sign_binary_data(
@@ -1501,7 +1626,11 @@ fn signing_key(key: &SignedSecretKey) -> &dyn SigningKey {
 
 /// The keys a message is encrypted to: every recipient's (each must have
 /// one), and your own, so the copy in Sent stays readable.
-fn recipient_keys(to: &[String], own: Option<SignedPublicKey>, ring: &Keyring) -> Result<Vec<SignedPublicKey>> {
+fn recipient_keys(
+    to: &[String],
+    own: Option<SignedPublicKey>,
+    ring: &Keyring,
+) -> Result<Vec<SignedPublicKey>> {
     let mut keys = Vec::new();
     let mut missing = Vec::new();
     for address in to {
@@ -1512,7 +1641,10 @@ fn recipient_keys(to: &[String], own: Option<SignedPublicKey>, ring: &Keyring) -
     }
     ensure!(
         missing.is_empty(),
-        t!("manage-openpgp-theres-no-openpgp-key-for-import", addresses = missing.join(", "))
+        t!(
+            "manage-openpgp-theres-no-openpgp-key-for-import",
+            addresses = missing.join(", ")
+        )
     );
     if let Some(own) = own {
         keys.push(own);
@@ -1544,7 +1676,9 @@ fn encrypt(
                 };
             }
             if armored {
-                builder.to_armored_string(rand08::thread_rng(), ArmorOptions::default())?.into_bytes()
+                builder
+                    .to_armored_string(rand08::thread_rng(), ArmorOptions::default())?
+                    .into_bytes()
             } else {
                 builder.to_vec(rand08::thread_rng())?
             }
@@ -1563,7 +1697,10 @@ fn encrypt(
             pgp::crypto::aead::ChunkSize::default(),
         ))
     } else {
-        finish!(MessageBuilder::from_bytes("", content).seipd_v1(rand08::thread_rng(), preferred_cipher(keys)))
+        finish!(
+            MessageBuilder::from_bytes("", content)
+                .seipd_v1(rand08::thread_rng(), preferred_cipher(keys))
+        )
     })
 }
 
@@ -1605,12 +1742,14 @@ fn reads_seipd_v2(key: &SignedPublicKey) -> bool {
 /// The SEIPD v2 ciphersuite for `keys`, which all read SEIPD v2: AES-256
 /// with OCB where every key lists it, else AES-128 with OCB, which every
 /// key takes even unlisted (RFC 9580 §5.2.3.15).
-fn seipd_v2_suite(keys: &[SignedPublicKey]) -> (SymmetricKeyAlgorithm, pgp::crypto::aead::AeadAlgorithm) {
+fn seipd_v2_suite(
+    keys: &[SignedPublicKey],
+) -> (SymmetricKeyAlgorithm, pgp::crypto::aead::AeadAlgorithm) {
     use pgp::crypto::aead::AeadAlgorithm;
     let strong = (SymmetricKeyAlgorithm::AES256, AeadAlgorithm::Ocb);
-    let all_list_strong = keys
-        .iter()
-        .all(|k| preference_signature(k).is_some_and(|s| s.preferred_aead_algs().contains(&strong)));
+    let all_list_strong = keys.iter().all(|k| {
+        preference_signature(k).is_some_and(|s| s.preferred_aead_algs().contains(&strong))
+    });
     if all_list_strong {
         strong
     } else {
@@ -1647,7 +1786,10 @@ fn encryption_subkey(key: &SignedPublicKey) -> Option<&pgp::composed::SignedPubl
             .filter(|sig| sig.typ() == Some(SignatureType::SubkeyBinding))
             .max_by_key(|sig| sig.created().map(|t| t.as_secs()));
         s.key.algorithm().can_encrypt()
-            && !s.signatures.iter().any(|sig| sig.typ() == Some(SignatureType::SubkeyRevocation))
+            && !s
+                .signatures
+                .iter()
+                .any(|sig| sig.typ() == Some(SignatureType::SubkeyRevocation))
             && s.verify_bindings(&key.primary_key).is_ok()
             && binding.is_some_and(|b| {
                 let flags = b.key_flags();
@@ -1681,7 +1823,10 @@ pub fn generate_key(
 ) -> Result<SignedSecretKey> {
     use pgp::composed::{EncryptionCaps, KeyType, SecretKeyParamsBuilder, SubkeyParamsBuilder};
     use pgp::crypto::ecc_curve::ECCCurve;
-    ensure!(email.contains('@'), t!("manage-openpgp-enter-the-address-the-key-is"));
+    ensure!(
+        email.contains('@'),
+        t!("manage-openpgp-enter-the-address-the-key-is")
+    );
     let name = name.replace(['<', '>', '\r', '\n'], "");
     let uid = if name.trim().is_empty() {
         format!("<{}>", email.trim())
@@ -1714,8 +1859,11 @@ pub fn generate_key(
             vec![SymmetricKeyAlgorithm::AES256, SymmetricKeyAlgorithm::AES128].into(),
         )
         .subkeys(vec![
-            sign.build().with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
-            encrypt.build().with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
+            sign.build()
+                .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
+            encrypt
+                .build()
+                .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
         ]);
     let key = params
         .build()
@@ -1768,10 +1916,15 @@ fn v6_key_params(uid: String) -> Result<pgp::composed::SecretKeyParams> {
         .feature_seipd_v1(true)
         .feature_seipd_v2(true)
         .subkeys(vec![
-            sign.build().with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
-            encrypt.build().with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
+            sign.build()
+                .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
+            encrypt
+                .build()
+                .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))?,
         ]);
-    params.build().with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))
+    params
+        .build()
+        .with_context(|| t!("manage-openpgp-the-key-couldnt-be-made"))
 }
 /// The armored, password-encrypted key an Autocrypt Setup Message
 /// carries (Autocrypt 1.1 §4.4: a message with `Autocrypt-Setup-Message:
@@ -1788,9 +1941,11 @@ pub fn setup_message_payload(raw: &[u8]) -> Option<String> {
     }
     let mut leaves = Vec::new();
     crate::sync::mime::collect_leaves(&parsed, &mut leaves);
-    let part = leaves
-        .into_iter()
-        .find(|p| p.ctype.mimetype.eq_ignore_ascii_case("application/autocrypt-setup"))?;
+    let part = leaves.into_iter().find(|p| {
+        p.ctype
+            .mimetype
+            .eq_ignore_ascii_case("application/autocrypt-setup")
+    })?;
     let text = part.get_body().ok()?;
     let start = text.find("-----BEGIN PGP MESSAGE-----")?;
     let end = text[start..].find("-----END PGP MESSAGE-----")? + start + 25;
@@ -1801,9 +1956,13 @@ impl Keyring {
     /// its setup code (the 36 digits shown where it was made; dashes and
     /// spaces don't matter). Returns how many keys were added.
     pub fn import_setup_message(&mut self, raw: &[u8], code: &str) -> Result<usize> {
-        let armored = setup_message_payload(raw).with_context(|| t!("manage-openpgp-this-isnt-an-autocrypt-setup-message"))?;
+        let armored = setup_message_payload(raw)
+            .with_context(|| t!("manage-openpgp-this-isnt-an-autocrypt-setup-message"))?;
         let digits: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
-        ensure!(digits.len() == 36, t!("manage-openpgp-enter-the-setup-codes-36-digits"));
+        ensure!(
+            digits.len() == 36,
+            t!("manage-openpgp-enter-the-setup-codes-36-digits")
+        );
         // The code as it was made: nine groups of four, dashes between.
         let code = digits
             .as_bytes()
@@ -1811,7 +1970,8 @@ impl Keyring {
             .map(|c| String::from_utf8_lossy(c).into_owned())
             .collect::<Vec<_>>()
             .join("-");
-        let (message, _) = Message::from_string(&armored).with_context(|| t!("manage-openpgp-the-setup-message-cant-be-read"))?;
+        let (message, _) = Message::from_string(&armored)
+            .with_context(|| t!("manage-openpgp-the-setup-message-cant-be-read"))?;
         let mut opened = message
             .decrypt_with_password(&Password::from(code.as_str()))
             .map_err(|_| anyhow::anyhow!(t!("manage-openpgp-that-setup-code-doesnt-open-it")))?;
@@ -1837,7 +1997,8 @@ impl Keyring {
     ) -> Result<String> {
         let key = generate_key(name, email, lasts, version)?;
         let fp = fingerprint(&SignedPublicKey::from(key.clone()));
-        self.secret.push(key.to_armored_string(ArmorOptions::default())?);
+        self.secret
+            .push(key.to_armored_string(ArmorOptions::default())?);
         Ok(fp)
     }
 }
@@ -1898,18 +2059,35 @@ mod tests {
         let ana = key("Ana <ana@example.org>", "");
         let mut bos = Keyring::default();
         bos.import(&armored_public(&ana), "").unwrap();
-        let signing = ana.secret_subkeys.iter().find(|s| s.signatures.iter().any(|g| g.key_flags().sign())).unwrap();
-        let signed = CleartextSignedMessage::sign(rand08::thread_rng(), "Meet at noon.\n- Ana", &signing.key, &Password::empty())
-            .unwrap()
-            .to_armored_string(ArmorOptions::default())
+        let signing = ana
+            .secret_subkeys
+            .iter()
+            .find(|s| s.signatures.iter().any(|g| g.key_flags().sign()))
             .unwrap();
-        let mail = format!("From: Ana <ana@example.org>\r\nSubject: Plans\r\nContent-Type: text/plain\r\n\r\nHi\r\n{signed}\r\n");
+        let signed = CleartextSignedMessage::sign(
+            rand08::thread_rng(),
+            "Meet at noon.\n- Ana",
+            &signing.key,
+            &Password::empty(),
+        )
+        .unwrap()
+        .to_armored_string(ArmorOptions::default())
+        .unwrap();
+        let mail = format!(
+            "From: Ana <ana@example.org>\r\nSubject: Plans\r\nContent-Type: text/plain\r\n\r\nHi\r\n{signed}\r\n"
+        );
         let (readable, verdict) = open(mail.as_bytes(), &bos).unwrap();
-        assert!(matches!(verdict.signature, Signature::Good(_)), "{verdict:?}");
+        assert!(
+            matches!(verdict.signature, Signature::Good(_)),
+            "{verdict:?}"
+        );
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
         let forged = mail.replace("Meet at noon.", "Meet at midnight.");
         let (_, verdict) = open(forged.as_bytes(), &bos).unwrap();
-        assert!(!matches!(verdict.signature, Signature::Good(_)), "{verdict:?}");
+        assert!(
+            !matches!(verdict.signature, Signature::Good(_)),
+            "{verdict:?}"
+        );
     }
 
     #[test]
@@ -1971,7 +2149,11 @@ mod tests {
         // The test keys don't expire, and their signing subkey is usable.
         let ana = SignedPublicKey::from(key("Ana <ana@example.org>", ""));
         assert!(!primary_expired(&ana));
-        assert_eq!(usable_subkeys(&ana).count(), 1, "the signing subkey, not the encryption one");
+        assert_eq!(
+            usable_subkeys(&ana).count(),
+            1,
+            "the signing subkey, not the encryption one"
+        );
     }
 
     #[test]
@@ -2010,7 +2192,11 @@ mod tests {
 
         // Ana's signature, but the message says it is from someone else (its
         // From isn't signed): not called Ana's word for the sender shown.
-        let resent = String::from_utf8_lossy(&signed).replacen("From: Ana <ana@example.org>", "From: Bank <alerts@bank.example>", 1);
+        let resent = String::from_utf8_lossy(&signed).replacen(
+            "From: Ana <ana@example.org>",
+            "From: Bank <alerts@bank.example>",
+            1,
+        );
         assert_eq!(
             open(resent.as_bytes(), &bos).unwrap().1.signature,
             Signature::OtherSender("Ana <ana@example.org>".into())
@@ -2101,7 +2287,10 @@ mod tests {
         let raw = b"Subject: about --b and more\r\nContent-Type: multipart/signed; protocol=\"application/pgp-signature\"; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: multipart/mixed; boundary=\"inner\"\r\n\r\n--inner\r\nContent-Type: text/plain\r\n\r\nHi --b- there\r\n--inner--\r\n\r\n--b\r\nContent-Type: application/pgp-signature\r\n\r\nSIG\r\n--b--\r\n";
         let (signed, signature) = signed_parts(raw).unwrap();
         let signed = String::from_utf8(signed).unwrap();
-        assert!(signed.starts_with("Content-Type: multipart/mixed"), "{signed}");
+        assert!(
+            signed.starts_with("Content-Type: multipart/mixed"),
+            "{signed}"
+        );
         assert!(signed.ends_with("--inner--\r\n"), "{signed}");
         assert_eq!(signature.trim(), "SIG");
     }
@@ -2199,23 +2388,54 @@ mod tests {
         let ana = key("Ana <ana@example.org>", "");
         let bo = key("Bo <bo@example.se>", "");
         let mut anas = Keyring::default();
-        anas.import(&ana.to_armored_string(ArmorOptions::default()).unwrap(), "").unwrap();
+        anas.import(&ana.to_armored_string(ArmorOptions::default()).unwrap(), "")
+            .unwrap();
         anas.import(&armored_public(&bo), "").unwrap();
         let raw = String::from_utf8_lossy(MESSAGE).replace(
             "Subject: Plans\r\n",
             "Cc: Cy <cy@example.net>\r\nBcc: secret@example.com\r\nDate: Mon, 23 Nov 2026 10:00:00 +0000\r\nSubject: Plans\r\n",
         );
-        let how = Protect { sign: false, encrypt: true, subject: true, ..Default::default() };
-        let sent = protect(raw.as_bytes(), "ana@example.org", &["bo@example.se".into()], how, &anas).unwrap();
+        let how = Protect {
+            sign: false,
+            encrypt: true,
+            subject: true,
+            ..Default::default()
+        };
+        let sent = protect(
+            raw.as_bytes(),
+            "ana@example.org",
+            &["bo@example.se".into()],
+            how,
+            &anas,
+        )
+        .unwrap();
         let outer = head(&sent);
-        assert!(outer.contains("\r\nSubject: ...") && !outer.contains("Plans"), "{outer}");
-        assert!(outer.contains("Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\""), "{outer}");
+        assert!(
+            outer.contains("\r\nSubject: ...") && !outer.contains("Plans"),
+            "{outer}"
+        );
+        assert!(
+            outer.contains(
+                "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\""
+            ),
+            "{outer}"
+        );
         let inner = payload(&sent, &bo);
         let inner_head = head(&inner);
         let parsed = mailparse::parse_mail(&inner).unwrap();
         assert_eq!(parsed.ctype.mimetype, "text/plain");
-        assert_eq!(parsed.ctype.params.get("hp").map(String::as_str), Some("cipher"));
-        assert_eq!(parsed.ctype.params.get("protected-headers").map(String::as_str), Some("v1"));
+        assert_eq!(
+            parsed.ctype.params.get("hp").map(String::as_str),
+            Some("cipher")
+        );
+        assert_eq!(
+            parsed
+                .ctype
+                .params
+                .get("protected-headers")
+                .map(String::as_str),
+            Some("v1")
+        );
         use mailparse::MailHeaderMap;
         for (name, value) in [
             ("Subject", "Plans"),
@@ -2225,9 +2445,16 @@ mod tests {
             ("Date", "Mon, 23 Nov 2026 10:00:00 +0000"),
             ("Message-ID", "<1@example.org>"),
         ] {
-            assert_eq!(parsed.headers.get_first_value(name).as_deref(), Some(value), "{name} in {inner_head}");
+            assert_eq!(
+                parsed.headers.get_first_value(name).as_deref(),
+                Some(value),
+                "{name} in {inner_head}"
+            );
         }
-        assert!(parsed.headers.get_first_value("Bcc").is_none(), "{inner_head}");
+        assert!(
+            parsed.headers.get_first_value("Bcc").is_none(),
+            "{inner_head}"
+        );
         assert_eq!(parsed.get_body().unwrap().trim(), "Meet at noon.");
     }
 
@@ -2241,11 +2468,16 @@ mod tests {
         let bo = key("Bo <bo@example.se>", "");
         let cy = key("Cy <cy@example.net>", "");
         let mut anas = Keyring::default();
-        anas.import(&ana.to_armored_string(ArmorOptions::default()).unwrap(), "").unwrap();
+        anas.import(&ana.to_armored_string(ArmorOptions::default()).unwrap(), "")
+            .unwrap();
         anas.import(&armored_public(&bo), "").unwrap();
         anas.import(&armored_public(&cy), "").unwrap();
         let to = ["bo@example.se".to_owned(), "cy@example.net".to_owned()];
-        let how = Protect { sign: false, encrypt: true, ..Default::default() };
+        let how = Protect {
+            sign: false,
+            encrypt: true,
+            ..Default::default()
+        };
         let both: &[u8] = b"From: Ana <ana@example.org>\r\nTo: Bo <bo@example.se>\r\nCc: cy@example.net\r\nSubject: Plans\r\nMessage-ID: <1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nMeet at noon.\r\n";
         let sent = protect(both, "ana@example.org", &to, how, &anas).unwrap();
         assert!(!String::from_utf8_lossy(&sent).contains("Autocrypt-Gossip"));
@@ -2253,7 +2485,13 @@ mod tests {
         let gossip = crate::sync::keys::autocrypt_gossip(&inner, &to);
         let cy_bytes = SignedPublicKey::from(cy.clone()).to_bytes().unwrap();
         let bo_bytes = SignedPublicKey::from(bo.clone()).to_bytes().unwrap();
-        assert_eq!(gossip, vec![("bo@example.se".into(), bo_bytes), ("cy@example.net".into(), cy_bytes)]);
+        assert_eq!(
+            gossip,
+            vec![
+                ("bo@example.se".into(), bo_bytes),
+                ("cy@example.net".into(), cy_bytes)
+            ]
+        );
         // One recipient: nothing to gossip.
         let alone = protect(MESSAGE, "ana@example.org", &to[..1], how, &anas).unwrap();
         assert!(!String::from_utf8_lossy(&payload(&alone, &bo)).contains("Autocrypt-Gossip"));
@@ -2262,7 +2500,10 @@ mod tests {
         let hidden = protect(MESSAGE, "ana@example.org", &to, how, &anas).unwrap();
         for reader in [&bo, &cy] {
             let inner = String::from_utf8_lossy(&payload(&hidden, reader)).into_owned();
-            assert!(!inner.contains("Autocrypt-Gossip") && !inner.contains("cy@example.net"), "{inner}");
+            assert!(
+                !inner.contains("Autocrypt-Gossip") && !inner.contains("cy@example.net"),
+                "{inner}"
+            );
         }
     }
 

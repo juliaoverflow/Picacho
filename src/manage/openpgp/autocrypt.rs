@@ -95,7 +95,7 @@ impl Keyring {
     /// Whether mail from your address `email` says prefer-encrypt=mutual.
     pub fn prefers_mutual(&self, email: &str) -> bool {
         let email = email.trim().to_lowercase();
-        self.prefer_mutual.iter().any(|e| *e == email)
+        self.prefer_mutual.contains(&email)
     }
     /// Turns prefer-encrypt=mutual on or off for your address `email`.
     pub fn set_prefers_mutual(&mut self, email: &str, on: bool) {
@@ -158,7 +158,9 @@ impl Keyring {
         }
         let each: Vec<Recommendation> = recipients
             .iter()
-            .map(|(email, peer)| self.recommend_one(email, peer.as_ref(), own_mutual, reply_to_encrypted))
+            .map(|(email, peer)| {
+                self.recommend_one(email, peer.as_ref(), own_mutual, reply_to_encrypted)
+            })
             .collect();
         // §2.3, "Recommendations for messages to multiple addresses": the
         // earliest rule that matches.
@@ -181,12 +183,14 @@ impl Keyring {
         own_mutual: bool,
         reply_to_encrypted: bool,
     ) -> Recommendation {
-        let Some(key) = self.key_for(email).filter(|k| super::encryption_subkey(k).is_some()) else {
+        let Some(key) = self
+            .key_for(email)
+            .filter(|k| super::encryption_subkey(k).is_some())
+        else {
             return Recommendation::Disable;
         };
         let fp = fingerprint(&key);
-        let gossip_only =
-            self.autocrypt.contains(&fp) && peer.is_none_or(|p| p.fingerprint != fp);
+        let gossip_only = self.autocrypt.contains(&fp) && peer.is_none_or(|p| p.fingerprint != fp);
         let preliminary = if gossip_only || peer.is_some_and(Peer::stale) {
             Recommendation::Discourage
         } else {
@@ -224,9 +228,7 @@ impl Keyring {
         source: crate::sync::keys::Source,
     ) -> Result<bool> {
         let added = self.add_found(email, data)?;
-        if added
-            && let Some(fp) = self.found_fingerprint(email)
-        {
+        if added && let Some(fp) = self.found_fingerprint(email) {
             self.dnssec.retain(|f| f != &fp);
             // Found by a lookup too: no longer only Autocrypt's.
             self.autocrypt.retain(|f| f != &fp);
@@ -262,9 +264,7 @@ impl Keyring {
             return Ok(false);
         }
         let added = self.add_found(email, data)?;
-        if added
-            && let Some(fp) = self.found_fingerprint(email)
-        {
+        if added && let Some(fp) = self.found_fingerprint(email) {
             // The same key kept from a lookup is only refreshed, unmarked.
             if before.as_deref() != Some(fp.as_str()) && !self.autocrypt.contains(&fp) {
                 self.autocrypt.push(fp.clone());
@@ -333,7 +333,10 @@ mod tests {
     fn peer_state_updates_only_forward() {
         let mut peer = Peer::default();
         assert!(peer.observe(100, Some((true, "A".into()))));
-        assert_eq!((peer.last_seen, peer.autocrypt_timestamp, peer.mutual), (100, 100, true));
+        assert_eq!(
+            (peer.last_seen, peer.autocrypt_timestamp, peer.mutual),
+            (100, 100, true)
+        );
         // Newer mail without a header: only last_seen.
         assert!(!peer.observe(200, None));
         assert_eq!((peer.last_seen, peer.autocrypt_timestamp), (200, 100));
@@ -346,7 +349,12 @@ mod tests {
         assert!(peer.observe(150, Some((false, "B".into()))));
         assert_eq!(
             peer,
-            Peer { last_seen: 200, autocrypt_timestamp: 150, mutual: false, fingerprint: "B".into() }
+            Peer {
+                last_seen: 200,
+                autocrypt_timestamp: 150,
+                mutual: false,
+                fingerprint: "B".into()
+            }
         );
     }
 
@@ -380,12 +388,17 @@ mod tests {
         // when Autocrypt sent the same key after.
         for source in [
             Source::Wkd,
-            Source::Dane { dnssec_validated: true },
-            Source::Dane { dnssec_validated: false },
+            Source::Dane {
+                dnssec_validated: true,
+            },
+            Source::Dane {
+                dnssec_validated: false,
+            },
             Source::KeysOpenpgpOrg,
         ] {
             let mut ring = Keyring::default();
-            ring.add_found_from("ana@example.org", &ana, source).unwrap();
+            ring.add_found_from("ana@example.org", &ana, source)
+                .unwrap();
             ring.add_autocrypt("ana@example.org", &ana).unwrap();
             let before = ring.clone();
             assert!(!ring.reset_peer("ana@example.org"), "{source:?}");
@@ -418,33 +431,80 @@ mod tests {
         };
         let to = |peer: Option<Peer>| vec![("ana@example.org".to_owned(), peer)];
         // No key: disable, even replying to encrypted mail.
-        assert_eq!(ring.recommend(&[("cy@example.net".into(), None)], true, true), Disable);
+        assert_eq!(
+            ring.recommend(&[("cy@example.net".into(), None)], true, true),
+            Disable
+        );
         assert_eq!(ring.recommend(&[], false, false), Disable);
         // Fresh key: available; encrypt when both prefer it or replying.
-        assert_eq!(ring.recommend(&to(Some(peer(false, 0, &ana))), true, false), Available);
-        assert_eq!(ring.recommend(&to(Some(peer(true, 0, &ana))), false, false), Available);
-        assert_eq!(ring.recommend(&to(Some(peer(true, 0, &ana))), true, false), Encrypt);
-        assert_eq!(ring.recommend(&to(Some(peer(false, 0, &ana))), false, true), Encrypt);
+        assert_eq!(
+            ring.recommend(&to(Some(peer(false, 0, &ana))), true, false),
+            Available
+        );
+        assert_eq!(
+            ring.recommend(&to(Some(peer(true, 0, &ana))), false, false),
+            Available
+        );
+        assert_eq!(
+            ring.recommend(&to(Some(peer(true, 0, &ana))), true, false),
+            Encrypt
+        );
+        assert_eq!(
+            ring.recommend(&to(Some(peer(false, 0, &ana))), false, true),
+            Encrypt
+        );
         // Stale (header over 35 days older than last_seen): discourage,
         // even with mutual on both sides; a reply still encrypts.
-        assert_eq!(ring.recommend(&to(Some(peer(true, 36 * day, &ana))), true, false), Discourage);
-        assert_eq!(ring.recommend(&to(Some(peer(true, 35 * day, &ana))), true, false), Encrypt);
-        assert_eq!(ring.recommend(&to(Some(peer(false, 36 * day, &ana))), false, true), Encrypt);
+        assert_eq!(
+            ring.recommend(&to(Some(peer(true, 36 * day, &ana))), true, false),
+            Discourage
+        );
+        assert_eq!(
+            ring.recommend(&to(Some(peer(true, 35 * day, &ana))), true, false),
+            Encrypt
+        );
+        assert_eq!(
+            ring.recommend(&to(Some(peer(false, 36 * day, &ana))), false, true),
+            Encrypt
+        );
         // Known only from Gossip (no header of theirs gave it): discourage.
         assert_eq!(ring.recommend(&to(None), true, false), Discourage);
-        assert_eq!(ring.recommend(&to(Some(peer(true, 0, &bo))), true, false), Discourage);
+        assert_eq!(
+            ring.recommend(&to(Some(peer(true, 0, &bo))), true, false),
+            Discourage
+        );
         // A key from elsewhere, without peer state: available.
         let mut found = ring.clone();
-        found.add_found_from("bo@example.se", &bo, Source::Wkd).unwrap();
-        assert_eq!(found.recommend(&[("bo@example.se".into(), None)], true, false), Available);
+        found
+            .add_found_from("bo@example.se", &bo, Source::Wkd)
+            .unwrap();
+        assert_eq!(
+            found.recommend(&[("bo@example.se".into(), None)], true, false),
+            Available
+        );
         // Several: disable beats all, encrypt needs everyone, then discourage.
         let both = |a: Option<Peer>| {
-            vec![("ana@example.org".to_owned(), a), ("bo@example.se".to_owned(), None)]
+            vec![
+                ("ana@example.org".to_owned(), a),
+                ("bo@example.se".to_owned(), None),
+            ]
         };
-        assert_eq!(ring.recommend(&both(Some(peer(true, 0, &ana))), true, true), Disable);
-        assert_eq!(found.recommend(&both(Some(peer(true, 0, &ana))), true, true), Encrypt);
-        assert_eq!(found.recommend(&both(Some(peer(true, 0, &ana))), true, false), Available);
-        assert_eq!(found.recommend(&both(Some(peer(true, 36 * day, &ana))), true, false), Discourage);
+        assert_eq!(
+            ring.recommend(&both(Some(peer(true, 0, &ana))), true, true),
+            Disable
+        );
+        assert_eq!(
+            found.recommend(&both(Some(peer(true, 0, &ana))), true, true),
+            Encrypt
+        );
+        assert_eq!(
+            found.recommend(&both(Some(peer(true, 0, &ana))), true, false),
+            Available
+        );
+        assert_eq!(
+            found.recommend(&both(Some(peer(true, 36 * day, &ana))), true, false),
+            Discourage
+        );
     }
 
     /// Autocrypt 1.1 §2.2: your header says prefer-encrypt=mutual only
@@ -461,7 +521,9 @@ mod tests {
         let read = |ring: &Keyring| {
             let line = ring.autocrypt_header_line("ana@example.org").unwrap();
             assert!(line.starts_with("Autocrypt: addr=ana@example.org;") && line.ends_with("\r\n"));
-            let raw = format!("From: ana@example.org\r\nDate: Tue, 1 Oct 2024 10:00:00 +0000\r\n{line}\r\n");
+            let raw = format!(
+                "From: ana@example.org\r\nDate: Tue, 1 Oct 2024 10:00:00 +0000\r\n{line}\r\n"
+            );
             crate::sync::keys::autocrypt_full(raw.as_bytes()).unwrap()
         };
         let off = read(&ring);
@@ -480,7 +542,11 @@ mod tests {
     #[test]
     fn peer_keys_go_stale_after_35_days() {
         let day = 24 * 60 * 60;
-        let peer = |ago: i64| Peer { last_seen: 100 * day, autocrypt_timestamp: 100 * day - ago, ..Peer::default() };
+        let peer = |ago: i64| Peer {
+            last_seen: 100 * day,
+            autocrypt_timestamp: 100 * day - ago,
+            ..Peer::default()
+        };
         assert!(!peer(0).stale());
         assert!(!peer(35 * day).stale());
         assert!(peer(35 * day + 1).stale());
@@ -494,11 +560,15 @@ mod tests {
         let fp = key_fingerprint(&ana).unwrap();
         let mut ring = Keyring::default();
         assert!(ring.add_autocrypt("ana@example.org", &ana).unwrap());
-        assert_eq!(ring.autocrypt, [fp.clone()]);
-        assert!(ring.add_found_from("ana@example.org", &ana, Source::Wkd).unwrap());
+        assert_eq!(ring.autocrypt, std::slice::from_ref(&fp));
+        assert!(
+            ring.add_found_from("ana@example.org", &ana, Source::Wkd)
+                .unwrap()
+        );
         assert!(ring.autocrypt.is_empty());
         let mut ring = Keyring::default();
-        ring.add_found_from("ana@example.org", &ana, Source::KeysOpenpgpOrg).unwrap();
+        ring.add_found_from("ana@example.org", &ana, Source::KeysOpenpgpOrg)
+            .unwrap();
         assert!(ring.add_autocrypt("ana@example.org", &ana).unwrap());
         assert!(ring.autocrypt.is_empty());
     }
@@ -526,14 +596,19 @@ mod tests {
             fingerprint: "AB".into(),
         };
         assert_eq!(Peer::from_preference(&peer.to_preference()), peer);
-        assert_eq!(peer_preference_key(" Ana@Example.ORG"), "autocrypt_seen:ana@example.org");
+        assert_eq!(
+            peer_preference_key(" Ana@Example.ORG"),
+            "autocrypt_seen:ana@example.org"
+        );
         // A keyring as an older Picacho saved it: no `dnssec` or
         // `autocrypt` fields.
         let old = r#"{"secret":[],"public":[],"found":["AB"],"verified":["AB"]}"#;
         let ring: Keyring = serde_json::from_str(old).unwrap();
         assert_eq!(ring.found, ["AB"]);
         assert_eq!(ring.verified, ["AB"]);
-        assert!(ring.dnssec.is_empty() && ring.autocrypt.is_empty() && ring.prefer_mutual.is_empty());
+        assert!(
+            ring.dnssec.is_empty() && ring.autocrypt.is_empty() && ring.prefer_mutual.is_empty()
+        );
         // And saved again, the empty new fields aren't written.
         assert_eq!(serde_json::to_string(&ring).unwrap(), old);
     }
@@ -544,13 +619,26 @@ mod tests {
     fn dns_keys_count_as_checked_only_when_dnssec_validated() {
         let ana = public_bytes("Ana <ana@example.org>");
         for (source, checked) in [
-            (Source::Dane { dnssec_validated: true }, true),
-            (Source::Dane { dnssec_validated: false }, false),
+            (
+                Source::Dane {
+                    dnssec_validated: true,
+                },
+                true,
+            ),
+            (
+                Source::Dane {
+                    dnssec_validated: false,
+                },
+                false,
+            ),
             (Source::Wkd, false),
             (Source::KeysOpenpgpOrg, false),
         ] {
             let mut ring = Keyring::default();
-            assert!(ring.add_found_from("ana@example.org", &ana, source).unwrap());
+            assert!(
+                ring.add_found_from("ana@example.org", &ana, source)
+                    .unwrap()
+            );
             assert_eq!(ring.list()[0].verified, checked, "{source:?}");
             assert_eq!(
                 ring.unverified(&["ana@example.org".into()]).is_empty(),
@@ -561,20 +649,41 @@ mod tests {
         // A validated DNS key isn't replaced by a key someone else sends,
         // as a key you checked isn't.
         let mut ring = Keyring::default();
-        ring.add_found_from("ana@example.org", &ana, Source::Dane { dnssec_validated: true })
-            .unwrap();
+        ring.add_found_from(
+            "ana@example.org",
+            &ana,
+            Source::Dane {
+                dnssec_validated: true,
+            },
+        )
+        .unwrap();
         let other = public_bytes("Ana <ana@example.org>");
         assert!(!ring.add_found("ana@example.org", &other).unwrap());
         // A newer unverified key for the address doesn't inherit the mark.
         let mut ring = Keyring::default();
-        ring.add_found_from("ana@example.org", &ana, Source::Dane { dnssec_validated: false })
-            .unwrap();
-        assert!(ring.add_found_from("ana@example.org", &other, Source::Wkd).unwrap());
+        ring.add_found_from(
+            "ana@example.org",
+            &ana,
+            Source::Dane {
+                dnssec_validated: false,
+            },
+        )
+        .unwrap();
+        assert!(
+            ring.add_found_from("ana@example.org", &other, Source::Wkd)
+                .unwrap()
+        );
         assert!(ring.dnssec.is_empty());
         // Removing the key forgets the mark.
         let mut ring = Keyring::default();
-        ring.add_found_from("ana@example.org", &ana, Source::Dane { dnssec_validated: true })
-            .unwrap();
+        ring.add_found_from(
+            "ana@example.org",
+            &ana,
+            Source::Dane {
+                dnssec_validated: true,
+            },
+        )
+        .unwrap();
         let fp = ring.list()[0].fingerprint.clone();
         ring.remove(&fp);
         assert!(ring.dnssec.is_empty());
@@ -588,14 +697,27 @@ mod tests {
         let ana = public_bytes("Ana <ana@example.org>");
         let forged = public_bytes("Ana <ana@example.org>");
         let fp = key_fingerprint(&ana).unwrap();
-        for source in [Source::Wkd, Source::KeysOpenpgpOrg, Source::Dane { dnssec_validated: false }] {
+        for source in [
+            Source::Wkd,
+            Source::KeysOpenpgpOrg,
+            Source::Dane {
+                dnssec_validated: false,
+            },
+        ] {
             let mut ring = Keyring::default();
-            ring.add_found_from("ana@example.org", &ana, source).unwrap();
+            ring.add_found_from("ana@example.org", &ana, source)
+                .unwrap();
             let before = ring.clone();
-            assert!(!ring.add_autocrypt("ana@example.org", &forged).unwrap(), "{source:?}");
+            assert!(
+                !ring.add_autocrypt("ana@example.org", &forged).unwrap(),
+                "{source:?}"
+            );
             assert_eq!(ring, before, "{source:?}");
             // The same key again is only refreshed.
-            assert!(ring.add_autocrypt("ana@example.org", &ana).unwrap(), "{source:?}");
+            assert!(
+                ring.add_autocrypt("ana@example.org", &ana).unwrap(),
+                "{source:?}"
+            );
             assert_eq!(ring.found_fingerprint("ana@example.org"), Some(fp.clone()));
             assert!(ring.autocrypt.is_empty());
         }
@@ -603,7 +725,10 @@ mod tests {
         let mut ring = Keyring::default();
         ring.add_autocrypt("ana@example.org", &ana).unwrap();
         assert!(ring.add_autocrypt("ana@example.org", &forged).unwrap());
-        assert_eq!(ring.found_fingerprint("ana@example.org"), key_fingerprint(&forged));
+        assert_eq!(
+            ring.found_fingerprint("ana@example.org"),
+            key_fingerprint(&forged)
+        );
         assert_eq!(ring.autocrypt, [key_fingerprint(&forged).unwrap()]);
         assert_eq!(ring.public.len(), 1);
     }
@@ -625,16 +750,29 @@ mod tests {
         let fp = key_fingerprint(&older).unwrap();
         for source in [Source::Wkd, Source::KeysOpenpgpOrg] {
             let mut ring = Keyring::default();
-            ring.add_found_from("ana@example.org", revoked.as_bytes(), source).unwrap();
-            assert!(ring.key_for("ana@example.org").is_none(), "revoked: not usable");
+            ring.add_found_from("ana@example.org", revoked.as_bytes(), source)
+                .unwrap();
+            assert!(
+                ring.key_for("ana@example.org").is_none(),
+                "revoked: not usable"
+            );
             let _ = ring.add_autocrypt("ana@example.org", &older);
             let _ = ring.add_found("ana@example.org", &older);
-            let kept = ring.each_public().find(|k| fingerprint(&**k) == fp).unwrap();
-            assert!(!kept.details.revocation_signatures.is_empty(), "{source:?}: revocation dropped");
+            let kept = ring
+                .each_public()
+                .find(|k| fingerprint(&**k) == fp)
+                .unwrap();
+            assert!(
+                !kept.details.revocation_signatures.is_empty(),
+                "{source:?}: revocation dropped"
+            );
             assert!(ring.key_for("ana@example.org").is_none(), "{source:?}");
             // Another key in a header doesn't take the revoked one's place.
             let forged = public_bytes("Ana <ana@example.org>");
-            assert!(!ring.add_autocrypt("ana@example.org", &forged).unwrap(), "{source:?}");
+            assert!(
+                !ring.add_autocrypt("ana@example.org", &forged).unwrap(),
+                "{source:?}"
+            );
             assert_eq!(ring.found_fingerprint("ana@example.org"), Some(fp.clone()));
         }
     }
@@ -652,7 +790,10 @@ mod tests {
 
         let ana = public_bytes("Ana <ana@example.org>");
         let bo = public_bytes("Bo <bo@example.se>");
-        let (ana_fp, bo_fp) = (key_fingerprint(&ana).unwrap(), key_fingerprint(&bo).unwrap());
+        let (ana_fp, bo_fp) = (
+            key_fingerprint(&ana).unwrap(),
+            key_fingerprint(&bo).unwrap(),
+        );
         let mut ring = Keyring::default();
         ring.add_autocrypt("ana@example.org", &ana).unwrap();
         ring.verify(&ana_fp);
@@ -661,14 +802,21 @@ mod tests {
         // (`add_found` drops marks of keys it doesn't have, so they are
         // forgotten here directly).
         ring.autocrypt.pop();
-        ring.autocrypt.extend((0..super::super::AUTOCRYPT_KEYS).map(|i| format!("{i:040X}")));
+        ring.autocrypt
+            .extend((0..super::super::AUTOCRYPT_KEYS).map(|i| format!("{i:040X}")));
         ring.autocrypt.push(bo_fp.clone());
         ring.forget_oldest_autocrypt(&bo_fp);
         assert_eq!(ring.autocrypt.len(), super::super::AUTOCRYPT_KEYS);
         assert_eq!(ring.autocrypt[0], ana_fp, "checked: kept");
-        assert_eq!(ring.autocrypt[1], format!("{:040X}", 2), "the two oldest others went");
+        assert_eq!(
+            ring.autocrypt[1],
+            format!("{:040X}", 2),
+            "the two oldest others went"
+        );
         assert_eq!(ring.autocrypt.last(), Some(&bo_fp));
-        assert!(ring.key_for("bo@example.se").is_some() && ring.key_for("ana@example.org").is_some());
+        assert!(
+            ring.key_for("bo@example.se").is_some() && ring.key_for("ana@example.org").is_some()
+        );
     }
 
     /// The keychain keeps only your own keys and choices; other people's
@@ -683,8 +831,14 @@ mod tests {
         );
         ring.set_prefers_mutual("ana@example.org", true);
         assert!(!ring.has_others());
-        ring.add_found_from("bo@example.se", &public_bytes("Bo <bo@example.se>"), Source::Dane { dnssec_validated: true })
-            .unwrap();
+        ring.add_found_from(
+            "bo@example.se",
+            &public_bytes("Bo <bo@example.se>"),
+            Source::Dane {
+                dnssec_validated: true,
+            },
+        )
+        .unwrap();
         assert!(ring.has_others());
         let (own, others) = (ring.own_part(), ring.others_part());
         assert!(own.public.is_empty() && own.found.is_empty() && own.dnssec.is_empty());

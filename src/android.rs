@@ -266,7 +266,10 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_refreshWidgets<'caller>(
                     crate::manage::widgets::publish_force(&store);
                 }
                 Err(e) => {
-                    log::warn!("refreshWidgets: could not open store at {}: {e:#}", path.display());
+                    log::warn!(
+                        "refreshWidgets: could not open store at {}: {e:#}",
+                        path.display()
+                    );
                 }
             },
         }
@@ -465,9 +468,42 @@ pub fn save_as(bytes: &[u8], name: &str, mime: &str) -> anyhow::Result<bool> {
     if JAVA.get().is_none() {
         anyhow::bail!(t!("android-saving-isnt-available-yet"));
     }
-    // Written whole to the cache first; Java copies it where it was asked.
-    let dir = std::env::temp_dir().join("picacho-save");
-    std::fs::create_dir_all(&dir)?;
+    // Written whole to the app's own cache first; Java copies it where it
+    // was asked. Not `temp_dir()`: with no TMPDIR on Android that is
+    // /data/local/tmp, outside the app's private storage (and not
+    // writable under SELinux on most phones).
+    let cache = call_java("Context.getCacheDir", |env, java| {
+        let dir = env
+            .call_method(
+                java.context.as_obj(),
+                jni_str!("getCacheDir"),
+                jni_sig!("()Ljava/io/File;"),
+                &[],
+            )?
+            .l()?;
+        if dir.is_null() {
+            return Ok(None);
+        }
+        let path = env
+            .call_method(
+                &dir,
+                jni_str!("getAbsolutePath"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        Ok(rust_string(env, path))
+    })
+    .flatten()
+    .ok_or_else(|| anyhow::anyhow!(t!("android-couldnt-save-the-file")))?;
+    let dir = std::path::PathBuf::from(cache).join("picacho-save");
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+    }
     // Copies left by a save the app was closed during (it never came back
     // to remove them). A day old: no picker stays open that long.
     if let Ok(entries) = std::fs::read_dir(&dir) {
@@ -484,7 +520,17 @@ pub fn save_as(bytes: &[u8], name: &str, mime: &str) -> anyhow::Result<bool> {
         }
     }
     let source = dir.join(format!("{:016x}", rand_suffix()));
-    if let Err(e) = std::fs::write(&source, bytes) {
+    let written = {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&source)
+            .and_then(|mut f| f.write_all(bytes))
+    };
+    if let Err(e) = written {
         // A partly written copy (the disk filled) isn't left behind.
         let _ = std::fs::remove_file(&source);
         return Err(e.into());
@@ -497,7 +543,9 @@ pub fn save_as(bytes: &[u8], name: &str, mime: &str) -> anyhow::Result<bool> {
         env.call_static_method(
             &java.save_file,
             jni_str!("save"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
+            jni_sig!(
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"
+            ),
             &[
                 JValue::Object(java.context.as_obj()),
                 JValue::Object(&source),
@@ -739,8 +787,7 @@ pub fn insets_events() -> futures::channel::mpsc::UnboundedReceiver<()> {
 /// screen turning), so the activity tells it here instead.
 static SYSTEM_DARK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// Where a change of the system's dark mode is told: the window's.
-static DARK_CHANGED: Mutex<Option<futures::channel::mpsc::UnboundedSender<()>>> =
-    Mutex::new(None);
+static DARK_CHANGED: Mutex<Option<futures::channel::mpsc::UnboundedSender<()>>> = Mutex::new(None);
 
 /// Whether the system is in dark mode, once the activity has told.
 pub fn system_dark() -> Option<bool> {
@@ -770,7 +817,10 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_nightMode<'caller>(
     native(env, |_| {
         let now = if dark { 2 } else { 1 };
         if SYSTEM_DARK.swap(now, Ordering::Relaxed) != now
-            && let Some(sender) = DARK_CHANGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && let Some(sender) = DARK_CHANGED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
         {
             let _ = sender.unbounded_send(());
         }
@@ -799,7 +849,11 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_insets<'caller>(
             right: clean(right),
             keyboard: clean(keyboard),
         };
-        if let Some(sender) = INSETS_CHANGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(sender) = INSETS_CHANGED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             let _ = sender.unbounded_send(());
         }
         Ok(())
@@ -813,8 +867,10 @@ fn notification_id(key: &str) -> i32 {
     let hash = key.bytes().fold(0x811c_9dc5_u32, |h, b| {
         (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
     });
-    // Positive, and clear of the service's ids (1..1000).
-    (1000 + hash % (i32::MAX as u32 - 1000)) as i32
+    // Positive, and clear of the service's ids (1..1000). At most
+    // 500,000,000: `Notifier.show` numbers each one's buttons from
+    // `id * 4 + 1`, which must stay within a Java int.
+    (1000 + hash % (500_000_000 - 1000 + 1)) as i32
 }
 
 /// What calls into Java need, from `Native.attach`.
@@ -998,7 +1054,10 @@ fn prime_context_users(java: &Java) {
     // kept for the process's life (`JAVA`). Released below, before any
     // activity's onCreate goes on (it waits for `ATTACH`).
     unsafe {
-        ndk_context::initialize_android_context(java.vm.get_raw().cast(), java.context.as_obj().as_raw().cast());
+        ndk_context::initialize_android_context(
+            java.vm.get_raw().cast(),
+            java.context.as_obj().as_raw().cast(),
+        );
     }
     let primed = std::panic::catch_unwind(|| {
         if let Err(e) = crate::manage::store::secret_entry("picacho-prime") {

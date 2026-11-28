@@ -20,23 +20,23 @@ use std::sync::Mutex;
 use windows::Data::Pdf::{PdfDocument, PdfPage, PdfPageRenderOptions};
 use windows::Storage::Streams::IRandomAccessStream;
 use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_COLOR_F, D2D_RECT_F, D2D_SIZE_F,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_COLOR_F, D2D_RECT_F, D2D_SIZE_F};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_COLOR_SPACE_SRGB, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_PRINT_CONTROL_PROPERTIES, D2D1_PRINT_FONT_SUBSET_MODE_DEFAULT, D2D1CreateFactory,
     ID2D1DeviceContext, ID2D1Factory1,
 };
-use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
+};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, CreateICW, DEVMODEA, DEVMODEW, DIB_RGB_COLORS, DeleteDC,
-    GetDeviceCaps, HALFTONE, HDC, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY,
-    PHYSICALWIDTH, SRCCOPY, SetStretchBltMode, StretchDIBits,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, CreateICW, DEVMODEA, DEVMODEW, DIB_RGB_COLORS,
+    DeleteDC, GetDeviceCaps, HALFTONE, HDC, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT,
+    PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, SRCCOPY, SetStretchBltMode, StretchDIBits,
 };
 use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory};
 use windows::Win32::Graphics::Printing::PrintTicket::{
@@ -51,7 +51,9 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED,
     CoCreateInstance, CoInitializeEx, CoUninitialize, IStream, STREAM_SEEK_SET,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows::Win32::System::WinRT::Pdf::{IPdfRendererNative, PDF_RENDER_PARAMS};
 use windows::Win32::System::WinRT::{BSOS_DEFAULT, CreateRandomAccessStreamOverStream};
 use windows::Win32::UI::Controls::Dialogs::{
@@ -82,7 +84,10 @@ impl Apartment {
     /// A single-threaded apartment, which the print dialog needs.
     fn single() -> Self {
         // SAFETY: paired with CoUninitialize in Drop when it succeeded.
-        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok())
+        Self(
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+                .is_ok(),
+        )
     }
     /// The multithreaded apartment, for printing: Windows.Data.Pdf's
     /// operations are waited for here, which a single-threaded apartment
@@ -115,7 +120,13 @@ impl DevMode {
         }
         let mut words = vec![0u64; bytes.len().div_ceil(8)];
         // SAFETY: `words` holds at least `bytes.len()` bytes.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), words.as_mut_ptr().cast::<u8>(), bytes.len()) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                words.as_mut_ptr().cast::<u8>(),
+                bytes.len(),
+            )
+        };
         let this = Self { words };
         let dm = this.as_ptr();
         // SAFETY: at least a DEVMODEW's size, aligned.
@@ -151,7 +162,11 @@ impl Choice {
     }
     /// The printer's name.
     pub fn printer(&self) -> String {
-        let end = self.printer.iter().position(|&c| c == 0).unwrap_or(self.printer.len());
+        let end = self
+            .printer
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(self.printer.len());
         String::from_utf16_lossy(&self.printer[..end])
     }
     fn printer_ptr(&self) -> PCWSTR {
@@ -160,7 +175,11 @@ impl Choice {
     /// Whether page `index` (from 0) of `count` is to be printed.
     fn prints(&self, index: u32) -> bool {
         let page = index + 1;
-        self.ranges.is_empty() || self.ranges.iter().any(|&(a, b)| (a.min(b)..=a.max(b)).contains(&page))
+        self.ranges.is_empty()
+            || self
+                .ranges
+                .iter()
+                .any(|&(a, b)| (a.min(b)..=a.max(b)).contains(&page))
     }
 }
 
@@ -210,8 +229,10 @@ fn printer_in(devnames: &[u8]) -> Option<Vec<u16>> {
     let start = names.wDeviceOffset as usize * 2;
     let chars: Vec<u16> = devnames
         .get(start..)?
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .take_while(|&c| c != 0)
         .collect();
     if chars.is_empty() {
@@ -236,7 +257,8 @@ fn choose(owner: isize) -> Result<Option<Choice>> {
             pd.hDevMode = global_from(&devmode).unwrap_or_default();
             pd.hDevNames = global_from(&devnames).unwrap_or_default();
         }
-        pd.Flags = PD_NOSELECTION | PD_NOCURRENTPAGE | PD_USEDEVMODECOPIESANDCOLLATE | PD_HIDEPRINTTOFILE;
+        pd.Flags =
+            PD_NOSELECTION | PD_NOCURRENTPAGE | PD_USEDEVMODECOPIESANDCOLLATE | PD_HIDEPRINTTOFILE;
         pd.nMaxPageRanges = MAX_RANGES as u32;
         pd.lpPageRanges = ranges.as_mut_ptr();
         pd.nMinPage = 1;
@@ -254,7 +276,8 @@ fn choose(owner: isize) -> Result<Option<Choice>> {
         shown.context(t!("html-print-windows-dialog-failed"))?;
         // Kept for next time, printed or only applied.
         if let (Some(devmode), Some(devnames)) = (&devmode, &devnames) {
-            *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((devmode.clone(), devnames.clone()));
+            *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((devmode.clone(), devnames.clone()));
         }
         if pd.dwResultAction != PD_RESULT_PRINT {
             return Ok(None);
@@ -275,7 +298,12 @@ fn choose(owner: isize) -> Result<Option<Choice>> {
         } else {
             Vec::new()
         };
-        let mut choice = Choice { printer, devmode, ranges, paper: None };
+        let mut choice = Choice {
+            printer,
+            devmode,
+            ranges,
+            paper: None,
+        };
         choice.paper = paper(&choice);
         Ok(Some(choice))
     }
@@ -285,15 +313,29 @@ fn choose(owner: isize) -> Result<Option<Choice>> {
 fn paper(choice: &Choice) -> Option<(f32, f32)> {
     // SAFETY: an information context for the printer, released below.
     unsafe {
-        let ic = CreateICW(w!("WINSPOOL"), choice.printer_ptr(), PCWSTR::null(), Some(choice.devmode.as_ptr()));
+        let ic = CreateICW(
+            w!("WINSPOOL"),
+            choice.printer_ptr(),
+            PCWSTR::null(),
+            Some(choice.devmode.as_ptr()),
+        );
         if ic.0.is_null() {
             return None;
         }
         let caps = |i| GetDeviceCaps(Some(ic), i);
-        let (width, height, dpi_x, dpi_y) = (caps(PHYSICALWIDTH), caps(PHYSICALHEIGHT), caps(LOGPIXELSX), caps(LOGPIXELSY));
+        let (width, height, dpi_x, dpi_y) = (
+            caps(PHYSICALWIDTH),
+            caps(PHYSICALHEIGHT),
+            caps(LOGPIXELSX),
+            caps(LOGPIXELSY),
+        );
         let _ = DeleteDC(ic);
-        (width > 0 && height > 0 && dpi_x > 0 && dpi_y > 0)
-            .then(|| (width as f32 / dpi_x as f32 * 72., height as f32 / dpi_y as f32 * 72.))
+        (width > 0 && height > 0 && dpi_x > 0 && dpi_y > 0).then(|| {
+            (
+                width as f32 / dpi_x as f32 * 72.,
+                height as f32 / dpi_y as f32 * 72.,
+            )
+        })
     }
 }
 
@@ -305,7 +347,8 @@ fn document(pdf: &[u8]) -> Result<PdfDocument> {
         let len = u32::try_from(pdf.len()).context(t!("html-print-windows-too-large"))?;
         stream.Write(pdf.as_ptr().cast(), len, None).ok()?;
         stream.Seek(0, STREAM_SEEK_SET, None)?;
-        let random: IRandomAccessStream = CreateRandomAccessStreamOverStream(&stream, BSOS_DEFAULT)?;
+        let random: IRandomAccessStream =
+            CreateRandomAccessStreamOverStream(&stream, BSOS_DEFAULT)?;
         Ok(PdfDocument::LoadFromStreamAsync(&random)?.join()?)
     }
 }
@@ -341,7 +384,10 @@ fn ticket(choice: &Choice) -> Result<IStream> {
 /// alone, rather than imported: imported, a Windows without
 /// windows.data.pdf.dll (Server Core, Wine) couldn't start Picacho at all.
 fn pdf_renderer(device: &IDXGIDevice) -> Result<IPdfRendererNative> {
-    type Create = unsafe extern "system" fn(*mut std::ffi::c_void, *mut *mut std::ffi::c_void) -> windows::core::HRESULT;
+    type Create = unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *mut *mut std::ffi::c_void,
+    ) -> windows::core::HRESULT;
     static LIBRARY: std::sync::OnceLock<Option<libloading::Library>> = std::sync::OnceLock::new();
     let library = LIBRARY
         .get_or_init(|| {
@@ -414,16 +460,26 @@ fn print_vector(choice: &Choice, doc: &PdfDocument, title: &str) -> Vector {
         let dxgi: IDXGIDevice = device.cast()?;
         // SAFETY: COM and Direct2D objects created and used on this thread.
         unsafe {
-            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let factory: ID2D1Factory1 =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d = factory.CreateDevice(&dxgi)?;
-            let context: ID2D1DeviceContext = d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let context: ID2D1DeviceContext =
+                d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let renderer = pdf_renderer(&dxgi)?;
             let ticket = ticket(choice)?;
-            let targets: IPrintDocumentPackageTargetFactory =
-                CoCreateInstance(&PrintDocumentPackageTargetFactory, None, CLSCTX_INPROC_SERVER)?;
-            let target =
-                targets.CreateDocumentPackageTargetForPrintJob(choice.printer_ptr(), job.as_pcwstr(), None, &ticket)?;
+            let targets: IPrintDocumentPackageTargetFactory = CoCreateInstance(
+                &PrintDocumentPackageTargetFactory,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )?;
+            let target = targets.CreateDocumentPackageTargetForPrintJob(
+                choice.printer_ptr(),
+                job.as_pcwstr(),
+                None,
+                &ticket,
+            )?;
             let properties = D2D1_PRINT_CONTROL_PROPERTIES {
                 fontSubset: D2D1_PRINT_FONT_SUBSET_MODE_DEFAULT,
                 rasterDPI: PRINT_RASTER_DPI,
@@ -454,7 +510,12 @@ fn print_vector(choice: &Choice, doc: &PdfDocument, title: &str) -> Vector {
                 SourceRect: D2D_RECT_F::default(),
                 DestinationWidth: size.Width.round().max(1.) as u32,
                 DestinationHeight: size.Height.round().max(1.) as u32,
-                BackgroundColor: D2D_COLOR_F { r: 1., g: 1., b: 1., a: 1. },
+                BackgroundColor: D2D_COLOR_F {
+                    r: 1.,
+                    g: 1.,
+                    b: 1.,
+                    a: 1.,
+                },
                 IgnoreHighContrast: true,
             };
             let unknown: IUnknown = page.cast()?;
@@ -470,7 +531,16 @@ fn print_vector(choice: &Choice, doc: &PdfDocument, title: &str) -> Vector {
                 drawn?;
                 ended?;
                 list.Close()?;
-                control.AddPage(&list, D2D_SIZE_F { width: size.Width, height: size.Height }, None, None, None)?;
+                control.AddPage(
+                    &list,
+                    D2D_SIZE_F {
+                        width: size.Width,
+                        height: size.Height,
+                    },
+                    None,
+                    None,
+                    None,
+                )?;
             }
         }
         Ok(())
@@ -512,24 +582,35 @@ fn page_picture(page: &PdfPage, width: u32, height: u32) -> Result<(Vec<u8>, u32
     let options = PdfPageRenderOptions::new()?;
     options.SetDestinationWidth(width)?;
     options.SetDestinationHeight(height)?;
-    options.SetBackgroundColor(windows::UI::Color { A: 255, R: 255, G: 255, B: 255 })?;
+    options.SetBackgroundColor(windows::UI::Color {
+        A: 255,
+        R: 255,
+        G: 255,
+        B: 255,
+    })?;
     options.SetIsIgnoringHighContrast(true)?;
     // SAFETY: a stream on new global memory, written by the renderer and
     // read back whole.
     let png = unsafe {
         let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-        let random: IRandomAccessStream = CreateRandomAccessStreamOverStream(&stream, BSOS_DEFAULT)?;
-        page.RenderWithOptionsToStreamAsync(&random, &options)?.join()?;
+        let random: IRandomAccessStream =
+            CreateRandomAccessStreamOverStream(&stream, BSOS_DEFAULT)?;
+        page.RenderWithOptionsToStreamAsync(&random, &options)?
+            .join()?;
         let memory = GetHGlobalFromStream(&stream)?;
         let mut size = 0u64;
-        stream.Seek(0, windows::Win32::System::Com::STREAM_SEEK_END, Some(&mut size))?;
+        stream.Seek(
+            0,
+            windows::Win32::System::Com::STREAM_SEEK_END,
+            Some(&mut size),
+        )?;
         let bytes = global_bytes(memory).unwrap_or_default();
         bytes[..(size as usize).min(bytes.len())].to_vec()
     };
     let picture = image::load_from_memory(&png)?.to_rgba8();
     let (w, h) = picture.dimensions();
     let mut bgra = picture.into_raw();
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     Ok((bgra, w, h))
@@ -541,9 +622,17 @@ fn print_raster(choice: &Choice, doc: &PdfDocument, title: &str) -> Result<()> {
     // SAFETY: a device context for the printer, its document begun and
     // ended (or aborted) here, then released.
     unsafe {
-        let dc: HDC = CreateDCW(w!("WINSPOOL"), choice.printer_ptr(), PCWSTR::null(), Some(choice.devmode.as_ptr()));
+        let dc: HDC = CreateDCW(
+            w!("WINSPOOL"),
+            choice.printer_ptr(),
+            PCWSTR::null(),
+            Some(choice.devmode.as_ptr()),
+        );
         if dc.0.is_null() {
-            anyhow::bail!(t!("html-print-windows-printer-unavailable", printer = choice.printer()));
+            anyhow::bail!(t!(
+                "html-print-windows-printer-unavailable",
+                printer = choice.printer()
+            ));
         }
         let info = DOCINFOW {
             cbSize: std::mem::size_of::<DOCINFOW>() as i32,
@@ -552,7 +641,10 @@ fn print_raster(choice: &Choice, doc: &PdfDocument, title: &str) -> Result<()> {
         };
         if StartDocW(dc, &info) <= 0 {
             let _ = DeleteDC(dc);
-            anyhow::bail!(t!("html-print-windows-printer-unavailable", printer = choice.printer()));
+            anyhow::bail!(t!(
+                "html-print-windows-printer-unavailable",
+                printer = choice.printer()
+            ));
         }
         let caps = |i| GetDeviceCaps(Some(dc), i);
         let (dpi_x, dpi_y) = (caps(LOGPIXELSX).max(1), caps(LOGPIXELSY).max(1));
@@ -581,9 +673,15 @@ fn print_raster(choice: &Choice, doc: &PdfDocument, title: &str) -> Result<()> {
                     biCompression: BI_RGB.0,
                     ..Default::default()
                 };
-                let bitmap = BITMAPINFO { bmiHeader: header, ..Default::default() };
+                let bitmap = BITMAPINFO {
+                    bmiHeader: header,
+                    ..Default::default()
+                };
                 if StartPage(dc) <= 0 {
-                    anyhow::bail!(t!("html-print-windows-printer-unavailable", printer = choice.printer()));
+                    anyhow::bail!(t!(
+                        "html-print-windows-printer-unavailable",
+                        printer = choice.printer()
+                    ));
                 }
                 // The page from the paper's corner: the device's origin is
                 // its printable area's.
@@ -603,10 +701,16 @@ fn print_raster(choice: &Choice, doc: &PdfDocument, title: &str) -> Result<()> {
                     SRCCOPY,
                 );
                 if drawn == 0 {
-                    anyhow::bail!(t!("html-print-windows-printer-unavailable", printer = choice.printer()));
+                    anyhow::bail!(t!(
+                        "html-print-windows-printer-unavailable",
+                        printer = choice.printer()
+                    ));
                 }
                 if EndPage(dc) <= 0 {
-                    anyhow::bail!(t!("html-print-windows-printer-unavailable", printer = choice.printer()));
+                    anyhow::bail!(t!(
+                        "html-print-windows-printer-unavailable",
+                        printer = choice.printer()
+                    ));
                 }
             }
             Ok(())
@@ -616,7 +720,10 @@ fn print_raster(choice: &Choice, doc: &PdfDocument, title: &str) -> Result<()> {
                 let ended = EndDoc(dc);
                 let _ = DeleteDC(dc);
                 if ended <= 0 {
-                    anyhow::bail!(t!("html-print-windows-printer-unavailable", printer = choice.printer()));
+                    anyhow::bail!(t!(
+                        "html-print-windows-printer-unavailable",
+                        printer = choice.printer()
+                    ));
                 }
                 Ok(())
             }
@@ -657,14 +764,27 @@ pub fn print_message(
     if !(0..count).any(|i| choice.prints(i)) {
         anyhow::bail!(t!("html-print-windows-no-such-pages", count = count));
     }
-    let title = if title.trim().is_empty() { t!("html-print-message") } else { title.trim() };
+    let title = if title.trim().is_empty() {
+        t!("html-print-message")
+    } else {
+        title.trim()
+    };
     match print_vector(&choice, &doc, title) {
         Vector::Printed => {}
-        Vector::Failed(e) => return Err(e.context(t!("html-print-windows-couldnt-print", printer = choice.printer()))),
+        Vector::Failed(e) => {
+            return Err(e.context(t!(
+                "html-print-windows-couldnt-print",
+                printer = choice.printer()
+            )));
+        }
         Vector::Cancelled(e) => {
             eprintln!("Picacho: Direct2D printing failed ({e:#}); printing pages as pictures");
-            print_raster(&choice, &doc, title)
-                .with_context(|| t!("html-print-windows-couldnt-print", printer = choice.printer()))?;
+            print_raster(&choice, &doc, title).with_context(|| {
+                t!(
+                    "html-print-windows-couldnt-print",
+                    printer = choice.printer()
+                )
+            })?;
         }
     }
     Ok(Some(choice.printer()))
@@ -685,7 +805,10 @@ mod tests {
             bytes.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
         }
         let printer = printer_in(&bytes).unwrap();
-        assert_eq!(String::from_utf16_lossy(&printer[..printer.len() - 1]), "Printer One");
+        assert_eq!(
+            String::from_utf16_lossy(&printer[..printer.len() - 1]),
+            "Printer One"
+        );
         assert_eq!(printer.last(), Some(&0));
         assert_eq!(printer_in(&bytes[..4]), None);
         let mut dm = vec![0u8; std::mem::size_of::<DEVMODEW>()];
@@ -698,7 +821,10 @@ mod tests {
             paper: None,
         };
         assert_eq!(choice.printer(), "Printer One");
-        assert_eq!((0..6).map(|i| choice.prints(i)).collect::<Vec<_>>(), [true, true, false, false, true, false]);
+        assert_eq!(
+            (0..6).map(|i| choice.prints(i)).collect::<Vec<_>>(),
+            [true, true, false, false, true, false]
+        );
         assert_eq!(choice.devmode.size() as usize, dm.len());
         assert!(DevMode::new(&dm[..10]).is_none());
     }

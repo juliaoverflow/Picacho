@@ -99,7 +99,12 @@ impl Metadata {
             thread_id: text(&v["threadId"]),
             label_ids: v["labelIds"]
                 .as_array()
-                .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .map(|l| {
+                    l.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
                 .unwrap_or_default(),
             snippet: html_unescape(&text(&v["snippet"])),
             received: v["internalDate"]
@@ -208,7 +213,10 @@ impl Session {
         let v = self.rest.get(&format!("{USER}/profile"))?;
         Ok(Profile {
             email: text(&v["emailAddress"]),
-            history_id: v["historyId"].as_str().map(str::to_owned).unwrap_or_else(|| v["historyId"].to_string()),
+            history_id: v["historyId"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| v["historyId"].to_string()),
         })
     }
 
@@ -236,7 +244,11 @@ impl Session {
     /// The labels as last read (read now if they never were).
     pub fn labels(&self) -> Result<Vec<Label>> {
         let known = self.labels.lock().unwrap().clone();
-        if known.is_empty() { self.reload_labels() } else { Ok(known) }
+        if known.is_empty() {
+            self.reload_labels()
+        } else {
+            Ok(known)
+        }
     }
     /// How many messages a label has.
     pub fn label_total(&self, id: &str) -> Result<u64> {
@@ -249,10 +261,17 @@ impl Session {
             &json!({"name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show"}),
         )?;
         self.reload_labels()?;
-        Ok(Label { id: text(&v["id"]), name: text(&v["name"]), system: false })
+        Ok(Label {
+            id: text(&v["id"]),
+            name: text(&v["name"]),
+            system: false,
+        })
     }
     pub fn rename_label(&self, id: &str, name: &str) -> Result<()> {
-        self.rest.patch(&format!("{USER}/labels/{}", escape(id)), &json!({"name": name}))?;
+        self.rest.patch(
+            &format!("{USER}/labels/{}", escape(id)),
+            &json!({"name": name}),
+        )?;
         self.reload_labels()?;
         Ok(())
     }
@@ -287,7 +306,12 @@ impl Session {
         let v = self.rest.get(&path)?;
         let ids = v["messages"]
             .as_array()
-            .map(|m| m.iter().map(|m| text(&m["id"])).filter(|i| !i.is_empty()).collect())
+            .map(|m| {
+                m.iter()
+                    .map(|m| text(&m["id"]))
+                    .filter(|i| !i.is_empty())
+                    .collect()
+            })
             .unwrap_or_default();
         Ok((ids, v["nextPageToken"].as_str().map(str::to_owned)))
     }
@@ -300,7 +324,8 @@ impl Session {
         let mut page: Option<String> = None;
         let mut tokens = std::collections::HashSet::new();
         for _ in 0..MAX_PAGES {
-            let (ids, next) = self.list(label, query, page.as_deref(), (most - out.len()).min(500))?;
+            let (ids, next) =
+                self.list(label, query, page.as_deref(), (most - out.len()).min(500))?;
             let empty = ids.is_empty();
             out.extend(ids);
             match next {
@@ -316,7 +341,10 @@ impl Session {
     /// What the message list shows of each of `ids`, in batches. Those
     /// gone meanwhile are left out.
     pub fn metadata(&self, ids: &[String]) -> Result<Vec<Metadata>> {
-        let headers: String = LIST_HEADERS.iter().map(|h| format!("&metadataHeaders={h}")).collect();
+        let headers: String = LIST_HEADERS
+            .iter()
+            .map(|h| format!("&metadataHeaders={h}"))
+            .collect();
         let mut out = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(BATCH) {
             let paths: Vec<String> = chunk
@@ -325,11 +353,14 @@ impl Session {
                 .collect();
             for (status, body) in self.batch(&paths)? {
                 match status {
-                    200 => out.push(Metadata::from_json(&serde_json::from_slice(&body).unwrap_or(Value::Null))),
+                    200 => out.push(Metadata::from_json(
+                        &serde_json::from_slice(&body).unwrap_or(Value::Null),
+                    )),
                     404 => {}
                     _ => {
                         let text = String::from_utf8_lossy(&body);
-                        let code = reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
+                        let code = reqwest::StatusCode::from_u16(status)
+                            .unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
                         return Err(self.rest.problem(code, &text, None));
                     }
                 }
@@ -345,7 +376,11 @@ impl Session {
         let mut answers: Vec<Option<(u16, Vec<u8>)>> = vec![None; paths.len()];
         for attempt in 0..3 {
             let waiting: Vec<usize> = (0..paths.len())
-                .filter(|&i| answers[i].as_ref().is_none_or(|(s, _)| *s == 429 && attempt > 0))
+                .filter(|&i| {
+                    answers[i]
+                        .as_ref()
+                        .is_none_or(|(s, _)| *s == 429 && attempt > 0)
+                })
                 .collect();
             if waiting.is_empty() {
                 break;
@@ -369,7 +404,9 @@ impl Session {
                 body.into_bytes(),
             )?;
             for (id, status, body) in batch_parts(&kind, &reply)? {
-                if let Some(i) = id.strip_prefix("response-item").and_then(|i| i.parse::<usize>().ok())
+                if let Some(i) = id
+                    .strip_prefix("response-item")
+                    .and_then(|i| i.parse::<usize>().ok())
                     && i < answers.len()
                 {
                     answers[i] = Some((status, body));
@@ -381,7 +418,11 @@ impl Session {
             .map(|a| match a {
                 Some((429, _)) => bail!(
                     "[THROTTLED] {}",
-                    t!("sync-rest-is-limiting-requests", service = "Gmail", status = 429u16)
+                    t!(
+                        "sync-rest-is-limiting-requests",
+                        service = "Gmail",
+                        status = 429u16
+                    )
                 ),
                 Some(a) => Ok(a),
                 None => bail!(t!("sync-gmail-gmail-left-a-request-unanswered")),
@@ -391,17 +432,30 @@ impl Session {
 
     /// The ids of a conversation's messages (its thread), wherever they are.
     pub fn thread(&self, id: &str) -> Result<Vec<String>> {
-        let v = self.rest.get(&format!("{USER}/threads/{}?format=minimal", escape(id)))?;
+        let v = self
+            .rest
+            .get(&format!("{USER}/threads/{}?format=minimal", escape(id)))?;
         Ok(v["messages"]
             .as_array()
-            .map(|l| l.iter().filter_map(|m| m["id"].as_str()).map(str::to_owned).collect())
+            .map(|l| {
+                l.iter()
+                    .filter_map(|m| m["id"].as_str())
+                    .map(str::to_owned)
+                    .collect()
+            })
             .unwrap_or_default())
     }
 
     /// A message's source.
     pub fn raw(&self, id: &str) -> Result<Vec<u8>> {
-        let v = self.rest.get(&format!("{USER}/messages/{}?format=raw", escape(id)))?;
-        b64url_decode(v["raw"].as_str().with_context(|| t!("sync-gmail-gmail-sent-no-source"))?)
+        let v = self
+            .rest
+            .get(&format!("{USER}/messages/{}?format=raw", escape(id)))?;
+        b64url_decode(
+            v["raw"]
+                .as_str()
+                .with_context(|| t!("sync-gmail-gmail-sent-no-source"))?,
+        )
     }
 
     /// Adds and removes labels on messages (a thousand at a time).
@@ -417,7 +471,10 @@ impl Session {
     /// Deletes messages for good.
     pub fn delete(&self, ids: &[String]) -> Result<()> {
         for chunk in ids.chunks(1000) {
-            self.rest.post(&format!("{USER}/messages/batchDelete"), &json!({"ids": chunk}))?;
+            self.rest.post(
+                &format!("{USER}/messages/batchDelete"),
+                &json!({"ids": chunk}),
+            )?;
         }
         Ok(())
     }
@@ -450,7 +507,10 @@ impl Session {
         let mut seen = std::collections::HashSet::new();
         // Bounded: a mailbox changing faster than it is read is read again.
         for _ in 0..20 {
-            let mut path = format!("{USER}/history?startHistoryId={}&maxResults=500", escape(since));
+            let mut path = format!(
+                "{USER}/history?startHistoryId={}&maxResults=500",
+                escape(since)
+            );
             if let Some(p) = &page {
                 path.push_str(&format!("&pageToken={}", escape(p)));
             }
@@ -499,7 +559,10 @@ impl Session {
     pub fn drafts(&self, most: usize) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();
         let mut page: Option<String> = None;
-        loop {
+        // Pages asked for, by token: one given again (or pages without
+        // end) would be asked for ever.
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..1000 {
             let mut path = format!("{USER}/drafts?maxResults=500");
             if let Some(p) = &page {
                 path.push_str(&format!("&pageToken={}", escape(p)));
@@ -509,19 +572,30 @@ impl Session {
                 out.push((text(&d["id"]), text(&d["message"]["id"])));
             }
             match v["nextPageToken"].as_str() {
-                Some(next) if out.len() < most => page = Some(next.to_owned()),
+                Some(next) if out.len() < most && seen.insert(next.to_owned()) => {
+                    page = Some(next.to_owned())
+                }
                 _ => break,
             }
         }
         Ok(out)
     }
     pub fn draft_raw(&self, id: &str) -> Result<Vec<u8>> {
-        let v = self.rest.get(&format!("{USER}/drafts/{}?format=raw", escape(id)))?;
-        b64url_decode(v["message"]["raw"].as_str().with_context(|| t!("sync-gmail-gmail-sent-no-source"))?)
+        let v = self
+            .rest
+            .get(&format!("{USER}/drafts/{}?format=raw", escape(id)))?;
+        b64url_decode(
+            v["message"]["raw"]
+                .as_str()
+                .with_context(|| t!("sync-gmail-gmail-sent-no-source"))?,
+        )
     }
     /// Saves a new draft; its draft id.
     pub fn create_draft(&self, raw: &[u8]) -> Result<String> {
-        let v = self.rest.post(&format!("{USER}/drafts"), &json!({"message": {"raw": b64url(raw)}}))?;
+        let v = self.rest.post(
+            &format!("{USER}/drafts"),
+            &json!({"message": {"raw": b64url(raw)}}),
+        )?;
         Ok(text(&v["id"]))
     }
     pub fn delete_draft(&self, id: &str) -> Result<()> {
@@ -533,7 +607,14 @@ impl Session {
     pub fn filters(&self) -> Result<Vec<Filter>> {
         let v = self.rest.get(&format!("{USER}/settings/filters"))?;
         let list = |v: &Value| -> Vec<String> {
-            v.as_array().map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+            v.as_array()
+                .map(|l| {
+                    l.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
         };
         Ok(v["filter"]
             .as_array()
@@ -556,7 +637,12 @@ impl Session {
     /// deleted and added again.
     pub fn create_filter(&self, f: &Filter) -> Result<String> {
         let mut criteria = serde_json::Map::new();
-        for (key, value) in [("from", &f.from), ("to", &f.to), ("subject", &f.subject), ("query", &f.query)] {
+        for (key, value) in [
+            ("from", &f.from),
+            ("to", &f.to),
+            ("subject", &f.subject),
+            ("query", &f.query),
+        ] {
             if !value.is_empty() {
                 criteria.insert(key.into(), value.clone().into());
             }
@@ -574,18 +660,23 @@ impl Session {
         if !f.forward.is_empty() {
             action.insert("forward".into(), f.forward.clone().into());
         }
-        let v = self
-            .rest
-            .post(&format!("{USER}/settings/filters"), &json!({"criteria": criteria, "action": action}))?;
+        let v = self.rest.post(
+            &format!("{USER}/settings/filters"),
+            &json!({"criteria": criteria, "action": action}),
+        )?;
         Ok(text(&v["id"]))
     }
     pub fn delete_filter(&self, id: &str) -> Result<()> {
-        self.rest.delete(&format!("{USER}/settings/filters/{}", escape(id)))
+        self.rest
+            .delete(&format!("{USER}/settings/filters/{}", escape(id)))
     }
     pub fn vacation(&self) -> Result<Vacation> {
         let v = self.rest.get(&format!("{USER}/settings/vacation"))?;
         let ms = |v: &Value| {
-            v.as_str().and_then(|s| s.parse::<i64>().ok()).or(v.as_i64()).map_or(0, |ms| ms / 1000)
+            v.as_str()
+                .and_then(|s| s.parse::<i64>().ok())
+                .or(v.as_i64())
+                .map_or(0, |ms| ms / 1000)
         };
         Ok(Vacation {
             enabled: v["enableAutoReply"].as_bool().unwrap_or(false),
@@ -631,15 +722,21 @@ fn batch_parts(content_type: &str, body: &[u8]) -> Result<Vec<(String, u16, Vec<
             break;
         }
         let part = part.trim_start_matches(['\r', '\n']);
-        let Some((head, rest)) = split_head(part) else { continue };
+        let Some((head, rest)) = split_head(part) else {
+            continue;
+        };
         let id = head
             .lines()
             .find_map(|l| {
                 let (k, v) = l.split_once(':')?;
-                k.trim().eq_ignore_ascii_case("content-id").then(|| v.trim().trim_matches(['<', '>']).to_owned())
+                k.trim()
+                    .eq_ignore_ascii_case("content-id")
+                    .then(|| v.trim().trim_matches(['<', '>']).to_owned())
             })
             .unwrap_or_default();
-        let Some((status_head, inner)) = split_head(rest.trim_start_matches(['\r', '\n'])) else { continue };
+        let Some((status_head, inner)) = split_head(rest.trim_start_matches(['\r', '\n'])) else {
+            continue;
+        };
         let status = status_head
             .lines()
             .next()
@@ -656,7 +753,13 @@ fn split_head(text: &str) -> Option<(&str, &str)> {
     let crlf = text.find("\r\n\r\n").map(|i| (i, 4));
     let lf = text.find("\n\n").map(|i| (i, 2));
     let (at, len) = match (crlf, lf) {
-        (Some(a), Some(b)) => if a.0 <= b.0 { a } else { b },
+        (Some(a), Some(b)) => {
+            if a.0 <= b.0 {
+                a
+            } else {
+                b
+            }
+        }
         (a, b) => a.or(b)?,
     };
     Some((&text[..at], &text[at + len..]))

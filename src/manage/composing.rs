@@ -85,7 +85,12 @@ pub enum ImageSize {
 }
 
 impl ImageSize {
-    pub const ALL: [ImageSize; 4] = [ImageSize::Actual, ImageSize::Large, ImageSize::Medium, ImageSize::Small];
+    pub const ALL: [ImageSize; 4] = [
+        ImageSize::Actual,
+        ImageSize::Large,
+        ImageSize::Medium,
+        ImageSize::Small,
+    ];
     /// The longest side a picture is sent at, `None` for as it is.
     pub fn max_side(self) -> Option<u32> {
         match self {
@@ -246,7 +251,10 @@ pub fn is_html(signature: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     s.starts_with('<')
         && s.ends_with('>')
-        && (lower.contains("</") || lower.contains("<br") || lower.contains("<img") || lower.contains("<hr"))
+        && (lower.contains("</")
+            || lower.contains("<br")
+            || lower.contains("<img")
+            || lower.contains("<hr"))
 }
 
 /// An HTML signature's text, for the body and the plain-text version.
@@ -279,10 +287,9 @@ pub fn swap_signature(body: &str, old: &str, new: &str) -> Option<String> {
     }
     if !old.is_empty() {
         // The whole signature, to its line's end.
-        let at = body
-            .match_indices(old)
-            .map(|(i, _)| i)
-            .find(|&i| body[i + old.len()..].is_empty() || body[i + old.len()..].starts_with('\n'))?;
+        let at = body.match_indices(old).map(|(i, _)| i).find(|&i| {
+            body[i + old.len()..].is_empty() || body[i + old.len()..].starts_with('\n')
+        })?;
         let mut out = body.to_owned();
         out.replace_range(at..at + old.len(), new);
         return Some(out);
@@ -408,11 +415,20 @@ pub fn fill_placeholders(text: &str, p: &Placeholders) -> String {
 /// `fill_placeholders`, with `extra` values by name too (a mail merge's
 /// columns, `merge::key`), which come first. With `html`, the values are
 /// escaped for HTML (`text` is HTML).
-pub fn fill_placeholders_with(text: &str, p: &Placeholders, extra: &[(String, String)], html: bool) -> String {
+pub fn fill_placeholders_with(
+    text: &str,
+    p: &Placeholders,
+    extra: &[(String, String)],
+    html: bool,
+) -> String {
     let first = |name: &str| name.split_whitespace().next().unwrap_or("").to_owned();
     let last = |name: &str| {
         let words: Vec<&str> = name.split_whitespace().collect();
-        if words.len() > 1 { words.last().copied().unwrap_or("").to_owned() } else { String::new() }
+        if words.len() > 1 {
+            words.last().copied().unwrap_or("").to_owned()
+        } else {
+            String::new()
+        }
     };
     let value = |key: &str| -> Option<String> {
         if let Some((_, v)) = extra.iter().find(|(k, _)| k == key) {
@@ -437,7 +453,10 @@ pub fn fill_placeholders_with(text: &str, p: &Placeholders, extra: &[(String, St
         if !html {
             return v;
         }
-        v.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+        v.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
     };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -445,7 +464,10 @@ pub fn fill_placeholders_with(text: &str, p: &Placeholders, extra: &[(String, St
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
         let filled = after.find('}').and_then(|close| {
-            let key = after[..close].trim().to_lowercase().replace([' ', '-'], "_");
+            let key = after[..close]
+                .trim()
+                .to_lowercase()
+                .replace([' ', '-'], "_");
             value(&key).map(|v| (v, close))
         });
         match filled {
@@ -521,7 +543,10 @@ fn signatures_swap_when_the_sender_changes() {
     // To none, and back above the quote.
     let none = swap_signature(&body, work, "").unwrap();
     assert_eq!(none, "Hi\n\nOn Monday, Ana wrote:\n> hello");
-    assert_eq!(swap_signature(&none, "", home).unwrap(), "Hi\n\n-- \nHome\n\nOn Monday, Ana wrote:\n> hello");
+    assert_eq!(
+        swap_signature(&none, "", home).unwrap(),
+        "Hi\n\n-- \nHome\n\nOn Monday, Ana wrote:\n> hello"
+    );
     assert_eq!(swap_signature("Hi ", "", home).unwrap(), "Hi\n\n-- \nHome ");
     // Changed by hand: left alone.
     assert_eq!(swap_signature("Hi\n\n-- \nWork, at home", work, home), None);
@@ -542,10 +567,16 @@ fn templates_fill_their_placeholders() {
         subject: "Your order".into(),
     };
     assert_eq!(
-        fill_placeholders("Hi {first_name}, re {Subject} ({ last name }) on {weekday} {date}. {unknown} {x — {my_first_name}", &p),
+        fill_placeholders(
+            "Hi {first_name}, re {Subject} ({ last name }) on {weekday} {date}. {unknown} {x — {my_first_name}",
+            &p
+        ),
         "Hi Ana, re Your order (López) on Tuesday 24 November 2026. {unknown} {x — Sam"
     );
-    assert_eq!(fill_placeholders("{name} <{email}>, {my_name} {my_email} {time}", &p), "Ana María López <ana@example.org>, Sam Lee sam@example.com 10:30");
+    assert_eq!(
+        fill_placeholders("{name} <{email}>, {my_name} {my_email} {time}", &p),
+        "Ana María López <ana@example.org>, Sam Lee sam@example.com 10:30"
+    );
     assert_eq!(fill_placeholders("no braces {", &p), "no braces {");
     let unnamed = Placeholders::default();
     assert_eq!(fill_placeholders("Hi {first_name}", &unnamed), "Hi ");
@@ -559,7 +590,8 @@ fn signatures_go_by_address_then_account() {
         ..ComposeOptions::default()
     };
     o.account_signatures.insert("acct".into(), "Work".into());
-    o.account_signatures.insert("me@alias.test".into(), "Alias".into());
+    o.account_signatures
+        .insert("me@alias.test".into(), "Alias".into());
     assert_eq!(o.signature_for("acct", "Me@Alias.test"), "Alias");
     assert_eq!(o.signature_for("acct", "other@x.test"), "Work");
     assert_eq!(o.signature_for("home", ""), "Everyone");
@@ -723,10 +755,22 @@ mod tests {
         // Wednesday, November 19 2025, 10:20.
         let now = tz.with_ymd_and_hms(2025, 11, 19, 10, 20, 0).unwrap();
         let labels: Vec<String> = snooze_choices(now).into_iter().map(|(l, _)| l).collect();
-        assert_eq!(labels, ["Later today", "This evening", "Tomorrow", "This weekend", "Next week"]);
+        assert_eq!(
+            labels,
+            [
+                "Later today",
+                "This evening",
+                "Tomorrow",
+                "This weekend",
+                "Next week"
+            ]
+        );
         // Saturday evening: no weekend, no later today.
         let saturday = tz.with_ymd_and_hms(2025, 11, 22, 21, 0, 0).unwrap();
-        let labels: Vec<String> = snooze_choices(saturday).into_iter().map(|(l, _)| l).collect();
+        let labels: Vec<String> = snooze_choices(saturday)
+            .into_iter()
+            .map(|(l, _)| l)
+            .collect();
         assert_eq!(labels, ["Tomorrow", "Next week"]);
     }
 

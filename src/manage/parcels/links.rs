@@ -118,7 +118,11 @@ fn anchors(html: &str) -> Vec<(String, String)> {
             if !may_be_tracking(&href, &text) {
                 return None;
             }
-            let href = if on_carrier_site(&href) { href } else { unwrapped(&href) };
+            let href = if on_carrier_site(&href) {
+                href
+            } else {
+                unwrapped(&href)
+            };
             web_url(&href)?;
             Some((href, text))
         })
@@ -146,7 +150,9 @@ fn kept(href: &str) -> String {
 /// too.
 fn may_be_tracking(href: &str, text: &str) -> bool {
     let href = href.to_lowercase();
-    let after_scheme = href.split_once("://").map_or(href.as_str(), |(_, rest)| rest);
+    let after_scheme = href
+        .split_once("://")
+        .map_or(href.as_str(), |(_, rest)| rest);
     let (host, rest) = after_scheme
         .find(['/', '?', '#'])
         .map_or((after_scheme, ""), |i| after_scheme.split_at(i));
@@ -154,7 +160,9 @@ fn may_be_tracking(href: &str, text: &str) -> bool {
     TRACKING_WORDS
         .iter()
         .any(|w| rest.contains(w) || text.contains(w))
-        || CARRIER_SITES.iter().any(|s| host.contains(s) || rest.contains(s))
+        || CARRIER_SITES
+            .iter()
+            .any(|s| host.contains(s) || rest.contains(s))
 }
 
 /// Whether a link is about tracking: by its address's words or site, or

@@ -37,21 +37,32 @@ pub type El = Rc<Element>;
 
 impl Element {
     pub fn new(tag: &str) -> El {
-        Rc::new(Element { tag: tag.to_owned(), attrs: Vec::new() })
+        Rc::new(Element {
+            tag: tag.to_owned(),
+            attrs: Vec::new(),
+        })
     }
     pub fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
     }
     /// The same element with another tag, as a new element.
     pub fn renamed(&self, tag: &str) -> El {
-        Rc::new(Element { tag: tag.to_owned(), attrs: self.attrs.clone() })
+        Rc::new(Element {
+            tag: tag.to_owned(),
+            attrs: self.attrs.clone(),
+        })
     }
     /// A new element like this one: a block split in two gets one.
     pub fn copy(&self) -> El {
         Rc::new(self.clone())
     }
     pub fn style(&self) -> Vec<(String, String)> {
-        self.attr("style").map(css::declarations).unwrap_or_default()
+        self.attr("style")
+            .map(css::declarations)
+            .unwrap_or_default()
     }
     /// A copy with style property `name` set to `value`, or removed.
     pub fn with_style(&self, name: &str, value: Option<&str>) -> El {
@@ -130,7 +141,10 @@ impl Style {
     /// What typing on from here continues with: not a link (typing after
     /// one doesn't lengthen it).
     pub fn continued(&self) -> Style {
-        Style { link: None, ..self.clone() }
+        Style {
+            link: None,
+            ..self.clone()
+        }
     }
 }
 
@@ -165,10 +179,18 @@ pub struct Run {
 
 impl Run {
     pub fn text(text: impl Into<String>, style: Rc<Style>) -> Run {
-        Run { text: text.into(), style, image: None }
+        Run {
+            text: text.into(),
+            style,
+            image: None,
+        }
     }
     pub fn image(image: Image, style: Rc<Style>) -> Run {
-        Run { text: OBJECT_STR.into(), style, image: Some(Rc::new(image)) }
+        Run {
+            text: OBJECT_STR.into(),
+            style,
+            image: Some(Rc::new(image)),
+        }
     }
 }
 
@@ -181,8 +203,15 @@ pub struct Block {
 
 impl Block {
     pub fn paragraph(tag: &str, text: &str) -> Block {
-        let runs = if text.is_empty() { vec![] } else { vec![Run::text(text, Style::plain())] };
-        Block { path: vec![Element::new(tag)], runs }
+        let runs = if text.is_empty() {
+            vec![]
+        } else {
+            vec![Run::text(text, Style::plain())]
+        };
+        Block {
+            path: vec![Element::new(tag)],
+            runs,
+        }
     }
     pub fn element(&self) -> &El {
         self.path.last().expect("a block has its element")
@@ -239,7 +268,11 @@ impl Block {
                 }
                 let local = floor_char(&run.text, offset - at);
                 let tail = run.text.split_off(local);
-                let next = Run { text: tail, style: run.style.clone(), image: None };
+                let next = Run {
+                    text: tail,
+                    style: run.style.clone(),
+                    image: None,
+                };
                 self.runs.insert(i + 1, next);
                 return i + 1;
             }
@@ -383,7 +416,10 @@ pub struct Doc {
 impl Doc {
     /// One empty line to write on.
     pub fn empty() -> Doc {
-        Doc { blocks: vec![Rc::new(Block::paragraph("div", ""))], sheets: vec![] }
+        Doc {
+            blocks: vec![Rc::new(Block::paragraph("div", ""))],
+            sheets: vec![],
+        }
     }
     /// Plain text, a block per line.
     pub fn from_text(text: &str) -> Doc {
@@ -391,7 +427,10 @@ impl Doc {
             .split('\n')
             .map(|line| Rc::new(Block::paragraph("div", line.trim_end_matches('\r'))))
             .collect();
-        let mut doc = Doc { blocks, sheets: vec![] };
+        let mut doc = Doc {
+            blocks,
+            sheets: vec![],
+        };
         doc.ensure_block();
         doc
     }
@@ -434,7 +473,8 @@ impl Doc {
             let mut path = self.blocks[pos.block].path.clone();
             path.pop();
             path.push(Element::new("div"));
-            self.blocks.insert(pos.block + 1, Rc::new(Block { path, runs: vec![] }));
+            self.blocks
+                .insert(pos.block + 1, Rc::new(Block { path, runs: vec![] }));
             return self.insert_text(Pos::new(pos.block + 1, 0), text, style);
         }
         let b = self.block_mut(pos.block);
@@ -454,7 +494,8 @@ impl Doc {
         }
         let b = self.block_mut(pos.block);
         let i = b.split_at(pos.offset);
-        b.runs.insert(i, Run::image(image, Rc::new(style.continued())));
+        b.runs
+            .insert(i, Run::image(image, Rc::new(style.continued())));
         b.normalize();
         Pos::new(pos.block, pos.offset + OBJECT.len_utf8())
     }
@@ -514,7 +555,11 @@ impl Doc {
         } else {
             path.push(element.copy());
         }
-        let tail = if element.is("hr") { vec![] } else { self.block_mut(pos.block).take_tail(pos.offset) };
+        let tail = if element.is("hr") {
+            vec![]
+        } else {
+            self.block_mut(pos.block).take_tail(pos.offset)
+        };
         let mut block = Block { path, runs: tail };
         block.normalize();
         self.block_mut(pos.block).normalize();
@@ -584,7 +629,13 @@ impl Doc {
     pub fn slice(&self, start: Pos, end: Pos) -> Doc {
         let (start, end) = (self.clamp(start.min(end)), self.clamp(start.max(end)));
         let mut blocks = Vec::new();
-        for (i, block) in self.blocks.iter().enumerate().take(end.block + 1).skip(start.block) {
+        for (i, block) in self
+            .blocks
+            .iter()
+            .enumerate()
+            .take(end.block + 1)
+            .skip(start.block)
+        {
             let mut b: Block = (**block).clone();
             if i == end.block {
                 b.take_tail(end.offset);
@@ -596,7 +647,10 @@ impl Doc {
             b.normalize();
             blocks.push(Rc::new(b));
         }
-        Doc { blocks, sheets: self.sheets.clone() }
+        Doc {
+            blocks,
+            sheets: self.sheets.clone(),
+        }
     }
 
     /// Changes the style of the text between `start` and `end`.
@@ -623,7 +677,9 @@ impl Doc {
     /// Gives the picture at `pos` a size in CSS pixels (dragged to it):
     /// its attributes say it, and any size its style said goes.
     pub fn set_image_size(&mut self, pos: Pos, width: f32, height: f32) -> bool {
-        let Some(b) = self.blocks.get(pos.block) else { return false };
+        let Some(b) = self.blocks.get(pos.block) else {
+            return false;
+        };
         let mut at = 0;
         let mut index = None;
         for (i, run) in b.runs.iter().enumerate() {
@@ -643,7 +699,17 @@ impl Doc {
             if name == "style" {
                 let kept: Vec<(String, String)> = css::declarations(value)
                     .into_iter()
-                    .filter(|(n, _)| !matches!(n.as_str(), "width" | "height" | "max-width" | "max-height" | "min-width" | "min-height"))
+                    .filter(|(n, _)| {
+                        !matches!(
+                            n.as_str(),
+                            "width"
+                                | "height"
+                                | "max-width"
+                                | "max-height"
+                                | "min-width"
+                                | "min-height"
+                        )
+                    })
                     .collect();
                 *value = css::style_attr(&kept);
             }
@@ -657,7 +723,13 @@ impl Doc {
     pub fn styles_in(&self, start: Pos, end: Pos) -> Vec<(usize, Rc<Style>)> {
         let (start, end) = (start.min(end), start.max(end));
         let mut out = Vec::new();
-        for (bi, b) in self.blocks.iter().enumerate().take(end.block + 1).skip(start.block) {
+        for (bi, b) in self
+            .blocks
+            .iter()
+            .enumerate()
+            .take(end.block + 1)
+            .skip(start.block)
+        {
             let from = if bi == start.block { start.offset } else { 0 };
             let to = if bi == end.block { end.offset } else { b.len() };
             let mut at = 0;
@@ -690,10 +762,14 @@ impl Doc {
     /// Makes blocks `range` list items of `kind`, or ordinary lines again
     /// when they all are already.
     pub fn toggle_list(&mut self, range: std::ops::RangeInclusive<usize>, kind: ListKind) {
-        let lists: Vec<Option<usize>> = range.clone().map(|i| innermost_list(&self.blocks[i].path)).collect();
-        let all_this_kind = lists.iter().zip(range.clone()).all(|(l, i)| {
-            l.is_some_and(|k| self.blocks[i].path[k].is(kind.tag()))
-        });
+        let lists: Vec<Option<usize>> = range
+            .clone()
+            .map(|i| innermost_list(&self.blocks[i].path))
+            .collect();
+        let all_this_kind = lists
+            .iter()
+            .zip(range.clone())
+            .all(|(l, i)| l.is_some_and(|k| self.blocks[i].path[k].is(kind.tag())));
         if all_this_kind {
             for (l, i) in lists.into_iter().zip(range) {
                 let k = l.expect("in a list");
@@ -715,15 +791,16 @@ impl Doc {
         let mut current: Option<(Vec<El>, El)> = None;
         // The list just before can take the new items.
         let first = *range.start();
-        if first > 0
-            && lists.first().is_some_and(|l| l.is_none())
-        {
+        if first > 0 && lists.first().is_some_and(|l| l.is_none()) {
             let before = &self.blocks[first - 1];
             let container = container_of(&self.blocks[first].path);
             if let Some(k) = innermost_list(&before.path)
                 && before.path[k].is(kind.tag())
                 && k == container.len()
-                && before.path[..k].iter().zip(&container).all(|(a, b)| Rc::ptr_eq(a, b))
+                && before.path[..k]
+                    .iter()
+                    .zip(&container)
+                    .all(|(a, b)| Rc::ptr_eq(a, b))
             {
                 current = Some((container, before.path[k].clone()));
             }
@@ -779,11 +856,14 @@ impl Doc {
 
     /// Quotes blocks `range`, or unquotes them when all are quoted.
     pub fn toggle_quote(&mut self, range: std::ops::RangeInclusive<usize>) {
-        let all = range.clone().all(|i| self.blocks[i].path.iter().any(|e| e.is("blockquote")));
+        let all = range
+            .clone()
+            .all(|i| self.blocks[i].path.iter().any(|e| e.is("blockquote")));
         // Across table cells: each cell's lines quoted inside it, so the
         // table stays one.
         let (first, last) = (*range.start(), *range.end());
-        if (first..last).any(|i| !table::same_cell(&self.blocks[i].path, &self.blocks[i + 1].path)) {
+        if (first..last).any(|i| !table::same_cell(&self.blocks[i].path, &self.blocks[i + 1].path))
+        {
             let mut start = first;
             for i in first..=last {
                 if i == last || !table::same_cell(&self.blocks[i].path, &self.blocks[i + 1].path) {
@@ -800,7 +880,11 @@ impl Doc {
         if all {
             for i in range {
                 let b = self.block_mut(i);
-                let k = b.path.iter().rposition(|e| e.is("blockquote")).expect("quoted");
+                let k = b
+                    .path
+                    .iter()
+                    .rposition(|e| e.is("blockquote"))
+                    .expect("quoted");
                 if k == b.path.len() - 1 {
                     let own = b.path[k].renamed("div");
                     b.path[k] = own;
@@ -819,13 +903,13 @@ impl Doc {
         // One quote around them all, inside what they all share (not
         // between a list and its items, or a table and its rows).
         let paths: Vec<&Vec<El>> = range.clone().map(|i| &self.blocks[i].path).collect();
-        let mut common = paths
-            .iter()
-            .map(|p| p.len() - 1)
-            .min()
-            .unwrap_or(0);
+        let mut common = paths.iter().map(|p| p.len() - 1).min().unwrap_or(0);
         for p in &paths[1..] {
-            let shared = paths[0].iter().zip(p.iter()).take_while(|(a, b)| Rc::ptr_eq(a, b)).count();
+            let shared = paths[0]
+                .iter()
+                .zip(p.iter())
+                .take_while(|(a, b)| Rc::ptr_eq(a, b))
+                .count();
             common = common.min(shared);
         }
         while common > 0
@@ -844,7 +928,9 @@ impl Doc {
 
     /// Makes blocks `range` headings, or ordinary lines when all are.
     pub fn toggle_heading(&mut self, range: std::ops::RangeInclusive<usize>, level: u8) {
-        let all = range.clone().all(|i| self.blocks[i].element().heading_level().is_some());
+        let all = range
+            .clone()
+            .all(|i| self.blocks[i].element().heading_level().is_some());
         let tag = format!("h{}", level.clamp(1, 6));
         for i in range {
             let b = self.block_mut(i);
@@ -889,15 +975,24 @@ impl Doc {
         let b = &self.blocks[bi];
         let mut container = b.path.clone();
         container.pop();
-        while container.last().is_some_and(|e| matches!(e.tag.as_str(), "li" | "ul" | "ol")) {
+        while container
+            .last()
+            .is_some_and(|e| matches!(e.tag.as_str(), "li" | "ul" | "ol"))
+        {
             container.pop();
         }
         let mut hr = container.clone();
         hr.push(Element::new("hr"));
         let mut line = container;
         line.push(Element::new("div"));
-        let rule = Rc::new(Block { path: hr, runs: vec![] });
-        let after = Rc::new(Block { path: line, runs: vec![] });
+        let rule = Rc::new(Block {
+            path: hr,
+            runs: vec![],
+        });
+        let after = Rc::new(Block {
+            path: line,
+            runs: vec![],
+        });
         if b.is_empty() && !b.is_rule() {
             self.blocks[bi] = rule;
             self.blocks.insert(bi + 1, after);
@@ -931,7 +1026,9 @@ impl Doc {
         // The item before, in the same list.
         let Some(prev) = (0..i).rev().find(|&j| {
             let p = &self.blocks[j].path;
-            p.len() > k + 1 && Rc::ptr_eq(&p[k], &list) && !Rc::ptr_eq(&p[k + 1], &self.blocks[i].path[k + 1])
+            p.len() > k + 1
+                && Rc::ptr_eq(&p[k], &list)
+                && !Rc::ptr_eq(&p[k + 1], &self.blocks[i].path[k + 1])
         }) else {
             return false;
         };
@@ -1051,7 +1148,9 @@ impl Doc {
                         }
                         "font-family" => info.family = css::first_family(&value),
                         "font-weight" => info.bold = weight_bold(&value).unwrap_or(info.bold),
-                        "font-style" => info.italic = value.contains("italic") || value.contains("oblique"),
+                        "font-style" => {
+                            info.italic = value.contains("italic") || value.contains("oblique")
+                        }
                         "text-decoration" | "text-decoration-line" => {
                             info.underline = value.contains("underline")
                         }
@@ -1064,16 +1163,25 @@ impl Doc {
                     let counter = match counters.iter_mut().find(|(l, _, _)| Rc::ptr_eq(l, list)) {
                         Some(c) => c,
                         None => {
-                            let start = list.attr("start").and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(1);
+                            let start = list
+                                .attr("start")
+                                .and_then(|s| s.trim().parse::<i64>().ok())
+                                .unwrap_or(1);
                             counters.push((list.clone(), start - 1, None));
                             counters.last_mut().expect("just pushed")
                         }
                     };
                     let first_block = counter.2.as_ref().is_none_or(|last| !Rc::ptr_eq(last, e));
                     if first_block {
-                        counter.1 += e.attr("value").and_then(|v| v.trim().parse::<i64>().ok()).map_or(1, |v| v - counter.1);
+                        counter.1 += e
+                            .attr("value")
+                            .and_then(|v| v.trim().parse::<i64>().ok())
+                            .map_or(1, |v| v - counter.1);
                         counter.2 = Some(e.clone());
-                        if k == b.path.len() - 1 || bi == 0 || !self.blocks[bi - 1].path.iter().any(|x| Rc::ptr_eq(x, e)) {
+                        if k == b.path.len() - 1
+                            || bi == 0
+                            || !self.blocks[bi - 1].path.iter().any(|x| Rc::ptr_eq(x, e))
+                        {
                             info.marker = Some(if list.is("ol") {
                                 Marker::Number(counter.1)
                             } else {
@@ -1083,7 +1191,10 @@ impl Doc {
                     }
                 }
             }
-            info.spaced = matches!(b.element().tag.as_str(), "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" | "ul" | "ol");
+            info.spaced = matches!(
+                b.element().tag.as_str(),
+                "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" | "ul" | "ol"
+            );
             out.push(info);
         }
         out
@@ -1099,7 +1210,12 @@ impl Doc {
                 out.push('\n');
                 // Paragraphs read apart, as they're shown.
                 let delimiter = self.blocks[i - 1].text().trim_end() == "--";
-                if infos[i - 1].spaced && !delimiter && !b.is_empty() && info.marker.is_none() && infos[i - 1].marker.is_none() {
+                if infos[i - 1].spaced
+                    && !delimiter
+                    && !b.is_empty()
+                    && info.marker.is_none()
+                    && infos[i - 1].marker.is_none()
+                {
                     out.push('\n');
                 }
             }
@@ -1158,7 +1274,10 @@ impl Doc {
 
     /// The blocks of the signature: after a line that reads just "--".
     pub fn signature_range(&self) -> Option<std::ops::Range<usize>> {
-        let start = self.blocks.iter().position(|b| b.text().trim_end() == "--")?;
+        let start = self
+            .blocks
+            .iter()
+            .position(|b| b.text().trim_end() == "--")?;
         // To the quote or forwarded message after it, or the end.
         let end = self.blocks[start + 1..]
             .iter()
@@ -1178,7 +1297,8 @@ impl Doc {
         self.blocks.iter().position(|b| {
             let text = b.text();
             let first = text.lines().next().unwrap_or("");
-            crate::manage::composing::introduces_quote(first) || crate::manage::composing::starts_forward(first)
+            crate::manage::composing::introduces_quote(first)
+                || crate::manage::composing::starts_forward(first)
         })
     }
 }
@@ -1216,7 +1336,11 @@ fn container_of(path: &[El]) -> Vec<El> {
 
 /// Whether a CSS font-weight is bold.
 pub fn weight_bold(value: &str) -> Option<bool> {
-    let v = value.trim().trim_end_matches("!important").trim().to_ascii_lowercase();
+    let v = value
+        .trim()
+        .trim_end_matches("!important")
+        .trim()
+        .to_ascii_lowercase();
     match v.as_str() {
         "bold" | "bolder" => Some(true),
         "normal" | "lighter" => Some(false),

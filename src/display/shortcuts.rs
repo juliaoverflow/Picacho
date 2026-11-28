@@ -90,7 +90,13 @@ pub(super) fn bindable() -> Vec<Bindable> {
         keys: &str,
         action: impl gpui::Action,
     ) -> Bindable {
-        entry(Writing, name, label, keys, vec![(Box::new(action), "Composer")])
+        entry(
+            Writing,
+            name,
+            label,
+            keys,
+            vec![(Box::new(action), "Composer")],
+        )
     }
     fn entry(
         group: Group,
@@ -99,7 +105,13 @@ pub(super) fn bindable() -> Vec<Bindable> {
         keys: &str,
         targets: Vec<(Box<dyn gpui::Action>, &'static str)>,
     ) -> Bindable {
-        Bindable { name, label, group, default: keys.to_owned(), targets }
+        Bindable {
+            name,
+            label,
+            group,
+            default: keys.to_owned(),
+            targets,
+        }
     }
     // Send in the main window (its menu) and in a composer is one shortcut.
     let send = entry(
@@ -107,87 +119,428 @@ pub(super) fn bindable() -> Vec<Bindable> {
         "send",
         t!("shortcuts-send"),
         "secondary-enter",
-        vec![(Box::new(SendMail), "Mail"), (Box::new(SendDraft), "Composer")],
+        vec![
+            (Box::new(SendMail), "Mail"),
+            (Box::new(SendDraft), "Composer"),
+        ],
     );
     vec![
-        b(Messages, "reply", t!("shortcuts-reply"), "secondary-shift-r", Reply),
-        b(Messages, "reply-all", t!("shortcuts-reply-all"), "secondary-alt-r", ReplyAll),
-        b(Messages, "forward", t!("shortcuts-forward"), "secondary-shift-f", ForwardMail),
-        b(Messages, "archive", t!("shortcuts-archive"), "secondary-shift-a", Archive),
-        b(Messages, "delete", t!("shortcuts-move-to-trash"), "secondary-backspace", DeleteMail),
-        b(Messages, "move-to-spam", t!("shortcuts-move-to-spam"), "secondary-shift-j", MoveToSpam),
-        b(Messages, "toggle-read", t!("shortcuts-mark-as-read-unread"), "secondary-shift-u", ToggleRead),
-        b(Messages, "toggle-star", t!("shortcuts-star-unstar"), "secondary-shift-s", ToggleStar),
-        b(Messages, "next-message", t!("shortcuts-next-message"), "alt-down", Next),
-        b(Messages, "previous-message", t!("shortcuts-previous-message"), "alt-up", Previous),
-        b(Messages, "open-in-window", t!("shortcuts-open-in-new-window"), "secondary-o", OpenInWindow),
-        b(Messages, "find-in-message", t!("shortcuts-find-in-message"), "secondary-f", FindInMessage),
-        b(Messages, "print", t!("shortcuts-print"), "secondary-p", PrintMessage),
-        b(Messages, "toggle-contact-panel", t!("shortcuts-show-hide-contact-panel"), "secondary-alt-i", ToggleContactPanel),
-        b(Mailbox, "refresh", t!("shortcuts-refresh"), "secondary-r", Refresh),
-        b(Mailbox, "search-mailbox", t!("shortcuts-search-mailbox"), "secondary-alt-f", Search),
-        b(Mailbox, "select-all", t!("shortcuts-select-all-messages"), "secondary-a", SelectAllMail),
-        b(Mailbox, "attachments", t!("shortcuts-browse-attachments"), "secondary-alt-a", ShowAttachmentBrowser),
-        b(Mailbox, "group-by-conversation", t!("shortcuts-group-by-conversation"), "secondary-shift-t", ToggleThreads),
-        b(Mailbox, "go-inbox", t!("shortcuts-go-to-inbox"), "secondary-1", GoInbox),
-        b(Mailbox, "go-starred", t!("shortcuts-go-to-starred"), "secondary-2", GoStarred),
-        b(Mailbox, "go-sent", t!("shortcuts-go-to-sent"), "secondary-3", GoSent),
-        b(Mailbox, "go-drafts", t!("shortcuts-go-to-drafts"), "secondary-4", GoDrafts),
-        b(Mailbox, "go-archive", t!("shortcuts-go-to-archive"), "secondary-5", GoArchive),
-        b(Mailbox, "go-spam", t!("shortcuts-go-to-spam"), "secondary-6", GoSpam),
-        b(Mailbox, "go-trash", t!("shortcuts-go-to-trash"), "secondary-7", GoTrash),
-        b(Mailbox, "go-all-mail", t!("shortcuts-go-to-all-mail"), "secondary-8", GoAllMail),
-        b(Mailbox, "new-tab", t!("tabs-new-tab"), "secondary-t", NewTab),
-        b(Mailbox, "close-tab", t!("tabs-close-tab"), "secondary-shift-w", CloseTab),
-        b(Mailbox, "next-tab", t!("tabs-next-tab"), "ctrl-tab", NextTab),
-        b(Mailbox, "previous-tab", t!("tabs-previous-tab"), "ctrl-shift-tab", PreviousTab),
-        b(Mailbox, "next-workspace", t!("workspaces-next-workspace"), "secondary-alt-]", NextWorkspace),
-        b(Mailbox, "previous-workspace", t!("workspaces-previous-workspace"), "secondary-alt-[", PreviousWorkspace),
-        b(Writing, "new-message", t!("shortcuts-new-message"), "secondary-n", Compose),
+        b(
+            Messages,
+            "reply",
+            t!("shortcuts-reply"),
+            "secondary-shift-r",
+            Reply,
+        ),
+        b(
+            Messages,
+            "reply-all",
+            t!("shortcuts-reply-all"),
+            "secondary-alt-r",
+            ReplyAll,
+        ),
+        b(
+            Messages,
+            "forward",
+            t!("shortcuts-forward"),
+            "secondary-shift-f",
+            ForwardMail,
+        ),
+        b(
+            Messages,
+            "archive",
+            t!("shortcuts-archive"),
+            "secondary-shift-a",
+            Archive,
+        ),
+        b(
+            Messages,
+            "delete",
+            t!("shortcuts-move-to-trash"),
+            "secondary-backspace",
+            DeleteMail,
+        ),
+        b(
+            Messages,
+            "move-to-spam",
+            t!("shortcuts-move-to-spam"),
+            "secondary-shift-j",
+            MoveToSpam,
+        ),
+        b(
+            Messages,
+            "toggle-read",
+            t!("shortcuts-mark-as-read-unread"),
+            "secondary-shift-u",
+            ToggleRead,
+        ),
+        b(
+            Messages,
+            "toggle-star",
+            t!("shortcuts-star-unstar"),
+            "secondary-shift-s",
+            ToggleStar,
+        ),
+        b(
+            Messages,
+            "next-message",
+            t!("shortcuts-next-message"),
+            "alt-down",
+            Next,
+        ),
+        b(
+            Messages,
+            "previous-message",
+            t!("shortcuts-previous-message"),
+            "alt-up",
+            Previous,
+        ),
+        b(
+            Messages,
+            "open-in-window",
+            t!("shortcuts-open-in-new-window"),
+            "secondary-o",
+            OpenInWindow,
+        ),
+        b(
+            Messages,
+            "find-in-message",
+            t!("shortcuts-find-in-message"),
+            "secondary-f",
+            FindInMessage,
+        ),
+        b(
+            Messages,
+            "print",
+            t!("shortcuts-print"),
+            "secondary-p",
+            PrintMessage,
+        ),
+        b(
+            Messages,
+            "toggle-contact-panel",
+            t!("shortcuts-show-hide-contact-panel"),
+            "secondary-alt-i",
+            ToggleContactPanel,
+        ),
+        b(
+            Mailbox,
+            "refresh",
+            t!("shortcuts-refresh"),
+            "secondary-r",
+            Refresh,
+        ),
+        b(
+            Mailbox,
+            "search-mailbox",
+            t!("shortcuts-search-mailbox"),
+            "secondary-alt-f",
+            Search,
+        ),
+        b(
+            Mailbox,
+            "select-all",
+            t!("shortcuts-select-all-messages"),
+            "secondary-a",
+            SelectAllMail,
+        ),
+        b(
+            Mailbox,
+            "attachments",
+            t!("shortcuts-browse-attachments"),
+            "secondary-alt-a",
+            ShowAttachmentBrowser,
+        ),
+        b(
+            Mailbox,
+            "group-by-conversation",
+            t!("shortcuts-group-by-conversation"),
+            "secondary-shift-t",
+            ToggleThreads,
+        ),
+        b(
+            Mailbox,
+            "go-inbox",
+            t!("shortcuts-go-to-inbox"),
+            "secondary-1",
+            GoInbox,
+        ),
+        b(
+            Mailbox,
+            "go-starred",
+            t!("shortcuts-go-to-starred"),
+            "secondary-2",
+            GoStarred,
+        ),
+        b(
+            Mailbox,
+            "go-sent",
+            t!("shortcuts-go-to-sent"),
+            "secondary-3",
+            GoSent,
+        ),
+        b(
+            Mailbox,
+            "go-drafts",
+            t!("shortcuts-go-to-drafts"),
+            "secondary-4",
+            GoDrafts,
+        ),
+        b(
+            Mailbox,
+            "go-archive",
+            t!("shortcuts-go-to-archive"),
+            "secondary-5",
+            GoArchive,
+        ),
+        b(
+            Mailbox,
+            "go-spam",
+            t!("shortcuts-go-to-spam"),
+            "secondary-6",
+            GoSpam,
+        ),
+        b(
+            Mailbox,
+            "go-trash",
+            t!("shortcuts-go-to-trash"),
+            "secondary-7",
+            GoTrash,
+        ),
+        b(
+            Mailbox,
+            "go-all-mail",
+            t!("shortcuts-go-to-all-mail"),
+            "secondary-8",
+            GoAllMail,
+        ),
+        b(
+            Mailbox,
+            "new-tab",
+            t!("tabs-new-tab"),
+            "secondary-t",
+            NewTab,
+        ),
+        b(
+            Mailbox,
+            "close-tab",
+            t!("tabs-close-tab"),
+            "secondary-shift-w",
+            CloseTab,
+        ),
+        b(
+            Mailbox,
+            "next-tab",
+            t!("tabs-next-tab"),
+            "ctrl-tab",
+            NextTab,
+        ),
+        b(
+            Mailbox,
+            "previous-tab",
+            t!("tabs-previous-tab"),
+            "ctrl-shift-tab",
+            PreviousTab,
+        ),
+        b(
+            Mailbox,
+            "next-workspace",
+            t!("workspaces-next-workspace"),
+            "secondary-alt-]",
+            NextWorkspace,
+        ),
+        b(
+            Mailbox,
+            "previous-workspace",
+            t!("workspaces-previous-workspace"),
+            "secondary-alt-[",
+            PreviousWorkspace,
+        ),
+        b(
+            Writing,
+            "new-message",
+            t!("shortcuts-new-message"),
+            "secondary-n",
+            Compose,
+        ),
         send,
-        composing("save-draft", t!("shortcuts-save-draft"), "secondary-s", SaveDraft),
+        composing(
+            "save-draft",
+            t!("shortcuts-save-draft"),
+            "secondary-s",
+            SaveDraft,
+        ),
         composing("bold", t!("shortcuts-bold"), "secondary-b", Bold),
         composing("italic", t!("shortcuts-italic"), "secondary-i", Italic),
-        composing("underline", t!("shortcuts-underline"), "secondary-u", Underline),
-        composing("strikethrough", t!("shortcuts-strikethrough"), "secondary-shift-x", Strike),
+        composing(
+            "underline",
+            t!("shortcuts-underline"),
+            "secondary-u",
+            Underline,
+        ),
+        composing(
+            "strikethrough",
+            t!("shortcuts-strikethrough"),
+            "secondary-shift-x",
+            Strike,
+        ),
         composing("code", t!("shortcuts-code"), "secondary-e", InlineCode),
-        composing("link", t!("shortcuts-insert-link"), "secondary-k", InsertLink),
-        composing("bulleted-list", t!("shortcuts-bulleted-list"), "secondary-shift-8", Bullets),
-        composing("numbered-list", t!("shortcuts-numbered-list"), "secondary-shift-7", Numbers),
-        composing("quote", t!("shortcuts-quote"), "secondary-shift-9", QuoteLines),
-        composing("heading", t!("shortcuts-heading"), "secondary-alt-1", Heading),
-        composing("preview-formatting", t!("shortcuts-preview-formatting"), "secondary-shift-p", TogglePreview),
-        composing("find-in-draft", t!("shortcuts-find-in-draft"), "secondary-f", FindInDraft),
-        b(Writing, "undo", t!("shortcuts-undo"), "secondary-z", gpui_component::input::Undo),
+        composing(
+            "link",
+            t!("shortcuts-insert-link"),
+            "secondary-k",
+            InsertLink,
+        ),
+        composing(
+            "bulleted-list",
+            t!("shortcuts-bulleted-list"),
+            "secondary-shift-8",
+            Bullets,
+        ),
+        composing(
+            "numbered-list",
+            t!("shortcuts-numbered-list"),
+            "secondary-shift-7",
+            Numbers,
+        ),
+        composing(
+            "quote",
+            t!("shortcuts-quote"),
+            "secondary-shift-9",
+            QuoteLines,
+        ),
+        composing(
+            "heading",
+            t!("shortcuts-heading"),
+            "secondary-alt-1",
+            Heading,
+        ),
+        composing(
+            "preview-formatting",
+            t!("shortcuts-preview-formatting"),
+            "secondary-shift-p",
+            TogglePreview,
+        ),
+        composing(
+            "find-in-draft",
+            t!("shortcuts-find-in-draft"),
+            "secondary-f",
+            FindInDraft,
+        ),
+        b(
+            Writing,
+            "undo",
+            t!("shortcuts-undo"),
+            "secondary-z",
+            gpui_component::input::Undo,
+        ),
         // In the window; a composer's own ⌘K (Insert Link) wins inside it.
-        b(App, "command-palette", t!("shortcuts-command-palette"), "secondary-k", ShowCommandPalette),
-        b(App, "settings", t!("shortcuts-settings"), "secondary-,", ShowAccounts),
+        b(
+            App,
+            "command-palette",
+            t!("shortcuts-command-palette"),
+            "secondary-k",
+            ShowCommandPalette,
+        ),
+        b(
+            App,
+            "settings",
+            t!("shortcuts-settings"),
+            "secondary-,",
+            ShowAccounts,
+        ),
         b(
             App,
             "toggle-sidebar",
             t!("shortcuts-show-hide-sidebar"),
-            if cfg!(target_os = "macos") { "ctrl-cmd-s" } else { "ctrl-alt-s" },
+            if cfg!(target_os = "macos") {
+                "ctrl-cmd-s"
+            } else {
+                "ctrl-alt-s"
+            },
             ToggleSidebar,
         ),
-        b(App, "toggle-dark-mode", t!("shortcuts-light-dark-appearance"), "secondary-shift-l", ToggleTheme),
-        b(App, "zoom-in", t!("shortcuts-zoom-in"), "secondary-=, secondary-+", ZoomIn),
-        b(App, "zoom-out", t!("shortcuts-zoom-out"), "secondary--", ZoomOut),
-        b(App, "actual-size", t!("shortcuts-actual-size"), "secondary-0", ActualSize),
+        b(
+            App,
+            "toggle-dark-mode",
+            t!("shortcuts-light-dark-appearance"),
+            "secondary-shift-l",
+            ToggleTheme,
+        ),
+        b(
+            App,
+            "zoom-in",
+            t!("shortcuts-zoom-in"),
+            "secondary-=, secondary-+",
+            ZoomIn,
+        ),
+        b(
+            App,
+            "zoom-out",
+            t!("shortcuts-zoom-out"),
+            "secondary--",
+            ZoomOut,
+        ),
+        b(
+            App,
+            "actual-size",
+            t!("shortcuts-actual-size"),
+            "secondary-0",
+            ActualSize,
+        ),
         b(App, "close", t!("shortcuts-close-cancel"), "escape", Close),
-        b(App, "minimize", t!("shortcuts-minimize"), "secondary-m", Minimize),
-        b(App, "close-window", t!("shortcuts-close-window"), "secondary-w", CloseWindow),
-        b(App, "lock", t!("shortcuts-lock-picacho"), "secondary-alt-l", LockApp),
-        b(App, "quit", t!("shortcuts-quit-picacho"), "secondary-q", Quit),
+        b(
+            App,
+            "minimize",
+            t!("shortcuts-minimize"),
+            "secondary-m",
+            Minimize,
+        ),
+        b(
+            App,
+            "close-window",
+            t!("shortcuts-close-window"),
+            "secondary-w",
+            CloseWindow,
+        ),
+        b(
+            App,
+            "lock",
+            t!("shortcuts-lock-picacho"),
+            "secondary-alt-l",
+            LockApp,
+        ),
+        b(
+            App,
+            "quit",
+            t!("shortcuts-quit-picacho"),
+            "secondary-q",
+            Quit,
+        ),
     ]
 }
 
 /// What the mouse does that isn't a shortcut to change, shown with them.
 pub(super) fn gestures() -> [(&'static str, String); 2] {
-    let secondary = if cfg!(target_os = "macos") { "⌘" } else { t!("shortcuts-ctrl") };
-    let shift = if cfg!(target_os = "macos") { "⇧" } else { t!("shortcuts-shift") };
+    let secondary = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        t!("shortcuts-ctrl")
+    };
+    let shift = if cfg!(target_os = "macos") {
+        "⇧"
+    } else {
+        t!("shortcuts-shift")
+    };
     [
-        (t!("shortcuts-select-a-range-of-messages"), format!("{shift}Click")),
-        (t!("shortcuts-add-to-or-take-from-the"), format!("{secondary}Click")),
+        (
+            t!("shortcuts-select-a-range-of-messages"),
+            format!("{shift}Click"),
+        ),
+        (
+            t!("shortcuts-add-to-or-take-from-the"),
+            format!("{secondary}Click"),
+        ),
     ]
 }
 
@@ -324,7 +677,9 @@ fn split(keys: &str) -> Vec<String> {
 pub(super) fn effective(b: &Bindable, custom: &HashMap<String, String>) -> Vec<String> {
     match custom.get(b.name).map(String::as_str) {
         Some("none") => Vec::new(),
-        Some(keys) if !split(keys).is_empty() && split(keys).iter().all(|k| strokes(k).is_some()) => {
+        Some(keys)
+            if !split(keys).is_empty() && split(keys).iter().all(|k| strokes(k).is_some()) =>
+        {
             split(keys)
         }
         _ => split(&b.default),
@@ -392,7 +747,11 @@ pub(super) fn clashes<'a>(
 
 /// Keystrokes pressed one after another as the file writes them.
 pub(super) fn written(strokes: &[Keystroke]) -> String {
-    strokes.iter().map(written_one).collect::<Vec<_>>().join(" ")
+    strokes
+        .iter()
+        .map(written_one)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A pressed keystroke as the file writes it, `secondary` for ⌘ on macOS
@@ -454,7 +813,9 @@ fn shown_one(k: &Keystroke) -> String {
         "pageup" => t!("shortcuts-page-up").to_owned(),
         "pagedown" => t!("shortcuts-page-down").to_owned(),
         "space" => t!("shortcuts-space").to_owned(),
-        key if key.chars().count() == 1 || key.starts_with('f') && key[1..].parse::<u8>().is_ok() => {
+        key if key.chars().count() == 1
+            || key.starts_with('f') && key[1..].parse::<u8>().is_ok() =>
+        {
             key.to_uppercase()
         }
         key => {
@@ -466,21 +827,37 @@ fn shown_one(k: &Keystroke) -> String {
     };
     if mac {
         let mut out = String::new();
-        for (on, sign) in [(m.function, t!("shortcuts-fn")), (m.control, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.platform, "⌘")] {
+        for (on, sign) in [
+            (m.function, t!("shortcuts-fn")),
+            (m.control, "⌃"),
+            (m.alt, "⌥"),
+            (m.shift, "⇧"),
+            (m.platform, "⌘"),
+        ] {
             if on {
                 out.push_str(sign);
             }
         }
         out + &key
     } else {
-        let super_key = if cfg!(windows) { t!("shortcuts-win") } else { t!("shortcuts-super") };
-        [(m.control, t!("shortcuts-ctrl-2")), (m.platform, super_key), (m.alt, t!("shortcuts-alt")), (m.shift, t!("shortcuts-shift-2")), (m.function, t!("shortcuts-fn-2"))]
-            .into_iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, name)| name.to_owned())
-            .chain([key])
-            .collect::<Vec<_>>()
-            .join("+")
+        let super_key = if cfg!(windows) {
+            t!("shortcuts-win")
+        } else {
+            t!("shortcuts-super")
+        };
+        [
+            (m.control, t!("shortcuts-ctrl-2")),
+            (m.platform, super_key),
+            (m.alt, t!("shortcuts-alt")),
+            (m.shift, t!("shortcuts-shift-2")),
+            (m.function, t!("shortcuts-fn-2")),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| name.to_owned())
+        .chain([key])
+        .collect::<Vec<_>>()
+        .join("+")
     }
 }
 
@@ -503,7 +880,9 @@ impl Custom {
 
 /// The file's changes as last loaded.
 pub(super) fn custom(cx: &App) -> HashMap<String, String> {
-    cx.try_global::<Custom>().map(|c| c.changes.clone()).unwrap_or_default()
+    cx.try_global::<Custom>()
+        .map(|c| c.changes.clone())
+        .unwrap_or_default()
 }
 
 /// The first shortcut `name` has now, as shown, if it has one.
@@ -527,7 +906,12 @@ pub(super) fn tip(label: &str, name: &str, cx: &App) -> String {
 
 /// [`tip`], saying what the shortcut does ("Select · ⌘A selects all"):
 /// `said` words the keys.
-pub(super) fn tip_then(label: &str, name: &str, said: impl FnOnce(&str) -> String, cx: &App) -> String {
+pub(super) fn tip_then(
+    label: &str,
+    name: &str,
+    said: impl FnOnce(&str) -> String,
+    cx: &App,
+) -> String {
     match current(name, cx) {
         Some(keys) => format!("{label} · {}", said(&keys)),
         None => label.to_owned(),
@@ -552,7 +936,8 @@ fn bindings_for(custom: &HashMap<String, String>, cx: &App) -> (Vec<KeyBinding>,
                         KeyBindingContextPredicate::parse(context).ok()?,
                     ));
                     bindings.push(
-                        KeyBinding::load(&k, action.boxed_clone(), context, false, None, cx).ok()?,
+                        KeyBinding::load(&k, action.boxed_clone(), context, false, None, cx)
+                            .ok()?,
                     );
                 }
             }
@@ -563,7 +948,12 @@ fn bindings_for(custom: &HashMap<String, String>, cx: &App) -> (Vec<KeyBinding>,
             Some(keys) => match load(keys) {
                 Some(bindings) => out.extend(bindings),
                 None => {
-                    let msg = t!("shortcuts-the-shortcut-for-isnt-understood-keeping", keys = keys, name = b.name, default = b.default);
+                    let msg = t!(
+                        "shortcuts-the-shortcut-for-isnt-understood-keeping",
+                        keys = keys,
+                        name = b.name,
+                        default = b.default
+                    );
                     eprintln!("Picacho: {msg}");
                     warnings.push(msg);
                     out.extend(load(&b.default).unwrap_or_default());
@@ -730,12 +1120,18 @@ impl MailApp {
                         self.apply_shortcuts(cx);
                         self.notice(t!("shortcuts-every-shortcut-is-back-to-its"), false, cx);
                     }
-                    Err(e) => self.notice(t!("shortcuts-couldnt-save-the-shortcuts", e = e), true, cx),
+                    Err(e) => {
+                        self.notice(t!("shortcuts-couldnt-save-the-shortcuts", e = e), true, cx)
+                    }
                 }
             }
             KeyAction::OpenFile => match ensure_file() {
                 Ok(path) => cx.open_with_system(&path),
-                Err(e) => self.notice(t!("shortcuts-couldnt-write-the-shortcuts-file", e = e), true, cx),
+                Err(e) => self.notice(
+                    t!("shortcuts-couldnt-write-the-shortcuts-file", e = e),
+                    true,
+                    cx,
+                ),
             },
         }
         cx.notify();
@@ -763,8 +1159,12 @@ impl MailApp {
         }
         // A letter, a digit or the space bar alone would be typed instead;
         // after the first key of a sequence, it's fine.
-        let typed = k.key.chars().count() == 1 || matches!(k.key.as_str(), "space" | "enter" | "tab");
-        if self.keys_ui.pressed.is_empty() && typed && !(m.control || m.alt || m.platform || m.function) {
+        let typed =
+            k.key.chars().count() == 1 || matches!(k.key.as_str(), "space" | "enter" | "tab");
+        if self.keys_ui.pressed.is_empty()
+            && typed
+            && !(m.control || m.alt || m.platform || m.function)
+        {
             self.keys_ui.hint = Some(if cfg!(target_os = "macos") {
                 t!("shortcuts-add-or-to-that-key").into()
             } else {
@@ -816,7 +1216,11 @@ impl MailApp {
                     continue;
                 }
                 let left: Vec<String> = theirs.into_iter().filter(|o| !same(o, &keys)).collect();
-                let left = if left.is_empty() { "none".to_owned() } else { left.join(", ") };
+                let left = if left.is_empty() {
+                    "none".to_owned()
+                } else {
+                    left.join(", ")
+                };
                 if let Err(e) = set_at(&file_path(), other.name, Some(&left)) {
                     self.notice(t!("shortcuts-couldnt-save-the-shortcuts", e = e), true, cx);
                     return;
@@ -827,7 +1231,11 @@ impl MailApp {
         self.save_shortcut(name, Some(&keys), cx);
         if !taken.is_empty() {
             self.notice(
-                t!("shortcuts-no-longer-has", actions = taken.join(", "), keys = shown(&keys)),
+                t!(
+                    "shortcuts-no-longer-has",
+                    actions = taken.join(", "),
+                    keys = shown(&keys)
+                ),
                 false,
                 cx,
             );
@@ -865,28 +1273,29 @@ impl MailApp {
                 .text_color(rgb(c.text))
                 .child(text)
         };
-        let icon_button = move |id: String, icon: &'static str, tip: &'static str, action: KeyAction| {
-            div()
-                .id(SharedString::from(id.clone()))
-                .debug_selector(move || id)
-                .role(Role::Button)
-                .aria_label(tip)
-                .focusable()
-                .tab_stop(true)
-                .size(px(24.))
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(rgb(c.raised)))
-                .child(icon_el(icon, 13., c.muted))
-                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    this.handle(Action::Keys(action.clone()), w, cx)
-                }))
-        };
+        let icon_button =
+            move |id: String, icon: &'static str, tip: &'static str, action: KeyAction| {
+                div()
+                    .id(SharedString::from(id.clone()))
+                    .debug_selector(move || id)
+                    .role(Role::Button)
+                    .aria_label(tip)
+                    .focusable()
+                    .tab_stop(true)
+                    .size(px(24.))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(c.raised)))
+                    .child(icon_el(icon, 13., c.muted))
+                    .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.handle(Action::Keys(action.clone()), w, cx)
+                    }))
+            };
         let mut page = self.settings_column().child(
             div()
                 .px_1()
@@ -935,13 +1344,17 @@ impl MailApp {
                             let pressed = &self.keys_ui.pressed;
                             let note = match &self.keys_ui.hint {
                                 Some(hint) => hint.clone(),
-                                None if pressed.is_empty() => t!("shortcuts-press-keys-esc-cancels").into(),
+                                None if pressed.is_empty() => {
+                                    t!("shortcuts-press-keys-esc-cancels").into()
+                                }
                                 // A pause saves them; another key makes a sequence.
                                 None => "…".into(),
                             };
                             d.border_color(rgb(c.accent))
                                 .bg(rgb(c.soft))
-                                .when(!pressed.is_empty(), |d| d.child(chip(shown_strokes(pressed))))
+                                .when(!pressed.is_empty(), |d| {
+                                    d.child(chip(shown_strokes(pressed)))
+                                })
                                 .child(
                                     div()
                                         .px_1()
@@ -966,7 +1379,11 @@ impl MailApp {
                         }
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        let action = if recording { KeyAction::Cancel } else { KeyAction::Record(name) };
+                        let action = if recording {
+                            KeyAction::Cancel
+                        } else {
+                            KeyAction::Record(name)
+                        };
                         this.handle(Action::Keys(action), w, cx)
                     }));
                 let row = div()
@@ -983,32 +1400,39 @@ impl MailApp {
                             .child(div().text_size(px(13.)).child(label))
                             .when(!clash.is_empty(), |d| {
                                 let names: Vec<&str> = clash.iter().map(|o| o.label).collect();
-                                d.child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(c.warning))
-                                        .child(t!("shortcuts-also-used-by", actions = names.join(", "))),
-                                )
+                                d.child(div().text_size(px(11.)).text_color(rgb(c.warning)).child(
+                                    t!("shortcuts-also-used-by", actions = names.join(", ")),
+                                ))
                             }),
                     )
                     .child(keys_el)
                     // Kept in place when hidden, so the shortcuts line up.
-                    .child(div().size(px(24.)).flex_shrink_0().when(!is_default(b, &custom), |d| {
-                        d.child(icon_button(
-                            format!("shortcut-reset-{name}"),
-                            "undo",
-                            t!("shortcuts-use-the-default-shortcut"),
-                            KeyAction::Reset(name),
-                        ))
-                    }))
-                    .child(div().size(px(24.)).flex_shrink_0().when(!keys.is_empty(), |d| {
-                        d.child(icon_button(
-                            format!("shortcut-remove-{name}"),
-                            "close",
-                            t!("shortcuts-no-shortcut"),
-                            KeyAction::Remove(name),
-                        ))
-                    }));
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_shrink_0()
+                            .when(!is_default(b, &custom), |d| {
+                                d.child(icon_button(
+                                    format!("shortcut-reset-{name}"),
+                                    "undo",
+                                    t!("shortcuts-use-the-default-shortcut"),
+                                    KeyAction::Reset(name),
+                                ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_shrink_0()
+                            .when(!keys.is_empty(), |d| {
+                                d.child(icon_button(
+                                    format!("shortcut-remove-{name}"),
+                                    "close",
+                                    t!("shortcuts-no-shortcut"),
+                                    KeyAction::Remove(name),
+                                ))
+                            }),
+                    );
                 rows = rows.child(row);
             }
             if group == Group::Mailbox {
@@ -1048,47 +1472,51 @@ impl MailApp {
                     .child(rows),
             );
         }
-        page.child(self.settings_group(
-            t!("shortcuts-shortcuts-file"),
-            Rows::new().row(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(160.))
-                            .truncate()
-                            .text_size(px(12.))
-                            .text_color(rgb(c.muted))
-                            .child(file_path().display().to_string()),
-                    )
-                    .child(div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(self.button(
-                        "open-shortcuts",
-                        t!("shortcuts-edit-as-text"),
-                        "external",
-                        Action::Keys(KeyAction::OpenFile),
-                        false,
-                        cx,
-                    ))
-                    .when(changed, |d| {
-                        d.child(self.button(
-                            "reset-shortcuts",
-                            t!("shortcuts-reset-all-shortcuts"),
-                            "undo",
-                            Action::Keys(KeyAction::ResetAll),
-                            false,
-                            cx,
-                        ))
-                    })),
+        page.child(
+            self.settings_group(
+                t!("shortcuts-shortcuts-file"),
+                Rows::new().row(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(160.))
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(rgb(c.muted))
+                                .child(file_path().display().to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(self.button(
+                                    "open-shortcuts",
+                                    t!("shortcuts-edit-as-text"),
+                                    "external",
+                                    Action::Keys(KeyAction::OpenFile),
+                                    false,
+                                    cx,
+                                ))
+                                .when(changed, |d| {
+                                    d.child(self.button(
+                                        "reset-shortcuts",
+                                        t!("shortcuts-reset-all-shortcuts"),
+                                        "undo",
+                                        Action::Keys(KeyAction::ResetAll),
+                                        false,
+                                        cx,
+                                    ))
+                                }),
+                        ),
+                ),
             ),
-        ))
+        )
         .into_any_element()
     }
 }
@@ -1111,10 +1539,16 @@ mod tests {
     fn a_changed_shortcut_takes_the_place_of_its_line() {
         let text = "# header\n# reply = secondary-shift-r\n# archive = secondary-shift-a\n";
         let text = with_line(text, "reply", "reply = ctrl-y");
-        assert_eq!(text, "# header\nreply = ctrl-y\n# archive = secondary-shift-a\n");
+        assert_eq!(
+            text,
+            "# header\nreply = ctrl-y\n# archive = secondary-shift-a\n"
+        );
         // Set again, and back to the default: still one line, in place.
         let text = with_line(&text, "reply", "# reply = secondary-shift-r");
-        assert_eq!(text, "# header\n# reply = secondary-shift-r\n# archive = secondary-shift-a\n");
+        assert_eq!(
+            text,
+            "# header\n# reply = secondary-shift-r\n# archive = secondary-shift-a\n"
+        );
         // An action the file doesn't list yet goes at the end.
         let text = with_line(&text, "bold", "bold = none");
         assert!(text.ends_with("# archive = secondary-shift-a\nbold = none\n"));
@@ -1153,7 +1587,10 @@ mod tests {
         } else {
             assert_eq!(shown, "Ctrl+Shift+R");
         }
-        assert!(same("secondary-alt-r", &written(&[Keystroke::parse_with_os("secondary-alt-r", os()).unwrap()])));
+        assert!(same(
+            "secondary-alt-r",
+            &written(&[Keystroke::parse_with_os("secondary-alt-r", os()).unwrap()])
+        ));
     }
 
     #[test]
@@ -1168,13 +1605,21 @@ mod tests {
         assert!(competes("secondary-k", "secondary-k secondary-a"));
         assert!(!competes("secondary-j", "secondary-k secondary-a"));
         let both = shown("secondary-k secondary-a");
-        assert_eq!(both, format!("{} {}", shown("secondary-k"), shown("secondary-a")));
+        assert_eq!(
+            both,
+            format!("{} {}", shown("secondary-k"), shown("secondary-a"))
+        );
         // Code (⌘E) doesn't compete; Insert Link (⌘K) waits on it, but
         // that's the composer, not the main window. The command palette's
         // ⌘K is the main window's, so it does.
         let names = |found: Vec<&Bindable>| found.iter().map(|b| b.name).collect::<Vec<_>>();
         assert_eq!(
-            names(clashes(archive, &effective(archive, &custom), &all, &custom)),
+            names(clashes(
+                archive,
+                &effective(archive, &custom),
+                &all,
+                &custom
+            )),
             vec!["command-palette"]
         );
         let refresh = all.iter().find(|b| b.name == "refresh").unwrap();
@@ -1199,7 +1644,11 @@ mod tests {
         assert_eq!(clash, vec!["reply"]);
         // No default competes with another.
         for b in &all {
-            assert!(clashes(b, &effective(b, &custom), &all, &custom).is_empty(), "{}", b.name);
+            assert!(
+                clashes(b, &effective(b, &custom), &all, &custom).is_empty(),
+                "{}",
+                b.name
+            );
         }
     }
 
@@ -1226,8 +1675,14 @@ mod tests {
         // Reply, which had it, gives it up.
         act(&view, Action::Keys(KeyAction::Record("forward")), cx);
         cx.simulate_keystrokes("r");
-        view.read_with(cx, |this, _| assert_eq!(this.keys_ui.recording, Some("forward")));
-        let secondary = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.keys_ui.recording, Some("forward"))
+        });
+        let secondary = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
         cx.simulate_keystrokes(&format!("{secondary}-shift-r"));
         // Waiting for another key of a sequence, until a pause.
         view.read_with(cx, |this, _| assert_eq!(this.keys_ui.pressed.len(), 1));
@@ -1236,7 +1691,10 @@ mod tests {
         cx.run_until_parked();
         frame(cx);
         let custom = overrides_from(&file_path());
-        assert_eq!(custom.get("forward").map(String::as_str), Some("secondary-shift-r"));
+        assert_eq!(
+            custom.get("forward").map(String::as_str),
+            Some("secondary-shift-r")
+        );
         assert_eq!(custom.get("reply").map(String::as_str), Some("none"));
         view.read_with(cx, |this, cx| {
             assert!(this.keys_ui.recording.is_none());
@@ -1246,7 +1704,10 @@ mod tests {
         // Tooltips name the shortcut as it is now.
         view.read_with(cx, |_, cx| {
             assert_eq!(tip("@Reply", "reply", cx), "@Reply");
-            assert_eq!(tip("@Forward", "forward", cx), format!("@Forward · {}", shown("secondary-shift-r")));
+            assert_eq!(
+                tip("@Forward", "forward", cx),
+                format!("@Forward · {}", shown("secondary-shift-r"))
+            );
         });
 
         // Keys pressed one after another make a sequence; a plain letter is
@@ -1257,7 +1718,10 @@ mod tests {
         cx.executor().advance_clock(SEQUENCE_PAUSE);
         cx.run_until_parked();
         let custom = overrides_from(&file_path());
-        assert_eq!(custom.get("archive").map(String::as_str), Some("secondary-k a"));
+        assert_eq!(
+            custom.get("archive").map(String::as_str),
+            Some("secondary-k a")
+        );
         cx.update(|_, cx| {
             let keymap = cx.key_bindings();
             let keymap = keymap.borrow();
@@ -1269,7 +1733,10 @@ mod tests {
             assert_eq!(archive, vec![2], "the sequence is bound");
         });
         view.read_with(cx, |_, cx| {
-            assert_eq!(tip("@Archive", "archive", cx), format!("@Archive · {}", shown("secondary-k a")));
+            assert_eq!(
+                tip("@Archive", "archive", cx),
+                format!("@Archive · {}", shown("secondary-k a"))
+            );
         });
 
         act(&view, Action::Keys(KeyAction::ResetAll), cx);
@@ -1309,13 +1776,16 @@ mod tests {
                 .collect();
             assert_eq!(reply_keys, vec!["ctrl-alt-r"]);
             assert!(
-                !active.bindings().any(|b| b.action().name() == Archive.name()),
+                !active
+                    .bindings()
+                    .any(|b| b.action().name() == Archive.name()),
                 "archive = none should remove the Archive binding"
             );
             assert!(
                 active.bindings().any(|b| {
                     b.action().name() == Hide.name()
-                        && b.predicate().is_some_and(|p| format!("{p}").contains("TestBase"))
+                        && b.predicate()
+                            .is_some_and(|p| format!("{p}").contains("TestBase"))
                 }),
                 "base bindings snapshotted before reload should be preserved"
             );
@@ -1341,7 +1811,9 @@ mod tests {
                 .collect();
             assert_eq!(reply_keys, vec!["ctrl-shift-y"]);
             assert!(
-                active.bindings().any(|b| b.action().name() == Archive.name()),
+                active
+                    .bindings()
+                    .any(|b| b.action().name() == Archive.name()),
                 "removing archive = none should restore Archive's default binding"
             );
         });

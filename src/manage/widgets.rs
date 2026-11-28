@@ -11,12 +11,12 @@
 //! reload budget.
 
 use crate::manage::{
-    workspaces::Workspaces,
     local_ai::{self, otp},
     model::{Account, Folder, Mail},
     parcels::{self, Override as ParcelOverride},
     receipts::{self, Kind as ReceiptKind},
     store::Store,
+    workspaces::Workspaces,
 };
 use crate::sync::{caldav, ical};
 use chrono::{Datelike, Local, TimeZone, Utc};
@@ -138,7 +138,10 @@ impl Snapshot {
     /// Whether All Accounts takes in account `id`: the workspace on shows
     /// it (an account the snapshot doesn't list is taken in).
     pub fn shown(&self, id: &str) -> bool {
-        self.accounts.iter().find(|a| a.id == id).is_none_or(|a| a.shown)
+        self.accounts
+            .iter()
+            .find(|a| a.id == id)
+            .is_none_or(|a| a.shown)
     }
 
     /// With the language Picacho shows, and the widgets' words in it.
@@ -154,8 +157,17 @@ impl Snapshot {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn package_total(&self, account_id: Option<&str>) -> usize {
         let counted = match account_id.filter(|id| !id.is_empty()) {
-            Some(id) => self.accounts.iter().find(|a| a.id == id).map_or(0, |a| a.packages),
-            None => self.accounts.iter().filter(|a| a.shown).map(|a| a.packages).sum(),
+            Some(id) => self
+                .accounts
+                .iter()
+                .find(|a| a.id == id)
+                .map_or(0, |a| a.packages),
+            None => self
+                .accounts
+                .iter()
+                .filter(|a| a.shown)
+                .map(|a| a.packages)
+                .sum(),
         };
         counted.max(filtered_packages(self, account_id, usize::MAX).len())
     }
@@ -165,8 +177,17 @@ impl Snapshot {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn receipt_total(&self, account_id: Option<&str>) -> usize {
         let counted = match account_id.filter(|id| !id.is_empty()) {
-            Some(id) => self.accounts.iter().find(|a| a.id == id).map_or(0, |a| a.receipts),
-            None => self.accounts.iter().filter(|a| a.shown).map(|a| a.receipts).sum(),
+            Some(id) => self
+                .accounts
+                .iter()
+                .find(|a| a.id == id)
+                .map_or(0, |a| a.receipts),
+            None => self
+                .accounts
+                .iter()
+                .filter(|a| a.shown)
+                .map(|a| a.receipts)
+                .sum(),
         };
         counted.max(filtered_receipts(self, account_id, usize::MAX).len())
     }
@@ -325,7 +346,10 @@ impl WidgetAction {
         if !url.scheme().eq_ignore_ascii_case("picacho") {
             return None;
         }
-        if !url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("widget")) {
+        if !url
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("widget"))
+        {
             return None;
         }
         let path = url.path().trim_matches('/');
@@ -426,7 +450,11 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
     // others', for widgets set to one of them.
     let (mut kept_shown, mut kept_other) = (0, 0);
     raw_messages.retain(|(m, _)| {
-        let kept = if shows(&m.account) { &mut kept_shown } else { &mut kept_other };
+        let kept = if shows(&m.account) {
+            &mut kept_shown
+        } else {
+            &mut kept_other
+        };
         *kept += 1;
         *kept <= MAX_MESSAGES
     });
@@ -446,17 +474,15 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
         .collect();
 
     let hide_codes = local_ai::otp_enabled(store);
-    let detector = hide_codes.then(|| local_ai::otp_detector(store).ok()).flatten();
+    let detector = hide_codes
+        .then(|| local_ai::otp_detector(store).ok())
+        .flatten();
 
     let messages = raw_messages
         .into_iter()
         .map(|(m, account_label)| {
-            let (subject, snippet) = sanitize_preview(
-                &m.subject,
-                &m.snippet,
-                hide_codes,
-                detector.as_ref(),
-            );
+            let (subject, snippet) =
+                sanitize_preview(&m.subject, &m.snippet, hide_codes, detector.as_ref());
             let sender = if m.sender.trim().is_empty() {
                 m.from.trim().to_owned()
             } else {
@@ -483,8 +509,9 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
         .iter()
         .map(|a| (a.id.as_str(), a.name.as_str()))
         .collect();
-    let (calendar_connected, events) =
-        calendar_agenda(store, now, |href| current.is_none_or(|w| w.shows_calendar(href)));
+    let (calendar_connected, events) = calendar_agenda(store, now, |href| {
+        current.is_none_or(|w| w.shows_calendar(href))
+    });
     // Mail looked through only for accounts whose mail changed in ways
     // that matter to parcels and receipts since the last snapshot, and
     // then once for both (`Store::widget_scans`).
@@ -494,10 +521,12 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
         let model = local_ai::parcel_enabled(store)
             .then(|| local_ai::parcel_confirmer(store).ok())
             .flatten();
-        store.widget_scans(&account_ids, model.as_ref()).unwrap_or_else(|e| {
-            eprintln!("Picacho: could not scan packages and receipts for widgets: {e:#}");
-            Default::default()
-        })
+        store
+            .widget_scans(&account_ids, model.as_ref())
+            .unwrap_or_else(|e| {
+                eprintln!("Picacho: could not scan packages and receipts for widgets: {e:#}");
+                Default::default()
+            })
     };
     let (packages, package_counts) = recent_packages(store, tracked, &account_labels);
     let (receipts, receipt_counts) = recent_receipts(store, listed, &account_labels);
@@ -527,10 +556,38 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
         workspaces: workspace_list,
     }
     .worded();
-    if crate::manage::applock::hides_contents(store) {
+    if redacts(store) {
         redact(&mut snap);
     }
     snap
+}
+
+/// Shows senders, subjects and the rest in widgets though the database is
+/// encrypted ("true"): the snapshot is a plain file beside it, and in
+/// backups, so by default an encrypted database's mail stays out of it.
+const DETAILS_WHEN_ENCRYPTED: &str = "widgets_details_when_encrypted";
+
+/// Whether widgets show what mail says though the database is encrypted.
+pub fn details_when_encrypted(store: &Store) -> bool {
+    store.preference(DETAILS_WHEN_ENCRYPTED).as_deref() == Some("true")
+}
+
+/// Shows what mail says in widgets though the database is encrypted, or not.
+pub fn set_details_when_encrypted(store: &Store, on: bool) -> anyhow::Result<()> {
+    if on {
+        store.set_preference(DETAILS_WHEN_ENCRYPTED, "true")
+    } else {
+        store.remove_preference(DETAILS_WHEN_ENCRYPTED)
+    }
+}
+
+/// Whether the snapshot leaves out what mail says: when mail is hidden
+/// outside Picacho, and while the database is encrypted, unless asked not
+/// to (`DETAILS_WHEN_ENCRYPTED`), as for the system's search.
+fn redacts(store: &Store) -> bool {
+    crate::manage::applock::hides_contents(store)
+        || (store.encrypted()
+            && store.preference(DETAILS_WHEN_ENCRYPTED).as_deref() != Some("true"))
 }
 
 /// The widgets' own words, in the language shown, for widget hosts with
@@ -641,9 +698,35 @@ pub fn redact(snap: &mut Snapshot) {
     // tracking or order number.
     let opaque = |key: &str| -> String {
         use sha2::Digest as _;
-        sha2::Sha256::digest(key.as_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect()
+        sha2::Sha256::digest(key.as_bytes())[..12]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     };
+    // Accounts and workspaces by number: their names and addresses say
+    // whose mail it is, and where they work.
+    let mut labels: HashMap<String, String> = HashMap::new();
+    for (i, a) in snap.accounts.iter_mut().enumerate() {
+        a.name = t!("manage-widgets-account-number", number = i + 1).to_owned();
+        a.email.clear();
+        labels.insert(a.id.clone(), a.name.clone());
+    }
+    for (i, w) in snap.workspaces.iter_mut().enumerate() {
+        w.name = t!("manage-widgets-workspace-number", number = i + 1).to_owned();
+    }
+    if !snap.workspace.is_empty() {
+        snap.workspace = snap
+            .workspaces
+            .iter()
+            .find(|w| w.on)
+            .map(|w| w.name.clone())
+            .unwrap_or_else(|| t!("manage-widgets-details-hidden").to_owned());
+    }
     for m in &mut snap.messages {
+        m.account_label = labels
+            .get(&m.account_id)
+            .cloned()
+            .unwrap_or_else(|| t!("manage-widgets-details-hidden").to_owned());
         m.sender = m.account_label.clone();
         m.subject = t!("manage-widgets-details-hidden").to_owned();
         m.snippet.clear();
@@ -870,7 +953,9 @@ pub fn filtered_packages<'a>(
     snapshot
         .packages
         .iter()
-        .filter(|p| account_filter.map_or_else(|| snapshot.shown(&p.account_id), |id| p.account_id == id))
+        .filter(|p| {
+            account_filter.map_or_else(|| snapshot.shown(&p.account_id), |id| p.account_id == id)
+        })
         .take(limit)
         .collect()
 }
@@ -886,7 +971,9 @@ pub fn filtered_receipts<'a>(
     snapshot
         .receipts
         .iter()
-        .filter(|r| account_filter.map_or_else(|| snapshot.shown(&r.account_id), |id| r.account_id == id))
+        .filter(|r| {
+            account_filter.map_or_else(|| snapshot.shown(&r.account_id), |id| r.account_id == id)
+        })
         .take(limit)
         .collect()
 }
@@ -926,14 +1013,22 @@ fn account_label(a: &Account) -> String {
 /// codes setting is enabled, as `manage::background::Codes::hide` does:
 /// those the model finds in them, read together, or, without the model,
 /// every string shaped like a code. A widget has no Show code to click.
-fn sanitize_preview(subject: &str, snippet: &str, hide_codes: bool, detector: Option<&otp::Detector>) -> (String, String) {
+fn sanitize_preview(
+    subject: &str,
+    snippet: &str,
+    hide_codes: bool,
+    detector: Option<&otp::Detector>,
+) -> (String, String) {
     let clean_subject = collapse_whitespace(subject);
     let clean_snippet = collapse_whitespace(snippet);
     if !hide_codes {
         return (clean_subject, clean_snippet);
     }
     let codes = otp::codes_to_hide(detector, &clean_subject, &clean_snippet);
-    (otp::mask(&clean_subject, &codes).into_owned(), otp::mask(&clean_snippet, &codes).into_owned())
+    (
+        otp::mask(&clean_subject, &codes).into_owned(),
+        otp::mask(&clean_snippet, &codes).into_owned(),
+    )
 }
 
 fn collapse_whitespace(s: &str) -> String {
@@ -967,7 +1062,11 @@ fn truncate_chars(s: &str, max: usize) -> String {
 
 /// Reads cached calendar events from `store` and expands upcoming occurrences
 /// from the start of today (local time) through `AGENDA_DAYS` ahead.
-fn calendar_agenda(store: &Store, now: i64, shown: impl Fn(&str) -> bool) -> (bool, Vec<WidgetEvent>) {
+fn calendar_agenda(
+    store: &Store,
+    now: i64,
+    shown: impl Fn(&str) -> bool,
+) -> (bool, Vec<WidgetEvent>) {
     use crate::manage::backend::pim_sources::{Pim, key_in, source_ids};
     // Every calendar source's (`pim_sources`): the first under the keys it
     // always had, the others under keys of their own.
@@ -1138,7 +1237,10 @@ pub fn waybar_json(snap: &Snapshot) -> String {
     }
     // The workspace on, by name.
     if !snap.workspace.is_empty() {
-        lines.push(t!("manage-widgets-workspace", name = snap.workspace.clone()));
+        lines.push(t!(
+            "manage-widgets-workspace",
+            name = snap.workspace.clone()
+        ));
     }
     let unread_msgs = filtered_messages(snap, None, true, 5);
     let shown = if unread_msgs.is_empty() {
@@ -1167,7 +1269,11 @@ pub fn waybar_json(snap: &Snapshot) -> String {
             lines.push(format!("• {}", ev.title));
         }
     }
-    let class = if snap.total_unread > 0 { "unread" } else { "empty" };
+    let class = if snap.total_unread > 0 {
+        "unread"
+    } else {
+        "empty"
+    };
     let payload = serde_json::json!({
         "text": text,
         "alt": class,
@@ -1199,8 +1305,18 @@ fn publish_macos(json: &[u8]) {
         .and_then(|url| url.path())
         .map(|p| PathBuf::from(p.to_string()));
     let Some(dir) = container else { return };
-    if write_snapshot_file(&dir, json).is_err() {
+    let Ok(written) = write_snapshot_file(&dir, json) else {
         return;
+    };
+    // Out of Time Machine and other backups: it is a copy of the inbox
+    // outside the (perhaps encrypted) database, made again whenever needed.
+    {
+        use objc2_foundation::{NSNumber, NSURL, NSURLIsExcludedFromBackupKey};
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&written.to_string_lossy()));
+        let yes = NSNumber::numberWithBool(true);
+        // SAFETY: the key takes a boolean NSNumber.
+        let _ =
+            unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey) };
     }
     reload_macos_widgets();
 }
@@ -1226,7 +1342,9 @@ fn reload_macos_widgets() {
         // arguments and returns nothing.
         unsafe {
             let lib = libloading::Library::new(&lib).ok()?;
-            let reload = *lib.get::<unsafe extern "C" fn()>(b"picacho_widgets_reload\0").ok()?;
+            let reload = *lib
+                .get::<unsafe extern "C" fn()>(b"picacho_widgets_reload\0")
+                .ok()?;
             Some((lib, reload))
         }
     });
@@ -1251,6 +1369,10 @@ pub fn write_snapshot_file(dir: &Path, json: &[u8]) -> std::io::Result<PathBuf> 
             opts.mode(0o600);
         }
         let mut file = opts.open(&partial)?;
+        // Only this user, as `0600` on Unix: the snapshots may live in a
+        // roaming profile that other accounts can read.
+        #[cfg(windows)]
+        crate::display::windows::restrict_to_user(&partial)?;
         file.write_all(json)?;
         file.sync_all()?;
     }
@@ -1376,6 +1498,24 @@ pub fn publish_soon(store: Arc<Store>) {
 mod redact_tests {
     use super::*;
 
+    /// While the database is encrypted the snapshot (a file outside it) is
+    /// redacted, unless asked otherwise; hiding mail outside Picacho wins.
+    #[test]
+    fn an_encrypted_database_keeps_mail_out_of_widgets() {
+        let dir = std::env::temp_dir().join(format!("widgets-encrypted-{}", uuid::Uuid::new_v4()));
+        let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
+        let store = Store::open_with_keys(&dir, keys).unwrap();
+        assert!(!redacts(&store));
+        store.set_encrypted(true).unwrap();
+        assert!(redacts(&store));
+        set_details_when_encrypted(&store, true).unwrap();
+        assert!(details_when_encrypted(&store) && !redacts(&store));
+        crate::manage::applock::set_hides_contents(&store, true).unwrap();
+        assert!(redacts(&store));
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn hiding_mail_leaves_widgets_counts_but_not_contents() {
         let mut snap = Snapshot::empty("green", 0);
@@ -1404,11 +1544,12 @@ mod redact_tests {
         });
         redact(&mut snap);
         let json = serde_json::to_string(&snap).unwrap();
-        for secret in ["Ana", "Salary", "salary", "Doctor", "Clinic"] {
+        // Nor the account's name: it says whose mail it is.
+        for secret in ["Ana", "Salary", "salary", "Doctor", "Clinic", "Work"] {
             assert!(!json.contains(secret), "{secret} in {json}");
         }
         assert_eq!(snap.total_unread, 3);
-        assert_eq!(snap.messages[0].sender, "Work");
+        assert_eq!(snap.messages[0].sender, snap.messages[0].account_label);
         assert_eq!((snap.messages[0].date, snap.messages[0].unread), (5, true));
     }
 }
@@ -1465,9 +1606,15 @@ mod tests {
         // OAuth callbacks and unrelated URLs must never match as widget actions.
         assert_eq!(WidgetAction::parse("picacho://callback?code=123"), None);
         assert_eq!(WidgetAction::parse("picacho://widget/unknown"), None);
-        assert_eq!(WidgetAction::parse("picacho://widget/message?account=a"), None);
+        assert_eq!(
+            WidgetAction::parse("picacho://widget/message?account=a"),
+            None
+        );
         assert_eq!(WidgetAction::parse("mailto:ana@example.com"), None);
-        assert_eq!(WidgetAction::parse("https://example.com/widget/inbox"), None);
+        assert_eq!(
+            WidgetAction::parse("https://example.com/widget/inbox"),
+            None
+        );
         assert_eq!(WidgetAction::parse("picacho://widget/inbox\n"), None);
     }
 
@@ -1554,8 +1701,12 @@ mod tests {
     #[test]
     fn all_accounts_in_widgets_is_the_workspaces() {
         let (store, dir) = temp_store();
-        store.save_account(&account("work", "work@example.com", "Work")).unwrap();
-        store.save_account(&account("home", "home@example.com", "Personal")).unwrap();
+        store
+            .save_account(&account("work", "work@example.com", "Work"))
+            .unwrap();
+        store
+            .save_account(&account("home", "home@example.com", "Personal"))
+            .unwrap();
         let template = demo_mail().remove(0);
         let mail = |id: &str, account: &str, date: i64| Mail {
             id: id.into(),
@@ -1566,7 +1717,11 @@ mod tests {
             ..template.clone()
         };
         store
-            .save_messages(&[mail("w1", "work", 100), mail("h1", "home", 200), mail("h2", "home", 300)])
+            .save_messages(&[
+                mail("w1", "work", 100),
+                mail("h1", "home", 200),
+                mail("h2", "home", 300),
+            ])
             .unwrap();
         let mut ws = crate::manage::workspaces::Workspaces::default();
         let id = ws.add("Office");
@@ -1578,7 +1733,10 @@ mod tests {
         assert_eq!(snap.workspace, "Office");
         assert_eq!(snap.total_unread, 1, "only Work's unread mail");
         assert!(snap.shown("work") && !snap.shown("home"));
-        let all: Vec<&str> = filtered_messages(&snap, None, false, 10).iter().map(|m| m.id.as_str()).collect();
+        let all: Vec<&str> = filtered_messages(&snap, None, false, 10)
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
         assert_eq!(all, ["w1"]);
         // A widget set to Personal still shows it.
         assert_eq!(unread_for(&snap, Some("home")), 2);
@@ -1681,16 +1839,17 @@ mod tests {
         assert!(publish(&store), "first publish writes snapshot");
         let file = dir.join(SNAPSHOT_FILE);
         assert!(file.is_file());
-        let parsed: Snapshot =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let parsed: Snapshot = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(parsed.version, SCHEMA_VERSION);
-        assert!(!publish(&store), "unchanged content skips redundant publish");
+        assert!(
+            !publish(&store),
+            "unchanged content skips redundant publish"
+        );
         assert!(publish_force(&store), "forced publish always writes");
 
         store.set_preference("accent", "purple").unwrap();
         assert!(publish(&store), "accent change triggers publish");
-        let updated: Snapshot =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let updated: Snapshot = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(updated.accent_key, "purple");
 
         drop(store);
@@ -1774,7 +1933,9 @@ mod tests {
             ship.folder = Folder::Inbox;
             ship.sender = format!("Shop {i} <orders@shop{i}.example>");
             ship.subject = format!("Your order #ORD-100{i} has shipped");
-            ship.body = Some(format!("Your package for order #ORD-100{i} is on the way via UPS."));
+            ship.body = Some(format!(
+                "Your package for order #ORD-100{i} is on the way via UPS."
+            ));
             ship.date = 1_700_000_000 + i * 3600;
             messages.push(ship);
 
@@ -1798,7 +1959,10 @@ mod tests {
         let snap = snapshot(&store, 1_700_100_000);
         assert_eq!(snap.packages.len(), 8);
         assert_eq!(snap.receipts.len(), 8);
-        assert_eq!((snap.accounts[0].packages, snap.accounts[0].receipts), (8, 8));
+        assert_eq!(
+            (snap.accounts[0].packages, snap.accounts[0].receipts),
+            (8, 8)
+        );
         assert_eq!(snap.package_total(None), 8);
         assert_eq!(snap.receipt_total(Some("work")), 8);
         // Newest first (8 down to 1).
@@ -1834,8 +1998,12 @@ mod tests {
     fn unchanged_mail_isnt_looked_through_again_for_widgets() {
         use std::sync::atomic::Ordering;
         let (store, dir) = temp_store();
-        store.save_account(&account("work", "me@example.com", "Work")).unwrap();
-        store.save_account(&account("home", "me@example.org", "Home")).unwrap();
+        store
+            .save_account(&account("work", "me@example.com", "Work"))
+            .unwrap();
+        store
+            .save_account(&account("home", "me@example.org", "Home"))
+            .unwrap();
         let template = demo_mail().remove(0);
         let mail = |account: &str, i: i64| {
             let mut ship = template.clone();
@@ -1845,7 +2013,9 @@ mod tests {
             ship.folder = Folder::Inbox;
             ship.sender = format!("Shop {i} <orders@shop{i}.example>");
             ship.subject = format!("Your order #ORD-100{i} has shipped");
-            ship.body = Some(format!("Your package for order #ORD-100{i} is on the way via UPS."));
+            ship.body = Some(format!(
+                "Your package for order #ORD-100{i} is on the way via UPS."
+            ));
             ship.date = 1_700_000_000 + i * 3600;
             ship
         };
@@ -1854,7 +2024,11 @@ mod tests {
         let scans = || store.scan_rows_calls.load(Ordering::Relaxed);
         let snap = snapshot(&store, 1_700_100_000);
         assert_eq!(snap.packages.len(), 3);
-        assert_eq!(scans(), 2, "each account listed once, for parcels and receipts both");
+        assert_eq!(
+            scans(),
+            2,
+            "each account listed once, for parcels and receipts both"
+        );
 
         // A check with no news, and one that only changes flags.
         store.save_messages(&messages).unwrap();
@@ -1873,11 +2047,15 @@ mod tests {
         assert_eq!(scans(), 3);
         assert_eq!(newer.packages.len(), 4);
         // A source downloaded changes what is read.
-        store.save_raw("home:inbox:ship-3", b"From: a@b\r\n\r\nHi").unwrap();
+        store
+            .save_raw("home:inbox:ship-3", b"From: a@b\r\n\r\nHi")
+            .unwrap();
         snapshot(&store, 1_700_100_000);
         assert_eq!(scans(), 4);
         // Mail that goes changes what is found.
-        store.delete_ids("work", &["work:inbox:ship-4".to_owned()]).unwrap();
+        store
+            .delete_ids("work", &["work:inbox:ship-4".to_owned()])
+            .unwrap();
         let fewer = snapshot(&store, 1_700_100_000);
         assert_eq!(scans(), 5);
         assert_eq!(fewer.packages.len(), 3);
@@ -1905,7 +2083,9 @@ mod tests {
             wship.folder = Folder::Inbox;
             wship.sender = format!("WorkShop {i} <orders@workshop{i}.example>");
             wship.subject = format!("Your order #W-100{i} has shipped");
-            wship.body = Some(format!("Your package for order #W-100{i} is on the way via UPS."));
+            wship.body = Some(format!(
+                "Your package for order #W-100{i} is on the way via UPS."
+            ));
             wship.date = 1_700_100_000 + i * 3600;
             messages.push(wship);
 
@@ -1916,7 +2096,9 @@ mod tests {
             hship.folder = Folder::Inbox;
             hship.sender = format!("HomeShop {i} <orders@homeshop{i}.example>");
             hship.subject = format!("Your order #H-200{i} has shipped");
-            hship.body = Some(format!("Your package for order #H-200{i} is on the way via FedEx."));
+            hship.body = Some(format!(
+                "Your package for order #H-200{i} is on the way via FedEx."
+            ));
             hship.date = 1_700_000_000 + i * 3600;
             messages.push(hship);
 

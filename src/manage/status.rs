@@ -63,15 +63,18 @@ pub struct Throttled {
 impl std::fmt::Display for Throttled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let local = chrono::DateTime::from_timestamp(self.until, 0)
-            .map(|t| {
-                t.with_timezone(&chrono::Local)
-                    .local(t!("dates-time"))
-            })
+            .map(|t| t.with_timezone(&chrono::Local).local(t!("dates-time")))
             .unwrap_or_default();
         if self.budget {
-            f.write_str(&t!("manage-status-todays-background-download-allowance", local = local))
+            f.write_str(&t!(
+                "manage-status-todays-background-download-allowance",
+                local = local
+            ))
         } else {
-            f.write_str(&t!("manage-status-the-server-is-limiting-this-account", local = local))
+            f.write_str(&t!(
+                "manage-status-the-server-is-limiting-this-account",
+                local = local
+            ))
         }
     }
 }

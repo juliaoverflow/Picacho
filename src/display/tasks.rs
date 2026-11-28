@@ -25,7 +25,13 @@ pub(super) enum TaskFilter {
 }
 
 impl TaskFilter {
-    const ALL: [Self; 5] = [Self::Today, Self::Upcoming, Self::Overdue, Self::All, Self::Completed];
+    const ALL: [Self; 5] = [
+        Self::Today,
+        Self::Upcoming,
+        Self::Overdue,
+        Self::All,
+        Self::Completed,
+    ];
     fn label(self) -> &'static str {
         match self {
             Self::Today => t!("tasks-today"),
@@ -158,14 +164,19 @@ fn due_text(e: &crate::sync::ical::Event) -> String {
     if e.all_day {
         at.local(t!("dates-weekday-month-day"))
     } else {
-        at.with_timezone(&chrono::Local).local(t!("dates-weekday-month-day-time"))
+        at.with_timezone(&chrono::Local)
+            .local(t!("dates-weekday-month-day-time"))
     }
 }
 
 impl MailApp {
     /// Runs a task job in the background, the view busy meanwhile; its
     /// text is the notice shown when done, its error the view's.
-    fn tasks_run(&mut self, cx: &mut Context<Self>, job: impl FnOnce(Arc<Backend>) -> anyhow::Result<String> + Send + 'static) {
+    fn tasks_run(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(Arc<Backend>) -> anyhow::Result<String> + Send + 'static,
+    ) {
         if self.tasks.busy {
             return;
         }
@@ -207,12 +218,22 @@ impl MailApp {
         self.read_when(text).map(|(t, all_day, _)| (t, all_day))
     }
 
-    fn set_input(input: &Entity<InputState>, text: impl Into<SharedString>, w: &mut Window, cx: &mut Context<Self>) {
+    fn set_input(
+        input: &Entity<InputState>,
+        text: impl Into<SharedString>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = text.into();
         input.update(cx, |i, cx| i.set_text(text, w, cx));
     }
 
-    pub(super) fn tasks_action(&mut self, action: TaskAction, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tasks_action(
+        &mut self,
+        action: TaskAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match action {
             TaskAction::Filter(f) => {
                 // What was done elsewhere too, read when the history is shown.
@@ -253,7 +274,12 @@ impl MailApp {
                 });
             }
             TaskAction::New(parent) => {
-                for input in [&self.tasks.title, &self.tasks.due, &self.tasks.notes, &self.tasks.tags] {
+                for input in [
+                    &self.tasks.title,
+                    &self.tasks.due,
+                    &self.tasks.notes,
+                    &self.tasks.tags,
+                ] {
                     Self::set_input(input, "", w, cx);
                 }
                 if let Some(tag) = &self.tasks.tag {
@@ -264,7 +290,12 @@ impl MailApp {
                 // A subtask goes in its parent's list.
                 let parent_list = parent
                     .as_ref()
-                    .and_then(|p| self.backend.calendar_tasks().into_iter().find(|t| &t.event.uid == p))
+                    .and_then(|p| {
+                        self.backend
+                            .calendar_tasks()
+                            .into_iter()
+                            .find(|t| &t.event.uid == p)
+                    })
                     .map(|t| t.calendar);
                 self.tasks.target = parent_list
                     .or_else(|| self.tasks.list.clone())
@@ -275,13 +306,22 @@ impl MailApp {
                 self.tasks.editing = Some(Editing::New);
             }
             TaskAction::Edit(uid) => {
-                let Some(t) = self.backend.calendar_tasks().into_iter().find(|t| t.event.uid == uid) else {
+                let Some(t) = self
+                    .backend
+                    .calendar_tasks()
+                    .into_iter()
+                    .find(|t| t.event.uid == uid)
+                else {
                     return;
                 };
                 let due = if t.event.start == 0 {
                     String::new()
                 } else {
-                    calendar::format_in(t.event.start, t.event.all_day, calendar::find_zone(&t.event.tzid))
+                    calendar::format_in(
+                        t.event.start,
+                        t.event.all_day,
+                        calendar::find_zone(&t.event.tzid),
+                    )
                 };
                 Self::set_input(&self.tasks.title, t.event.summary.clone(), w, cx);
                 Self::set_input(&self.tasks.due, due, w, cx);
@@ -301,7 +341,9 @@ impl MailApp {
                 self.tasks.error = None;
             }
             TaskAction::Save => {
-                let Some(editing) = self.tasks.editing.clone() else { return };
+                let Some(editing) = self.tasks.editing.clone() else {
+                    return;
+                };
                 let summary = self.tasks.title.read(cx).value().trim().to_owned();
                 if summary.is_empty() {
                     self.tasks.error = Some(t!("manage-calendar-give-the-task-a-name").into());
@@ -347,32 +389,45 @@ impl MailApp {
             }
             TaskAction::Delete(uid) => {
                 self.tasks.editing = None;
-                self.tasks_run(cx, move |b| b.delete_task(&uid).map(|()| t!("tasks-deleted").into()));
+                self.tasks_run(cx, move |b| {
+                    b.delete_task(&uid).map(|()| t!("tasks-deleted").into())
+                });
             }
             TaskAction::Done(uid) => {
                 if self.tasks.editing == Some(Editing::Task(uid.clone())) {
                     self.tasks.editing = None;
                 }
                 // Undone from the history; a repeating one goes on instead.
-                let repeats = self.backend.calendar_tasks().iter().any(|t| t.event.uid == uid && !t.event.recurrence.is_empty());
+                let repeats = self
+                    .backend
+                    .calendar_tasks()
+                    .iter()
+                    .any(|t| t.event.uid == uid && !t.event.recurrence.is_empty());
                 if self.tasks.busy {
                     return;
                 }
                 self.tasks.busy = true;
                 self.tasks.error = None;
                 let done = uid.clone();
-                self.task(cx, move |b| b.complete_task(&done, true), move |this, result, cx| {
-                    this.tasks.busy = false;
-                    match result {
-                        Ok(()) if repeats => this.notice(t!("tasks-done"), false, cx),
-                        Ok(()) => this.notice_undo(t!("tasks-done"), Undo::TaskDone(uid), cx),
-                        Err(e) => this.tasks.error = Some(format!("{e:#}")),
-                    }
-                });
+                self.task(
+                    cx,
+                    move |b| b.complete_task(&done, true),
+                    move |this, result, cx| {
+                        this.tasks.busy = false;
+                        match result {
+                            Ok(()) if repeats => this.notice(t!("tasks-done"), false, cx),
+                            Ok(()) => this.notice_undo(t!("tasks-done"), Undo::TaskDone(uid), cx),
+                            Err(e) => this.tasks.error = Some(format!("{e:#}")),
+                        }
+                    },
+                );
             }
             TaskAction::Reopen(uid) => self.reopen_task_now(uid, cx),
             TaskAction::ClearCompleted => {
-                self.tasks_run(cx, |b| b.clear_completed_tasks().map(|()| t!("tasks-history-cleared").into()));
+                self.tasks_run(cx, |b| {
+                    b.clear_completed_tasks()
+                        .map(|()| t!("tasks-history-cleared").into())
+                });
             }
             TaskAction::OpenLink(url) => {
                 if url.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("mid:")) {
@@ -393,7 +448,9 @@ impl MailApp {
                 });
             }
             TaskAction::ConnectService(id) => {
-                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else { return };
+                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+                    return;
+                };
                 self.tasks_run(cx, move |b| {
                     let cancel = Arc::new(AtomicBool::new(false));
                     let n = b.connect_task_service(&a, cancel)?;
@@ -408,7 +465,10 @@ impl MailApp {
             }
             TaskAction::RemoveSource(id) => {
                 self.tasks.list = None;
-                self.tasks_run(cx, move |b| b.remove_calendar_source(&id).map(|()| t!("tasks-service-removed").into()));
+                self.tasks_run(cx, move |b| {
+                    b.remove_calendar_source(&id)
+                        .map(|()| t!("tasks-service-removed").into())
+                });
             }
             TaskAction::DefaultList(href) => {
                 if let Err(e) = self.backend.set_default_task_list(&href) {
@@ -428,13 +488,22 @@ impl MailApp {
     }
     /// Takes back a task just added (Undo).
     pub(super) fn remove_added_task(&mut self, uid: String, cx: &mut Context<Self>) {
-        self.tasks_run(cx, move |b| b.delete_task(&uid).map(|()| t!("tasks-deleted").into()));
+        self.tasks_run(cx, move |b| {
+            b.delete_task(&uid).map(|()| t!("tasks-deleted").into())
+        });
     }
 
     /// "Add to Tasks": a task about message `id` at once, where new tasks
     /// go, linking back to it; the text chosen in it in its notes.
-    pub(super) fn add_mail_task(&mut self, id: String, selection: Option<String>, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else { return };
+    pub(super) fn add_mail_task(
+        &mut self,
+        id: String,
+        selection: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+            return;
+        };
         if self.backend.calendar_server().is_none() {
             self.notice(t!("tasks-set-up-a-task-list-first"), true, cx);
             return;
@@ -445,7 +514,11 @@ impl MailApp {
             cx,
             move |b| b.add_task_draft(&draft),
             |this, result, cx| match result {
-                Ok(t) => this.notice_undo(t!("tasks-added-to-tasks", summary = t.event.summary), Undo::TaskAdded(t.event.uid), cx),
+                Ok(t) => this.notice_undo(
+                    t!("tasks-added-to-tasks", summary = t.event.summary),
+                    Undo::TaskAdded(t.event.uid),
+                    cx,
+                ),
                 Err(e) => this.notice(format!("{e:#}"), true, cx),
             },
         );
@@ -458,11 +531,12 @@ impl MailApp {
         // Counted again only when the tasks, the day or the workspace changed.
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         today.hash(&mut hasher);
-        self.workspace().map(|w| (w.id.clone(), w.calendars.clone())).hash(&mut hasher);
-        for id in self.backend.calendar_source_ids() {
-            let key = crate::manage::backend::pim_sources::key_in("calendar_tasks", &id);
-            self.backend.store.preference(&key).hash(&mut hasher);
-        }
+        self.workspace()
+            .map(|w| (w.id.clone(), w.calendars.clone()))
+            .hash(&mut hasher);
+        // The tasks are kept among the preferences: whether any changed,
+        // without reading them (this runs as the sidebar is drawn).
+        self.backend.store.preference_revision().hash(&mut hasher);
         let fingerprint = hasher.finish();
         if let Some((seen, count)) = self.tasks.due_now.get()
             && seen == fingerprint
@@ -498,14 +572,23 @@ impl MailApp {
         let lists = self.backend.task_list_choices();
         // Each list's name, read once for the page.
         let mut names: HashMap<String, String> = HashMap::new();
-        for l in self.backend.calendars().into_iter().chain(self.backend.task_lists()).chain(lists.iter().cloned()) {
+        for l in self
+            .backend
+            .calendars()
+            .into_iter()
+            .chain(self.backend.task_lists())
+            .chain(lists.iter().cloned())
+        {
             names.insert(l.href, l.name);
         }
         let list_name = |href: &str| names.get(href).cloned().unwrap_or_default();
         let completed = self.backend.completed_tasks().len();
         let count = |f: TaskFilter| match f {
             TaskFilter::Completed => completed,
-            f => open.iter().filter(|t| f.lists(Due::of(&t.event, today))).count(),
+            f => open
+                .iter()
+                .filter(|t| f.lists(Due::of(&t.event, today)))
+                .count(),
         };
         let filters = self.segmented(
             "tasks-filter",
@@ -513,7 +596,11 @@ impl MailApp {
                 .into_iter()
                 .map(|f| {
                     let n = count(f);
-                    let label = if n > 0 && f != TaskFilter::All { format!("{} {n}", f.label()) } else { f.label().to_owned() };
+                    let label = if n > 0 && f != TaskFilter::All {
+                        format!("{} {n}", f.label())
+                    } else {
+                        f.label().to_owned()
+                    };
                     (label, act(TaskAction::Filter(f)), self.tasks.filter == f)
                 })
                 .collect(),
@@ -526,10 +613,28 @@ impl MailApp {
             .gap_2()
             .child(div().flex_1().min_w(px(320.)).child(filters))
             .child(
-                self.button("tasks-sync", if busy { t!("tasks-reading") } else { t!("tasks-read-now") }, "refresh", act(TaskAction::Sync), false, cx)
-                    .when(busy, |d| d.opacity(0.6)),
+                self.button(
+                    "tasks-sync",
+                    if busy {
+                        t!("tasks-reading")
+                    } else {
+                        t!("tasks-read-now")
+                    },
+                    "refresh",
+                    act(TaskAction::Sync),
+                    false,
+                    cx,
+                )
+                .when(busy, |d| d.opacity(0.6)),
             )
-            .child(self.button("tasks-new", t!("tasks-new-task"), "plus", act(TaskAction::New(None)), true, cx));
+            .child(self.button(
+                "tasks-new",
+                t!("tasks-new-task"),
+                "plus",
+                act(TaskAction::New(None)),
+                true,
+                cx,
+            ));
 
         let quick = div()
             .flex()
@@ -551,7 +656,14 @@ impl MailApp {
                     .w(px(200.))
                     .child(field(Input::new(&self.tasks.quick_due), c, busy)),
             )
-            .child(self.button("tasks-quick-add", t!("tasks-add"), "plus", act(TaskAction::QuickAdd), false, cx));
+            .child(self.button(
+                "tasks-quick-add",
+                t!("tasks-add"),
+                "plus",
+                act(TaskAction::QuickAdd),
+                false,
+                cx,
+            ));
 
         // Lists and tags to show tasks of.
         let chip = |id: String, label: String, on: bool, action: TaskAction| {
@@ -574,9 +686,14 @@ impl MailApp {
                 .bg(rgb(if on { c.soft } else { c.surface }))
                 .text_color(rgb(if on { c.text } else { c.muted }))
                 .child(label)
-                .on_click(cx.listener(move |this, _, w, cx| this.handle(Action::Tasks(action.clone()), w, cx)))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.handle(Action::Tasks(action.clone()), w, cx)
+                }))
         };
-        let mut shown_lists: Vec<(String, String)> = lists.iter().map(|l| (l.href.clone(), l.name.clone())).collect();
+        let mut shown_lists: Vec<(String, String)> = lists
+            .iter()
+            .map(|l| (l.href.clone(), l.name.clone()))
+            .collect();
         for t in &open {
             if !shown_lists.iter().any(|(h, _)| *h == t.calendar) {
                 shown_lists.push((t.calendar.clone(), list_name(&t.calendar)));
@@ -595,10 +712,23 @@ impl MailApp {
         let default_list = self.backend.default_task_list();
         let mut chips = div().flex().flex_wrap().gap_1().items_center();
         if shown_lists.len() > 1 {
-            chips = chips.child(chip("tasks-list-all".into(), t!("tasks-all-lists").into(), self.tasks.list.is_none(), TaskAction::List(None)));
+            chips = chips.child(chip(
+                "tasks-list-all".into(),
+                t!("tasks-all-lists").into(),
+                self.tasks.list.is_none(),
+                TaskAction::List(None),
+            ));
             for (i, (href, name)) in shown_lists.iter().enumerate() {
-                let name = if name.is_empty() { t!("tasks-unnamed-list").to_owned() } else { name.clone() };
-                let label = if default_list.as_deref() == Some(href.as_str()) { format!("★ {name}") } else { name };
+                let name = if name.is_empty() {
+                    t!("tasks-unnamed-list").to_owned()
+                } else {
+                    name.clone()
+                };
+                let label = if default_list.as_deref() == Some(href.as_str()) {
+                    format!("★ {name}")
+                } else {
+                    name
+                };
                 chips = chips.child(chip(
                     format!("tasks-list-{i}"),
                     label,
@@ -612,7 +742,11 @@ impl MailApp {
                 chips = chips.child(div().w(px(1.)).h(px(18.)).mx_1().bg(rgb(c.border)));
             }
             for (i, tag) in tags.iter().enumerate() {
-                let on = self.tasks.tag.as_ref().is_some_and(|t| t.eq_ignore_ascii_case(tag));
+                let on = self
+                    .tasks
+                    .tag
+                    .as_ref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(tag));
                 chips = chips.child(chip(
                     format!("tasks-tag-{i}"),
                     format!("#{tag}"),
@@ -627,7 +761,14 @@ impl MailApp {
             .list
             .as_ref()
             .filter(|l| lists.iter().any(|x| &x.href == *l) && default_list.as_ref() != Some(*l))
-            .map(|l| self.link("tasks-make-default", t!("tasks-make-default-list"), act(TaskAction::DefaultList(l.clone())), cx));
+            .map(|l| {
+                self.link(
+                    "tasks-make-default",
+                    t!("tasks-make-default-list"),
+                    act(TaskAction::DefaultList(l.clone())),
+                    cx,
+                )
+            });
 
         let mut page = div()
             .flex()
@@ -637,7 +778,12 @@ impl MailApp {
             .child(quick)
             .child(chips.children(default_link))
             .children(self.tasks.error.clone().map(|e| {
-                div().id("tasks-error").debug_selector(|| "tasks-error".into()).text_size(px(12.)).text_color(rgb(c.danger)).child(e)
+                div()
+                    .id("tasks-error")
+                    .debug_selector(|| "tasks-error".into())
+                    .text_size(px(12.))
+                    .text_color(rgb(c.danger))
+                    .child(e)
             }));
         if self.tasks.editing.is_some() {
             page = page.child(self.task_editor(&lists, &list_name, cx));
@@ -664,7 +810,10 @@ impl MailApp {
         let picked: Vec<Stored> = open
             .iter()
             .filter(|t| self.tasks.list.as_ref().is_none_or(|l| &t.calendar == l))
-            .filter(|t| tag.as_ref().is_none_or(|g| t.event.categories.iter().any(|x| x.eq_ignore_ascii_case(g))))
+            .filter(|t| {
+                tag.as_ref()
+                    .is_none_or(|g| t.event.categories.iter().any(|x| x.eq_ignore_ascii_case(g)))
+            })
             .filter(|t| filter.lists(Due::of(&t.event, today)))
             .cloned()
             .collect();
@@ -697,9 +846,17 @@ impl MailApp {
         ];
         let mut out = div().flex().flex_col().gap_4();
         let mut index = 0;
-        let several = groups.iter().filter(|(d, _)| picked.iter().any(|t| Due::of(&t.event, today) == *d)).count() > 1;
+        let several = groups
+            .iter()
+            .filter(|(d, _)| picked.iter().any(|t| Due::of(&t.event, today) == *d))
+            .count()
+            > 1;
         for (due, title) in groups {
-            let group: Vec<Stored> = picked.iter().filter(|t| Due::of(&t.event, today) == due).cloned().collect();
+            let group: Vec<Stored> = picked
+                .iter()
+                .filter(|t| Due::of(&t.event, today) == due)
+                .cloned()
+                .collect();
             if group.is_empty() {
                 continue;
             }
@@ -730,7 +887,11 @@ impl MailApp {
                             div()
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(if due == Due::Overdue { c.danger } else { c.muted }))
+                                .text_color(rgb(if due == Due::Overdue {
+                                    c.danger
+                                } else {
+                                    c.muted
+                                }))
                                 .child(format!("{title} · {count}")),
                         )
                     })
@@ -762,8 +923,16 @@ impl MailApp {
         if !when.is_empty() {
             details.push(
                 div()
-                    .text_color(rgb(if due == Due::Overdue { c.danger } else { c.muted }))
-                    .child(if due == Due::Overdue { t!("calendar-overdue", due = when) } else { t!("calendar-due-2", due = when) })
+                    .text_color(rgb(if due == Due::Overdue {
+                        c.danger
+                    } else {
+                        c.muted
+                    }))
+                    .child(if due == Due::Overdue {
+                        t!("calendar-overdue", due = when)
+                    } else {
+                        t!("calendar-due-2", due = when)
+                    })
                     .into_any_element(),
             );
         }
@@ -773,14 +942,24 @@ impl MailApp {
                 5 => c.warning,
                 _ => c.muted,
             };
-            details.push(div().text_color(rgb(color)).child(priority_label(e.priority)).into_any_element());
+            details.push(
+                div()
+                    .text_color(rgb(color))
+                    .child(priority_label(e.priority))
+                    .into_any_element(),
+            );
         }
         let list = list_name(&t.calendar);
         if !list.is_empty() {
             details.push(div().child(list).into_any_element());
         }
         for tag in &e.categories {
-            details.push(div().text_color(rgb(c.accent)).child(format!("#{tag}")).into_any_element());
+            details.push(
+                div()
+                    .text_color(rgb(c.accent))
+                    .child(format!("#{tag}"))
+                    .into_any_element(),
+            );
         }
         let done = {
             let uid = uid.clone();
@@ -799,16 +978,26 @@ impl MailApp {
                 .flex_shrink_0()
                 .rounded_full()
                 .border_2()
-                .border_color(rgb(if e.priority > 0 && e.priority <= 4 { c.danger } else { c.border }))
+                .border_color(rgb(if e.priority > 0 && e.priority <= 4 {
+                    c.danger
+                } else {
+                    c.border
+                }))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.soft)))
-                .on_click(cx.listener(move |this, _, w, cx| this.handle(Action::Tasks(TaskAction::Done(uid.clone())), w, cx)))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.handle(Action::Tasks(TaskAction::Done(uid.clone())), w, cx)
+                }))
         };
         let mut actions = div().flex().items_center().gap_1();
         if !e.url.is_empty() {
             actions = actions.child(self.button(
                 SharedString::from(format!("task-link-{i}")),
-                if e.url.to_ascii_lowercase().starts_with("mid:") { t!("tasks-open-email") } else { t!("tasks-open-link") },
+                if e.url.to_ascii_lowercase().starts_with("mid:") {
+                    t!("tasks-open-email")
+                } else {
+                    t!("tasks-open-link")
+                },
                 "mail",
                 Action::Tasks(TaskAction::OpenLink(e.url.clone())),
                 false,
@@ -855,9 +1044,22 @@ impl MailApp {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().text_size(px(13.5)).truncate().child(e.summary.clone()))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .truncate()
+                            .child(e.summary.clone()),
+                    )
                     .when(!details.is_empty(), |d| {
-                        d.child(div().flex().flex_wrap().gap_x_3().text_size(px(11.5)).text_color(rgb(c.muted)).children(details))
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_x_3()
+                                .text_size(px(11.5))
+                                .text_color(rgb(c.muted))
+                                .children(details),
+                        )
                     })
                     .when(!e.description.is_empty(), |d| {
                         d.child(
@@ -897,7 +1099,10 @@ impl MailApp {
         let rows = done.into_iter().take(200).enumerate().map(|(i, t)| {
             let when = chrono::DateTime::from_timestamp(t.event.completed_at, 0)
                 .filter(|_| t.event.completed_at != 0)
-                .map(|d| d.with_timezone(&chrono::Local).local(t!("dates-weekday-month-day-time")))
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .local(t!("dates-weekday-month-day-time"))
+                })
                 .unwrap_or_default();
             let list = list_name(&t.calendar);
             let detail = match (when.is_empty(), list.is_empty()) {
@@ -924,8 +1129,19 @@ impl MailApp {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(13.)).truncate().text_color(rgb(c.muted)).child(t.event.summary.clone()))
-                        .child(div().text_size(px(11.5)).text_color(rgb(c.muted)).child(detail)),
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .truncate()
+                                .text_color(rgb(c.muted))
+                                .child(t.event.summary.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(c.muted))
+                                .child(detail),
+                        ),
                 )
                 .when(!t.event.url.is_empty(), |d| {
                     d.child(self.button(
@@ -964,49 +1180,87 @@ impl MailApp {
                     .flex_col()
                     .children(rows),
             )
-            .child(div().flex().child(self.link("tasks-clear-completed", t!("tasks-clear-history"), Action::Tasks(TaskAction::ClearCompleted), cx)))
+            .child(div().flex().child(self.link(
+                "tasks-clear-completed",
+                t!("tasks-clear-history"),
+                Action::Tasks(TaskAction::ClearCompleted),
+                cx,
+            )))
             .into_any_element()
     }
 
     /// The task editor: name, due, notes, priority, tags and list.
-    fn task_editor(&self, lists: &[crate::sync::caldav::Calendar], list_name: &dyn Fn(&str) -> String, cx: &Context<Self>) -> AnyElement {
+    fn task_editor(
+        &self,
+        lists: &[crate::sync::caldav::Calendar],
+        list_name: &dyn Fn(&str) -> String,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let busy = self.tasks.busy;
         let act = |a: TaskAction| Action::Tasks(a);
-        let label = |text: &'static str| div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(rgb(c.muted)).child(text);
-        let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
+        let label = |text: &'static str| {
             div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(label(text))
-                .child(div().id(id).debug_selector(move || id.into()).child(field(Input::new(input), c, busy)))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(c.muted))
+                .child(text)
+        };
+        let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
+            div().flex().flex_col().gap_1().child(label(text)).child(
+                div().id(id).debug_selector(move || id.into()).child(field(
+                    Input::new(input),
+                    c,
+                    busy,
+                )),
+            )
         };
         let editing = self.tasks.editing.clone();
         let title = match (&editing, self.tasks.parent.is_empty()) {
             (Some(Editing::Task(_)), _) => t!("calendar-edit-task-2").to_owned(),
-            (_, false) => t!("tasks-new-subtask", parent = list_parent_name(&self.backend.calendar_tasks(), &self.tasks.parent)),
+            (_, false) => t!(
+                "tasks-new-subtask",
+                parent = list_parent_name(&self.backend.calendar_tasks(), &self.tasks.parent)
+            ),
             _ => t!("tasks-new-task").to_owned(),
         };
         let priorities = self.segmented(
             "task-priority",
             PRIORITIES
                 .into_iter()
-                .map(|p| (priority_label(p).to_owned(), act(TaskAction::Priority(p)), priority_label(self.tasks.priority) == priority_label(p)))
+                .map(|p| {
+                    (
+                        priority_label(p).to_owned(),
+                        act(TaskAction::Priority(p)),
+                        priority_label(self.tasks.priority) == priority_label(p),
+                    )
+                })
                 .collect(),
             cx,
         );
         // A subtask stays in its parent's list.
         let choose_list = self.tasks.parent.is_empty() && lists.len() > 1;
         let list_choice = choose_list.then(|| {
-            let target = if self.tasks.target.is_empty() { lists.first().map(|l| l.href.clone()).unwrap_or_default() } else { self.tasks.target.clone() };
+            let target = if self.tasks.target.is_empty() {
+                lists.first().map(|l| l.href.clone()).unwrap_or_default()
+            } else {
+                self.tasks.target.clone()
+            };
             self.segmented(
                 "task-list",
                 lists
                     .iter()
                     .map(|l| {
-                        let name = if l.name.is_empty() { list_name(&l.href) } else { l.name.clone() };
-                        (name, act(TaskAction::TargetList(l.href.clone())), l.href == target)
+                        let name = if l.name.is_empty() {
+                            list_name(&l.href)
+                        } else {
+                            l.name.clone()
+                        };
+                        (
+                            name,
+                            act(TaskAction::TargetList(l.href.clone())),
+                            l.href == target,
+                        )
                     })
                     .collect(),
                 cx,
@@ -1016,12 +1270,33 @@ impl MailApp {
             .flex()
             .flex_wrap()
             .gap_2()
-            .child(self.button("task-save", t!("calendar-save"), "check", act(TaskAction::Save), true, cx))
-            .child(self.button("task-cancel", t!("calendar-cancel"), "close", act(TaskAction::Cancel), false, cx));
+            .child(self.button(
+                "task-save",
+                t!("calendar-save"),
+                "check",
+                act(TaskAction::Save),
+                true,
+                cx,
+            ))
+            .child(self.button(
+                "task-cancel",
+                t!("calendar-cancel"),
+                "close",
+                act(TaskAction::Cancel),
+                false,
+                cx,
+            ));
         if let Some(Editing::Task(uid)) = &editing {
             buttons = buttons.child(
-                self.button("task-delete", t!("calendar-delete"), "trash", act(TaskAction::Delete(uid.clone())), false, cx)
-                    .text_color(rgb(c.danger)),
+                self.button(
+                    "task-delete",
+                    t!("calendar-delete"),
+                    "trash",
+                    act(TaskAction::Delete(uid.clone())),
+                    false,
+                    cx,
+                )
+                .text_color(rgb(c.danger)),
             );
         }
         div()
@@ -1038,15 +1313,39 @@ impl MailApp {
             .flex_col()
             .gap_3()
             .max_w(px(560.))
-            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
             .child(labelled(t!("tasks-title"), "task-title", &self.tasks.title))
             .child(labelled(t!("tasks-due"), "task-due", &self.tasks.due))
             .child(labelled(t!("tasks-notes"), "task-notes", &self.tasks.notes))
-            .child(div().flex().flex_col().gap_1().child(label(t!("tasks-priority"))).child(priorities))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label(t!("tasks-priority")))
+                    .child(priorities),
+            )
             .child(labelled(t!("tasks-tags"), "task-tags", &self.tasks.tags))
-            .children(list_choice.map(|l| div().flex().flex_col().gap_1().child(label(t!("tasks-list"))).child(l)))
+            .children(list_choice.map(|l| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label(t!("tasks-list")))
+                    .child(l)
+            }))
             .when(!self.tasks.url.is_empty(), |d| {
-                d.child(self.link("task-editor-link", t!("tasks-open-linked-email"), act(TaskAction::OpenLink(self.tasks.url.clone())), cx))
+                d.child(self.link(
+                    "task-editor-link",
+                    t!("tasks-open-linked-email"),
+                    act(TaskAction::OpenLink(self.tasks.url.clone())),
+                    cx,
+                ))
             })
             .child(buttons)
             .into_any_element()
@@ -1055,43 +1354,61 @@ impl MailApp {
     /// Task services to add (Microsoft To Do, Google Tasks), and those added.
     fn task_services(&self, cx: &Context<Self>) -> AnyElement {
         let mut rows = Rows::new();
-        for (id, server, synced) in self.backend.calendar_sources().into_iter().filter(|(_, s, _)| s.tasks_only) {
+        for (id, server, synced) in self
+            .backend
+            .calendar_sources()
+            .into_iter()
+            .filter(|(_, s, _)| s.tasks_only)
+        {
             let synced = synced
                 .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-                .map(|t| t.with_timezone(&chrono::Local).local(t!("dates-month-day-time")))
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .local(t!("dates-month-day-time"))
+                })
                 .unwrap_or_else(|| t!("calendar-never-read").to_owned());
-            rows = rows.row(self.setting_row(
-                &server.label,
-                &t!("tasks-service-read", synced = synced),
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(self.button(
-                        SharedString::from(format!("tasks-service-sync-{id}")),
-                        t!("calendar-read-now"),
-                        "refresh",
-                        Action::Tasks(TaskAction::SyncSource(id.clone())),
-                        false,
-                        cx,
-                    ))
-                    .child(self.button(
-                        SharedString::from(format!("tasks-service-remove-{id}")),
-                        t!("calendar-disconnect"),
-                        "close",
-                        Action::Tasks(TaskAction::RemoveSource(id.clone())),
-                        false,
-                        cx,
-                    )),
-            ));
+            rows = rows.row(
+                self.setting_row(
+                    &server.label,
+                    &t!("tasks-service-read", synced = synced),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(self.button(
+                            SharedString::from(format!("tasks-service-sync-{id}")),
+                            t!("calendar-read-now"),
+                            "refresh",
+                            Action::Tasks(TaskAction::SyncSource(id.clone())),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            SharedString::from(format!("tasks-service-remove-{id}")),
+                            t!("calendar-disconnect"),
+                            "close",
+                            Action::Tasks(TaskAction::RemoveSource(id.clone())),
+                            false,
+                            cx,
+                        )),
+                ),
+            );
         }
         for a in self.backend.task_service_accounts() {
             let google = a.provider == Provider::Gmail;
             rows = rows.row(self.setting_row(
                 &a.email,
-                if google { t!("tasks-google-tasks-caption") } else { t!("tasks-microsoft-to-do-caption") },
+                if google {
+                    t!("tasks-google-tasks-caption")
+                } else {
+                    t!("tasks-microsoft-to-do-caption")
+                },
                 self.button(
                     SharedString::from(format!("tasks-connect-{}", a.id)),
-                    if google { t!("tasks-add-google-tasks") } else { t!("tasks-add-microsoft-to-do") },
+                    if google {
+                        t!("tasks-add-google-tasks")
+                    } else {
+                        t!("tasks-add-microsoft-to-do")
+                    },
                     "plus",
                     Action::Tasks(TaskAction::ConnectService(a.id.clone())),
                     false,
@@ -1099,11 +1416,16 @@ impl MailApp {
                 ),
             ));
         }
-        self.settings_group(t!("tasks-task-services"), rows).into_any_element()
+        self.settings_group(t!("tasks-task-services"), rows)
+            .into_any_element()
     }
 }
 
 /// The name of task `uid` among `tasks`, for "Subtask of …".
 fn list_parent_name(tasks: &[Stored], uid: &str) -> String {
-    tasks.iter().find(|t| t.event.uid == uid).map(|t| t.event.summary.clone()).unwrap_or_default()
+    tasks
+        .iter()
+        .find(|t| t.event.uid == uid)
+        .map(|t| t.event.summary.clone())
+        .unwrap_or_default()
 }

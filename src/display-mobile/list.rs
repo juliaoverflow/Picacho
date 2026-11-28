@@ -108,7 +108,11 @@ impl MailApp {
             vec![
                 self.touch_text(
                     "mobile-select-all",
-                    if all { t!("mobile-list-none") } else { t!("mobile-list-all") },
+                    if all {
+                        t!("mobile-list-none")
+                    } else {
+                        t!("mobile-list-all")
+                    },
                     false,
                     act(Action::SelectAll),
                     cx,
@@ -234,7 +238,11 @@ impl MailApp {
                         .child(if progress.total == 0 {
                             t!("mobile-list-listing-mail").to_owned()
                         } else {
-                            t!("mobile-list-listing-mail-of", listed = fmt_count(progress.cataloged), total = fmt_count(progress.total))
+                            t!(
+                                "mobile-list-listing-mail-of",
+                                listed = fmt_count(progress.cataloged),
+                                total = fmt_count(progress.total)
+                            )
                         }),
                 )
             })
@@ -295,8 +303,16 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .child(chip("mobile-filter-unread", Filter::Unread, t!("mobile-list-unread")))
-            .child(chip("mobile-filter-starred", Filter::Starred, t!("mobile-list-starred")))
+            .child(chip(
+                "mobile-filter-unread",
+                Filter::Unread,
+                t!("mobile-list-unread"),
+            ))
+            .child(chip(
+                "mobile-filter-starred",
+                Filter::Starred,
+                t!("mobile-list-starred"),
+            ))
             .child(chip(
                 "mobile-filter-attachments",
                 Filter::Attachments,
@@ -522,7 +538,11 @@ impl MailApp {
                             })
                             .when_some(self.follow_up_of(m), |d, f| {
                                 let overdue = f.overdue(chrono::Utc::now().timestamp());
-                                d.child(icon_el("waiting", 14., if overdue { c.danger } else { c.accent }))
+                                d.child(icon_el(
+                                    "waiting",
+                                    14.,
+                                    if overdue { c.danger } else { c.accent },
+                                ))
                             })
                             .when(m.has_attachments(), |d| {
                                 d.child(icon_el("paperclip", 14., c.muted))
@@ -705,7 +725,11 @@ impl MailApp {
     /// list's, beside the reader on a wide screen), never less than `COMMIT`.
     fn swipe_reach(w: &Window) -> f32 {
         let width = f32::from(w.viewport_size().width);
-        let row = if Self::mobile_split(w) { width.min(420.) } else { width };
+        let row = if Self::mobile_split(w) {
+            width.min(420.)
+        } else {
+            width
+        };
         (row * SWIPE_SHARE).max(COMMIT)
     }
 
@@ -827,7 +851,9 @@ impl MailApp {
         let key = self.mobile.pull_anim;
         self.mobile.pull_hide = Some((from, key));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PULL_HIDE + Duration::from_millis(50)).await;
+            cx.background_executor()
+                .timer(PULL_HIDE + Duration::from_millis(50))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.mobile.pull_hide.is_some_and(|(_, k)| k == key) {
                     this.mobile.pull_hide = None;
@@ -910,7 +936,11 @@ impl MailApp {
                 )
                 .child(t!("mobile-list-pull-down-to-refresh"))
         };
-        let busy = || layer().child(spinner(14., c.accent)).child(t!("mobile-list-refreshing"));
+        let busy = || {
+            layer()
+                .child(spinner(14., c.accent))
+                .child(t!("mobile-list-refreshing"))
+        };
         let settle = self.mobile.pull_settle.filter(|_| refreshing);
         let card = div()
             .relative()
@@ -1104,7 +1134,11 @@ impl MailApp {
                 tool(
                     "mobile-bulk-star",
                     if all_starred { "star-filled" } else { "star" },
-                    if all_starred { t!("mobile-list-unstar") } else { t!("mobile-list-star") },
+                    if all_starred {
+                        t!("mobile-list-unstar")
+                    } else {
+                        t!("mobile-list-star")
+                    },
                     act(Action::ApplySelection(Change::Star(!all_starred))),
                 ),
                 tool(

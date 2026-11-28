@@ -61,7 +61,9 @@ fn proton_draft(r: &RemoteDraft) -> Option<&str> {
 /// doesn't carry its attachments, preview, list headers and the like.
 /// None when the source doesn't parse.
 fn with_source_headers(a: &Account, m: &Mail, raw: &[u8]) -> Option<Mail> {
-    let mut parsed = parse_message(raw, a, &m.id, m.folder, &m.remote_folder, m.uid).ok()?;
+    let mut parsed =
+        crate::sync::mime::parse_message_summary(raw, a, &m.id, m.folder, &m.remote_folder, m.uid)
+            .ok()?;
     let mut next = m.clone();
     next.has_attachments = !parsed.attachments().is_empty();
     next.set_attachments(parsed.take_attachments());
@@ -197,14 +199,20 @@ impl Backend {
     ) -> Result<ProtonNext> {
         self.proton_abandon();
         ensure!(proton::available(), "{}", proton::UNAVAILABLE);
-        ensure!(!password.is_empty(), t!("manage-proton-enter-your-proton-password"));
+        ensure!(
+            !password.is_empty(),
+            t!("manage-proton-enter-your-proton-password")
+        );
         account.validate()?;
         self.step(&cancel, SignInStep::Mailbox);
         let login = proton::Login::begin(account.login(), &password, &cancel, &|| {
             self.step(&cancel, SignInStep::Verifying)
         })?;
         self.step(&cancel, SignInStep::Mailbox);
-        ensure!(!cancel.load(Ordering::Relaxed), t!("manage-proton-sign-in-cancelled"));
+        ensure!(
+            !cancel.load(Ordering::Relaxed),
+            t!("manage-proton-sign-in-cancelled")
+        );
         self.proton_advance(
             ProtonLogin {
                 for_pass: false,
@@ -227,13 +235,19 @@ impl Backend {
         cancel: Arc<AtomicBool>,
     ) -> Result<ProtonNext> {
         self.proton_abandon();
-        ensure!(!password.is_empty(), t!("manage-proton-enter-your-proton-password"));
+        ensure!(
+            !password.is_empty(),
+            t!("manage-proton-enter-your-proton-password")
+        );
         self.step(&cancel, SignInStep::Mailbox);
         let login = proton::Login::begin_for_pass(account.login(), &password, &cancel, &|| {
             self.step(&cancel, SignInStep::Verifying)
         })?;
         self.step(&cancel, SignInStep::Mailbox);
-        ensure!(!cancel.load(Ordering::Relaxed), t!("manage-proton-sign-in-cancelled"));
+        ensure!(
+            !cancel.load(Ordering::Relaxed),
+            t!("manage-proton-sign-in-cancelled")
+        );
         self.proton_advance(
             ProtonLogin {
                 for_pass: true,
@@ -337,7 +351,12 @@ impl Backend {
                 bail!(t!("manage-proton-sign-in-cancelled"));
             }
             // One waiting at a time; an earlier one not taken is signed out.
-            if let Some((_, old)) = self.proton_pass_session.lock().unwrap().replace((p.account.id.clone(), saved)) {
+            if let Some((_, old)) = self
+                .proton_pass_session
+                .lock()
+                .unwrap()
+                .replace((p.account.id.clone(), saved))
+            {
                 proton::sign_out(&old);
             }
             return Ok(ProtonNext::PassSignedIn);
@@ -389,9 +408,10 @@ impl Backend {
             // the primary address, unless this reconnects another one.
             if existing.is_some() || signed.addresses.is_empty() {
                 proton::sign_out(&signed.saved);
-                bail!(
-                    t!("manage-proton-that-proton-account-doesnt-have-sign", email = account.email)
-                );
+                bail!(t!(
+                    "manage-proton-that-proton-account-doesnt-have-sign",
+                    email = account.email
+                ));
             }
             account.email = signed.addresses[0].clone();
         }
@@ -651,7 +671,10 @@ impl Backend {
                 complete = false;
             }
             let mut rows = Vec::with_capacity(listed.len());
-            let pre = Prefetched::new(&self.store, listed.iter().map(|m| row_id(a, &m.id)).collect())?;
+            let pre = Prefetched::new(
+                &self.store,
+                listed.iter().map(|m| row_id(a, &m.id)).collect(),
+            )?;
             for m in &listed {
                 rows.push(self.proton_mail(a, &folders, s, m, Some(&pre))?);
             }
@@ -673,7 +696,11 @@ impl Backend {
             // longer reads (and parses) the whole cached mailbox's text.
             let unlisted: Vec<Mail> = self
                 .store
-                .summaries(&a.id, mailbox.clone())?
+                .cached_since(
+                    &a.id,
+                    mailbox.clone(),
+                    if complete { i64::MIN } else { oldest },
+                )?
                 .into_iter()
                 .filter(|m| proton_id(a, m).is_some() && !listed_ids.contains(m.id.as_str()))
                 .filter(|m| complete || m.date >= oldest)
@@ -682,7 +709,10 @@ impl Backend {
                 let current = s.metadata(&ids(a, &unlisted))?;
                 let still: std::collections::HashSet<String> =
                     current.iter().map(|m| row_id(a, &m.id)).collect();
-                let pre = Prefetched::new(&self.store, current.iter().map(|m| row_id(a, &m.id)).collect())?;
+                let pre = Prefetched::new(
+                    &self.store,
+                    current.iter().map(|m| row_id(a, &m.id)).collect(),
+                )?;
                 for m in &current {
                     rows.push(self.proton_mail(a, &folders, s, m, Some(&pre))?);
                 }
@@ -776,14 +806,20 @@ impl Backend {
 
     /// Downloads and decrypts one message as MIME, and caches it.
     pub(super) fn download_proton(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
-        let id = proton_id(a, m).with_context(|| t!("manage-proton-this-message-isnt-from-proton"))?;
+        let raw = self.fetch_proton(a, m)?;
+        self.store.save_raw(&m.id, &raw)?;
+        Ok(raw)
+    }
+    /// `download_proton` without caching it.
+    fn fetch_proton(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+        let id =
+            proton_id(a, m).with_context(|| t!("manage-proton-this-message-isnt-from-proton"))?;
         let raw = self.with_proton(a, |s| s.literal(id))?;
         ensure!(
             raw.len() <= large::MAX_DOWNLOAD,
             t!("manage-proton-message-exceeds-the-download-limit")
         );
         self.note_traffic(a, raw.len());
-        self.store.save_raw(&m.id, &raw)?;
         Ok(raw)
     }
 
@@ -791,7 +827,8 @@ impl Backend {
     /// each attachment downloads when it is saved (`proton_attachment`),
     /// as for one through IMAP.
     pub(super) fn read_proton_parts(&self, a: &Account, m: &Mail) -> Result<Mail> {
-        let id = proton_id(a, m).with_context(|| t!("manage-proton-this-message-isnt-from-proton"))?;
+        let id =
+            proton_id(a, m).with_context(|| t!("manage-proton-this-message-isnt-from-proton"))?;
         let (text, attachments) = self.with_proton(a, |s| s.text_only(id))?;
         let mut next = parse_message(&text, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
         next.set_attachments(
@@ -807,7 +844,7 @@ impl Backend {
                     section: id,
                     encoding: String::new(),
                 })
-                .collect()
+                .collect(),
         );
         next.has_attachments = !next.attachments().is_empty();
         next.partial = true;
@@ -824,7 +861,8 @@ impl Backend {
         m: &Mail,
         section: &str,
     ) -> Result<Vec<u8>> {
-        let id = proton_id(a, m).with_context(|| t!("manage-proton-this-message-isnt-from-proton"))?;
+        let id =
+            proton_id(a, m).with_context(|| t!("manage-proton-this-message-isnt-from-proton"))?;
         self.with_proton(a, |s| s.attachment(id, section))
     }
 
@@ -836,17 +874,19 @@ impl Backend {
         since: i64,
     ) -> Result<usize> {
         let mut stored = 0;
+        // Saved a few megabytes at a time, each in one transaction.
+        let mut saving = self.store.source_batch();
         for m in self.store.missing(&a.id, MAX_MESSAGE, max.min(20), since)? {
             // Someone is opening a message: let them go first.
             if stored > 0 && self.someone_waiting(&a.id) {
                 break;
             }
-            let raw = self.download_proton(a, &m)?;
-            if let Some(next) = with_source_headers(a, &m, &raw) {
-                self.store.save_messages(&[next])?;
-            }
+            let raw = self.fetch_proton(a, &m)?;
+            let row = with_source_headers(a, &m, &raw);
+            saving.push(&m.id, raw, row)?;
             stored += 1;
         }
+        saving.finish()?;
         Ok(stored)
     }
 
@@ -859,7 +899,11 @@ impl Backend {
         if let Some(m) = self.store.message(message)? {
             return Ok(Some(m));
         }
-        if let Some(m) = self.store.by_message_id(message)?.filter(|m| m.account == a.id) {
+        if let Some(m) = self
+            .store
+            .by_message_id(message)?
+            .filter(|m| m.account == a.id)
+        {
             return Ok(Some(m));
         }
         if a.provider != Provider::Proton {
@@ -887,7 +931,10 @@ impl Backend {
             return Ok(Some(cached));
         }
         self.store.save_messages(std::slice::from_ref(&mail))?;
-        let offline = a.sync.offline_since(chrono::Utc::now().timestamp()).is_some();
+        let offline = a
+            .sync
+            .offline_since(chrono::Utc::now().timestamp())
+            .is_some();
         if offline
             && u64::from(mail.size) <= MAX_MESSAGE as u64
             && let Ok(raw) = self.download_proton(a, &mail)
@@ -919,7 +966,10 @@ impl Backend {
                     Folder::Archive => label_id::ARCHIVE,
                     Folder::Junk => label_id::SPAM,
                     Folder::Trash => label_id::TRASH,
-                    other => bail!(t!("manage-proton-proton-doesnt-move-mail-to", label = other.label())),
+                    other => bail!(t!(
+                        "manage-proton-proton-doesnt-move-mail-to",
+                        label = other.label()
+                    )),
                 };
                 s.label_messages(target, &ids, true)
             }
@@ -999,7 +1049,10 @@ impl Backend {
             let label = label_for(&folders, mailbox)?;
             let mut out = ServerResults::default();
             let listed = s.list_all(&label, SEARCH_MOST)?;
-            let pre = Prefetched::new(&self.store, listed.iter().map(|m| row_id(a, &m.id)).collect())?;
+            let pre = Prefetched::new(
+                &self.store,
+                listed.iter().map(|m| row_id(a, &m.id)).collect(),
+            )?;
             for m in listed {
                 let row = self.proton_mail(a, &folders, s, &m, Some(&pre))?;
                 if search.matches(&row) {
@@ -1111,7 +1164,8 @@ impl Backend {
                 .collect();
             let complete = on_server.len() <= MOST;
             on_server.truncate(MOST);
-            let listed: std::collections::HashSet<&str> = on_server.iter().map(String::as_str).collect();
+            let listed: std::collections::HashSet<&str> =
+                on_server.iter().map(String::as_str).collect();
             let mut changed = 0;
             let mut locals = self.store.drafts(&a.id)?;
             // Copies gone from Proton (sent or deleted elsewhere): unchanged
@@ -1210,7 +1264,10 @@ impl Backend {
         to: &[String],
         raw: &[u8],
     ) -> Result<()> {
-        ensure!(!to.is_empty(), t!("manage-proton-add-at-least-one-recipient"));
+        ensure!(
+            !to.is_empty(),
+            t!("manage-proton-add-at-least-one-recipient")
+        );
         self.with_proton(a, |s| s.send(from, to, raw))
     }
 
@@ -1295,7 +1352,12 @@ impl Backend {
 // Follow-up reminders and notes (`follow_up`, `notes`).
 impl Backend {
     /// Picacho's folder at Proton (made with `create`), by label id.
-    fn picacho_label_proton(&self, a: &Account, s: &Session, create: bool) -> Result<Option<String>> {
+    fn picacho_label_proton(
+        &self,
+        a: &Account,
+        s: &Session,
+        create: bool,
+    ) -> Result<Option<String>> {
         let parent = super::snooze::PARENT;
         let find = |s: &Session| {
             s.folders()
@@ -1311,11 +1373,17 @@ impl Backend {
         }
         let id = s.create_label(parent, true, None)?;
         s.reload_folders()?;
-        let _ = self.store.save_folders(&a.id, &remote_folders(&s.folders()));
+        let _ = self
+            .store
+            .save_folders(&a.id, &remote_folders(&s.folders()));
         Ok(Some(id))
     }
     /// The notes in Picacho's folder, by message id.
-    pub(super) fn read_notes_proton(&self, a: &Account, kind: &str) -> Result<super::notes::NoteSources> {
+    pub(super) fn read_notes_proton(
+        &self,
+        a: &Account,
+        kind: &str,
+    ) -> Result<super::notes::NoteSources> {
         self.with_proton(a, |s| {
             let Some(label) = self.picacho_label_proton(a, s, false)? else {
                 return Ok(None);
@@ -1348,7 +1416,12 @@ impl Backend {
     /// thread (returned too). Proton can't list a conversation by itself:
     /// the message is found by its Message-ID, then All Mail is read newest
     /// first back to `since`.
-    pub(super) fn proton_conversation(&self, a: &Account, message_id: &str, since: i64) -> Result<(String, Vec<Mail>)> {
+    pub(super) fn proton_conversation(
+        &self,
+        a: &Account,
+        message_id: &str,
+        since: i64,
+    ) -> Result<(String, Vec<Mail>)> {
         self.with_proton(a, |s| {
             let Some(conversation) = s
                 .by_message_id(message_id)?

@@ -162,7 +162,14 @@ pub fn in_category(category: Category) -> Vec<&'static Emoji> {
 pub fn search(query: &str) -> Vec<&'static Emoji> {
     let mut found: Vec<(u8, usize, &'static Emoji)> = all()
         .enumerate()
-        .filter_map(|(i, e)| super::rank(query, e.words.split_whitespace().next().unwrap_or(""), e.words).map(|r| (r, i, e)))
+        .filter_map(|(i, e)| {
+            super::rank(
+                query,
+                e.words.split_whitespace().next().unwrap_or(""),
+                e.words,
+            )
+            .map(|r| (r, i, e))
+        })
         .collect();
     found.sort_by_key(|(r, i, _)| (*r, *i));
     found.into_iter().map(|(_, _, e)| e).collect()
@@ -179,5 +186,8 @@ fn emoji_are_found_by_their_words() {
     assert!(search("qqqq").is_empty());
     // No emoji twice.
     let mut seen = std::collections::HashSet::new();
-    assert!(all().all(|e| seen.insert(e.text)), "an emoji is listed twice");
+    assert!(
+        all().all(|e| seen.insert(e.text)),
+        "an emoji is listed twice"
+    );
 }

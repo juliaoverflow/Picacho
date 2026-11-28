@@ -121,7 +121,10 @@ fn back_from_a_searched_message_returns_to_the_results(cx: &mut TestAppContext) 
     assert_eq!(screen(&view, cx), Screen::Reader);
     view.update_in(cx, |this, w, cx| this.close(w, cx));
     assert_eq!(screen(&view, cx), Screen::List);
-    assert!(view.read_with(cx, |this, _| this.search_open), "the results are still there");
+    assert!(
+        view.read_with(cx, |this, _| this.search_open),
+        "the results are still there"
+    );
     // The back chevron too, sliding over the results.
     let id = first_message(&view, cx);
     act(&view, Action::Select(id), cx);
@@ -272,12 +275,20 @@ fn swiping_a_row_archives_it(cx: &mut TestAppContext) {
         assert_eq!(swiping, id);
         assert!(dx <= -100.);
         // Not yet far enough to act: a good part of the row's width.
-        assert!(dx.abs() < this.mobile.swipe_reach, "{dx} of {}", this.mobile.swipe_reach);
+        assert!(
+            dx.abs() < this.mobile.swipe_reach,
+            "{dx} of {}",
+            this.mobile.swipe_reach
+        );
     });
     pan(-60., TouchPhase::Moved, cx);
     view.read_with(cx, |this, _| {
         let (_, dx) = this.mobile.swipe.clone().expect("still swiping");
-        assert!(dx.abs() >= this.mobile.swipe_reach, "{dx} of {}", this.mobile.swipe_reach);
+        assert!(
+            dx.abs() >= this.mobile.swipe_reach,
+            "{dx} of {}",
+            this.mobile.swipe_reach
+        );
     });
     // Toward the leading edge archives; the other way marks read.
     view.read_with(cx, |this, _| {
@@ -344,7 +355,10 @@ fn a_half_swipe_or_a_slanted_pan_archives_nothing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |this, _| {
         assert!(this.mobile.swipe.is_none());
-        assert!(this.visible.iter().any(|&i| this.messages[i].id == id), "still listed");
+        assert!(
+            this.visible.iter().any(|&i| this.messages[i].id == id),
+            "still listed"
+        );
         assert!(this.undo.is_none(), "nothing was moved: {}", this.status);
     });
 }
@@ -605,21 +619,41 @@ fn notices_offer_undo_away_from_dismiss(cx: &mut TestAppContext) {
     });
     // A local POP3 account: the move and its undo need no server.
     let account = view.update(cx, |this, _| {
-        let a = this.accounts.iter_mut().find(|a| a.id == before.account).unwrap();
+        let a = this
+            .accounts
+            .iter_mut()
+            .find(|a| a.id == before.account)
+            .unwrap();
         a.provider = Provider::Pop3;
         a.id.clone()
     });
-    act(&view, Action::Apply(vec![id.clone()], Change::Move(Folder::Trash)), cx);
+    act(
+        &view,
+        Action::Apply(vec![id.clone()], Change::Move(Folder::Trash)),
+        cx,
+    );
     settle(cx);
     view.read_with(cx, |this, _| {
-        assert!(!this.messages.iter().any(|m| m.id == id), "moved out of the inbox");
-        assert!(this.undo.is_some(), "the notice offers undo: {}", this.status);
+        assert!(
+            !this.messages.iter().any(|m| m.id == id),
+            "moved out of the inbox"
+        );
+        assert!(
+            this.undo.is_some(),
+            "the notice offers undo: {}",
+            this.status
+        );
     });
     // Read at once: `bounds` lets time pass, and the notice goes after a while.
     let undo = cx.debug_bounds("toast-undo").expect("the notice has Undo");
-    let dismiss = cx.debug_bounds("toast-dismiss").expect("the notice has a close button");
+    let dismiss = cx
+        .debug_bounds("toast-dismiss")
+        .expect("the notice has a close button");
     for b in [undo, dismiss] {
-        assert!(b.size.height >= px(TOUCH - 0.5) && b.size.width >= px(TOUCH - 0.5), "{b:?}");
+        assert!(
+            b.size.height >= px(TOUCH - 0.5) && b.size.width >= px(TOUCH - 0.5),
+            "{b:?}"
+        );
     }
     assert!(
         dismiss.left() - undo.right() >= px(16.),
@@ -639,7 +673,11 @@ fn notices_offer_undo_away_from_dismiss(cx: &mut TestAppContext) {
     act(&view, Action::Undo, cx);
     settle(cx);
     view.read_with(cx, |this, _| {
-        let back = this.messages.iter().find(|m| m.id == id).expect("back in the list");
+        let back = this
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .expect("back in the list");
         assert_eq!(back.folder, Folder::Inbox);
         assert!(this.undo.is_none());
     });
@@ -994,7 +1032,10 @@ fn back_goes_back_a_screen_until_the_first(cx: &mut TestAppContext) {
     assert!(has_back(&view, cx));
     back(&view, cx);
     assert_eq!(screen(&view, cx), Screen::Mailboxes);
-    assert!(!has_back(&view, cx), "the first screen leaves Back to Android");
+    assert!(
+        !has_back(&view, cx),
+        "the first screen leaves Back to Android"
+    );
     // A sheet over it has somewhere to go back to again.
     act(&view, Action::Settings, cx);
     settle(cx);
@@ -1018,7 +1059,10 @@ fn back_in_setup_returns_to_the_step_before(cx: &mut TestAppContext) {
     assert!(step(&view, cx) == (Step::Email, true), "not back to Email");
     view.update_in(cx, |this, w, cx| this.close(w, cx));
     settle(cx);
-    assert!(step(&view, cx) == (Step::Provider, true), "not back to Provider");
+    assert!(
+        step(&view, cx) == (Step::Provider, true),
+        "not back to Provider"
+    );
     view.update_in(cx, |this, w, cx| this.close(w, cx));
     settle(cx);
     assert!(step(&view, cx) == (Step::Welcome, false), "not at Welcome");
@@ -1273,7 +1317,10 @@ fn settings_beside_its_list_go_back_in_the_pages_column(cx: &mut TestAppContext)
         this.mobile_back_gesture(&e, w, cx);
     });
     view.read_with(cx, |this, _| {
-        assert!(this.mobile.back_drag.is_none(), "the screen follows the finger")
+        assert!(
+            this.mobile.back_drag.is_none(),
+            "the screen follows the finger"
+        )
     });
     // Reverse aliases go back to Forwarding, in their column.
     view.update(cx, |this, cx| {
@@ -1342,7 +1389,10 @@ fn a_notification_opens_its_message_once_it_arrives(cx: &mut TestAppContext) {
     // An older message is open.
     let old = first_message(&view, cx);
     act(&view, Action::Select(old.clone()), cx);
-    assert_eq!(view.read_with(cx, |this, _| this.selected.clone()), Some(old));
+    assert_eq!(
+        view.read_with(cx, |this, _| this.selected.clone()),
+        Some(old)
+    );
     // A notification for mail not synced yet: the older one doesn't stay.
     let new = format!("{account}:just-in");
     view.update_in(cx, |this, w, cx| {
@@ -1371,7 +1421,10 @@ fn a_notification_opens_its_message_once_it_arrives(cx: &mut TestAppContext) {
     view.update(cx, |this, cx| this.reload_cached(cx));
     cx.run_until_parked();
     frame(cx);
-    assert_eq!(view.read_with(cx, |this, _| this.selected.clone()), Some(new));
+    assert_eq!(
+        view.read_with(cx, |this, _| this.selected.clone()),
+        Some(new)
+    );
     assert_eq!(screen(&view, cx), Screen::Reader);
 }
 
@@ -1442,8 +1495,9 @@ fn home_screen_widget_links_open_inbox_message_compose_and_calendar(cx: &mut Tes
     frame(cx);
     assert_eq!(screen(&view, cx), Screen::Mailboxes);
 
-    let accounts: Vec<String> =
-        view.read_with(cx, |this, _| this.accounts.iter().map(|a| a.id.clone()).collect());
+    let accounts: Vec<String> = view.read_with(cx, |this, _| {
+        this.accounts.iter().map(|a| a.id.clone()).collect()
+    });
     assert_eq!(accounts.len(), 2);
 
     // 1. Open a specific account's Inbox from a widget.
@@ -1496,7 +1550,8 @@ fn home_screen_widget_links_open_inbox_message_compose_and_calendar(cx: &mut Tes
     cx.run_until_parked();
     frame(cx);
     assert_eq!(screen(&view, cx), Screen::Summary);
-    assert!(view.read_with(cx, |this, _| this.summary_packages && !this.summary_receipts));
+    assert!(view.read_with(cx, |this, _| this.summary_packages
+        && !this.summary_receipts));
 
     crate::display::launch::push(
         crate::manage::widgets::WidgetAction::Receipts { account: None }.to_uri(),
@@ -1505,7 +1560,8 @@ fn home_screen_widget_links_open_inbox_message_compose_and_calendar(cx: &mut Tes
     cx.run_until_parked();
     frame(cx);
     assert_eq!(screen(&view, cx), Screen::Summary);
-    assert!(view.read_with(cx, |this, _| this.summary_receipts && !this.summary_packages));
+    assert!(view.read_with(cx, |this, _| this.summary_receipts
+        && !this.summary_packages));
 
     // 5. Start composing a new message from a widget's Compose button.
     let compose_uri = crate::manage::widgets::WidgetAction::Compose {
@@ -1535,7 +1591,11 @@ fn workspaces_switch_from_mailboxes_and_open_their_page_on_a_phone(cx: &mut Test
     assert!(!shown(cx, "mobile-workspace"));
 
     // A new one opens its page full screen, with a way back.
-    act(&view, Action::Workspaces(WsAction::New(Template::Blank)), cx);
+    act(
+        &view,
+        Action::Workspaces(WsAction::New(Template::Blank)),
+        cx,
+    );
     assert_eq!(screen(&view, cx), Screen::Settings);
     let id = view.read_with(cx, |this, _| match &this.page {
         Page::Workspace(id) => id.clone(),
@@ -1599,10 +1659,19 @@ fn back_closes_the_command_palette_first(cx: &mut TestAppContext) {
 
     act(&view, Action::Palette(PaletteAction::Toggle), cx);
     let panel = bounds(cx, "palette");
-    assert!(panel.left() >= px(0.) && panel.right() <= px(PHONE.0), "{panel:?}");
-    assert!(panel.top() >= px(0.) && panel.bottom() <= px(PHONE.1), "{panel:?}");
+    assert!(
+        panel.left() >= px(0.) && panel.right() <= px(PHONE.0),
+        "{panel:?}"
+    );
+    assert!(
+        panel.top() >= px(0.) && panel.bottom() <= px(PHONE.1),
+        "{panel:?}"
+    );
     let row = bounds(cx, "palette-row-0");
-    assert!(row.right() <= panel.right() && row.size.height > px(0.), "{row:?}");
+    assert!(
+        row.right() <= panel.right() && row.size.height > px(0.),
+        "{row:?}"
+    );
     view.update_in(cx, |this, w, cx| {
         assert!(this.mobile_has_back(w, cx));
         assert!(!this.mobile_can_go_back(cx));
@@ -1610,6 +1679,10 @@ fn back_closes_the_command_palette_first(cx: &mut TestAppContext) {
     });
     settle(cx);
     view.read_with(cx, |this, _| assert!(!this.palette.open));
-    assert_eq!(screen(&view, cx), Screen::Reader, "Back closed only the palette");
+    assert_eq!(
+        screen(&view, cx),
+        Screen::Reader,
+        "Back closed only the palette"
+    );
     assert!(!shown(cx, "palette"));
 }

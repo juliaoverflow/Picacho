@@ -56,7 +56,10 @@ impl Row {
     }
     /// The cell covering column `col`, and its first column.
     fn covering(&self, col: usize) -> Option<(usize, usize)> {
-        self.starts().into_iter().enumerate().find(|&(i, s)| col >= s && col < s + self.cells[i].span)
+        self.starts()
+            .into_iter()
+            .enumerate()
+            .find(|&(i, s)| col >= s && col < s + self.cells[i].span)
     }
     fn blocks(&self) -> Range<usize> {
         let start = self.cells.first().map_or(0, |c| c.blocks.start);
@@ -112,10 +115,18 @@ pub fn cell_width(e: &Element) -> Option<Width> {
     let read = |v: &str| {
         let v = v.trim().trim_end_matches("!important").trim();
         if let Some(p) = v.strip_suffix('%') {
-            return p.trim().parse::<f32>().ok().filter(|n| *n > 0. && n.is_finite()).map(|n| Width::Percent(n.min(100.)));
+            return p
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|n| *n > 0. && n.is_finite())
+                .map(|n| Width::Percent(n.min(100.)));
         }
         let n = v.strip_suffix("px").unwrap_or(v).trim();
-        n.parse::<f32>().ok().filter(|n| *n > 0. && n.is_finite()).map(Width::Px)
+        n.parse::<f32>()
+            .ok()
+            .filter(|n| *n > 0. && n.is_finite())
+            .map(Width::Px)
     };
     e.style()
         .iter()
@@ -143,7 +154,10 @@ pub fn column_widths(widths: &[Option<Width>], total: f32) -> Vec<f32> {
     let fixed: f32 = given.iter().flatten().sum();
     // What's left for the others, at least a narrow column each.
     let rest = (total - fixed).max(min * unset as f32);
-    let mut out: Vec<f32> = given.iter().map(|w| w.unwrap_or(rest / unset.max(1) as f32).max(min)).collect();
+    let mut out: Vec<f32> = given
+        .iter()
+        .map(|w| w.unwrap_or(rest / unset.max(1) as f32).max(min))
+        .collect();
     let sum: f32 = out.iter().sum();
     if sum > total && sum > 0. {
         for w in &mut out {
@@ -161,7 +175,8 @@ pub fn column_widths(widths: &[Option<Width>], total: f32) -> Vec<f32> {
 
 /// The innermost table cell element in `path`, if any.
 pub fn cell_index(path: &[El]) -> Option<usize> {
-    path.iter().rposition(|e| matches!(e.tag.as_str(), "td" | "th"))
+    path.iter()
+        .rposition(|e| matches!(e.tag.as_str(), "td" | "th"))
 }
 
 /// Whether two blocks are in the same table cell (or both outside any).
@@ -187,14 +202,20 @@ fn new_cell_like(e: &Element) -> El {
         .cloned()
         .collect();
     if let Some(i) = attrs.iter().position(|(n, _)| n == "style") {
-        let kept: Vec<(String, String)> = css::declarations(&attrs[i].1).into_iter().filter(|(n, _)| n != "width").collect();
+        let kept: Vec<(String, String)> = css::declarations(&attrs[i].1)
+            .into_iter()
+            .filter(|(n, _)| n != "width")
+            .collect();
         if kept.is_empty() {
             attrs.remove(i);
         } else {
             attrs[i].1 = css::style_attr(&kept);
         }
     }
-    Rc::new(Element { tag: e.tag.clone(), attrs })
+    Rc::new(Element {
+        tag: e.tag.clone(),
+        attrs,
+    })
 }
 
 fn with_colspan(e: &Element, span: usize) -> El {
@@ -217,8 +238,19 @@ impl Doc {
 
     /// The table whose element is at `k` in block `bi`'s path.
     pub fn table_with(&self, bi: usize, k: usize) -> Option<Table> {
-        let table = self.blocks.get(bi)?.path.get(k).filter(|e| e.is("table"))?.clone();
-        let inside = |j: usize| self.blocks[j].path.get(k).is_some_and(|e| Rc::ptr_eq(e, &table));
+        let table = self
+            .blocks
+            .get(bi)?
+            .path
+            .get(k)
+            .filter(|e| e.is("table"))?
+            .clone();
+        let inside = |j: usize| {
+            self.blocks[j]
+                .path
+                .get(k)
+                .is_some_and(|e| Rc::ptr_eq(e, &table))
+        };
         let mut start = bi;
         while start > 0 && inside(start - 1) {
             start -= 1;
@@ -230,24 +262,47 @@ impl Doc {
         let mut rows: Vec<Row> = Vec::new();
         for (j, block) in self.blocks.iter().enumerate().take(end).skip(start) {
             let path = &block.path;
-            let Some(r) = (k + 1..path.len()).find(|&r| path[r].is("tr")) else { continue };
-            let Some(c) = (r + 1..path.len()).find(|&c| matches!(path[c].tag.as_str(), "td" | "th")) else { continue };
+            let Some(r) = (k + 1..path.len()).find(|&r| path[r].is("tr")) else {
+                continue;
+            };
+            let Some(c) =
+                (r + 1..path.len()).find(|&c| matches!(path[c].tag.as_str(), "td" | "th"))
+            else {
+                continue;
+            };
             if !rows.last().is_some_and(|row| Rc::ptr_eq(&row.tr, &path[r])) {
-                rows.push(Row { tr: path[r].clone(), r, cells: Vec::new() });
+                rows.push(Row {
+                    tr: path[r].clone(),
+                    r,
+                    cells: Vec::new(),
+                });
             }
             let row = rows.last_mut().expect("a row");
             match row.cells.last_mut() {
                 Some(cell) if Rc::ptr_eq(&cell.el, &path[c]) => cell.blocks.end = j + 1,
                 _ => {
-                    let span = path[c].attr("colspan").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 20);
-                    row.cells.push(Cell { el: path[c].clone(), c, blocks: j..j + 1, span });
+                    let span = path[c]
+                        .attr("colspan")
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .clamp(1, 20);
+                    row.cells.push(Cell {
+                        el: path[c].clone(),
+                        c,
+                        blocks: j..j + 1,
+                        span,
+                    });
                 }
             }
         }
         if rows.is_empty() {
             return None;
         }
-        Some(Table { k, blocks: start..end, rows })
+        Some(Table {
+            k,
+            blocks: start..end,
+            rows,
+        })
     }
 
     /// Inserts a table of `rows` by `cols` empty cells at `pos`: in place
@@ -264,7 +319,10 @@ impl Doc {
         if own.is_plain_block() || own.is("li") || own.is("hr") {
             container.pop();
         }
-        while container.last().is_some_and(|e| matches!(e.tag.as_str(), "li" | "ul" | "ol")) {
+        while container
+            .last()
+            .is_some_and(|e| matches!(e.tag.as_str(), "li" | "ul" | "ol"))
+        {
             container.pop();
         }
         let replace = current.is_empty() && !current.is_rule();
@@ -280,9 +338,15 @@ impl Doc {
         } else {
             (pos.block + 1, true)
         };
-        let table = Rc::new(Element { tag: "table".into(), attrs: vec![("style".into(), TABLE_STYLE.into())] });
+        let table = Rc::new(Element {
+            tag: "table".into(),
+            attrs: vec![("style".into(), TABLE_STYLE.into())],
+        });
         let body = Element::new("tbody");
-        let cell = Rc::new(Element { tag: "td".into(), attrs: vec![("style".into(), CELL_STYLE.into())] });
+        let cell = Rc::new(Element {
+            tag: "td".into(),
+            attrs: vec![("style".into(), CELL_STYLE.into())],
+        });
         let mut blocks = Vec::with_capacity(rows * cols + 1);
         for _ in 0..rows {
             let tr = Element::new("tr");
@@ -298,7 +362,11 @@ impl Doc {
             path.push(Element::new("div"));
             blocks.push(Rc::new(Block { path, runs: vec![] }));
         }
-        let removed = if replace { first..first + 1 } else { first..first };
+        let removed = if replace {
+            first..first + 1
+        } else {
+            first..first
+        };
         self.blocks.splice(removed, blocks);
         Pos::new(first, 0)
     }
@@ -318,7 +386,11 @@ impl Doc {
             path.push(with_colspan(&new_cell_like(&cell.el), cell.span));
             blocks.push(Rc::new(Block { path, runs: vec![] }));
         }
-        let at = if below { row.blocks().end } else { row.blocks().start };
+        let at = if below {
+            row.blocks().end
+        } else {
+            row.blocks().start
+        };
         self.blocks.splice(at..at, blocks);
         Some(Pos::new(at, 0))
     }
@@ -334,7 +406,9 @@ impl Doc {
         let range = t.rows[ri].blocks();
         self.blocks.drain(range.clone());
         // The same column of the row that took its place (or the one above).
-        let t = self.table_at(range.start.min(self.blocks.len() - 1)).or_else(|| self.table_at(range.start.saturating_sub(1)))?;
+        let t = self
+            .table_at(range.start.min(self.blocks.len() - 1))
+            .or_else(|| self.table_at(range.start.saturating_sub(1)))?;
         let row = &t.rows[ri.min(t.rows.len() - 1)];
         let cell = &row.cells[ci.min(row.cells.len() - 1)];
         Some(Pos::new(cell.blocks.start, 0))
@@ -346,7 +420,11 @@ impl Doc {
         let t = self.table_at(bi)?;
         let (ri, ci) = t.locate(bi)?;
         let start = t.rows[ri].starts()[ci];
-        let col = if right { start + t.rows[ri].cells[ci].span } else { start };
+        let col = if right {
+            start + t.rows[ri].cells[ci].span
+        } else {
+            start
+        };
         let mut caret = None;
         // Last row first, so earlier blocks keep their places.
         for (rj, row) in t.rows.iter().enumerate().rev() {
@@ -357,7 +435,8 @@ impl Doc {
                     let mut path = prefix;
                     path.push(new_cell_like(&row.cells[i].el));
                     let at = row.cells[i].blocks.start;
-                    self.blocks.insert(at, Rc::new(Block { path, runs: vec![] }));
+                    self.blocks
+                        .insert(at, Rc::new(Block { path, runs: vec![] }));
                     if rj == ri {
                         caret = Some(at);
                     }
@@ -378,7 +457,8 @@ impl Doc {
                     let mut path = prefix;
                     path.push(new_cell_like(&last.el));
                     let at = last.blocks.end;
-                    self.blocks.insert(at, Rc::new(Block { path, runs: vec![] }));
+                    self.blocks
+                        .insert(at, Rc::new(Block { path, runs: vec![] }));
                     if rj == ri {
                         caret = Some(at);
                     }
@@ -402,7 +482,9 @@ impl Doc {
         let (ri, ci) = t.locate(bi)?;
         let col = t.rows[ri].starts()[ci];
         for row in t.rows.iter().rev() {
-            let Some((i, _)) = row.covering(col) else { continue };
+            let Some((i, _)) = row.covering(col) else {
+                continue;
+            };
             let cell = &row.cells[i];
             if cell.span > 1 {
                 let narrower = with_colspan(&cell.el, cell.span - 1);
@@ -425,7 +507,8 @@ impl Doc {
         let t = self.table_at(bi)?;
         let mut path = self.blocks[t.blocks.start].path[..t.k].to_vec();
         path.push(Element::new("div"));
-        self.blocks.splice(t.blocks.clone(), [Rc::new(Block { path, runs: vec![] })]);
+        self.blocks
+            .splice(t.blocks.clone(), [Rc::new(Block { path, runs: vec![] })]);
         Some(Pos::new(t.blocks.start, 0))
     }
 
@@ -433,11 +516,15 @@ impl Doc {
     /// table, one per column), on every cell of each column; `None` takes
     /// the widths off (equal columns).
     pub fn set_table_widths(&mut self, bi: usize, widths: Option<&[f32]>) -> bool {
-        let Some(t) = self.table_at(bi) else { return false };
+        let Some(t) = self.table_at(bi) else {
+            return false;
+        };
         for row in &t.rows {
             for (cell, start) in row.cells.iter().zip(row.starts()) {
                 let value = match widths {
-                    Some(w) if cell.span == 1 => w.get(start).map(|p| format!("{}%", (p * 10.).round() / 10.)),
+                    Some(w) if cell.span == 1 => w
+                        .get(start)
+                        .map(|p| format!("{}%", (p * 10.).round() / 10.)),
                     Some(w) => {
                         let sum: f32 = w.iter().skip(start).take(cell.span).sum();
                         (sum > 0.).then(|| format!("{}%", (sum * 10.).round() / 10.))
@@ -468,9 +555,18 @@ impl Doc {
     pub fn table_step(&self, bi: usize, forward: bool) -> Option<Pos> {
         let t = self.table_at(bi)?;
         let (ri, ci) = t.locate(bi)?;
-        let flat: Vec<(usize, usize)> = t.rows.iter().enumerate().flat_map(|(r, row)| (0..row.cells.len()).map(move |c| (r, c))).collect();
+        let flat: Vec<(usize, usize)> = t
+            .rows
+            .iter()
+            .enumerate()
+            .flat_map(|(r, row)| (0..row.cells.len()).map(move |c| (r, c)))
+            .collect();
         let i = flat.iter().position(|&x| x == (ri, ci))?;
-        let next = if forward { flat.get(i + 1) } else { i.checked_sub(1).and_then(|j| flat.get(j)) }?;
+        let next = if forward {
+            flat.get(i + 1)
+        } else {
+            i.checked_sub(1).and_then(|j| flat.get(j))
+        }?;
         let cell = &t.rows[next.0].cells[next.1];
         Some(if forward {
             Pos::new(cell.blocks.start, 0)
@@ -493,7 +589,18 @@ mod tests {
         let t = doc.table_at(bi).expect("a table");
         t.rows
             .iter()
-            .map(|r| r.cells.iter().map(|c| c.blocks.clone().map(|j| doc.blocks[j].text()).collect::<Vec<_>>().join("/")).collect())
+            .map(|r| {
+                r.cells
+                    .iter()
+                    .map(|c| {
+                        c.blocks
+                            .clone()
+                            .map(|j| doc.blocks[j].text())
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    })
+                    .collect()
+            })
             .collect()
     }
 
@@ -510,7 +617,12 @@ mod tests {
         doc.insert_text(Pos::new(2, 0), "b", Style::plain());
         assert_eq!(at, Pos::new(1, 1));
         let html = to_html(&doc);
-        assert!(html.contains("<table style=\"border-collapse:collapse;width:100%\"><tbody><tr><td style="), "{html}");
+        assert!(
+            html.contains(
+                "<table style=\"border-collapse:collapse;width:100%\"><tbody><tr><td style="
+            ),
+            "{html}"
+        );
         // Read back, the same grid.
         let back = parse(&html, false);
         assert_eq!(grid(&back, 1), [["a", "b", ""], ["", "", ""]]);
@@ -523,7 +635,10 @@ mod tests {
 
     #[test]
     fn rows_and_columns_come_and_go() {
-        let mut doc = parse("<p>x</p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table><p>y</p>", false);
+        let mut doc = parse(
+            "<p>x</p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table><p>y</p>",
+            false,
+        );
         assert_eq!(grid(&doc, 1), [["a", "b"], ["c", "d"]]);
         let at = doc.table_insert_row(1, true).unwrap();
         assert_eq!(grid(&doc, 1), [["a", "b"], ["", ""], ["c", "d"]]);
@@ -532,15 +647,22 @@ mod tests {
         assert_eq!(grid(&doc, 1), [["", ""], ["a", "b"], ["", ""], ["c", "d"]]);
         let b = texts(&doc).iter().position(|t| t == "b").unwrap();
         doc.table_insert_column(b, false).unwrap();
-        assert_eq!(grid(&doc, 1), [["", "", ""], ["a", "", "b"], ["", "", ""], ["c", "", "d"]]);
+        assert_eq!(
+            grid(&doc, 1),
+            [["", "", ""], ["a", "", "b"], ["", "", ""], ["c", "", "d"]]
+        );
         let d = texts(&doc).iter().position(|t| t == "d").unwrap();
         doc.table_insert_column(d, true).unwrap();
         assert_eq!(grid(&doc, 1)[3], ["c", "", "d", ""]);
         let a = texts(&doc).iter().position(|t| t == "a").unwrap();
         doc.table_delete_column(a + 1).unwrap();
-        assert_eq!(grid(&doc, 1), [["", "", ""], ["a", "b", ""], ["", "", ""], ["c", "d", ""]]);
+        assert_eq!(
+            grid(&doc, 1),
+            [["", "", ""], ["a", "b", ""], ["", "", ""], ["c", "d", ""]]
+        );
         doc.table_delete_row(1).unwrap();
-        doc.table_delete_row(texts(&doc).iter().position(|t| t == "a").unwrap() + 3).unwrap();
+        doc.table_delete_row(texts(&doc).iter().position(|t| t == "a").unwrap() + 3)
+            .unwrap();
         assert_eq!(grid(&doc, 1), [["a", "b", ""], ["c", "d", ""]]);
         assert_eq!(texts(&doc).first().unwrap(), "x");
         assert_eq!(texts(&doc).last().unwrap(), "y");
@@ -553,7 +675,10 @@ mod tests {
 
     #[test]
     fn spanning_cells_widen_and_narrow() {
-        let mut doc = parse("<table><tr><td colspan=\"2\">wide</td></tr><tr><td>a</td><td>b</td></tr></table>", false);
+        let mut doc = parse(
+            "<table><tr><td colspan=\"2\">wide</td></tr><tr><td>a</td><td>b</td></tr></table>",
+            false,
+        );
         let b = texts(&doc).iter().position(|t| t == "b").unwrap();
         doc.table_insert_column(b, false).unwrap();
         let t = doc.table_at(0).unwrap();
@@ -568,23 +693,35 @@ mod tests {
 
     #[test]
     fn widths_are_set_on_each_column_and_read_back() {
-        let mut doc = parse("<table><tr><td>a</td><td width=\"100\">b</td></tr><tr><td>c</td><td>d</td></tr></table>", false);
+        let mut doc = parse(
+            "<table><tr><td>a</td><td width=\"100\">b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+            false,
+        );
         let t = doc.table_at(0).unwrap();
         assert_eq!(t.widths(), [None, Some(Width::Px(100.))]);
         assert_eq!(column_widths(&t.widths(), 500.), [400., 100.]);
         assert!(doc.set_table_widths(0, Some(&[30., 70.])));
         let t = doc.table_at(0).unwrap();
-        assert_eq!(t.widths(), [Some(Width::Percent(30.)), Some(Width::Percent(70.))]);
+        assert_eq!(
+            t.widths(),
+            [Some(Width::Percent(30.)), Some(Width::Percent(70.))]
+        );
         let html = to_html(&doc);
         assert!(html.contains("<td style=\"width:30%\">c</td>"), "{html}");
         assert!(!html.contains("width=\""), "{html}");
         let p = doc.table_percents(0).unwrap();
-        assert!((p[0] - 30.).abs() < 0.01 && (p[1] - 70.).abs() < 0.01, "{p:?}");
+        assert!(
+            (p[0] - 30.).abs() < 0.01 && (p[1] - 70.).abs() < 0.01,
+            "{p:?}"
+        );
         doc.set_table_widths(0, None);
         assert_eq!(doc.table_at(0).unwrap().widths(), [None, None]);
         assert_eq!(column_widths(&[None, None, None], 300.), [100., 100., 100.]);
         // Too wide together: scaled into the table.
-        assert_eq!(column_widths(&[Some(Width::Px(400.)), Some(Width::Px(400.))], 400.), [200., 200.]);
+        assert_eq!(
+            column_widths(&[Some(Width::Px(400.)), Some(Width::Px(400.))], 400.),
+            [200., 200.]
+        );
     }
 
     #[test]
@@ -600,13 +737,20 @@ mod tests {
         assert_eq!(doc.table_step(2, true), None);
         // Written back, one cell with its two lines.
         let html = to_html(&doc);
-        assert!(html.contains("<td><div>a</div><div>b</div></td><td>c</td>"), "{html}");
+        assert!(
+            html.contains("<td><div>a</div><div>b</div></td><td>c</td>"),
+            "{html}"
+        );
         // Quoted, each cell's lines are quoted inside it.
         doc.toggle_quote(1..=2);
         assert_eq!(grid(&doc, 0), [["a/b", "c"]]);
         let html = to_html(&doc);
         assert!(html.contains("<td><div>a</div><blockquote><div>b</div></blockquote></td><td><blockquote><div>c</div></blockquote></td>"), "{html}");
         doc.toggle_quote(1..=2);
-        assert!(to_html(&doc).contains("<td><div>a</div><div>b</div></td><td><div>c</div></td>"), "{}", to_html(&doc));
+        assert!(
+            to_html(&doc).contains("<td><div>a</div><div>b</div></td><td><div>c</div></td>"),
+            "{}",
+            to_html(&doc)
+        );
     }
 }

@@ -83,8 +83,10 @@ pub(super) fn places(mailboxes: &[jmap::Mailbox]) -> Vec<Place> {
         key.reverse();
         key
     };
-    let orders: HashMap<&str, Vec<(u32, String)>> =
-        mailboxes.iter().map(|m| (m.id.as_str(), order_of(m))).collect();
+    let orders: HashMap<&str, Vec<(u32, String)>> = mailboxes
+        .iter()
+        .map(|m| (m.id.as_str(), order_of(m)))
+        .collect();
     let path_of = |m: &jmap::Mailbox| -> (String, usize) {
         let mut names = vec![m.name.clone()];
         let mut parent = m.parent_id.as_deref();
@@ -169,7 +171,12 @@ pub(super) fn mailbox_id(places: &[Place], mailbox: &Mailbox) -> Result<String> 
             .iter()
             .find(|p| p.folder == Some(*folder))
             .map(|p| p.id.clone())
-            .with_context(|| t!("manage-jmap-this-account-has-no-folder", label = folder.label())),
+            .with_context(|| {
+                t!(
+                    "manage-jmap-this-account-has-no-folder",
+                    label = folder.label()
+                )
+            }),
         Mailbox::Remote(name) => places
             .iter()
             .find(|p| p.folder.is_none() && &p.path == name)
@@ -391,12 +398,26 @@ impl Backend {
     fn open_jmap(&self, a: &Account, secret: &Secret) -> Result<Session> {
         let entered = crate::sync::jmap::session_url(&a.incoming_host, a.incoming_port);
         let key = format!("jmap_session_url:{}:{entered}", a.id);
-        let saved = self.store.preference(&key).filter(|u| !u.is_empty() && *u != entered);
+        let saved = self
+            .store
+            .preference(&key)
+            .filter(|u| !u.is_empty() && *u != entered);
         let open = |start: &str| -> Result<Session> {
             if a.oauth {
-                Session::open_token(start, &secret.access_token, &a.jmap_account, self.tls_connector()?)
+                Session::open_token(
+                    start,
+                    &secret.access_token,
+                    &a.jmap_account,
+                    self.tls_connector()?,
+                )
             } else {
-                Session::open_at(start, a.login(), &secret.password, &a.jmap_account, self.tls_connector()?)
+                Session::open_at(
+                    start,
+                    a.login(),
+                    &secret.password,
+                    &a.jmap_account,
+                    self.tls_connector()?,
+                )
             }
         };
         let session = match saved.as_deref().map(open) {
@@ -405,7 +426,11 @@ impl Backend {
             _ => open(&entered)?,
         };
         if saved.as_deref() != Some(session.resource_url()) {
-            let kept = if session.resource_url() == entered { "" } else { session.resource_url() };
+            let kept = if session.resource_url() == entered {
+                ""
+            } else {
+                session.resource_url()
+            };
             let _ = self.store.set_preference(&key, kept);
         }
         Ok(session)
@@ -436,7 +461,10 @@ impl Backend {
     /// The other JMAP accounts with mail that `a`'s sign-in reaches (shared
     /// with it), not added yet: (id at the server, name).
     pub fn jmap_shared(&self, a: &Account) -> Result<Vec<(String, String)>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-accounts-are-shared-this"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-accounts-are-shared-this")
+        );
         let added: Vec<String> = self
             .store
             .accounts()?
@@ -444,7 +472,11 @@ impl Backend {
             .filter(|o| o.credentials_of == a.id)
             .map(|o| o.jmap_account)
             .collect();
-        let owner = if a.credentials_of.is_empty() { a.id.as_str() } else { a.credentials_of.as_str() };
+        let owner = if a.credentials_of.is_empty() {
+            a.id.as_str()
+        } else {
+            a.credentials_of.as_str()
+        };
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| {
@@ -503,7 +535,13 @@ impl Backend {
 
     /// A row for a listed message: the cached one with its flags, folder
     /// and labels brought up to date, or a new one from the listing.
-    fn jmap_mail(&self, a: &Account, places: &[Place], e: &Email, pre: Option<&Prefetched>) -> Result<Mail> {
+    fn jmap_mail(
+        &self,
+        a: &Account,
+        places: &[Place],
+        e: &Email,
+        pre: Option<&Prefetched>,
+    ) -> Result<Mail> {
         let id = row_id(a, &e.id);
         let (folder, remote) = location(e, places);
         let first = e.from.as_ref().and_then(|f| f.first());
@@ -643,7 +681,10 @@ impl Backend {
                 let added: Vec<String> = changes.added.iter().map(|(id, _)| id.clone()).collect();
                 let mut rows = Vec::new();
                 let emails = s.emails(&added)?;
-                let pre = Prefetched::new(&self.store, emails.iter().map(|e| row_id(a, &e.id)).collect())?;
+                let pre = Prefetched::new(
+                    &self.store,
+                    emails.iter().map(|e| row_id(a, &e.id)).collect(),
+                )?;
                 for e in &emails {
                     rows.push(self.jmap_mail(a, &places, e, Some(&pre))?);
                 }
@@ -652,7 +693,10 @@ impl Backend {
                 if !changes.removed.is_empty() {
                     let current = s.emails(&changes.removed)?;
                     let still: HashSet<String> = current.iter().map(|e| row_id(a, &e.id)).collect();
-                    let pre = Prefetched::new(&self.store, current.iter().map(|e| row_id(a, &e.id)).collect())?;
+                    let pre = Prefetched::new(
+                        &self.store,
+                        current.iter().map(|e| row_id(a, &e.id)).collect(),
+                    )?;
                     for e in &current {
                         rows.push(self.jmap_mail(a, &places, e, Some(&pre))?);
                     }
@@ -676,7 +720,10 @@ impl Backend {
                         .filter(|id| self.store.has_message(&row_id(a, id)).unwrap_or(false))
                         .collect();
                     let emails = s.emails(&updated)?;
-                    let pre = Prefetched::new(&self.store, emails.iter().map(|e| row_id(a, &e.id)).collect())?;
+                    let pre = Prefetched::new(
+                        &self.store,
+                        emails.iter().map(|e| row_id(a, &e.id)).collect(),
+                    )?;
                     for e in &emails {
                         rows.push(self.jmap_mail(a, &places, e, Some(&pre))?);
                     }
@@ -711,7 +758,10 @@ impl Backend {
                 }
             }
             let mut rows = Vec::with_capacity(listed.len());
-            let pre = Prefetched::new(&self.store, listed.iter().map(|e| row_id(a, &e.id)).collect())?;
+            let pre = Prefetched::new(
+                &self.store,
+                listed.iter().map(|e| row_id(a, &e.id)).collect(),
+            )?;
             for e in &listed {
                 rows.push(self.jmap_mail(a, &places, e, Some(&pre))?);
             }
@@ -729,7 +779,11 @@ impl Backend {
             // longer reads (and parses) the whole cached mailbox's text.
             let unlisted: Vec<Mail> = self
                 .store
-                .summaries(&a.id, mailbox.clone())?
+                .cached_since(
+                    &a.id,
+                    mailbox.clone(),
+                    if complete { i64::MIN } else { oldest },
+                )?
                 .into_iter()
                 .filter(|m| jmap_id(a, m).is_some() && !listed_ids.contains(m.id.as_str()))
                 .filter(|m| complete || m.date >= oldest)
@@ -737,7 +791,10 @@ impl Backend {
             if !unlisted.is_empty() {
                 let current = s.emails(&ids(a, &unlisted))?;
                 let still: HashSet<String> = current.iter().map(|e| row_id(a, &e.id)).collect();
-                let pre = Prefetched::new(&self.store, current.iter().map(|e| row_id(a, &e.id)).collect())?;
+                let pre = Prefetched::new(
+                    &self.store,
+                    current.iter().map(|e| row_id(a, &e.id)).collect(),
+                )?;
                 for e in &current {
                     rows.push(self.jmap_mail(a, &places, e, Some(&pre))?);
                 }
@@ -835,7 +892,8 @@ impl Backend {
 
     /// Downloads one message's source and caches it.
     pub(super) fn download_jmap(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
-        let id = jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
+        let id =
+            jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
         let raw = self.with_jmap(a, |s| s.source(id, large::MAX_DOWNLOAD))?;
         self.note_traffic(a, raw.len());
         self.store.save_raw(&m.id, &raw)?;
@@ -845,7 +903,8 @@ impl Backend {
     /// A message too large to download whole: its text is read alone, and
     /// each attachment downloads when it is saved (`jmap_attachment`).
     pub(super) fn read_jmap_parts(&self, a: &Account, m: &Mail) -> Result<Mail> {
-        let id = jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
+        let id =
+            jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
         let parts = self.with_jmap(a, |s| s.parts(id))?;
         let mut next = m.clone();
         next.body = Some(if parts.text.is_empty() {
@@ -879,7 +938,8 @@ impl Backend {
         if a.provider != Provider::Jmap {
             return Ok(None);
         }
-        let id = jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
+        let id =
+            jmap_id(a, m).with_context(|| t!("manage-jmap-this-message-isnt-from-this-jmap"))?;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| s.header_block(id))
@@ -888,7 +948,12 @@ impl Backend {
     /// `jmap_attachment`, written to `out` as it downloads: up to the size
     /// of attachment a message too large to keep may have (`large::MAX_PART`),
     /// as it is never held whole in memory. Returns its size.
-    pub(super) fn jmap_attachment_into(&self, a: &Account, attachment: &Attachment, out: &mut dyn std::io::Write) -> Result<u64> {
+    pub(super) fn jmap_attachment_into(
+        &self,
+        a: &Account,
+        attachment: &Attachment,
+        out: &mut dyn std::io::Write,
+    ) -> Result<u64> {
         self.with_jmap(a, |s| {
             s.download_to(
                 &attachment.section,
@@ -918,6 +983,8 @@ impl Backend {
         }
         let blobs = self.with_jmap(a, |s| s.blob_ids(&ids(a, &pending)))?;
         let mut stored = 0;
+        // Saved a few megabytes at a time, each in one transaction.
+        let mut saving = self.store.source_batch();
         for m in pending {
             // Someone is opening a message: let them go first.
             if stored > 0 && self.someone_waiting(&a.id) {
@@ -930,9 +997,17 @@ impl Backend {
                 s.download(blob, "message.eml", "message/rfc822", MAX_MESSAGE)
             })?;
             self.note_traffic(a, raw.len());
-            self.store.save_raw(&m.id, &raw)?;
-            if let Ok(mut parsed) = parse_message(&raw, a, &m.id, m.folder, &m.remote_folder, m.uid)
-            {
+            // The source and the row brought up to date in one transaction.
+            let row = crate::sync::mime::parse_message_summary(
+                &raw,
+                a,
+                &m.id,
+                m.folder,
+                &m.remote_folder,
+                m.uid,
+            )
+            .ok()
+            .map(|mut parsed| {
                 let mut next = m.clone();
                 next.has_attachments = !parsed.attachments().is_empty();
                 next.set_attachments(parsed.take_attachments());
@@ -945,10 +1020,12 @@ impl Backend {
                 if parsed.automatic() {
                     next.set_automatic(true);
                 }
-                self.store.save_messages(&[next])?;
-            }
+                next
+            });
+            saving.push(&m.id, raw, row)?;
             stored += 1;
         }
+        saving.finish()?;
         Ok(stored)
     }
 
@@ -1023,7 +1100,10 @@ impl Backend {
             let filter = json!({ "operator": "AND", "conditions": conditions });
             let page = s.query(&filter, 0, limit.clamp(1, SEARCH_MOST), true)?;
             let mut out = ServerResults::default();
-            let pre = Prefetched::new(&self.store, page.emails.iter().map(|e| row_id(a, &e.id)).collect())?;
+            let pre = Prefetched::new(
+                &self.store,
+                page.emails.iter().map(|e| row_id(a, &e.id)).collect(),
+            )?;
             for e in &page.emails {
                 out.mails.push(self.jmap_mail(a, &places, e, Some(&pre))?);
             }
@@ -1036,10 +1116,14 @@ impl Backend {
                 let ids: Vec<String> = page.emails.iter().map(|e| e.id.clone()).collect();
                 if let Ok(snippets) = s.search_snippets(&filter, &ids) {
                     for (m, e) in out.mails.iter_mut().zip(&page.emails) {
-                        let Some(found) = snippets.get(&e.id) else { continue };
+                        let Some(found) = snippets.get(&e.id) else {
+                            continue;
+                        };
                         // The preview that matched; where only the subject
                         // did, the message's own preview stays.
-                        if let Some(preview) = found.preview.as_ref().filter(|p| !p.text.trim().is_empty()) {
+                        if let Some(preview) =
+                            found.preview.as_ref().filter(|p| !p.text.trim().is_empty())
+                        {
                             m.snippet = preview.text.clone();
                         }
                     }
@@ -1104,7 +1188,10 @@ impl Backend {
                 .into_iter()
                 .find(|i| i.covers(from))
                 .with_context(|| {
-                    t!("manage-jmap-the-server-has-no-sending-identity", from = from)
+                    t!(
+                        "manage-jmap-the-server-has-no-sending-identity",
+                        from = from
+                    )
                 })?;
             let places = self.jmap_places(a, s, false)?;
             let id = |f: Folder| mailbox_id(&places, &Mailbox::Standard(f)).ok();
@@ -1134,16 +1221,28 @@ impl Backend {
         options: &jmap::SendOptions,
     ) -> Result<(Vec<u8>, bool)> {
         use crate::sync::smtp;
-        let visible = Draft { bcc: String::new(), ..d.clone() };
+        let visible = Draft {
+            bcc: String::new(),
+            ..d.clone()
+        };
         let message_id = smtp::new_message_id(&smtp::from_address(a, d)?);
         let (ring, certs) = (self.keyring(), self.certificates());
-        let keys = smtp::Keys { ring: &ring, certs: &certs };
-        let options = jmap::SendOptions { keep_no_copy: true, ..options.clone() };
+        let keys = smtp::Keys {
+            ring: &ring,
+            certs: &certs,
+        };
+        let options = jmap::SendOptions {
+            keep_no_copy: true,
+            ..options.clone()
+        };
         let submit = |only_to: Option<&str>| -> Result<(Vec<u8>, jmap::Submitted)> {
             let message = smtp::build_to(a, &visible, false, only_to, Some(&message_id))?;
             let raw = smtp::protected(&message, &visible, &keys)?;
             let envelope = message.envelope();
-            let from = envelope.from().map(|f| f.to_string()).with_context(|| t!("manage-jmap-the-message-has-no-sender"))?;
+            let from = envelope
+                .from()
+                .map(|f| f.to_string())
+                .with_context(|| t!("manage-jmap-the-message-has-no-sender"))?;
             let to: Vec<String> = envelope.to().iter().map(|t| t.to_string()).collect();
             let submitted = self.send_jmap(a, &from, &to, &raw, &options)?;
             self.note_submission(a, &message_id, &submitted.id);
@@ -1158,13 +1257,17 @@ impl Backend {
             let sent = submit(Some(&address));
             let (raw, submitted) = match first {
                 Some(_) => sent.with_context(|| {
-                    t!("manage-jmap-the-message-went-to-its-other", address = address)
+                    t!(
+                        "manage-jmap-the-message-went-to-its-other",
+                        address = address
+                    )
                 })?,
                 None => sent?,
             };
             first.get_or_insert((raw, submitted.receipts));
         }
-        let (raw, receipts) = first.with_context(|| t!("manage-jmap-add-at-least-one-recipient"))?;
+        let (raw, receipts) =
+            first.with_context(|| t!("manage-jmap-add-at-least-one-recipient"))?;
         // The sender's copy shows whom it also went to. Sent once every
         // copy is: from here on a failure is noted, never an error that
         // would invite sending it again.
@@ -1180,7 +1283,10 @@ impl Backend {
     /// Messages the JMAP server holds to send later (handed over with
     /// HOLDUNTIL) or is still trying: (submission id, subject, when).
     pub fn held_submissions(&self, a: &Account) -> Result<Vec<HeldSubmission>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-hold-messages-this"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-hold-messages-this")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| {
@@ -1227,7 +1333,10 @@ impl Backend {
     /// Takes back a message the JMAP server holds to send later: it isn't
     /// sent, and goes back to Drafts. False if it had already gone.
     pub fn cancel_held(&self, a: &Account, submission: &str) -> Result<bool> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-hold-messages-this"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-hold-messages-this")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let taken = self.with_jmap(a, |s| {
@@ -1269,13 +1378,20 @@ impl Backend {
         a: &Account,
         since: &str,
     ) -> Result<Option<crate::sync::jmap::ThreadChanges>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-keep-threads"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-keep-threads")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| {
             if since.is_empty() {
                 let v = s.call_one("Thread/get", json!({ "accountId": s.account(), "ids": [] }))?;
-                return Ok(Some((Vec::new(), Vec::new(), v["state"].as_str().unwrap_or_default().to_owned())));
+                return Ok(Some((
+                    Vec::new(),
+                    Vec::new(),
+                    v["state"].as_str().unwrap_or_default().to_owned(),
+                )));
             }
             s.thread_changes(since)
         })
@@ -1283,8 +1399,15 @@ impl Backend {
     /// The ids of messages sent from here whose delivery changed since
     /// `since` (EmailSubmission/changes), mapped to their Message-IDs, and
     /// the new state.
-    pub fn jmap_delivery_changes(&self, a: &Account, since: &str) -> Result<Option<(Vec<String>, String)>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-report-this"));
+    pub fn jmap_delivery_changes(
+        &self,
+        a: &Account,
+        since: &str,
+    ) -> Result<Option<(Vec<String>, String)>> {
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-report-this")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         // Without a state yet: the current one, to ask from.
@@ -1315,7 +1438,11 @@ impl Backend {
     }
     /// What became of a sent message, by its Message-ID, where it went over
     /// JMAP from here.
-    pub fn delivery_of(&self, a: &Account, m: &Mail) -> Result<Option<crate::sync::jmap::SubmissionStatus>> {
+    pub fn delivery_of(
+        &self,
+        a: &Account,
+        m: &Mail,
+    ) -> Result<Option<crate::sync::jmap::SubmissionStatus>> {
         if a.provider != Provider::Jmap || m.message_id.is_empty() {
             return Ok(None);
         }
@@ -1324,7 +1451,12 @@ impl Backend {
             .preference(&format!("jmap_submissions:{}", a.id))
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
-        let bare = |id: &str| id.trim().trim_start_matches('<').trim_end_matches('>').to_ascii_lowercase();
+        let bare = |id: &str| {
+            id.trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_ascii_lowercase()
+        };
         let wanted = bare(&m.message_id);
         let Some((_, submission)) = all.iter().rev().find(|(id, _)| bare(id) == wanted) else {
             return Ok(None);
@@ -1338,14 +1470,20 @@ impl Backend {
         a: &Account,
         submission: &str,
     ) -> Result<Option<crate::sync::jmap::SubmissionStatus>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-report-this"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-report-this")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| s.submission_status(submission))
     }
     /// The account's sending identities on the JMAP server.
     pub fn jmap_identities(&self, a: &Account) -> Result<Vec<crate::sync::jmap::Identity>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-keep-identities"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-keep-identities")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         // Once read, only what changed since (Identity/changes).
@@ -1363,7 +1501,9 @@ impl Backend {
             }
             s.identities_with_state()
         })?;
-        let _ = self.store.set_preference(&key, &serde_json::to_string(&(&list, &state))?);
+        let _ = self
+            .store
+            .set_preference(&key, &serde_json::to_string(&(&list, &state))?);
         Ok(list)
     }
     /// Changes a sending identity on the JMAP server (name, Reply-To,
@@ -1374,21 +1514,30 @@ impl Backend {
         id: &str,
         change: &crate::sync::jmap::IdentityChange,
     ) -> Result<()> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-keep-identities"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-keep-identities")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| s.update_identity(id, change))
     }
     /// Adds a sending identity on the JMAP server.
     pub fn create_jmap_identity(&self, a: &Account, email: &str, name: &str) -> Result<String> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-keep-identities"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-keep-identities")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| s.create_identity(email, name))
     }
     /// Removes a sending identity from the JMAP server.
     pub fn destroy_jmap_identity(&self, a: &Account, id: &str) -> Result<()> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-keep-identities"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-keep-identities")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| s.destroy_identity(id))
@@ -1397,7 +1546,10 @@ impl Backend {
     /// across mailboxes: messages not listed here yet are fetched (listing
     /// only) and kept, and all of them returned oldest first.
     pub fn jmap_conversation(&self, a: &Account, m: &Mail) -> Result<Vec<Mail>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-servers-keep-threads"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-servers-keep-threads")
+        );
         let thread = m
             .thread_id()
             .strip_prefix("jmap:")
@@ -1406,7 +1558,10 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| {
-            let ids = s.threads(std::slice::from_ref(&thread))?.remove(&thread).unwrap_or_default();
+            let ids = s
+                .threads(std::slice::from_ref(&thread))?
+                .remove(&thread)
+                .unwrap_or_default();
             let mut out = Vec::new();
             let mut missing = Vec::new();
             for id in &ids {
@@ -1443,7 +1598,13 @@ impl Backend {
             from.provider == Provider::Jmap && a.provider == Provider::Jmap,
             t!("manage-jmap-only-jmap-accounts-copy-between-themselves")
         );
-        let same_sign_in = |x: &Account| if x.credentials_of.is_empty() { x.id.clone() } else { x.credentials_of.clone() };
+        let same_sign_in = |x: &Account| {
+            if x.credentials_of.is_empty() {
+                x.id.clone()
+            } else {
+                x.credentials_of.clone()
+            }
+        };
         ensure!(
             same_sign_in(from) == same_sign_in(a),
             t!("manage-jmap-these-accounts-dont-share-a-sign")
@@ -1460,12 +1621,16 @@ impl Backend {
             let ids = ids.clone();
             let flock = self.account_lock(&from.id);
             let _from = flock.lock().unwrap();
-            self.with_jmap(from, |s| s.blob_ids(&ids)).unwrap_or_default()
+            self.with_jmap(from, |s| s.blob_ids(&ids))
+                .unwrap_or_default()
         };
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let from_account = from.jmap_account.clone();
-        ensure!(!from_account.is_empty() || from.credentials_of.is_empty(), t!("manage-jmap-the-account-to-copy-from-isnt"));
+        ensure!(
+            !from_account.is_empty() || from.credentials_of.is_empty(),
+            t!("manage-jmap-the-account-to-copy-from-isnt")
+        );
         let copied = self.with_jmap(a, |s| {
             let from_account = if from_account.is_empty() {
                 // The sign-in's own account.
@@ -1484,7 +1649,9 @@ impl Backend {
                     let copied = s.copy_blobs(&from_account, &blobs)?;
                     let mut out = HashMap::new();
                     for (id, blob) in &from_blobs {
-                        let Some(new_blob) = copied.get(blob) else { continue };
+                        let Some(new_blob) = copied.get(blob) else {
+                            continue;
+                        };
                         let new = s.import_blob(new_blob, &[&target], &["$seen"])?;
                         out.insert(id.clone(), new);
                     }
@@ -1514,7 +1681,9 @@ impl Backend {
             let _operation = lock.lock().unwrap();
             // The start of its text, as a downloaded one shows (RFC 8621
             // §4.9: bodyValues); its preview where it has none.
-            if let Some((e, text)) = self.with_jmap(a, |s| s.parse_blob_with_text(&attachment.section, 4096))? {
+            if let Some((e, text)) =
+                self.with_jmap(a, |s| s.parse_blob_with_text(&attachment.section, 4096))?
+            {
                 let start: String = text.chars().take(600).collect();
                 return Ok(format!(
                     "From: {}\nTo: {}\nDate: {}\nSubject: {}\n\n{}",
@@ -1522,7 +1691,11 @@ impl Backend {
                     crate::sync::jmap::addresses(&e.to),
                     e.sent_at.clone().unwrap_or_default(),
                     e.subject.clone().unwrap_or_default(),
-                    if start.trim().is_empty() { e.preview.clone().unwrap_or_default() } else { start }
+                    if start.trim().is_empty() {
+                        e.preview.clone().unwrap_or_default()
+                    } else {
+                        start
+                    }
                 ));
             }
         }
@@ -1533,7 +1706,12 @@ impl Backend {
             parsed.from,
             parsed.to,
             parsed.subject,
-            parsed.body.unwrap_or_default().chars().take(600).collect::<String>()
+            parsed
+                .body
+                .unwrap_or_default()
+                .chars()
+                .take(600)
+                .collect::<String>()
         ))
     }
 
@@ -1633,7 +1811,8 @@ impl Backend {
                     break false;
                 }
             };
-            let listed: std::collections::HashSet<&str> = on_server.iter().map(String::as_str).collect();
+            let listed: std::collections::HashSet<&str> =
+                on_server.iter().map(String::as_str).collect();
             let mut changed = 0;
             let mut locals = self.store.drafts(&a.id)?;
             // Copies gone from the server (sent or deleted elsewhere):
@@ -1776,8 +1955,16 @@ impl Backend {
     /// folders inside it go with it.
     // Backend-only until the UI calls it: moving a JMAP folder under another (Mailbox/set parentId).
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn move_folder_jmap(&self, a: &Account, name: &str, parent: Option<&str>) -> Result<FolderChange> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-folders-are-moved-this"));
+    pub fn move_folder_jmap(
+        &self,
+        a: &Account,
+        name: &str,
+        parent: Option<&str>,
+    ) -> Result<FolderChange> {
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-folders-are-moved-this")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let change = self.with_jmap(a, |s| {
@@ -1791,7 +1978,10 @@ impl Backend {
                         t!("manage-jmap-a-folder-cant-go-inside-itself")
                     );
                     ensure!(
-                        before.iter().find(|x| x.id == pid).is_none_or(|x| x.nestable),
+                        before
+                            .iter()
+                            .find(|x| x.id == pid)
+                            .is_none_or(|x| x.nestable),
                         t!("manage-jmap-you-may-not-make-folders-inside", folder = p)
                     );
                     Some(pid)
@@ -1824,11 +2014,17 @@ impl Backend {
     // Backend-only until the UI calls it: subscribing to a JMAP folder (Mailbox isSubscribed).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn subscribe_folder_jmap(&self, a: &Account, name: &str, subscribed: bool) -> Result<()> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-folders-are-subscribed-to"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-folders-are-subscribed-to")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| {
-            let id = mailbox_id(&self.jmap_places(a, s, false)?, &Mailbox::Remote(name.to_owned()))?;
+            let id = mailbox_id(
+                &self.jmap_places(a, s, false)?,
+                &Mailbox::Remote(name.to_owned()),
+            )?;
             s.subscribe_mailbox(&id, subscribed)
         })
     }
@@ -1838,7 +2034,10 @@ impl Backend {
     // Backend-only until the UI calls it: listing subscribed JMAP folders (Mailbox/query, Mailbox/queryChanges).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn subscribed_folders_jmap(&self, a: &Account) -> Result<Vec<String>> {
-        ensure!(a.provider == Provider::Jmap, t!("manage-jmap-only-jmap-folders-are-listed-this"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-jmap-only-jmap-folders-are-listed-this")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let key = format!("jmap_subscribed:{}", a.id);
@@ -1852,7 +2051,11 @@ impl Backend {
                 && !since.is_empty()
                 && let Some(c) = s.mailbox_query_changes(filter.clone(), since)?
             {
-                let mut ids: Vec<String> = ids.iter().filter(|i| !c.removed.contains(i)).cloned().collect();
+                let mut ids: Vec<String> = ids
+                    .iter()
+                    .filter(|i| !c.removed.contains(i))
+                    .cloned()
+                    .collect();
                 let mut added = c.added.clone();
                 added.sort_by_key(|(_, at)| *at);
                 for (id, at) in added {
@@ -1863,7 +2066,9 @@ impl Backend {
             }
             s.query_mailboxes(filter.clone(), true)
         })?;
-        let _ = self.store.set_preference(&key, &serde_json::to_string(&(&ids, &state))?);
+        let _ = self
+            .store
+            .set_preference(&key, &serde_json::to_string(&(&ids, &state))?);
         let places = self.with_jmap(a, |s| self.jmap_places(a, s, false))?;
         Ok(ids
             .iter()
@@ -2051,7 +2256,11 @@ impl Backend {
         Ok(Some(id))
     }
     /// The notes in Picacho's mailbox (found by the server), by email id.
-    pub(super) fn read_notes_jmap(&self, a: &Account, kind: &str) -> Result<super::notes::NoteSources> {
+    pub(super) fn read_notes_jmap(
+        &self,
+        a: &Account,
+        kind: &str,
+    ) -> Result<super::notes::NoteSources> {
         self.with_jmap(a, |s| {
             let Some(mailbox) = self.picacho_mailbox(a, s, false)? else {
                 return Ok(None);

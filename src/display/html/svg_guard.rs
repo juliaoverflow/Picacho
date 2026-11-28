@@ -64,11 +64,27 @@ pub(crate) fn resource(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
 }
 
 /// Whether `text` may be an SVG document (as usvg would read it): an
-/// `<svg` tag anywhere in it.
+/// `<svg` tag anywhere in it, or any XML usvg's parser reads, whatever
+/// its root is called. usvg goes by the root's namespace, not its name as
+/// written: `<s:svg xmlns:s="http://www.w3.org/2000/svg">` is an SVG too,
+/// and looking for `<svg` alone let such a one through unchecked. Checking
+/// XML that isn't an SVG costs a parse and finds nothing to refuse.
 fn looks_like_svg(text: &str) -> bool {
-    text.as_bytes()
+    if text
+        .as_bytes()
         .windows(4)
         .any(|w| w.eq_ignore_ascii_case(b"<svg"))
+    {
+        return true;
+    }
+    if !text.contains('<') {
+        return false;
+    }
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    roxmltree::Document::parse_with_options(text, options).is_ok()
 }
 
 /// Whether the SVG document `bytes` names no picture but those allowed
@@ -93,11 +109,10 @@ fn document_safe(bytes: &[u8], depth: usize, names_ignored: bool) -> bool {
     doc.descendants()
         .filter(|n| n.is_element() && loads_image(n.tag_name().name()))
         .all(|n| {
-            n.attributes()
-                .filter(|a| a.name() == "href")
-                .all(|a| {
-                    (names_ignored && !is_data_url(a.value())) || href_allowed_with(a.value(), depth, names_ignored)
-                })
+            n.attributes().filter(|a| a.name() == "href").all(|a| {
+                (names_ignored && !is_data_url(a.value()))
+                    || href_allowed_with(a.value(), depth, names_ignored)
+            })
         })
 }
 
@@ -110,7 +125,9 @@ pub(crate) fn href_allowed(href: &str, depth: usize) -> bool {
 }
 
 fn is_data_url(href: &str) -> bool {
-    href.trim().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+    href.trim()
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
 }
 
 fn href_allowed_with(href: &str, depth: usize, names_ignored: bool) -> bool {
@@ -134,14 +151,40 @@ fn href_allowed_with(href: &str, depth: usize, names_ignored: bool) -> bool {
     if svg || std::str::from_utf8(&bytes).is_ok_and(looks_like_svg) {
         return depth < MAX_DEPTH && document_safe(&bytes, depth + 1, names_ignored);
     }
-    // A raster image: usvg knows PNG, JPEG, GIF and WebP by their bytes;
-    // anything else it drops.
-    image::ImageReader::new(std::io::Cursor::new(&bytes))
+    // A raster image: usvg knows PNG, JPEG, GIF and WebP by their bytes.
+    // Anything else it reads as an SVG, whatever the data says it is: so
+    // checked as one, or refused if it can't be (deeper than allowed).
+    match image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .ok()
         .filter(|r| r.format().is_some())
-        .and_then(|r| r.into_dimensions().ok())
-        .is_none_or(|(w, h)| u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS)
+    {
+        Some(reader) => reader
+            .into_dimensions()
+            .is_ok_and(|(w, h)| u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS),
+        None => depth < MAX_DEPTH && document_safe(&bytes, depth + 1, names_ignored),
+    }
+}
+
+/// Whether usvg may be handed `bytes`, a `data:` URL's content it is
+/// about to read as a picture (its data resolver, wrapped): not gzip
+/// (usvg inflates to the end), within `MAX_SVG_BYTES`, and a raster image
+/// of at most `MAX_IMAGE_PIXELS`. What `attachment` checked before usvg
+/// began, checked again as usvg goes, whatever it was written as.
+pub(crate) fn data_allowed(bytes: &[u8]) -> bool {
+    if gzipped(bytes) || bytes.len() > MAX_SVG_BYTES {
+        return false;
+    }
+    match image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .filter(|r| r.format().is_some())
+    {
+        Some(reader) => reader
+            .into_dimensions()
+            .is_ok_and(|(w, h)| u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS),
+        None => document_safe(bytes, MAX_DEPTH - 1, true),
+    }
 }
 
 /// An attachment's SVG as the preview's usvg may read it: inflated if gzip
@@ -193,6 +236,19 @@ mod tests {
         assert!(resource(fe.as_bytes()).is_none());
     }
 
+    /// An SVG whose root is written with a namespace prefix is an SVG all
+    /// the same, to usvg: checked as one.
+    #[test]
+    fn prefixed_svgs_are_checked_too() {
+        let svg = r#"<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink"><s:image x:href="/etc/passwd"/></s:svg>"#;
+        assert!(resource(svg.as_bytes()).is_none());
+        // Inside another as data a picture can't be told from: refused
+        // unless it is a safe SVG.
+        let b64 = base64::engine::general_purpose::STANDARD.encode(svg);
+        assert!(!href_allowed(&format!("data:text/plain;base64,{b64}"), 0));
+        assert!(!data_allowed(&gzip(b"<svg/>")));
+    }
+
     #[test]
     fn pictures_inside_are_kept() {
         let png = {
@@ -211,9 +267,15 @@ mod tests {
         // An SVG inside naming a file is refused, as the outer one would be.
         let inner = r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/passwd"/></svg>"#;
         let inner = base64::engine::general_purpose::STANDARD.encode(inner);
-        assert!(!href_allowed(&format!("data:image/svg+xml;base64,{inner}"), 0));
+        assert!(!href_allowed(
+            &format!("data:image/svg+xml;base64,{inner}"),
+            0
+        ));
         // Not an SVG: as it was.
-        assert!(matches!(resource(b"body { color: red }"), Some(Cow::Borrowed(_))));
+        assert!(matches!(
+            resource(b"body { color: red }"),
+            Some(Cow::Borrowed(_))
+        ));
     }
 
     #[test]

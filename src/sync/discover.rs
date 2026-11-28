@@ -103,7 +103,8 @@ pub fn discover(email: &str) -> Option<Settings> {
     }
     let domain = domain.as_str();
     std::thread::scope(|s| {
-        let srv = s.spawn(|| jmap_srv(domain));
+        let srv =
+            s.spawn(|| crate::sync::auth::srv(&format!("_jmap._tcp.{domain}")).unwrap_or_default());
         let well_known = s.spawn(|| jmap_well_known(domain));
         let direct = [
             format!("https://autoconfig.{domain}/mail/config-v1.1.xml"),
@@ -114,48 +115,67 @@ pub fn discover(email: &str) -> Option<Settings> {
         let mx = s.spawn(|| mx_host(domain));
         let mail_srv = s.spawn(|| mail_srv(domain));
         let autodiscover = s.spawn(|| autodiscover(email, domain));
-        // The domain names its JMAP server, in the domain: that is what it
-        // wants used. One elsewhere waits until the HTTPS sources are asked.
-        let srv = srv.join().ok().flatten();
-        if let Some(found) = srv
-            .as_ref()
-            .filter(|f| in_domain(&f.incoming_host, domain))
-        {
-            return Some(found.clone());
-        }
-        for job in direct {
-            if let Ok(Some(found)) = job.join() {
-                return Some(found);
-            }
-        }
+        let mut configs: Vec<Step<'_>> = direct
+            .into_iter()
+            .map(|job| Box::new(move || job.join().ok().flatten()) as Step<'_>)
+            .collect();
         // The domain's own SRV records for mail (RFC 6186).
-        if let Ok(Some(found)) = mail_srv.join() {
-            return Some(found);
-        }
+        configs.push(Box::new(|| mail_srv.join().ok().flatten()));
         // Exchange's Autodiscover, for domains whose servers run it.
-        if let Ok(Some(found)) = autodiscover.join() {
-            return Some(found);
-        }
-        if let Ok(Some(mx)) = mx.join() {
-            if let Some(found) = known_mx(&mx) {
-                return Some(found);
-            }
-            for base in base_domains(&mx) {
-                if base != domain
-                    && let Some(found) = fetch_config(&ispdb(&base), email)
-                {
-                    return Some(found);
-                }
-            }
-        }
-        if let Some(found) = srv {
-            return Some(found);
-        }
-        if let Ok(Some(found)) = well_known.join() {
-            return Some(found);
-        }
-        probe(domain)
+        configs.push(Box::new(|| autodiscover.join().ok().flatten()));
+        configs.push(Box::new(|| {
+            let mx = mx.join().ok().flatten()?;
+            known_mx(&mx).or_else(|| {
+                base_domains(&mx)
+                    .into_iter()
+                    .filter(|base| base != domain)
+                    .find_map(|base| fetch_config(&ispdb(&base), email))
+            })
+        }));
+        choose(
+            domain,
+            Sources {
+                jmap_srv: Box::new(|| srv.join().unwrap_or_default()),
+                configs,
+                jmap_well_known: Box::new(|| well_known.join().ok().flatten()),
+                probe: Box::new(|| probe(domain)),
+            },
+        )
     })
+}
+
+/// One way of finding the servers, asked when its turn comes.
+type Step<'a> = Box<dyn FnOnce() -> Option<Settings> + 'a>;
+
+/// What discovery asks, in [`choose`]'s order.
+struct Sources<'a> {
+    /// The `_jmap._tcp` SRV targets, in order.
+    jmap_srv: Box<dyn FnOnce() -> Vec<(String, u16)> + 'a>,
+    /// Autoconfig, the ISPDB, mail SRV records, Autodiscover and MX records.
+    configs: Vec<Step<'a>>,
+    /// The domain's own `https://<domain>/.well-known/jmap`.
+    jmap_well_known: Step<'a>,
+    /// Common host names, tried last.
+    probe: Step<'a>,
+}
+
+/// The servers the first source that knows them names. A JMAP SRV target
+/// in the domain comes first: that is the server the domain wants used. One
+/// outside it is never used: DNS answers aren't authenticated, so it could
+/// be anyone's, and the password would go there with the first request (a
+/// valid certificate only proves the host is itself, not that the domain
+/// delegated to it). Such a server can still be entered by hand. The
+/// domain's HTTPS sources, which do speak for it, come next.
+fn choose(domain: &str, sources: Sources<'_>) -> Option<Settings> {
+    if let Some(found) = jmap_srv(domain, (sources.jmap_srv)()) {
+        return Some(found);
+    }
+    for step in sources.configs {
+        if let Some(found) = step() {
+            return Some(found);
+        }
+    }
+    (sources.jmap_well_known)().or_else(sources.probe)
 }
 
 /// Whether `host` is `domain` or a host under it.
@@ -164,12 +184,12 @@ pub(crate) fn in_domain(host: &str, domain: &str) -> bool {
     host == domain || host.ends_with(&format!(".{domain}"))
 }
 
-/// The JMAP server a domain's `_jmap._tcp` SRV record names.
-fn jmap_srv(domain: &str) -> Option<Settings> {
-    let (host, port) = crate::sync::auth::srv(&format!("_jmap._tcp.{domain}"))
-        .ok()?
+/// The JMAP server a domain's `_jmap._tcp` SRV records name: the first
+/// target in the domain itself, as for [`mail_srv`] (RFC 6186 §6).
+fn jmap_srv(domain: &str, records: Vec<(String, u16)>) -> Option<Settings> {
+    let (host, port) = records
         .into_iter()
-        .next()?;
+        .find(|(host, _)| in_domain(host, domain))?;
     Some(Settings::jmap(&host, port))
 }
 
@@ -255,7 +275,13 @@ fn jmap_answer(
         301 | 302 | 307 | 308 => {
             let base = url::Url::parse(&format!("https://{domain}/.well-known/jmap")).ok()?;
             let next = base.join(location?).ok()?;
-            (next.scheme() == "https" && next.path().contains("jmap")).then(|| {
+            // Only within the domain's registrable domain, as sign-in
+            // follows the session's redirects: anything answering for the
+            // domain's web server could otherwise send the password anywhere.
+            (next.scheme() == "https"
+                && next.path().contains("jmap")
+                && crate::sync::jmap::session_redirect_allowed(&base, &next).is_ok())
+            .then(|| {
                 Settings::jmap(
                     next.host_str().unwrap_or(domain),
                     next.port().unwrap_or(443),
@@ -333,13 +359,20 @@ fn fetch_config(url: &str, email: &str) -> Option<Settings> {
     let client = reqwest::blocking::Client::builder()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::limited(3))
+        // Never to this computer or its network, by name, address or
+        // redirect: the addresses come from the domain typed and its DNS.
+        .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
+        .redirect(crate::sync::public_net::public_redirects(3))
         // A redirect to plain http would let anyone on the network choose
         // the servers (and the single sign-on) the account is set up with.
         .https_only(true)
         .build()
         .ok()?;
-    let response = client.get(url).send().ok()?;
+    let parsed = url::Url::parse(url).ok()?;
+    if crate::sync::public_net::reaches_inside(&parsed) {
+        return None;
+    }
+    let response = client.get(parsed).send().ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -396,8 +429,11 @@ pub fn parse_config(xml: &str, email: &str) -> Option<Settings> {
         };
         if better {
             let methods = authentications(server);
-            oauth_only = !methods.is_empty() && methods.iter().all(|a| a.eq_ignore_ascii_case("OAuth2"));
-            let username = text(server, "username").map(|u| fill(&u)).filter(|u| !u.is_empty());
+            oauth_only =
+                !methods.is_empty() && methods.iter().all(|a| a.eq_ignore_ascii_case("OAuth2"));
+            let username = text(server, "username")
+                .map(|u| fill(&u))
+                .filter(|u| !u.is_empty());
             incoming = Some((kind, host, port, starttls, username));
         }
     }
@@ -477,10 +513,16 @@ fn sso_of(root: roxmltree::Node<'_, '_>) -> Option<crate::manage::model::Sso> {
         issuer.clone()
     } else if let Some(auth) = auth.filter(|a| a.host_str() == Some(issuer.as_str())) {
         let path = auth.path();
-        let base = ["/protocol/openid-connect/", "/oauth2/", "/oauth/", "/connect/", "/application/o/"]
-            .iter()
-            .find_map(|marker| path.find(marker).map(|i| &path[..i]))
-            .unwrap_or("");
+        let base = [
+            "/protocol/openid-connect/",
+            "/oauth2/",
+            "/oauth/",
+            "/connect/",
+            "/application/o/",
+        ]
+        .iter()
+        .find_map(|marker| path.find(marker).map(|i| &path[..i]))
+        .unwrap_or("");
         format!("https://{issuer}{base}")
     } else {
         format!("https://{issuer}")
@@ -488,7 +530,11 @@ fn sso_of(root: roxmltree::Node<'_, '_>) -> Option<crate::manage::model::Sso> {
     let parsed = url::Url::parse(&issuer).ok()?;
     (parsed.scheme() == "https" && parsed.host_str().is_some()).then(|| crate::manage::model::Sso {
         issuer: issuer.trim_end_matches('/').to_owned(),
-        scope: text(block, "scope").unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" "),
+        scope: text(block, "scope")
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
     })
 }
 /// The child elements of `node` named `name`.
@@ -499,7 +545,10 @@ fn children<'a, 'input>(
     node.children()
         .filter(move |n| n.is_element() && n.tag_name().name() == name)
 }
-fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &'static str) -> Option<roxmltree::Node<'a, 'input>> {
+fn child<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    name: &'static str,
+) -> Option<roxmltree::Node<'a, 'input>> {
     children(node, name).next()
 }
 /// The text of `node`'s child `name`, trimmed: its text and CDATA, with
@@ -595,17 +644,23 @@ pub fn parse_autodiscover(xml: &str, email: &str) -> Option<Settings> {
     let account = doc
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "Account")?;
-    if child(account, "AccountType").is_some_and(|_| text(account, "AccountType").as_deref() != Some("email")) {
+    if child(account, "AccountType")
+        .is_some_and(|_| text(account, "AccountType").as_deref() != Some("email"))
+    {
         return None;
     }
     // (kind, host, port, starttls, login name)
     let mut incoming: Option<(Provider, String, u16, bool, Option<String>)> = None;
     let mut smtp: Option<(String, u16, bool)> = None;
     for protocol in children(account, "Protocol") {
-        let Some(kind) = text(protocol, "Type") else { continue };
+        let Some(kind) = text(protocol, "Type") else {
+            continue;
+        };
         let (Some(host), Some(port)) = (
             text(protocol, "Server").map(|h| h.trim_end_matches('.').to_ascii_lowercase()),
-            text(protocol, "Port").and_then(|p| p.parse::<u16>().ok()).filter(|p| *p > 0),
+            text(protocol, "Port")
+                .and_then(|p| p.parse::<u16>().ok())
+                .filter(|p| *p > 0),
         ) else {
             continue;
         };
@@ -624,24 +679,27 @@ pub fn parse_autodiscover(xml: &str, email: &str) -> Option<Settings> {
         let rank = |kind: Provider, starttls: bool| (!starttls, kind == Provider::Imap);
         match kind.to_ascii_uppercase().as_str() {
             k @ ("IMAP" | "POP3") => {
-                let kind = if k == "IMAP" { Provider::Imap } else { Provider::Pop3 };
-                if incoming
-                    .as_ref()
-                    .is_none_or(|(existing, _, _, tls, _)| rank(kind, !implicit) > rank(*existing, *tls))
-                {
+                let kind = if k == "IMAP" {
+                    Provider::Imap
+                } else {
+                    Provider::Pop3
+                };
+                if incoming.as_ref().is_none_or(|(existing, _, _, tls, _)| {
+                    rank(kind, !implicit) > rank(*existing, *tls)
+                }) {
                     incoming = Some((kind, host, port, !implicit, login));
                 }
             }
-            "SMTP" => {
-                if smtp.as_ref().is_none_or(|(.., tls)| implicit && !*tls) {
-                    smtp = Some((host, port, implicit));
-                }
+            "SMTP" if smtp.as_ref().is_none_or(|(.., tls)| implicit && !*tls) => {
+                smtp = Some((host, port, implicit));
             }
             _ => {}
         }
     }
-    let ((provider, incoming_host, incoming_port, incoming_starttls, login), (smtp_host, smtp_port, smtp_tls)) =
-        (incoming?, smtp?);
+    let (
+        (provider, incoming_host, incoming_port, incoming_starttls, login),
+        (smtp_host, smtp_port, smtp_tls),
+    ) = (incoming?, smtp?);
     Some(Settings {
         provider,
         incoming_host,
@@ -803,10 +861,19 @@ mod tests {
         assert_eq!(parse_config("<html>not found</html>", "x.com"), None);
         // Only STARTTLS offered: taken, and marked so.
         let only = FASTMAIL
-            .replace("<port>993</port>\n      <socketType>SSL</socketType>", "<port>143</port><socketType>STARTTLS</socketType>")
-            .replace("<port>995</port><socketType>SSL</socketType>", "<port>110</port><socketType>plain</socketType>");
+            .replace(
+                "<port>993</port>\n      <socketType>SSL</socketType>",
+                "<port>143</port><socketType>STARTTLS</socketType>",
+            )
+            .replace(
+                "<port>995</port><socketType>SSL</socketType>",
+                "<port>110</port><socketType>plain</socketType>",
+            );
         let found = parse_config(&only, "a@fastmail.com").unwrap();
-        assert_eq!((found.provider, found.incoming_port, found.incoming_starttls), (Provider::Imap, 143, true));
+        assert_eq!(
+            (found.provider, found.incoming_port, found.incoming_starttls),
+            (Provider::Imap, 143, true)
+        );
     }
 
     #[test]
@@ -838,13 +905,31 @@ mod tests {
             "<authentication>OAuth2</authentication><authentication>password-cleartext</authentication></incomingServer>",
         );
         assert_ne!(both, config);
-        assert!(parse_config(&both, "ana@example.edu").unwrap().sso.is_none());
+        assert!(
+            parse_config(&both, "ana@example.edu")
+                .unwrap()
+                .sso
+                .is_none()
+        );
         // An issuer over plain http is ignored.
-        let plain = config.replace("<issuer>login.example.edu</issuer>", "<issuer>http://login.example.edu</issuer>");
-        assert!(parse_config(&plain, "ana@example.edu").unwrap().sso.is_none());
+        let plain = config.replace(
+            "<issuer>login.example.edu</issuer>",
+            "<issuer>http://login.example.edu</issuer>",
+        );
+        assert!(
+            parse_config(&plain, "ana@example.edu")
+                .unwrap()
+                .sso
+                .is_none()
+        );
         // Gmail's own sign-in isn't an organization's.
         let gmail = config.replace("imap.example.edu", "imap.gmail.com");
-        assert!(parse_config(&gmail, "ana@example.edu").unwrap().sso.is_none());
+        assert!(
+            parse_config(&gmail, "ana@example.edu")
+                .unwrap()
+                .sso
+                .is_none()
+        );
     }
 
     /// A real XML parser: comments, CDATA and entities, and placeholders in
@@ -875,23 +960,45 @@ mod tests {
 </clientConfig>"#;
         let found = parse_config(config, "Ana.B@Example.org").unwrap();
         assert_eq!(found.incoming_host, "imap.example.org");
-        assert_eq!((found.smtp_host.as_str(), found.smtp_port), ("smtp.example.org", 465));
+        assert_eq!(
+            (found.smtp_host.as_str(), found.smtp_port),
+            ("smtp.example.org", 465)
+        );
         assert_eq!(found.username.as_deref(), Some("Ana.B"));
         // A user name that is the address itself is no different name.
         let address = config.replace("%EMAILLOCALPART%", "%EMAILADDRESS%");
-        assert_eq!(parse_config(&address, "ana@example.org").unwrap().username, None);
+        assert_eq!(
+            parse_config(&address, "ana@example.org").unwrap().username,
+            None
+        );
         let fixed = config.replace("%EMAILLOCALPART%", "%EMAILLOCALPART%-mail@%EMAILDOMAIN%");
-        assert_eq!(parse_config(&fixed, "ana@example.org").unwrap().username.as_deref(), Some("ana-mail@example.org"));
+        assert_eq!(
+            parse_config(&fixed, "ana@example.org")
+                .unwrap()
+                .username
+                .as_deref(),
+            Some("ana-mail@example.org")
+        );
         // Not XML, or not an autoconfig document.
-        assert_eq!(parse_config("<clientConfig><emailProvider>", "a@example.org"), None);
-        assert_eq!(parse_config("<html><body>config</body></html>", "a@example.org"), None);
+        assert_eq!(
+            parse_config("<clientConfig><emailProvider>", "a@example.org"),
+            None
+        );
+        assert_eq!(
+            parse_config("<html><body>config</body></html>", "a@example.org"),
+            None
+        );
         // Entities expanding without end are refused, not expanded.
         let bomb = format!(
             r#"<?xml version="1.0"?><!DOCTYPE c [<!ENTITY a "aaaaaaaaaa">{}]><clientConfig>&j;</clientConfig>"#,
             (b'b'..=b'j')
                 .map(|c| {
                     let prev = (c - 1) as char;
-                    format!(r#"<!ENTITY {} "{}">"#, c as char, format!("&{prev};").repeat(10))
+                    format!(
+                        r#"<!ENTITY {} "{}">"#,
+                        c as char,
+                        format!("&{prev};").repeat(10)
+                    )
                 })
                 .collect::<String>()
         );
@@ -918,28 +1025,61 @@ mod tests {
 </Autodiscover>"#;
         let found = parse_autodiscover(answer, "ana@example.com").unwrap();
         assert_eq!(found.provider, Provider::Imap);
-        assert_eq!((found.incoming_host.as_str(), found.incoming_port, found.incoming_starttls), ("mail.example.com", 993, false));
-        assert_eq!((found.smtp_host.as_str(), found.smtp_port, found.smtp_tls), ("smtp.example.com", 587, Some(false)));
+        assert_eq!(
+            (
+                found.incoming_host.as_str(),
+                found.incoming_port,
+                found.incoming_starttls
+            ),
+            ("mail.example.com", 993, false)
+        );
+        assert_eq!(
+            (found.smtp_host.as_str(), found.smtp_port, found.smtp_tls),
+            ("smtp.example.com", 587, Some(false))
+        );
         assert_eq!(found.username.as_deref(), Some("EXAMPLE\\ana"));
         // Plain only: nothing usable.
-        let plain = answer.replace("<Port>993</Port><SSL>on</SSL>", "<Port>143</Port><SSL>off</SSL>").replace("<Port>995</Port><SSL>on</SSL>", "<Port>110</Port><SSL>off</SSL>");
+        let plain = answer
+            .replace(
+                "<Port>993</Port><SSL>on</SSL>",
+                "<Port>143</Port><SSL>off</SSL>",
+            )
+            .replace(
+                "<Port>995</Port><SSL>on</SSL>",
+                "<Port>110</Port><SSL>off</SSL>",
+            );
         assert_eq!(parse_autodiscover(&plain, "ana@example.com"), None);
         // A redirect isn't settings.
         let redirect = r#"<Autodiscover><Response><Account><AccountType>email</AccountType><Action>redirectAddr</Action><RedirectAddr>x@elsewhere.example</RedirectAddr></Account></Response></Autodiscover>"#;
         assert_eq!(parse_autodiscover(redirect, "ana@example.com"), None);
         // The request names the address, escaped.
-        assert!(autodiscover_request("a&b@example.com").contains("<EMailAddress>a&amp;b@example.com</EMailAddress>"));
+        assert!(
+            autodiscover_request("a&b@example.com")
+                .contains("<EMailAddress>a&amp;b@example.com</EMailAddress>")
+        );
     }
 
     /// RFC 5890: international domains in their ASCII form.
     #[test]
     fn international_domains_are_accepted_as_a_labels() {
-        assert_eq!(domain("jörg@Bücher.example"), Some("xn--bcher-kva.example".into()));
-        assert_eq!(domain("a@xn--bcher-kva.example."), Some("xn--bcher-kva.example".into()));
-        assert_eq!(domain("a@例え.テスト"), Some("xn--r8jz45g.xn--zckzah".into()));
+        assert_eq!(
+            domain("jörg@Bücher.example"),
+            Some("xn--bcher-kva.example".into())
+        );
+        assert_eq!(
+            domain("a@xn--bcher-kva.example."),
+            Some("xn--bcher-kva.example".into())
+        );
+        assert_eq!(
+            domain("a@例え.テスト"),
+            Some("xn--r8jz45g.xn--zckzah".into())
+        );
         assert_eq!(domain("a@exa mple.com"), None);
         assert_eq!(domain("a@-bad-.com"), None);
-        assert_eq!(substitute("imap.%EMAILDOMAIN%", "j@Bücher.example"), "imap.xn--bcher-kva.example");
+        assert_eq!(
+            substitute("imap.%EMAILDOMAIN%", "j@Bücher.example"),
+            "imap.xn--bcher-kva.example"
+        );
     }
 
     #[test]
@@ -985,6 +1125,20 @@ mod tests {
         assert!(in_domain("example.com", "example.com"));
         assert!(!in_domain("example.com.evil.net", "example.com"));
         assert!(!in_domain("notexample.com", "example.com"));
+        assert_eq!(
+            jmap_srv(
+                "example.com",
+                vec![
+                    ("jmap.evil.net".into(), 443),
+                    ("jmap.example.com.".into(), 8443)
+                ]
+            ),
+            Some(Settings::jmap("jmap.example.com.", 8443))
+        );
+        assert_eq!(
+            jmap_srv("example.com", vec![("jmap.evil.net".into(), 443)]),
+            None
+        );
         // A session that wants credentials, or a redirect to one.
         assert_eq!(
             jmap_answer("mail.example.com", 401, Some("Basic realm=\"jmap\""), None),
@@ -1006,6 +1160,69 @@ mod tests {
             None
         );
         assert_eq!(jmap_answer("example.com", 404, None, None), None);
+    }
+
+    fn sources<'a>(
+        srv: &[(&str, u16)],
+        configs: Vec<Option<Settings>>,
+        well_known: Option<Settings>,
+    ) -> Sources<'a> {
+        let srv: Vec<_> = srv.iter().map(|(h, p)| (h.to_string(), *p)).collect();
+        Sources {
+            jmap_srv: Box::new(move || srv),
+            configs: configs
+                .into_iter()
+                .map(|c| Box::new(move || c) as Step<'a>)
+                .collect(),
+            jmap_well_known: Box::new(move || well_known),
+            probe: Box::new(|| None),
+        }
+    }
+
+    #[test]
+    fn out_of_domain_jmap_srv_never_gets_the_password() {
+        let own = Settings::jmap("example.com", 443);
+        // The domain's own HTTPS answer wins over an SRV target elsewhere.
+        assert_eq!(
+            choose(
+                "example.com",
+                sources(
+                    &[("jmap.evil.net", 443)],
+                    vec![None, None],
+                    Some(own.clone())
+                )
+            ),
+            Some(own)
+        );
+        // With nothing else found, the target elsewhere still isn't used.
+        assert_eq!(
+            choose(
+                "example.com",
+                sources(&[("jmap.evil.net", 443)], vec![None], None)
+            ),
+            None
+        );
+        // One in the domain comes first.
+        let srv = Settings::jmap("jmap.example.com", 443);
+        let config = Settings::jmap("other.example.com", 443);
+        assert_eq!(
+            choose(
+                "example.com",
+                sources(
+                    &[("jmap.example.com", 443)],
+                    vec![Some(config.clone())],
+                    None
+                )
+            ),
+            Some(srv)
+        );
+        assert_eq!(
+            choose(
+                "example.com",
+                sources(&[("jmap.evil.net", 443)], vec![Some(config.clone())], None)
+            ),
+            Some(config)
+        );
     }
 }
 

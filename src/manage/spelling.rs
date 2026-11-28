@@ -61,9 +61,12 @@ impl Spelling {
             return;
         }
         if let Ok(text) = std::fs::read_to_string(&path) {
-            personal
-                .words
-                .extend(text.lines().map(str::trim).filter(|w| !w.is_empty()).map(str::to_owned));
+            personal.words.extend(
+                text.lines()
+                    .map(str::trim)
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_owned),
+            );
         }
         personal.path = Some(path);
     }
@@ -71,11 +74,18 @@ impl Spelling {
     /// learned or ignored. Never for what isn't a word to check (numbers,
     /// addresses, all capitals).
     pub fn misspelled(&self, word: &str) -> bool {
-        let Some(speller) = &self.speller else { return false };
+        let Some(speller) = &self.speller else {
+            return false;
+        };
         if !checkable(word) {
             return false;
         }
-        if self.personal.lock().unwrap_or_else(|e| e.into_inner()).words.contains(word)
+        if self
+            .personal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .words
+            .contains(word)
             || self.ignored.lock().unwrap().contains(word)
         {
             return false;
@@ -92,7 +102,9 @@ impl Spelling {
         !ok
     }
     pub fn suggest(&self, word: &str) -> Vec<String> {
-        let Some(speller) = &self.speller else { return vec![] };
+        let Some(speller) = &self.speller else {
+            return vec![];
+        };
         let mut out = speller.suggest(word);
         out.dedup();
         out.truncate(6);
@@ -128,8 +140,14 @@ impl Spelling {
 pub fn checkable(word: &str) -> bool {
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
     letters > 1
-        && word.chars().all(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-'))
-        && !(word.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase) && letters <= 6)
+        && word
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-'))
+        && !(word
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .all(char::is_uppercase)
+            && letters <= 6)
 }
 
 /// The words of `text` worth checking, as byte ranges.
@@ -141,12 +159,21 @@ pub fn words(text: &str) -> Vec<std::ops::Range<usize>> {
         // Inside an address or a path, it isn't a word.
         let before = text[..i].chars().next_back();
         let after = text[range.end..].chars().next();
-        let joined = |c: Option<char>| c.is_some_and(|c| matches!(c, '@' | '/' | '\\' | '.' | '_' | ':' | '#') || c.is_ascii_digit());
+        let joined = |c: Option<char>| {
+            c.is_some_and(|c| {
+                matches!(c, '@' | '/' | '\\' | '.' | '_' | ':' | '#') || c.is_ascii_digit()
+            })
+        };
         if joined(before) && !matches!(before, Some('.')) || joined(after) && after != Some('.') {
             continue;
         }
         // "e.g." and file names: a dot followed by a letter.
-        if after == Some('.') && text[range.end + 1..].chars().next().is_some_and(char::is_alphanumeric) {
+        if after == Some('.')
+            && text[range.end + 1..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric)
+        {
             continue;
         }
         out.push(range);
@@ -185,7 +212,11 @@ fn platform() -> Option<Arc<dyn Speller>> {
     windows_speller::System::new().map(|s| Arc::new(s) as Arc<dyn Speller>)
 }
 
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios")), not(test)))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios")),
+    not(test)
+))]
 fn platform() -> Option<Arc<dyn Speller>> {
     hunspell::Dictionaries::installed().map(|d| Arc::new(d) as Arc<dyn Speller>)
 }
@@ -211,10 +242,16 @@ mod mac {
             let checker = NSSpellChecker::sharedSpellChecker();
             let text = NSString::from_str(word);
             let range = NSRange::new(0, text.length());
-            let Some(guesses) = checker.guessesForWordRange_inString_language_inSpellDocumentWithTag(range, &text, None, 0) else {
+            let Some(guesses) = checker
+                .guessesForWordRange_inString_language_inSpellDocumentWithTag(
+                    range, &text, None, 0,
+                )
+            else {
                 return vec![];
             };
-            (0..guesses.count()).map(|i| guesses.objectAtIndex(i).to_string()).collect()
+            (0..guesses.count())
+                .map(|i| guesses.objectAtIndex(i).to_string())
+                .collect()
         }
         fn learn(&self, word: &str) {
             NSSpellChecker::sharedSpellChecker().learnWord(&NSString::from_str(word));
@@ -229,12 +266,15 @@ mod mac {
 /// may only be called from the thread that made them: one thread of their
 /// own makes them and answers every question, in turn, over a channel. They
 /// never leave it, and composers on any thread just wait for its answer.
+// Used by `system_checker`, which tests don't build.
 #[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
 mod windows_speller {
     use std::sync::{Mutex, mpsc};
     use windows::Win32::Globalization::{ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory};
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
     use windows::core::{HSTRING, PCWSTR};
 
@@ -281,24 +321,35 @@ mod windows_speller {
                     }
                 })
                 .ok()?;
-            ready.recv().unwrap_or(false).then(|| System { asks: Mutex::new(asks) })
+            ready.recv().unwrap_or(false).then(|| System {
+                asks: Mutex::new(asks),
+            })
         }
         fn ask(&self, ask: Ask) -> bool {
-            self.asks.lock().unwrap_or_else(|e| e.into_inner()).send(ask).is_ok()
+            self.asks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .send(ask)
+                .is_ok()
         }
     }
 
     fn make_checkers() -> Vec<ISpellChecker> {
         unsafe {
-            let Ok(factory) =
-                CoCreateInstance::<_, ISpellCheckerFactory>(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER)
-            else {
+            let Ok(factory) = CoCreateInstance::<_, ISpellCheckerFactory>(
+                &SpellCheckerFactory,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) else {
                 return Vec::new();
             };
             let mut languages = Vec::new();
             for tag in super::languages() {
                 let tag = HSTRING::from(tag.replace('_', "-"));
-                if factory.IsSupported(PCWSTR(tag.as_ptr())).is_ok_and(|b| b.as_bool()) {
+                if factory
+                    .IsSupported(PCWSTR(tag.as_ptr()))
+                    .is_ok_and(|b| b.as_bool())
+                {
                     languages.push(tag);
                 }
             }
@@ -331,7 +382,9 @@ mod windows_speller {
         let mut out = Vec::new();
         for c in checkers {
             unsafe {
-                let Ok(list) = c.Suggest(PCWSTR(text.as_ptr())) else { continue };
+                let Ok(list) = c.Suggest(PCWSTR(text.as_ptr())) else {
+                    continue;
+                };
                 loop {
                     let mut item = [windows::core::PWSTR::null()];
                     let mut fetched = 0;
@@ -380,7 +433,10 @@ mod windows_speller {
 }
 
 /// The languages to check in: the interface's, then the system's.
-#[cfg_attr(any(test, target_os = "macos", target_os = "android", target_os = "ios"), allow(dead_code))]
+#[cfg_attr(
+    any(test, target_os = "macos", target_os = "android", target_os = "ios"),
+    allow(dead_code)
+)]
 fn languages() -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut push = |tag: String| {
@@ -412,13 +468,19 @@ fn sys_locale() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-#[cfg_attr(any(test, target_os = "macos", target_os = "android", target_os = "ios"), allow(dead_code))]
+#[cfg_attr(
+    any(test, target_os = "macos", target_os = "android", target_os = "ios"),
+    allow(dead_code)
+)]
 fn sys_locale() -> Option<String> {
     None
 }
 
 /// Hunspell dictionaries (`.aff` and `.dic`), as desktop apps install them.
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
 #[cfg_attr(test, allow(dead_code))]
 mod hunspell {
     pub struct Dictionaries {
@@ -431,13 +493,19 @@ mod hunspell {
         if let Some(home) = std::env::var_os("HOME") {
             out.push(std::path::Path::new(&home).join(".local/share/hunspell"));
         }
-        let data = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+        let data =
+            std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
         for d in data.split(':').filter(|d| !d.is_empty()) {
             out.push(std::path::Path::new(d).join("hunspell"));
             out.push(std::path::Path::new(d).join("myspell/dicts"));
             out.push(std::path::Path::new(d).join("myspell"));
         }
-        for d in ["/app/share/hunspell", "/usr/share/hunspell", "/usr/share/myspell/dicts", "/usr/local/share/hunspell"] {
+        for d in [
+            "/app/share/hunspell",
+            "/usr/share/hunspell",
+            "/usr/share/myspell/dicts",
+            "/usr/local/share/hunspell",
+        ] {
             out.push(d.into());
         }
         out.dedup();
@@ -450,12 +518,15 @@ mod hunspell {
         pub fn installed() -> Option<Self> {
             let mut available: Vec<(String, std::path::PathBuf)> = Vec::new();
             for folder in folders() {
-                let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+                let Ok(entries) = std::fs::read_dir(&folder) else {
+                    continue;
+                };
                 for e in entries.flatten() {
                     let path = e.path();
                     if path.extension().is_some_and(|x| x == "dic")
                         && path.with_extension("aff").is_file()
-                        && let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned())
+                        && let Some(stem) =
+                            path.file_stem().map(|s| s.to_string_lossy().into_owned())
                         && !available.iter().any(|(s, _)| *s == stem)
                     {
                         available.push((stem, path));
@@ -470,7 +541,11 @@ mod hunspell {
                 let found = available
                     .iter()
                     .find(|(s, _)| s.eq_ignore_ascii_case(tag))
-                    .or_else(|| available.iter().find(|(s, _)| s.split(['_', '-']).next() == Some(lang)));
+                    .or_else(|| {
+                        available
+                            .iter()
+                            .find(|(s, _)| s.split(['_', '-']).next() == Some(lang))
+                    });
                 if let Some((_, p)) = found
                     && !chosen.contains(&p)
                 {
@@ -492,7 +567,9 @@ mod hunspell {
         }
         #[cfg(test)]
         pub fn from_parts(aff: &str, dic: &str) -> Self {
-            Dictionaries { dicts: vec![spellbook::Dictionary::new(aff, dic).unwrap()] }
+            Dictionaries {
+                dicts: vec![spellbook::Dictionary::new(aff, dic).unwrap()],
+            }
         }
     }
 
@@ -518,11 +595,18 @@ mod tests {
     #[test]
     fn only_words_are_checked() {
         let text = "Helo ana@example.com https://x.org/path NASA e.g. file.txt it's 2024 x";
-        let found: Vec<&str> = words(text).into_iter().map(|r| &text[r]).filter(|w| checkable(w)).collect();
+        let found: Vec<&str> = words(text)
+            .into_iter()
+            .map(|r| &text[r])
+            .filter(|w| checkable(w))
+            .collect();
         assert_eq!(found, ["Helo", "it's"]);
     }
 
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+    ))]
     #[test]
     fn hunspell_dictionaries_check_and_suggest() {
         let aff = "SET UTF-8\nTRY esianrtolcdugmphbyfvkwz\n";

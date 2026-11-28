@@ -13,7 +13,12 @@ fn root() -> PathBuf {
 /// Every message in `language`'s files: its id and the variables it uses.
 fn messages(language: &str) -> BTreeMap<String, BTreeSet<String>> {
     let mut all = BTreeMap::new();
-    for (name, text) in catalog::LANGUAGES.iter().find(|(c, _)| *c == language).unwrap().1 {
+    for (name, text) in catalog::LANGUAGES
+        .iter()
+        .find(|(c, _)| *c == language)
+        .unwrap()
+        .1
+    {
         let resource = FluentResource::try_new((*text).to_owned())
             .unwrap_or_else(|(_, e)| panic!("locales/{language}/{name} doesn't parse: {e:?}"));
         for entry in resource.entries() {
@@ -24,7 +29,10 @@ fn messages(language: &str) -> BTreeMap<String, BTreeSet<String>> {
                 }
                 let id = m.id.name.to_owned();
                 assert!(m.value.is_some(), "{language}/{name}: {id} has no text");
-                assert!(all.insert(id.clone(), vars).is_none(), "{language}: {id} is defined twice");
+                assert!(
+                    all.insert(id.clone(), vars).is_none(),
+                    "{language}: {id} is defined twice"
+                );
             }
         }
     }
@@ -85,7 +93,11 @@ fn t_calls(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.match_indices("t!(").filter_map(|(i, _)| {
         // `t!` itself, not the end of another macro's name (`set!`), nor
         // text in quotes (as here).
-        if text[..i].chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"') {
+        if text[..i]
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"')
+        {
             return None;
         }
         let rest = text[i + 3..].trim_start();
@@ -125,7 +137,10 @@ fn every_file_in_locales_is_built_in() {
             .collect();
         listed.sort_unstable();
         on_disk.sort_unstable();
-        assert_eq!(listed, on_disk, "catalog::LANGUAGES lists locales/{code} as it is");
+        assert_eq!(
+            listed, on_disk,
+            "catalog::LANGUAGES lists locales/{code} as it is"
+        );
     }
     assert_eq!(catalog::LANGUAGES.len(), catalog::NAMES.len());
 }
@@ -144,7 +159,10 @@ fn every_message_the_code_names_is_in_english_and_every_english_one_is_used() {
         .keys()
         .filter(|id| !used.contains_key(*id) && *id != "app-name")
         .collect();
-    assert!(unused.is_empty(), "in locales/en but never shown: {unused:#?}");
+    assert!(
+        unused.is_empty(),
+        "in locales/en but never shown: {unused:#?}"
+    );
 }
 
 /// The variables each `t!("id", name = value, …)` in `src/` names: id,
@@ -193,8 +211,9 @@ fn calls() -> Vec<(String, BTreeSet<String>, String)> {
                 .filter_map(|a| {
                     let (name, value) = a.split_once('=')?;
                     let name = name.trim();
-                    (!value.starts_with('=') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-                        .then(|| name.to_owned())
+                    (!value.starts_with('=')
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                    .then(|| name.to_owned())
                 })
                 .collect();
             let line = text[..i].lines().count();
@@ -220,7 +239,10 @@ fn every_call_names_its_messages_variables() {
 #[test]
 fn translations_have_only_englishs_messages_and_variables() {
     let english = messages(catalog::SOURCE);
-    for (code, _) in catalog::LANGUAGES.iter().filter(|(c, _)| *c != catalog::SOURCE) {
+    for (code, _) in catalog::LANGUAGES
+        .iter()
+        .filter(|(c, _)| *c != catalog::SOURCE)
+    {
         for (id, vars) in messages(code) {
             let source = english
                 .get(&id)
@@ -261,7 +283,9 @@ fn messages_read_in_english_with_their_variables() {
         args.set("count", Arg::arg(&count));
         args.set("who", Arg::arg(&"Ana"));
         let m = bundle.get_message("n").unwrap();
-        bundle.format_pattern(m.value().unwrap(), Some(&args), &mut vec![]).into_owned()
+        bundle
+            .format_pattern(m.value().unwrap(), Some(&args), &mut vec![])
+            .into_owned()
     };
     assert_eq!(say(1), "One message for Ana");
     assert_eq!(say(3), "3 messages for Ana");
@@ -280,7 +304,10 @@ fn in_source_and_in_language_last_only_for_their_closure() {
 
 #[test]
 fn the_platforms_list_the_languages_picacho_has() {
-    let ours: BTreeSet<String> = catalog::LANGUAGES.iter().map(|(code, _)| (*code).to_owned()).collect();
+    let ours: BTreeSet<String> = catalog::LANGUAGES
+        .iter()
+        .map(|(code, _)| (*code).to_owned())
+        .collect();
     let read = |path: &str| std::fs::read_to_string(root().join(path)).unwrap();
     let between = |text: &str, start: &str, end: &str| -> String {
         let from = text.find(start).unwrap_or_else(|| panic!("no {start}")) + start.len();
@@ -295,14 +322,22 @@ fn the_platforms_list_the_languages_picacho_has() {
         .collect();
     assert_eq!(android, ours, "res/xml/locales_config.xml");
     // macOS's and iOS's.
-    let mac = between(&read("packaging/Info.plist"), "<key>CFBundleLocalizations</key><array>", "</array>");
+    let mac = between(
+        &read("packaging/Info.plist"),
+        "<key>CFBundleLocalizations</key><array>",
+        "</array>",
+    );
     let mac: BTreeSet<String> = mac
         .split("<string>")
         .skip(1)
         .map(|rest| rest[..rest.find('<').unwrap()].to_owned())
         .collect();
     assert_eq!(mac, ours, "packaging/Info.plist");
-    let ios = between(&read("packaging/ios/project.yml"), "CFBundleLocalizations: [", "]");
+    let ios = between(
+        &read("packaging/ios/project.yml"),
+        "CFBundleLocalizations: [",
+        "]",
+    );
     let ios: BTreeSet<String> = ios.split(',').map(|code| code.trim().to_owned()).collect();
     assert_eq!(ios, ours, "packaging/ios/project.yml");
 }

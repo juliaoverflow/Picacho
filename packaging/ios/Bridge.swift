@@ -17,10 +17,18 @@ func picachoJSON(_ ptr: UnsafePointer<UInt8>?, _ len: Int) -> Any? {
     return try? JSONSerialization.jsonObject(with: Data(bytes: ptr, count: len))
 }
 
-/// Calls `body` with `text`'s UTF-8 bytes and their length.
+/// Calls `body` with `text`'s UTF-8 bytes and their length. Never with a
+/// nil pointer: Rust takes nil for "nothing" (`picacho_ios_answer`: no
+/// answer, cancelled), and an empty string's buffer may have no address.
 func withPicachoUTF8<R>(_ text: String, _ body: (UnsafePointer<UInt8>?, Int) -> R) -> R {
     var text = text
-    return text.withUTF8 { body($0.baseAddress, $0.count) }
+    return text.withUTF8 { buffer in
+        if let base = buffer.baseAddress {
+            return body(base, buffer.count)
+        }
+        var empty: UInt8 = 0
+        return withUnsafePointer(to: &empty) { body($0, 0) }
+    }
 }
 
 /// Work to do once Rust says it's done: handed to Rust retained, as a

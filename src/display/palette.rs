@@ -218,6 +218,46 @@ impl MailApp {
         self.palette.anim += 1;
         self.palette.target = self.palette_target();
         self.palette_mode(Mode::All, w, cx);
+        self.load_palette_labels(w, cx);
+    }
+
+    /// Finds the accounts' labels in the background, where they aren't
+    /// already known (`Store::cached_labels`), then lists them, keeping
+    /// what's typed.
+    fn load_palette_labels(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let store = self.backend.store.clone();
+        let accounts: Vec<String> = self
+            .accounts
+            .iter()
+            .filter(|a| !matches!(a.provider, Provider::Gmail | Provider::Pop3))
+            .filter(|a| store.cached_labels(&a.id).is_none())
+            .map(|a| a.id.clone())
+            .collect();
+        if accounts.is_empty() {
+            return;
+        }
+        let anim = self.palette.anim;
+        cx.spawn_in(w, async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    for id in &accounts {
+                        let _ = store.labels(id);
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if this.palette.open && this.palette.anim == anim && this.palette.mode == Mode::All
+                {
+                    let chosen = this.palette.chosen;
+                    this.palette.items = this.palette_items(Mode::All, cx);
+                    let query = Self::value(&this.palette.input, cx);
+                    this.palette.found = rank(&this.palette.items, &query);
+                    this.palette.chosen = chosen.min(this.palette.found.len().saturating_sub(1));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn close_palette(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -564,7 +604,9 @@ impl MailApp {
         let mut labels: Vec<String> = accounts
             .iter()
             .filter(|a| !matches!(a.provider, Provider::Gmail | Provider::Pop3))
-            .flat_map(|a| self.backend.store.labels(&a.id).unwrap_or_default())
+            // As found in the background (`load_palette_labels`): reading
+            // them takes a pass over every message.
+            .flat_map(|a| self.backend.store.cached_labels(&a.id).unwrap_or_default())
             .filter(|l| !l.trim().is_empty() && !l.starts_with('$') && !l.starts_with('\\'))
             .collect();
         labels.sort_by_key(|l| l.to_lowercase());

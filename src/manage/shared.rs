@@ -18,7 +18,9 @@
 use super::*;
 
 /// An entry of a shared list.
-pub(crate) trait Stampable: Clone + PartialEq + serde::Serialize + serde::de::DeserializeOwned {
+pub(crate) trait Stampable:
+    Clone + PartialEq + serde::Serialize + serde::de::DeserializeOwned
+{
     /// What it is about: a message's Message-ID.
     fn key(&self) -> &str;
     /// When it last changed, on any computer (milliseconds since the
@@ -37,7 +39,10 @@ pub struct Gone {
 
 /// A shared list: its entries, and those removed lately.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(bound(serialize = "T: serde::Serialize", deserialize = "T: serde::de::DeserializeOwned"))]
+#[serde(bound(
+    serialize = "T: serde::Serialize",
+    deserialize = "T: serde::de::DeserializeOwned"
+))]
 pub(crate) struct Stamped<T> {
     #[serde(default = "Vec::new", alias = "waiting")]
     pub entries: Vec<T>,
@@ -46,7 +51,10 @@ pub(crate) struct Stamped<T> {
 }
 impl<T> Default for Stamped<T> {
     fn default() -> Self {
-        Self { entries: Vec::new(), gone: Vec::new() }
+        Self {
+            entries: Vec::new(),
+            gone: Vec::new(),
+        }
     }
 }
 
@@ -88,7 +96,10 @@ impl<T: Stampable> Stamped<T> {
         gone.retain(|id, at| *at > now - GONE_FOR_MS && !entries.contains_key(id));
         let mut out = Self {
             entries: entries.into_values().collect(),
-            gone: gone.into_iter().map(|(message_id, at)| Gone { message_id, at }).collect(),
+            gone: gone
+                .into_iter()
+                .map(|(message_id, at)| Gone { message_id, at })
+                .collect(),
         };
         out.normalize();
         out
@@ -166,11 +177,22 @@ impl Backend {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
     }
-    fn save_list_state<T>(&self, account: &str, kind: &ListKind<T>, state: SyncState) -> Result<()> {
-        self.store.set_preference(&(kind.state_key)(account), &serde_json::to_string(&state)?)
+    fn save_list_state<T>(
+        &self,
+        account: &str,
+        kind: &ListKind<T>,
+        state: SyncState,
+    ) -> Result<()> {
+        self.store
+            .set_preference(&(kind.state_key)(account), &serde_json::to_string(&state)?)
     }
     /// How long until a list is shared again (see the module's notes).
-    pub(crate) fn list_sync_wait<T: Stampable>(&self, account: &str, kind: &ListKind<T>, state: &SyncState) -> i64 {
+    pub(crate) fn list_sync_wait<T: Stampable>(
+        &self,
+        account: &str,
+        kind: &ListKind<T>,
+        state: &SyncState,
+    ) -> i64 {
         let ours = (kind.load)(self, account);
         if ours.fingerprint() != state.shared {
             RETRY_SHARING
@@ -185,7 +207,12 @@ impl Backend {
     /// with `force`. Returns whether the list here changed. Skipped while
     /// the account is busy (a long download holds it), rather than holding
     /// up the caller.
-    pub(crate) fn sync_list<T: Stampable>(&self, a: &Account, kind: &ListKind<T>, force: bool) -> Result<bool> {
+    pub(crate) fn sync_list<T: Stampable>(
+        &self,
+        a: &Account,
+        kind: &ListKind<T>,
+        force: bool,
+    ) -> Result<bool> {
         if !Self::shares_lists(a) {
             return Ok(false);
         }
@@ -210,10 +237,22 @@ impl Backend {
         let (mut theirs, notes) = if metadata {
             let theirs = self.with_imap(a, |c| read_metadata(c, kind))?;
             (theirs, Vec::new())
-        } else if !force && (kind.load)(self, &a.id).is_empty() && !state.remote && !self.has_picacho_folder(&a.id) {
+        } else if !force
+            && (kind.load)(self, &a.id).is_empty()
+            && !state.remote
+            && !self.has_picacho_folder(&a.id)
+        {
             // Nothing here, and no Picacho folder a note could be in.
             let shared = (kind.load)(self, &a.id).fingerprint();
-            self.save_list_state(&a.id, kind, SyncState { shared, at: now, remote: false })?;
+            self.save_list_state(
+                &a.id,
+                kind,
+                SyncState {
+                    shared,
+                    at: now,
+                    remote: false,
+                },
+            )?;
             return Ok(false);
         } else {
             // Every note found, merged (two computers may each have left one).
@@ -243,7 +282,8 @@ impl Backend {
             if merged != theirs {
                 self.with_imap(a, |c| write_metadata(c, kind, &merged))?;
             }
-        } else if (merged != theirs || notes.len() > 1) && !(merged.is_empty() && notes.is_empty()) {
+        } else if (merged != theirs || notes.len() > 1) && !(merged.is_empty() && notes.is_empty())
+        {
             // A new note, then the ones it replaces; no folder is made
             // while there's nothing to keep.
             self.write_note(a, kind.note, &serde_json::to_string(&merged)?, &notes)?;
@@ -251,14 +291,21 @@ impl Backend {
         self.save_list_state(
             &a.id,
             kind,
-            SyncState { shared: merged.fingerprint(), at: now, remote: !merged.is_empty() },
+            SyncState {
+                shared: merged.fingerprint(),
+                at: now,
+                remote: !merged.is_empty(),
+            },
         )?;
         Ok(changed)
     }
 }
 
 /// A list as a server with METADATA keeps it.
-pub(super) fn read_metadata<T: Stampable>(c: &mut Connection, kind: &ListKind<T>) -> Result<Stamped<T>> {
+pub(super) fn read_metadata<T: Stampable>(
+    c: &mut Connection,
+    kind: &ListKind<T>,
+) -> Result<Stamped<T>> {
     let entries: Vec<&str> = std::iter::once(kind.entry).chain(kind.gone_entry).collect();
     let values = get_metadata(&mut c.session, "INBOX", &entries)?;
     let value = |entry: &str| {
@@ -270,25 +317,50 @@ pub(super) fn read_metadata<T: Stampable>(c: &mut Connection, kind: &ListKind<T>
     Ok(match kind.gone_entry {
         // Entries as an array, as earlier versions wrote them; removals apart.
         Some(gone) => Stamped {
-            entries: value(kind.entry).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default(),
-            gone: value(gone).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default(),
+            entries: value(kind.entry)
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default(),
+            gone: value(gone)
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default(),
         },
-        None => value(kind.entry).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default(),
+        None => value(kind.entry)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
     })
 }
 
 /// Writes a list as a server with METADATA keeps it (removing what's empty).
-pub(super) fn write_metadata<T: Stampable>(c: &mut Connection, kind: &ListKind<T>, list: &Stamped<T>) -> Result<()> {
+pub(super) fn write_metadata<T: Stampable>(
+    c: &mut Connection,
+    kind: &ListKind<T>,
+    list: &Stamped<T>,
+) -> Result<()> {
     match kind.gone_entry {
         Some(gone) => {
             let entries = serde_json::to_string(&list.entries)?;
             let removed = serde_json::to_string(&list.gone)?;
-            set_metadata(&mut c.session, "INBOX", kind.entry, (!list.entries.is_empty()).then_some(entries.as_str()))?;
-            set_metadata(&mut c.session, "INBOX", gone, (!list.gone.is_empty()).then_some(removed.as_str()))?;
+            set_metadata(
+                &mut c.session,
+                "INBOX",
+                kind.entry,
+                (!list.entries.is_empty()).then_some(entries.as_str()),
+            )?;
+            set_metadata(
+                &mut c.session,
+                "INBOX",
+                gone,
+                (!list.gone.is_empty()).then_some(removed.as_str()),
+            )?;
         }
         None => {
             let json = serde_json::to_string(list)?;
-            set_metadata(&mut c.session, "INBOX", kind.entry, (!list.is_empty()).then_some(json.as_str()))?;
+            set_metadata(
+                &mut c.session,
+                "INBOX",
+                kind.entry,
+                (!list.is_empty()).then_some(json.as_str()),
+            )?;
         }
     }
     Ok(())
@@ -313,25 +385,51 @@ mod tests {
     }
     fn list(entries: &[(&str, i64)], gone: &[(&str, i64)]) -> Stamped<E> {
         Stamped {
-            entries: entries.iter().map(|(id, changed)| E { id: (*id).into(), changed: *changed }).collect(),
-            gone: gone.iter().map(|(id, at)| Gone { message_id: (*id).into(), at: *at }).collect(),
+            entries: entries
+                .iter()
+                .map(|(id, changed)| E {
+                    id: (*id).into(),
+                    changed: *changed,
+                })
+                .collect(),
+            gone: gone
+                .iter()
+                .map(|(id, at)| Gone {
+                    message_id: (*id).into(),
+                    at: *at,
+                })
+                .collect(),
         }
     }
 
     #[test]
     fn two_computers_lists_merge_by_the_newer_change() {
         let now = 1_800_000_000_000;
-        let ours = list(&[("<a>", now - 50), ("<b>", now - 50), ("<c>", now - 10)], &[("<d>", now - 5)]);
+        let ours = list(
+            &[("<a>", now - 50), ("<b>", now - 50), ("<c>", now - 10)],
+            &[("<d>", now - 5)],
+        );
         let theirs = list(
             &[("<a>", now - 20), ("<d>", now - 30), ("<e>", now - 1)],
             // Removed there after it was set here; and one removed long ago.
-            &[("<b>", now - 40), ("<c>", now - 60), ("<old>", now - GONE_FOR_MS - 1)],
+            &[
+                ("<b>", now - 40),
+                ("<c>", now - 60),
+                ("<old>", now - GONE_FOR_MS - 1),
+            ],
         );
         let merged = ours.clone().merge(theirs.clone(), now);
-        let entries: Vec<(&str, i64)> = merged.entries.iter().map(|e| (e.id.as_str(), e.changed)).collect();
+        let entries: Vec<(&str, i64)> = merged
+            .entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.changed))
+            .collect();
         // <a>: their newer change; <b>: removed there; <c>: set again here
         // after it was removed there; <d>: removed here after it was set there.
-        assert_eq!(entries, [("<a>", now - 20), ("<c>", now - 10), ("<e>", now - 1)]);
+        assert_eq!(
+            entries,
+            [("<a>", now - 20), ("<c>", now - 10), ("<e>", now - 1)]
+        );
         let gone: Vec<&str> = merged.gone.iter().map(|g| g.message_id.as_str()).collect();
         assert_eq!(gone, ["<b>", "<d>"]);
         // Either way round, the same; and merging again changes nothing.
@@ -339,7 +437,8 @@ mod tests {
         assert_eq!(merged.clone().merge(merged.clone(), now), merged);
         assert_ne!(merged.fingerprint(), Stamped::<E>::default().fingerprint());
         // Lists written before the entries were called that read too.
-        let old: Stamped<E> = serde_json::from_str(r#"{"waiting":[{"id":"<a>","changed":1}]}"#).unwrap();
+        let old: Stamped<E> =
+            serde_json::from_str(r#"{"waiting":[{"id":"<a>","changed":1}]}"#).unwrap();
         assert_eq!(old.entries.len(), 1);
     }
 }

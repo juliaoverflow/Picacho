@@ -45,7 +45,10 @@ pub(super) fn row_id(a: &Account, id: &str) -> String {
     format!("{}:gmail:{id}", a.id)
 }
 fn ids(a: &Account, mails: &[Mail]) -> Vec<String> {
-    mails.iter().filter_map(|m| gmail_id(a, m).map(str::to_owned)).collect()
+    mails
+        .iter()
+        .filter_map(|m| gmail_id(a, m).map(str::to_owned))
+        .collect()
 }
 
 /// The person's own labels, which act as folders.
@@ -77,7 +80,11 @@ pub(super) fn location(m: &Metadata, labels: &[Label]) -> (Folder, String) {
 
 /// What lists a mailbox: a label, and a Gmail search (only mail of the
 /// last `days` days, where that isn't 0).
-pub(super) fn listing(labels: &[Label], mailbox: &Mailbox, days: u32) -> Result<(Option<String>, String)> {
+pub(super) fn listing(
+    labels: &[Label],
+    mailbox: &Mailbox,
+    days: u32,
+) -> Result<(Option<String>, String)> {
     let (label, base) = match mailbox {
         Mailbox::Standard(folder) => match folder {
             Folder::Inbox => (Some(label::INBOX.to_owned()), ""),
@@ -107,7 +114,11 @@ pub(super) fn listing(labels: &[Label], mailbox: &Mailbox, days: u32) -> Result<
 }
 /// The Gmail search for mail of the last `days` days (0: all).
 fn within(days: u32) -> String {
-    if days > 0 { format!("newer_than:{days}d") } else { String::new() }
+    if days > 0 {
+        format!("newer_than:{days}d")
+    } else {
+        String::new()
+    }
 }
 
 /// The person's labels, as the folder list shows them.
@@ -156,11 +167,19 @@ impl Backend {
         Ok(session)
     }
     fn open_gmail(&self, a: &Account, secret: &Secret) -> Result<Session> {
-        Session::open(&api_base(a, gmail::BASE), &secret.access_token, self.tls_connector()?)
+        Session::open(
+            &api_base(a, gmail::BASE),
+            &secret.access_token,
+            self.tls_connector()?,
+        )
     }
     /// Runs `work` with the account's session; a refused sign-in drops it,
     /// so the next try signs in again.
-    pub(super) fn with_gmail<T>(&self, a: &Account, work: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
+    pub(super) fn with_gmail<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&Session) -> Result<T>,
+    ) -> Result<T> {
         let session = self.gmail_session(a)?;
         let result = work(&session);
         if let Err(e) = &result {
@@ -185,7 +204,11 @@ impl Backend {
         Ok(())
     }
     fn gmail_labels(&self, a: &Account, s: &Session, reload: bool) -> Result<Vec<Label>> {
-        let labels = if reload { s.reload_labels()? } else { s.labels()? };
+        let labels = if reload {
+            s.reload_labels()?
+        } else {
+            s.labels()?
+        };
         if reload {
             let _ = self.store.save_folders(&a.id, &remote_folders(&labels));
         }
@@ -194,7 +217,13 @@ impl Backend {
 
     /// A row for a listed message: the cached one with its flags, folder
     /// and labels brought up to date, or a new one from its headers.
-    fn gmail_mail(&self, a: &Account, labels: &[Label], m: &Metadata, pre: Option<&Prefetched>) -> Result<Mail> {
+    fn gmail_mail(
+        &self,
+        a: &Account,
+        labels: &[Label],
+        m: &Metadata,
+        pre: Option<&Prefetched>,
+    ) -> Result<Mail> {
         let id = row_id(a, &m.id);
         let (folder, remote) = location(m, labels);
         let mut mail = match Prefetched::cached(pre, &self.store, &id)? {
@@ -240,7 +269,13 @@ impl Backend {
     /// the last look (Gmail's history): relabeled ones read again, deleted
     /// ones removed. Where Gmail can no longer say, the rows of `mailbox`
     /// are read again. Returns the rows read.
-    fn gmail_changes(&self, a: &Account, s: &Session, labels: &[Label], mailbox: &Mailbox) -> Result<Vec<Mail>> {
+    fn gmail_changes(
+        &self,
+        a: &Account,
+        s: &Session,
+        labels: &[Label],
+        mailbox: &Mailbox,
+    ) -> Result<Vec<Mail>> {
         let key = Self::gmail_history_key(a);
         let saved = self.store.preference(&key).filter(|h| !h.is_empty());
         let (changed, deleted, next) = match saved.as_deref().map(|h| s.history(h)).transpose()? {
@@ -267,8 +302,16 @@ impl Backend {
         let current = s.metadata(&cached)?;
         let still: HashSet<&str> = current.iter().map(|m| m.id.as_str()).collect();
         let mut gone: Vec<String> = deleted.iter().map(|id| row_id(a, id)).collect();
-        gone.extend(cached.iter().filter(|id| !still.contains(id.as_str())).map(|id| row_id(a, id)));
-        let pre = Prefetched::new(&self.store, current.iter().map(|m| row_id(a, &m.id)).collect())?;
+        gone.extend(
+            cached
+                .iter()
+                .filter(|id| !still.contains(id.as_str()))
+                .map(|id| row_id(a, id)),
+        );
+        let pre = Prefetched::new(
+            &self.store,
+            current.iter().map(|m| row_id(a, &m.id)).collect(),
+        )?;
         for m in &current {
             rows.push(self.gmail_mail(a, labels, m, Some(&pre))?);
         }
@@ -286,7 +329,10 @@ impl Backend {
         }
         self.store.delete_ids(&a.id, gone)?;
         let gone: HashSet<&String> = gone.iter().collect();
-        self.readable.lock().unwrap().retain(|id, _| !gone.contains(id));
+        self.readable
+            .lock()
+            .unwrap()
+            .retain(|id, _| !gone.contains(id));
         Ok(())
     }
 
@@ -294,7 +340,12 @@ impl Backend {
     /// its newest `limit` messages listed (those not cached read), and
     /// cached ones that weren't listed asked about again (moved elsewhere,
     /// or deleted).
-    pub(super) fn sync_gmail(&self, a: &Account, mailbox: &Mailbox, limit: usize) -> Result<Vec<Mail>> {
+    pub(super) fn sync_gmail(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        limit: usize,
+    ) -> Result<Vec<Mail>> {
         // Drafts are kept on this computer, and in step with Gmail's.
         if mailbox.folder() == Folder::Drafts {
             return Ok(vec![]);
@@ -309,7 +360,12 @@ impl Backend {
             let mut page = None;
             let mut complete = false;
             while listed.len() < limit {
-                let (ids, next) = s.list(label.as_deref(), &query, page.as_deref(), (limit - listed.len()).min(PAGE))?;
+                let (ids, next) = s.list(
+                    label.as_deref(),
+                    &query,
+                    page.as_deref(),
+                    (limit - listed.len()).min(PAGE),
+                )?;
                 listed.extend(ids);
                 match next {
                     Some(next) => page = Some(next),
@@ -334,15 +390,16 @@ impl Backend {
             // listed range (or anywhere, when the whole mailbox was
             // listed), it has moved or gone.
             let listed_rows: HashSet<String> = listed.iter().map(|id| row_id(a, id)).collect();
-            let oldest = listed
-                .iter()
-                .map(|id| row_id(a, id))
-                .collect::<Vec<_>>();
+            let oldest = listed.iter().map(|id| row_id(a, id)).collect::<Vec<_>>();
             // Their dates alone, in one query, not each row whole.
             let oldest = self.store.oldest_date(&oldest)?.unwrap_or(i64::MIN);
             let unlisted: Vec<Mail> = self
                 .store
-                .summaries(&a.id, mailbox.clone())?
+                .cached_since(
+                    &a.id,
+                    mailbox.clone(),
+                    if complete { i64::MIN } else { oldest },
+                )?
                 .into_iter()
                 .filter(|m| gmail_id(a, m).is_some() && !listed_rows.contains(&m.id))
                 .filter(|m| complete || m.date >= oldest)
@@ -356,8 +413,11 @@ impl Backend {
                     moved.push(self.gmail_mail(a, &labels, m, None)?);
                 }
                 self.store.save_messages(&moved)?;
-                let gone: Vec<String> =
-                    unlisted.iter().map(|m| m.id.clone()).filter(|id| !still.contains(id)).collect();
+                let gone: Vec<String> = unlisted
+                    .iter()
+                    .map(|m| m.id.clone())
+                    .filter(|id| !still.contains(id))
+                    .collect();
                 self.forget_gmail_rows(a, &gone)?;
             }
             self.store.newest(&a.id, mailbox.clone(), limit)
@@ -366,7 +426,12 @@ impl Backend {
 
     /// Lists `batch` more of a mailbox's messages beyond those cached,
     /// newest first.
-    pub(super) fn catalog_gmail(&self, a: &Account, mailbox: &Mailbox, batch: usize) -> Result<Catalog> {
+    pub(super) fn catalog_gmail(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        batch: usize,
+    ) -> Result<Catalog> {
         self.with_gmail(a, |s| {
             let labels = self.gmail_labels(a, s, false)?;
             let (label, query) = listing(&labels, mailbox, a.sync.days)?;
@@ -376,7 +441,11 @@ impl Backend {
                 _ => None,
             };
             if total.is_some_and(|t| cached >= t) {
-                return Ok(Catalog { cataloged: cached, total: cached, ..Default::default() });
+                return Ok(Catalog {
+                    cataloged: cached,
+                    total: cached,
+                    ..Default::default()
+                });
             }
             let mut added = Vec::new();
             let mut page: Option<String> = None;
@@ -427,15 +496,24 @@ impl Backend {
 
     /// One message's source, as Gmail has it, not yet kept.
     fn fetch_gmail_raw(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
-        let id = gmail_id(a, m).with_context(|| t!("manage-gmail-this-message-isnt-from-this-gmail"))?;
+        let id =
+            gmail_id(a, m).with_context(|| t!("manage-gmail-this-message-isnt-from-this-gmail"))?;
         let raw = self.with_gmail(a, |s| s.raw(id))?;
-        ensure!(raw.len() <= large::MAX_DOWNLOAD, t!("manage-proton-message-exceeds-the-download-limit"));
+        ensure!(
+            raw.len() <= large::MAX_DOWNLOAD,
+            t!("manage-proton-message-exceeds-the-download-limit")
+        );
         self.note_traffic(a, raw.len());
         Ok(raw)
     }
 
     /// Background downloads: up to `max` messages only listed so far.
-    pub(super) fn download_batch_gmail(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
+    pub(super) fn download_batch_gmail(
+        &self,
+        a: &Account,
+        max: usize,
+        since: i64,
+    ) -> Result<usize> {
         let mut stored = 0;
         for m in self.store.missing(&a.id, MAX_MESSAGE, max.min(20), since)? {
             if stored > 0 && self.someone_waiting(&a.id) {
@@ -457,7 +535,12 @@ impl Backend {
     }
 
     /// Makes a change at Gmail: one relabeling for all the messages.
-    pub(super) fn change_gmail(&self, a: &Account, current: &[Mail], change: &Change) -> Result<()> {
+    pub(super) fn change_gmail(
+        &self,
+        a: &Account,
+        current: &[Mail],
+        change: &Change,
+    ) -> Result<()> {
         if ids(a, current).is_empty() {
             return Ok(());
         }
@@ -489,7 +572,10 @@ impl Backend {
                         Folder::Archive => None,
                         f => Some(label_of(&labels, f, &target_name).with_context(|| {
                             if f == Folder::Other {
-                                t!("manage-proton-the-folder-no-longer-exists-at", name = target_name)
+                                t!(
+                                    "manage-proton-the-folder-no-longer-exists-at",
+                                    name = target_name
+                                )
                             } else {
                                 t!("manage-gmail-gmail-doesnt-move-mail-to", label = f.label())
                             }
@@ -528,7 +614,11 @@ impl Backend {
                         None if *on => s.create_label(name)?.id,
                         None => return Ok(()),
                     };
-                    if *on { s.modify(&all, &[&id], &[]) } else { s.modify(&all, &[], &[&id]) }
+                    if *on {
+                        s.modify(&all, &[&id], &[])
+                    } else {
+                        s.modify(&all, &[], &[&id])
+                    }
                 }
                 // Gmail has no flags for replies, forwards or receipts:
                 // these stay on this computer.
@@ -575,15 +665,29 @@ impl Backend {
     /// Server search: Gmail's own, with Gmail's search words (`from:`,
     /// `has:attachment`, `older_than:`…), within the mailbox. Matches not
     /// yet listed here are kept like any other listed mail.
-    pub(super) fn search_gmail(&self, a: &Account, mailbox: &Mailbox, query: &str, limit: usize) -> Result<ServerResults> {
+    pub(super) fn search_gmail(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        query: &str,
+        limit: usize,
+    ) -> Result<ServerResults> {
         self.with_gmail(a, |s| {
             let labels = s.labels()?;
             let (label, scope) = listing(&labels, mailbox, 0)?;
-            let q = if scope.is_empty() { query.trim().to_owned() } else { format!("{} {scope}", query.trim()) };
+            let q = if scope.is_empty() {
+                query.trim().to_owned()
+            } else {
+                format!("{} {scope}", query.trim())
+            };
             let found = s.list_all(label.as_deref(), &q, SEARCH_MOST)?;
-            let mut out = ServerResults { total: found.len(), ..Default::default() };
+            let mut out = ServerResults {
+                total: found.len(),
+                ..Default::default()
+            };
             let page = s.metadata(&found[..found.len().min(limit)])?;
-            let pre = Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
+            let pre =
+                Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
             for m in &page {
                 out.mails.push(self.gmail_mail(a, &labels, m, Some(&pre))?);
             }
@@ -598,7 +702,11 @@ impl Backend {
         self.with_gmail(a, |s| {
             let labels = s.labels()?;
             let (label, query) = listing(&labels, mailbox, 0)?;
-            let q = if query.is_empty() { "is:unread".to_owned() } else { format!("{query} is:unread") };
+            let q = if query.is_empty() {
+                "is:unread".to_owned()
+            } else {
+                format!("{query} is:unread")
+            };
             let unread = s.list_all(label.as_deref(), &q, 20_000)?;
             if !unread.is_empty() {
                 s.modify(&unread, &[], &[label::UNREAD])?;
@@ -639,14 +747,17 @@ impl Backend {
             }
             self.clear_draft_removals(&a.id, &pending)?;
             const MOST: usize = 20_000;
-            let mut on_server: Vec<String> = s.drafts(MOST + 1)?.into_iter().map(|(id, _)| id).collect();
+            let mut on_server: Vec<String> =
+                s.drafts(MOST + 1)?.into_iter().map(|(id, _)| id).collect();
             let complete = on_server.len() <= MOST;
             on_server.truncate(MOST);
             let listed: HashSet<&str> = on_server.iter().map(String::as_str).collect();
             let mut changed = 0;
             let mut locals = self.store.drafts(&a.id)?;
             for d in &mut locals {
-                let Some(id) = d.remote.as_ref().and_then(gmail_draft) else { continue };
+                let Some(id) = d.remote.as_ref().and_then(gmail_draft) else {
+                    continue;
+                };
                 if !complete || listed.contains(id) {
                     continue;
                 }
@@ -669,7 +780,10 @@ impl Backend {
                     continue;
                 }
                 let raw = s.draft_raw(id)?;
-                ensure!(raw.len() <= MAX_MESSAGE, t!("manage-gmail-a-draft-at-gmail-is-too-large"));
+                ensure!(
+                    raw.len() <= MAX_MESSAGE,
+                    t!("manage-gmail-a-draft-at-gmail-is-too-large")
+                );
                 let mut d = self.draft_from(a, &uuid::Uuid::new_v4().to_string(), &raw)?;
                 d.remote = Some(gmail_remote(id));
                 d.uploaded = d.fingerprint();
@@ -698,7 +812,9 @@ impl Backend {
                 if let Some(old) = d.remote.as_ref().and_then(gmail_draft) {
                     let _ = s.delete_draft(old);
                 }
-                if !self.finish_draft_upload(d, gmail_remote(&id), fingerprint)? && s.delete_draft(&id).is_err() {
+                if !self.finish_draft_upload(d, gmail_remote(&id), fingerprint)?
+                    && s.delete_draft(&id).is_err()
+                {
                     // Discarded while uploading: its new copy goes too.
                     self.queue_draft_removal(&a.id, gmail_remote(&id))?;
                 }
@@ -709,7 +825,12 @@ impl Backend {
 
     // Folders: your labels.
 
-    pub(super) fn create_folder_gmail(&self, a: &Account, parent: Option<&str>, leaf: &str) -> Result<FolderChange> {
+    pub(super) fn create_folder_gmail(
+        &self,
+        a: &Account,
+        parent: Option<&str>,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         self.with_gmail(a, |s| {
             let name = match parent {
                 Some(p) => format!("{p}/{leaf}"),
@@ -718,11 +839,19 @@ impl Backend {
             s.create_label(&name)?;
             let folders = remote_folders(&s.labels()?);
             self.store.save_folders(&a.id, &folders)?;
-            Ok(FolderChange { moved: Vec::new(), folders })
+            Ok(FolderChange {
+                moved: Vec::new(),
+                folders,
+            })
         })
     }
 
-    pub(super) fn rename_folder_gmail(&self, a: &Account, name: &str, leaf: &str) -> Result<FolderChange> {
+    pub(super) fn rename_folder_gmail(
+        &self,
+        a: &Account,
+        name: &str,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         let change = self.with_gmail(a, |s| {
             let before = s.labels()?;
             let id = own(&before)
@@ -737,7 +866,10 @@ impl Backend {
             // Labels inside it are named by their path: renamed with it.
             let prefix = format!("{name}/");
             for inner in own(&before).filter(|l| l.name.starts_with(&prefix)) {
-                s.rename_label(&inner.id, &format!("{renamed}/{}", &inner.name[prefix.len()..]))?;
+                s.rename_label(
+                    &inner.id,
+                    &format!("{renamed}/{}", &inner.name[prefix.len()..]),
+                )?;
             }
             let after = s.labels()?;
             let moved: Vec<(String, String)> = own(&before)
@@ -768,7 +900,9 @@ impl Backend {
         self.store.save_folders(&a.id, &folders)?;
         // Its messages lose the label, nothing more: the next check finds
         // them where they now are.
-        let rows = self.store.summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
+        let rows = self
+            .store
+            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
         self.store.commit_changes(&rows, true)?;
         Ok(folders)
     }
@@ -792,17 +926,26 @@ impl Backend {
         let rows: Vec<Mail> = if a.ews() {
             self.with_ews(a, |s| {
                 let folders = s.folders()?;
-                s.messages(ids)?.iter().map(|m| self.ews_mail(a, &folders, m, None)).collect()
+                s.messages(ids)?
+                    .iter()
+                    .map(|m| self.ews_mail(a, &folders, m, None))
+                    .collect()
             })?
         } else if a.gmail_api() {
             self.with_gmail(a, |s| {
                 let labels = s.labels()?;
-                s.metadata(ids)?.iter().map(|m| self.gmail_mail(a, &labels, m, None)).collect()
+                s.metadata(ids)?
+                    .iter()
+                    .map(|m| self.gmail_mail(a, &labels, m, None))
+                    .collect()
             })?
         } else {
             self.with_graph(a, |s| {
                 let folders = s.folders()?;
-                s.messages(ids)?.iter().map(|m| self.graph_mail(a, &folders, m, None)).collect()
+                s.messages(ids)?
+                    .iter()
+                    .map(|m| self.graph_mail(a, &folders, m, None))
+                    .collect()
             })?
         };
         self.store.save_messages(&rows)?;
@@ -826,18 +969,28 @@ impl Backend {
     /// Picacho's label (made with `create`), by id.
     fn picacho_label(&self, a: &Account, s: &Session, create: bool) -> Result<Option<String>> {
         let parent = super::snooze::PARENT;
-        if let Some(l) = s.labels()?.into_iter().find(|l| !l.system && l.name.eq_ignore_ascii_case(parent)) {
+        if let Some(l) = s
+            .labels()?
+            .into_iter()
+            .find(|l| !l.system && l.name.eq_ignore_ascii_case(parent))
+        {
             return Ok(Some(l.id));
         }
         if !create {
             return Ok(None);
         }
         let made = s.create_label(parent)?;
-        let _ = self.store.save_folders(&a.id, &remote_folders(&s.reload_labels()?));
+        let _ = self
+            .store
+            .save_folders(&a.id, &remote_folders(&s.reload_labels()?));
         Ok(Some(made.id))
     }
     /// The notes under Picacho's label, by message id.
-    pub(super) fn read_notes_gmail(&self, a: &Account, kind: &str) -> Result<super::notes::NoteSources> {
+    pub(super) fn read_notes_gmail(
+        &self,
+        a: &Account,
+        kind: &str,
+    ) -> Result<super::notes::NoteSources> {
         self.with_gmail(a, |s| {
             let Some(label) = self.picacho_label(a, s, false)? else {
                 return Ok(None);
@@ -845,7 +998,11 @@ impl Backend {
             let ids = s.list_all(Some(&label), "", 50)?;
             let mut out = Vec::new();
             for m in s.metadata(&ids)? {
-                let subject = m.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Subject")).map(|(_, v)| v.as_str());
+                let subject = m
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("Subject"))
+                    .map(|(_, v)| v.as_str());
                 if subject.is_some_and(|s| super::notes::titled(s, kind)) {
                     out.push((m.id.clone(), s.raw(&m.id)?));
                 }
@@ -873,7 +1030,10 @@ impl Backend {
         self.with_gmail(a, |s| {
             let ids = s.thread(thread)?;
             let labels = self.gmail_labels(a, s, false)?;
-            s.metadata(&ids)?.iter().map(|m| self.gmail_mail(a, &labels, m, None)).collect()
+            s.metadata(&ids)?
+                .iter()
+                .map(|m| self.gmail_mail(a, &labels, m, None))
+                .collect()
         })
     }
 }
@@ -883,21 +1043,51 @@ mod tests {
     use super::*;
 
     fn label(id: &str, name: &str, system: bool) -> Label {
-        Label { id: id.into(), name: name.into(), system }
+        Label {
+            id: id.into(),
+            name: name.into(),
+            system,
+        }
     }
     fn message(labels: &[&str]) -> Metadata {
-        Metadata { id: "m1".into(), label_ids: labels.iter().map(|l| l.to_string()).collect(), ..Default::default() }
+        Metadata {
+            id: "m1".into(),
+            label_ids: labels.iter().map(|l| l.to_string()).collect(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn labels_say_where_a_message_is() {
-        let labels = vec![label("INBOX", "INBOX", true), label("L1", "Receipts", false), label("L2", "Work", false)];
-        assert_eq!(location(&message(&["INBOX", "L2"]), &labels), (Folder::Inbox, "Inbox".into()));
-        assert_eq!(location(&message(&["L2", "L1", "SENT"]), &labels), (Folder::Other, "Receipts".into()));
-        assert_eq!(location(&message(&["SENT", "UNREAD"]), &labels), (Folder::Sent, "Sent".into()));
-        assert_eq!(location(&message(&["TRASH", "L1"]), &labels), (Folder::Trash, "Trash".into()));
-        assert_eq!(location(&message(&["IMPORTANT"]), &labels), (Folder::Archive, "Archive".into()));
-        let folders = remote_folders(&[label("L3", "Work/2026", false), label("INBOX", "INBOX", true)]);
+        let labels = vec![
+            label("INBOX", "INBOX", true),
+            label("L1", "Receipts", false),
+            label("L2", "Work", false),
+        ];
+        assert_eq!(
+            location(&message(&["INBOX", "L2"]), &labels),
+            (Folder::Inbox, "Inbox".into())
+        );
+        assert_eq!(
+            location(&message(&["L2", "L1", "SENT"]), &labels),
+            (Folder::Other, "Receipts".into())
+        );
+        assert_eq!(
+            location(&message(&["SENT", "UNREAD"]), &labels),
+            (Folder::Sent, "Sent".into())
+        );
+        assert_eq!(
+            location(&message(&["TRASH", "L1"]), &labels),
+            (Folder::Trash, "Trash".into())
+        );
+        assert_eq!(
+            location(&message(&["IMPORTANT"]), &labels),
+            (Folder::Archive, "Archive".into())
+        );
+        let folders = remote_folders(&[
+            label("L3", "Work/2026", false),
+            label("INBOX", "INBOX", true),
+        ]);
         assert_eq!(folders.len(), 1);
         assert_eq!((folders[0].label.as_str(), folders[0].depth), ("2026", 1));
     }
@@ -905,13 +1095,22 @@ mod tests {
     #[test]
     fn mailboxes_are_labels_or_searches() -> Result<()> {
         let labels = vec![label("L1", "Receipts", false)];
-        assert_eq!(listing(&labels, &Mailbox::Standard(Folder::Inbox), 0)?, (Some("INBOX".into()), String::new()));
+        assert_eq!(
+            listing(&labels, &Mailbox::Standard(Folder::Inbox), 0)?,
+            (Some("INBOX".into()), String::new())
+        );
         assert_eq!(
             listing(&labels, &Mailbox::Standard(Folder::Inbox), 30)?,
             (Some("INBOX".into()), "newer_than:30d".into())
         );
-        assert_eq!(listing(&labels, &Mailbox::Standard(Folder::Archive), 0)?, (None, ARCHIVE_QUERY.into()));
-        assert_eq!(listing(&labels, &Mailbox::Remote("Receipts".into()), 0)?, (Some("L1".into()), String::new()));
+        assert_eq!(
+            listing(&labels, &Mailbox::Standard(Folder::Archive), 0)?,
+            (None, ARCHIVE_QUERY.into())
+        );
+        assert_eq!(
+            listing(&labels, &Mailbox::Remote("Receipts".into()), 0)?,
+            (Some("L1".into()), String::new())
+        );
         assert!(listing(&labels, &Mailbox::Remote("Gone".into()), 0).is_err());
         Ok(())
     }
@@ -919,7 +1118,10 @@ mod tests {
     #[test]
     fn rows_and_drafts_know_their_ids() {
         let a = Account::new(Provider::Gmail);
-        let m = Mail { id: row_id(&a, "18c2"), ..Default::default() };
+        let m = Mail {
+            id: row_id(&a, "18c2"),
+            ..Default::default()
+        };
         assert_eq!(gmail_id(&a, &m), Some("18c2"));
         assert_eq!(gmail_draft(&gmail_remote("r-1")), Some("r-1"));
     }

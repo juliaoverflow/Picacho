@@ -55,11 +55,7 @@ impl FilterInputs {
             extra: input(t!("filters-header-name"), false, window, cx),
             act_text: input(t!("filters-address-reason-or-label"), false, window, cx),
             subject: input(t!("filters-out-of-office"), false, window, cx),
-            body: textarea(
-                t!("filters-im-away-until-monday-and-will"),
-                window,
-                cx,
-            ),
+            body: textarea(t!("filters-im-away-until-monday-and-will"), window, cx),
             from: input(t!("filters-2026-12-20-optional"), false, window, cx),
             until: input(t!("filters-2026-12-31-optional"), false, window, cx),
             shows: None,
@@ -220,7 +216,9 @@ impl MailApp {
                     return;
                 };
                 // What's typed and not yet added is the last test and action.
-                let take_test = !typed.is_empty() || (ui.new_field == Field::Attachment && ui.new_tests.is_empty()) || ui.new_tests.is_empty();
+                let take_test = !typed.is_empty()
+                    || (ui.new_field == Field::Attachment && ui.new_tests.is_empty())
+                    || ui.new_tests.is_empty();
                 if take_test && let Err(e) = self.take_filter_test(&id, w, cx) {
                     if let Some(ui) = self.filters.get_mut(&id) {
                         ui.error = Some(e.into());
@@ -230,7 +228,9 @@ impl MailApp {
                 let Some(ui) = self.filters.get_mut(&id) else {
                     return;
                 };
-                if (ui.new_acts.is_empty() || ui.new_act != Act::Inbox) && let Err(e) = self.take_filter_act(&id, w, cx) {
+                if (ui.new_acts.is_empty() || ui.new_act != Act::Inbox)
+                    && let Err(e) = self.take_filter_act(&id, w, cx)
+                {
                     if let Some(ui) = self.filters.get_mut(&id) {
                         ui.error = Some(e.into());
                     }
@@ -240,7 +240,12 @@ impl MailApp {
                 let tests = std::mem::take(&mut ui.new_tests);
                 let acts = std::mem::take(&mut ui.new_acts);
                 let mut rule = crate::sync::sieve::Rule {
-                    stop: acts.iter().any(|a| matches!(a, Act::Folder(_) | Act::Discard | Act::Reject(_) | Act::Redirect(_))),
+                    stop: acts.iter().any(|a| {
+                        matches!(
+                            a,
+                            Act::Folder(_) | Act::Discard | Act::Reject(_) | Act::Redirect(_)
+                        )
+                    }),
                     ..Default::default()
                 };
                 rule.set_tests(tests);
@@ -378,7 +383,12 @@ impl MailApp {
     }
     /// Adds the test typed to the account's new rule, or says what's
     /// missing.
-    fn take_filter_test(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) -> Result<(), &'static str> {
+    fn take_filter_test(
+        &mut self,
+        id: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
         let value = Self::value(&self.filter_inputs.value, cx).trim().to_owned();
         let extra = Self::value(&self.filter_inputs.extra, cx).trim().to_owned();
         let Some(ui) = self.filters.get_mut(id) else {
@@ -397,8 +407,16 @@ impl MailApp {
         };
         let test = Test {
             field: ui.new_field,
-            value: if ui.new_field.has_value() { value } else { String::new() },
-            matching: if ui.new_field.has_value() && !ui.new_field.is_size() { ui.new_match } else { Default::default() },
+            value: if ui.new_field.has_value() {
+                value
+            } else {
+                String::new()
+            },
+            matching: if ui.new_field.has_value() && !ui.new_field.is_size() {
+                ui.new_match
+            } else {
+                Default::default()
+            },
             negate: ui.new_negate,
             header,
         };
@@ -413,22 +431,34 @@ impl MailApp {
     }
     /// Adds the action chosen to the account's new rule, or says what's
     /// missing.
-    fn take_filter_act(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) -> Result<(), &'static str> {
-        let act_text = Self::value(&self.filter_inputs.act_text, cx).trim().to_owned();
+    fn take_filter_act(
+        &mut self,
+        id: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        let act_text = Self::value(&self.filter_inputs.act_text, cx)
+            .trim()
+            .to_owned();
         let Some(ui) = self.filters.get_mut(id) else {
             return Ok(());
         };
         let act = match &ui.new_act {
             Act::Inbox => return Err(t!("filters-choose-what-the-filter-does")),
-            Act::Redirect(_) if act_text.is_empty() => return Err(t!("filters-enter-the-address-mail-is-sent")),
-            Act::Reject(_) if act_text.is_empty() => return Err(t!("filters-write-why-mail-is-refused")),
+            Act::Redirect(_) if act_text.is_empty() => {
+                return Err(t!("filters-enter-the-address-mail-is-sent"));
+            }
+            Act::Reject(_) if act_text.is_empty() => {
+                return Err(t!("filters-write-why-mail-is-refused"));
+            }
             Act::Label(_) if act_text.is_empty() => return Err(t!("filters-name-the-label")),
             Act::Redirect(_) => Act::Redirect(act_text),
             Act::Reject(_) => Act::Reject(act_text),
             Act::Label(_) => Act::Label(act_text),
             other => other.clone(),
         };
-        if matches!(act, Act::Folder(_)) && ui.new_acts.iter().any(|a| matches!(a, Act::Folder(_))) {
+        if matches!(act, Act::Folder(_)) && ui.new_acts.iter().any(|a| matches!(a, Act::Folder(_)))
+        {
             return Err(t!("filters-one-folder-per-filter"));
         }
         if !ui.new_acts.contains(&act) {
@@ -501,7 +531,10 @@ impl MailApp {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(self.colors().muted))
-                .child(t!("filters-this-server-also-offers-this-mailbox", host = host)),
+                .child(t!(
+                    "filters-this-server-also-offers-this-mailbox",
+                    host = host
+                )),
         )
     }
 
@@ -516,7 +549,11 @@ impl MailApp {
                     .id("offline-changes")
                     .text_size(px(12.))
                     .text_color(rgb(self.colors().muted))
-                    .child(t!("filters-made-while-offline-will-reach-the", count = n, shown = fmt_count(n)))
+                    .child(t!(
+                        "filters-made-while-offline-will-reach-the",
+                        count = n,
+                        shown = fmt_count(n)
+                    ))
             })
             .map(|d| div().child(d))
     }
@@ -550,11 +587,9 @@ impl MailApp {
                 .gap_2()
                 .text_size(px(12.))
                 .text_color(rgb(c.muted))
-                .child(
-                    ui.error.clone().unwrap_or_else(|| {
-                        t!("filters-this-server-doesnt-offer-filters-managesieve").into()
-                    }),
-                )
+                .child(ui.error.clone().unwrap_or_else(|| {
+                    t!("filters-this-server-doesnt-offer-filters-managesieve").into()
+                }))
                 .child(
                     div().flex().child(
                         self.button(
@@ -573,7 +608,11 @@ impl MailApp {
         };
         let mut folders = self.folders.get(&a.id).cloned().unwrap_or_default();
         // The standard folders by their role, which filters name so.
-        for (role, label) in [("\\Archive", t!("filters-archive")), ("\\Junk", t!("filters-spam")), ("\\Trash", t!("filters-trash"))] {
+        for (role, label) in [
+            ("\\Archive", t!("filters-archive")),
+            ("\\Junk", t!("filters-spam")),
+            ("\\Trash", t!("filters-trash")),
+        ] {
             folders.push(crate::manage::model::RemoteFolder {
                 name: role.into(),
                 label: label.into(),
@@ -610,21 +649,46 @@ impl MailApp {
                     } else {
                         t.field.label().to_owned()
                     };
-                    t!("filters-test", field = field, negate = negate, matching = t.matching.key(), text = t.value)
+                    t!(
+                        "filters-test",
+                        field = field,
+                        negate = negate,
+                        matching = t.matching.key(),
+                        text = t.value
+                    )
                 }
             }
         };
         let join_tests = |tests: &[Test], any: bool| {
-            let join = if any { t!("filters-or") } else { t!("filters-and") };
-            tests.iter().map(describe_test).collect::<Vec<_>>().join(&format!(" {join} "))
+            let join = if any {
+                t!("filters-or")
+            } else {
+                t!("filters-and")
+            };
+            tests
+                .iter()
+                .map(describe_test)
+                .collect::<Vec<_>>()
+                .join(&format!(" {join} "))
         };
         let describe = |r: &crate::sync::sieve::Rule| {
-            let what = r.acts().map(|a| describe_act(r, a)).collect::<Vec<_>>().join(", ");
-            t!("filters-rule", tests = join_tests(&r.tests(), r.any), what = what)
+            let what = r
+                .acts()
+                .map(|a| describe_act(r, a))
+                .collect::<Vec<_>>()
+                .join(", ");
+            t!(
+                "filters-rule",
+                tests = join_tests(&r.tests(), r.any),
+                what = what
+            )
         };
         let mut page = div().flex().flex_col().gap_4();
         if let Some(other) = &state.other_active
-            && let Some(read) = state.other_rules.as_ref().filter(|r| !r.filters.rules.is_empty())
+            && let Some(read) = state
+                .other_rules
+                .as_ref()
+                .filter(|r| !r.filters.rules.is_empty())
         {
             let n = read.filters.rules.len();
             page = page.child(
@@ -633,7 +697,12 @@ impl MailApp {
                     .items_center()
                     .gap_2()
                     .text_size(px(12.))
-                    .child(div().flex_1().text_color(rgb(c.muted)).child(t!("filters-has-picacho-can-show", other = other, n = n, left_out = read.left_out)))
+                    .child(div().flex_1().text_color(rgb(c.muted)).child(t!(
+                        "filters-has-picacho-can-show",
+                        other = other,
+                        n = n,
+                        left_out = read.left_out
+                    )))
                     .child(self.button(
                         format!("filters-adopt-{id}"),
                         t!("filters-edit-them-here"),
@@ -657,12 +726,10 @@ impl MailApp {
                 ));
             } else {
                 // Nothing to choose: the server runs one set of filters.
-                page = page.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgb(c.muted))
-                        .child(t!("filters-another-apps-filters-are-on-this", other = other)),
-                );
+                page = page.child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
+                    "filters-another-apps-filters-are-on-this",
+                    other = other
+                )));
             }
         }
         // Filters made elsewhere that Picacho's rules can't say: kept.
@@ -775,7 +842,10 @@ impl MailApp {
         }
         acts.push((
             t!("filters-send-on").into(),
-            act(FilterAction::NewAct(id.clone(), Act::Redirect(String::new()))),
+            act(FilterAction::NewAct(
+                id.clone(),
+                Act::Redirect(String::new()),
+            )),
             matches!(ui.new_act, Act::Redirect(_)),
         ));
         if state.has("reject") {
@@ -813,17 +883,35 @@ impl MailApp {
                     .child(t!("filters-new-filter-when")),
             )
             .when(!ui.new_tests.is_empty(), |d| {
-                d.child(div().flex().flex_wrap().gap_1().children(ui.new_tests.iter().enumerate().map(|(i, t)| {
-                    self.filter_chip(format!("filter-new-test-{id}-{i}"), describe_test(t), act(FilterAction::RemoveTest(id.clone(), i)), cx)
-                })))
-                .child(self.segmented(
-                    &format!("filter-any-{id}"),
-                    vec![
-                        (t!("filters-all-tests").into(), act(FilterAction::ToggleAny(id.clone())), !ui.new_any),
-                        (t!("filters-any-test").into(), act(FilterAction::ToggleAny(id.clone())), ui.new_any),
-                    ],
-                    cx,
-                ).max_w(px(360.)))
+                d.child(div().flex().flex_wrap().gap_1().children(
+                    ui.new_tests.iter().enumerate().map(|(i, t)| {
+                        self.filter_chip(
+                            format!("filter-new-test-{id}-{i}"),
+                            describe_test(t),
+                            act(FilterAction::RemoveTest(id.clone(), i)),
+                            cx,
+                        )
+                    }),
+                ))
+                .child(
+                    self.segmented(
+                        &format!("filter-any-{id}"),
+                        vec![
+                            (
+                                t!("filters-all-tests").into(),
+                                act(FilterAction::ToggleAny(id.clone())),
+                                !ui.new_any,
+                            ),
+                            (
+                                t!("filters-any-test").into(),
+                                act(FilterAction::ToggleAny(id.clone())),
+                                ui.new_any,
+                            ),
+                        ],
+                        cx,
+                    )
+                    .max_w(px(360.)),
+                )
             })
             .child(fields)
             .child(
@@ -832,7 +920,11 @@ impl MailApp {
                     .items_center()
                     .gap_2()
                     .when(ui.new_field == Field::Header, |d| {
-                        d.child(div().w(px(140.)).child(field(Input::new(&self.filter_inputs.extra), c, false)))
+                        d.child(div().w(px(140.)).child(field(
+                            Input::new(&self.filter_inputs.extra),
+                            c,
+                            false,
+                        )))
                     })
                     .child(self.link(
                         &format!("filter-negate-{id}"),
@@ -841,21 +933,26 @@ impl MailApp {
                         cx,
                     ))
                     .when(ui.new_field.has_value() && !ui.new_field.is_size(), |d| {
-                        d.child(self.segmented(
-                            &format!("filter-match-{id}"),
-                            crate::sync::sieve::Match::ALL
-                                .iter()
-                                .filter(|m| **m != crate::sync::sieve::Match::Regex || state.has("regex"))
-                                .map(|m| {
-                                    (
-                                        m.label().to_owned(),
-                                        act(FilterAction::NewMatch(id.clone(), *m)),
-                                        ui.new_match == *m,
-                                    )
-                                })
-                                .collect(),
-                            cx,
-                        ))
+                        d.child(
+                            self.segmented(
+                                &format!("filter-match-{id}"),
+                                crate::sync::sieve::Match::ALL
+                                    .iter()
+                                    .filter(|m| {
+                                        **m != crate::sync::sieve::Match::Regex
+                                            || state.has("regex")
+                                    })
+                                    .map(|m| {
+                                        (
+                                            m.label().to_owned(),
+                                            act(FilterAction::NewMatch(id.clone(), *m)),
+                                            ui.new_match == *m,
+                                        )
+                                    })
+                                    .collect(),
+                                cx,
+                            ),
+                        )
                     })
                     .child(div().flex_1().when(ui.new_field.has_value(), |d| {
                         d.child(field(Input::new(&self.filter_inputs.value), c, false))
@@ -876,24 +973,38 @@ impl MailApp {
                     .child(t!("filters-then")),
             )
             .when(!ui.new_acts.is_empty(), |d| {
-                d.child(div().flex().flex_wrap().gap_1().children(ui.new_acts.iter().enumerate().map(|(i, a)| {
-                    let text = match a {
-                        Act::Folder(name) => t!("filters-move-to", folder = folder_label(name)),
-                        Act::Redirect(to) => t!("filters-send-on-to", to = to),
-                        Act::Label(l) => t!("filters-label", l = l),
-                        Act::MarkRead => t!("filters-mark-as-read").to_owned(),
-                        Act::Star => t!("filters-act-star").to_owned(),
-                        Act::Discard => t!("filters-act-delete").to_owned(),
-                        Act::Reject(_) => t!("filters-act-refuse").to_owned(),
-                        Act::Inbox => t!("filters-keep-in-the-inbox").to_owned(),
-                    };
-                    self.filter_chip(format!("filter-new-act-{id}-{i}"), text, act(FilterAction::RemoveAct(id.clone(), i)), cx)
-                })))
+                d.child(div().flex().flex_wrap().gap_1().children(
+                    ui.new_acts.iter().enumerate().map(|(i, a)| {
+                        let text = match a {
+                            Act::Folder(name) => t!("filters-move-to", folder = folder_label(name)),
+                            Act::Redirect(to) => t!("filters-send-on-to", to = to),
+                            Act::Label(l) => t!("filters-label", l = l),
+                            Act::MarkRead => t!("filters-mark-as-read").to_owned(),
+                            Act::Star => t!("filters-act-star").to_owned(),
+                            Act::Discard => t!("filters-act-delete").to_owned(),
+                            Act::Reject(_) => t!("filters-act-refuse").to_owned(),
+                            Act::Inbox => t!("filters-keep-in-the-inbox").to_owned(),
+                        };
+                        self.filter_chip(
+                            format!("filter-new-act-{id}-{i}"),
+                            text,
+                            act(FilterAction::RemoveAct(id.clone(), i)),
+                            cx,
+                        )
+                    }),
+                ))
             })
             .child(self.segmented(&format!("filter-act-{id}"), acts, cx));
         // The action's own text.
-        if matches!(ui.new_act, Act::Redirect(_) | Act::Reject(_) | Act::Label(_)) {
-            form = form.child(div().max_w(px(360.)).child(field(Input::new(&self.filter_inputs.act_text), c, false)));
+        if matches!(
+            ui.new_act,
+            Act::Redirect(_) | Act::Reject(_) | Act::Label(_)
+        ) {
+            form = form.child(div().max_w(px(360.)).child(field(
+                Input::new(&self.filter_inputs.act_text),
+                c,
+                false,
+            )));
         }
         if let Act::Folder(chosen) = &ui.new_act {
             if folders.is_empty() {
@@ -931,29 +1042,33 @@ impl MailApp {
             }
         }
         form = form.child(
-            div().flex().gap_2().child(
-                self.button(
-                    format!("filter-add-act-{id}"),
-                    t!("filters-add-action"),
-                    "plus",
-                    act(FilterAction::AddAct(id.clone())),
-                    false,
-                    cx,
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    self.button(
+                        format!("filter-add-act-{id}"),
+                        t!("filters-add-action"),
+                        "plus",
+                        act(FilterAction::AddAct(id.clone())),
+                        false,
+                        cx,
+                    )
+                    .border_1()
+                    .border_color(rgb(c.border)),
                 )
-                .border_1()
-                .border_color(rgb(c.border)),
-            ).child(
-                self.button(
-                    format!("filter-add-{id}"),
-                    t!("filters-add-filter"),
-                    "plus",
-                    act(FilterAction::Add(id.clone())),
-                    false,
-                    cx,
-                )
-                .border_1()
-                .border_color(rgb(c.border)),
-            ),
+                .child(
+                    self.button(
+                        format!("filter-add-{id}"),
+                        t!("filters-add-filter"),
+                        "plus",
+                        act(FilterAction::Add(id.clone())),
+                        false,
+                        cx,
+                    )
+                    .border_1()
+                    .border_color(rgb(c.border)),
+                ),
         );
         if !state.vacation_only {
             page = page.child(form);
@@ -994,13 +1109,19 @@ impl MailApp {
                             ),
                         ),
                     )
-                    .when(!state.vacation_only, |page| page.child(
-                        self.setting(
-                            t!("filters-answer-each-sender-once-every"),
-                            "",
-                            self.segmented(
-                                &format!("vacation-days-{id}"),
-                                [(1, t!("filters-day")), (3, t!("filters-3-days")), (7, t!("filters-week")), (14, t!("filters-2-weeks"))]
+                    .when(!state.vacation_only, |page| {
+                        page.child(
+                            self.setting(
+                                t!("filters-answer-each-sender-once-every"),
+                                "",
+                                self.segmented(
+                                    &format!("vacation-days-{id}"),
+                                    [
+                                        (1, t!("filters-day")),
+                                        (3, t!("filters-3-days")),
+                                        (7, t!("filters-week")),
+                                        (14, t!("filters-2-weeks")),
+                                    ]
                                     .into_iter()
                                     .map(|(d, l)| {
                                         (
@@ -1010,10 +1131,11 @@ impl MailApp {
                                         )
                                     })
                                     .collect(),
-                                cx,
+                                    cx,
+                                ),
                             ),
-                        ),
-                    ));
+                        )
+                    });
                 if state.has("date") && state.has("relational") {
                     page = page.child(
                         self.setting(
@@ -1083,7 +1205,13 @@ impl MailApp {
     }
 
     /// A test or action added to the new filter, with a button removing it.
-    fn filter_chip(&self, id: String, text: String, remove: Action, cx: &Context<Self>) -> Stateful<Div> {
+    fn filter_chip(
+        &self,
+        id: String,
+        text: String,
+        remove: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
         div()
             .id(SharedString::from(id.clone()))
@@ -1112,7 +1240,9 @@ impl MailApp {
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(c.border)))
                     .child(icon_el("close", 10., c.muted))
-                    .on_click(cx.listener(move |this, _, w, cx| this.handle(remove.clone(), w, cx))),
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| this.handle(remove.clone(), w, cx)),
+                    ),
             )
     }
 }

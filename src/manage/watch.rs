@@ -202,7 +202,9 @@ impl Backend {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         backend.proton_events(&a, &stop, &*changed, &mut watched)
                     }))
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("manage-watch-protons-events-failed"))));
+                    .unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!(t!("manage-watch-protons-events-failed")))
+                    });
                     let Err(error) = outcome else {
                         break;
                     };
@@ -347,8 +349,10 @@ impl Backend {
         let mut last: Option<String> = None;
         let mut wait = every;
         while !pause(stop, wait) {
-            let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.mailbox_signature(a)))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("the mailbox couldn't be asked")));
+            let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.mailbox_signature(a)
+            }))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the mailbox couldn't be asked")));
             match asked {
                 Ok(now) => {
                     wait = every;
@@ -405,7 +409,8 @@ impl Backend {
                         }
                     };
                     let streamed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        backend.with_ews(&a, |s| s.stream_inbox(&stop, STREAM_MINUTES, broken, heard))
+                        backend
+                            .with_ews(&a, |s| s.stream_inbox(&stop, STREAM_MINUTES, broken, heard))
                     }))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("the stream couldn't be read")));
                     match streamed {
@@ -423,7 +428,11 @@ impl Backend {
                                 return;
                             }
                             let wait = if signed_out { LONGEST_RETRY } else { retry };
-                            retry = if started.elapsed() > Duration::from_secs(60) { FIRST_RETRY } else { (retry * 2).min(LONGEST_RETRY) };
+                            retry = if started.elapsed() > Duration::from_secs(60) {
+                                FIRST_RETRY
+                            } else {
+                                (retry * 2).min(LONGEST_RETRY)
+                            };
                             if pause(&stop, wait) {
                                 return;
                             }
@@ -463,7 +472,9 @@ impl Backend {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         backend.jmap_events(&a, &stop, &*changed, &mut watched)
                     }))
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("manage-watch-jmaps-events-failed"))));
+                    .unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!(t!("manage-watch-jmaps-events-failed")))
+                    });
                     let Err(error) = outcome else {
                         break;
                     };
@@ -795,9 +806,11 @@ fn reports_change(heard: &[u8]) -> bool {
         let mut words = line.split_ascii_whitespace();
         words.next() == Some("*")
             && words.next().is_some_and(|w| {
-                !["OK", "NO", "BAD", "BYE", "PREAUTH", "STATUS", "METADATA", "LIST"]
-                    .iter()
-                    .any(|s| s.eq_ignore_ascii_case(w))
+                ![
+                    "OK", "NO", "BAD", "BYE", "PREAUTH", "STATUS", "METADATA", "LIST",
+                ]
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(w))
             })
     })
 }
@@ -812,7 +825,9 @@ mod tests {
         assert!(!reports_change(quiet));
         assert!(!reports_change(b"+ idling\r\n* BYE going down\r\n"));
         assert!(!reports_change(b"* STATUS Work (MESSAGES 4)\r\n"));
-        assert!(!reports_change(b"* METADATA INBOX /private/vendor/tech.pinal.picacho/snoozed\r\n"));
+        assert!(!reports_change(
+            b"* METADATA INBOX /private/vendor/tech.pinal.picacho/snoozed\r\n"
+        ));
         assert!(!reports_change(b"* LIST () \"/\" Work\r\n"));
         assert!(reports_change(b"+ idling\r\n* 4 EXISTS\r\na7 OK done\r\n"));
         assert!(reports_change(b"* 2 EXPUNGE\r\n"));

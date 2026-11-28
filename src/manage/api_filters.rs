@@ -14,23 +14,55 @@ use crate::sync::sieve::{Act, Field, Match, Rule, State, Test, Vacation};
 use serde_json::{Value, json};
 
 /// What the filter editor offers for Gmail (as Sieve extensions).
-const GMAIL_FEATURES: &[&str] = &["fileinto", "imap4flags", "vacation", "date", "relational", "body", "envelope", "copy"];
+const GMAIL_FEATURES: &[&str] = &[
+    "fileinto",
+    "imap4flags",
+    "vacation",
+    "date",
+    "relational",
+    "body",
+    "envelope",
+    "copy",
+];
 /// And for Microsoft 365.
-const GRAPH_FEATURES: &[&str] = &["fileinto", "imap4flags", "vacation", "date", "relational", "body", "copy"];
+const GRAPH_FEATURES: &[&str] = &[
+    "fileinto",
+    "imap4flags",
+    "vacation",
+    "date",
+    "relational",
+    "body",
+    "copy",
+];
 
 fn unsupported(service: &str, what: &str) -> anyhow::Error {
-    anyhow::anyhow!(t!("manage-api-filters-cant-do-this", service = service, what = what))
+    anyhow::anyhow!(t!(
+        "manage-api-filters-cant-do-this",
+        service = service,
+        what = what
+    ))
 }
 
 /// A date (YYYY-MM-DD) as Unix seconds at its start (`end`: its end), UTC.
 fn day(date: &str, end: bool) -> i64 {
     chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d")
         .ok()
-        .and_then(|d| if end { d.and_hms_opt(23, 59, 59) } else { d.and_hms_opt(0, 0, 0) })
+        .and_then(|d| {
+            if end {
+                d.and_hms_opt(23, 59, 59)
+            } else {
+                d.and_hms_opt(0, 0, 0)
+            }
+        })
         .map_or(0, |t| t.and_utc().timestamp())
 }
 fn date_of(at: i64) -> Option<String> {
-    (at > 0).then(|| chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().format("%Y-%m-%d").to_string())
+    (at > 0).then(|| {
+        chrono::DateTime::from_timestamp(at, 0)
+            .unwrap_or_default()
+            .format("%Y-%m-%d")
+            .to_string()
+    })
 }
 
 // --- Gmail ---------------------------------------------------------------
@@ -38,8 +70,17 @@ fn date_of(at: i64) -> Option<String> {
 /// A Gmail search word for one test (without its negation).
 fn gmail_query(r: &Test) -> Result<String> {
     let v = r.value.trim();
-    let quoted = if v.contains(' ') { format!("\"{v}\"") } else { v.to_owned() };
-    let kb = || v.trim_end_matches(['K', 'k']).trim().parse::<u64>().map_err(|_| unsupported("Gmail", v));
+    let quoted = if v.contains(' ') {
+        format!("\"{v}\"")
+    } else {
+        v.to_owned()
+    };
+    let kb = || {
+        v.trim_end_matches(['K', 'k'])
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| unsupported("Gmail", v))
+    };
     Ok(match r.field {
         Field::From => format!("from:{quoted}"),
         Field::To => format!("to:{quoted}"),
@@ -51,7 +92,12 @@ fn gmail_query(r: &Test) -> Result<String> {
         Field::SmallerThan => format!("smaller:{}K", kb()?),
         Field::Attachment => "has:attachment".to_owned(),
         Field::DeliveredTo => format!("deliveredto:{quoted}"),
-        Field::Header => return Err(unsupported("Gmail", &t!("filters-header", header = r.header))),
+        Field::Header => {
+            return Err(unsupported(
+                "Gmail",
+                &t!("filters-header", header = r.header),
+            ));
+        }
     })
 }
 /// A test's search word with its negation: `-(…)`.
@@ -62,7 +108,11 @@ fn gmail_term(t: &Test) -> Result<String> {
 /// A test, read back from a Gmail search word.
 fn gmail_test(query: &str) -> Test {
     let unquote = |s: &str| s.trim().trim_matches('"').to_owned();
-    let test = |field, value| Test { field, value, ..Test::default() };
+    let test = |field, value| Test {
+        field,
+        value,
+        ..Test::default()
+    };
     for (prefix, field) in [
         ("from:", Field::From),
         ("to:", Field::To),
@@ -82,7 +132,10 @@ fn gmail_test(query: &str) -> Test {
         return test(Field::LargerThan, v.trim_end_matches(['K', 'k']).to_owned());
     }
     if let Some(v) = query.strip_prefix("smaller:") {
-        return test(Field::SmallerThan, v.trim_end_matches(['K', 'k']).to_owned());
+        return test(
+            Field::SmallerThan,
+            v.trim_end_matches(['K', 'k']).to_owned(),
+        );
     }
     if query.eq_ignore_ascii_case("has:attachment") {
         return test(Field::Attachment, String::new());
@@ -117,7 +170,9 @@ fn query_terms(query: &str) -> Vec<&str> {
 /// Whether `term` is a Recipients test, as Picacho writes it:
 /// `{to:x cc:x}`.
 fn recipients_term(term: &str) -> bool {
-    let Some(inner) = term.strip_prefix("{to:").and_then(|t| t.strip_suffix('}')) else { return false };
+    let Some(inner) = term.strip_prefix("{to:").and_then(|t| t.strip_suffix('}')) else {
+        return false;
+    };
     inner.split_once(" cc:").is_some_and(|(a, b)| a == b)
 }
 /// One word of a search as a test: negated (`-(…)`, `-word`) or not.
@@ -149,19 +204,32 @@ fn gmail_query_tests(query: &str) -> Option<(Vec<Test>, bool)> {
         && !recipients_term(one)
     {
         let inner = one.strip_prefix('{')?.strip_suffix('}')?;
-        let tests = query_terms(inner).into_iter().map(gmail_term_test).collect::<Option<Vec<_>>>()?;
+        let tests = query_terms(inner)
+            .into_iter()
+            .map(gmail_term_test)
+            .collect::<Option<Vec<_>>>()?;
         return Some((tests, true));
     }
-    let tests = terms.into_iter().map(gmail_term_test).collect::<Option<Vec<_>>>()?;
+    let tests = terms
+        .into_iter()
+        .map(gmail_term_test)
+        .collect::<Option<Vec<_>>>()?;
     Some((tests, false))
 }
 
 /// Picacho's rules as Gmail filters. Labels a rule names that Gmail
 /// doesn't have yet are `missing` (to make first); their ids are their
 /// names until then.
-pub(super) fn gmail_filters(rules: &[Rule], labels: &[Label], missing: &mut Vec<String>) -> Result<Vec<gmail::Filter>> {
+pub(super) fn gmail_filters(
+    rules: &[Rule],
+    labels: &[Label],
+    missing: &mut Vec<String>,
+) -> Result<Vec<gmail::Filter>> {
     let mut label_id = |name: &str| -> String {
-        match labels.iter().find(|l| !l.system && l.name.eq_ignore_ascii_case(name)) {
+        match labels
+            .iter()
+            .find(|l| !l.system && l.name.eq_ignore_ascii_case(name))
+        {
             Some(l) => l.id.clone(),
             None => {
                 if !missing.iter().any(|m| m.eq_ignore_ascii_case(name)) {
@@ -174,7 +242,10 @@ pub(super) fn gmail_filters(rules: &[Rule], labels: &[Label], missing: &mut Vec<
     let mut out = Vec::new();
     for r in rules {
         let tests = r.tests();
-        if let Some(t) = tests.iter().find(|t| matches!(t.matching, Match::Matches | Match::Regex) && t.field.has_value()) {
+        if let Some(t) = tests
+            .iter()
+            .find(|t| matches!(t.matching, Match::Matches | Match::Regex) && t.field.has_value())
+        {
             return Err(unsupported("Gmail", t.matching.label()));
         }
         let mut f = gmail::Filter::default();
@@ -206,7 +277,12 @@ pub(super) fn gmail_filters(rules: &[Rule], labels: &[Label], missing: &mut Vec<
     }
     Ok(out)
 }
-fn act_gmail(act: &Act, keep_copy: bool, label_id: &mut impl FnMut(&str) -> String, f: &mut gmail::Filter) -> Result<()> {
+fn act_gmail(
+    act: &Act,
+    keep_copy: bool,
+    label_id: &mut impl FnMut(&str) -> String,
+    f: &mut gmail::Filter,
+) -> Result<()> {
     use gmail::label;
     let add = |labels: &mut Vec<String>, l: String| {
         if !labels.contains(&l) {
@@ -245,7 +321,11 @@ fn act_gmail(act: &Act, keep_copy: bool, label_id: &mut impl FnMut(&str) -> Stri
 fn gmail_rule(f: &gmail::Filter, labels: &[Label]) -> Option<Rule> {
     use gmail::label;
     let mut tests = Vec::new();
-    let test = |field, value: &str| Test { field, value: value.to_owned(), ..Test::default() };
+    let test = |field, value: &str| Test {
+        field,
+        value: value.to_owned(),
+        ..Test::default()
+    };
     if !f.from.is_empty() {
         tests.push(test(Field::From, &f.from));
     }
@@ -270,13 +350,21 @@ fn gmail_rule(f: &gmail::Filter, labels: &[Label]) -> Option<Rule> {
     if tests.is_empty() {
         return None;
     }
-    let name = |id: &str| labels.iter().find(|l| l.id == id && !l.system).map(|l| l.name.clone());
+    let name = |id: &str| {
+        labels
+            .iter()
+            .find(|l| l.id == id && !l.system)
+            .map(|l| l.name.clone())
+    };
     let trash = f.add_labels.iter().any(|l| l == label::TRASH);
     let archived = f.remove_labels.iter().any(|l| l == label::INBOX);
     let redirect = !f.forward.is_empty();
     // In the order Picacho writes them.
     let mut acts = Vec::new();
-    let mut custom = f.add_labels.iter().filter(|l| !matches!(l.as_str(), label::STARRED | label::TRASH));
+    let mut custom = f
+        .add_labels
+        .iter()
+        .filter(|l| !matches!(l.as_str(), label::STARRED | label::TRASH));
     if archived {
         acts.push(Act::Folder(name(custom.next()?)?));
     }
@@ -304,7 +392,11 @@ fn gmail_rule(f: &gmail::Filter, labels: &[Label]) -> Option<Rule> {
     if acts.is_empty() {
         return None;
     }
-    let mut rule = Rule { any, keep_copy: redirect && !trash, ..Rule::default() };
+    let mut rule = Rule {
+        any,
+        keep_copy: redirect && !trash,
+        ..Rule::default()
+    };
     rule.set_tests(tests);
     rule.any = any;
     rule.set_acts(acts);
@@ -312,8 +404,15 @@ fn gmail_rule(f: &gmail::Filter, labels: &[Label]) -> Option<Rule> {
 }
 
 /// What Gmail has, as the filter editor shows it.
-pub(super) fn gmail_state(filters: &[gmail::Filter], labels: &[Label], v: &gmail::Vacation) -> State {
-    let rules: Vec<Rule> = filters.iter().filter_map(|f| gmail_rule(f, labels)).collect();
+pub(super) fn gmail_state(
+    filters: &[gmail::Filter],
+    labels: &[Label],
+    v: &gmail::Vacation,
+) -> State {
+    let rules: Vec<Rule> = filters
+        .iter()
+        .filter_map(|f| gmail_rule(f, labels))
+        .collect();
     let kept = filters.len() - rules.len();
     State {
         filters: crate::sync::sieve::Filters {
@@ -354,23 +453,42 @@ const GRAPH_NAME: &str = "Picacho";
 /// One test as an inbox rule's predicate: its name and value.
 fn graph_test(t: &Test) -> Result<(&'static str, Value)> {
     const SERVICE: &str = "Microsoft 365";
-    if matches!(t.matching, Match::Matches | Match::Regex) && t.field.has_value() && !t.field.is_size() {
+    if matches!(t.matching, Match::Matches | Match::Regex)
+        && t.field.has_value()
+        && !t.field.is_size()
+    {
         return Err(unsupported(SERVICE, t.matching.label()));
     }
     let v = t.value.trim();
     let person = || json!([{"emailAddress": {"address": v}}]);
-    let size = || v.trim_end_matches(['K', 'k']).trim().parse::<i64>().map_err(|_| unsupported(SERVICE, v));
+    let size = || {
+        v.trim_end_matches(['K', 'k'])
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| unsupported(SERVICE, v))
+    };
     Ok(match (t.field, t.matching) {
         (Field::From, Match::Is) => ("fromAddresses", person()),
         (Field::From, _) => ("senderContains", json!([v])),
         (Field::To, Match::Is) => ("sentToAddresses", person()),
-        (Field::To | Field::Recipients | Field::DeliveredTo, _) => ("recipientContains", json!([v])),
+        (Field::To | Field::Recipients | Field::DeliveredTo, _) => {
+            ("recipientContains", json!([v]))
+        }
         (Field::Subject, _) => ("subjectContains", json!([v])),
         (Field::Body, _) => ("bodyContains", json!([v])),
         (Field::List, _) => ("headerContains", json!([format!("List-Id: {v}")])),
-        (Field::Header, _) => ("headerContains", json!([format!("{}: {v}", t.header.trim())])),
-        (Field::LargerThan, _) => ("withinSizeRange", json!({"minimumSize": size()?, "maximumSize": i32::MAX})),
-        (Field::SmallerThan, _) => ("withinSizeRange", json!({"minimumSize": 0, "maximumSize": size()?})),
+        (Field::Header, _) => (
+            "headerContains",
+            json!([format!("{}: {v}", t.header.trim())]),
+        ),
+        (Field::LargerThan, _) => (
+            "withinSizeRange",
+            json!({"minimumSize": size()?, "maximumSize": i32::MAX}),
+        ),
+        (Field::SmallerThan, _) => (
+            "withinSizeRange",
+            json!({"minimumSize": 0, "maximumSize": size()?}),
+        ),
         (Field::Attachment, _) => ("hasAttachments", json!(true)),
     })
 }
@@ -378,7 +496,12 @@ fn graph_test(t: &Test) -> Result<(&'static str, Value)> {
 /// Adds predicate `key` to `into`: a list's values join the list there
 /// (any of them), where `join` allows; a size range narrows the one
 /// there. Anything else twice can't be said.
-fn add_predicate(into: &mut serde_json::Map<String, Value>, key: &str, value: Value, join: bool) -> Result<()> {
+fn add_predicate(
+    into: &mut serde_json::Map<String, Value>,
+    key: &str,
+    value: Value,
+    join: bool,
+) -> Result<()> {
     const SERVICE: &str = "Microsoft 365";
     let Some(there) = into.get_mut(key) else {
         into.insert(key.to_owned(), value);
@@ -387,7 +510,10 @@ fn add_predicate(into: &mut serde_json::Map<String, Value>, key: &str, value: Va
     match (there, value) {
         (Value::Array(list), Value::Array(more)) if join => list.extend(more),
         (range @ Value::Object(_), Value::Object(more)) if key == "withinSizeRange" && !join => {
-            let min = range["minimumSize"].as_i64().unwrap_or(0).max(more["minimumSize"].as_i64().unwrap_or(0));
+            let min = range["minimumSize"]
+                .as_i64()
+                .unwrap_or(0)
+                .max(more["minimumSize"].as_i64().unwrap_or(0));
             let max = range["maximumSize"]
                 .as_i64()
                 .unwrap_or(i32::MAX.into())
@@ -429,7 +555,9 @@ pub(super) fn graph_rules(rules: &[Rule], folders: &[MailFolder]) -> Result<Vec<
         let folder = |name: &str| -> Result<String> {
             folders
                 .iter()
-                .find(|f| f.path == name || (name == "INBOX" && f.well_known.as_deref() == Some("inbox")))
+                .find(|f| {
+                    f.path == name || (name == "INBOX" && f.well_known.as_deref() == Some("inbox"))
+                })
                 .map(|f| f.id.clone())
                 .with_context(|| t!("manage-proton-the-folder-no-longer-exists-at", name = name))
         };
@@ -448,7 +576,10 @@ pub(super) fn graph_rules(rules: &[Rule], folders: &[MailFolder]) -> Result<Vec<
                 Act::Star => return Err(unsupported(SERVICE, t!("filters-star"))),
                 Act::Discard => set("delete", true.into())?,
                 Act::Redirect(to) => {
-                    set("redirectTo", json!([{"emailAddress": {"address": to.trim()}}]))?;
+                    set(
+                        "redirectTo",
+                        json!([{"emailAddress": {"address": to.trim()}}]),
+                    )?;
                     if !r.keep_copy {
                         set("delete", true.into())?;
                     }
@@ -489,24 +620,58 @@ fn graph_tests(predicates: &Value) -> Option<Vec<Test>> {
             value
                 .as_array()?
                 .iter()
-                .map(|x| x.as_str().map(str::to_owned).or_else(|| x["emailAddress"]["address"].as_str().map(str::to_owned)))
+                .map(|x| {
+                    x.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| x["emailAddress"]["address"].as_str().map(str::to_owned))
+                })
                 .collect()
         };
-        let test = |field, matching, value: String| Test { field, matching, value, ..Test::default() };
+        let test = |field, matching, value: String| Test {
+            field,
+            matching,
+            value,
+            ..Test::default()
+        };
         match key.as_str() {
-            "fromAddresses" => out.extend(values()?.into_iter().map(|v| test(Field::From, Match::Is, v))),
-            "senderContains" => out.extend(values()?.into_iter().map(|v| test(Field::From, Match::Contains, v))),
-            "sentToAddresses" => out.extend(values()?.into_iter().map(|v| test(Field::To, Match::Is, v))),
-            "recipientContains" => out.extend(values()?.into_iter().map(|v| test(Field::Recipients, Match::Contains, v))),
-            "subjectContains" => out.extend(values()?.into_iter().map(|v| test(Field::Subject, Match::Contains, v))),
-            "bodyContains" => out.extend(values()?.into_iter().map(|v| test(Field::Body, Match::Contains, v))),
+            "fromAddresses" => out.extend(
+                values()?
+                    .into_iter()
+                    .map(|v| test(Field::From, Match::Is, v)),
+            ),
+            "senderContains" => out.extend(
+                values()?
+                    .into_iter()
+                    .map(|v| test(Field::From, Match::Contains, v)),
+            ),
+            "sentToAddresses" => {
+                out.extend(values()?.into_iter().map(|v| test(Field::To, Match::Is, v)))
+            }
+            "recipientContains" => out.extend(
+                values()?
+                    .into_iter()
+                    .map(|v| test(Field::Recipients, Match::Contains, v)),
+            ),
+            "subjectContains" => out.extend(
+                values()?
+                    .into_iter()
+                    .map(|v| test(Field::Subject, Match::Contains, v)),
+            ),
+            "bodyContains" => out.extend(
+                values()?
+                    .into_iter()
+                    .map(|v| test(Field::Body, Match::Contains, v)),
+            ),
             "headerContains" => {
                 for h in values()? {
                     out.push(match h.strip_prefix("List-Id: ") {
                         Some(list) => test(Field::List, Match::Contains, list.to_owned()),
                         None => {
                             let (name, v) = h.split_once(": ")?;
-                            Test { header: name.to_owned(), ..test(Field::Header, Match::Contains, v.to_owned()) }
+                            Test {
+                                header: name.to_owned(),
+                                ..test(Field::Header, Match::Contains, v.to_owned())
+                            }
                         }
                     });
                 }
@@ -521,7 +686,9 @@ fn graph_tests(predicates: &Value) -> Option<Vec<Test>> {
                     out.push(test(Field::SmallerThan, Match::Contains, max.to_string()));
                 }
             }
-            "hasAttachments" if value.as_bool() == Some(true) => out.push(test(Field::Attachment, Match::Contains, String::new())),
+            "hasAttachments" if value.as_bool() == Some(true) => {
+                out.push(test(Field::Attachment, Match::Contains, String::new()))
+            }
             "hasAttachments" => {}
             _ => return None,
         }
@@ -535,8 +702,13 @@ fn graph_rule(rule: &Value, folders: &[MailFolder]) -> Option<Rule> {
     let mut exceptions = graph_tests(&rule["exceptions"])?;
     // Several values of one list in the conditions are any of them: a
     // rule of that list alone, or one Picacho can't say.
-    let keys: Vec<&Value> = rule["conditions"].as_object().map(|o| o.values().filter(|v| !v.is_null()).collect()).unwrap_or_default();
-    let several = keys.iter().any(|v| v.as_array().is_some_and(|a| a.len() > 1));
+    let keys: Vec<&Value> = rule["conditions"]
+        .as_object()
+        .map(|o| o.values().filter(|v| !v.is_null()).collect())
+        .unwrap_or_default();
+    let several = keys
+        .iter()
+        .any(|v| v.as_array().is_some_and(|a| a.len() > 1));
     let any = several && keys.len() == 1;
     if (several && !any) || (any && !exceptions.is_empty()) {
         return None;
@@ -549,31 +721,59 @@ fn graph_rule(rule: &Value, folders: &[MailFolder]) -> Option<Rule> {
         return None;
     }
     let actions = rule["actions"].as_object()?;
-    let stop = actions.get("stopProcessingRules").and_then(Value::as_bool).unwrap_or(false);
-    let on = |key: &str| actions.get(key).filter(|v| !v.is_null() && **v != json!(false));
+    let stop = actions
+        .get("stopProcessingRules")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let on = |key: &str| {
+        actions
+            .get(key)
+            .filter(|v| !v.is_null() && **v != json!(false))
+    };
     if actions.iter().any(|(k, v)| {
         !v.is_null()
             && *v != json!(false)
-            && !matches!(k.as_str(), "stopProcessingRules" | "moveToFolder" | "markAsRead" | "delete" | "redirectTo" | "assignCategories")
+            && !matches!(
+                k.as_str(),
+                "stopProcessingRules"
+                    | "moveToFolder"
+                    | "markAsRead"
+                    | "delete"
+                    | "redirectTo"
+                    | "assignCategories"
+            )
     }) {
         return None;
     }
     let strings = |v: &Value| -> Option<Vec<String>> {
         v.as_array()?
             .iter()
-            .map(|x| x.as_str().map(str::to_owned).or_else(|| x["emailAddress"]["address"].as_str().map(str::to_owned)))
+            .map(|x| {
+                x.as_str()
+                    .map(str::to_owned)
+                    .or_else(|| x["emailAddress"]["address"].as_str().map(str::to_owned))
+            })
             .collect()
     };
     // In the order Picacho writes them.
     let mut acts = Vec::new();
     if let Some(id) = on("moveToFolder") {
-        let f = folders.iter().find(|f| Some(f.id.as_str()) == id.as_str())?;
-        acts.push(if f.well_known.as_deref() == Some("inbox") { Act::Inbox } else { Act::Folder(f.path.clone()) });
+        let f = folders
+            .iter()
+            .find(|f| Some(f.id.as_str()) == id.as_str())?;
+        acts.push(if f.well_known.as_deref() == Some("inbox") {
+            Act::Inbox
+        } else {
+            Act::Folder(f.path.clone())
+        });
     }
     if on("markAsRead").is_some() {
         acts.push(Act::MarkRead);
     }
-    for label in on("assignCategories").map(strings).unwrap_or(Some(Vec::new()))? {
+    for label in on("assignCategories")
+        .map(strings)
+        .unwrap_or(Some(Vec::new()))?
+    {
         acts.push(Act::Label(label));
     }
     let redirects = on("redirectTo").map(strings).unwrap_or(Some(Vec::new()))?;
@@ -586,7 +786,11 @@ fn graph_rule(rule: &Value, folders: &[MailFolder]) -> Option<Rule> {
     if acts.is_empty() {
         return None;
     }
-    let mut out = Rule { stop, keep_copy: !redirects.is_empty() && !deleted, ..Rule::default() };
+    let mut out = Rule {
+        stop,
+        keep_copy: !redirects.is_empty() && !deleted,
+        ..Rule::default()
+    };
     out.set_tests(tests);
     out.any = any;
     out.set_acts(acts);
@@ -595,7 +799,11 @@ fn graph_rule(rule: &Value, folders: &[MailFolder]) -> Option<Rule> {
 
 /// What Microsoft 365 has, as the filter editor shows it. Rules are in
 /// their order (`sequence`); turned-off ones are kept as they are.
-pub(super) fn graph_state(rules: &[graph::Rule], folders: &[MailFolder], r: &graph::AutomaticReplies) -> (State, Vec<String>) {
+pub(super) fn graph_state(
+    rules: &[graph::Rule],
+    folders: &[MailFolder],
+    r: &graph::AutomaticReplies,
+) -> (State, Vec<String>) {
     let mut ordered: Vec<&graph::Rule> = rules.iter().collect();
     ordered.sort_by_key(|x| x.json["sequence"].as_i64().unwrap_or(i64::MAX));
     let mut shown = Vec::new();
@@ -616,7 +824,11 @@ pub(super) fn graph_state(rules: &[graph::Rule], folders: &[MailFolder], r: &gra
             vacation: Vacation {
                 on: r.enabled,
                 subject: String::new(),
-                body: if r.external.is_empty() { r.internal.clone() } else { r.external.clone() },
+                body: if r.external.is_empty() {
+                    r.internal.clone()
+                } else {
+                    r.external.clone()
+                },
                 days: 1,
                 from: date_of(r.start),
                 until: date_of(r.end),
@@ -635,7 +847,11 @@ pub(super) fn graph_replies(v: &Vacation) -> graph::AutomaticReplies {
     graph::AutomaticReplies {
         enabled: v.on,
         // Microsoft's replies have no subject of their own: it leads the text.
-        internal: if v.subject.trim().is_empty() { v.body.clone() } else { format!("{}\n\n{}", v.subject.trim(), v.body) },
+        internal: if v.subject.trim().is_empty() {
+            v.body.clone()
+        } else {
+            format!("{}\n\n{}", v.subject.trim(), v.body)
+        },
         external: String::new(),
         contacts_only: false,
         start: v.from.as_deref().map_or(0, |d| day(d, false)),
@@ -652,7 +868,11 @@ impl Backend {
     }
     /// Replaces the Gmail filters Picacho can show with `filters`' rules
     /// (making labels they name), and sets the away reply.
-    pub(super) fn save_filters_gmail(&self, a: &Account, filters: &crate::sync::sieve::Filters) -> Result<State> {
+    pub(super) fn save_filters_gmail(
+        &self,
+        a: &Account,
+        filters: &crate::sync::sieve::Filters,
+    ) -> Result<State> {
         self.with_gmail(a, |s| {
             let mut labels = s.reload_labels()?;
             let mut missing = Vec::new();
@@ -687,7 +907,11 @@ impl Backend {
     /// Replaces the inbox rules Picacho can show with `filters`' rules, in
     /// order (each changed in place where there was one), and sets the
     /// automatic replies.
-    pub(super) fn save_filters_graph(&self, a: &Account, filters: &crate::sync::sieve::Filters) -> Result<State> {
+    pub(super) fn save_filters_graph(
+        &self,
+        a: &Account,
+        filters: &crate::sync::sieve::Filters,
+    ) -> Result<State> {
         self.with_graph(a, |s| {
             let folders = s.reload_folders()?;
             let wanted = graph_rules(&filters.rules, &folders)?;
@@ -714,80 +938,197 @@ mod tests {
     use super::*;
 
     fn rule(field: Field, value: &str, act: Act) -> Rule {
-        Rule { field, value: value.into(), act, ..Default::default() }
+        Rule {
+            field,
+            value: value.into(),
+            act,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn rules_become_gmail_filters_and_come_back() -> Result<()> {
-        let labels = vec![Label { id: "Label_1".into(), name: "Receipts".into(), system: false }];
+        let labels = vec![Label {
+            id: "Label_1".into(),
+            name: "Receipts".into(),
+            system: false,
+        }];
         let rules = vec![
-            rule(Field::From, "shop@example.com", Act::Folder("Receipts".into())),
+            rule(
+                Field::From,
+                "shop@example.com",
+                Act::Folder("Receipts".into()),
+            ),
             rule(Field::Subject, "invoice", Act::Star),
             rule(Field::List, "dev.example.org", Act::MarkRead),
-            Rule { negate: true, ..rule(Field::To, "qa@example.com", Act::Label("Other".into())) },
-            Rule { keep_copy: false, ..rule(Field::Recipients, "team@example.com", Act::Redirect("me@example.net".into())) },
+            Rule {
+                negate: true,
+                ..rule(Field::To, "qa@example.com", Act::Label("Other".into()))
+            },
+            Rule {
+                keep_copy: false,
+                ..rule(
+                    Field::Recipients,
+                    "team@example.com",
+                    Act::Redirect("me@example.net".into()),
+                )
+            },
             rule(Field::LargerThan, "5000", Act::Discard),
         ];
         let mut missing = Vec::new();
         let filters = gmail_filters(&rules, &labels, &mut missing)?;
         assert_eq!(missing, ["Other"]);
         assert_eq!(filters[0].from, "shop@example.com");
-        assert_eq!((filters[0].add_labels.as_slice(), filters[0].remove_labels.as_slice()), (&["Label_1".to_owned()][..], &["INBOX".to_owned()][..]));
+        assert_eq!(
+            (
+                filters[0].add_labels.as_slice(),
+                filters[0].remove_labels.as_slice()
+            ),
+            (&["Label_1".to_owned()][..], &["INBOX".to_owned()][..])
+        );
         assert_eq!(filters[2].query, "list:dev.example.org");
         assert_eq!(filters[3].query, "-(to:qa@example.com)");
-        assert_eq!(filters[4].query, "{to:team@example.com cc:team@example.com}");
-        assert!(filters[4].add_labels.contains(&"TRASH".into()), "without a copy kept");
+        assert_eq!(
+            filters[4].query,
+            "{to:team@example.com cc:team@example.com}"
+        );
+        assert!(
+            filters[4].add_labels.contains(&"TRASH".into()),
+            "without a copy kept"
+        );
         assert_eq!(filters[5].query, "larger:5000K");
         // Read back: the same rules, the label made meanwhile named.
         let mut labels = labels;
-        labels.push(Label { id: "Other".into(), name: "Other".into(), system: false });
+        labels.push(Label {
+            id: "Other".into(),
+            name: "Other".into(),
+            system: false,
+        });
         let state = gmail_state(&filters, &labels, &gmail::Vacation::default());
         assert_eq!(state.filters.rules, rules);
         assert_eq!(state.kept_elsewhere, 0);
         // Several tests at once: all of them.
-        let both = gmail::Filter { from: "a@example.com".into(), subject: "x".into(), add_labels: vec!["STARRED".into()], ..Default::default() };
+        let both = gmail::Filter {
+            from: "a@example.com".into(),
+            subject: "x".into(),
+            add_labels: vec!["STARRED".into()],
+            ..Default::default()
+        };
         let state = gmail_state(&[both], &labels, &Default::default());
         assert_eq!(state.kept_elsewhere, 0);
         assert_eq!(state.filters.rules[0].tests().len(), 2);
         // What Picacho has no words for (a label that isn't there): left as it is.
-        let unknown = gmail::Filter { from: "a@example.com".into(), add_labels: vec!["Label_gone".into()], ..Default::default() };
-        assert_eq!(gmail_state(&[unknown], &labels, &Default::default()).kept_elsewhere, 1);
+        let unknown = gmail::Filter {
+            from: "a@example.com".into(),
+            add_labels: vec!["Label_gone".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            gmail_state(&[unknown], &labels, &Default::default()).kept_elsewhere,
+            1
+        );
         // What Gmail can't do.
-        assert!(gmail_filters(&[rule(Field::From, "a", Act::Reject("no".into()))], &labels, &mut missing).is_err());
-        assert!(gmail_filters(&[Rule { matching: Match::Regex, ..rule(Field::From, "a.*", Act::Star) }], &labels, &mut missing).is_err());
+        assert!(
+            gmail_filters(
+                &[rule(Field::From, "a", Act::Reject("no".into()))],
+                &labels,
+                &mut missing
+            )
+            .is_err()
+        );
+        assert!(
+            gmail_filters(
+                &[Rule {
+                    matching: Match::Regex,
+                    ..rule(Field::From, "a.*", Act::Star)
+                }],
+                &labels,
+                &mut missing
+            )
+            .is_err()
+        );
         Ok(())
     }
 
     #[test]
     fn rules_become_inbox_rules_and_come_back() -> Result<()> {
         let folders = vec![
-            MailFolder { id: "f-in".into(), name: "Inbox".into(), path: "Inbox".into(), well_known: Some("inbox".into()), ..Default::default() },
-            MailFolder { id: "f-r".into(), name: "Receipts".into(), path: "Inbox/Receipts".into(), depth: 1, ..Default::default() },
+            MailFolder {
+                id: "f-in".into(),
+                name: "Inbox".into(),
+                path: "Inbox".into(),
+                well_known: Some("inbox".into()),
+                ..Default::default()
+            },
+            MailFolder {
+                id: "f-r".into(),
+                name: "Receipts".into(),
+                path: "Inbox/Receipts".into(),
+                depth: 1,
+                ..Default::default()
+            },
         ];
         let rules = vec![
-            Rule { matching: Match::Is, stop: true, ..rule(Field::From, "shop@example.com", Act::Folder("Inbox/Receipts".into())) },
+            Rule {
+                matching: Match::Is,
+                stop: true,
+                ..rule(
+                    Field::From,
+                    "shop@example.com",
+                    Act::Folder("Inbox/Receipts".into()),
+                )
+            },
             rule(Field::Subject, "invoice", Act::Label("Finance".into())),
-            Rule { negate: true, ..rule(Field::Body, "unsubscribe", Act::MarkRead) },
-            Rule { header: "X-Spam".into(), ..rule(Field::Header, "yes", Act::Discard) },
-            Rule { keep_copy: true, ..rule(Field::Recipients, "team", Act::Redirect("me@example.net".into())) },
+            Rule {
+                negate: true,
+                ..rule(Field::Body, "unsubscribe", Act::MarkRead)
+            },
+            Rule {
+                header: "X-Spam".into(),
+                ..rule(Field::Header, "yes", Act::Discard)
+            },
+            Rule {
+                keep_copy: true,
+                ..rule(
+                    Field::Recipients,
+                    "team",
+                    Act::Redirect("me@example.net".into()),
+                )
+            },
             rule(Field::From, "boss", Act::Inbox),
         ];
         let json = graph_rules(&rules, &folders)?;
-        assert_eq!(json[0]["conditions"]["fromAddresses"][0]["emailAddress"]["address"], "shop@example.com");
+        assert_eq!(
+            json[0]["conditions"]["fromAddresses"][0]["emailAddress"]["address"],
+            "shop@example.com"
+        );
         assert_eq!(json[0]["actions"]["moveToFolder"], "f-r");
         assert_eq!(json[0]["actions"]["stopProcessingRules"], true);
         assert_eq!(json[2]["exceptions"]["bodyContains"][0], "unsubscribe");
         assert_eq!(json[3]["conditions"]["headerContains"][0], "X-Spam: yes");
         assert_eq!(json[1]["sequence"], 2);
-        let read: Vec<graph::Rule> =
-            json.iter().enumerate().map(|(i, j)| graph::Rule { id: format!("r{i}"), json: j.clone() }).collect();
+        let read: Vec<graph::Rule> = json
+            .iter()
+            .enumerate()
+            .map(|(i, j)| graph::Rule {
+                id: format!("r{i}"),
+                json: j.clone(),
+            })
+            .collect();
         let (state, ids) = graph_state(&read, &folders, &Default::default());
         assert_eq!(state.filters.rules, rules);
         assert_eq!(ids.len(), 6);
         // Microsoft 365 can't flag or refuse mail by rule.
         assert!(graph_rules(&[rule(Field::From, "a", Act::Star)], &folders).is_err());
         // Away replies: dates as days, the subject leading the text.
-        let v = Vacation { on: true, subject: "Away".into(), body: "Back Monday".into(), from: Some("2026-12-20".into()), until: Some("2026-12-27".into()), ..Default::default() };
+        let v = Vacation {
+            on: true,
+            subject: "Away".into(),
+            body: "Back Monday".into(),
+            from: Some("2026-12-20".into()),
+            until: Some("2026-12-27".into()),
+            ..Default::default()
+        };
         let r = graph_replies(&v);
         assert_eq!(r.internal, "Away\n\nBack Monday");
         assert_eq!(date_of(r.start).as_deref(), Some("2026-12-20"));
@@ -796,17 +1137,32 @@ mod tests {
     }
 
     fn test(field: Field, value: &str) -> Test {
-        Test { field, value: value.into(), ..Default::default() }
+        Test {
+            field,
+            value: value.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn several_tests_and_actions_as_gmail_filters() -> Result<()> {
-        let labels = vec![Label { id: "Label_1".into(), name: "Receipts".into(), system: false }];
+        let labels = vec![Label {
+            id: "Label_1".into(),
+            name: "Receipts".into(),
+            system: false,
+        }];
         // All of: Gmail's own criteria where they're free, the rest as words.
-        let mut all = rule(Field::From, "shop@example.com", Act::Folder("Receipts".into()));
+        let mut all = rule(
+            Field::From,
+            "shop@example.com",
+            Act::Folder("Receipts".into()),
+        );
         all.more = vec![
             test(Field::Subject, "invoice"),
-            Test { negate: true, ..test(Field::Body, "draft") },
+            Test {
+                negate: true,
+                ..test(Field::Body, "draft")
+            },
             test(Field::Attachment, ""),
             test(Field::SmallerThan, "2000"),
         ];
@@ -816,33 +1172,60 @@ mod tests {
         any.more = vec![test(Field::Subject, "receipt")];
         any.any = true;
         let filters = gmail_filters(&[all.clone(), any.clone()], &labels, &mut Vec::new())?;
-        assert_eq!((filters[0].from.as_str(), filters[0].subject.as_str()), ("shop@example.com", "invoice"));
+        assert_eq!(
+            (filters[0].from.as_str(), filters[0].subject.as_str()),
+            ("shop@example.com", "invoice")
+        );
         assert!(filters[0].has_attachment);
         assert_eq!(filters[0].query, "-(draft) smaller:2000K");
-        assert!(filters[0].remove_labels.contains(&"UNREAD".into()) && filters[0].add_labels.contains(&"STARRED".into()));
+        assert!(
+            filters[0].remove_labels.contains(&"UNREAD".into())
+                && filters[0].add_labels.contains(&"STARRED".into())
+        );
         assert_eq!(filters[1].query, "{from:a@example.com subject:receipt}");
         // Read back: the same tests (in Gmail's order) and actions.
         let state = gmail_state(&filters, &labels, &gmail::Vacation::default());
         assert_eq!(state.kept_elsewhere, 0);
         let back = &state.filters.rules[0];
         assert_eq!(back.tests().len(), 5);
-        assert!(back.tests().contains(&Test { negate: true, ..test(Field::Body, "draft") }));
-        assert_eq!(back.acts().cloned().collect::<Vec<_>>(), [Act::Folder("Receipts".into()), Act::MarkRead, Act::Star]);
+        assert!(back.tests().contains(&Test {
+            negate: true,
+            ..test(Field::Body, "draft")
+        }));
+        assert_eq!(
+            back.acts().cloned().collect::<Vec<_>>(),
+            [Act::Folder("Receipts".into()), Act::MarkRead, Act::Star]
+        );
         assert_eq!(state.filters.rules[1], any);
         // Two folders can't be.
         let mut two = rule(Field::From, "x", Act::Folder("Receipts".into()));
         two.also = vec![Act::Folder("Other".into())];
         assert!(gmail_filters(&[two], &labels, &mut Vec::new()).is_err());
         // Recipients stays one test, not an "any".
-        assert_eq!(gmail_query_tests("{to:t@x.example cc:t@x.example}"), Some((vec![test(Field::Recipients, "t@x.example")], false)));
+        assert_eq!(
+            gmail_query_tests("{to:t@x.example cc:t@x.example}"),
+            Some((vec![test(Field::Recipients, "t@x.example")], false))
+        );
         Ok(())
     }
 
     #[test]
     fn several_tests_and_actions_as_inbox_rules() -> Result<()> {
         let folders = vec![
-            MailFolder { id: "f-in".into(), name: "Inbox".into(), path: "Inbox".into(), well_known: Some("inbox".into()), ..Default::default() },
-            MailFolder { id: "f-r".into(), name: "Receipts".into(), path: "Inbox/Receipts".into(), depth: 1, ..Default::default() },
+            MailFolder {
+                id: "f-in".into(),
+                name: "Inbox".into(),
+                path: "Inbox".into(),
+                well_known: Some("inbox".into()),
+                ..Default::default()
+            },
+            MailFolder {
+                id: "f-r".into(),
+                name: "Receipts".into(),
+                path: "Inbox/Receipts".into(),
+                depth: 1,
+                ..Default::default()
+            },
         ];
         let mut all = rule(Field::From, "shop", Act::Folder("Inbox/Receipts".into()));
         all.more = vec![
@@ -850,29 +1233,58 @@ mod tests {
             test(Field::Attachment, ""),
             test(Field::LargerThan, "10"),
             test(Field::SmallerThan, "900"),
-            Test { negate: true, ..test(Field::Body, "draft") },
+            Test {
+                negate: true,
+                ..test(Field::Body, "draft")
+            },
         ];
         all.also = vec![Act::MarkRead, Act::Label("Finance".into())];
         let json = graph_rules(std::slice::from_ref(&all), &folders)?;
         let c = &json[0]["conditions"];
         assert_eq!(c["senderContains"][0], "shop");
         assert_eq!(c["hasAttachments"], true);
-        assert_eq!((c["withinSizeRange"]["minimumSize"].as_i64(), c["withinSizeRange"]["maximumSize"].as_i64()), (Some(10), Some(900)));
+        assert_eq!(
+            (
+                c["withinSizeRange"]["minimumSize"].as_i64(),
+                c["withinSizeRange"]["maximumSize"].as_i64()
+            ),
+            (Some(10), Some(900))
+        );
         assert_eq!(json[0]["exceptions"]["bodyContains"][0], "draft");
         assert_eq!(json[0]["actions"]["markAsRead"], true);
         assert_eq!(json[0]["actions"]["assignCategories"][0], "Finance");
-        let read = vec![graph::Rule { id: "r".into(), json: json[0].clone() }];
+        let read = vec![graph::Rule {
+            id: "r".into(),
+            json: json[0].clone(),
+        }];
         let (state, _) = graph_state(&read, &folders, &Default::default());
         let back = &state.filters.rules[0];
         assert_eq!(back.tests().len(), 6);
-        assert_eq!(back.acts().cloned().collect::<Vec<_>>(), [Act::Folder("Inbox/Receipts".into()), Act::MarkRead, Act::Label("Finance".into())]);
+        assert_eq!(
+            back.acts().cloned().collect::<Vec<_>>(),
+            [
+                Act::Folder("Inbox/Receipts".into()),
+                Act::MarkRead,
+                Act::Label("Finance".into())
+            ]
+        );
         // Any of one kind's values: one list.
         let mut any = rule(Field::Subject, "invoice", Act::MarkRead);
         any.more = vec![test(Field::Subject, "receipt")];
         any.any = true;
         let json = graph_rules(std::slice::from_ref(&any), &folders)?;
-        assert_eq!(json[0]["conditions"]["subjectContains"], json!(["invoice", "receipt"]));
-        let (state, _) = graph_state(&[graph::Rule { id: "r".into(), json: json[0].clone() }], &folders, &Default::default());
+        assert_eq!(
+            json[0]["conditions"]["subjectContains"],
+            json!(["invoice", "receipt"])
+        );
+        let (state, _) = graph_state(
+            &[graph::Rule {
+                id: "r".into(),
+                json: json[0].clone(),
+            }],
+            &folders,
+            &Default::default(),
+        );
         assert_eq!(state.filters.rules[0], any);
         // Any of different kinds can't be said; nor two of one kind, all.
         any.more = vec![test(Field::Body, "receipt")];

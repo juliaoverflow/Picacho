@@ -30,7 +30,10 @@ impl Backend {
     /// The changes waiting for a connection, oldest first.
     #[cfg(test)]
     pub fn queued_changes(&self, account: &str) -> Vec<QueuedChange> {
-        self.queued_rows(account).into_iter().map(|(_, c)| c).collect()
+        self.queued_rows(account)
+            .into_iter()
+            .map(|(_, c)| c)
+            .collect()
     }
     /// How many messages changes waiting for a connection are for.
     pub fn queued_messages(&self, account: &str) -> usize {
@@ -131,7 +134,11 @@ impl Backend {
     /// the queue once sent (or once it can't be: too old, or the server
     /// refused it). Stops, keeping it and the rest, at one that fails for
     /// now (the connection).
-    fn replay_queue(&self, a: &Account, mut apply: impl FnMut(&[Mail], &Change) -> Result<()>) -> Result<()> {
+    fn replay_queue(
+        &self,
+        a: &Account,
+        mut apply: impl FnMut(&[Mail], &Change) -> Result<()>,
+    ) -> Result<()> {
         let now = chrono::Utc::now().timestamp();
         for (seq, next) in self.queued_rows(&a.id) {
             if now - next.at <= KEEP_FOR {
@@ -177,20 +184,44 @@ mod tests {
             at: chrono::Utc::now().timestamp(),
         };
         // Saved by an earlier version: one preference with the whole queue.
-        b.store.set_preference(&Backend::offline_key(&a.id), &serde_json::to_string(&vec![change(1)])?)?;
-        b.store.queue_change(&a.id, 2, &serde_json::to_string(&change(2))?)?;
-        b.store.queue_change(&a.id, 3, &serde_json::to_string(&change(3))?)?;
+        b.store.set_preference(
+            &Backend::offline_key(&a.id),
+            &serde_json::to_string(&vec![change(1)])?,
+        )?;
+        b.store
+            .queue_change(&a.id, 2, &serde_json::to_string(&change(2))?)?;
+        b.store
+            .queue_change(&a.id, 3, &serde_json::to_string(&change(3))?)?;
         assert_eq!(b.queued_messages(&a.id), 6);
-        assert!(b.store.preference(&Backend::offline_key(&a.id)).is_none(), "moved");
+        assert!(
+            b.store.preference(&Backend::offline_key(&a.id)).is_none(),
+            "moved"
+        );
         // The first goes; the second fails for now: it and the third stay.
         let mut sent = Vec::new();
         let result = b.replay_queue(&a, |m, _| {
             sent.push(m.len());
-            if m.len() == 3 { Err(anyhow::anyhow!(std::io::Error::from(std::io::ErrorKind::TimedOut))) } else { Ok(()) }
+            if m.len() == 3 {
+                Err(anyhow::anyhow!(std::io::Error::from(
+                    std::io::ErrorKind::TimedOut
+                )))
+            } else {
+                Ok(())
+            }
         });
         assert!(result.is_err());
-        assert_eq!(sent, [1, 2, 3], "oldest (the moved one) first, stopping at the failure");
-        assert_eq!(b.queued_changes(&a.id).iter().map(|c| c.mails.len()).collect::<Vec<_>>(), [3]);
+        assert_eq!(
+            sent,
+            [1, 2, 3],
+            "oldest (the moved one) first, stopping at the failure"
+        );
+        assert_eq!(
+            b.queued_changes(&a.id)
+                .iter()
+                .map(|c| c.mails.len())
+                .collect::<Vec<_>>(),
+            [3]
+        );
         // Then the rest go.
         b.replay_queue(&a, |_, _| Ok(()))?;
         assert_eq!(b.queued_messages(&a.id), 0);

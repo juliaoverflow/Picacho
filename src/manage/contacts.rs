@@ -6,9 +6,9 @@
 //! Contacts added or edited here go to the server when one is set up
 //! (and the card came from it, or is new), and stay on this computer
 //! otherwise.
+use super::pim_sources::{self, Pim};
 use super::*;
 use crate::sync::carddav::{self, Card};
-use super::pim_sources::{self, Pim};
 
 /// The cards, as JSON.
 const CARDS: &str = "contacts";
@@ -58,7 +58,8 @@ impl Backend {
         pim_sources::extra_sources(&self.store, Pim::Contacts)
             .into_iter()
             .filter_map(|id| {
-                let (server, synced) = self.in_contacts_source(&id, || (self.contacts_server(), self.contacts_synced()));
+                let (server, synced) = self
+                    .in_contacts_source(&id, || (self.contacts_server(), self.contacts_synced()));
                 Some((id, server?, synced))
             })
             .collect()
@@ -93,9 +94,9 @@ impl Backend {
         }
         let holder = (!uid.is_empty())
             .then(|| {
-                self.contacts_source_ids()
-                    .into_iter()
-                    .find(|id| self.in_contacts_source(id, || self.contacts().iter().any(|c| c.uid == uid)))
+                self.contacts_source_ids().into_iter().find(|id| {
+                    self.in_contacts_source(id, || self.contacts().iter().any(|c| c.uid == uid))
+                })
             })
             .flatten();
         Some(holder.unwrap_or_else(|| self.default_contacts_source()))
@@ -120,7 +121,10 @@ impl Backend {
     }
     /// Disconnects one of the sources added besides the first.
     pub fn remove_contacts_source(&self, id: &str) -> Result<()> {
-        ensure!(!id.is_empty(), "the first contacts source is disconnected with disconnect_contacts");
+        ensure!(
+            !id.is_empty(),
+            "the first contacts source is disconnected with disconnect_contacts"
+        );
         self.in_contacts_source(id, || self.disconnect_contacts())?;
         self.forget_source(Pim::Contacts, id)
     }
@@ -129,7 +133,11 @@ impl Backend {
     /// outside any).
     pub fn contacts(&self) -> Vec<Card> {
         if !within_one() {
-            return self.contacts_source_ids().into_iter().flat_map(|id| self.in_contacts_source(&id, || self.contacts())).collect();
+            return self
+                .contacts_source_ids()
+                .into_iter()
+                .flat_map(|id| self.in_contacts_source(&id, || self.contacts()))
+                .collect();
         }
         self.card_pref(CARDS)
             .and_then(|json| serde_json::from_str(&json).ok())
@@ -210,7 +218,10 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.connect_jmap_contacts(a));
         }
-        ensure!(a.provider == Provider::Jmap, t!("manage-contacts-only-jmap-accounts-keep-contacts-this"));
+        ensure!(
+            a.provider == Provider::Jmap,
+            t!("manage-contacts-only-jmap-accounts-keep-contacts-this")
+        );
         self.with_jmap_contacts(a, crate::sync::jscal::ensure_contacts)?;
         let server = carddav::Server {
             url: a.incoming_host.clone(),
@@ -237,7 +248,10 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.connect_graph_contacts(a));
         }
-        ensure!(a.graph(), t!("manage-contacts-only-accounts-that-use-microsoft"));
+        ensure!(
+            a.graph(),
+            t!("manage-contacts-only-accounts-that-use-microsoft")
+        );
         let server = carddav::Server {
             url: crate::sync::graph::BASE.to_owned(),
             user: a.email.clone(),
@@ -291,7 +305,11 @@ impl Backend {
                 .with_context(|| t!("manage-contacts-the-account-your-contacts-come-from"))?,
         ))
     }
-    fn with_graph_contacts<T>(&self, a: &Account, work: impl FnOnce(&crate::sync::graph::Session) -> Result<T>) -> Result<T> {
+    fn with_graph_contacts<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&crate::sync::graph::Session) -> Result<T>,
+    ) -> Result<T> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_graph(a, work)
@@ -339,7 +357,11 @@ impl Backend {
             || !server.proton_account.is_empty())
         .then_some(())
     }
-    fn with_proton_contacts<T>(&self, a: &Account, work: impl FnOnce(&crate::sync::proton::Session) -> Result<T>) -> Result<T> {
+    fn with_proton_contacts<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&crate::sync::proton::Session) -> Result<T>,
+    ) -> Result<T> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_proton(a, work)
@@ -351,7 +373,8 @@ impl Backend {
             return self.in_contacts_source(&id, || self.connect_google_contacts(a));
         }
         ensure!(
-            crate::manage::backend::dav_accounts::MailProvider::of(a) == Some(crate::manage::backend::dav_accounts::MailProvider::Google),
+            crate::manage::backend::dav_accounts::MailProvider::of(a)
+                == Some(crate::manage::backend::dav_accounts::MailProvider::Google),
             t!("manage-calendar-only-google-accounts")
         );
         let server = carddav::Server {
@@ -370,7 +393,10 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.connect_proton_contacts(a));
         }
-        ensure!(a.provider == Provider::Proton, t!("manage-calendar-only-proton-accounts"));
+        ensure!(
+            a.provider == Provider::Proton,
+            t!("manage-calendar-only-proton-accounts")
+        );
         let server = carddav::Server {
             url: "https://mail.proton.me".to_owned(),
             user: a.email.clone(),
@@ -384,18 +410,27 @@ impl Backend {
     /// Makes a new address book on the server (MKCOL, or AddressBook/set),
     /// which new contacts then go to.
     pub fn create_address_book(&self, name: &str) -> Result<()> {
-        ensure!(!name.trim().is_empty(), t!("manage-contacts-give-the-address-book-a-name"));
+        ensure!(
+            !name.trim().is_empty(),
+            t!("manage-contacts-give-the-address-book-a-name")
+        );
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.create_address_book(name));
         }
         let mut server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-set-up-a-contacts-server-in"))?;
-        ensure!(self.single_book(&server).is_none(), t!("manage-contacts-exchange-contacts-have-one-address-book"));
+        ensure!(
+            self.single_book(&server).is_none(),
+            t!("manage-contacts-exchange-contacts-have-one-address-book")
+        );
         server.book = match self.contacts_jmap(&server)? {
             Some(a) => format!(
                 "jmap:{}",
-                self.with_jmap_contacts(&a, |s| crate::sync::jscal::create_address_book(s, name.trim()))?
+                self.with_jmap_contacts(&a, |s| crate::sync::jscal::create_address_book(
+                    s,
+                    name.trim()
+                ))?
             ),
             None => carddav::create_book(
                 &server,
@@ -415,10 +450,25 @@ impl Backend {
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
         if !server.google_account.is_empty() || !server.proton_account.is_empty() {
-            return Ok(vec![(format!("{}:contacts", if server.google_account.is_empty() { "proton" } else { "google" }), t!("manage-contacts-contacts").into(), true)]);
+            return Ok(vec![(
+                format!(
+                    "{}:contacts",
+                    if server.google_account.is_empty() {
+                        "proton"
+                    } else {
+                        "google"
+                    }
+                ),
+                t!("manage-contacts-contacts").into(),
+                true,
+            )]);
         }
         if self.contacts_graph(&server)?.is_some() || self.contacts_ews(&server)?.is_some() {
-            return Ok(vec![("graph:contacts".into(), t!("manage-contacts-contacts").into(), true)]);
+            return Ok(vec![(
+                "graph:contacts".into(),
+                t!("manage-contacts-contacts").into(),
+                true,
+            )]);
         }
         if let Some(a) = self.contacts_jmap(&server)? {
             return self.with_jmap_contacts(&a, |s| {
@@ -442,31 +492,53 @@ impl Backend {
             let mut searched = false;
             for id in self.contacts_source_ids() {
                 let searches = self.in_contacts_source(&id, || {
-                    self.contacts_server().is_some_and(|s| s.jmap_account.is_empty() && s.google_account.is_empty() && s.proton_account.is_empty())
+                    self.contacts_server().is_some_and(|s| {
+                        s.jmap_account.is_empty()
+                            && s.google_account.is_empty()
+                            && s.proton_account.is_empty()
+                    })
                 });
                 if searches {
                     searched = true;
                     added += self.in_contacts_source(&id, || self.search_server_contacts(text))?;
                 }
             }
-            ensure!(searched, t!("manage-contacts-this-servers-contacts-are-all-read"));
+            ensure!(
+                searched,
+                t!("manage-contacts-this-servers-contacts-are-all-read")
+            );
             return Ok(added);
         }
-        let server = self.contacts_server().with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
+        let server = self
+            .contacts_server()
+            .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
         ensure!(
-            self.contacts_jmap(&server)?.is_none() && server.google_account.is_empty() && server.proton_account.is_empty(),
+            self.contacts_jmap(&server)?.is_none()
+                && server.google_account.is_empty()
+                && server.proton_account.is_empty(),
             t!("manage-contacts-this-servers-contacts-are-all-read")
         );
         let found = match self.contacts_graph(&server)? {
             // The organization's directory, and people you work with.
             Some(a) => self.with_graph_contacts(&a, |s| s.search_directory(text.trim(), 50))?,
-            None if let Some(a) = self.contacts_ews(&server)? => self.ews_directory(&a, text.trim())?,
-            None => carddav::search(&server, &self.contacts_password()?, self.tls_connector()?, text, 50)?,
+            None if let Some(a) = self.contacts_ews(&server)? => {
+                self.ews_directory(&a, text.trim())?
+            }
+            None => carddav::search(
+                &server,
+                &self.contacts_password()?,
+                self.tls_connector()?,
+                text,
+                50,
+            )?,
         };
         let mut all = self.contacts();
         let before = all.len();
         for card in found {
-            if !all.iter().any(|c| c.href == card.href && !c.href.is_empty()) {
+            if !all
+                .iter()
+                .any(|c| c.href == card.href && !c.href.is_empty())
+            {
                 all.push(card);
             }
         }
@@ -482,9 +554,17 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.contacts_quota());
         }
-        let server = self.contacts_server().with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
+        let server = self
+            .contacts_server()
+            .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
         // Only CardDAV servers say (RFC 4331).
-        let api = [&server.jmap_account, &server.graph_account, &server.ews_account, &server.google_account, &server.proton_account];
+        let api = [
+            &server.jmap_account,
+            &server.graph_account,
+            &server.ews_account,
+            &server.google_account,
+            &server.proton_account,
+        ];
         if api.iter().any(|a| !a.is_empty()) {
             return Ok(None);
         }
@@ -492,17 +572,25 @@ impl Backend {
     }
     /// Renames an address book on the server.
     pub fn rename_address_book(&self, href: &str, name: &str) -> Result<()> {
-        ensure!(!name.trim().is_empty(), t!("manage-contacts-give-the-address-book-a-name"));
+        ensure!(
+            !name.trim().is_empty(),
+            t!("manage-contacts-give-the-address-book-a-name")
+        );
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.rename_address_book(href, name));
         }
         let server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
-        ensure!(self.single_book(&server).is_none(), t!("manage-contacts-exchange-contacts-have-one-address-book"));
+        ensure!(
+            self.single_book(&server).is_none(),
+            t!("manage-contacts-exchange-contacts-have-one-address-book")
+        );
         match self.contacts_jmap(&server)? {
             Some(a) => {
-                let id = href.strip_prefix("jmap:").with_context(|| t!("manage-contacts-not-a-jmap-address-book"))?;
+                let id = href
+                    .strip_prefix("jmap:")
+                    .with_context(|| t!("manage-contacts-not-a-jmap-address-book"))?;
                 self.with_jmap_contacts(&a, |s| {
                     crate::sync::jscal::rename_address_book(s, id, name.trim())
                 })
@@ -525,10 +613,15 @@ impl Backend {
         let mut server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
-        ensure!(self.single_book(&server).is_none(), t!("manage-contacts-exchange-contacts-have-one-address-book"));
+        ensure!(
+            self.single_book(&server).is_none(),
+            t!("manage-contacts-exchange-contacts-have-one-address-book")
+        );
         match self.contacts_jmap(&server)? {
             Some(a) => {
-                let id = href.strip_prefix("jmap:").with_context(|| t!("manage-contacts-not-a-jmap-address-book"))?;
+                let id = href
+                    .strip_prefix("jmap:")
+                    .with_context(|| t!("manage-contacts-not-a-jmap-address-book"))?;
                 self.with_jmap_contacts(&a, |s| crate::sync::jscal::delete_address_book(s, id))?;
                 server.states.remove(JMAP_STATE_KEY);
             }
@@ -550,7 +643,9 @@ impl Backend {
         let kept: Vec<Card> = self
             .contacts()
             .into_iter()
-            .filter(|c| !(c.href.starts_with(href.trim_end_matches('/')) && !href.starts_with("jmap:")))
+            .filter(|c| {
+                !(c.href.starts_with(href.trim_end_matches('/')) && !href.starts_with("jmap:"))
+            })
             .collect();
         self.save_contacts(&kept)?;
         self.sync_contacts()
@@ -562,10 +657,18 @@ impl Backend {
                 .contacts_source_ids()
                 .into_iter()
                 .filter_map(|id| {
-                    self.in_contacts_source(&id, || self.contacts_server().is_some().then(|| self.sync_contacts())).map(|r| (id, r))
+                    self.in_contacts_source(&id, || {
+                        self.contacts_server()
+                            .is_some()
+                            .then(|| self.sync_contacts())
+                    })
+                    .map(|r| (id, r))
                 })
                 .collect();
-            ensure!(!results.is_empty(), t!("manage-contacts-no-contacts-server-is-set-up"));
+            ensure!(
+                !results.is_empty(),
+                t!("manage-contacts-no-contacts-server-is-set-up")
+            );
             return super::calendar::together(results, |id| self.contacts_source_label(id));
         }
         let mut server = self
@@ -599,14 +702,18 @@ impl Backend {
             let known: Vec<Card> = self.contacts().into_iter().filter(from_server).collect();
             let (cards, book, state) = self.with_jmap_contacts(&a, |s| {
                 if let Some(since) = &since
-                    && let Some((changed, gone, state)) = crate::sync::jscal::card_changes(s, since, &known)?
+                    && let Some((changed, gone, state)) =
+                        crate::sync::jscal::card_changes(s, since, &known)?
                 {
-                    let gone: std::collections::HashSet<&str> = gone.iter().map(String::as_str).collect();
+                    let gone: std::collections::HashSet<&str> =
+                        gone.iter().map(String::as_str).collect();
                     let replaced: std::collections::HashSet<&str> =
                         changed.iter().map(|c| c.href.as_str()).collect();
                     let mut cards: Vec<Card> = known
                         .into_iter()
-                        .filter(|k| !gone.contains(k.href.as_str()) && !replaced.contains(k.href.as_str()))
+                        .filter(|k| {
+                            !gone.contains(k.href.as_str()) && !replaced.contains(k.href.as_str())
+                        })
                         .collect();
                     cards.extend(changed);
                     return Ok((cards, String::new(), state));
@@ -725,7 +832,15 @@ impl Backend {
         let card_uid = card.uid.clone();
         let saved = match self.contacts_server() {
             // Found in the directory: kept here, not written to it.
-            Some(_) if card.href.starts_with("graph-directory:") || card.href.starts_with("ews-directory:") => Card { href: String::new(), ..card },
+            Some(_)
+                if card.href.starts_with("graph-directory:")
+                    || card.href.starts_with("ews-directory:") =>
+            {
+                Card {
+                    href: String::new(),
+                    ..card
+                }
+            }
             Some(server) if from_server(&card) || !server.book.is_empty() => {
                 if let Some(a) = self.contacts_google(&server)? {
                     self.with_google(&a, |s| s.save_contact(&card))?
@@ -735,17 +850,19 @@ impl Backend {
                     self.ews_save_contact(&a, &card)?
                 } else if let Some(a) = self.contacts_graph(&server)? {
                     self.with_graph_contacts(&a, |s| s.save_contact(&card))?
-                } else { match self.contacts_jmap(&server)? {
-                    Some(a) => self.with_jmap_contacts(&a, |s| {
-                        crate::sync::jscal::save_card(s, &card, &server.book)
-                    })?,
-                    None => carddav::save(
-                        &server,
-                        &self.contacts_password()?,
-                        self.tls_connector()?,
-                        &card,
-                    )?,
-                } }
+                } else {
+                    match self.contacts_jmap(&server)? {
+                        Some(a) => self.with_jmap_contacts(&a, |s| {
+                            crate::sync::jscal::save_card(s, &card, &server.book)
+                        })?,
+                        None => carddav::save(
+                            &server,
+                            &self.contacts_password()?,
+                            self.tls_connector()?,
+                            &card,
+                        )?,
+                    }
+                }
             }
             _ => card,
         };
@@ -791,7 +908,9 @@ impl Backend {
                 return self.save_contacts(&all);
             }
             match self.contacts_jmap(&server)? {
-                Some(a) => self.with_jmap_contacts(&a, |s| crate::sync::jscal::delete_card(s, &card))?,
+                Some(a) => {
+                    self.with_jmap_contacts(&a, |s| crate::sync::jscal::delete_card(s, &card))?
+                }
                 None => carddav::delete(
                     &server,
                     &self.contacts_password()?,
@@ -815,7 +934,10 @@ impl Backend {
             // past this isn't one, and isn't read into memory whole.
             ensure!(
                 std::fs::metadata(path)?.len() <= 256 * 1024 * 1024,
-                t!("manage-contacts-is-too-large-to-be-an", path = path.display())
+                t!(
+                    "manage-contacts-is-too-large-to-be-an",
+                    path = path.display()
+                )
             );
             let bytes = std::fs::read(path)?;
             added.extend(
@@ -840,7 +962,11 @@ impl Backend {
         // As if each card in turn replaced any of its uid (the last of a
         // uid imported twice standing): by an index, not by going through
         // every contact again for each card imported.
-        let last: HashMap<String, usize> = added.iter().enumerate().map(|(i, c)| (c.uid.clone(), i)).collect();
+        let last: HashMap<String, usize> = added
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.uid.clone(), i))
+            .collect();
         all.retain(|c| !last.contains_key(&c.uid));
         all.extend(
             added

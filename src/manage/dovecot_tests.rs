@@ -3,7 +3,10 @@ use super::*;
 use sha2::{Digest, Sha256};
 /// A SHA-256 digest in lowercase hex.
 fn sha256_hex(data: impl AsRef<[u8]>) -> String {
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 use std::{
     io::{BufRead, BufReader, Write},
@@ -68,10 +71,7 @@ fn dovecot_matches_independent_imap_and_pop_clients() -> Result<()> {
         let read = b.read(&a, mail)?;
         assert!(read.body.unwrap().contains(".dot"));
         let raw = b.store.raw(&mail.id)?.unwrap();
-        assert_eq!(
-            sha256_hex(&raw),
-            expected["sha256"].as_str().unwrap()
-        );
+        assert_eq!(sha256_hex(&raw), expected["sha256"].as_str().unwrap());
     }
     b.change_many(&a, &mails[..1], Change::Read(true))?;
     b.change_many(&a, &mails[..1], Change::Star(true))?;

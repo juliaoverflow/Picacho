@@ -82,7 +82,11 @@ pub fn list_id(header: &str) -> String {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~.".contains(&b));
-    if dot_atom { id.to_ascii_lowercase() } else { String::new() }
+    if dot_atom {
+        id.to_ascii_lowercase()
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]
@@ -106,19 +110,37 @@ mod tests {
         assert_eq!(
             links(headers),
             [
-                ListLink { kind: ListLinkKind::Help, uri: "mailto:list@host.com?subject=help".into() },
-                ListLink { kind: ListLinkKind::Subscribe, uri: "https://example.com/sub".into() },
+                ListLink {
+                    kind: ListLinkKind::Help,
+                    uri: "mailto:list@host.com?subject=help".into()
+                },
+                ListLink {
+                    kind: ListLinkKind::Subscribe,
+                    uri: "https://example.com/sub".into()
+                },
                 ListLink {
                     kind: ListLinkKind::Subscribe,
                     uri: "mailto:list-request@host.com?subject=subscribe".into()
                 },
-                ListLink { kind: ListLinkKind::Owner, uri: "mailto:listmom@host.com".into() },
-                ListLink { kind: ListLinkKind::Archive, uri: "https://example.com/archive".into() },
+                ListLink {
+                    kind: ListLinkKind::Owner,
+                    uri: "mailto:listmom@host.com".into()
+                },
+                ListLink {
+                    kind: ListLinkKind::Archive,
+                    uri: "https://example.com/archive".into()
+                },
             ]
         );
         assert!(uris("NO").is_empty());
-        assert_eq!(list_id("List Header Mailing List <List-Header.Example.ORG>"), "list-header.example.org");
-        assert_eq!(list_id("<commonspace-users.list-id.within.com>"), "commonspace-users.list-id.within.com");
+        assert_eq!(
+            list_id("List Header Mailing List <List-Header.Example.ORG>"),
+            "list-header.example.org"
+        );
+        assert_eq!(
+            list_id("<commonspace-users.list-id.within.com>"),
+            "commonspace-users.list-id.within.com"
+        );
         assert_eq!(list_id("no brackets.example.org"), "");
         assert_eq!(list_id("<not a dot atom>"), "");
         assert_eq!(list_id("<nodot>"), "");

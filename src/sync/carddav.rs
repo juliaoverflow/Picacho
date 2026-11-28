@@ -87,7 +87,9 @@ impl Card {
         use base64::Engine as _;
         let data = self.photo.strip_prefix("data:")?;
         let (_, b64) = data.split_once(";base64,")?;
-        base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()
+        base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .ok()
     }
 }
 
@@ -155,7 +157,8 @@ fn decoded_value(head: &str, value: &str) -> String {
             i += 1;
         }
     }
-    let encoding = encoding_rs::Encoding::for_label(charset.as_bytes()).unwrap_or(encoding_rs::UTF_8);
+    let encoding =
+        encoding_rs::Encoding::for_label(charset.as_bytes()).unwrap_or(encoding_rs::UTF_8);
     encoding.decode(&out).0.into_owned()
 }
 
@@ -251,7 +254,9 @@ fn unfold(text: &str) -> Vec<String> {
         let last = lines.last().map(String::as_str).unwrap_or("");
         if !qp {
             let from = scanned.saturating_sub(QP.len() - 1).min(last.len());
-            qp = last.as_bytes()[from..].windows(QP.len()).any(|w| w.eq_ignore_ascii_case(QP));
+            qp = last.as_bytes()[from..]
+                .windows(QP.len())
+                .any(|w| w.eq_ignore_ascii_case(QP));
         }
         scanned = last.len();
         soft = last.ends_with('=') && qp;
@@ -311,9 +316,14 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                     // No UID and no address (a phone-only card): one made
                     // from what it says, so it stays the same card.
                     if card.uid.is_empty() {
-                        card.uid = format!("{}:{}", card.name, card.phones.join(",")).to_lowercase();
+                        card.uid =
+                            format!("{}:{}", card.name, card.phones.join(",")).to_lowercase();
                     }
-                    if !card.emails.is_empty() || !card.phones.is_empty() || !card.name.is_empty() || card.group {
+                    if !card.emails.is_empty()
+                        || !card.phones.is_empty()
+                        || !card.name.is_empty()
+                        || card.group
+                    {
                         cards.push(card);
                     }
                 }
@@ -372,26 +382,31 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                     "PHOTO" => {
                         // vCard 4: a URI. vCard 3: base64 with ENCODING=b.
                         let upper = head.to_ascii_uppercase();
-                        card.photo = if upper.contains("ENCODING=B") || upper.contains("ENCODING=BASE64") {
-                            let kind = upper
-                                .split(';')
-                                .find_map(|p| p.strip_prefix("TYPE="))
-                                .map(|t| t.to_ascii_lowercase())
-                                .unwrap_or_else(|| "jpeg".into());
-                            format!("data:image/{kind};base64,{}", value.trim())
-                        } else {
-                            value.trim().to_owned()
-                        };
+                        card.photo =
+                            if upper.contains("ENCODING=B") || upper.contains("ENCODING=BASE64") {
+                                let kind = upper
+                                    .split(';')
+                                    .find_map(|p| p.strip_prefix("TYPE="))
+                                    .map(|t| t.to_ascii_lowercase())
+                                    .unwrap_or_else(|| "jpeg".into());
+                                format!("data:image/{kind};base64,{}", value.trim())
+                            } else {
+                                value.trim().to_owned()
+                            };
                     }
                     "KIND" | "X-ADDRESSBOOKSERVER-KIND" => {
                         let kind = value.trim().to_ascii_lowercase();
                         card.group = kind == "group";
-                        card.kind = if card.group || kind == "individual" { String::new() } else { kind };
+                        card.kind = if card.group || kind == "individual" {
+                            String::new()
+                        } else {
+                            kind
+                        };
                     }
                     // RFC 6350 §6.2.3: a list of nicknames.
-                    "NICKNAME" => card.nicknames.extend(
-                        text_list(value).into_iter().filter(|n| !n.is_empty()),
-                    ),
+                    "NICKNAME" => card
+                        .nicknames
+                        .extend(text_list(value).into_iter().filter(|n| !n.is_empty())),
                     "TITLE" => card.title = unescape(value).trim().to_owned(),
                     p if IMPP_NAMES.contains(&p) => {
                         let uri = impp_uri(p, value);
@@ -433,7 +448,9 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
 
 /// The properties a chat address is written in: IMPP (RFC 6350 §6.4.3)
 /// and the X- forms vCard 3 apps used before it (RFC 4770 §1).
-const IMPP_NAMES: [&str; 7] = ["IMPP", "X-JABBER", "X-SKYPE", "X-ICQ", "X-AIM", "X-MSN", "X-YAHOO"];
+const IMPP_NAMES: [&str; 7] = [
+    "IMPP", "X-JABBER", "X-SKYPE", "X-ICQ", "X-AIM", "X-MSN", "X-YAHOO",
+];
 /// A chat address line's value as an IMPP URI (`X-JABBER:ana@x` is
 /// `xmpp:ana@x`).
 fn impp_uri(property: &str, value: &str) -> String {
@@ -447,7 +464,11 @@ fn impp_uri(property: &str, value: &str) -> String {
         "X-YAHOO" => "ymsgr",
         _ => return v,
     };
-    if v.is_empty() || v.contains(':') { v } else { format!("{scheme}:{v}") }
+    if v.is_empty() || v.contains(':') {
+        v
+    } else {
+        format!("{scheme}:{v}")
+    }
 }
 /// A RELATED line's (TYPE, value), as `parse_vcards` reads it.
 fn related_value(head: &str, value: &str) -> (String, String) {
@@ -456,7 +477,8 @@ fn related_value(head: &str, value: &str) -> (String, String) {
         .skip(1)
         .find_map(|p| {
             let (k, v) = p.split_once('=')?;
-            k.eq_ignore_ascii_case("TYPE").then(|| v.trim_matches('"').to_ascii_lowercase())
+            k.eq_ignore_ascii_case("TYPE")
+                .then(|| v.trim_matches('"').to_ascii_lowercase())
         })
         .unwrap_or_default();
     (kind, unescape(value).trim().to_owned())
@@ -474,7 +496,11 @@ fn text_list(value: &str) -> Vec<String> {
                 current.push(c);
                 current.extend(chars.next());
             }
-            ',' => out.push(unescape(std::mem::take(&mut current).trim()).trim().to_owned()),
+            ',' => out.push(
+                unescape(std::mem::take(&mut current).trim())
+                    .trim()
+                    .to_owned(),
+            ),
             c => current.push(c),
         }
     }
@@ -532,7 +558,11 @@ fn own_lines(card: &Card) -> Vec<String> {
     if !card.note.is_empty() {
         lines.push(format!("NOTE:{}", escape(&card.note)));
     }
-    lines.extend(card.addresses.iter().map(|a| format!("ADR:{}", address_value(a))));
+    lines.extend(
+        card.addresses
+            .iter()
+            .map(|a| format!("ADR:{}", address_value(a))),
+    );
     if !card.birthday.is_empty() {
         // 1990-01-01 → 19900101; --01-01 (no year) → --0101.
         // 1990-01-01 → 1990-01-01. Without a year: vCard 3.0 needs one, so
@@ -546,7 +576,11 @@ fn own_lines(card: &Card) -> Vec<String> {
     }
     if !card.photo.is_empty() {
         // vCard 3's form, which every address book reads.
-        match card.photo.strip_prefix("data:").and_then(|d| d.split_once(";base64,")) {
+        match card
+            .photo
+            .strip_prefix("data:")
+            .and_then(|d| d.split_once(";base64,"))
+        {
             Some((kind, data)) => lines.push(format!(
                 "PHOTO;ENCODING=b;TYPE={}:{data}",
                 kind.trim_start_matches("image/").to_ascii_uppercase()
@@ -555,7 +589,14 @@ fn own_lines(card: &Card) -> Vec<String> {
         }
     }
     if !card.nicknames.is_empty() {
-        lines.push(format!("NICKNAME:{}", card.nicknames.iter().map(|n| escape(n)).collect::<Vec<_>>().join(",")));
+        lines.push(format!(
+            "NICKNAME:{}",
+            card.nicknames
+                .iter()
+                .map(|n| escape(n))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
     }
     if !card.title.is_empty() {
         lines.push(format!("TITLE:{}", escape(&card.title)));
@@ -573,7 +614,11 @@ fn own_lines(card: &Card) -> Vec<String> {
         });
     }
     for (kind, value) in &card.related {
-        let kind = if kind.is_empty() { String::new() } else { format!(";TYPE={kind}") };
+        let kind = if kind.is_empty() {
+            String::new()
+        } else {
+            format!(";TYPE={kind}")
+        };
         lines.push(format!("RELATED{kind}:{}", escape(value)));
     }
     if !card.kind.is_empty() && !card.group {
@@ -707,7 +752,9 @@ pub fn write_vcard(card: &Card) -> String {
             }
             "BDAY" => birthday_value(value) == card.birthday,
             "PHOTO" => before.photo == card.photo,
-            "KIND" | "X-ADDRESSBOOKSERVER-KIND" => before.group == card.group && before.kind == card.kind,
+            "KIND" | "X-ADDRESSBOOKSERVER-KIND" => {
+                before.group == card.group && before.kind == card.kind
+            }
             "NICKNAME" => before.nicknames == card.nicknames,
             "TITLE" => before.title == card.title,
             p if IMPP_NAMES.contains(&p) => take(&mut impps_left, &impp_uri(p, value)),
@@ -767,8 +814,12 @@ pub fn write_vcard(card: &Card) -> String {
                 !has("X-ADDRESSBOOKSERVER-KIND", &kept) && !has("KIND", &kept)
             }
             "NICKNAME" | "TITLE" => !has(&p, &kept),
-            "IMPP" => impps_left.iter().any(|i| Some(i.as_str()) == line.split_once(':').map(|(_, v)| v)),
-            "URL" => urls_left.iter().any(|u| Some(u.as_str()) == line.split_once(':').map(|(_, v)| v)),
+            "IMPP" => impps_left
+                .iter()
+                .any(|i| Some(i.as_str()) == line.split_once(':').map(|(_, v)| v)),
+            "URL" => urls_left
+                .iter()
+                .any(|u| Some(u.as_str()) == line.split_once(':').map(|(_, v)| v)),
             "X-ANNIVERSARY" => !has("ANNIVERSARY", &kept) && !has("X-ANNIVERSARY", &kept),
             "RELATED" => {
                 let (head, value) = line.split_once(':').unwrap_or((&line, ""));
@@ -866,10 +917,17 @@ pub struct Server {
 impl Server {
     /// The mail account it signs in as, if it shares one's sign-in.
     pub fn account(&self) -> Option<&str> {
-        [&self.mail_account, &self.jmap_account, &self.graph_account, &self.ews_account, &self.google_account, &self.proton_account]
-            .into_iter()
-            .find(|a| !a.is_empty())
-            .map(String::as_str)
+        [
+            &self.mail_account,
+            &self.jmap_account,
+            &self.graph_account,
+            &self.ews_account,
+            &self.google_account,
+            &self.proton_account,
+        ]
+        .into_iter()
+        .find(|a| !a.is_empty())
+        .map(String::as_str)
     }
 }
 /// The DAV client for `server`, signed in with `password`, or with it as a
@@ -901,10 +959,16 @@ impl Server {
     pub fn limits_for(&self, href: &str) -> BookLimits {
         self.books
             .iter()
-            .filter(|(book, _)| url::Url::parse(book).is_ok_and(|b| href == book.as_str() || dav::in_collection(href, &b)))
+            .filter(|(book, _)| {
+                url::Url::parse(book)
+                    .is_ok_and(|b| href == book.as_str() || dav::in_collection(href, &b))
+            })
             .map(|(_, l)| l.clone())
             .next()
-            .unwrap_or(BookLimits { vcard4: self.vcard4, max_size: self.max_size })
+            .unwrap_or(BookLimits {
+                vcard4: self.vcard4,
+                max_size: self.max_size,
+            })
     }
 }
 /// A collection's limits as an address book's.
@@ -932,7 +996,11 @@ pub fn to_vcard4(text: &str) -> String {
         } else if upper.starts_with("PHOTO;ENCODING=B;TYPE=") {
             // PHOTO;ENCODING=b;TYPE=JPEG:<data> → PHOTO:data:image/jpeg;base64,<data>
             let (head, data) = line.split_once(':').unwrap_or((&line, ""));
-            let kind = head.rsplit('=').next().unwrap_or("jpeg").to_ascii_lowercase();
+            let kind = head
+                .rsplit('=')
+                .next()
+                .unwrap_or("jpeg")
+                .to_ascii_lowercase();
             format!("PHOTO:data:image/{kind};base64,{data}")
         } else if upper.starts_with("PHOTO;VALUE=URI:") {
             format!("PHOTO:{}", &line["PHOTO;VALUE=uri:".len()..])
@@ -967,23 +1035,44 @@ pub fn search_query(properties: &[&str], text: &str, limit: Option<u32>) -> Stri
             )
         })
         .collect();
-    let limit = limit.map_or(String::new(), |n| format!("<c:limit><c:nresults>{n}</c:nresults></c:limit>"));
+    let limit = limit.map_or(String::new(), |n| {
+        format!("<c:limit><c:nresults>{n}</c:nresults></c:limit>")
+    });
     format!(
         "<?xml version=\"1.0\"?><c:addressbook-query xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:carddav\"><d:prop><d:getetag/><c:address-data/></d:prop><c:filter test=\"anyof\">{filters}</c:filter>{limit}</c:addressbook-query>"
     )
 }
 fn xml_text(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// The cards in every address book whose name, nickname or email address
 /// contains `text`, as the server finds them (RFC 6352 §8.6): for
 /// address books too large to read whole, and directories (such as an
 /// organization's) that list only what is asked for.
-pub fn search(server: &Server, password: &str, tls: native_tls::TlsConnector, text: &str, limit: u32) -> Result<Vec<Card>> {
-    ensure!(!text.trim().is_empty(), t!("sync-carddav-write-something-to-look-for"));
+pub fn search(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+    text: &str,
+    limit: u32,
+) -> Result<Vec<Card>> {
+    ensure!(
+        !text.trim().is_empty(),
+        t!("sync-carddav-write-something-to-look-for")
+    );
     let client = client(server, password, tls)?;
-    let books = dav::discover(&client, &server.url, "carddav", "addressbook", "addressbook-home-set", dav::CARDDAV)?;
+    let books = dav::discover(
+        &client,
+        &server.url,
+        "carddav",
+        "addressbook",
+        "addressbook-home-set",
+        dav::CARDDAV,
+    )?;
     let query = search_query(&["FN", "NICKNAME", "EMAIL"], text.trim(), Some(limit));
     let mut out = Vec::new();
     for book in &books {
@@ -1101,13 +1190,21 @@ pub fn fetch_changes(
         states,
         vcard4: chosen.vcard4,
         max_size: chosen.max_size,
-        books: books.iter().map(|b| (b.href.to_string(), book_limits(b))).collect(),
+        books: books
+            .iter()
+            .map(|b| (b.href.to_string(), book_limits(b)))
+            .collect(),
     })
 }
 
 /// Makes an address book named `name` in the account's address book home.
 /// Returns its address.
-pub fn create_book(server: &Server, password: &str, tls: native_tls::TlsConnector, name: &str) -> Result<String> {
+pub fn create_book(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+    name: &str,
+) -> Result<String> {
     let client = client(server, password, tls)?;
     let home = client.home(&server.url, "carddav", "addressbook-home-set", dav::CARDDAV)?;
     let href = dav::new_href(&home, &uuid::Uuid::new_v4().to_string(), "x")?;
@@ -1117,7 +1214,11 @@ pub fn create_book(server: &Server, password: &str, tls: native_tls::TlsConnecto
 }
 
 /// The address books, by href and name, for choosing among them.
-pub fn books(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Result<Vec<(String, String, bool)>> {
+pub fn books(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+) -> Result<Vec<(String, String, bool)>> {
     let client = client(server, password, tls)?;
     Ok(dav::discover(
         &client,
@@ -1133,18 +1234,36 @@ pub fn books(server: &Server, password: &str, tls: native_tls::TlsConnector) -> 
 }
 /// The account's storage on the contacts server, used and left in
 /// octets, where it says (RFC 4331 on the address book home).
-pub fn quota(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Result<Option<(u64, u64)>> {
+pub fn quota(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+) -> Result<Option<(u64, u64)>> {
     let client = client(server, password, tls)?;
     let home = client.home(&server.url, "carddav", "addressbook-home-set", dav::CARDDAV)?;
     client.quota(&home)
 }
 /// Renames an address book (PROPPATCH).
-pub fn rename_book(server: &Server, password: &str, tls: native_tls::TlsConnector, href: &str, name: &str) -> Result<()> {
-    ensure!(!name.trim().is_empty(), t!("sync-carddav-give-the-address-book-a-name"));
+pub fn rename_book(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+    href: &str,
+    name: &str,
+) -> Result<()> {
+    ensure!(
+        !name.trim().is_empty(),
+        t!("sync-carddav-give-the-address-book-a-name")
+    );
     client(server, password, tls)?.rename_collection(&url::Url::parse(href)?, name.trim(), "")
 }
 /// Deletes an address book and its cards.
-pub fn delete_book(server: &Server, password: &str, tls: native_tls::TlsConnector, href: &str) -> Result<()> {
+pub fn delete_book(
+    server: &Server,
+    password: &str,
+    tls: native_tls::TlsConnector,
+    href: &str,
+) -> Result<()> {
     client(server, password, tls)?.delete_collection(&url::Url::parse(href)?)
 }
 
@@ -1176,9 +1295,10 @@ pub fn save(
         text = to_vcard4(&text);
     }
     if limits.max_size > 0 && text.len() as u64 > limits.max_size {
-        bail!(
-            t!("sync-carddav-this-contact-is-too-large-for", kilobytes = limits.max_size / 1024)
-        );
+        bail!(t!(
+            "sync-carddav-this-contact-is-too-large-for",
+            kilobytes = limits.max_size / 1024
+        ));
     }
     saved.etag = client.put(&href, "text/vcard; charset=utf-8", &card.etag, text.clone())?;
     saved.href = href.to_string();
@@ -1215,8 +1335,14 @@ mod tests {
             ..Default::default()
         };
         let v4 = to_vcard4(&write_vcard(&card));
-        assert!(v4.contains("VERSION:4.0\r\n") && !v4.contains("VERSION:3.0"), "{v4}");
-        assert!(v4.contains("KIND:group") && v4.contains("MEMBER:urn:uuid:bo"), "{v4}");
+        assert!(
+            v4.contains("VERSION:4.0\r\n") && !v4.contains("VERSION:3.0"),
+            "{v4}"
+        );
+        assert!(
+            v4.contains("KIND:group") && v4.contains("MEMBER:urn:uuid:bo"),
+            "{v4}"
+        );
         assert!(v4.contains("PHOTO:data:image/png;base64,aGVsbG8="), "{v4}");
         let back = parse_vcards(&v4).remove(0);
         assert!(back.group && back.members == ["bo"]);
@@ -1251,17 +1377,32 @@ mod tests {
         assert!(q.contains("<c:filter test=\"anyof\"><c:prop-filter name=\"FN\"><c:text-match collation=\"i;unicode-casemap\" match-type=\"contains\">Ana &amp; &lt;Co&gt;</c:text-match></c:prop-filter><c:prop-filter name=\"EMAIL\">"), "{q}");
         assert!(q.contains("<c:limit><c:nresults>5</c:nresults></c:limit></c:addressbook-query>"));
         assert!(roxmltree::Document::parse(&q).is_ok());
-        let (port, server) = dav::test_server(2, |method, _, body| match method {
+        let (port, server) = dav::test_server(2, |method, _, body| {
+            match method {
             "PROPFIND" => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/dir/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             _ => {
                 assert!(body.contains("match-type=\"contains\">lind</c:text-match>") && body.contains("name=\"NICKNAME\""), "{body}");
                 ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/dir/bo.vcf</d:href><d:propstat><d:prop><d:getetag>\"1\"</d:getetag><r:address-data>BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Bo Lindqvist\r\nEMAIL:bo@example.se\r\nEND:VCARD\r\n</r:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into())
             }
+        }
         });
-        let srv = Server { url: format!("http://127.0.0.1:{port}"), user: "ana".into(), ..Default::default() };
-        let found = search(&srv, "secret", native_tls::TlsConnector::new()?, " lind ", 50)?;
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        };
+        let found = search(
+            &srv,
+            "secret",
+            native_tls::TlsConnector::new()?,
+            " lind ",
+            50,
+        )?;
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].name.as_str(), found[0].etag.as_str()), ("Bo Lindqvist", "\"1\""));
+        assert_eq!(
+            (found[0].name.as_str(), found[0].etag.as_str()),
+            ("Bo Lindqvist", "\"1\"")
+        );
         assert!(found[0].href.ends_with("/dir/bo.vcf"));
         assert!(search(&srv, "secret", native_tls::TlsConnector::new()?, "  ", 50).is_err());
         server.join().unwrap();
@@ -1273,29 +1414,62 @@ mod tests {
     /// from the address book home.
     #[test]
     fn each_book_has_its_own_limits_and_quota_is_read() -> Result<()> {
-        let (port, server) = dav::test_server(6, |method, path, _| match (method, path) {
+        let (port, server) = dav::test_server(6, |method, path, _| {
+            match (method, path) {
             ("PROPFIND", "/.well-known/carddav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/ab/big/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/ab/small/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><r:addressbook/></d:resourcetype><r:max-resource-size>200</r:max-resource-size><r:supported-address-data><r:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></r:supported-address-data><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("REPORT", _) => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"/>".into()),
             ("PROPFIND", "/p/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\"><d:response><d:href>/p/</d:href><d:propstat><d:prop><r:addressbook-home-set><d:href>/ab/</d:href></r:addressbook-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", "/ab/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/ab/</d:href><d:propstat><d:prop><d:quota-used-bytes>1048576</d:quota-used-bytes><d:quota-available-bytes>9437184</d:quota-available-bytes></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             _ => ("404 Not Found", String::new()),
+        }
         });
         let tls = || native_tls::TlsConnector::new().unwrap();
-        let srv = Server { url: format!("http://127.0.0.1:{port}"), user: "ana".into(), ..Default::default() };
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}"),
+            user: "ana".into(),
+            ..Default::default()
+        };
         let fetched = fetch_changes(&srv, "secret", tls(), &[])?;
         let base = format!("http://127.0.0.1:{port}");
         assert_eq!(fetched.book, format!("{base}/ab/big/"));
         assert_eq!((fetched.vcard4, fetched.max_size), (false, 0));
-        let srv = Server { book: fetched.book.clone(), books: fetched.books.clone(), ..srv };
+        let srv = Server {
+            book: fetched.book.clone(),
+            books: fetched.books.clone(),
+            ..srv
+        };
         // A card in the small, vCard-4-only book is held to its limits,
         // though new ones go to the big one.
         let small = srv.limits_for(&format!("{base}/ab/small/x.vcf"));
-        assert_eq!(small, BookLimits { vcard4: true, max_size: 200 });
-        assert_eq!(srv.limits_for(&format!("{base}/ab/big/y.vcf")), BookLimits::default());
-        let big = Card { uid: "x".into(), name: "X".into(), note: "n".repeat(300), href: format!("{base}/ab/small/x.vcf"), ..Default::default() };
-        assert!(save(&srv, "secret", tls(), &big).unwrap_err().to_string().contains("too large"));
+        assert_eq!(
+            small,
+            BookLimits {
+                vcard4: true,
+                max_size: 200
+            }
+        );
+        assert_eq!(
+            srv.limits_for(&format!("{base}/ab/big/y.vcf")),
+            BookLimits::default()
+        );
+        let big = Card {
+            uid: "x".into(),
+            name: "X".into(),
+            note: "n".repeat(300),
+            href: format!("{base}/ab/small/x.vcf"),
+            ..Default::default()
+        };
+        assert!(
+            save(&srv, "secret", tls(), &big)
+                .unwrap_err()
+                .to_string()
+                .contains("too large")
+        );
         // Given the principal's address, which names no other principal.
-        let srv = Server { url: format!("{base}/p/"), ..srv };
+        let srv = Server {
+            url: format!("{base}/p/"),
+            ..srv
+        };
         assert_eq!(quota(&srv, "secret", tls())?, Some((1_048_576, 9_437_184)));
         // Discovery, two book reads; the principal twice (its principal,
         // its home set) and the home's quota.
@@ -1315,12 +1489,25 @@ mod tests {
         assert_eq!(ana.impps, ["xmpp:ana@example.org"]);
         assert_eq!(ana.urls, ["https://example.org/ana"]);
         assert_eq!(ana.anniversary, "2010-06-12");
-        assert_eq!(ana.related, [("spouse".to_owned(), "urn:uuid:bo-1".to_owned()), (String::new(), "Cy".to_owned())]);
+        assert_eq!(
+            ana.related,
+            [
+                ("spouse".to_owned(), "urn:uuid:bo-1".to_owned()),
+                (String::new(), "Cy".to_owned())
+            ]
+        );
         // Another field edited: these lines stay as written, once each.
         let mut edited = ana.clone();
         edited.note = "Met at the conference".into();
         let written = write_vcard(&edited);
-        for line in ["NICKNAME:Anita,La Jefa", "IMPP;PREF=1:xmpp:ana@example.org", "URL;TYPE=work:https://example.org/ana", "ANNIVERSARY:20100612", "RELATED;TYPE=spouse:urn:uuid:bo-1", "RELATED;VALUE=text:Cy"] {
+        for line in [
+            "NICKNAME:Anita,La Jefa",
+            "IMPP;PREF=1:xmpp:ana@example.org",
+            "URL;TYPE=work:https://example.org/ana",
+            "ANNIVERSARY:20100612",
+            "RELATED;TYPE=spouse:urn:uuid:bo-1",
+            "RELATED;VALUE=text:Cy",
+        ] {
             assert_eq!(written.matches(line).count(), 1, "{line} in {written}");
         }
         assert_eq!(written.matches("IMPP").count(), 1);
@@ -1331,23 +1518,56 @@ mod tests {
         edited.anniversary = "--06-12".into();
         edited.related.remove(1);
         let back = parse_vcards(&write_vcard(&edited)).remove(0);
-        assert_eq!((back.title.as_str(), back.anniversary.as_str()), ("Director", "--06-12"));
+        assert_eq!(
+            (back.title.as_str(), back.anniversary.as_str()),
+            ("Director", "--06-12")
+        );
         assert_eq!(back.impps, edited.impps);
         assert!(back.urls.is_empty());
         assert_eq!(back.related, edited.related);
-        assert!(write_vcard(&edited).contains("ANNIVERSARY:--0612"), "{}", write_vcard(&edited));
+        assert!(
+            write_vcard(&edited).contains("ANNIVERSARY:--0612"),
+            "{}",
+            write_vcard(&edited)
+        );
         // vCard 3's chat forms read as IMPP; an organization's KIND.
-        let v3 = parse_vcards("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Acme\r\nX-JABBER:acme@example.com\r\nX-SKYPE:acme.support\r\nX-ANNIVERSARY:1999-01-01\r\nKIND:org\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nFN:Room 4\r\nKIND:location\r\nEND:VCARD\r\n");
+        let v3 = parse_vcards(
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Acme\r\nX-JABBER:acme@example.com\r\nX-SKYPE:acme.support\r\nX-ANNIVERSARY:1999-01-01\r\nKIND:org\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nFN:Room 4\r\nKIND:location\r\nEND:VCARD\r\n",
+        );
         assert_eq!(v3[0].impps, ["xmpp:acme@example.com", "skype:acme.support"]);
-        assert_eq!((v3[0].kind.as_str(), v3[0].anniversary.as_str()), ("org", "1999-01-01"));
+        assert_eq!(
+            (v3[0].kind.as_str(), v3[0].anniversary.as_str()),
+            ("org", "1999-01-01")
+        );
         assert_eq!(v3[1].kind, "location");
         // Made here: each written once, and read back the same.
-        let made = Card { uid: "n".into(), name: "Acme".into(), kind: "org".into(), nicknames: vec!["A, Inc".into()], ..v3[0].clone() };
-        let made = Card { vcard: String::new(), ..made };
+        let made = Card {
+            uid: "n".into(),
+            name: "Acme".into(),
+            kind: "org".into(),
+            nicknames: vec!["A, Inc".into()],
+            ..v3[0].clone()
+        };
+        let made = Card {
+            vcard: String::new(),
+            ..made
+        };
         let text = write_vcard(&made);
-        assert!(text.contains("KIND:org") && text.contains("X-ANNIVERSARY:1999-01-01") && text.contains("NICKNAME:A\\, Inc"), "{text}");
+        assert!(
+            text.contains("KIND:org")
+                && text.contains("X-ANNIVERSARY:1999-01-01")
+                && text.contains("NICKNAME:A\\, Inc"),
+            "{text}"
+        );
         let back = parse_vcards(&text).remove(0);
-        assert_eq!((back.kind, back.impps, back.nicknames), (made.kind.clone(), made.impps.clone(), made.nicknames.clone()));
+        assert_eq!(
+            (back.kind, back.impps, back.nicknames),
+            (
+                made.kind.clone(),
+                made.impps.clone(),
+                made.nicknames.clone()
+            )
+        );
         assert!(to_vcard4(&text).contains("ANNIVERSARY:1999-01-01"));
     }
 
@@ -1392,14 +1612,22 @@ mod tests {
         assert!(!written.contains("Storgatan"));
         assert!(written.contains("ADR:;;Kungsgatan 5;Göteborg;;;\r\n"));
         // vCard 3.0 needs a year: Apple's placeholder, and its marker.
-        assert!(written.contains("BDAY;X-APPLE-OMIT-YEAR=1604:1604-01-31\r\n") && !written.contains("1990"));
+        assert!(
+            written.contains("BDAY;X-APPLE-OMIT-YEAR=1604:1604-01-31\r\n")
+                && !written.contains("1990")
+        );
         assert!(to_vcard4(&written).contains("BDAY:--0131\r\n"));
         // An address with its region, code and country keeps them.
         let mut full = bo.clone();
         full.addresses = vec!["Kungsgatan 5, Göteborg, Västra Götaland, 411 19, Sweden".into()];
-        assert!(write_vcard(&full).contains("ADR:;;Kungsgatan 5;Göteborg;Västra Götaland;411 19;Sweden\r\n"));
+        assert!(
+            write_vcard(&full)
+                .contains("ADR:;;Kungsgatan 5;Göteborg;Västra Götaland;411 19;Sweden\r\n")
+        );
         // Escaped semicolons stay in their part; quoted colons don't split.
-        let tricky = parse_vcards("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:X\r\nN:O\\;Brien;Ann;;;\r\nEMAIL;X-NOTE=\"a:b\":ann@x.org\r\nNOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=ISO-8859-1:Caf=E9\r\nEND:VCARD\r\n");
+        let tricky = parse_vcards(
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:X\r\nN:O\\;Brien;Ann;;;\r\nEMAIL;X-NOTE=\"a:b\":ann@x.org\r\nNOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=ISO-8859-1:Caf=E9\r\nEND:VCARD\r\n",
+        );
         assert_eq!(tricky[0].emails, ["ann@x.org"]);
         assert_eq!(tricky[0].note, "Café");
         let back = parse_vcards(&written).remove(0);
@@ -1408,7 +1636,12 @@ mod tests {
         let mut group = cards[1].clone();
         group.members.push("cy".into());
         let written = write_vcard(&group);
-        assert_eq!(written.matches("X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:").count(), 2);
+        assert_eq!(
+            written
+                .matches("X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:")
+                .count(),
+            2
+        );
         let new_group = Card {
             uid: "g2".into(),
             name: "Team".into(),

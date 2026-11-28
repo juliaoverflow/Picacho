@@ -347,9 +347,11 @@ fn arrived(
     // silent and quiet hours decide the rest (`inbox_control`), sorted as
     // the window sorts: with the inbox category model where it's on.
     let gate = super::inbox_control::Gate::load(backend, std::slice::from_ref(a));
-    let ai = (gate.control.wants_category() && gate.categories.sorting() && super::local_ai::categories_enabled(store))
-        .then(|| super::local_ai::category_ai(store).ok())
-        .flatten();
+    let ai = (gate.control.wants_category()
+        && gate.categories.sorting()
+        && super::local_ai::categories_enabled(store))
+    .then(|| super::local_ai::category_ai(store).ok())
+    .flatten();
     fresh.retain(|m| gate.announces(m, || super::categories::Content::of_with(m, ai.as_ref())));
     if let Some(latest) = fresh.iter().max_by_key(|m| m.date) {
         // The preview gives the model the message's context, as the window
@@ -531,7 +533,9 @@ fn remind_follow_ups(
     announce: &Announce,
 ) {
     let backend = &shared.backend;
-    later.replies.retain(|id, _| accounts.iter().any(|a| &a.id == id));
+    later
+        .replies
+        .retain(|id, _| accounts.iter().any(|a| &a.id == id));
     let now = chrono::Utc::now().timestamp();
     for a in accounts {
         if shared.stopped() {
@@ -555,7 +559,9 @@ fn remind_follow_ups(
             continue;
         };
         if replies {
-            later.replies.insert(a.id.clone(), (revision, Instant::now()));
+            later
+                .replies
+                .insert(a.id.clone(), (revision, Instant::now()));
         }
         if let Some(latest) = check.due.iter().max_by_key(|f| f.due) {
             let subject = codes.hide(&backend.store, &latest.subject, "");
@@ -814,11 +820,19 @@ impl Codes {
             self.detector = None;
             return subject.to_owned();
         }
-        if self.detector.is_none() && self.tried.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+        if self.detector.is_none()
+            && self
+                .tried
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(60))
+        {
             self.tried = Some(Instant::now());
             self.detector = local_ai::otp_detector(store).ok();
         }
-        otp::mask(subject, &otp::codes_to_hide(self.detector.as_ref(), subject, body)).into_owned()
+        otp::mask(
+            subject,
+            &otp::codes_to_hide(self.detector.as_ref(), subject, body),
+        )
+        .into_owned()
     }
 }
 
@@ -929,8 +943,12 @@ mod tests {
             reminded: false,
             changed: 0,
         };
-        backend.note_follow_up(&a.id, waited("<due@me>", now - 60)).unwrap();
-        backend.note_follow_up(&a.id, waited("<later@me>", now + 3600)).unwrap();
+        backend
+            .note_follow_up(&a.id, waited("<due@me>", now - 60))
+            .unwrap();
+        backend
+            .note_follow_up(&a.id, waited("<later@me>", now + 3600))
+            .unwrap();
         let (mut later, mut codes) = (Later::default(), Codes::default());
         let accounts = [a];
         remind_follow_ups(&shared, &accounts, &mut later, &mut codes, &announce);

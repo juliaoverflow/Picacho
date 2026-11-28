@@ -532,7 +532,10 @@ fn reduced_motion_and_contrast_queries_see_the_readers_preferences() {
     let mut plain = EmailDocument::new(html, true);
     plain.set_preferences(blitz_dom::MediaPreferences::default());
     plain.layout(400);
-    assert_eq!([bx(&plain, "m").2, bx(&plain, "c").2, bx(&plain, "b").2], [10., 10., 10.]);
+    assert_eq!(
+        [bx(&plain, "m").2, bx(&plain, "c").2, bx(&plain, "b").2],
+        [10., 10., 10.]
+    );
     assert_eq!(bx(&plain, "n").2, 50., "no-preference matches by default");
     let mut asked = EmailDocument::new(html, true);
     asked.set_preferences(blitz_dom::MediaPreferences {
@@ -540,7 +543,10 @@ fn reduced_motion_and_contrast_queries_see_the_readers_preferences() {
         contrast: blitz_dom::Contrast::More,
     });
     asked.layout(400);
-    assert_eq!([bx(&asked, "m").2, bx(&asked, "c").2, bx(&asked, "b").2], [20., 30., 40.]);
+    assert_eq!(
+        [bx(&asked, "m").2, bx(&asked, "c").2, bx(&asked, "b").2],
+        [20., 30., 40.]
+    );
     assert_eq!(bx(&asked, "n").2, 5.);
 }
 
@@ -728,8 +734,13 @@ fn remote_resources_load_side_by_side_and_say_what_they_accept() {
             });
         }
     });
-    let resources =
-        super::resources::Resources::new(false, Default::default(), Arc::default(), Arc::default(), Arc::default());
+    let resources = super::resources::Resources::new(
+        false,
+        Default::default(),
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+    );
     struct Done(std::sync::mpsc::Sender<usize>);
     impl blitz_traits::net::NetHandler for Done {
         fn bytes(self: Box<Self>, _: String, bytes: blitz_traits::net::Bytes) {
@@ -981,7 +992,9 @@ fn labels_toggle_hidden_inputs_and_checked_styles_follow() {
     assert_eq!(paint(&mut rx, 70), [255, 0, 0], "tab A's panel");
     // A label shows it can be clicked.
     commands
-        .send(Command::Pointer(UiEvent::PointerMove(mouse(10., 45., false))))
+        .send(Command::Pointer(UiEvent::PointerMove(mouse(
+            10., 45., false,
+        ))))
         .unwrap();
     let cursor = wait_for(&mut rx, |o| match o {
         Output::State { cursor, .. } => Some(cursor),

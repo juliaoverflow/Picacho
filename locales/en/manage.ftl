@@ -1212,6 +1212,10 @@ manage-watch-idle-failed = IDLE failed
 
 manage-widgets-details-hidden = Details hidden
 
+manage-widgets-account-number = Account { $number }
+
+manage-widgets-workspace-number = Workspace { $number }
+
 manage-widgets-event = Event
 
 manage-widgets-package = Package

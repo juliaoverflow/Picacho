@@ -13,15 +13,18 @@ mod der;
 pub mod revocation;
 /// Identities whose keys are on PKCS#11 tokens (security keys).
 pub mod token;
-pub use token::TokenIdentity;
-pub use capabilities::learn_capabilities;
 use anyhow::{Context, Result, bail, ensure};
+pub use capabilities::learn_capabilities;
 use openssl::cms::{CMSOptions, CmsContentInfo};
 use openssl::pkey::{PKey, Private};
 use openssl::stack::Stack;
 use openssl::symm::Cipher;
-use openssl::x509::{X509, store::{X509StoreBuilder, X509StoreRef}};
+use openssl::x509::{
+    X509,
+    store::{X509StoreBuilder, X509StoreRef},
+};
 use serde::{Deserialize, Serialize};
+pub use token::TokenIdentity;
 
 #[cfg_attr(test, allow(dead_code))]
 const ENTRY: &str = "smime:certificates";
@@ -163,12 +166,8 @@ impl Signature {
             Self::Revoked(who) => {
                 t!("manage-smime-signed-by-s-mime-whose-certificate", who = who)
             }
-            Self::Unverified => {
-                t!("manage-smime-signed-with-s-mime-by-a").into()
-            }
-            Self::Bad => {
-                t!("manage-smime-the-s-mime-signature-doesnt-match").into()
-            }
+            Self::Unverified => t!("manage-smime-signed-with-s-mime-by-a").into(),
+            Self::Bad => t!("manage-smime-the-s-mime-signature-doesnt-match").into(),
         }
     }
     pub fn good(&self) -> bool {
@@ -240,7 +239,9 @@ fn usable_for_mail(cert: &X509) -> bool {
     let text = String::from_utf8_lossy(&text);
     let listed = |name: &str| {
         let mut lines = text.lines();
-        lines.find(|l| l.trim_start().starts_with(name)).map(|_| lines.next().unwrap_or_default().to_owned())
+        lines
+            .find(|l| l.trim_start().starts_with(name))
+            .map(|_| lines.next().unwrap_or_default().to_owned())
     };
     let signs = listed("X509v3 Key Usage")
         .is_none_or(|v| v.contains("Digital Signature") || v.contains("Non Repudiation"));
@@ -271,9 +272,8 @@ impl Certificates {
     #[cfg_attr(test, allow(dead_code))]
     pub fn load() -> Result<Self> {
         Ok(match store::read_secret_text(ENTRY)? {
-            Some(json) => {
-                serde_json::from_str(&json).with_context(|| t!("manage-smime-the-s-mime-certificates-couldnt-be"))?
-            }
+            Some(json) => serde_json::from_str(&json)
+                .with_context(|| t!("manage-smime-the-s-mime-certificates-couldnt-be"))?,
             None => Self::default(),
         })
     }
@@ -319,7 +319,9 @@ impl Certificates {
     pub fn add_tokens(&mut self, found: Vec<TokenIdentity>) -> Vec<CertInfo> {
         let mut added = Vec::new();
         for identity in found {
-            let Some(cert) = identity.certificate() else { continue };
+            let Some(cert) = identity.certificate() else {
+                continue;
+            };
             let fp = fingerprint(&cert);
             self.remove(&fp);
             let mut i = info(&cert, true);
@@ -342,8 +344,12 @@ impl Certificates {
                 .map_err(|_| anyhow::anyhow!(t!("manage-smime-the-password-is-wrong-or-the")))?,
             Err(_) => bail!(t!("manage-smime-the-password-is-wrong-or-the")),
         };
-        let cert = parsed.cert.with_context(|| t!("manage-smime-the-file-has-no-certificate"))?;
-        let key = parsed.pkey.with_context(|| t!("manage-smime-the-file-has-no-private-key"))?;
+        let cert = parsed
+            .cert
+            .with_context(|| t!("manage-smime-the-file-has-no-certificate"))?;
+        let key = parsed
+            .pkey
+            .with_context(|| t!("manage-smime-the-file-has-no-private-key"))?;
         ensure!(
             cert.public_key()?.public_eq(&key),
             t!("manage-smime-the-files-key-doesnt-belong-to")
@@ -397,14 +403,16 @@ impl Certificates {
         self.others
             .retain(|c| X509::from_pem(c.as_bytes()).map_or(true, |c| fingerprint(&c) != fp));
         self.capabilities.retain(|c| c.fingerprint != fp);
-        self.tokens.retain(|t| t.certificate().is_none_or(|c| fingerprint(&c) != fp));
+        self.tokens
+            .retain(|t| t.certificate().is_none_or(|c| fingerprint(&c) != fp));
     }
     /// Your identity on a token for `email`, when there is none here.
     pub(crate) fn token_for(&self, email: &str) -> Option<&TokenIdentity> {
         let email = email.trim().to_lowercase();
-        self.tokens
-            .iter()
-            .find(|t| t.certificate().is_some_and(|c| emails(&c).contains(&email) && !expired(&c)))
+        self.tokens.iter().find(|t| {
+            t.certificate()
+                .is_some_and(|c| emails(&c).contains(&email) && !expired(&c))
+        })
     }
     fn own_for(&self, email: &str) -> Option<(X509, Vec<X509>, PKey<Private>)> {
         let email = email.trim().to_lowercase();
@@ -511,17 +519,25 @@ mod oids {
 /// parameters, which §2.5.2 then requires be omitted. RC2 and DES are
 /// never listed, so no reply is encrypted with them.
 fn smime_capabilities() -> Vec<u8> {
-    let capabilities: Vec<Vec<u8>> = [oids::AES256_GCM, oids::AES128_GCM, oids::AES256_CBC, oids::AES128_CBC]
-        .iter()
-        .map(|cipher| der::encode(der::SEQUENCE, &[&der::oid(cipher)]))
-        .collect();
+    let capabilities: Vec<Vec<u8>> = [
+        oids::AES256_GCM,
+        oids::AES128_GCM,
+        oids::AES256_CBC,
+        oids::AES128_CBC,
+    ]
+    .iter()
+    .map(|cipher| der::encode(der::SEQUENCE, &[&der::oid(cipher)]))
+    .collect();
     let refs: Vec<&[u8]> = capabilities.iter().map(Vec::as_slice).collect();
     der::encode(der::SEQUENCE, &refs)
 }
 
 /// RFC 5652 §5.3 Attribute: its type and one value.
 fn attribute(kind: &[u8], value: &[u8]) -> Vec<u8> {
-    der::encode(der::SEQUENCE, &[&der::oid(kind), &der::encode(der::SET, &[value])])
+    der::encode(
+        der::SEQUENCE,
+        &[&der::oid(kind), &der::encode(der::SET, &[value])],
+    )
 }
 
 /// RFC 5652 §11.3: UTCTime through 2049, GeneralizedTime after (RFC 5280
@@ -529,9 +545,15 @@ fn attribute(kind: &[u8], value: &[u8]) -> Vec<u8> {
 fn signing_time(now: chrono::DateTime<chrono::Utc>) -> Vec<u8> {
     use chrono::Datelike as _;
     if now.year() < 2050 {
-        der::encode(der::UTC_TIME, &[now.format("%y%m%d%H%M%SZ").to_string().as_bytes()])
+        der::encode(
+            der::UTC_TIME,
+            &[now.format("%y%m%d%H%M%SZ").to_string().as_bytes()],
+        )
     } else {
-        der::encode(der::GENERALIZED_TIME, &[now.format("%Y%m%d%H%M%SZ").to_string().as_bytes()])
+        der::encode(
+            der::GENERALIZED_TIME,
+            &[now.format("%Y%m%d%H%M%SZ").to_string().as_bytes()],
+        )
     }
 }
 
@@ -565,14 +587,20 @@ fn signed_data(
     now: chrono::DateTime<chrono::Utc>,
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
-    let sha256 = der::encode(der::SEQUENCE, &[&der::oid(oids::SHA256), &der::encode(der::NULL, &[])]);
+    let sha256 = der::encode(
+        der::SEQUENCE,
+        &[&der::oid(oids::SHA256), &der::encode(der::NULL, &[])],
+    );
     let digest = openssl::hash::hash(openssl::hash::MessageDigest::sha256(), content)?;
     // RFC 5652 §5.3, §11: contentType, signingTime and messageDigest,
     // and RFC 8551 §2.5.2's SMIMECapabilities.
     let attributes = [
         attribute(oids::CONTENT_TYPE, &der::oid(oids::DATA)),
         attribute(oids::SIGNING_TIME, &signing_time(now)),
-        attribute(oids::MESSAGE_DIGEST, &der::encode(der::OCTET_STRING, &[&digest])),
+        attribute(
+            oids::MESSAGE_DIGEST,
+            &der::encode(der::OCTET_STRING, &[&digest]),
+        ),
         attribute(oids::SMIME_CAPABILITIES, &smime_capabilities()),
     ];
     // RFC 5652 §5.4: the signature is over the attributes' DER as a SET
@@ -589,7 +617,13 @@ fn signed_data(
     // RFC 3370 §3.2: rsaEncryption with NULL; RFC 5758 §3.2:
     // ecdsa-with-SHA256 with its parameters absent.
     let rsa = if cert.public_key()?.rsa().is_ok() {
-        der::encode(der::SEQUENCE, &[&der::oid(oids::RSA_ENCRYPTION), &der::encode(der::NULL, &[])])
+        der::encode(
+            der::SEQUENCE,
+            &[
+                &der::oid(oids::RSA_ENCRYPTION),
+                &der::encode(der::NULL, &[]),
+            ],
+        )
     } else {
         der::encode(der::SEQUENCE, &[&der::oid(oids::ECDSA_SHA256)])
     };
@@ -623,7 +657,10 @@ fn signed_data(
     );
     Ok(der::encode(
         der::SEQUENCE,
-        &[&der::oid(der::SIGNED_DATA), &der::encode(der::CONTEXT_0, &[&signed_data])],
+        &[
+            &der::oid(der::SIGNED_DATA),
+            &der::encode(der::CONTEXT_0, &[&signed_data]),
+        ],
     ))
 }
 
@@ -631,7 +668,10 @@ fn signed_data(
 /// multipart/signed, the signature base64 in lines of 64.
 fn multipart_signed(content: &[u8], signature: &[u8]) -> Vec<u8> {
     use base64::Engine as _;
-    let boundary = format!("----{}", uuid::Uuid::new_v4().simple().to_string().to_uppercase());
+    let boundary = format!(
+        "----{}",
+        uuid::Uuid::new_v4().simple().to_string().to_uppercase()
+    );
     let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
     let mut out = format!(
         "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256; boundary=\"{boundary}\"\r\n\r\n\
@@ -705,7 +745,12 @@ fn header_fields(head: &str) -> Vec<(String, String)> {
         match out.last_mut() {
             Some((_, field)) if line.starts_with([' ', '\t']) => field.push_str(&line),
             _ => {
-                let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+                let name = line
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
                 out.push((name, line));
             }
         }
@@ -768,7 +813,10 @@ fn protected_part(part: &[u8], outer: &[u8], encrypt: bool, hide_subject: bool) 
     }
     if !marked {
         // RFC 2045 §5.2: without one, the part is text/plain in US-ASCII.
-        new_head.insert_str(0, &format!("Content-Type: text/plain; charset=us-ascii; hp=\"{hp}\"\r\n"));
+        new_head.insert_str(
+            0,
+            &format!("Content-Type: text/plain; charset=us-ascii; hp=\"{hp}\"\r\n"),
+        );
     }
     let fields = header_fields(&outer);
     for (name, field) in &fields {
@@ -804,21 +852,18 @@ fn protected_part(part: &[u8], outer: &[u8], encrypt: bool, hide_subject: bool) 
 /// comparison is left to the merge with the hp sub-lane's reading helper.
 /// HP-Outer fields are dropped: they describe the outside and are not the
 /// message's own.
+///
+/// Without Header Protection the payload's fields other than Content-*
+/// aren't the message's: they are taken off it, as the payload follows
+/// the outer fields in what's shown, where a From or Reply-To left in it
+/// would be read as the message's own.
 fn take_protected_headers(outer: Vec<u8>, payload: &mut Vec<u8>) -> Vec<u8> {
-    let Some((ctype, _)) = kind(payload) else {
-        return outer;
-    };
-    let Ok((headers, _)) = mailparse::parse_headers(payload) else {
-        return outer;
-    };
     use mailparse::MailHeaderMap as _;
-    let protected = headers
-        .get_first_value("Content-Type")
-        .map(|v| mailparse::parse_content_type(&v).params.contains_key("hp"))
-        .unwrap_or(false);
-    if !protected || ctype.is_empty() {
-        return outer;
-    }
+    let protected = kind(payload).is_some_and(|(ctype, _)| !ctype.is_empty())
+        && mailparse::parse_headers(payload)
+            .ok()
+            .and_then(|(headers, _)| headers.get_first_value("Content-Type"))
+            .is_some_and(|v| mailparse::parse_content_type(&v).params.contains_key("hp"));
     let latin1 = |b: &[u8]| -> String { b.iter().map(|&c| c as char).collect() };
     let text = latin1(payload);
     // The header section ends at the first empty line, CRLF or bare LF, as
@@ -833,8 +878,21 @@ fn take_protected_headers(outer: Vec<u8>, payload: &mut Vec<u8>) -> Vec<u8> {
     };
     let (head, body) = text.split_at(at);
     let inner = header_fields(head);
+    if !protected {
+        let content: String = inner
+            .into_iter()
+            .filter(|(n, _)| n.starts_with("content-"))
+            .map(|(_, f)| f)
+            .collect();
+        *payload = (content + body).chars().map(|c| c as u8).collect();
+        return outer;
+    }
     let shown = |n: &str| INNER_HEADERS.contains(&n) && n != "from";
-    let inside: Vec<&str> = inner.iter().map(|(n, _)| n.as_str()).filter(|n| shown(n)).collect();
+    let inside: Vec<&str> = inner
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .filter(|n| shown(n))
+        .collect();
     let mut kept: String = header_fields(&latin1(&outer))
         .into_iter()
         .filter(|(n, _)| !inside.contains(&n.as_str()))
@@ -884,26 +942,43 @@ pub fn protect_with_options(
         part.truncate(part.len() - 2);
     }
     let own = certs.own_for(from);
-    let token = if own.is_none() { certs.token_for(from) } else { None };
+    let token = if own.is_none() {
+        certs.token_for(from)
+    } else {
+        None
+    };
     // RFC 9788 §5.2: the user-facing header fields are protected too,
     // signed (and encrypted) with the body.
     let mut content = protected_part(&part, &outer, encrypt, hide_subject);
     // RFC 9788 §5.2.1 step 2: the outer Subject is obscured once the
     // inner part keeps the real one.
-    let outer = if hide_subject { obscured_subject(&outer) } else { outer };
+    let outer = if hide_subject {
+        obscured_subject(&outer)
+    } else {
+        outer
+    };
     if sign {
         content = match (&own, token) {
             (Some((cert, chain, key)), _) => sign_part(cert, chain, key, &content)?,
             // The token signs; the SignedData is written here.
             (None, Some(identity)) => {
                 let key = token::TokenKey::open(identity)?;
-                let cert = identity.certificate().context("the token's certificate can't be read")?;
-                let signature = signed_data(&cert, &identity.others(), &content, chrono::Utc::now(), |attributes| {
-                    token::PrivateOps::sign(&key, attributes)
-                })?;
+                let cert = identity
+                    .certificate()
+                    .context("the token's certificate can't be read")?;
+                let signature = signed_data(
+                    &cert,
+                    &identity.others(),
+                    &content,
+                    chrono::Utc::now(),
+                    |attributes| token::PrivateOps::sign(&key, attributes),
+                )?;
                 multipart_signed(&content, &signature)
             }
-            (None, None) => bail!(t!("manage-smime-theres-no-s-mime-certificate-of", from = from)),
+            (None, None) => bail!(t!(
+                "manage-smime-theres-no-s-mime-certificate-of",
+                from = from
+            )),
         };
     }
     if encrypt {
@@ -921,7 +996,10 @@ pub fn protect_with_options(
         }
         ensure!(
             missing.is_empty(),
-            t!("manage-smime-theres-no-s-mime-certificate-for", addresses = missing.join(", "))
+            t!(
+                "manage-smime-theres-no-s-mime-certificate-for",
+                addresses = missing.join(", ")
+            )
         );
         if let Some((cert, _, _)) = &own {
             recipients.push(cert.clone())?;
@@ -956,7 +1034,11 @@ enum ContentCipher {
 /// AEAD cipher (AES-GCM) makes the result AuthEnvelopedData (RFC 5083),
 /// which OpenSSL does from 3.0 on. Pkcs7::encrypt, used before, could only
 /// encrypt to RSA certificates.
-fn encrypt_part(recipients: &Stack<X509>, content: &[u8], cipher: ContentCipher) -> Result<Vec<u8>> {
+fn encrypt_part(
+    recipients: &Stack<X509>,
+    content: &[u8],
+    cipher: ContentCipher,
+) -> Result<Vec<u8>> {
     use base64::Engine as _;
     let (openssl_cipher, smime_type) = match cipher {
         ContentCipher::Aes256Cbc => (Cipher::aes_256_cbc(), "enveloped-data"),
@@ -964,8 +1046,9 @@ fn encrypt_part(recipients: &Stack<X509>, content: &[u8], cipher: ContentCipher)
     };
     // BINARY: the content is already canonical (RFC 8551 §3.1.1), so its
     // line ends aren't translated again.
-    let enveloped = CmsContentInfo::encrypt(recipients, content, openssl_cipher, CMSOptions::BINARY)
-        .with_context(|| t!("manage-smime-the-message-couldnt-be-encrypted-with"))?;
+    let enveloped =
+        CmsContentInfo::encrypt(recipients, content, openssl_cipher, CMSOptions::BINARY)
+            .with_context(|| t!("manage-smime-the-message-couldnt-be-encrypted-with"))?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(enveloped.to_der()?);
     // RFC 8551 §3.2.1, §3.2.2: the smime-type names the CMS type, and the
     // name and filename end in .p7m.
@@ -1033,7 +1116,8 @@ fn legacy_provider() -> bool {
 /// message read, a store of a few hundred roots (and OpenSSL's default
 /// paths read from disk) each time.
 fn trusted_store() -> Result<std::sync::Arc<openssl::x509::store::X509Store>> {
-    static STORE: std::sync::OnceLock<std::sync::Arc<openssl::x509::store::X509Store>> = std::sync::OnceLock::new();
+    static STORE: std::sync::OnceLock<std::sync::Arc<openssl::x509::store::X509Store>> =
+        std::sync::OnceLock::new();
     if let Some(store) = STORE.get() {
         return Ok(store.clone());
     }
@@ -1086,7 +1170,11 @@ impl CrlCheck {
             .iter()
             .map(|f| {
                 let meta = std::fs::metadata(f).ok();
-                (f.clone(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok()))
+                (
+                    f.clone(),
+                    meta.as_ref().map_or(0, |m| m.len()),
+                    meta.and_then(|m| m.modified().ok()),
+                )
             })
             .collect();
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -1108,13 +1196,26 @@ impl CrlCheck {
             // or holds a NUL: refused here instead.
             ensure!(
                 file.to_str().is_some_and(|f| !f.contains('\0')),
-                t!("manage-smime-a-revocation-lists-path-cant-be", file = file.display())
+                t!(
+                    "manage-smime-a-revocation-lists-path-cant-be",
+                    file = file.display()
+                )
             );
             lookup
                 .load_crl_file(file, openssl::ssl::SslFiletype::PEM)
-                .with_context(|| t!("manage-smime-isnt-a-revocation-list-pem", file = file.display()))?;
+                .with_context(|| {
+                    t!(
+                        "manage-smime-isnt-a-revocation-list-pem",
+                        file = file.display()
+                    )
+                })?;
         }
-        builder.set_flags(openssl::x509::verify::X509VerifyFlags::CRL_CHECK)?;
+        // The whole chain, not only the signer's own: a revoked
+        // intermediate authority vouches for no one either.
+        builder.set_flags(
+            openssl::x509::verify::X509VerifyFlags::CRL_CHECK
+                | openssl::x509::verify::X509VerifyFlags::CRL_CHECK_ALL,
+        )?;
         Ok(builder.build())
     }
 }
@@ -1125,32 +1226,56 @@ const CERT_REVOKED: i32 = 23;
 /// Whether `crls` (a store from `CrlCheck::store`) says `cert` was revoked.
 /// Only that answer counts: a chain that can't be built, or an issuer with
 /// no list supplied, leaves the result as the signature check found it.
+///
+/// Every certificate of its chain is checked, the authorities above it
+/// too (RFC 5280 §6.3): a revoked intermediate authority vouches for no
+/// one. Each is checked as the first of its own chain, as OpenSSL stops at
+/// the first certificate it can't find a list for, and would otherwise
+/// never reach those above one.
 fn revoked(cert: &X509, untrusted: &[X509], crls: &X509StoreRef) -> bool {
-    let Ok(mut chain) = Stack::new() else {
+    let Ok(mut stack) = Stack::new() else {
         return false;
     };
     for c in untrusted {
-        if chain.push(c.clone()).is_err() {
+        if stack.push(c.clone()).is_err() {
             return false;
         }
     }
-    let Ok(mut context) = openssl::x509::X509StoreContext::new() else {
+    // Whether `subject` is revoked, and the chain built for it.
+    let check = |subject: &X509| -> Option<(bool, Vec<X509>)> {
+        let mut context = openssl::x509::X509StoreContext::new().ok()?;
+        context
+            .init(crls, subject, &stack, |c| {
+                c.verify_cert()?;
+                let chain = c
+                    .chain()
+                    .map(|s| s.iter().map(|x| x.to_owned()).collect())
+                    .unwrap_or_default();
+                Ok((c.error().as_raw() == CERT_REVOKED, chain))
+            })
+            .ok()
+    };
+    let Some((leaf, chain)) = check(cert) else {
         return false;
     };
-    context
-        .init(crls, cert, &chain, |c| {
-            c.verify_cert()?;
-            Ok(c.error())
-        })
-        .is_ok_and(|error| error.as_raw() == CERT_REVOKED)
+    leaf || chain
+        .iter()
+        .skip(1)
+        .any(|authority| check(authority).is_some_and(|(revoked, _)| revoked))
 }
+
+/// An opened message: what shows, what was found, and the signer's
+/// certificate (to keep).
+pub type Opened = (Vec<u8>, Verdict, Option<X509>);
+/// A signer of a message, with its certificate where found.
+type SignerFound = (Signer, Option<X509>);
 
 /// Opens an S/MIME message: decrypts it with your key and checks its
 /// signatures. Returns the readable message (with its outer headers), what
 /// was found, and the signer's certificate (to keep, so you can write to
 /// them encrypted). `None` when it has no S/MIME protection, or can't be
 /// opened.
-pub fn open(raw: &[u8], certs: &Certificates) -> Option<(Vec<u8>, Verdict, Option<X509>)> {
+pub fn open(raw: &[u8], certs: &Certificates) -> Option<Opened> {
     let store = trusted_store().ok()?;
     open_with(raw, certs, &store)
 }
@@ -1162,7 +1287,7 @@ pub fn open_checking_revocation(
     raw: &[u8],
     certs: &Certificates,
     crls: &CrlCheck,
-) -> Result<Option<(Vec<u8>, Verdict, Option<X509>)>> {
+) -> Result<Option<Opened>> {
     let store = trusted_store()?;
     let crls = crls.cached_store()?;
     Ok(open_checked(raw, certs, &store, Some(&crls)))
@@ -1173,11 +1298,7 @@ pub fn open_checking_revocation(
 const MAX_LAYERS: usize = 4;
 
 /// `open`, with signatures checked against `store`.
-fn open_with(
-    raw: &[u8],
-    certs: &Certificates,
-    store: &X509StoreRef,
-) -> Option<(Vec<u8>, Verdict, Option<X509>)> {
+fn open_with(raw: &[u8], certs: &Certificates, store: &X509StoreRef) -> Option<Opened> {
     open_checked(raw, certs, store, None)
 }
 
@@ -1188,7 +1309,7 @@ fn open_checked(
     certs: &Certificates,
     store: &X509StoreRef,
     crls: Option<&X509StoreRef>,
-) -> Option<(Vec<u8>, Verdict, Option<X509>)> {
+) -> Option<Opened> {
     // As OpenPGP's: past this, the copies made opening it (decoded,
     // decrypted, each layer's) would be several times its size.
     if raw.len() > crate::manage::crypto::MAX_MESSAGE {
@@ -1220,7 +1341,10 @@ fn open_checked(
             // smime-type is optional, and a sender can get it wrong).
             // Read through OpenSSL and written back as DER, which also
             // turns BER's indefinite lengths into definite ones.
-            let der = CmsContentInfo::smime_read_cms(&current).ok()?.to_der().ok()?;
+            let der = CmsContentInfo::smime_read_cms(&current)
+                .ok()?
+                .to_der()
+                .ok()?;
             let (oid, _) = der::content_info(&der).ok()?;
             if oid == der::SIGNED_DATA {
                 let signed = der::SignedData::parse(&der).ok()?;
@@ -1240,8 +1364,10 @@ fn open_checked(
                     break;
                 }
                 let (content, signers) = check_signers(&der, None, store, crls, &known)?;
-                verdict.capabilities.extend(capabilities::of_signers(&der, &signers));
-            note_certificates(&mut verdict, &der, &signers);
+                verdict
+                    .capabilities
+                    .extend(capabilities::of_signers(&der, &signers));
+                note_certificates(&mut verdict, &der, &signers);
                 (content, Some(signers))
             } else if oid == der::COMPRESSED_DATA {
                 // RFC 3274: one level, at most, so a small message can't
@@ -1250,7 +1376,13 @@ fn open_checked(
                     return None;
                 }
                 compressed = true;
-                (inflate(der::compressed_content(&der).ok()?, crate::manage::crypto::MAX_MESSAGE)?, None)
+                (
+                    inflate(
+                        der::compressed_content(&der).ok()?,
+                        crate::manage::crypto::MAX_MESSAGE,
+                    )?,
+                    None,
+                )
             } else {
                 let opened = decrypt(&der, certs)?;
                 verdict.decrypted = true;
@@ -1260,7 +1392,9 @@ fn open_checked(
             let (content, signature) = signed_parts(&current)?;
             let der = CmsContentInfo::from_der(&signature).ok()?.to_der().ok()?;
             let (_, signers) = check_signers(&der, Some(&content), store, crls, &known)?;
-            verdict.capabilities.extend(capabilities::of_signers(&der, &signers));
+            verdict
+                .capabilities
+                .extend(capabilities::of_signers(&der, &signers));
             note_certificates(&mut verdict, &der, &signers);
             (content, Some(signers))
         } else {
@@ -1397,7 +1531,10 @@ fn overall(signers: &[(Signer, Option<X509>)], raw: &[u8]) -> (Signature, Option
     }
     // RFC 5280 §3.3: a revoked certificate speaks for no one, so a
     // signature by one isn't outweighed by a good one beside it.
-    if let Some((signer, cert)) = signers.iter().find(|(s, _)| s.result == SignerResult::Revoked) {
+    if let Some((signer, cert)) = signers
+        .iter()
+        .find(|(s, _)| s.result == SignerResult::Revoked)
+    {
         return (Signature::Revoked(signer.address.clone()), cert.clone());
     }
     let from = {
@@ -1421,7 +1558,9 @@ fn overall(signers: &[(Signer, Option<X509>)], raw: &[u8]) -> (Signature, Option
         // A signature is the sender's only with a certificate for the
         // address the message is from: a message signed by one person can
         // be sent on, re-encrypted, as from another.
-        let other = !from.is_empty() && cert.as_ref().is_some_and(|c| !emails(c).contains(&from));
+        // Nor is it with no From to compare (none, or an empty group):
+        // the shown sender would then be whatever the inside says.
+        let other = from.is_empty() || cert.as_ref().is_none_or(|c| !emails(c).contains(&from));
         let signature = match (other, best) {
             (true, _) => Signature::OtherSender(who),
             (false, SignerResult::Good) => Signature::Good(who),
@@ -1434,13 +1573,16 @@ fn overall(signers: &[(Signer, Option<X509>)], raw: &[u8]) -> (Signature, Option
 
 /// The certificate a SignerInfo names (RFC 5652 §5.3 SignerIdentifier),
 /// from the message's own or those already known.
-fn signer_certificate(signer_info: &der::Tlv<'_>, candidates: &[(&X509, Option<Vec<u8>>)]) -> Option<X509> {
+fn signer_certificate(
+    signer_info: &der::Tlv<'_>,
+    candidates: &[(&X509, Option<Vec<u8>>)],
+) -> Option<X509> {
     let id = der::signer_id(signer_info).ok()?;
     candidates.iter().find_map(|(cert, encoded)| {
         let matches = match id {
-            der::SignerId::SubjectKeyId(key_id) => {
-                cert.subject_key_id().is_some_and(|k| k.as_slice() == key_id)
-            }
+            der::SignerId::SubjectKeyId(key_id) => cert
+                .subject_key_id()
+                .is_some_and(|k| k.as_slice() == key_id),
             der::SignerId::IssuerAndSerial { issuer, serial } => {
                 der::issuer_and_serial(encoded.as_deref()?).ok() == Some((issuer, serial))
             }
@@ -1467,7 +1609,7 @@ fn check_signers(
     store: &X509StoreRef,
     crls: Option<&X509StoreRef>,
     known: &[X509],
-) -> Option<(Vec<u8>, Vec<(Signer, Option<X509>)>)> {
+) -> Option<(Vec<u8>, Vec<SignerFound>)> {
     let signed = der::SignedData::parse(der).ok()?;
     let content = match detached {
         Some(content) => content.to_vec(),
@@ -1481,8 +1623,11 @@ fn check_signers(
         .filter_map(|c| X509::from_der(c).ok())
         .collect();
     // Each certificate encoded once, not once for every signer.
-    let candidates: Vec<(&X509, Option<Vec<u8>>)> =
-        message.iter().chain(known).map(|c| (c, c.to_der().ok())).collect();
+    let candidates: Vec<(&X509, Option<Vec<u8>>)> = message
+        .iter()
+        .chain(known)
+        .map(|c| (c, c.to_der().ok()))
+        .collect();
     let mut out = Vec::new();
     for signer_info in signed.signer_infos.iter().take(MAX_SIGNERS) {
         let cert = signer_certificate(signer_info, &candidates);
@@ -1492,7 +1637,12 @@ fn check_signers(
             .unwrap_or_else(|| t!("manage-smime-an-unknown-signer").into());
         let result = match &cert {
             None => SignerResult::Unverified,
-            Some(cert) => match check_one(&signed.with_signers(&[signer_info.raw]), detached, cert, store) {
+            Some(cert) => match check_one(
+                &signed.with_signers(&[signer_info.raw]),
+                detached,
+                cert,
+                store,
+            ) {
                 SignerResult::Good | SignerResult::Untrusted
                     if crls.is_some_and(|crls| revoked(cert, &message, crls)) =>
                 {
@@ -1532,7 +1682,18 @@ fn note_certificates(verdict: &mut Verdict, der: &[u8], signers: &[(Signer, Opti
 /// One signer's SignedData, checked first against trusted authorities, then
 /// for the signature alone. CMS_verify compares the messageDigest attribute
 /// with the content's digest (RFC 5652 §5.4), so changed content fails both.
-fn check_one(single: &[u8], detached: Option<&[u8]>, cert: &X509, store: &X509StoreRef) -> SignerResult {
+fn check_one(
+    single: &[u8],
+    detached: Option<&[u8]>,
+    cert: &X509,
+    store: &X509StoreRef,
+) -> SignerResult {
+    // MD5 and SHA-1 digests can be made to collide: a signature over one
+    // vouches for another message with the same digest (as OpenPGP's
+    // `acceptable_signature` refuses them). OpenSSL checks them all the same.
+    if weak_digest(single) {
+        return SignerResult::Bad;
+    }
     let attempt = |flags: CMSOptions| -> bool {
         let Ok(mut cms) = CmsContentInfo::from_der(single) else {
             return false;
@@ -1543,7 +1704,8 @@ fn check_one(single: &[u8], detached: Option<&[u8]>, cert: &X509, store: &X509St
         if extra.push(cert.clone()).is_err() {
             return false;
         }
-        cms.verify(Some(&extra), Some(store), detached, None, flags).is_ok()
+        cms.verify(Some(&extra), Some(store), detached, None, flags)
+            .is_ok()
     };
     if attempt(CMSOptions::BINARY) {
         return SignerResult::Good;
@@ -1557,6 +1719,23 @@ fn check_one(single: &[u8], detached: Option<&[u8]>, cert: &X509, store: &X509St
     SignerResult::Bad
 }
 
+/// Whether a SignedData (one signer, `check_one`'s) has a signer whose
+/// digest is MD5 or SHA-1, or that can't be read.
+fn weak_digest(single: &[u8]) -> bool {
+    /// 1.2.840.113549.2.5 (MD5) and 1.3.14.3.2.26 (SHA-1).
+    const WEAK: [&[u8]; 2] = [
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05],
+        &[0x2b, 0x0e, 0x03, 0x02, 0x1a],
+    ];
+    let Ok(signed) = der::SignedData::parse(single) else {
+        return true;
+    };
+    signed
+        .signer_infos
+        .iter()
+        .any(|info| der::signer_digest(info).map_or(true, |oid| WEAK.contains(&oid)))
+}
+
 /// Keeps the signer's certificate from a signed message, so you can write
 /// back to them encrypted. Returns whether it was new.
 ///
@@ -1566,8 +1745,16 @@ fn check_one(single: &[u8], detached: Option<&[u8]>, cert: &X509, store: &X509St
 /// One no trusted authority vouches for is kept only while there is no
 /// certificate yet for its addresses, so a stranger's can never replace
 /// one already kept; one an authority vouches for replaces what was kept.
-pub fn learn(certs: &mut Certificates, signer: &X509, verdict: &Signature, from: &str) -> Result<bool> {
-    if matches!(verdict, Signature::Bad | Signature::None | Signature::Unverified | Signature::Revoked(_)) {
+pub fn learn(
+    certs: &mut Certificates,
+    signer: &X509,
+    verdict: &Signature,
+    from: &str,
+) -> Result<bool> {
+    if matches!(
+        verdict,
+        Signature::Bad | Signature::None | Signature::Unverified | Signature::Revoked(_)
+    ) {
         return Ok(false);
     }
     let addresses = emails(signer);
@@ -1698,13 +1885,29 @@ mod tests {
         // A stranger's self-signed certificate for the same address doesn't
         // take the place of the one kept.
         let mut eve = Certificates::default();
-        eve.import_identity(&test_identity("ana@example.org", ""), "").unwrap();
+        eve.import_identity(&test_identity("ana@example.org", ""), "")
+            .unwrap();
         let spoofed = protect_with(&eve, MESSAGE, "ana@example.org", &[], true, false).unwrap();
         let (_, spoofed_verdict, spoofed_signer) = open(&spoofed, &bo).unwrap();
-        assert!(!learn(&mut bo, &spoofed_signer.unwrap(), &spoofed_verdict.signature, "ana@example.org").unwrap());
-        assert_eq!(bo.cert_for("ana@example.org").map(|c| fingerprint(&c)), Some(fingerprint(&signer)));
+        assert!(
+            !learn(
+                &mut bo,
+                &spoofed_signer.unwrap(),
+                &spoofed_verdict.signature,
+                "ana@example.org"
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            bo.cert_for("ana@example.org").map(|c| fingerprint(&c)),
+            Some(fingerprint(&signer))
+        );
         // Ana's signature on a message that says it is from someone else.
-        let resent = text.replacen("From: Ana <ana@example.org>", "From: Bank <alerts@bank.example>", 1);
+        let resent = text.replacen(
+            "From: Ana <ana@example.org>",
+            "From: Bank <alerts@bank.example>",
+            1,
+        );
         assert_eq!(
             open(resent.as_bytes(), &bo).unwrap().1.signature,
             Signature::OtherSender("ana@example.org".into())
@@ -1721,20 +1924,34 @@ mod tests {
     /// or not valid now doesn't vouch for a message, even unvouched.
     #[test]
     fn only_certificates_for_mail_sign_it() {
-        use openssl::{asn1::Asn1Time, hash::MessageDigest, rsa::Rsa, x509::extension::{ExtendedKeyUsage, KeyUsage, SubjectAlternativeName}};
+        use openssl::{
+            asn1::Asn1Time,
+            hash::MessageDigest,
+            rsa::Rsa,
+            x509::extension::{ExtendedKeyUsage, KeyUsage, SubjectAlternativeName},
+        };
         let make = |extended: Option<ExtendedKeyUsage>, from: i32, to: i32| {
             let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
             let mut b = X509::builder().unwrap();
             b.set_version(2).unwrap();
             b.set_pubkey(&key).unwrap();
-            let at = |d: i32| if d >= 0 { Asn1Time::days_from_now(d as u32).unwrap() } else {
-                Asn1Time::from_unix(chrono::Utc::now().timestamp() + i64::from(d) * 86_400).unwrap()
+            let at = |d: i32| {
+                if d >= 0 {
+                    Asn1Time::days_from_now(d as u32).unwrap()
+                } else {
+                    Asn1Time::from_unix(chrono::Utc::now().timestamp() + i64::from(d) * 86_400)
+                        .unwrap()
+                }
             };
             b.set_not_before(&at(from)).unwrap();
             b.set_not_after(&at(to)).unwrap();
-            let san = SubjectAlternativeName::new().email("ana@example.org").build(&b.x509v3_context(None, None)).unwrap();
+            let san = SubjectAlternativeName::new()
+                .email("ana@example.org")
+                .build(&b.x509v3_context(None, None))
+                .unwrap();
             b.append_extension(san).unwrap();
-            b.append_extension(KeyUsage::new().digital_signature().build().unwrap()).unwrap();
+            b.append_extension(KeyUsage::new().digital_signature().build().unwrap())
+                .unwrap();
             if let Some(e) = extended {
                 b.append_extension(e.build().unwrap()).unwrap();
             }
@@ -1760,21 +1977,32 @@ mod tests {
         let signed = protect_with(&ana, latin1, "ana@example.org", &[], true, false).unwrap();
         let (readable, verdict, _) = open(&signed, &bo).unwrap();
         // Unchanged after signing, so the signature still matches.
-        assert_eq!(verdict.signature, Signature::Untrusted("ana@example.org".into()));
-        assert!(readable.windows(8).any(|w| w == b"Un caf\xe9."), "{}", String::from_utf8_lossy(&readable));
+        assert_eq!(
+            verdict.signature,
+            Signature::Untrusted("ana@example.org".into())
+        );
+        assert!(
+            readable.windows(8).any(|w| w == b"Un caf\xe9."),
+            "{}",
+            String::from_utf8_lossy(&readable)
+        );
     }
 
     /// A self-signed certificate naming the sender's address and another's
     /// isn't kept: mail to the other would be encrypted to the sender.
     #[test]
     fn unvouched_certificates_speak_only_for_their_sender() {
-        use openssl::{asn1::Asn1Time, hash::MessageDigest, rsa::Rsa, x509::extension::SubjectAlternativeName};
+        use openssl::{
+            asn1::Asn1Time, hash::MessageDigest, rsa::Rsa, x509::extension::SubjectAlternativeName,
+        };
         let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
         let mut b = X509::builder().unwrap();
         b.set_version(2).unwrap();
         b.set_pubkey(&key).unwrap();
-        b.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
-        b.set_not_after(&Asn1Time::days_from_now(30).unwrap()).unwrap();
+        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        b.set_not_after(&Asn1Time::days_from_now(30).unwrap())
+            .unwrap();
         let san = SubjectAlternativeName::new()
             .email("eve@example.net")
             .email("ana@example.org")
@@ -1849,7 +2077,10 @@ mod tests {
         let key = PKey::private_key_from_pem(&fixture(&format!("{name}.key"))).unwrap();
         let pem = String::from_utf8(key.private_key_to_pem_pkcs8().unwrap()).unwrap();
         Certificates {
-            own: vec![(String::from_utf8(fixture(&format!("{name}.pem"))).unwrap(), pem)],
+            own: vec![(
+                String::from_utf8(fixture(&format!("{name}.pem"))).unwrap(),
+                pem,
+            )],
             ..Certificates::default()
         }
     }
@@ -1857,7 +2088,9 @@ mod tests {
     /// The fixtures' test authority, as the only one trusted.
     fn test_authority() -> openssl::x509::store::X509Store {
         let mut builder = X509StoreBuilder::new().unwrap();
-        builder.add_cert(X509::from_pem(&fixture("ca.pem")).unwrap()).unwrap();
+        builder
+            .add_cert(X509::from_pem(&fixture("ca.pem")).unwrap())
+            .unwrap();
         builder.build()
     }
 
@@ -1868,22 +2101,36 @@ mod tests {
     /// The signers' results, sorted: RFC 5652 §5.1's signerInfos is a SET,
     /// whose DER order isn't the order they signed in.
     fn results(verdict: &Verdict) -> Vec<(&str, SignerResult)> {
-        let mut out: Vec<_> = verdict.signers.iter().map(|s| (s.address.as_str(), s.result)).collect();
+        let mut out: Vec<_> = verdict
+            .signers
+            .iter()
+            .map(|s| (s.address.as_str(), s.result))
+            .collect();
         out.sort_by(|a, b| a.0.cmp(b.0));
         out
     }
 
     #[test]
     fn each_of_two_signers_is_checked_on_its_own() {
-        let (readable, verdict, signer) =
-            open_with(&fixture("two-signers.eml"), &Certificates::default(), &test_authority()).unwrap();
+        let (readable, verdict, signer) = open_with(
+            &fixture("two-signers.eml"),
+            &Certificates::default(),
+            &test_authority(),
+        )
+        .unwrap();
         assert_eq!(
             results(&verdict),
-            [("ana@example.org", SignerResult::Good), ("bo@example.se", SignerResult::Good)]
+            [
+                ("ana@example.org", SignerResult::Good),
+                ("bo@example.se", SignerResult::Good)
+            ]
         );
         // The message is from Ana: hers is the signature shown and kept.
         assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
-        assert_eq!(signer.map(|c| emails(&c)), Some(vec!["ana@example.org".to_owned()]));
+        assert_eq!(
+            signer.map(|c| emails(&c)),
+            Some(vec!["ana@example.org".to_owned()])
+        );
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
     }
 
@@ -1893,11 +2140,18 @@ mod tests {
     fn changed_content_fails_every_signer() {
         let raw = String::from_utf8(fixture("two-signers.eml")).unwrap();
         let changed = raw.replace("Meet at noon.", "Meet at nine.");
-        let (_, verdict, _) =
-            open_with(changed.as_bytes(), &Certificates::default(), &test_authority()).unwrap();
+        let (_, verdict, _) = open_with(
+            changed.as_bytes(),
+            &Certificates::default(),
+            &test_authority(),
+        )
+        .unwrap();
         assert_eq!(
             results(&verdict),
-            [("ana@example.org", SignerResult::Bad), ("bo@example.se", SignerResult::Bad)]
+            [
+                ("ana@example.org", SignerResult::Bad),
+                ("bo@example.se", SignerResult::Bad)
+            ]
         );
         assert_eq!(verdict.signature, Signature::Bad);
     }
@@ -1914,30 +2168,54 @@ mod tests {
         .unwrap();
         assert_eq!(
             results(&verdict),
-            [("an unknown signer", SignerResult::Unverified), ("ana@example.org", SignerResult::Good)]
+            [
+                ("an unknown signer", SignerResult::Unverified),
+                ("ana@example.org", SignerResult::Good)
+            ]
         );
         assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
         // Untrusted beside unverified is untrusted.
-        let (_, verdict, _) =
-            open_with(&fixture("one-certificate-missing.eml"), &Certificates::default(), &untrusting())
-                .unwrap();
-        assert_eq!(verdict.signature, Signature::Untrusted("ana@example.org".into()));
+        let (_, verdict, _) = open_with(
+            &fixture("one-certificate-missing.eml"),
+            &Certificates::default(),
+            &untrusting(),
+        )
+        .unwrap();
+        assert_eq!(
+            verdict.signature,
+            Signature::Untrusted("ana@example.org".into())
+        );
         // Only unverified signers: unverified.
-        let (readable, verdict, signer) =
-            open_with(&fixture("certificate-missing.eml"), &Certificates::default(), &test_authority())
-                .unwrap();
-        assert_eq!(results(&verdict), [("an unknown signer", SignerResult::Unverified)]);
+        let (readable, verdict, signer) = open_with(
+            &fixture("certificate-missing.eml"),
+            &Certificates::default(),
+            &test_authority(),
+        )
+        .unwrap();
+        assert_eq!(
+            results(&verdict),
+            [("an unknown signer", SignerResult::Unverified)]
+        );
         assert_eq!(verdict.signature, Signature::Unverified);
         assert!(signer.is_none());
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
         // With Bo's certificate already kept, his signature is checked.
         let mut known = Certificates::default();
-        known.others.push(String::from_utf8(fixture("bo.pem")).unwrap());
-        let (_, verdict, _) =
-            open_with(&fixture("certificate-missing.eml"), &known, &test_authority()).unwrap();
+        known
+            .others
+            .push(String::from_utf8(fixture("bo.pem")).unwrap());
+        let (_, verdict, _) = open_with(
+            &fixture("certificate-missing.eml"),
+            &known,
+            &test_authority(),
+        )
+        .unwrap();
         assert_eq!(results(&verdict), [("bo@example.se", SignerResult::Good)]);
         // Bo's signature on mail from Ana: not Ana's.
-        assert_eq!(verdict.signature, Signature::OtherSender("bo@example.se".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::OtherSender("bo@example.se".into())
+        );
     }
 
     /// One cryptographically invalid signature makes the message bad, beside
@@ -1945,7 +2223,10 @@ mod tests {
     #[test]
     fn one_invalid_signature_makes_the_message_bad() {
         let (content, signature) = signed_parts(&fixture("two-signers.eml")).unwrap();
-        let der = CmsContentInfo::from_der(&signature).unwrap().to_der().unwrap();
+        let der = CmsContentInfo::from_der(&signature)
+            .unwrap()
+            .to_der()
+            .unwrap();
         let signed = der::SignedData::parse(&der).unwrap();
         let [ana, bo] = [signed.signer_infos[0].raw, signed.signer_infos[1].raw];
         // SignerInfo ends with its signature value (RFC 5652 §5.3, no
@@ -1967,12 +2248,21 @@ mod tests {
             (vec![SignerResult::Good, SignerResult::Bad], Signature::Bad)
         );
         // The forged signature alone is bad too.
-        let (_, found) =
-            check_signers(&signed.with_signers(&[&forged]), Some(&content), &store, None, &[]).unwrap();
+        let (_, found) = check_signers(
+            &signed.with_signers(&[&forged]),
+            Some(&content),
+            &store,
+            None,
+            &[],
+        )
+        .unwrap();
         assert_eq!(found[0].0.result, SignerResult::Bad);
         assert_eq!(
             check(&[ana, bo]),
-            (vec![SignerResult::Good, SignerResult::Good], Signature::Good("ana@example.org".into()))
+            (
+                vec![SignerResult::Good, SignerResult::Good],
+                Signature::Good("ana@example.org".into())
+            )
         );
     }
 
@@ -1989,12 +2279,30 @@ mod tests {
         let untrusted = || Signature::Untrusted("ana@example.org".into());
         use SignerResult::*;
         for (mix, expected) in [
-            (vec![signer(Good, Some(&ana)), signer(Unverified, None)], good()),
-            (vec![signer(Unverified, None), signer(Untrusted, Some(&ana))], untrusted()),
-            (vec![signer(Untrusted, Some(&ana)), signer(Good, Some(&ana))], good()),
-            (vec![signer(Good, Some(&ana)), signer(Bad, Some(&ana))], Signature::Bad),
-            (vec![signer(Unverified, None), signer(Bad, Some(&ana))], Signature::Bad),
-            (vec![signer(Unverified, None), signer(Unverified, None)], Signature::Unverified),
+            (
+                vec![signer(Good, Some(&ana)), signer(Unverified, None)],
+                good(),
+            ),
+            (
+                vec![signer(Unverified, None), signer(Untrusted, Some(&ana))],
+                untrusted(),
+            ),
+            (
+                vec![signer(Untrusted, Some(&ana)), signer(Good, Some(&ana))],
+                good(),
+            ),
+            (
+                vec![signer(Good, Some(&ana)), signer(Bad, Some(&ana))],
+                Signature::Bad,
+            ),
+            (
+                vec![signer(Unverified, None), signer(Bad, Some(&ana))],
+                Signature::Bad,
+            ),
+            (
+                vec![signer(Unverified, None), signer(Unverified, None)],
+                Signature::Unverified,
+            ),
             (vec![], Signature::Unverified),
         ] {
             assert_eq!(overall(&mix, from).0, expected, "{mix:?}");
@@ -2004,8 +2312,12 @@ mod tests {
     /// RFC 8551 §3.6: certs-only mail hands over certificates, signs nothing.
     #[test]
     fn certs_only_mail_lists_its_certificates() {
-        let (readable, verdict, signer) =
-            open_with(&fixture("certs-only.eml"), &Certificates::default(), &test_authority()).unwrap();
+        let (readable, verdict, signer) = open_with(
+            &fixture("certs-only.eml"),
+            &Certificates::default(),
+            &test_authority(),
+        )
+        .unwrap();
         assert_eq!(verdict.signature, Signature::None);
         assert!(verdict.signers.is_empty() && signer.is_none() && !verdict.decrypted);
         let names: Vec<String> = verdict
@@ -2024,7 +2336,8 @@ mod tests {
     #[test]
     fn compressed_mail_opens_once_compressed() {
         let none = Certificates::default();
-        let (readable, verdict, _) = open_with(&fixture("compressed.eml"), &none, &test_authority()).unwrap();
+        let (readable, verdict, _) =
+            open_with(&fixture("compressed.eml"), &none, &test_authority()).unwrap();
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
         assert_eq!(verdict.signature, Signature::None);
         let (readable, verdict, _) =
@@ -2049,9 +2362,12 @@ mod tests {
     /// Opaque signing as Outlook writes it: BER, with indefinite lengths.
     #[test]
     fn opaque_ber_signed_mail_is_checked() {
-        let (readable, verdict, _) =
-            open_with(&fixture("opaque-signed-ber.eml"), &Certificates::default(), &test_authority())
-                .unwrap();
+        let (readable, verdict, _) = open_with(
+            &fixture("opaque-signed-ber.eml"),
+            &Certificates::default(),
+            &test_authority(),
+        )
+        .unwrap();
         assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
     }
@@ -2060,8 +2376,12 @@ mod tests {
     /// and older clients write it) still reads.
     #[test]
     fn old_pkcs7_signed_mail_still_reads() {
-        let (readable, verdict, _) =
-            open_with(&fixture("pkcs7-signed.eml"), &Certificates::default(), &test_authority()).unwrap();
+        let (readable, verdict, _) = open_with(
+            &fixture("pkcs7-signed.eml"),
+            &Certificates::default(),
+            &test_authority(),
+        )
+        .unwrap();
         assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
     }
@@ -2069,18 +2389,33 @@ mod tests {
     /// RSA-OAEP recipients (RFC 3560), as recent Outlook writes them.
     #[test]
     fn rsa_oaep_encrypted_mail_decrypts() {
-        let (readable, verdict, _) =
-            open_with(&fixture("encrypted-rsa-oaep.eml"), &fixture_identity("ana"), &test_authority()).unwrap();
+        let (readable, verdict, _) = open_with(
+            &fixture("encrypted-rsa-oaep.eml"),
+            &fixture_identity("ana"),
+            &test_authority(),
+        )
+        .unwrap();
         assert!(verdict.decrypted);
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
-        assert!(open_with(&fixture("encrypted-rsa-oaep.eml"), &fixture_identity("bo"), &test_authority()).is_none());
+        assert!(
+            open_with(
+                &fixture("encrypted-rsa-oaep.eml"),
+                &fixture_identity("bo"),
+                &test_authority()
+            )
+            .is_none()
+        );
     }
 
     /// ECDH recipients (RFC 5753), for EC certificates.
     #[test]
     fn ecdh_encrypted_mail_decrypts() {
-        let (readable, verdict, _) =
-            open_with(&fixture("encrypted-ecdh.eml"), &fixture_identity("bo"), &test_authority()).unwrap();
+        let (readable, verdict, _) = open_with(
+            &fixture("encrypted-ecdh.eml"),
+            &fixture_identity("bo"),
+            &test_authority(),
+        )
+        .unwrap();
         assert!(verdict.decrypted);
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
     }
@@ -2091,14 +2426,21 @@ mod tests {
     fn aes_gcm_auth_enveloped_mail_decrypts_and_is_authenticated() {
         let raw = fixture("encrypted-aes-gcm.eml");
         for who in ["ana", "bo"] {
-            let (readable, verdict, _) = open_with(&raw, &fixture_identity(who), &test_authority()).unwrap();
+            let (readable, verdict, _) =
+                open_with(&raw, &fixture_identity(who), &test_authority()).unwrap();
             assert!(verdict.decrypted, "{who}");
-            assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."), "{who}");
+            assert!(
+                String::from_utf8_lossy(&readable).contains("Meet at noon."),
+                "{who}"
+            );
         }
         // One byte of the encrypted content changed: the DER's last
         // value is the GCM tag (RFC 5083 §2.1 mac), and before it the
         // ciphertext.
-        let der = CmsContentInfo::smime_read_cms(&raw).unwrap().to_der().unwrap();
+        let der = CmsContentInfo::smime_read_cms(&raw)
+            .unwrap()
+            .to_der()
+            .unwrap();
         let mut changed = der.clone();
         let at = changed.len() - 40;
         changed[at] ^= 1;
@@ -2115,8 +2457,12 @@ mod tests {
     /// v1.5) still reads.
     #[test]
     fn old_pkcs7_encrypted_mail_still_reads() {
-        let (readable, verdict, _) =
-            open_with(&fixture("pkcs7-encrypted.eml"), &fixture_identity("ana"), &test_authority()).unwrap();
+        let (readable, verdict, _) = open_with(
+            &fixture("pkcs7-encrypted.eml"),
+            &fixture_identity("ana"),
+            &test_authority(),
+        )
+        .unwrap();
         assert!(verdict.decrypted);
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
     }
@@ -2130,7 +2476,17 @@ mod tests {
         std::fs::write(&message, signed).unwrap();
         let ca = format!("{}/tests/fixtures/smime/ca.pem", env!("CARGO_MANIFEST_DIR"));
         let status = std::process::Command::new("timeout")
-            .args(["30", "openssl", command, "-verify", "-CAfile", &ca, "-purpose", "smimesign", "-in"])
+            .args([
+                "30",
+                "openssl",
+                command,
+                "-verify",
+                "-CAfile",
+                &ca,
+                "-purpose",
+                "smimesign",
+                "-in",
+            ])
             .arg(&message)
             .args(["-out", "/dev/null"])
             .stderr(std::process::Stdio::null())
@@ -2149,19 +2505,42 @@ mod tests {
         let (content, signature) = signed_parts(&signed).unwrap();
         let store = test_authority();
         let mut cms = CmsContentInfo::from_der(&signature).unwrap();
-        cms.verify(None, Some(&store), Some(&content), None, CMSOptions::BINARY).unwrap();
+        cms.verify(None, Some(&store), Some(&content), None, CMSOptions::BINARY)
+            .unwrap();
         let p7 = Pkcs7::from_der(&signature).unwrap();
         let none = Stack::new().unwrap();
-        p7.verify(&none, &store, Some(&content), None, Pkcs7Flags::BINARY).unwrap();
+        p7.verify(&none, &store, Some(&content), None, Pkcs7Flags::BINARY)
+            .unwrap();
         // The CLIs are part of the test: missing, the test fails.
         assert!(openssl_cli_verifies("cms", &signed), "openssl cms -verify");
-        assert!(openssl_cli_verifies("smime", &signed), "openssl smime -verify");
+        assert!(
+            openssl_cli_verifies("smime", &signed),
+            "openssl smime -verify"
+        );
         // Changed after signing, it fails for all four.
         let changed = String::from_utf8_lossy(&signed).replace("Meet at noon.", "Meet at nine.");
         let (changed_content, _) = signed_parts(changed.as_bytes()).unwrap();
         let mut cms = CmsContentInfo::from_der(&signature).unwrap();
-        assert!(cms.verify(None, Some(&store), Some(&changed_content), None, CMSOptions::BINARY).is_err());
-        assert!(p7.verify(&none, &store, Some(&changed_content), None, Pkcs7Flags::BINARY).is_err());
+        assert!(
+            cms.verify(
+                None,
+                Some(&store),
+                Some(&changed_content),
+                None,
+                CMSOptions::BINARY
+            )
+            .is_err()
+        );
+        assert!(
+            p7.verify(
+                &none,
+                &store,
+                Some(&changed_content),
+                None,
+                Pkcs7Flags::BINARY
+            )
+            .is_err()
+        );
         assert!(!openssl_cli_verifies("cms", changed.as_bytes()));
         assert!(!openssl_cli_verifies("smime", changed.as_bytes()));
         // And we read it back as good.
@@ -2177,10 +2556,14 @@ mod tests {
     fn signed_attributes_are_sorted_and_advertise_only_aes() {
         let ana = fixture_identity("ana");
         let (cert, chain, key) = ana.identities().remove(0);
-        let at = chrono::DateTime::parse_from_rfc3339("2026-11-23T10:00:00Z").unwrap().to_utc();
+        let at = chrono::DateTime::parse_from_rfc3339("2026-11-23T10:00:00Z")
+            .unwrap()
+            .to_utc();
         let signature = sign_rsa(&cert, &chain, &key, b"content", at).unwrap();
         let signed = der::SignedData::parse(&signature).unwrap();
-        let [signer_info] = signed.signer_infos.as_slice() else { panic!("one signer") };
+        let [signer_info] = signed.signer_infos.as_slice() else {
+            panic!("one signer")
+        };
         let mut fields = signer_info.children().unwrap();
         for _ in 0..3 {
             fields.read().unwrap();
@@ -2189,7 +2572,13 @@ mod tests {
         let algorithm = fields.read_tag(der::SEQUENCE).unwrap();
         assert_eq!(
             algorithm.raw,
-            der::encode(der::SEQUENCE, &[&der::oid(oids::RSA_ENCRYPTION), &der::encode(der::NULL, &[])])
+            der::encode(
+                der::SEQUENCE,
+                &[
+                    &der::oid(oids::RSA_ENCRYPTION),
+                    &der::encode(der::NULL, &[])
+                ]
+            )
         );
         let mut each = attributes.children().unwrap();
         let mut raws = Vec::new();
@@ -2202,7 +2591,6 @@ mod tests {
         let mut sorted = raws.clone();
         sorted.sort();
         assert_eq!(raws, sorted, "X.690 §11.6 order");
-        let mut kinds = kinds;
         kinds.sort();
         let mut expected = vec![
             oids::CONTENT_TYPE.to_vec(),
@@ -2214,7 +2602,9 @@ mod tests {
         assert_eq!(kinds, expected);
         let text = String::from_utf8(
             std::process::Command::new("timeout")
-                .args(["30", "openssl", "cms", "-cmsout", "-print", "-inform", "DER"])
+                .args([
+                    "30", "openssl", "cms", "-cmsout", "-print", "-inform", "DER",
+                ])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .spawn()
@@ -2227,14 +2617,28 @@ mod tests {
                 .stdout,
         )
         .unwrap();
-        assert!(text.contains("aes-256-gcm") && text.contains("aes-128-cbc"), "{text}");
-        assert!(text.contains("UTCTIME:Nov 23 10:00:00 2026 GMT"), "signingTime: {text}");
+        assert!(
+            text.contains("aes-256-gcm") && text.contains("aes-128-cbc"),
+            "{text}"
+        );
+        assert!(
+            text.contains("UTCTIME:Nov 23 10:00:00 2026 GMT"),
+            "signingTime: {text}"
+        );
         for weak in ["rc2", "des"] {
             assert!(!text.to_lowercase().contains(weak), "{weak}: {text}");
         }
-        assert_eq!(signing_time(at), [&[0x17, 13][..], b"261123100000Z"].concat());
-        let later = chrono::DateTime::parse_from_rfc3339("2050-01-01T00:00:00Z").unwrap().to_utc();
-        assert_eq!(signing_time(later), [&[0x18, 15][..], b"20500101000000Z"].concat());
+        assert_eq!(
+            signing_time(at),
+            [&[0x17, 13][..], b"261123100000Z"].concat()
+        );
+        let later = chrono::DateTime::parse_from_rfc3339("2050-01-01T00:00:00Z")
+            .unwrap()
+            .to_utc();
+        assert_eq!(
+            signing_time(later),
+            [&[0x18, 15][..], b"20500101000000Z"].concat()
+        );
     }
 
     /// EC keys sign through OpenSSL's CMS_sign, and verify.
@@ -2246,14 +2650,24 @@ mod tests {
         assert!(openssl_cli_verifies("cms", &signed));
         let (_, signature) = signed_parts(&signed).unwrap();
         let smime_capabilities = der::oid(oids::SMIME_CAPABILITIES);
-        assert!(!signature.windows(smime_capabilities.len()).any(|w| w == smime_capabilities));
-        let (_, verdict, _) = open_with(&signed, &Certificates::default(), &test_authority()).unwrap();
+        assert!(
+            !signature
+                .windows(smime_capabilities.len())
+                .any(|w| w == smime_capabilities)
+        );
+        let (_, verdict, _) =
+            open_with(&signed, &Certificates::default(), &test_authority()).unwrap();
         assert_eq!(verdict.signature, Signature::Good("bo@example.se".into()));
     }
 
     fn crl_check(files: &[&str]) -> CrlCheck {
         let dir = format!("{}/tests/fixtures/smime", env!("CARGO_MANIFEST_DIR"));
-        CrlCheck { files: files.iter().map(|f| std::path::Path::new(&dir).join(f)).collect() }
+        CrlCheck {
+            files: files
+                .iter()
+                .map(|f| std::path::Path::new(&dir).join(f))
+                .collect(),
+        }
     }
 
     /// RFC 5280 §5: with a supplied list revoking Bo's certificate, his
@@ -2263,31 +2677,66 @@ mod tests {
     fn a_revoked_signer_is_found_with_supplied_crls() {
         let none = Certificates::default();
         let mut builder = X509StoreBuilder::new().unwrap();
-        builder.add_cert(X509::from_pem(&fixture("ca.pem")).unwrap()).unwrap();
+        builder
+            .add_cert(X509::from_pem(&fixture("ca.pem")).unwrap())
+            .unwrap();
         let revoking = crl_check(&["crl-bo-revoked.pem"]).store(builder).unwrap();
-        let (_, verdict, _) =
-            open_checked(&fixture("two-signers.eml"), &none, &test_authority(), Some(&revoking)).unwrap();
+        let (_, verdict, _) = open_checked(
+            &fixture("two-signers.eml"),
+            &none,
+            &test_authority(),
+            Some(&revoking),
+        )
+        .unwrap();
         assert_eq!(
             results(&verdict),
-            [("ana@example.org", SignerResult::Good), ("bo@example.se", SignerResult::Revoked)]
+            [
+                ("ana@example.org", SignerResult::Good),
+                ("bo@example.se", SignerResult::Revoked)
+            ]
         );
-        assert_eq!(verdict.signature, Signature::Revoked("bo@example.se".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Revoked("bo@example.se".into())
+        );
         assert!(!verdict.signature.good());
         let mut builder = X509StoreBuilder::new().unwrap();
-        builder.add_cert(X509::from_pem(&fixture("ca.pem")).unwrap()).unwrap();
+        builder
+            .add_cert(X509::from_pem(&fixture("ca.pem")).unwrap())
+            .unwrap();
         let clean = crl_check(&["crl-empty.pem"]).store(builder).unwrap();
-        let (_, verdict, _) =
-            open_checked(&fixture("two-signers.eml"), &none, &test_authority(), Some(&clean)).unwrap();
+        let (_, verdict, _) = open_checked(
+            &fixture("two-signers.eml"),
+            &none,
+            &test_authority(),
+            Some(&clean),
+        )
+        .unwrap();
         assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
         // Changed content is still bad, revoked or not.
-        let changed = String::from_utf8(fixture("two-signers.eml")).unwrap().replace("noon", "nine");
-        let (_, verdict, _) =
-            open_checked(changed.as_bytes(), &none, &test_authority(), Some(&revoking)).unwrap();
+        let changed = String::from_utf8(fixture("two-signers.eml"))
+            .unwrap()
+            .replace("noon", "nine");
+        let (_, verdict, _) = open_checked(
+            changed.as_bytes(),
+            &none,
+            &test_authority(),
+            Some(&revoking),
+        )
+        .unwrap();
         assert_eq!(verdict.signature, Signature::Bad);
         // A revoked signer's certificate isn't kept.
         let bo = X509::from_pem(&fixture("bo.pem")).unwrap();
         let mut kept = Certificates::default();
-        assert!(!learn(&mut kept, &bo, &Signature::Revoked("bo@example.se".into()), "bo@example.se").unwrap());
+        assert!(
+            !learn(
+                &mut kept,
+                &bo,
+                &Signature::Revoked("bo@example.se".into()),
+                "bo@example.se"
+            )
+            .unwrap()
+        );
     }
 
     /// With no list for its issuer, a certificate isn't called revoked,
@@ -2295,7 +2744,9 @@ mod tests {
     #[test]
     fn crl_checks_need_a_list_for_the_issuer() {
         let mut builder = X509StoreBuilder::new().unwrap();
-        builder.add_cert(X509::from_pem(&fixture("ca.pem")).unwrap()).unwrap();
+        builder
+            .add_cert(X509::from_pem(&fixture("ca.pem")).unwrap())
+            .unwrap();
         let no_lists = CrlCheck::default().store(builder).unwrap();
         let (_, verdict, _) = open_checked(
             &fixture("two-signers.eml"),
@@ -2305,8 +2756,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
-        assert!(crl_check(&["ana.pem"]).store(X509StoreBuilder::new().unwrap()).is_err());
-        assert!(crl_check(&["missing.pem"]).store(X509StoreBuilder::new().unwrap()).is_err());
+        assert!(
+            crl_check(&["ana.pem"])
+                .store(X509StoreBuilder::new().unwrap())
+                .is_err()
+        );
+        assert!(
+            crl_check(&["missing.pem"])
+                .store(X509StoreBuilder::new().unwrap())
+                .is_err()
+        );
     }
 
     /// The public hook, with the system's authorities: the fixtures' test
@@ -2320,13 +2779,19 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(verdict.signature, Signature::Untrusted("ana@example.org".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Untrusted("ana@example.org".into())
+        );
     }
 
     const WITH_BCC: &[u8] = b"From: Ana <ana@example.org>\r\nTo: bo@example.se\r\nCc: cy@example.com\r\nBcc: dee@example.net\r\nReply-To: ana@home.example\r\nSubject: Plans\r\nDate: Mon, 23 Nov 2026 10:00:00 +0000\r\nMessage-ID: <plans@example.org>\r\nIn-Reply-To: <earlier@example.org>\r\nReferences: <earlier@example.org>\r\nX-Mailer: Picacho\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nMeet at noon.\r\n";
 
     fn names(head: &[u8]) -> Vec<String> {
-        header_fields(&String::from_utf8_lossy(head)).into_iter().map(|(n, _)| n).collect()
+        header_fields(&String::from_utf8_lossy(head))
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect()
     }
 
     /// RFC 9788 §5.2.1: signed only, the inner part carries the nine
@@ -2337,12 +2802,30 @@ mod tests {
         let inner = protected_part(&part, &outer, false, false);
         let text = String::from_utf8_lossy(&inner);
         let head = &text[..text.find("\r\n\r\n").unwrap() + 2];
-        assert!(head.starts_with("Content-Type: text/plain; charset=utf-8; hp=\"clear\"\r\n"), "{head}");
+        assert!(
+            head.starts_with("Content-Type: text/plain; charset=utf-8; hp=\"clear\"\r\n"),
+            "{head}"
+        );
         assert_eq!(
             names(head.as_bytes()),
-            ["content-type", "from", "to", "cc", "reply-to", "subject", "date", "message-id", "in-reply-to", "references"]
+            [
+                "content-type",
+                "from",
+                "to",
+                "cc",
+                "reply-to",
+                "subject",
+                "date",
+                "message-id",
+                "in-reply-to",
+                "references"
+            ]
         );
-        assert!(!head.to_lowercase().contains("bcc") && !head.contains("HP-Outer") && !head.contains("X-Mailer"));
+        assert!(
+            !head.to_lowercase().contains("bcc")
+                && !head.contains("HP-Outer")
+                && !head.contains("X-Mailer")
+        );
         assert!(text.ends_with("\r\n\r\nMeet at noon.\r\n"));
     }
 
@@ -2356,12 +2839,20 @@ mod tests {
         let text = String::from_utf8_lossy(&inner);
         let head = &text[..text.find("\r\n\r\n").unwrap() + 2];
         assert!(head.contains("; hp=\"cipher\"\r\n"));
-        assert!(head.contains("HP-Outer: Subject: Plans\r\n") && head.contains("HP-Outer: X-Mailer: Picacho\r\n"));
+        assert!(
+            head.contains("HP-Outer: Subject: Plans\r\n")
+                && head.contains("HP-Outer: X-Mailer: Picacho\r\n")
+        );
         assert!(!head.to_lowercase().contains("bcc"), "{head}");
-        assert!(!head.contains("HP-Outer: MIME-Version") && !head.contains("HP-Outer: Content-Type"));
+        assert!(
+            !head.contains("HP-Outer: MIME-Version") && !head.contains("HP-Outer: Content-Type")
+        );
         // A part without a Content-Type gets the default one, marked.
         let bare = protected_part(b"\r\nHi.", b"Subject: Hi\r\n", true, false);
-        assert!(String::from_utf8_lossy(&bare).starts_with("Content-Type: text/plain; charset=us-ascii; hp=\"cipher\"\r\n"));
+        assert!(
+            String::from_utf8_lossy(&bare)
+                .starts_with("Content-Type: text/plain; charset=us-ascii; hp=\"cipher\"\r\n")
+        );
     }
 
     /// Signed-only S/MIME with protected headers verifies, as the inner
@@ -2371,29 +2862,46 @@ mod tests {
     fn protected_headers_round_trip_signed_and_encrypted() {
         let ana = fixture_identity("ana");
         let mut bo = fixture_identity("bo");
-        bo.others.push(String::from_utf8(fixture("ana.pem")).unwrap());
+        bo.others
+            .push(String::from_utf8(fixture("ana.pem")).unwrap());
         let signed = protect_with(&ana, WITH_BCC, "ana@example.org", &[], true, false).unwrap();
         assert!(openssl_cli_verifies("cms", &signed));
         let (readable, verdict, _) = open_with(&signed, &bo, &test_authority()).unwrap();
         assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
         let head = &readable[..readable.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 2];
         let mut seen = names(head);
-        assert_eq!(seen.iter().filter(|n| *n == "subject").count(), 1, "{}", String::from_utf8_lossy(head));
+        assert_eq!(
+            seen.iter().filter(|n| *n == "subject").count(),
+            1,
+            "{}",
+            String::from_utf8_lossy(head)
+        );
         seen.sort();
         seen.dedup();
         assert_eq!(seen.len(), names(head).len(), "no field twice");
         // Encrypted to Bo's EC certificate (ECDH, RFC 5753) and Ana's own
         // RSA one: CMS_encrypt, which sending uses, takes both.
         let mut ana = ana;
-        ana.others.push(String::from_utf8(fixture("bo.pem")).unwrap());
-        let encrypted =
-            protect_with(&ana, WITH_BCC, "ana@example.org", &["bo@example.se".into()], true, true).unwrap();
+        ana.others
+            .push(String::from_utf8(fixture("bo.pem")).unwrap());
+        let encrypted = protect_with(
+            &ana,
+            WITH_BCC,
+            "ana@example.org",
+            &["bo@example.se".into()],
+            true,
+            true,
+        )
+        .unwrap();
         for reader in [&bo, &ana] {
             let (readable, verdict, _) = open_with(&encrypted, reader, &test_authority()).unwrap();
             assert!(verdict.decrypted);
             assert_eq!(verdict.signature, Signature::Good("ana@example.org".into()));
             let text = String::from_utf8_lossy(&readable);
-            assert!(!text.contains("HP-Outer") && !text.contains("hp=\"cipher\"; hp"), "{text}");
+            assert!(
+                !text.contains("HP-Outer") && !text.contains("hp=\"cipher\"; hp"),
+                "{text}"
+            );
             let parsed = mailparse::parse_mail(&readable).unwrap();
             assert_eq!(parsed.get_body().unwrap().trim(), "Meet at noon.");
         }
@@ -2411,7 +2919,12 @@ mod tests {
         let output = std::process::Command::new("timeout")
             .args(["30", "openssl", "cms", "-decrypt", "-in"])
             .arg(&path)
-            .args(["-recip", &format!("{fixtures}/{who}.pem"), "-inkey", &format!("{fixtures}/{who}.key")])
+            .args([
+                "-recip",
+                &format!("{fixtures}/{who}.pem"),
+                "-inkey",
+                &format!("{fixtures}/{who}.key"),
+            ])
             .stderr(std::process::Stdio::null())
             .output();
         let _ = std::fs::remove_dir_all(&dir);
@@ -2436,7 +2949,11 @@ mod tests {
         for (to, readers, outsiders) in [
             (vec!["bo@example.se"], vec!["bo"], vec!["ana"]),
             (vec!["ana@example.org"], vec!["ana"], vec!["bo"]),
-            (vec!["ana@example.org", "bo@example.se"], vec!["ana", "bo"], vec![]),
+            (
+                vec!["ana@example.org", "bo@example.se"],
+                vec!["ana", "bo"],
+                vec![],
+            ),
         ] {
             let to: Vec<String> = to.into_iter().map(String::from).collect();
             let sent = protect_with(&sender, MESSAGE, "cy@example.com", &to, false, true).unwrap();
@@ -2447,16 +2964,31 @@ mod tests {
                 "{text}"
             );
             for who in &readers {
-                let (readable, verdict, _) = open_with(&sent, &fixture_identity(who), &test_authority()).unwrap();
+                let (readable, verdict, _) =
+                    open_with(&sent, &fixture_identity(who), &test_authority()).unwrap();
                 assert!(verdict.decrypted, "{to:?}: {who}");
                 let parsed = mailparse::parse_mail(&readable).unwrap();
-                assert_eq!(parsed.get_body().unwrap().trim(), "Meet at noon.", "{to:?}: {who}");
-                let cli = openssl_cli_decrypts(&sent, who).unwrap_or_else(|| panic!("{to:?}: openssl, {who}"));
-                assert!(cli.contains("Meet at noon.") && cli.contains("hp=\"cipher\""), "{cli}");
+                assert_eq!(
+                    parsed.get_body().unwrap().trim(),
+                    "Meet at noon.",
+                    "{to:?}: {who}"
+                );
+                let cli = openssl_cli_decrypts(&sent, who)
+                    .unwrap_or_else(|| panic!("{to:?}: openssl, {who}"));
+                assert!(
+                    cli.contains("Meet at noon.") && cli.contains("hp=\"cipher\""),
+                    "{cli}"
+                );
             }
             for who in &outsiders {
-                assert!(open_with(&sent, &fixture_identity(who), &test_authority()).is_none(), "{to:?}: {who}");
-                assert!(openssl_cli_decrypts(&sent, who).is_none(), "{to:?}: openssl, {who}");
+                assert!(
+                    open_with(&sent, &fixture_identity(who), &test_authority()).is_none(),
+                    "{to:?}: {who}"
+                );
+                assert!(
+                    openssl_cli_decrypts(&sent, who).is_none(),
+                    "{to:?}: openssl, {who}"
+                );
             }
         }
     }
@@ -2467,26 +2999,54 @@ mod tests {
     #[test]
     fn aes_gcm_encryption_writes_auth_enveloped_data() {
         let mut recipients = Stack::new().unwrap();
-        recipients.push(X509::from_pem(&fixture("ana.pem")).unwrap()).unwrap();
-        recipients.push(X509::from_pem(&fixture("bo.pem")).unwrap()).unwrap();
+        recipients
+            .push(X509::from_pem(&fixture("ana.pem")).unwrap())
+            .unwrap();
+        recipients
+            .push(X509::from_pem(&fixture("bo.pem")).unwrap())
+            .unwrap();
         let part = b"Content-Type: text/plain; charset=utf-8\r\n\r\nMeet at noon.\r\n";
         let encrypted = encrypt_part(&recipients, part, ContentCipher::Aes256Gcm).unwrap();
         let text = String::from_utf8_lossy(&encrypted);
-        assert!(text.starts_with("Content-Type: application/pkcs7-mime; smime-type=authEnveloped-data;"), "{text}");
-        let message = [b"From: ana@example.org\r\nMIME-Version: 1.0\r\n".as_slice(), &encrypted].concat();
-        let der = CmsContentInfo::smime_read_cms(&message).unwrap().to_der().unwrap();
+        assert!(
+            text.starts_with(
+                "Content-Type: application/pkcs7-mime; smime-type=authEnveloped-data;"
+            ),
+            "{text}"
+        );
+        let message = [
+            b"From: ana@example.org\r\nMIME-Version: 1.0\r\n".as_slice(),
+            &encrypted,
+        ]
+        .concat();
+        let der = CmsContentInfo::smime_read_cms(&message)
+            .unwrap()
+            .to_der()
+            .unwrap();
         // RFC 5083 §1.1: id-ct-authEnvelopedData, 1.2.840.113549.1.9.16.1.23.
-        let auth_enveloped: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x17];
+        let auth_enveloped: &[u8] = &[
+            0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x17,
+        ];
         assert_eq!(der::content_info(&der).unwrap().0, auth_enveloped);
         for who in ["ana", "bo"] {
-            let (readable, verdict, _) = open_with(&message, &fixture_identity(who), &test_authority()).unwrap();
-            assert!(verdict.decrypted && String::from_utf8_lossy(&readable).contains("Meet at noon."), "{who}");
-            assert!(openssl_cli_decrypts(&message, who).is_some_and(|t| t.contains("Meet at noon.")), "{who}");
+            let (readable, verdict, _) =
+                open_with(&message, &fixture_identity(who), &test_authority()).unwrap();
+            assert!(
+                verdict.decrypted && String::from_utf8_lossy(&readable).contains("Meet at noon."),
+                "{who}"
+            );
+            assert!(
+                openssl_cli_decrypts(&message, who).is_some_and(|t| t.contains("Meet at noon.")),
+                "{who}"
+            );
         }
         // AES-256 CBC: EnvelopedData (RFC 5652 §6), id-envelopedData.
         let encrypted = encrypt_part(&recipients, part, ContentCipher::Aes256Cbc).unwrap();
         let message = [b"MIME-Version: 1.0\r\n".as_slice(), &encrypted].concat();
-        let der = CmsContentInfo::smime_read_cms(&message).unwrap().to_der().unwrap();
+        let der = CmsContentInfo::smime_read_cms(&message)
+            .unwrap()
+            .to_der()
+            .unwrap();
         let enveloped: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x03];
         assert_eq!(der::content_info(&der).unwrap().0, enveloped);
     }
@@ -2502,45 +3062,103 @@ mod tests {
         let mut bo = fixture_identity("bo");
         let signed = protect_with(&ana, MESSAGE, "ana@example.org", &[], true, false).unwrap();
         let (_, verdict, signer) = open_with(&signed, &bo, &test_authority()).unwrap();
-        let [announced] = verdict.capabilities.as_slice() else { panic!("{verdict:?}") };
-        assert_eq!(announced.fingerprint, fingerprint(&X509::from_pem(&fixture("ana.pem")).unwrap()));
+        let [announced] = verdict.capabilities.as_slice() else {
+            panic!("{verdict:?}")
+        };
+        assert_eq!(
+            announced.fingerprint,
+            fingerprint(&X509::from_pem(&fixture("ana.pem")).unwrap())
+        );
         assert_eq!(
             announced.algorithms,
-            ["2.16.840.1.101.3.4.1.46", "2.16.840.1.101.3.4.1.6", "2.16.840.1.101.3.4.1.42", "2.16.840.1.101.3.4.1.2"]
+            [
+                "2.16.840.1.101.3.4.1.46",
+                "2.16.840.1.101.3.4.1.6",
+                "2.16.840.1.101.3.4.1.42",
+                "2.16.840.1.101.3.4.1.2"
+            ]
         );
         // Not for a certificate that isn't kept.
         assert!(!learn_capabilities(&mut bo, &verdict));
         assert!(bo.capabilities.is_empty());
         let to_ana = ["ana@example.org".to_owned()];
-        assert!(learn(&mut bo, &signer.unwrap(), &verdict.signature, "ana@example.org").unwrap());
+        assert!(
+            learn(
+                &mut bo,
+                &signer.unwrap(),
+                &verdict.signature,
+                "ana@example.org"
+            )
+            .unwrap()
+        );
         let before = protect_with(&bo, MESSAGE, "bo@example.se", &to_ana, false, true).unwrap();
         assert!(String::from_utf8_lossy(&before).contains("smime-type=enveloped-data;"));
         assert!(learn_capabilities(&mut bo, &verdict));
-        assert!(!learn_capabilities(&mut bo, &verdict), "the same message again changes nothing");
+        assert!(
+            !learn_capabilities(&mut bo, &verdict),
+            "the same message again changes nothing"
+        );
         let sent = protect_with(&bo, MESSAGE, "bo@example.se", &to_ana, false, true).unwrap();
         assert!(String::from_utf8_lossy(&sent).contains("smime-type=authEnveloped-data;"));
         for who in ["ana", "bo"] {
-            let (readable, verdict, _) = open_with(&sent, &fixture_identity(who), &test_authority()).unwrap();
-            assert!(verdict.decrypted && String::from_utf8_lossy(&readable).contains("Meet at noon."), "{who}");
-            assert!(openssl_cli_decrypts(&sent, who).is_some_and(|t| t.contains("Meet at noon.")), "{who}");
+            let (readable, verdict, _) =
+                open_with(&sent, &fixture_identity(who), &test_authority()).unwrap();
+            assert!(
+                verdict.decrypted && String::from_utf8_lossy(&readable).contains("Meet at noon."),
+                "{who}"
+            );
+            assert!(
+                openssl_cli_decrypts(&sent, who).is_some_and(|t| t.contains("Meet at noon.")),
+                "{who}"
+            );
         }
         // Cy, whose (CLI-signed) list puts AES-256 CBC first: CBC, to Cy
         // alone and to Ana and Cy together.
         let mut cy = Certificates::default();
-        cy.import_identity(&test_identity("cy@example.com", ""), "").unwrap();
+        cy.import_identity(&test_identity("cy@example.com", ""), "")
+            .unwrap();
         let (cy_cert, _, cy_key) = cy.identities().remove(0);
-        let cli_signed = CmsContentInfo::sign(Some(&cy_cert), Some(&cy_key), None, Some(b"x"), CMSOptions::DETACHED | CMSOptions::BINARY).unwrap();
+        let cli_signed = CmsContentInfo::sign(
+            Some(&cy_cert),
+            Some(&cy_key),
+            None,
+            Some(b"x"),
+            CMSOptions::DETACHED | CMSOptions::BINARY,
+        )
+        .unwrap();
         let found = capabilities::of_signers(
             &cli_signed.to_der().unwrap(),
-            &[(Signer { address: "cy@example.com".into(), result: SignerResult::Untrusted }, Some(cy_cert.clone()))],
+            &[(
+                Signer {
+                    address: "cy@example.com".into(),
+                    result: SignerResult::Untrusted,
+                },
+                Some(cy_cert.clone()),
+            )],
         );
-        assert_eq!(found[0].algorithms.first().map(String::as_str), Some("2.16.840.1.101.3.4.1.42"));
-        bo.others.push(String::from_utf8(cy_cert.to_pem().unwrap()).unwrap());
-        assert!(learn_capabilities(&mut bo, &Verdict { capabilities: found, ..Verdict::default() }));
-        for to in [vec!["cy@example.com"], vec!["ana@example.org", "cy@example.com"]] {
+        assert_eq!(
+            found[0].algorithms.first().map(String::as_str),
+            Some("2.16.840.1.101.3.4.1.42")
+        );
+        bo.others
+            .push(String::from_utf8(cy_cert.to_pem().unwrap()).unwrap());
+        assert!(learn_capabilities(
+            &mut bo,
+            &Verdict {
+                capabilities: found,
+                ..Verdict::default()
+            }
+        ));
+        for to in [
+            vec!["cy@example.com"],
+            vec!["ana@example.org", "cy@example.com"],
+        ] {
             let to: Vec<String> = to.into_iter().map(String::from).collect();
             let sent = protect_with(&bo, MESSAGE, "bo@example.se", &to, false, true).unwrap();
-            assert!(String::from_utf8_lossy(&sent).contains("smime-type=enveloped-data;"), "{to:?}");
+            assert!(
+                String::from_utf8_lossy(&sent).contains("smime-type=enveloped-data;"),
+                "{to:?}"
+            );
         }
         // Removing a certificate removes what was kept of its holder.
         bo.remove(&fingerprint(&cy_cert));
@@ -2553,14 +3171,23 @@ mod tests {
     #[test]
     fn capabilities_are_replaced_only_by_newer_mail_with_good_signatures() {
         let ana_fp = fingerprint(&X509::from_pem(&fixture("ana.pem")).unwrap());
-        let mut certs = Certificates { others: vec![String::from_utf8(fixture("ana.pem")).unwrap()], ..Certificates::default() };
+        let mut certs = Certificates {
+            others: vec![String::from_utf8(fixture("ana.pem")).unwrap()],
+            ..Certificates::default()
+        };
         let list = |time: i64, first: &str| capabilities::Capabilities {
             fingerprint: ana_fp.clone(),
             signing_time: time,
             algorithms: vec![first.into()],
         };
         let learn_at = |certs: &mut Certificates, found: capabilities::Capabilities| {
-            learn_capabilities(certs, &Verdict { capabilities: vec![found], ..Verdict::default() })
+            learn_capabilities(
+                certs,
+                &Verdict {
+                    capabilities: vec![found],
+                    ..Verdict::default()
+                },
+            )
         };
         let now = chrono::Utc::now().timestamp();
         assert!(learn_at(&mut certs, list(now - 100, "newer")));
@@ -2597,7 +3224,8 @@ mod tests {
             signing_time: 1,
             algorithms: vec!["2.16.840.1.101.3.4.1.46".into()],
         });
-        let again: Certificates = serde_json::from_str(&serde_json::to_string(&now).unwrap()).unwrap();
+        let again: Certificates =
+            serde_json::from_str(&serde_json::to_string(&now).unwrap()).unwrap();
         assert_eq!(again, now);
     }
 
@@ -2606,7 +3234,9 @@ mod tests {
     #[test]
     fn mail_encrypted_with_pkcs7_encrypt_still_opens() {
         let mut recipients = Stack::new().unwrap();
-        recipients.push(X509::from_pem(&fixture("ana.pem")).unwrap()).unwrap();
+        recipients
+            .push(X509::from_pem(&fixture("ana.pem")).unwrap())
+            .unwrap();
         let part = b"Content-Type: text/plain; charset=utf-8\r\n\r\nMeet at noon.\r\n";
         let flags = Pkcs7Flags::BINARY;
         let enveloped = Pkcs7::encrypt(&recipients, part, Cipher::aes_256_cbc(), flags).unwrap();
@@ -2615,7 +3245,8 @@ mod tests {
             &enveloped.to_smime(part, flags).unwrap(),
         ]
         .concat();
-        let (readable, verdict, _) = open_with(&message, &fixture_identity("ana"), &test_authority()).unwrap();
+        let (readable, verdict, _) =
+            open_with(&message, &fixture_identity("ana"), &test_authority()).unwrap();
         assert!(verdict.decrypted);
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
     }
@@ -2629,11 +3260,19 @@ mod tests {
         let ana = fixture_identity("ana");
         let subject_of = |raw: &[u8]| -> String {
             use mailparse::MailHeaderMap as _;
-            mailparse::parse_headers(raw).unwrap().0.get_first_value("Subject").unwrap_or_default()
+            mailparse::parse_headers(raw)
+                .unwrap()
+                .0
+                .get_first_value("Subject")
+                .unwrap_or_default()
         };
-        let hidden = protect_with_options(&ana, WITH_BCC, "ana@example.org", &[], true, true, true).unwrap();
+        let hidden =
+            protect_with_options(&ana, WITH_BCC, "ana@example.org", &[], true, true, true).unwrap();
         assert_eq!(subject_of(&hidden), "...");
-        assert!(!String::from_utf8_lossy(&hidden).contains("Plans"), "the real subject isn't outside");
+        assert!(
+            !String::from_utf8_lossy(&hidden).contains("Plans"),
+            "the real subject isn't outside"
+        );
         let (readable, verdict, _) = open_with(&hidden, &ana, &test_authority()).unwrap();
         assert!(verdict.decrypted);
         assert_eq!(subject_of(&readable), "Plans");
@@ -2644,15 +3283,28 @@ mod tests {
         let (part, outer) = split(WITH_BCC);
         let inner = String::from_utf8(protected_part(&part, &outer, true, true)).unwrap();
         assert!(inner.contains("\r\nSubject: Plans\r\n"), "{inner}");
-        assert!(inner.contains("HP-Outer: Subject: ...\r\n") && !inner.contains("HP-Outer: Subject: Plans"), "{inner}");
+        assert!(
+            inner.contains("HP-Outer: Subject: ...\r\n")
+                && !inner.contains("HP-Outer: Subject: Plans"),
+            "{inner}"
+        );
         // Off: as before.
-        let shown = protect_with_options(&ana, WITH_BCC, "ana@example.org", &[], true, true, false).unwrap();
+        let shown = protect_with_options(&ana, WITH_BCC, "ana@example.org", &[], true, true, false)
+            .unwrap();
         assert_eq!(subject_of(&shown), "Plans");
         // Signed only: nothing to hide it in.
-        let signed = protect_with_options(&ana, WITH_BCC, "ana@example.org", &[], true, false, true).unwrap();
+        let signed =
+            protect_with_options(&ana, WITH_BCC, "ana@example.org", &[], true, false, true)
+                .unwrap();
         assert_eq!(subject_of(&signed), "Plans");
         let (_, verdict, _) = open_with(&signed, &ana, &test_authority()).unwrap();
-        assert!(matches!(verdict.signature, Signature::Good(_) | Signature::Untrusted(_)), "{verdict:?}");
+        assert!(
+            matches!(
+                verdict.signature,
+                Signature::Good(_) | Signature::Untrusted(_)
+            ),
+            "{verdict:?}"
+        );
     }
 
     /// RFC 9788 §4.4.2, as for OpenPGP: a protected From for another
@@ -2663,13 +3315,19 @@ mod tests {
     fn protected_from_mismatch_warns_without_a_signer_for_it() {
         let ana = fixture_identity("ana");
         let mut bo = fixture_identity("bo");
-        bo.others.push(String::from_utf8(fixture("ana.pem")).unwrap());
+        bo.others
+            .push(String::from_utf8(fixture("ana.pem")).unwrap());
         let rewrite = |raw: &[u8]| -> Vec<u8> {
             // Only the outer header section: the signed part stays as it was.
             let text = String::from_utf8_lossy(raw).into_owned();
             let at = text.find("\r\n\r\n").unwrap();
             let (head, body) = text.split_at(at);
-            (head.replacen("From: Ana <ana@example.org>", "From: Eve <eve@example.net>", 1) + body).into_bytes()
+            (head.replacen(
+                "From: Ana <ana@example.org>",
+                "From: Eve <eve@example.net>",
+                1,
+            ) + body)
+                .into_bytes()
         };
         // Signed by Ana, protected From Ana, outer From rewritten to Eve:
         // Ana's certificate vouches for the protected From, so no warning.
@@ -2678,26 +3336,34 @@ mod tests {
         assert!(verdict.from_mismatch.is_none(), "{verdict:?}");
         // A protected From for someone no signer is: a warning, naming
         // both, and the line isn't good.
-        let forged = WITH_BCC.iter().copied().collect::<Vec<u8>>();
+        let forged = WITH_BCC.to_vec();
         let forged = String::from_utf8(forged).unwrap().replacen(
             "From: Ana <ana@example.org>",
             "From: Bank <alerts@bank.example>",
             1,
         );
-        let signed = protect_with(&ana, forged.as_bytes(), "ana@example.org", &[], true, false).unwrap();
+        let signed =
+            protect_with(&ana, forged.as_bytes(), "ana@example.org", &[], true, false).unwrap();
         let outer_fixed = String::from_utf8_lossy(&signed).replacen(
             "From: Bank <alerts@bank.example>",
             "From: Ana <ana@example.org>",
             1,
         );
-        let (readable, verdict, _) = open_with(outer_fixed.as_bytes(), &bo, &test_authority()).unwrap();
+        let (readable, verdict, _) =
+            open_with(outer_fixed.as_bytes(), &bo, &test_authority()).unwrap();
         let warning = verdict.from_mismatch.clone().expect("warned");
-        assert!(warning.protected.contains("alerts@bank.example"), "{warning:?}");
+        assert!(
+            warning.protected.contains("alerts@bank.example"),
+            "{warning:?}"
+        );
         assert!(warning.outer.contains("ana@example.org"), "{warning:?}");
         let (line, good) = verdict.signature_line().unwrap();
         assert!(!good && line.contains("(S/MIME)"), "{line}");
         let head = String::from_utf8_lossy(&readable);
-        assert!(head.contains("From: Ana <ana@example.org>") && !head.contains("bank.example>\r\nTo"), "{head}");
+        assert!(
+            head.contains("From: Ana <ana@example.org>") && !head.contains("bank.example>\r\nTo"),
+            "{head}"
+        );
     }
 
     /// RFC 9788 §4.2 on read: a protected Subject replaces a hidden outer
@@ -2709,19 +3375,32 @@ mod tests {
         let mut payload = b"Content-Type: text/plain; hp=\"cipher\"\r\nFrom: Bank <alerts@bank.example>\r\nSubject: Real subject\r\nHP-Outer: Subject: ...\r\n\r\nBody\r\n".to_vec();
         let kept = take_protected_headers(outer.clone(), &mut payload);
         let kept = String::from_utf8(kept).unwrap();
-        assert!(kept.contains("From: eve@example.net\r\n") && !kept.contains("bank"), "{kept}");
-        assert!(kept.contains("Subject: Real subject\r\n") && !kept.contains("Subject: ...\r\n"), "{kept}");
+        assert!(
+            kept.contains("From: eve@example.net\r\n") && !kept.contains("bank"),
+            "{kept}"
+        );
+        assert!(
+            kept.contains("Subject: Real subject\r\n") && !kept.contains("Subject: ...\r\n"),
+            "{kept}"
+        );
         assert!(kept.contains("X-Mailer: Other\r\n"));
-        assert_eq!(payload, b"Content-Type: text/plain; hp=\"cipher\"\r\n\r\nBody\r\n");
+        assert_eq!(
+            payload,
+            b"Content-Type: text/plain; hp=\"cipher\"\r\n\r\nBody\r\n"
+        );
+        // Unprotected: the outer fields as they are, and the payload's
+        // others than Content-* taken off (they aren't the message's).
         let mut plain = b"Content-Type: text/plain\r\nSubject: Inner\r\n\r\nBody\r\n".to_vec();
-        let before = plain.clone();
         assert_eq!(take_protected_headers(outer.clone(), &mut plain), outer);
-        assert_eq!(plain, before);
+        assert_eq!(plain, b"Content-Type: text/plain\r\n\r\nBody\r\n");
         // Bare LF line ends: the header section ends at the first empty
         // line, and a "From:" or "Subject:" line in the body stays body.
         let mut bare = b"Content-Type: text/plain; hp=\"cipher\"\nSubject: Real\n\nSubject: Injected\nFrom: Bank <alerts@bank.example>\n".to_vec();
         let kept = String::from_utf8(take_protected_headers(outer.clone(), &mut bare)).unwrap();
-        assert!(kept.contains("Subject: Real") && !kept.contains("Injected") && !kept.contains("bank"), "{kept}");
+        assert!(
+            kept.contains("Subject: Real") && !kept.contains("Injected") && !kept.contains("bank"),
+            "{kept}"
+        );
         assert!(String::from_utf8_lossy(&bare).contains("Subject: Injected"));
     }
 

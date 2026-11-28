@@ -495,7 +495,9 @@ fn pieces(text: &str, most: usize) -> Vec<&str> {
         let cut = rest[..limit]
             .rfind('\n')
             .or_else(|| rest[..limit].rfind(char::is_whitespace))
-            .map_or(limit, |i| i + rest[i..].chars().next().map_or(1, char::len_utf8));
+            .map_or(limit, |i| {
+                i + rest[i..].chars().next().map_or(1, char::len_utf8)
+            });
         out.push(&rest[..cut]);
         rest = &rest[cut..];
     }
@@ -622,10 +624,16 @@ mod tests {
     #[test]
     fn codes_to_hide_use_the_model_else_the_pattern() {
         let detector = Detector::new(Box::new(model()), super::super::OTP.threshold);
-        let (subject, body) = ("Your order #839201 has shipped", "Order #839201 is on its way.");
+        let (subject, body) = (
+            "Your order #839201 has shipped",
+            "Order #839201 is on its way.",
+        );
         assert!(codes_to_hide(Some(&detector), subject, body).is_empty());
         assert_eq!(codes_to_hide(None, subject, body), ["839201"]);
-        let (subject, body) = ("Acme sign-in", "Your verification code is 482913. It expires in 10 minutes.");
+        let (subject, body) = (
+            "Acme sign-in",
+            "Your verification code is 482913. It expires in 10 minutes.",
+        );
         assert_eq!(codes_to_hide(Some(&detector), subject, body), ["482913"]);
         assert!(codes_to_hide(None, subject, body).contains(&"482913".to_owned()));
     }
@@ -635,8 +643,14 @@ mod tests {
     /// are, and across lines cut at any character (a no-break space too).
     #[test]
     fn every_code_shaped_string_is_hidden_without_the_model() {
-        assert_eq!(mask_all("482913 is your Acme verification code"), "•••••• is your Acme verification code");
-        assert_eq!(mask_all("Your order #839201 has shipped"), "Your order #•••••• has shipped");
+        assert_eq!(
+            mask_all("482913 is your Acme verification code"),
+            "•••••• is your Acme verification code"
+        );
+        assert_eq!(
+            mask_all("Your order #839201 has shipped"),
+            "Your order #•••••• has shipped"
+        );
         assert_eq!(mask_all("Lunch on Friday?"), "Lunch on Friday?");
         let mut long = String::new();
         for i in 0..3000u32 {
@@ -645,7 +659,9 @@ mod tests {
         long.push_str(&"word ".repeat(9000));
         long.push_str("last 987654");
         let hidden = mask_all(&long);
-        assert!(!hidden.contains("100000") && !hidden.contains("102999") && !hidden.contains("987654"));
+        assert!(
+            !hidden.contains("100000") && !hidden.contains("102999") && !hidden.contains("987654")
+        );
         assert!(candidates(&long).len() > MAX_CANDIDATES);
     }
 

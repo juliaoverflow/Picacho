@@ -251,44 +251,70 @@ fn the_summary_lists_packages_by_last_update_with_their_stage_and_history(cx: &m
     cx.simulate_click(search, Modifiers::none());
     frame(cx);
     assert!(cx.debug_bounds("summary-search").is_some());
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.parcel_search, "113-1234567", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.parcel_search, "113-1234567", w, cx)
+    });
     frame(cx);
     assert!(cx.debug_bounds("summary-package-0").is_some());
     assert!(cx.debug_bounds("summary-package-1").is_none());
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.parcel_search, "rb123456785GB", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.parcel_search, "rb123456785GB", w, cx)
+    });
     frame(cx);
     assert!(cx.debug_bounds("summary-package-0").is_some());
     assert!(cx.debug_bounds("summary-package-1").is_none());
-    assert!(cx.debug_bounds("summary-in-email-0").is_none(), "its number matched");
+    assert!(
+        cx.debug_bounds("summary-in-email-0").is_none(),
+        "its number matched"
+    );
     // A word only an email's text has: found once the emails are read,
     // and said to be.
     cx.run_until_parked();
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.parcel_search, "MAILBOX", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.parcel_search, "MAILBOX", w, cx)
+    });
     frame(cx);
-    view.read_with(cx, |this, _| assert!(!this.parcel_texts_loading && !this.parcel_texts.is_empty()));
+    view.read_with(cx, |this, _| {
+        assert!(!this.parcel_texts_loading && !this.parcel_texts.is_empty())
+    });
     assert!(cx.debug_bounds("summary-package-0").is_some());
     assert!(cx.debug_bounds("summary-package-1").is_none());
     assert!(cx.debug_bounds("summary-in-email-0").is_some());
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.parcel_search, "nothing like it", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.parcel_search, "nothing like it", w, cx)
+    });
     frame(cx);
     assert!(cx.debug_bounds("summary-packages-empty").is_some());
     // Escape typed in the field itself.
     cx.simulate_keystrokes("escape");
     frame(cx);
     assert!(cx.debug_bounds("summary-search").is_none());
-    assert!(cx.debug_bounds("summary-packages-page").is_some(), "Escape closes the search first");
+    assert!(
+        cx.debug_bounds("summary-packages-page").is_some(),
+        "Escape closes the search first"
+    );
     assert!(cx.debug_bounds("summary-package-2").is_some());
-    view.read_with(cx, |this, cx| assert_eq!(MailApp::value(&this.parcel_search, cx), ""));
+    view.read_with(cx, |this, cx| {
+        assert_eq!(MailApp::value(&this.parcel_search, cx), "")
+    });
     // A name given by hand shows above the parcel's number; a sender given
     // by hand in place of its emails'. Enter saves, Escape keeps.
-    act(&view, Action::EditParcel(key.clone(), ParcelField::Name), cx);
+    act(
+        &view,
+        Action::EditParcel(key.clone(), ParcelField::Name),
+        cx,
+    );
     frame(cx);
     assert!(cx.debug_bounds("summary-name-input-1").is_some());
     view.update_in(cx, |this, w, cx| {
         MailApp::set(&this.parcel_input, "  Graphics card ", w, cx);
         this.commit_parcel_edit(w, cx);
     });
-    act(&view, Action::EditParcel(key.clone(), ParcelField::Sender), cx);
+    act(
+        &view,
+        Action::EditParcel(key.clone(), ParcelField::Sender),
+        cx,
+    );
     frame(cx);
     view.read_with(cx, |this, cx| {
         assert_eq!(MailApp::value(&this.parcel_input, cx), "Example Shop");
@@ -297,7 +323,11 @@ fn the_summary_lists_packages_by_last_update_with_their_stage_and_history(cx: &m
         MailApp::set(&this.parcel_input, "Newegg", w, cx);
         this.commit_parcel_edit(w, cx);
     });
-    act(&view, Action::EditParcel(key.clone(), ParcelField::Name), cx);
+    act(
+        &view,
+        Action::EditParcel(key.clone(), ParcelField::Name),
+        cx,
+    );
     view.update_in(cx, |this, w, cx| {
         MailApp::set(&this.parcel_input, "Not saved", w, cx)
     });
@@ -317,12 +347,20 @@ fn the_summary_lists_packages_by_last_update_with_their_stage_and_history(cx: &m
     });
     assert!(cx.debug_bounds("summary-name-1").is_some());
     // Emptied, it goes back to the emails'.
-    act(&view, Action::EditParcel(key.clone(), ParcelField::Name), cx);
+    act(
+        &view,
+        Action::EditParcel(key.clone(), ParcelField::Name),
+        cx,
+    );
     view.update_in(cx, |this, w, cx| {
         MailApp::set(&this.parcel_input, "", w, cx);
         this.commit_parcel_edit(w, cx);
     });
-    act(&view, Action::EditParcel(key.clone(), ParcelField::Sender), cx);
+    act(
+        &view,
+        Action::EditParcel(key.clone(), ParcelField::Sender),
+        cx,
+    );
     view.update_in(cx, |this, w, cx| {
         MailApp::set(&this.parcel_input, "", w, cx);
         this.commit_parcel_edit(w, cx);
@@ -377,7 +415,10 @@ fn the_summary_lists_packages_by_last_update_with_their_stage_and_history(cx: &m
     // The Inbox too, though the Summary opened over it.
     act(&view, Action::OpenSummary(first.clone()), cx);
     frame(cx);
-    let inbox = cx.debug_bounds(leak(format!("nav-{first}-inbox"))).unwrap().center();
+    let inbox = cx
+        .debug_bounds(leak(format!("nav-{first}-inbox")))
+        .unwrap()
+        .center();
     cx.simulate_click(inbox, Modifiers::none());
     frame(cx);
     view.read_with(cx, |this, _| {
@@ -403,7 +444,13 @@ fn the_search_finds_code_mail_and_package_updates(cx: &mut TestAppContext) {
     let first = view.read_with(cx, |this, _| this.accounts[0].id.clone());
     let now = chrono::Utc::now().timestamp();
     // The code and the tracking number are only in the text.
-    let mut code = shipping(&first, "code", now, "Your verification code is 482913. It expires in 10 minutes.", None);
+    let mut code = shipping(
+        &first,
+        "code",
+        now,
+        "Your verification code is 482913. It expires in 10 minutes.",
+        None,
+    );
     code.subject = "Your verification code".into();
     code.from = "no-reply@accounts.example".into();
     code.snippet = "Hi there,".into();
@@ -425,8 +472,16 @@ fn the_search_finds_code_mail_and_package_updates(cx: &mut TestAppContext) {
     ad.subject = "$25 off your order this weekend".into();
     store.save_messages(&[code, parcel, receipt, ad]).unwrap();
     // Listed afresh, with them.
-    act(&view, Action::OpenMailbox(first.clone(), Folder::Archive.into()), cx);
-    act(&view, Action::OpenMailbox(first.clone(), Folder::Inbox.into()), cx);
+    act(
+        &view,
+        Action::OpenMailbox(first.clone(), Folder::Archive.into()),
+        cx,
+    );
+    act(
+        &view,
+        Action::OpenMailbox(first.clone(), Folder::Inbox.into()),
+        cx,
+    );
     cx.run_until_parked();
     frame(cx);
     let listed = |cx: &mut VisualTestContext| {
@@ -445,7 +500,9 @@ fn the_search_finds_code_mail_and_package_updates(cx: &mut TestAppContext) {
         view.update_in(cx, |this, w, cx| MailApp::set(&this.search, query, w, cx));
         cx.run_until_parked();
         frame(cx);
-        view.read_with(cx, |this, _| assert!(this.mail_kinds.is_some() && !this.mail_kinds_loading));
+        view.read_with(cx, |this, _| {
+            assert!(this.mail_kinds.is_some() && !this.mail_kinds_loading)
+        });
         assert_eq!(listed(cx), [want], "{query}");
     }
     // A receipt hidden in the Summary (taken for one wrongly) is no longer
@@ -453,35 +510,60 @@ fn the_search_finds_code_mail_and_package_updates(cx: &mut TestAppContext) {
     act(&view, Action::OpenSummary(first.clone()), cx);
     cx.run_until_parked();
     let key = view.read_with(cx, |this, _| {
-        let l = this.receipts.iter().find(|l| l.emails[0].mail_id == format!("{first}:receipt"));
+        let l = this
+            .receipts
+            .iter()
+            .find(|l| l.emails[0].mail_id == format!("{first}:receipt"));
         l.expect("the Summary lists the receipt").key()
     });
     act(&view, Action::HideReceipt(key.clone(), true), cx);
-    act(&view, Action::OpenMailbox(first.clone(), Folder::Inbox.into()), cx);
+    act(
+        &view,
+        Action::OpenMailbox(first.clone(), Folder::Inbox.into()),
+        cx,
+    );
     cx.run_until_parked();
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.search, "has:receipt", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.search, "has:receipt", w, cx)
+    });
     cx.run_until_parked();
     frame(cx);
     assert!(listed(cx).is_empty(), "hidden receipts aren't found");
     act(&view, Action::OpenSummary(first.clone()), cx);
     cx.run_until_parked();
     act(&view, Action::HideReceipt(key, false), cx);
-    act(&view, Action::OpenMailbox(first.clone(), Folder::Inbox.into()), cx);
+    act(
+        &view,
+        Action::OpenMailbox(first.clone(), Folder::Inbox.into()),
+        cx,
+    );
     cx.run_until_parked();
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.search, "has:receipt", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.search, "has:receipt", w, cx)
+    });
     cx.run_until_parked();
     frame(cx);
     assert_eq!(listed(cx), [format!("{first}:receipt")]);
     // Left out, with the rest listed.
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.search, "-has:otp", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.search, "-has:otp", w, cx)
+    });
     frame(cx);
     let rest = listed(cx);
     assert!(!rest.contains(&format!("{first}:code")) && rest.contains(&format!("{first}:parcel")));
     // Offered among the search's hints.
     view.update_in(cx, |this, w, cx| MailApp::set(&this.search, "", w, cx));
     view.read_with(cx, |_, _| {
-        assert!(crate::manage::search::OPERATORS.iter().any(|(op, _)| *op == "has:otp"));
-        assert!(crate::manage::search::OPERATORS.iter().any(|(op, _)| *op == "has:receipt"));
+        assert!(
+            crate::manage::search::OPERATORS
+                .iter()
+                .any(|(op, _)| *op == "has:otp")
+        );
+        assert!(
+            crate::manage::search::OPERATORS
+                .iter()
+                .any(|(op, _)| *op == "has:receipt")
+        );
     });
 }
 
@@ -501,7 +583,13 @@ fn the_summary_lists_receipts_with_what_was_spent(cx: &mut TestAppContext) {
     };
     store
         .save_messages(&[
-            receipt("cafe", now - 60, "Your receipt from Corner Café", "Corner Café", "Latte\nTotal: $4.50"),
+            receipt(
+                "cafe",
+                now - 60,
+                "Your receipt from Corner Café",
+                "Corner Café",
+                "Latte\nTotal: $4.50",
+            ),
             receipt(
                 "order",
                 now - 120,
@@ -517,9 +605,21 @@ fn the_summary_lists_receipts_with_what_was_spent(cx: &mut TestAppContext) {
                 "Gadget Store",
                 "Amount paid: $120.00",
             ),
-            receipt("refund", now - 30, "Your refund from Corner Café", "Corner Café", "Refund total: $4.50"),
+            receipt(
+                "refund",
+                now - 30,
+                "Your refund from Corner Café",
+                "Corner Café",
+                "Refund total: $4.50",
+            ),
             receipt("news", now, "Weekly deals", "Gadget Store", "Total: $5.00"),
-            receipt("due", now, "Your invoice is overdue", "Power Co", "Amount due: $50.00"),
+            receipt(
+                "due",
+                now,
+                "Your invoice is overdue",
+                "Power Co",
+                "Amount due: $50.00",
+            ),
         ])
         .unwrap();
     act(&view, Action::OpenSummary(first.clone()), cx);
@@ -545,7 +645,10 @@ fn the_summary_lists_receipts_with_what_was_spent(cx: &mut TestAppContext) {
                 ("Gadget Store", Some("$120.00".into()), 2),
             ]
         );
-        assert_eq!(this.receipts[0].receipt.kind, crate::manage::receipts::Kind::Refund);
+        assert_eq!(
+            this.receipts[0].receipt.kind,
+            crate::manage::receipts::Kind::Refund
+        );
     });
     assert!(cx.debug_bounds("summary-receipts-widget").is_some());
     assert!(cx.debug_bounds("summary-widget-receipt-2").is_some());
@@ -562,7 +665,10 @@ fn the_summary_lists_receipts_with_what_was_spent(cx: &mut TestAppContext) {
     // A receipt that lists what it charged for shows it under its row.
     assert!(cx.debug_bounds("summary-receipt-details-0").is_none());
     assert!(cx.debug_bounds("summary-receipt-lines-2").is_none());
-    let details = cx.debug_bounds("summary-receipt-details-2").unwrap().center();
+    let details = cx
+        .debug_bounds("summary-receipt-details-2")
+        .unwrap()
+        .center();
     cx.simulate_click(details, Modifiers::none());
     frame(cx);
     assert!(cx.debug_bounds("summary-receipt-lines-2").is_some());
@@ -584,7 +690,10 @@ fn the_summary_lists_receipts_with_what_was_spent(cx: &mut TestAppContext) {
             ]
         );
     });
-    let details = cx.debug_bounds("summary-receipt-details-2").unwrap().center();
+    let details = cx
+        .debug_bounds("summary-receipt-details-2")
+        .unwrap()
+        .center();
     cx.simulate_click(details, Modifiers::none());
     frame(cx);
     assert!(cx.debug_bounds("summary-receipt-lines-2").is_none());
@@ -599,50 +708,74 @@ fn the_summary_lists_receipts_with_what_was_spent(cx: &mut TestAppContext) {
     cx.run_until_parked();
     act(&view, Action::SummaryReceipts(true), cx);
     frame(cx);
-    view.read_with(cx, |this, _| assert_eq!(this.listed_receipts(false).count(), 2));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.listed_receipts(false).count(), 2)
+    });
     assert!(cx.debug_bounds("summary-receipt-2").is_none());
     act(&view, Action::ShowHiddenReceipts(true), cx);
     frame(cx);
     assert!(cx.debug_bounds("summary-receipt-2").is_some());
     act(&view, Action::HideReceipt(key, false), cx);
-    view.read_with(cx, |this, _| assert_eq!(this.listed_receipts(false).count(), 3));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.listed_receipts(false).count(), 3)
+    });
     // The search finds receipts by who was paid, order or amount; by what
     // their emails say once read; Escape lists them all again.
     frame(cx);
     assert!(cx.debug_bounds("summary-receipts-search").is_none());
-    let search = cx.debug_bounds("summary-receipts-search-button").unwrap().center();
+    let search = cx
+        .debug_bounds("summary-receipts-search-button")
+        .unwrap()
+        .center();
     cx.simulate_click(search, Modifiers::none());
     frame(cx);
     assert!(cx.debug_bounds("summary-receipts-search").is_some());
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.receipt_search, "gadget", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.receipt_search, "gadget", w, cx)
+    });
     frame(cx);
     assert!(cx.debug_bounds("summary-receipt-0").is_some());
     assert!(cx.debug_bounds("summary-receipt-1").is_none());
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.receipt_search, "A-12345", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.receipt_search, "A-12345", w, cx)
+    });
     frame(cx);
     assert!(cx.debug_bounds("summary-receipt-0").is_some());
     assert!(cx.debug_bounds("summary-receipt-1").is_none());
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.receipt_search, "4.50", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.receipt_search, "4.50", w, cx)
+    });
     frame(cx);
     assert!(cx.debug_bounds("summary-receipt-1").is_some());
     assert!(cx.debug_bounds("summary-receipt-2").is_none());
     assert!(cx.debug_bounds("summary-receipt-in-email-0").is_none());
     cx.run_until_parked();
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.receipt_search, "latte", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.receipt_search, "latte", w, cx)
+    });
     frame(cx);
-    view.read_with(cx, |this, _| assert!(!this.parcel_texts_loading && !this.parcel_texts.is_empty()));
+    view.read_with(cx, |this, _| {
+        assert!(!this.parcel_texts_loading && !this.parcel_texts.is_empty())
+    });
     assert!(cx.debug_bounds("summary-receipt-0").is_some());
     assert!(cx.debug_bounds("summary-receipt-1").is_none());
     assert!(cx.debug_bounds("summary-receipt-in-email-0").is_some());
-    view.update_in(cx, |this, w, cx| MailApp::set(&this.receipt_search, "nothing like it", w, cx));
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.receipt_search, "nothing like it", w, cx)
+    });
     frame(cx);
     assert!(cx.debug_bounds("summary-receipts-empty").is_some());
     cx.simulate_keystrokes("escape");
     frame(cx);
     assert!(cx.debug_bounds("summary-receipts-search").is_none());
-    assert!(cx.debug_bounds("summary-receipts-page").is_some(), "Escape closes the search first");
+    assert!(
+        cx.debug_bounds("summary-receipts-page").is_some(),
+        "Escape closes the search first"
+    );
     assert!(cx.debug_bounds("summary-receipt-2").is_some());
-    view.read_with(cx, |this, cx| assert_eq!(MailApp::value(&this.receipt_search, cx), ""));
+    view.read_with(cx, |this, cx| {
+        assert_eq!(MailApp::value(&this.receipt_search, cx), "")
+    });
     // Clicking one opens its email.
     frame(cx);
     let row = cx.debug_bounds("summary-receipt-0").unwrap().center();
@@ -651,7 +784,10 @@ fn the_summary_lists_receipts_with_what_was_spent(cx: &mut TestAppContext) {
     frame(cx);
     view.read_with(cx, |this, _| {
         assert!(!this.summary_open);
-        assert_eq!(this.selected.as_deref(), Some(format!("{first}:refund").as_str()));
+        assert_eq!(
+            this.selected.as_deref(),
+            Some(format!("{first}:refund").as_str())
+        );
     });
 }
 
@@ -689,12 +825,24 @@ fn long_package_pages_build_only_what_shows(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("summary-packages-page").is_some());
     assert!(cx.debug_bounds("summary-package-0").is_some());
-    assert!(cx.debug_bounds("summary-package-299").is_none(), "not built out of view");
+    assert!(
+        cx.debug_bounds("summary-package-299").is_none(),
+        "not built out of view"
+    );
     // Scrolled to the end, the last one shows.
     view.update(cx, |this, cx| {
-        let state = this.summary_lists.borrow().get("packages").unwrap().0.clone();
+        let state = this
+            .summary_lists
+            .borrow()
+            .get("packages")
+            .unwrap()
+            .0
+            .clone();
         // Row 299 is the list's item 300 (its top is item 0).
-        state.scroll_to(gpui::ListOffset { item_ix: 300, offset_in_item: px(0.) });
+        state.scroll_to(gpui::ListOffset {
+            item_ix: 300,
+            offset_in_item: px(0.),
+        });
         cx.notify();
     });
     frame(cx);
@@ -736,23 +884,43 @@ fn long_receipt_pages_build_only_what_shows(cx: &mut TestAppContext) {
     // receipts (a month, by its first second, holds 20 here unless the
     // months fall otherwise, as they may near a month's end).
     let headings = view.read_with(cx, |this, _| {
-        this.summary_rows.borrow().iter().filter(|(at, _)| *at == usize::MAX).count()
+        this.summary_rows
+            .borrow()
+            .iter()
+            .filter(|(at, _)| *at == usize::MAX)
+            .count()
     });
     assert!((12..=13).contains(&headings), "{headings} months");
     assert!(cx.debug_bounds("summary-receipts-page").is_some());
     assert!(cx.debug_bounds("summary-receipts-month-0").is_some());
     assert!(cx.debug_bounds("summary-receipts-month-total-0").is_some());
     assert!(cx.debug_bounds("summary-receipt-0").is_some());
-    assert!(cx.debug_bounds("summary-receipt-239").is_none(), "not built out of view");
+    assert!(
+        cx.debug_bounds("summary-receipt-239").is_none(),
+        "not built out of view"
+    );
     assert!(cx.debug_bounds("summary-receipts-month-11").is_none());
     // At the end: the last month's heading and the last receipt.
     let last_heading = view.read_with(cx, |this, _| {
-        this.summary_rows.borrow().iter().rposition(|(at, _)| *at == usize::MAX).unwrap()
+        this.summary_rows
+            .borrow()
+            .iter()
+            .rposition(|(at, _)| *at == usize::MAX)
+            .unwrap()
     });
     view.update(cx, |this, cx| {
-        let state = this.summary_lists.borrow().get("receipts").unwrap().0.clone();
+        let state = this
+            .summary_lists
+            .borrow()
+            .get("receipts")
+            .unwrap()
+            .0
+            .clone();
         // The page's top is the list's first item.
-        state.scroll_to(gpui::ListOffset { item_ix: 1 + last_heading, offset_in_item: px(0.) });
+        state.scroll_to(gpui::ListOffset {
+            item_ix: 1 + last_heading,
+            offset_in_item: px(0.),
+        });
         cx.notify();
     });
     frame(cx);
@@ -762,14 +930,26 @@ fn long_receipt_pages_build_only_what_shows(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("summary-receipt-0").is_none());
     // Its receipts follow it, in order; the last at the very end.
     let first_after = view.read_with(cx, |this, _| {
-        this.summary_rows.borrow()[last_heading + 1..].iter().filter(|(at, _)| *at != usize::MAX).count()
+        this.summary_rows.borrow()[last_heading + 1..]
+            .iter()
+            .filter(|(at, _)| *at != usize::MAX)
+            .count()
     });
     let first_of_month = leak(format!("summary-receipt-{}", 240 - first_after));
     assert!(cx.debug_bounds(first_of_month).is_some());
     view.update(cx, |this, cx| {
-        let state = this.summary_lists.borrow().get("receipts").unwrap().0.clone();
+        let state = this
+            .summary_lists
+            .borrow()
+            .get("receipts")
+            .unwrap()
+            .0
+            .clone();
         let end = state.item_count() - 1;
-        state.scroll_to(gpui::ListOffset { item_ix: end, offset_in_item: px(0.) });
+        state.scroll_to(gpui::ListOffset {
+            item_ix: end,
+            offset_in_item: px(0.),
+        });
         cx.notify();
     });
     frame(cx);

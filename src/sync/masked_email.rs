@@ -45,7 +45,10 @@ impl Token {
     pub fn open(session_url: &str, token: &str) -> Result<Self> {
         let token = token.trim();
         ensure!(!token.is_empty(), t!("masked-email-enter-an-api-token"));
-        ensure!(!token.contains(char::is_whitespace), t!("masked-email-the-token-has-a-space"));
+        ensure!(
+            !token.contains(char::is_whitespace),
+            t!("masked-email-the-token-has-a-space")
+        );
         let session_url = session_url_of(session_url)?;
         let http = reqwest::blocking::Client::builder()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
@@ -64,9 +67,16 @@ impl Token {
             bail!(t!("masked-email-fastmail-didnt-accept-the-token"));
         }
         let text = crate::sync::public_net::bounded_text(response, LIMIT).unwrap_or_default();
-        ensure!(status.is_success(), t!("masked-email-fastmail-answered", status = status.to_string()));
-        let session: Value = serde_json::from_str(&text).with_context(|| t!("masked-email-fastmail-sent-a-reply-picacho-cant-read"))?;
-        let (api_url, account) = read_session(&session)?;
+        ensure!(
+            status.is_success(),
+            t!(
+                "masked-email-fastmail-answered",
+                status = status.to_string()
+            )
+        );
+        let session: Value = serde_json::from_str(&text)
+            .with_context(|| t!("masked-email-fastmail-sent-a-reply-picacho-cant-read"))?;
+        let (api_url, account) = read_session(&session, &session_url)?;
         Ok(Self {
             http,
             token: token.to_owned(),
@@ -84,8 +94,12 @@ pub fn session_url_of(server: &str) -> Result<String> {
     if server.is_empty() {
         return Ok(FASTMAIL_SESSION.to_owned());
     }
-    let url = url::Url::parse(server).with_context(|| t!("sync-forwarding-enter-the-servers-address-like-https"))?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"));
+    let url = url::Url::parse(server)
+        .with_context(|| t!("sync-forwarding-enter-the-servers-address-like-https"))?;
+    let local = matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+    );
     ensure!(
         url.scheme() == "https" || (url.scheme() == "http" && local),
         t!("sync-forwarding-the-server-must-use-https")
@@ -99,7 +113,10 @@ pub fn session_url_of(server: &str) -> Result<String> {
 }
 
 /// A session document's API address and the account Masked Email uses.
-fn read_session(v: &Value) -> Result<(String, String)> {
+/// The token goes to that address with every call: so it must be within
+/// the session resource's registrable domain (as JMAP sign-in's are), and
+/// plain http only for a session that is itself on this computer.
+fn read_session(v: &Value, session_url: &str) -> Result<(String, String)> {
     ensure!(
         v["capabilities"].get(CAPABILITY).is_some(),
         t!("masked-email-this-token-cant-use-masked-email")
@@ -108,10 +125,30 @@ fn read_session(v: &Value) -> Result<(String, String)> {
         .as_str()
         .with_context(|| t!("masked-email-this-token-cant-use-masked-email"))?
         .to_owned();
-    let api_url = v["apiUrl"].as_str().with_context(|| t!("masked-email-fastmail-sent-a-reply-picacho-cant-read"))?;
+    let api_url = v["apiUrl"]
+        .as_str()
+        .with_context(|| t!("masked-email-fastmail-sent-a-reply-picacho-cant-read"))?;
     let parsed = url::Url::parse(api_url)?;
-    let local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1"));
-    ensure!(parsed.scheme() == "https" || local, t!("sync-forwarding-the-server-must-use-https"));
+    let session = url::Url::parse(session_url)?;
+    let loopback = |u: &url::Url| {
+        matches!(
+            u.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+        )
+    };
+    let local = loopback(&parsed) && loopback(&session) && session.scheme() == "http";
+    if local {
+        ensure!(
+            parsed.host() == session.host(),
+            t!("sync-forwarding-the-server-must-use-https")
+        );
+    } else {
+        ensure!(
+            parsed.scheme() == "https",
+            t!("sync-forwarding-the-server-must-use-https")
+        );
+        crate::sync::jmap::session_redirect_allowed(&session, &parsed)?;
+    }
     Ok((api_url.to_owned(), account))
 }
 
@@ -137,8 +174,15 @@ impl Caller for Token {
             bail!(t!("masked-email-fastmail-didnt-accept-the-token"));
         }
         let text = crate::sync::public_net::bounded_text(response, LIMIT).unwrap_or_default();
-        ensure!(status.is_success(), t!("masked-email-fastmail-answered", status = status.to_string()));
-        let v: Value = serde_json::from_str(&text).with_context(|| t!("masked-email-fastmail-sent-a-reply-picacho-cant-read"))?;
+        ensure!(
+            status.is_success(),
+            t!(
+                "masked-email-fastmail-answered",
+                status = status.to_string()
+            )
+        );
+        let v: Value = serde_json::from_str(&text)
+            .with_context(|| t!("masked-email-fastmail-sent-a-reply-picacho-cant-read"))?;
         response_of(&v, method)
     }
 }
@@ -164,8 +208,15 @@ fn response_of(v: &Value, method: &str) -> Result<Value> {
         let (name, args) = (r[0].as_str().unwrap_or_default(), &r[1]);
         if name == "error" {
             let kind = args["type"].as_str().unwrap_or("serverFail");
-            let detail = args["description"].as_str().map(|d| format!(": {d}")).unwrap_or_default();
-            bail!(t!("masked-email-fastmail-refused", kind = kind, detail = detail));
+            let detail = args["description"]
+                .as_str()
+                .map(|d| format!(": {d}"))
+                .unwrap_or_default();
+            bail!(t!(
+                "masked-email-fastmail-refused",
+                kind = kind,
+                detail = detail
+            ));
         }
         if name == method {
             return Ok(args.clone());
@@ -178,8 +229,15 @@ fn response_of(v: &Value, method: &str) -> Result<Value> {
 fn set_problem(v: &Value, key: &str, id: &str) -> Result<()> {
     if let Some(e) = v[key].get(id) {
         let kind = e["type"].as_str().unwrap_or("invalidProperties");
-        let detail = e["description"].as_str().map(|d| format!(": {d}")).unwrap_or_default();
-        bail!(t!("masked-email-fastmail-refused", kind = kind, detail = detail));
+        let detail = e["description"]
+            .as_str()
+            .map(|d| format!(": {d}"))
+            .unwrap_or_default();
+        bail!(t!(
+            "masked-email-fastmail-refused",
+            kind = kind,
+            detail = detail
+        ));
     }
     Ok(())
 }
@@ -212,12 +270,20 @@ pub fn parse_masked(v: &Value) -> Option<Alias> {
 
 /// Every masked address but deleted ones, most recently made first.
 pub fn aliases(c: &dyn Caller) -> Result<Vec<Alias>> {
-    let v = c.masked_call("MaskedEmail/get", json!({ "accountId": c.masked_account()?, "ids": null }))?;
+    let v = c.masked_call(
+        "MaskedEmail/get",
+        json!({ "accountId": c.masked_account()?, "ids": null }),
+    )?;
     let mut list: Vec<(String, Alias)> = v["list"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|m| Some((m["createdAt"].as_str().unwrap_or_default().to_owned(), parse_masked(m)?)))
+        .filter_map(|m| {
+            Some((
+                m["createdAt"].as_str().unwrap_or_default().to_owned(),
+                parse_masked(m)?,
+            ))
+        })
         .collect();
     list.sort_by(|a, b| b.0.cmp(&a.0));
     Ok(list.into_iter().map(|(_, a)| a).collect())
@@ -278,7 +344,11 @@ fn update(c: &dyn Caller, alias: &Alias, patch: Value) -> Result<()> {
 
 /// Turns delivery on or off: mail to a disabled address goes to Trash.
 pub fn set_enabled(c: &dyn Caller, alias: &Alias, enabled: bool) -> Result<()> {
-    update(c, alias, json!({ "state": if enabled { "enabled" } else { "disabled" } }))
+    update(
+        c,
+        alias,
+        json!({ "state": if enabled { "enabled" } else { "disabled" } }),
+    )
 }
 
 pub fn set_note(c: &dyn Caller, alias: &Alias, note: &str) -> Result<()> {
@@ -297,7 +367,11 @@ pub fn exists(c: &dyn Caller, alias: &Alias) -> Result<bool> {
         "MaskedEmail/get",
         json!({ "accountId": c.masked_account()?, "ids": [alias.id] }),
     )?;
-    Ok(v["list"].as_array().into_iter().flatten().any(|m| parse_masked(m).is_some()))
+    Ok(v["list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|m| parse_masked(m).is_some()))
 }
 
 #[cfg(test)]
@@ -316,24 +390,37 @@ mod tests {
             match method {
                 "MaskedEmail/get" => {
                     let list: Vec<Value> = match args["ids"].as_array() {
-                        Some(ids) => all.iter().filter(|m| ids.contains(&m["id"])).cloned().collect(),
+                        Some(ids) => all
+                            .iter()
+                            .filter(|m| ids.contains(&m["id"]))
+                            .cloned()
+                            .collect(),
                         None => all.clone(),
                     };
                     Ok(json!({ "list": list }))
                 }
                 "MaskedEmail/set" => {
                     if let Some(new) = args["create"]["new"].as_object() {
-                        let prefix = new.get("emailPrefix").and_then(Value::as_str).unwrap_or("x");
+                        let prefix = new
+                            .get("emailPrefix")
+                            .and_then(Value::as_str)
+                            .unwrap_or("x");
                         let made = json!({ "id": "m9", "email": format!("{prefix}.abc12@fastmail.com"), "createdAt": "2026-11-01T00:00:00Z" });
                         let mut whole = Value::Object(new.clone());
-                        whole.as_object_mut().unwrap().extend(made.as_object().unwrap().clone());
+                        whole
+                            .as_object_mut()
+                            .unwrap()
+                            .extend(made.as_object().unwrap().clone());
                         all.push(whole);
                         return Ok(json!({ "created": { "new": made } }));
                     }
                     let mut out = json!({ "updated": {} });
                     for (id, patch) in args["update"].as_object().unwrap() {
                         match all.iter_mut().find(|m| m["id"] == *id) {
-                            Some(m) => m.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone()),
+                            Some(m) => m
+                                .as_object_mut()
+                                .unwrap()
+                                .extend(patch.as_object().unwrap().clone()),
                             None => out["notUpdated"][id] = json!({ "type": "notFound" }),
                         }
                     }
@@ -357,7 +444,14 @@ mod tests {
     fn lists_masked_addresses_newest_first_without_deleted_ones() {
         let listed = aliases(&fake()).unwrap();
         let emails: Vec<&str> = listed.iter().map(|a| a.email.as_str()).collect();
-        assert_eq!(emails, ["new.owl34@fastmail.com", "old.fox12@fastmail.com", "off@fastmail.com"]);
+        assert_eq!(
+            emails,
+            [
+                "new.owl34@fastmail.com",
+                "old.fox12@fastmail.com",
+                "off@fastmail.com"
+            ]
+        );
         assert!(listed[0].enabled, "a pending address delivers");
         assert_eq!(listed[1].note, "shop.example");
         assert_eq!(listed[2].note, "Bank (bank.example)");
@@ -367,18 +461,44 @@ mod tests {
     #[test]
     fn makes_changes_and_deletes_masked_addresses() {
         let f = fake();
-        let made = create(&f, &NewAlias { prefix: "My-Shop".into(), note: "Shoes".into(), ..NewAlias::default() }).unwrap();
+        let made = create(
+            &f,
+            &NewAlias {
+                prefix: "My-Shop".into(),
+                note: "Shoes".into(),
+                ..NewAlias::default()
+            },
+        )
+        .unwrap();
         assert_eq!(made.email, "my_shop.abc12@fastmail.com");
         assert_eq!(made.note, "Shoes");
         assert!(made.enabled);
         set_enabled(&f, &made, false).unwrap();
-        assert!(!aliases(&f).unwrap().iter().find(|a| a.id == "m9").unwrap().enabled);
+        assert!(
+            !aliases(&f)
+                .unwrap()
+                .iter()
+                .find(|a| a.id == "m9")
+                .unwrap()
+                .enabled
+        );
         set_note(&f, &made, "Boots").unwrap();
-        assert_eq!(aliases(&f).unwrap().iter().find(|a| a.id == "m9").unwrap().note, "Boots");
+        assert_eq!(
+            aliases(&f)
+                .unwrap()
+                .iter()
+                .find(|a| a.id == "m9")
+                .unwrap()
+                .note,
+            "Boots"
+        );
         assert!(exists(&f, &made).unwrap());
         delete(&f, &made).unwrap();
         assert!(!exists(&f, &made).unwrap());
-        let missing = Alias { id: "nope".into(), ..Alias::default() };
+        let missing = Alias {
+            id: "nope".into(),
+            ..Alias::default()
+        };
         assert!(set_note(&f, &missing, "x").is_err());
     }
 
@@ -389,14 +509,30 @@ mod tests {
             "primaryAccounts": { CAPABILITY: "u1" },
             "apiUrl": "https://api.fastmail.com/jmap/api/",
         });
-        assert_eq!(read_session(&good).unwrap(), ("https://api.fastmail.com/jmap/api/".into(), "u1".into()));
+        assert_eq!(
+            read_session(&good, FASTMAIL_SESSION).unwrap(),
+            ("https://api.fastmail.com/jmap/api/".into(), "u1".into())
+        );
         let mut plain = good.clone();
         plain["apiUrl"] = json!("http://api.fastmail.com/jmap/api/");
-        assert!(read_session(&plain).is_err());
+        assert!(read_session(&plain, FASTMAIL_SESSION).is_err());
+        // Fastmail's session can't send the token to this computer, or
+        // anyone else's server.
+        let mut local = good.clone();
+        local["apiUrl"] = json!("http://127.0.0.1:8080/jmap/api/");
+        assert!(read_session(&local, FASTMAIL_SESSION).is_err());
+        local["apiUrl"] = json!("https://evil.example/jmap/api/");
+        assert!(read_session(&local, FASTMAIL_SESSION).is_err());
+        // A server on this computer may answer over http.
+        local["apiUrl"] = json!("http://localhost:8080/jmap/api/");
+        assert!(read_session(&local, "http://localhost:8080/jmap/session").is_ok());
         let without = json!({ "capabilities": {}, "apiUrl": "https://api.fastmail.com/jmap/api/" });
-        assert!(read_session(&without).is_err());
+        assert!(read_session(&without, FASTMAIL_SESSION).is_err());
         assert_eq!(session_url_of("").unwrap(), FASTMAIL_SESSION);
-        assert_eq!(session_url_of("https://jmap.example.org/").unwrap(), "https://jmap.example.org/jmap/session");
+        assert_eq!(
+            session_url_of("https://jmap.example.org/").unwrap(),
+            "https://jmap.example.org/jmap/session"
+        );
         assert!(session_url_of("http://jmap.example.org").is_err());
     }
 
@@ -405,7 +541,10 @@ mod tests {
         let reply = json!({ "methodResponses": [["error", { "type": "forbidden", "description": "no" }, "m"]] });
         assert!(response_of(&reply, "MaskedEmail/get").is_err());
         let reply = json!({ "methodResponses": [["MaskedEmail/get", { "list": [] }, "m"]] });
-        assert_eq!(response_of(&reply, "MaskedEmail/get").unwrap(), json!({ "list": [] }));
+        assert_eq!(
+            response_of(&reply, "MaskedEmail/get").unwrap(),
+            json!({ "list": [] })
+        );
     }
 
     #[test]

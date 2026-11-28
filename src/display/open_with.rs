@@ -20,19 +20,28 @@ pub(crate) struct OpenWithApp {
 /// The apps that open `file` (of type `mime`), the default first. Windows
 /// shows its own Open With dialog instead.
 #[allow(unused_variables)]
-#[cfg_attr(any(windows, target_os = "android", target_os = "ios"), allow(dead_code))]
+#[cfg_attr(
+    any(windows, target_os = "android", target_os = "ios"),
+    allow(dead_code)
+)]
 pub(crate) fn apps_for(file: &Path, mime: &str) -> Vec<OpenWithApp> {
     #[cfg(target_os = "macos")]
     {
         mac::apps_for(file)
     }
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+    ))]
     {
         desktop::apps_for(mime)
     }
     #[cfg(not(any(
         target_os = "macos",
-        all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios")))
+        all(
+            unix,
+            not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+        )
     )))]
     {
         Vec::new()
@@ -53,13 +62,19 @@ pub(crate) fn open_in(app: &OpenWithApp, file: &Path) -> anyhow::Result<()> {
             .spawn()?;
         Ok(())
     }
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+    ))]
     {
         desktop::launch(&app.path, file)
     }
     #[cfg(not(any(
         target_os = "macos",
-        all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios")))
+        all(
+            unix,
+            not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+        )
     )))]
     {
         anyhow::bail!(t!("open-with-open-with-isnt-available-here"))
@@ -68,7 +83,10 @@ pub(crate) fn open_in(app: &OpenWithApp, file: &Path) -> anyhow::Result<()> {
 
 /// Linux: the desktop portal's own Open With dialog for `file`. An error
 /// when there is no portal to ask.
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
 pub(crate) async fn portal_open_with(file: PathBuf) -> anyhow::Result<()> {
     let handle = std::fs::File::open(&file)?;
     let request = ashpd::desktop::open_uri::OpenFileRequest::default()
@@ -118,7 +136,10 @@ mod mac {
 }
 
 /// The default first, then by name, each name once.
-#[cfg_attr(any(target_os = "android", target_os = "ios", windows), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", windows),
+    allow(dead_code)
+)]
 fn order(apps: &mut Vec<OpenWithApp>, default: Option<&Path>) {
     apps.retain(|a| !a.name.trim().is_empty());
     apps.sort_by(|a, b| {
@@ -131,7 +152,13 @@ fn order(apps: &mut Vec<OpenWithApp>, default: Option<&Path>) {
 
 /// Desktop entries (the freedesktop.org Desktop Entry and MIME
 /// Applications specifications).
-#[cfg_attr(not(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios")))), allow(dead_code))]
+#[cfg_attr(
+    not(all(
+        unix,
+        not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+    )),
+    allow(dead_code)
+)]
 mod desktop {
     use super::OpenWithApp;
     use std::path::{Path, PathBuf};
@@ -149,13 +176,19 @@ mod desktop {
             .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         data_home
             .into_iter()
-            .chain(dirs.split(':').map(PathBuf::from).filter(|p| p.is_absolute()))
+            .chain(
+                dirs.split(':')
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute()),
+            )
             .collect()
     }
 
     /// The file of desktop entry `id` (`org.gnome.TextEditor.desktop`).
     fn entry_file(dirs: &[PathBuf], id: &str) -> Option<PathBuf> {
-        dirs.iter().map(|d| d.join("applications").join(id)).find(|p| p.is_file())
+        dirs.iter()
+            .map(|d| d.join("applications").join(id))
+            .find(|p| p.is_file())
     }
 
     /// One entry's keys of its `[Desktop Entry]` group.
@@ -187,7 +220,9 @@ mod desktop {
             if !in_group || line.starts_with('#') {
                 continue;
             }
-            let Some((key, value)) = line.split_once('=') else { continue };
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
             let (key, value) = (key.trim(), value.trim());
             match key {
                 "Type" => application = value == "Application",
@@ -201,8 +236,13 @@ mod desktop {
                         .collect()
                 }
                 "NoDisplay" | "Hidden" if value == "true" => entry.shown = false,
-                _ if !lang.is_empty() && (key == format!("Name[{lang}]")) => localized_name = Some(value.to_owned()),
-                _ if !short.is_empty() && key == format!("Name[{short}]") && localized_name.is_none() => {
+                _ if !lang.is_empty() && (key == format!("Name[{lang}]")) => {
+                    localized_name = Some(value.to_owned())
+                }
+                _ if !short.is_empty()
+                    && key == format!("Name[{short}]")
+                    && localized_name.is_none() =>
+                {
                     localized_name = Some(value.to_owned())
                 }
                 _ => {}
@@ -219,11 +259,15 @@ mod desktop {
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-        let lists = [config.join("mimeapps.list")]
-            .into_iter()
-            .chain(data_dirs().into_iter().map(|d| d.join("applications/mimeapps.list")));
+        let lists = [config.join("mimeapps.list")].into_iter().chain(
+            data_dirs()
+                .into_iter()
+                .map(|d| d.join("applications/mimeapps.list")),
+        );
         for list in lists {
-            let Ok(text) = std::fs::read_to_string(list) else { continue };
+            let Ok(text) = std::fs::read_to_string(list) else {
+                continue;
+            };
             let mut in_defaults = false;
             for line in text.lines() {
                 let line = line.trim();
@@ -250,7 +294,9 @@ mod desktop {
         let mut seen = std::collections::HashSet::new();
         let mut apps = Vec::new();
         for dir in &dirs {
-            let Ok(files) = std::fs::read_dir(dir.join("applications")) else { continue };
+            let Ok(files) = std::fs::read_dir(dir.join("applications")) else {
+                continue;
+            };
             for file in files.flatten() {
                 let path = file.path();
                 let id = file.file_name().to_string_lossy().into_owned();
@@ -258,11 +304,15 @@ mod desktop {
                 if !id.ends_with(".desktop") || !seen.insert(id) {
                     continue;
                 }
-                let Some(entry) = std::fs::read_to_string(&path).ok().and_then(|t| parse(&t)) else {
+                let Some(entry) = std::fs::read_to_string(&path).ok().and_then(|t| parse(&t))
+                else {
                     continue;
                 };
                 if entry.shown && entry.mime.iter().any(|m| *m == mime || *m == wildcard) {
-                    apps.push(OpenWithApp { name: entry.name, path });
+                    apps.push(OpenWithApp {
+                        name: entry.name,
+                        path,
+                    });
                 }
             }
         }
@@ -304,7 +354,9 @@ mod desktop {
             words.push(word);
         }
         let path = file.to_string_lossy().into_owned();
-        let url = url::Url::from_file_path(file).map(|u| u.to_string()).unwrap_or_else(|_| path.clone());
+        let url = url::Url::from_file_path(file)
+            .map(|u| u.to_string())
+            .unwrap_or_else(|_| path.clone());
         let mut placed = false;
         let mut out = Vec::new();
         for w in words {
@@ -353,9 +405,12 @@ mod desktop {
 
     pub(super) fn launch(entry: &Path, file: &Path) -> anyhow::Result<()> {
         let text = std::fs::read_to_string(entry)?;
-        let parsed = parse(&text).ok_or_else(|| anyhow::anyhow!(t!("open-with-that-app-cant-be-started")))?;
+        let parsed = parse(&text)
+            .ok_or_else(|| anyhow::anyhow!(t!("open-with-that-app-cant-be-started")))?;
         let args = command(&parsed.exec, &parsed.name, file);
-        let (program, rest) = args.split_first().ok_or_else(|| anyhow::anyhow!(t!("open-with-that-app-cant-be-started")))?;
+        let (program, rest) = args
+            .split_first()
+            .ok_or_else(|| anyhow::anyhow!(t!("open-with-that-app-cant-be-started")))?;
         std::process::Command::new(program)
             .args(rest)
             .stdin(std::process::Stdio::null())
@@ -382,10 +437,20 @@ mod desktop {
                 command(&e.exec, &e.name, file),
                 ["/opt/My Apps/edit", "--new-window", "file:///tmp/a%20b.txt"]
             );
-            assert_eq!(command("viewer --title=%c 100%%", "View", file), ["viewer", "--title=View", "100%", "/tmp/a b.txt"]);
-            assert_eq!(command("gimp-2.10 %f %i", "GIMP", file), ["gimp-2.10", "/tmp/a b.txt"]);
+            assert_eq!(
+                command("viewer --title=%c 100%%", "View", file),
+                ["viewer", "--title=View", "100%", "/tmp/a b.txt"]
+            );
+            assert_eq!(
+                command("gimp-2.10 %f %i", "GIMP", file),
+                ["gimp-2.10", "/tmp/a b.txt"]
+            );
             assert!(parse("[Desktop Entry]\nType=Link\nName=x\nExec=y\n").is_none());
-            assert!(!parse("[Desktop Entry]\nType=Application\nName=x\nExec=y\nNoDisplay=true\n").unwrap().shown);
+            assert!(
+                !parse("[Desktop Entry]\nType=Application\nName=x\nExec=y\nNoDisplay=true\n")
+                    .unwrap()
+                    .shown
+            );
         }
     }
 }

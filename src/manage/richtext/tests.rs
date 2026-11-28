@@ -6,7 +6,10 @@ fn texts(doc: &Doc) -> Vec<String> {
 }
 
 fn bold() -> Rc<Style> {
-    Rc::new(Style { bold: Some(true), ..Style::default() })
+    Rc::new(Style {
+        bold: Some(true),
+        ..Style::default()
+    })
 }
 
 #[test]
@@ -31,9 +34,22 @@ fn html_round_trips_without_losing_what_it_does_not_know() {
     let doc = parse(source, false);
     assert_eq!(texts(&doc), ["A", "B", "Mid red"]);
     let out = to_html(&doc);
-    assert!(out.starts_with("<table class=\"x\" style=\"border:1px solid red\"><tbody><tr><td>A</td><td>"), "{out}");
-    assert!(out.contains("<span class=\"k\" style=\"letter-spacing:2px\">B</span>"), "{out}");
-    assert!(out.contains("<p style=\"text-align:center\">Mid <span style=\"color:#ff0000\">red</span></p>"), "{out}");
+    assert!(
+        out.starts_with(
+            "<table class=\"x\" style=\"border:1px solid red\"><tbody><tr><td>A</td><td>"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("<span class=\"k\" style=\"letter-spacing:2px\">B</span>"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "<p style=\"text-align:center\">Mid <span style=\"color:#ff0000\">red</span></p>"
+        ),
+        "{out}"
+    );
     // Read again, it is the same.
     assert_eq!(to_html(&parse(&out, false)), out);
 }
@@ -45,9 +61,15 @@ fn scripts_handlers_and_script_links_are_dropped() {
         false,
     );
     let out = to_html(&doc);
-    assert!(!out.contains("onclick") && !out.contains("script") && !out.contains("iframe"), "{out}");
+    assert!(
+        !out.contains("onclick") && !out.contains("script") && !out.contains("iframe"),
+        "{out}"
+    );
     assert!(out.contains("<a href=\"https://e.com\">b</a>"), "{out}");
-    assert!(!out.contains("file:"), "foreign HTML can't name local files: {out}");
+    assert!(
+        !out.contains("file:"),
+        "foreign HTML can't name local files: {out}"
+    );
     // The draft's own pictures do.
     let own = to_html(&parse("<p><img src=\"file:x.png\" alt=\"X\"></p>", true));
     assert!(own.contains("src=\"file:x.png\""), "{own}");
@@ -55,7 +77,10 @@ fn scripts_handlers_and_script_links_are_dropped() {
 
 #[test]
 fn white_space_collapses_as_a_browser_shows_it() {
-    let doc = parse("<div>\n  Two   words \n</div><div>a&nbsp;&nbsp;b<br></div><div><br></div><pre>  kept\n  as is</pre>", false);
+    let doc = parse(
+        "<div>\n  Two   words \n</div><div>a&nbsp;&nbsp;b<br></div><div><br></div><pre>  kept\n  as is</pre>",
+        false,
+    );
     assert_eq!(texts(&doc), ["Two words", "a  b", "", "  kept\n  as is"]);
     let out = to_html(&doc);
     assert!(out.contains("<div>a &nbsp;b</div><div><br></div>"), "{out}");
@@ -71,7 +96,10 @@ fn typing_splitting_and_joining() {
     assert_eq!(texts(&doc), ["Hello", " world"]);
     assert_eq!(next, Pos::new(1, 0));
     // The new line is a new element of the same kind.
-    assert!(!Rc::ptr_eq(doc.blocks[0].element(), doc.blocks[1].element()));
+    assert!(!Rc::ptr_eq(
+        doc.blocks[0].element(),
+        doc.blocks[1].element()
+    ));
     let at = doc.delete(Pos::new(0, 5), Pos::new(1, 0));
     assert_eq!(texts(&doc), ["Hello world"]);
     assert_eq!(at, Pos::new(0, 5));
@@ -91,36 +119,63 @@ fn enter_at_the_end_of_a_heading_writes_an_ordinary_line() {
 fn lists_toggle_on_and_off_and_share_one_list() {
     let mut doc = Doc::from_text("one\ntwo\nthree");
     doc.toggle_list(0..=1, ListKind::Bullets);
-    assert_eq!(to_html(&doc), "<ul><li>one</li><li>two</li></ul><div>three</div>");
+    assert_eq!(
+        to_html(&doc),
+        "<ul><li>one</li><li>two</li></ul><div>three</div>"
+    );
     // The line after joins the list above.
     doc.toggle_list(2..=2, ListKind::Bullets);
-    assert_eq!(to_html(&doc), "<ul><li>one</li><li>two</li><li>three</li></ul>");
+    assert_eq!(
+        to_html(&doc),
+        "<ul><li>one</li><li>two</li><li>three</li></ul>"
+    );
     doc.toggle_list(0..=2, ListKind::Numbers);
-    assert_eq!(to_html(&doc), "<ol><li>one</li><li>two</li><li>three</li></ol>");
+    assert_eq!(
+        to_html(&doc),
+        "<ol><li>one</li><li>two</li><li>three</li></ol>"
+    );
     assert_eq!(doc.infos(16.)[2].marker, Some(Marker::Number(3)));
     doc.toggle_list(0..=2, ListKind::Numbers);
-    assert_eq!(to_html(&doc), "<div>one</div><div>two</div><div>three</div>");
+    assert_eq!(
+        to_html(&doc),
+        "<div>one</div><div>two</div><div>three</div>"
+    );
 }
 
 #[test]
 fn items_indent_into_the_one_before_and_back() {
     let mut doc = parse("<ul><li>a</li><li>b</li><li>c</li></ul>", false);
     assert!(doc.indent_item(1));
-    assert_eq!(to_html(&doc), "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>");
+    assert_eq!(
+        to_html(&doc),
+        "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>"
+    );
     assert!(doc.indent_item(2));
-    assert_eq!(to_html(&doc), "<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>");
+    assert_eq!(
+        to_html(&doc),
+        "<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>"
+    );
     assert_eq!(doc.infos(16.)[2].marker, Some(Marker::Bullet(2)));
     assert!(doc.outdent_item(2));
-    assert_eq!(to_html(&doc), "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>");
+    assert_eq!(
+        to_html(&doc),
+        "<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>"
+    );
     assert!(doc.outdent_item(2));
-    assert_eq!(to_html(&doc), "<ul><li>a<ul><li>b</li></ul></li></ul><div>c</div>");
+    assert_eq!(
+        to_html(&doc),
+        "<ul><li>a<ul><li>b</li></ul></li></ul><div>c</div>"
+    );
 }
 
 #[test]
 fn quotes_wrap_and_unwrap() {
     let mut doc = Doc::from_text("a\nb");
     doc.toggle_quote(0..=1);
-    assert_eq!(to_html(&doc), "<blockquote><div>a</div><div>b</div></blockquote>");
+    assert_eq!(
+        to_html(&doc),
+        "<blockquote><div>a</div><div>b</div></blockquote>"
+    );
     doc.toggle_quote(0..=1);
     assert_eq!(to_html(&doc), "<div>a</div><div>b</div>");
 }
@@ -142,16 +197,33 @@ fn pasted_fragments_join_the_line_they_go_in() {
 #[test]
 fn pictures_are_one_character_and_keep_their_attachment() {
     let mut doc = Doc::from_text("ab");
-    let image = Image { src: "file:cat.png".into(), alt: "Cat".into(), width: Some(40.), height: None, attrs: vec![] };
+    let image = Image {
+        src: "file:cat.png".into(),
+        alt: "Cat".into(),
+        width: Some(40.),
+        height: None,
+        attrs: vec![],
+    };
     let at = doc.insert_image(Pos::new(0, 1), image, bold());
     assert_eq!(at, Pos::new(0, 1 + OBJECT.len_utf8()));
     assert_eq!(doc.file_images(), ["cat.png"]);
-    assert_eq!(to_html(&doc), "<div>a<b><img src=\"file:cat.png\" alt=\"Cat\" width=\"40\"></b>b</div>");
+    assert_eq!(
+        to_html(&doc),
+        "<div>a<b><img src=\"file:cat.png\" alt=\"Cat\" width=\"40\"></b>b</div>"
+    );
     assert_eq!(doc.to_plain(), "a[Cat]b");
-    let sent = html::rewrite_images(&to_html(&doc), &|i| Some(Image { src: "cid:1@x".into(), ..i.clone() }));
+    let sent = html::rewrite_images(&to_html(&doc), &|i| {
+        Some(Image {
+            src: "cid:1@x".into(),
+            ..i.clone()
+        })
+    });
     assert!(sent.contains("src=\"cid:1@x\""), "{sent}");
     let gone = html::rewrite_images(&to_html(&doc), &|_| None);
-    assert!(gone.contains("aCatb") || gone.contains("a<b>Cat</b>b"), "{gone}");
+    assert!(
+        gone.contains("aCatb") || gone.contains("a<b>Cat</b>b"),
+        "{gone}"
+    );
 }
 
 #[test]
@@ -182,7 +254,10 @@ fn styles_and_body_look_of_other_apps_are_kept() {
         false,
     );
     let out = to_html(&doc);
-    assert_eq!(out, "<style>.x{color:red}</style><div style=\"font-family:Calibri\"><p class=\"x\">Hi</p></div>");
+    assert_eq!(
+        out,
+        "<style>.x{color:red}</style><div style=\"font-family:Calibri\"><p class=\"x\">Hi</p></div>"
+    );
     assert_eq!(doc.infos(16.)[0].family.as_deref(), Some("Calibri"));
 }
 
@@ -196,7 +271,10 @@ fn picachos_own_wrapper_is_not_read_as_content() {
 fn markdown_drafts_open_with_their_formatting_and_pictures() {
     let doc = html::from_markdown("Hi **there**\n\n- a\n- b\n\n![Cat](<file:my cat.png>)", "");
     let out = to_html(&doc);
-    assert!(out.contains("<strong>") || out.contains("<b>there</b>"), "{out}");
+    assert!(
+        out.contains("<strong>") || out.contains("<b>there</b>"),
+        "{out}"
+    );
     assert!(out.contains("<ul><li>a</li><li>b</li></ul>"), "{out}");
     assert!(out.contains("src=\"file:my cat.png\""), "{out}");
     let signed = html::from_markdown("Hello\n\n-- \nAna B", "<p><b>Ana</b> B</p>");
@@ -214,9 +292,15 @@ fn deep_markup_does_not_overflow() {
 
 #[test]
 fn pictures_take_the_size_they_are_dragged_to() {
-    let mut doc = parse("<div>a<img src=\"file:x.png\" alt=\"\" style=\"width:300px;border:0\">b</div>", true);
+    let mut doc = parse(
+        "<div>a<img src=\"file:x.png\" alt=\"\" style=\"width:300px;border:0\">b</div>",
+        true,
+    );
     assert!(doc.set_image_size(Pos::new(0, 1), 120.4, 80.));
-    assert_eq!(to_html(&doc), "<div>a<img src=\"file:x.png\" alt=\"\" width=\"120\" height=\"80\" style=\"border:0\">b</div>");
+    assert_eq!(
+        to_html(&doc),
+        "<div>a<img src=\"file:x.png\" alt=\"\" width=\"120\" height=\"80\" style=\"border:0\">b</div>"
+    );
     assert!(!doc.set_image_size(Pos::new(0, 0), 1., 1.));
 }
 

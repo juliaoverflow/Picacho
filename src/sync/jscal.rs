@@ -72,7 +72,12 @@ fn changes(s: &Session, method: &str, account: &str, since: &str) -> Result<Opti
 }
 /// `Foo/get` of `ids` in pieces the server takes (`maxObjectsInGet`):
 /// the objects and the state they were read in.
-fn get_all(s: &Session, method: &str, account: &str, ids: &[String]) -> Result<(Vec<Value>, String)> {
+fn get_all(
+    s: &Session,
+    method: &str,
+    account: &str,
+    ids: &[String],
+) -> Result<(Vec<Value>, String)> {
     let mut list = Vec::new();
     let mut state = String::new();
     for chunk in ids.chunks(s.max_get()) {
@@ -114,7 +119,9 @@ fn query_all(s: &Session, method: &str, account: &str, filter: Value) -> Result<
 }
 /// An event's version on the server now (`event_version`), by id.
 pub fn version_of(s: &Session, id: &str) -> Result<String> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let (list, _) = get_all(s, "CalendarEvent/get", account, &[id.to_owned()])?;
     Ok(list.first().map(event_version).unwrap_or_default())
 }
@@ -157,11 +164,10 @@ pub struct JmapCalendar {
 
 /// The calendars of the sign-in's calendar account.
 pub fn calendars(s: &Session) -> Result<Vec<JmapCalendar>> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
-    let v = s.call_one(
-        "Calendar/get",
-        json!({ "accountId": account, "ids": null }),
-    )?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let v = s.call_one("Calendar/get", json!({ "accountId": account, "ids": null }))?;
     Ok(v["list"]
         .as_array()
         .into_iter()
@@ -208,7 +214,12 @@ pub fn collection_changes(s: &Session, kind: &str, since: &str) -> Result<Option
 // Backend-only until the UI calls it: following event and card queries by
 // /queryChanges.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn query_changes(s: &Session, kind: &str, filter: Value, since: &str) -> Result<Option<crate::sync::jmap::QueryChanges>> {
+pub fn query_changes(
+    s: &Session,
+    kind: &str,
+    filter: Value,
+    since: &str,
+) -> Result<Option<crate::sync::jmap::QueryChanges>> {
     let account = match kind {
         "CalendarEvent" => s.calendars_account(),
         "ContactCard" => s.contacts_account(),
@@ -225,7 +236,11 @@ pub fn query_changes(s: &Session, kind: &str, filter: Value, since: &str) -> Res
         Err(e) => return Err(e),
     };
     let ids = |k: &str| -> Vec<String> {
-        v[k].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect()
+        v[k].as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().map(str::to_owned))
+            .collect()
     };
     Ok(Some(crate::sync::jmap::QueryChanges {
         removed: ids("removed"),
@@ -246,26 +261,39 @@ pub fn query_changes(s: &Session, kind: &str, filter: Value, since: &str) -> Res
 // Backend-only until the UI calls it: copying events and cards between
 // accounts.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn copy_from(s: &Session, kind: &str, from_account: &str, ids: &[String], into: &str) -> Result<std::collections::HashMap<String, String>> {
+pub fn copy_from(
+    s: &Session,
+    kind: &str,
+    from_account: &str,
+    ids: &[String],
+    into: &str,
+) -> Result<std::collections::HashMap<String, String>> {
     let (account, key) = match kind {
         "CalendarEvent" => (s.calendars_account(), "calendarIds"),
         "ContactCard" => (s.contacts_account(), "addressBookIds"),
         _ => bail!("Not a kind with /copy here: {kind}"),
     };
-    let account = account.with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?.to_owned();
+    let account = account
+        .with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?
+        .to_owned();
     let mut out = std::collections::HashMap::new();
     for chunk in ids.chunks(s.max_set()) {
         let create: Map<String, Value> = chunk
             .iter()
             .map(|id| (id.clone(), json!({ "id": id, key: { into: true } })))
             .collect();
-        let mut args = json!({ "fromAccountId": from_account, "accountId": account, "create": create });
+        let mut args =
+            json!({ "fromAccountId": from_account, "accountId": account, "create": create });
         if kind == "CalendarEvent" {
             args["sendSchedulingMessages"] = json!(false);
         }
         let v = s.call_one(&format!("{kind}/copy"), args)?;
         if let Some((id, e)) = v["notCreated"].as_object().and_then(|m| m.iter().next()) {
-            bail!(t!("sync-jscal-the-server-didnt-copy", id = id, error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+            bail!(t!(
+                "sync-jscal-the-server-didnt-copy",
+                id = id,
+                error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+            ));
         }
         out.extend(
             v["created"]
@@ -283,9 +311,18 @@ pub fn copy_from(s: &Session, kind: &str, from_account: &str, ids: &[String], in
 // Backend-only until the UI calls it: reading an attached .ics on the
 // server.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn parse_events(s: &Session, blobs: &[String]) -> Result<std::collections::HashMap<String, Vec<ical::Event>>> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?.to_owned();
-    let v = s.call_one("CalendarEvent/parse", json!({ "accountId": account, "blobIds": blobs }))?;
+pub fn parse_events(
+    s: &Session,
+    blobs: &[String],
+) -> Result<std::collections::HashMap<String, Vec<ical::Event>>> {
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?
+        .to_owned();
+    let v = s.call_one(
+        "CalendarEvent/parse",
+        json!({ "accountId": account, "blobIds": blobs }),
+    )?;
     Ok(v["parsed"]
         .as_object()
         .into_iter()
@@ -320,7 +357,10 @@ pub fn collection_limits(caps: &Value, kind: &str) -> CollectionLimits {
         _ => ("maxAddressBooksPerCard", "mayCreateAddressBook"),
     };
     CollectionLimits {
-        max_per_item: caps[per].as_u64().and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0),
+        max_per_item: caps[per]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0),
         may_create: caps[create].as_bool().unwrap_or(true),
     }
 }
@@ -342,7 +382,13 @@ pub fn share_with(s: &Session, kind: &str, id: &str, with: &Map<String, Value>) 
         json!({ "accountId": account, "update": { id: { "shareWith": with } } }),
     )?;
     if let Some(e) = v["notUpdated"].get(id) {
-        bail!(t!("sync-jscal-the-server-didnt-share-it", error = e["description"].as_str().or(e["type"].as_str()).unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-share-it",
+            error = e["description"]
+                .as_str()
+                .or(e["type"].as_str())
+                .unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(())
 }
@@ -362,7 +408,10 @@ pub struct Principal {
 // Backend-only until the UI calls it: the directory of people.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn principals(s: &Session, ids: Option<&[String]>) -> Result<Vec<Principal>> {
-    let account = s.principals_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-directory"))?.to_owned();
+    let account = s
+        .principals_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-directory"))?
+        .to_owned();
     let v = s.call_one("Principal/get", json!({ "accountId": account, "ids": ids }))?;
     Ok(v["list"]
         .as_array()
@@ -374,7 +423,12 @@ pub fn principals(s: &Session, ids: Option<&[String]>) -> Result<Vec<Principal>>
                 kind: p["type"].as_str().unwrap_or("individual").to_owned(),
                 name: p["name"].as_str().unwrap_or_default().to_owned(),
                 email: p["email"].as_str().unwrap_or_default().to_owned(),
-                accounts: p["accounts"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect(),
+                accounts: p["accounts"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, _)| k.clone())
+                    .collect(),
             })
         })
         .collect())
@@ -384,10 +438,22 @@ pub fn principals(s: &Session, ids: Option<&[String]>) -> Result<Vec<Principal>>
 // Backend-only until the UI calls it: editing one's own directory entry.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn update_principal(s: &Session, id: &str, patch: &Map<String, Value>) -> Result<()> {
-    let account = s.principals_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-directory"))?.to_owned();
-    let v = s.call_one("Principal/set", json!({ "accountId": account, "update": { id: patch } }))?;
+    let account = s
+        .principals_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-directory"))?
+        .to_owned();
+    let v = s.call_one(
+        "Principal/set",
+        json!({ "accountId": account, "update": { id: patch } }),
+    )?;
     if let Some(e) = v["notUpdated"].get(id) {
-        bail!(t!("sync-jscal-the-server-didnt-change-it", error = e["description"].as_str().or(e["type"].as_str()).unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-change-it",
+            error = e["description"]
+                .as_str()
+                .or(e["type"].as_str())
+                .unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(())
 }
@@ -474,7 +540,10 @@ fn local_to_utc(local: &str, zone: Option<&str>) -> Option<i64> {
     let local = local.split('.').next().unwrap_or(local);
     let naive = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M:%S").ok()?;
     match zone.and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
-        Some(tz) => tz.from_local_datetime(&naive).earliest().map(|t| t.timestamp()),
+        Some(tz) => tz
+            .from_local_datetime(&naive)
+            .earliest()
+            .map(|t| t.timestamp()),
         None => Some(Utc.from_utc_datetime(&naive).timestamp()),
     }
 }
@@ -483,7 +552,10 @@ fn local_to_utc(local: &str, zone: Option<&str>) -> Option<i64> {
 fn utc_to_local(t: i64, zone: &str) -> String {
     let at = DateTime::from_timestamp(t, 0).unwrap_or_default();
     match zone.parse::<chrono_tz::Tz>() {
-        Ok(tz) => at.with_timezone(&tz).format("%Y-%m-%dT%H:%M:%S").to_string(),
+        Ok(tz) => at
+            .with_timezone(&tz)
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string(),
         Err(_) => at.format("%Y-%m-%dT%H:%M:%S").to_string(),
     }
 }
@@ -608,10 +680,7 @@ fn write_rrule(text: &str, zone: &str) -> Option<Value> {
                 rule.insert("byDay".into(), Value::Array(days));
             }
             "BYMONTH" => {
-                rule.insert(
-                    "byMonth".into(),
-                    json!(v.split(',').collect::<Vec<_>>()),
-                );
+                rule.insert("byMonth".into(), json!(v.split(',').collect::<Vec<_>>()));
             }
             k => {
                 let key = match k {
@@ -647,7 +716,10 @@ pub fn from_jscalendar(v: &Value) -> Option<ical::Event> {
     let zone = v["timeZone"].as_str().filter(|z| !z.is_empty());
     let all_day = v["showWithoutTime"].as_bool().unwrap_or(false);
     let start = local_to_utc(v["start"].as_str()?, if all_day { None } else { zone })?;
-    let length = v["duration"].as_str().and_then(duration).unwrap_or(if all_day { 86_400 } else { 0 });
+    let length = v["duration"]
+        .as_str()
+        .and_then(duration)
+        .unwrap_or(if all_day { 86_400 } else { 0 });
     let mut e = ical::Event {
         uid: v["uid"].as_str().unwrap_or_default().to_owned(),
         summary: v["title"].as_str().unwrap_or_default().to_owned(),
@@ -657,7 +729,11 @@ pub fn from_jscalendar(v: &Value) -> Option<ical::Event> {
         all_day,
         sequence: v["sequence"].as_u64().unwrap_or(0) as u32,
         cancelled: v["status"].as_str() == Some("cancelled"),
-        tzid: if all_day { String::new() } else { zone.unwrap_or_default().to_owned() },
+        tzid: if all_day {
+            String::new()
+        } else {
+            zone.unwrap_or_default().to_owned()
+        },
         utc: zone == Some("Etc/UTC") || zone == Some("UTC"),
         ..Default::default()
     };
@@ -684,16 +760,17 @@ pub fn from_jscalendar(v: &Value) -> Option<ical::Event> {
         let person = ical::Attendee {
             email: participant_email(p),
             name: p["name"].as_str().unwrap_or_default().to_owned(),
-            status: p["participationStatus"]
-                .as_str()
-                .map(ical::PartStat::parse),
+            status: p["participationStatus"].as_str().map(ical::PartStat::parse),
             ..Default::default()
         };
         if person.email.is_empty() {
             continue;
         }
         if roles["owner"].as_bool().unwrap_or(false) {
-            e.organizer = Some(ical::Attendee { status: None, ..person.clone() });
+            e.organizer = Some(ical::Attendee {
+                status: None,
+                ..person.clone()
+            });
         }
         if roles["attendee"].as_bool().unwrap_or(false) {
             e.attendees.push(person);
@@ -705,11 +782,17 @@ pub fn from_jscalendar(v: &Value) -> Option<ical::Event> {
 /// The JSCalendar event's own occurrences changed or left out
 /// (`recurrenceOverrides`), as events and excluded start times.
 fn overrides(v: &Value, series: &ical::Event) -> (Vec<ical::Event>, Vec<i64>) {
-    let zone = if series.tzid.is_empty() { None } else { Some(series.tzid.as_str()) };
+    let zone = if series.tzid.is_empty() {
+        None
+    } else {
+        Some(series.tzid.as_str())
+    };
     let mut changed = Vec::new();
     let mut excluded = Vec::new();
     for (at, patch) in v["recurrenceOverrides"].as_object().into_iter().flatten() {
-        let Some(when) = local_to_utc(at, zone) else { continue };
+        let Some(when) = local_to_utc(at, zone) else {
+            continue;
+        };
         if patch["excluded"].as_bool().unwrap_or(false) {
             excluded.push(when);
             continue;
@@ -782,13 +865,21 @@ pub fn to_jscalendar(e: &ical::Event, overrides: &[ical::Event]) -> Map<String, 
     p.insert("start".into(), json!(utc_to_local(e.start, zone)));
     p.insert(
         "timeZone".into(),
-        if zone.is_empty() { Value::Null } else { json!(zone) },
+        if zone.is_empty() {
+            Value::Null
+        } else {
+            json!(zone)
+        },
     );
     p.insert("duration".into(), json!(write_duration(e.end - e.start)));
     p.insert("sequence".into(), json!(e.sequence));
     p.insert(
         "status".into(),
-        json!(if e.cancelled { "cancelled" } else { "confirmed" }),
+        json!(if e.cancelled {
+            "cancelled"
+        } else {
+            "confirmed"
+        }),
     );
     p.insert(
         "locations".into(),
@@ -830,21 +921,35 @@ pub fn to_jscalendar(e: &ical::Event, overrides: &[ical::Event]) -> Map<String, 
         people.insert(key, o);
     };
     if let Some(o) = e.organizer.as_ref().filter(|o| !o.email.is_empty()) {
-        let also = e.attendees.iter().any(|a| a.email.eq_ignore_ascii_case(&o.email));
+        let also = e
+            .attendees
+            .iter()
+            .any(|a| a.email.eq_ignore_ascii_case(&o.email));
         add("organizer".into(), o, true, also);
     }
     for (i, a) in e.attendees.iter().enumerate() {
-        if e.organizer.as_ref().is_some_and(|o| o.email.eq_ignore_ascii_case(&a.email)) {
+        if e.organizer
+            .as_ref()
+            .is_some_and(|o| o.email.eq_ignore_ascii_case(&a.email))
+        {
             continue;
         }
         add(format!("p{i}"), a, false, true);
     }
     p.insert(
         "participants".into(),
-        if people.is_empty() { Value::Null } else { Value::Object(people) },
+        if people.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(people)
+        },
     );
     // Changed and left-out repeats.
-    let zone_of = if e.tzid.is_empty() { "Etc/UTC" } else { e.tzid.as_str() };
+    let zone_of = if e.tzid.is_empty() {
+        "Etc/UTC"
+    } else {
+        e.tzid.as_str()
+    };
     let mut over = Map::new();
     for x in &e.exdates {
         over.insert(utc_to_local(*x, zone_of), json!({ "excluded": true }));
@@ -872,7 +977,11 @@ pub fn to_jscalendar(e: &ical::Event, overrides: &[ical::Event]) -> Map<String, 
     }
     p.insert(
         "recurrenceOverrides".into(),
-        if over.is_empty() { Value::Null } else { Value::Object(over) },
+        if over.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(over)
+        },
     );
     let alerts: Map<String, Value> = e
         .alarms
@@ -882,7 +991,11 @@ pub fn to_jscalendar(e: &ical::Event, overrides: &[ical::Event]) -> Map<String, 
         .collect();
     p.insert(
         "alerts".into(),
-        if alerts.is_empty() { Value::Null } else { Value::Object(alerts) },
+        if alerts.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(alerts)
+        },
     );
     p
 }
@@ -932,7 +1045,9 @@ pub fn events_in(
     from: i64,
     to: i64,
 ) -> Result<(Vec<JmapEvent>, String)> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let mut out = Vec::new();
     let mut state = String::new();
     for calendar in calendars {
@@ -955,7 +1070,10 @@ pub fn events_in(
     }
     if state.is_empty() {
         // No events: the state now, so changes can be asked for later.
-        let v = s.call_one("CalendarEvent/get", json!({ "accountId": account, "ids": [] }))?;
+        let v = s.call_one(
+            "CalendarEvent/get",
+            json!({ "accountId": account, "ids": [] }),
+        )?;
         state = v["state"].as_str().unwrap_or_default().to_owned();
     }
     Ok((out, state))
@@ -982,7 +1100,9 @@ pub fn event_changes(
     calendars: &[String],
     since: &str,
 ) -> Result<Option<EventChanges>> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let Some(changed) = changes(s, "CalendarEvent/changes", account, since)? else {
         return Ok(None);
     };
@@ -1048,7 +1168,9 @@ pub fn save_event_scheduled(
     in_state: Option<&str>,
     scheduling: Scheduling,
 ) -> Result<String> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let mut props = to_jscalendar(event, overrides);
     if scheduling != Scheduling::ByPicacho
         && let Some(Value::Object(people)) = props.get_mut("participants")
@@ -1068,7 +1190,19 @@ pub fn save_event_scheduled(
         None => (None, String::new()),
     };
     if let Some(current) = &current {
-        merge_entries(&mut props, current, "participants", &["sendTo", "roles", "name", "participationStatus", "scheduleAgent", "@type"]);
+        merge_entries(
+            &mut props,
+            current,
+            "participants",
+            &[
+                "sendTo",
+                "roles",
+                "name",
+                "participationStatus",
+                "scheduleAgent",
+                "@type",
+            ],
+        );
         keep_unmodelled(&mut props, current, event);
     }
     let args = match id {
@@ -1076,7 +1210,9 @@ pub fn save_event_scheduled(
             // Moving to another calendar replaces the set.
             json!({ "accountId": account, "update": { id: props }, "sendSchedulingMessages": scheduling.sends() })
         }
-        None => json!({ "accountId": account, "create": { "e": props }, "sendSchedulingMessages": scheduling.sends() }),
+        None => {
+            json!({ "accountId": account, "create": { "e": props }, "sendSchedulingMessages": scheduling.sends() })
+        }
     };
     // Only over the version it was read in (`in_state`: the event's
     // version, `event_version`): one changed elsewhere meanwhile isn't
@@ -1085,18 +1221,40 @@ pub fn save_event_scheduled(
     let v = match (in_state.filter(|s| !s.is_empty()), id, &current) {
         (Some(version), Some(id), Some(current)) => {
             ensure!(event_version(current) == version, Conflict(CHANGED));
-            set_if_unchanged(s, "CalendarEvent", account, id, version, &read_state, args, event_version, CHANGED)?
+            set_if_unchanged(
+                s,
+                "CalendarEvent",
+                account,
+                id,
+                version,
+                &read_state,
+                args,
+                event_version,
+                CHANGED,
+            )?
         }
         _ => s.call_one("CalendarEvent/set", args)?,
     };
     if let Some(id) = id {
         if let Some(e) = v["notUpdated"].get(id) {
-            bail!(t!("sync-jscal-the-server-didnt-change-the-event", error = e["description"].as_str().or(e["type"].as_str()).unwrap_or(t!("sync-jscal-refused"))));
+            bail!(t!(
+                "sync-jscal-the-server-didnt-change-the-event",
+                error = e["description"]
+                    .as_str()
+                    .or(e["type"].as_str())
+                    .unwrap_or(t!("sync-jscal-refused"))
+            ));
         }
         return Ok(id.to_owned());
     }
     if let Some(e) = v["notCreated"].get("e") {
-        bail!(t!("sync-jscal-the-server-didnt-add-the-event", error = e["description"].as_str().or(e["type"].as_str()).unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-add-the-event",
+            error = e["description"]
+                .as_str()
+                .or(e["type"].as_str())
+                .unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(v["created"]["e"]["id"]
         .as_str()
@@ -1123,7 +1281,8 @@ pub fn save_event_scheduled(
 /// all, so the server keeps it as it is.
 fn keep_unmodelled(props: &mut Map<String, Value>, current: &Value, event: &ical::Event) {
     // Locations.
-    if let (Some(Value::Object(new)), Some(old)) = (props.get_mut("locations"), current["locations"].as_object())
+    if let (Some(Value::Object(new)), Some(old)) =
+        (props.get_mut("locations"), current["locations"].as_object())
         && let Some((_, mine)) = new.iter_mut().next()
         && let Some((first_key, theirs)) = old.iter().next()
         && let (Some(mine), Some(theirs)) = (mine.as_object_mut(), theirs.as_object())
@@ -1143,8 +1302,10 @@ fn keep_unmodelled(props: &mut Map<String, Value>, current: &Value, event: &ical
         }
     }
     // The first recurrence rule's own fields, and any after it.
-    if let (Some(Value::Array(new)), Some(old)) = (props.get_mut("recurrenceRules"), current["recurrenceRules"].as_array())
-        && let (Some(mine), Some(theirs)) = (new.first_mut(), old.first())
+    if let (Some(Value::Array(new)), Some(old)) = (
+        props.get_mut("recurrenceRules"),
+        current["recurrenceRules"].as_array(),
+    ) && let (Some(mine), Some(theirs)) = (new.first_mut(), old.first())
     {
         let zone = current["timeZone"].as_str();
         let same = rrule(theirs, zone).as_deref() == Some(event.recurrence.as_str());
@@ -1154,9 +1315,14 @@ fn keep_unmodelled(props: &mut Map<String, Value>, current: &Value, event: &ical
         new.extend(old.iter().skip(1).cloned());
     }
     // Each override's other properties.
-    if let (Some(Value::Object(new)), Some(old)) = (props.get_mut("recurrenceOverrides"), current["recurrenceOverrides"].as_object()) {
+    if let (Some(Value::Object(new)), Some(old)) = (
+        props.get_mut("recurrenceOverrides"),
+        current["recurrenceOverrides"].as_object(),
+    ) {
         for (at, mine) in new.iter_mut() {
-            let (Some(mine), Some(theirs)) = (mine.as_object_mut(), old.get(at).and_then(Value::as_object)) else {
+            let (Some(mine), Some(theirs)) =
+                (mine.as_object_mut(), old.get(at).and_then(Value::as_object))
+            else {
                 continue;
             };
             if mine.get("excluded") == Some(&json!(true)) {
@@ -1197,7 +1363,11 @@ fn keep_unmodelled(props: &mut Map<String, Value>, current: &Value, event: &ical
     }
     props.insert(
         "alerts".into(),
-        if alerts.is_empty() { Value::Null } else { Value::Object(alerts) },
+        if alerts.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(alerts)
+        },
     );
 }
 
@@ -1227,7 +1397,8 @@ fn set_if_unchanged(
         }
         match s.call_one(&format!("{kind}/set"), call) {
             Err(e) if refused(&e, "stateMismatch") => {
-                let (now, new_state) = get_all(s, &format!("{kind}/get"), account, &[id.to_owned()])?;
+                let (now, new_state) =
+                    get_all(s, &format!("{kind}/get"), account, &[id.to_owned()])?;
                 match now.first() {
                     Some(current) if version_of(current) == version => state = new_state,
                     _ => bail!(Conflict(changed)),
@@ -1243,7 +1414,8 @@ fn set_if_unchanged(
 /// fields of its entry in `current` (the server's): matched by the same
 /// address for participants. Fields in `ours` are Picacho's to set.
 fn merge_entries(props: &mut Map<String, Value>, current: &Value, key: &str, ours: &[&str]) {
-    let (Some(Value::Object(new)), Some(old)) = (props.get_mut(key), current[key].as_object()) else {
+    let (Some(Value::Object(new)), Some(old)) = (props.get_mut(key), current[key].as_object())
+    else {
         return;
     };
     let mut merged = Map::new();
@@ -1275,7 +1447,9 @@ fn merge_entries(props: &mut Map<String, Value>, current: &Value, key: &str, our
 /// `Scheduling::ByServer` has the server tell the participants it is
 /// cancelled.
 pub fn delete_event_scheduled(s: &Session, id: &str, scheduling: Scheduling) -> Result<()> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let v = s.call_one(
         "CalendarEvent/set",
         json!({ "accountId": account, "destroy": [id], "sendSchedulingMessages": scheduling.sends() }),
@@ -1290,16 +1464,27 @@ pub fn delete_event_scheduled(s: &Session, id: &str, scheduling: Scheduling) -> 
 
 /// Makes a calendar named `name`, returning its id.
 pub fn create_calendar(s: &Session, name: &str, color: &str) -> Result<String> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let mut props = json!({ "name": name });
     if !color.is_empty() {
         props["color"] = json!(color);
     }
-    let v = s.call_one("Calendar/set", json!({ "accountId": account, "create": { "c": props } }))?;
+    let v = s.call_one(
+        "Calendar/set",
+        json!({ "accountId": account, "create": { "c": props } }),
+    )?;
     if let Some(e) = v["notCreated"].get("c") {
-        bail!(t!("sync-jscal-the-server-didnt-make-the-calendar", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-make-the-calendar",
+            error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
-    Ok(v["created"]["c"]["id"].as_str().with_context(|| t!("sync-jscal-no-calendar-id"))?.to_owned())
+    Ok(v["created"]["c"]["id"]
+        .as_str()
+        .with_context(|| t!("sync-jscal-no-calendar-id"))?
+        .to_owned())
 }
 
 // Contacts.
@@ -1314,8 +1499,13 @@ pub struct JmapBook {
 
 /// The address books of the sign-in's contacts account.
 pub fn address_books(s: &Session) -> Result<Vec<JmapBook>> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
-    let v = s.call_one("AddressBook/get", json!({ "accountId": account, "ids": null }))?;
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let v = s.call_one(
+        "AddressBook/get",
+        json!({ "accountId": account, "ids": null }),
+    )?;
     Ok(v["list"]
         .as_array()
         .into_iter()
@@ -1339,7 +1529,12 @@ fn card_name(v: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| matches!(c["kind"].as_str(), Some("given" | "given2" | "surname" | "surname2")))
+        .filter(|c| {
+            matches!(
+                c["kind"].as_str(),
+                Some("given" | "given2" | "surname" | "surname2")
+            )
+        })
         .filter_map(|c| c["value"].as_str())
         .collect();
     parts.join(" ")
@@ -1353,7 +1548,11 @@ pub fn from_jscontact(v: &Value) -> Card {
             .into_iter()
             .flatten()
             .filter_map(|(_, e)| {
-                let value = e[field].as_str()?.trim().trim_start_matches("tel:").to_owned();
+                let value = e[field]
+                    .as_str()?
+                    .trim()
+                    .trim_start_matches("tel:")
+                    .to_owned();
                 Some((e["pref"].as_i64().unwrap_or(100), value))
             })
             .filter(|(_, v)| !v.is_empty())
@@ -1490,9 +1689,11 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
         for (i, value) in list.iter().enumerate() {
             let same = old.and_then(|o| {
                 o.iter().find(|(_, e)| {
-                    e[field]
-                        .as_str()
-                        .is_some_and(|v| v.trim().trim_start_matches("tel:").eq_ignore_ascii_case(value))
+                    e[field].as_str().is_some_and(|v| {
+                        v.trim()
+                            .trim_start_matches("tel:")
+                            .eq_ignore_ascii_case(value)
+                    })
                 })
             });
             match same {
@@ -1504,7 +1705,11 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
                 }
             }
         }
-        if out.is_empty() { Value::Null } else { Value::Object(out) }
+        if out.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(out)
+        }
     };
     // Unchanged lists aren't sent, so the server's copy (its order, and
     // entries Picacho reads as the same) stays as it is.
@@ -1512,13 +1717,23 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
     if before.is_none() || old.emails != card.emails {
         p.insert(
             "emails".into(),
-            keep("emails", "address", &card.emails, &|e| json!({ "@type": "EmailAddress", "address": e })),
+            keep(
+                "emails",
+                "address",
+                &card.emails,
+                &|e| json!({ "@type": "EmailAddress", "address": e }),
+            ),
         );
     }
     if before.is_none() || old.phones != card.phones {
         p.insert(
             "phones".into(),
-            keep("phones", "number", &card.phones, &|n| json!({ "@type": "Phone", "number": n })),
+            keep(
+                "phones",
+                "number",
+                &card.phones,
+                &|n| json!({ "@type": "Phone", "number": n }),
+            ),
         );
     }
     let old_org = before.map(|b| from_jscontact(b).org).unwrap_or_default();
@@ -1547,21 +1762,34 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
             .flatten()
             .map(|(k, e)| {
                 let one = from_jscontact(&json!({ "addresses": { k.clone(): e.clone() } }));
-                (k.clone(), e.clone(), one.addresses.first().cloned().unwrap_or_default())
+                (
+                    k.clone(),
+                    e.clone(),
+                    one.addresses.first().cloned().unwrap_or_default(),
+                )
             })
             .collect();
         let list: Map<String, Value> = card
             .addresses
             .iter()
             .enumerate()
-            .map(|(i, a)| match old_entries.iter().find(|(_, _, line)| line == a) {
-                Some((k, e, _)) => (k.clone(), e.clone()),
-                None => (format!("a{}", i + 1), json!({ "@type": "Address", "full": a })),
-            })
+            .map(
+                |(i, a)| match old_entries.iter().find(|(_, _, line)| line == a) {
+                    Some((k, e, _)) => (k.clone(), e.clone()),
+                    None => (
+                        format!("a{}", i + 1),
+                        json!({ "@type": "Address", "full": a }),
+                    ),
+                },
+            )
             .collect();
         p.insert(
             "addresses".into(),
-            if list.is_empty() { Value::Null } else { Value::Object(list) },
+            if list.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(list)
+            },
         );
     }
     if old.birthday != card.birthday {
@@ -1571,54 +1799,62 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
                 json!({ "@type": "PartialDate", "month": m.parse::<u64>().unwrap_or(1), "day": d.parse::<u64>().unwrap_or(1) })
             }
             None => {
-                let mut it = card.birthday.split('-').map(|n| n.parse::<u64>().unwrap_or(1));
+                let mut it = card
+                    .birthday
+                    .split('-')
+                    .map(|n| n.parse::<u64>().unwrap_or(1));
                 json!({ "@type": "PartialDate", "year": it.next(), "month": it.next(), "day": it.next() })
             }
         };
-        p.insert(
-            "anniversaries".into(),
-            {
-                // Only the birthday changes; weddings and other dates stay.
-                let mut all: Map<String, Value> = before
-                    .and_then(|b| b["anniversaries"].as_object().cloned())
-                    .unwrap_or_default();
-                let birth = all
-                    .iter()
-                    .find(|(_, a)| a["kind"].as_str() == Some("birth"))
-                    .map(|(k, _)| k.clone());
-                match (card.birthday.is_empty(), birth) {
-                    (true, Some(k)) => {
-                        all.remove(&k);
-                    }
-                    (true, None) => {}
-                    (false, k) => {
-                        all.insert(
-                            k.unwrap_or_else(|| "b".into()),
-                            json!({ "@type": "Anniversary", "kind": "birth", "date": date }),
-                        );
-                    }
+        p.insert("anniversaries".into(), {
+            // Only the birthday changes; weddings and other dates stay.
+            let mut all: Map<String, Value> = before
+                .and_then(|b| b["anniversaries"].as_object().cloned())
+                .unwrap_or_default();
+            let birth = all
+                .iter()
+                .find(|(_, a)| a["kind"].as_str() == Some("birth"))
+                .map(|(k, _)| k.clone());
+            match (card.birthday.is_empty(), birth) {
+                (true, Some(k)) => {
+                    all.remove(&k);
                 }
-                if all.is_empty() { Value::Null } else { Value::Object(all) }
-            },
-        );
+                (true, None) => {}
+                (false, k) => {
+                    all.insert(
+                        k.unwrap_or_else(|| "b".into()),
+                        json!({ "@type": "Anniversary", "kind": "birth", "date": date }),
+                    );
+                }
+            }
+            if all.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(all)
+            }
+        });
     }
     // A photo kept as a blob and shown inlined is unchanged.
     let unchanged_blob = !card.photo_blob.is_empty() && card.photo == card.photo_read;
     if old.photo != card.photo && !unchanged_blob {
-        p.insert(
-            "media".into(),
-            {
-                // Only the photo changes; logos and sounds stay.
-                let mut all: Map<String, Value> = before
-                    .and_then(|b| b["media"].as_object().cloned())
-                    .unwrap_or_default();
-                all.retain(|_, m| m["kind"].as_str() != Some("photo"));
-                if !card.photo.is_empty() {
-                    all.insert("p".into(), json!({ "@type": "Media", "kind": "photo", "uri": card.photo }));
-                }
-                if all.is_empty() { Value::Null } else { Value::Object(all) }
-            },
-        );
+        p.insert("media".into(), {
+            // Only the photo changes; logos and sounds stay.
+            let mut all: Map<String, Value> = before
+                .and_then(|b| b["media"].as_object().cloned())
+                .unwrap_or_default();
+            all.retain(|_, m| m["kind"].as_str() != Some("photo"));
+            if !card.photo.is_empty() {
+                all.insert(
+                    "p".into(),
+                    json!({ "@type": "Media", "kind": "photo", "uri": card.photo }),
+                );
+            }
+            if all.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(all)
+            }
+        });
     }
     if card.group {
         p.insert("kind".into(), json!("group"));
@@ -1628,7 +1864,11 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
             .members
             .iter()
             .map(|m| {
-                let uri = if m.contains(':') { m.clone() } else { format!("urn:uuid:{m}") };
+                let uri = if m.contains(':') {
+                    m.clone()
+                } else {
+                    format!("urn:uuid:{m}")
+                };
                 (uri, json!(true))
             })
             .collect();
@@ -1647,7 +1887,10 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
                     .and_then(|b| b["notes"].as_object().cloned())
                     .unwrap_or_default();
                 let first = all.keys().next().cloned().unwrap_or_else(|| "n1".into());
-                let mut entry = all.get(&first).cloned().unwrap_or_else(|| json!({ "@type": "Note" }));
+                let mut entry = all
+                    .get(&first)
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "@type": "Note" }));
                 entry["note"] = json!(card.note);
                 all.insert(first, entry);
                 Value::Object(all)
@@ -1658,11 +1901,16 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
     // language. A property replaced here may no longer have what a patch
     // names, so its patches go; the others (and the rest) stay.
     if let Some(local) = before.and_then(|b| b["localizations"].as_object()) {
-        let replaced: Vec<&String> = p.keys().filter(|k| !["@type", "version", "uid"].contains(&k.as_str())).collect();
+        let replaced: Vec<&String> = p
+            .keys()
+            .filter(|k| !["@type", "version", "uid"].contains(&k.as_str()))
+            .collect();
         let mut kept = Map::new();
         let mut changed = false;
         for (lang, patch) in local {
-            let Some(patch) = patch.as_object() else { continue };
+            let Some(patch) = patch.as_object() else {
+                continue;
+            };
             let still: Map<String, Value> = patch
                 .iter()
                 .filter(|(path, _)| {
@@ -1679,7 +1927,11 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
         if changed {
             p.insert(
                 "localizations".into(),
-                if kept.is_empty() { Value::Null } else { Value::Object(kept) },
+                if kept.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Object(kept)
+                },
             );
         }
     }
@@ -1693,14 +1945,19 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
 /// as blobs are reused from `known` (the cards as last read) where the
 /// blob is the same.
 pub fn cards_in(s: &Session, known: &[Card]) -> Result<(Vec<Card>, String, String)> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
     let books = address_books(s)?;
     // Every id by query, then the cards in pieces; a server without
     // ContactCard/query is asked for them all at once, as before.
     let (list, mut state) = match query_all(s, "ContactCard/query", account, json!({})) {
         Ok(ids) => get_all(s, "ContactCard/get", account, &ids)?,
         Err(e) if refused(&e, "unknownMethod") => {
-            let v = s.call_one("ContactCard/get", json!({ "accountId": account, "ids": null }))?;
+            let v = s.call_one(
+                "ContactCard/get",
+                json!({ "accountId": account, "ids": null }),
+            )?;
             (
                 v["list"].as_array().cloned().unwrap_or_default(),
                 v["state"].as_str().unwrap_or_default().to_owned(),
@@ -1709,7 +1966,10 @@ pub fn cards_in(s: &Session, known: &[Card]) -> Result<(Vec<Card>, String, Strin
         Err(e) => return Err(e),
     };
     if state.is_empty() {
-        let v = s.call_one("ContactCard/get", json!({ "accountId": account, "ids": [] }))?;
+        let v = s.call_one(
+            "ContactCard/get",
+            json!({ "accountId": account, "ids": [] }),
+        )?;
         state = v["state"].as_str().unwrap_or_default().to_owned();
     }
     let mut out: Vec<Card> = list.iter().map(jmap_card).collect();
@@ -1726,11 +1986,20 @@ const PHOTOS_PER_READ: usize = 200;
 /// A card's photo kept as a blob (RFC 9610 §2.2: `media`'s `blobId`):
 /// the blob id and its media type.
 fn photo_blob(raw: &Value) -> Option<(String, String)> {
-    raw["media"].as_object().into_iter().flatten().find_map(|(_, m)| {
-        (m["kind"].as_str() == Some("photo"))
-            .then(|| Some((m["blobId"].as_str()?.to_owned(), m["mediaType"].as_str().unwrap_or("image/jpeg").to_owned())))
-            .flatten()
-    })
+    raw["media"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find_map(|(_, m)| {
+            (m["kind"].as_str() == Some("photo"))
+                .then(|| {
+                    Some((
+                        m["blobId"].as_str()?.to_owned(),
+                        m["mediaType"].as_str().unwrap_or("image/jpeg").to_owned(),
+                    ))
+                })
+                .flatten()
+        })
 }
 /// Inlines the photos the server keeps as blobs, as the vCard path has
 /// them. A photo already read from the same blob is reused from `known`
@@ -1748,7 +2017,9 @@ fn fill_photos(s: &Session, account: &str, cards: &mut [Card], raw: &[Value], kn
         if !card.photo.is_empty() {
             continue;
         }
-        let Some((blob, kind)) = photo_blob(raw) else { continue };
+        let Some((blob, kind)) = photo_blob(raw) else {
+            continue;
+        };
         if let Some(k) = cached.get(blob.as_str()) {
             // What was read from the blob, not a local edit of it.
             card.photo = k.photo_read.clone();
@@ -1786,7 +2057,9 @@ fn jmap_card(c: &Value) -> Card {
 /// new state. `None` when the server can't say. Photos are as `cards_in`
 /// reads them.
 pub fn card_changes(s: &Session, since: &str, known: &[Card]) -> Result<Option<CardChanges>> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
     let Some(changed) = changes(s, "ContactCard/changes", account, since)? else {
         return Ok(None);
     };
@@ -1803,8 +2076,12 @@ pub fn card_changes(s: &Session, since: &str, known: &[Card]) -> Result<Option<C
 
 /// Creates or changes a card; returns it as saved.
 pub fn save_card(s: &Session, card: &Card, book: &str) -> Result<Card> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
-    let before: Option<Value> = serde_json::from_str(&card.vcard).ok().filter(|v: &Value| v.is_object());
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let before: Option<Value> = serde_json::from_str(&card.vcard)
+        .ok()
+        .filter(|v: &Value| v.is_object());
     let mut props = to_jscontact(card, before.as_ref());
     let existing = card.href.strip_prefix("jmap:").filter(|i| !i.is_empty());
     let mut saved = card.clone();
@@ -1821,10 +2098,23 @@ pub fn save_card(s: &Session, card: &Card, book: &str) -> Result<Card> {
                 if let Some(current) = now.first() {
                     ensure!(card_version(current) == card.etag, Conflict(CHANGED));
                 }
-                set_if_unchanged(s, "ContactCard", account, id, &card.etag, &state, args, card_version, CHANGED)?
+                set_if_unchanged(
+                    s,
+                    "ContactCard",
+                    account,
+                    id,
+                    &card.etag,
+                    &state,
+                    args,
+                    card_version,
+                    CHANGED,
+                )?
             };
             if let Some(e) = v["notUpdated"].get(id) {
-                bail!(t!("sync-jscal-the-server-didnt-change-the-contact", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+                bail!(t!(
+                    "sync-jscal-the-server-didnt-change-the-contact",
+                    error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+                ));
             }
         }
         None => {
@@ -1836,15 +2126,23 @@ pub fn save_card(s: &Session, card: &Card, book: &str) -> Result<Card> {
                 json!({ "accountId": account, "create": { "c": props } }),
             )?;
             if let Some(e) = v["notCreated"].get("c") {
-                bail!(t!("sync-jscal-the-server-didnt-add-the-contact", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+                bail!(t!(
+                    "sync-jscal-the-server-didnt-add-the-contact",
+                    error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+                ));
             }
-            let id = v["created"]["c"]["id"].as_str().with_context(|| t!("sync-jscal-no-contact-id"))?;
+            let id = v["created"]["c"]["id"]
+                .as_str()
+                .with_context(|| t!("sync-jscal-no-contact-id"))?;
             saved.href = format!("jmap:{id}");
         }
     }
     // What the server keeps now, for the next edit.
     let id = saved.href.trim_start_matches("jmap:").to_owned();
-    let v = s.call_one("ContactCard/get", json!({ "accountId": account, "ids": [id] }))?;
+    let v = s.call_one(
+        "ContactCard/get",
+        json!({ "accountId": account, "ids": [id] }),
+    )?;
     if let Some(c) = v["list"].as_array().and_then(|l| l.first()) {
         saved.vcard = c.to_string();
         saved.etag = card_version(c);
@@ -1854,8 +2152,13 @@ pub fn save_card(s: &Session, card: &Card, book: &str) -> Result<Card> {
 
 /// Removes a card.
 pub fn delete_card(s: &Session, card: &Card) -> Result<()> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
-    let id = card.href.strip_prefix("jmap:").with_context(|| t!("sync-jscal-this-contact-isnt-on-the-jmap"))?;
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let id = card
+        .href
+        .strip_prefix("jmap:")
+        .with_context(|| t!("sync-jscal-this-contact-isnt-on-the-jmap"))?;
     let v = s.call_one(
         "ContactCard/set",
         json!({ "accountId": account, "destroy": [id] }),
@@ -1870,15 +2173,23 @@ pub fn delete_card(s: &Session, card: &Card) -> Result<()> {
 
 /// Makes an address book named `name`, returning its id.
 pub fn create_address_book(s: &Session, name: &str) -> Result<String> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
     let v = s.call_one(
         "AddressBook/set",
         json!({ "accountId": account, "create": { "b": { "name": name } } }),
     )?;
     if let Some(e) = v["notCreated"].get("b") {
-        bail!(t!("sync-jscal-the-server-didnt-make-the-address", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-make-the-address",
+            error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
-    Ok(v["created"]["b"]["id"].as_str().with_context(|| t!("sync-jscal-no-address-book-id"))?.to_owned())
+    Ok(v["created"]["b"]["id"]
+        .as_str()
+        .with_context(|| t!("sync-jscal-no-address-book-id"))?
+        .to_owned())
 }
 
 /// When `attendees` are busy over `from..to`, from the server's directory
@@ -1907,7 +2218,11 @@ pub fn free_busy(
             "Principal/query",
             json!({ "accountId": account, "filter": { "email": email }, "limit": 1 }),
         )?;
-        let Some(id) = v["ids"].as_array().and_then(|i| i.first()).and_then(|i| i.as_str()) else {
+        let Some(id) = v["ids"]
+            .as_array()
+            .and_then(|i| i.first())
+            .and_then(|i| i.as_str())
+        else {
             continue;
         };
         let v = match s.call_one(
@@ -1946,7 +2261,10 @@ pub fn participant_identities(s: &Session) -> Result<Vec<String>> {
     let Some(account) = s.calendars_account() else {
         return Ok(Vec::new());
     };
-    let v = match s.call_one("ParticipantIdentity/get", json!({ "accountId": account, "ids": null })) {
+    let v = match s.call_one(
+        "ParticipantIdentity/get",
+        json!({ "accountId": account, "ids": null }),
+    ) {
         Ok(v) => v,
         Err(e) if refused(&e, "unknownMethod") => return Ok(Vec::new()),
         Err(e) => return Err(e),
@@ -1997,17 +2315,31 @@ pub fn notices(s: &Session) -> Result<Vec<Notice>> {
             let text = if kind == "ShareNotification" {
                 let name = n["name"].as_str().unwrap_or(t!("sync-jscal-a-calendar"));
                 if n["newRights"].is_null() {
-                    t!("sync-jscal-stopped-sharing-with-you", who = who, name = name)
+                    t!(
+                        "sync-jscal-stopped-sharing-with-you",
+                        who = who,
+                        name = name
+                    )
                 } else if n["oldRights"].is_null() {
                     t!("sync-jscal-shared-with-you", who = who, name = name)
                 } else {
-                    t!("sync-jscal-changed-what-you-may-do-with", who = who, name = name)
+                    t!(
+                        "sync-jscal-changed-what-you-may-do-with",
+                        who = who,
+                        name = name
+                    )
                 }
             } else {
                 let title = if kind == "TaskNotification" {
-                    n["task"]["title"].as_str().or(n["taskPatch"]["title"].as_str()).unwrap_or(t!("sync-jscal-a-task"))
+                    n["task"]["title"]
+                        .as_str()
+                        .or(n["taskPatch"]["title"].as_str())
+                        .unwrap_or(t!("sync-jscal-a-task"))
                 } else {
-                    n["event"]["title"].as_str().or(n["eventPatch"]["title"].as_str()).unwrap_or(t!("sync-jscal-an-event"))
+                    n["event"]["title"]
+                        .as_str()
+                        .or(n["eventPatch"]["title"].as_str())
+                        .unwrap_or(t!("sync-jscal-an-event"))
                 };
                 match n["type"].as_str() {
                     Some("created") => t!("sync-jscal-added", who = who, title = title),
@@ -2039,7 +2371,10 @@ pub fn dismiss_notices(s: &Session, notices: &[Notice]) -> Result<()> {
         let Some(account) = account else { continue };
         // RFC 8620 §5.3: at most `maxObjectsInSet` in one /set.
         for chunk in ids.chunks(s.max_set()) {
-            s.call_one(&format!("{kind}/set"), json!({ "accountId": account, "destroy": chunk }))?;
+            s.call_one(
+                &format!("{kind}/set"),
+                json!({ "accountId": account, "destroy": chunk }),
+            )?;
         }
     }
     Ok(())
@@ -2047,7 +2382,9 @@ pub fn dismiss_notices(s: &Session, notices: &[Notice]) -> Result<()> {
 
 /// Renames a calendar (and changes its colour; empty: as it is).
 pub fn update_calendar(s: &Session, id: &str, name: &str, color: &str) -> Result<()> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let mut patch = json!({ "name": name });
     if !color.is_empty() {
         patch["color"] = json!(color);
@@ -2057,13 +2394,18 @@ pub fn update_calendar(s: &Session, id: &str, name: &str, color: &str) -> Result
         json!({ "accountId": account, "update": { id: patch } }),
     )?;
     if let Some(e) = v["notUpdated"].get(id) {
-        bail!(t!("sync-jscal-the-server-didnt-rename-the-calendar", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-rename-the-calendar",
+            error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(())
 }
 /// Deletes a calendar with its events (`onDestroyRemoveEvents`).
 pub fn delete_calendar(s: &Session, id: &str) -> Result<()> {
-    let account = s.calendars_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
     let v = s.call_one(
         "Calendar/set",
         json!({ "accountId": account, "destroy": [id], "onDestroyRemoveEvents": true }),
@@ -2071,25 +2413,35 @@ pub fn delete_calendar(s: &Session, id: &str) -> Result<()> {
     if let Some(e) = v["notDestroyed"].get(id)
         && e["type"] != "notFound"
     {
-        bail!(t!("sync-jscal-the-server-didnt-delete-the-calendar", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-delete-the-calendar",
+            error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(())
 }
 /// Renames an address book.
 pub fn rename_address_book(s: &Session, id: &str, name: &str) -> Result<()> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
     let v = s.call_one(
         "AddressBook/set",
         json!({ "accountId": account, "update": { id: { "name": name } } }),
     )?;
     if let Some(e) = v["notUpdated"].get(id) {
-        bail!(t!("sync-jscal-the-server-didnt-rename-the-address", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-rename-the-address",
+            error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(())
 }
 /// Deletes an address book with its cards (`onDestroyRemoveContents`).
 pub fn delete_address_book(s: &Session, id: &str) -> Result<()> {
-    let account = s.contacts_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let account = s
+        .contacts_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
     let v = s.call_one(
         "AddressBook/set",
         json!({ "accountId": account, "destroy": [id], "onDestroyRemoveContents": true }),
@@ -2097,7 +2449,10 @@ pub fn delete_address_book(s: &Session, id: &str) -> Result<()> {
     if let Some(e) = v["notDestroyed"].get(id)
         && e["type"] != "notFound"
     {
-        bail!(t!("sync-jscal-the-server-didnt-delete-the-address", error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-delete-the-address",
+            error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(())
 }
@@ -2141,10 +2496,12 @@ pub fn task_lists(s: &Session) -> Result<Vec<JmapTaskList>> {
                 name: l["name"].as_str().unwrap_or("Tasks").to_owned(),
                 color: l["color"].as_str().unwrap_or_default().to_owned(),
                 // Without rights listed, assume it can be written.
-                writable: !l["myRights"].is_object() || l["myRights"]["mayWrite"].as_bool().unwrap_or(false),
+                writable: !l["myRights"].is_object()
+                    || l["myRights"]["mayWrite"].as_bool().unwrap_or(false),
                 default: l["isDefault"].as_bool().unwrap_or(false),
                 // isVisible is ignored for a list not subscribed to.
-                shown: l["isSubscribed"].as_bool().unwrap_or(true) && l["isVisible"].as_bool().unwrap_or(true),
+                shown: l["isSubscribed"].as_bool().unwrap_or(true)
+                    && l["isVisible"].as_bool().unwrap_or(true),
                 sort_order: l["sortOrder"].as_u64().unwrap_or(0),
                 alerts_with_time: l["defaultAlertsWithTime"].clone(),
                 alerts_without_time: l["defaultAlertsWithoutTime"].clone(),
@@ -2156,11 +2513,25 @@ pub fn task_lists(s: &Session) -> Result<Vec<JmapTaskList>> {
 /// none that new tasks could go to, where the account allows it
 /// (`mayCreateTaskList`).
 pub fn create_task_list(s: &Session, name: &str) -> Result<String> {
-    let account = s.tasks_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
-    ensure!(s.may_create_task_list(), t!("sync-jscal-you-may-not-make-task-lists"));
-    let v = s.call_one("TaskList/set", json!({ "accountId": account, "create": { "l": { "name": name } } }))?;
+    let account = s
+        .tasks_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    ensure!(
+        s.may_create_task_list(),
+        t!("sync-jscal-you-may-not-make-task-lists")
+    );
+    let v = s.call_one(
+        "TaskList/set",
+        json!({ "accountId": account, "create": { "l": { "name": name } } }),
+    )?;
     if let Some(e) = v["notCreated"].get("l") {
-        bail!(t!("sync-jscal-the-server-didnt-make-the-task-list", error = e["description"].as_str().or(e["type"].as_str()).unwrap_or(t!("sync-jscal-refused"))));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-make-the-task-list",
+            error = e["description"]
+                .as_str()
+                .or(e["type"].as_str())
+                .unwrap_or(t!("sync-jscal-refused"))
+        ));
     }
     Ok(v["created"]["l"]["id"]
         .as_str()
@@ -2201,7 +2572,10 @@ fn task_time(local: &str, zone: Option<&str>) -> Option<i64> {
     }
     let local = local.split('.').next().unwrap_or(local);
     let naive = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M:%S").ok()?;
-    chrono::Local.from_local_datetime(&naive).earliest().map(|t| t.timestamp())
+    chrono::Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .map(|t| t.timestamp())
 }
 /// How a task's times are written: a date alone (all day), in its zone,
 /// or floating in the reader's.
@@ -2262,7 +2636,11 @@ pub fn from_jstask(v: &Value) -> Option<ical::Event> {
         completed: progress == "completed",
         cancelled: progress == "cancelled",
         status: progress.to_ascii_uppercase(),
-        tzid: if all_day { String::new() } else { zone.unwrap_or_default().to_owned() },
+        tzid: if all_day {
+            String::new()
+        } else {
+            zone.unwrap_or_default().to_owned()
+        },
         utc: zone == Some("Etc/UTC") || zone == Some("UTC"),
         floating: matches!(clock, TaskClock::Floating) && due.is_some(),
         priority: v["priority"].as_u64().unwrap_or(0).min(9) as u8,
@@ -2297,13 +2675,19 @@ const TASK_LINK: &str = "picacho";
 /// first by key.
 fn task_link(v: &Value) -> Option<(String, String)> {
     let links = v["links"].as_object()?;
-    let href = |l: &Value| l["href"].as_str().filter(|h| !h.is_empty()).map(str::to_owned);
+    let href = |l: &Value| {
+        l["href"]
+            .as_str()
+            .filter(|h| !h.is_empty())
+            .map(str::to_owned)
+    };
     if let Some(h) = links.get(TASK_LINK).and_then(href) {
         return Some((TASK_LINK.to_owned(), h));
     }
     let mut keys: Vec<&String> = links.keys().collect();
     keys.sort();
-    keys.into_iter().find_map(|k| href(&links[k]).map(|h| (k.clone(), h)))
+    keys.into_iter()
+        .find_map(|k| href(&links[k]).map(|h| (k.clone(), h)))
 }
 /// The patch for a task's priority, tags, parent and link, where they
 /// differ from the server's copy (`current`; a new task: where it has them).
@@ -2320,7 +2704,12 @@ fn task_extras(e: &ical::Event, current: Option<&Value>, p: &mut Map<String, Val
             if e.categories.is_empty() && current.is_some() {
                 Value::Null
             } else {
-                Value::Object(e.categories.iter().map(|k| (k.clone(), json!(true))).collect())
+                Value::Object(
+                    e.categories
+                        .iter()
+                        .map(|k| (k.clone(), json!(true)))
+                        .collect(),
+                )
             },
         );
     }
@@ -2334,21 +2723,38 @@ fn task_extras(e: &ical::Event, current: Option<&Value>, p: &mut Map<String, Val
             .filter(|(_, r)| r["relation"]["parent"] != true)
             .collect();
         if !e.parent.is_empty() {
-            related.insert(e.parent.clone(), json!({ "@type": "Relation", "relation": { "parent": true } }));
+            related.insert(
+                e.parent.clone(),
+                json!({ "@type": "Relation", "relation": { "parent": true } }),
+            );
         }
         if !related.is_empty() || current.is_some() {
-            p.insert("relatedTo".into(), if related.is_empty() { Value::Null } else { Value::Object(related) });
+            p.insert(
+                "relatedTo".into(),
+                if related.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Object(related)
+                },
+            );
         }
     }
     let was_link = task_link(c);
-    if was_link.as_ref().map(|(_, h)| h.as_str()).unwrap_or_default() != e.url {
+    if was_link
+        .as_ref()
+        .map(|(_, h)| h.as_str())
+        .unwrap_or_default()
+        != e.url
+    {
         let link = json!({ "@type": "Link", "href": e.url });
         match (&was_link, c["links"].is_object()) {
             (Some((key, _)), _) if e.url.is_empty() => {
                 p.insert(format!("links/{}", pointer_key(key)), Value::Null);
             }
             (_, true) => {
-                let key = was_link.map(|(k, _)| k).unwrap_or_else(|| TASK_LINK.to_owned());
+                let key = was_link
+                    .map(|(k, _)| k)
+                    .unwrap_or_else(|| TASK_LINK.to_owned());
                 p.insert(format!("links/{}", pointer_key(&key)), link);
             }
             _ => {
@@ -2392,21 +2798,43 @@ fn task_alarms(v: &Value, lists: &[JmapTaskList], due: Option<i64>) -> Vec<i64> 
     let own = v["alerts"].as_object();
     let mut alerts: Vec<(String, Value)> = Vec::new();
     if v["useDefaultAlerts"].as_bool() == Some(true) {
-        let key = if v["showWithoutTime"].as_bool() == Some(true) { "without" } else { "with" };
+        let key = if v["showWithoutTime"].as_bool() == Some(true) {
+            "without"
+        } else {
+            "with"
+        };
         let ids = task_lists_of(v);
         for l in lists.iter().filter(|l| ids.contains(&l.id)) {
-            let defaults = if key == "with" { &l.alerts_with_time } else { &l.alerts_without_time };
-            alerts.extend(defaults.as_object().into_iter().flatten().map(|(k, a)| (k.clone(), a.clone())));
+            let defaults = if key == "with" {
+                &l.alerts_with_time
+            } else {
+                &l.alerts_without_time
+            };
+            alerts.extend(
+                defaults
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, a)| (k.clone(), a.clone())),
+            );
         }
         // Snoozed defaults (§5.1): their own alerts that say so.
         alerts.extend(
             own.into_iter()
                 .flatten()
-                .filter(|(_, a)| a["relatedTo"].as_object().is_some_and(|r| r.values().any(|x| x["relation"]["snooze"] == true)))
+                .filter(|(_, a)| {
+                    a["relatedTo"]
+                        .as_object()
+                        .is_some_and(|r| r.values().any(|x| x["relation"]["snooze"] == true))
+                })
                 .map(|(k, a)| (k.clone(), a.clone())),
         );
     } else {
-        alerts.extend(own.into_iter().flatten().map(|(k, a)| (k.clone(), a.clone())));
+        alerts.extend(
+            own.into_iter()
+                .flatten()
+                .map(|(k, a)| (k.clone(), a.clone())),
+        );
     }
     let mut out = Vec::new();
     for (id, a) in alerts {
@@ -2415,10 +2843,18 @@ fn task_alarms(v: &Value, lists: &[JmapTaskList], due: Option<i64>) -> Vec<i64> 
         }
         let t = &a["trigger"];
         let at = match t["@type"].as_str() {
-            Some("AbsoluteTrigger") => t["when"].as_str().and_then(|w| DateTime::parse_from_rfc3339(w).ok()).map(|w| w.timestamp()),
+            Some("AbsoluteTrigger") => t["when"]
+                .as_str()
+                .and_then(|w| DateTime::parse_from_rfc3339(w).ok())
+                .map(|w| w.timestamp()),
             Some("OffsetTrigger") => {
-                let base = if t["relativeTo"].as_str() == Some("end") { Some(due) } else { start };
-                base.zip(t["offset"].as_str().and_then(signed_duration)).map(|(b, o)| b + o)
+                let base = if t["relativeTo"].as_str() == Some("end") {
+                    Some(due)
+                } else {
+                    start
+                };
+                base.zip(t["offset"].as_str().and_then(signed_duration))
+                    .map(|(b, o)| b + o)
             }
             _ => None,
         };
@@ -2427,7 +2863,10 @@ fn task_alarms(v: &Value, lists: &[JmapTaskList], due: Option<i64>) -> Vec<i64> 
         // alert of the same id.
         let acknowledged = a["acknowledged"]
             .as_str()
-            .or_else(|| own.and_then(|o| o.get(&id)).and_then(|o| o["acknowledged"].as_str()))
+            .or_else(|| {
+                own.and_then(|o| o.get(&id))
+                    .and_then(|o| o["acknowledged"].as_str())
+            })
             .and_then(|w| DateTime::parse_from_rfc3339(w).ok())
             .map(|w| w.timestamp());
         if acknowledged.is_some_and(|ack| ack >= at) {
@@ -2456,7 +2895,9 @@ pub fn to_jstask(e: &ical::Event, current: Option<&Value>) -> Map<String, Value>
         p.insert("description".into(), json!(e.description));
     }
     p.insert("sequence".into(), json!(e.sequence));
-    let current_zone = current.and_then(|c| c["timeZone"].as_str()).filter(|z| !z.is_empty());
+    let current_zone = current
+        .and_then(|c| c["timeZone"].as_str())
+        .filter(|z| !z.is_empty());
     let shown_without_time = current.is_some_and(|c| c["showWithoutTime"].as_bool() == Some(true));
     if e.start == 0 {
         if let Some(c) = current.filter(|c| c["due"].is_string()) {
@@ -2495,7 +2936,11 @@ pub fn to_jstask(e: &ical::Event, current: Option<&Value>) -> Map<String, Value>
         let clock = if floating {
             TaskClock::Floating
         } else {
-            let zone = current_zone.unwrap_or(if e.tzid.is_empty() { "Etc/UTC" } else { e.tzid.as_str() });
+            let zone = current_zone.unwrap_or(if e.tzid.is_empty() {
+                "Etc/UTC"
+            } else {
+                e.tzid.as_str()
+            });
             if current.is_none() {
                 p.insert("timeZone".into(), json!(zone));
             }
@@ -2506,7 +2951,9 @@ pub fn to_jstask(e: &ical::Event, current: Option<&Value>) -> Map<String, Value>
             p.insert("showWithoutTime".into(), json!(false));
         }
     }
-    let was = current.and_then(|c| c["progress"].as_str()).unwrap_or("needs-action");
+    let was = current
+        .and_then(|c| c["progress"].as_str())
+        .unwrap_or("needs-action");
     if e.completed {
         // §7.2: percentComplete isn't implied by progress.
         if was != "completed" {
@@ -2539,8 +2986,15 @@ const OCCURRENCES_AHEAD: i64 = 2 * 366 * 86_400;
 fn occurrence_view(v: &Value, at: &str) -> Value {
     let clock = TaskClock::of(v);
     let mut whole = v.clone();
-    let Some(w) = whole.as_object_mut() else { return whole };
-    for k in ["recurrenceRule", "recurrenceRules", "recurrenceOverrides", "excludedRecurrenceRules"] {
+    let Some(w) = whole.as_object_mut() else {
+        return whole;
+    };
+    for k in [
+        "recurrenceRule",
+        "recurrenceRules",
+        "recurrenceOverrides",
+        "excludedRecurrenceRules",
+    ] {
         w.remove(k);
     }
     // The due time as far after the start as the series'.
@@ -2584,12 +3038,18 @@ fn next_occurrence(v: &Value, now: i64) -> Option<(String, Value)> {
     };
     let overrides = v["recurrenceOverrides"].as_object();
     let patch_of = |key: &str| overrides.and_then(|o| o.get(key));
-    let mut starts: Vec<i64> = ical::occurrences(&series, &[], start, now.max(start) + OCCURRENCES_AHEAD)
-        .into_iter()
-        .map(|o| o.start)
-        .collect();
+    let mut starts: Vec<i64> =
+        ical::occurrences(&series, &[], start, now.max(start) + OCCURRENCES_AHEAD)
+            .into_iter()
+            .map(|o| o.start)
+            .collect();
     // Occurrences added on their own (an override not of the rule's).
-    starts.extend(overrides.into_iter().flatten().filter_map(|(k, _)| clock.read(k)));
+    starts.extend(
+        overrides
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, _)| clock.read(k)),
+    );
     starts.sort();
     starts.dedup();
     let left_out = |t: i64| patch_of(&clock.write(t)).is_some_and(|p| p["excluded"] == true);
@@ -2597,16 +3057,28 @@ fn next_occurrence(v: &Value, now: i64) -> Option<(String, Value)> {
         let p = patch_of(&clock.write(t)).and_then(|p| p["progress"].as_str());
         finished(p.or(v["progress"].as_str()).unwrap_or_default())
     };
-    let last_done = starts.iter().rev().find(|t| !left_out(**t) && done(**t)).copied();
+    let last_done = starts
+        .iter()
+        .rev()
+        .find(|t| !left_out(**t) && done(**t))
+        .copied();
     let open: Vec<i64> = starts
         .into_iter()
         .filter(|t| last_done.is_none_or(|d| *t > d) && !left_out(*t) && !done(*t))
         .collect();
     let due_of = |t: i64| {
         let view = occurrence_view(v, &clock.write(t));
-        view["due"].as_str().and_then(|d| clock.read(d)).unwrap_or(t)
+        view["due"]
+            .as_str()
+            .and_then(|d| clock.read(d))
+            .unwrap_or(t)
     };
-    let at = open.iter().rev().find(|t| due_of(**t) <= now).or(open.first()).copied()?;
+    let at = open
+        .iter()
+        .rev()
+        .find(|t| due_of(**t) <= now)
+        .or(open.first())
+        .copied()?;
     let key = clock.write(at);
     let view = occurrence_view(v, &key);
     Some((key, view))
@@ -2616,7 +3088,11 @@ fn next_occurrence(v: &Value, now: i64) -> Option<(String, Value)> {
 fn jmap_task(v: &Value, lists: &[JmapTaskList], now: i64) -> Option<JmapTask> {
     let id = v["id"].as_str()?.to_owned();
     let ids = task_lists_of(v);
-    let list = lists.iter().find(|l| l.shown && ids.contains(&l.id))?.id.clone();
+    let list = lists
+        .iter()
+        .find(|l| l.shown && ids.contains(&l.id))?
+        .id
+        .clone();
     let (view, occurrence) = match task_rule(v) {
         Some(rule) => {
             let (_, view) = next_occurrence(v, now)?;
@@ -2624,7 +3100,9 @@ fn jmap_task(v: &Value, lists: &[JmapTaskList], now: i64) -> Option<JmapTask> {
                 TaskClock::Zone(z) => Some(z),
                 _ => None,
             };
-            let at = view["start"].as_str().and_then(|s| TaskClock::of(v).read(s));
+            let at = view["start"]
+                .as_str()
+                .and_then(|s| TaskClock::of(v).read(s));
             (view, Some((rrule(rule, zone).unwrap_or_default(), at)))
         }
         None => (v.clone(), None),
@@ -2643,16 +3121,30 @@ fn jmap_task(v: &Value, lists: &[JmapTaskList], now: i64) -> Option<JmapTask> {
     }
     let due = (event.start != 0).then_some(event.start);
     event.alarms = task_alarms(&view, lists, due);
-    Some(JmapTask { list, event, version: event_version(v), id })
+    Some(JmapTask {
+        list,
+        event,
+        version: event_version(v),
+        id,
+    })
 }
 /// The tasks still to do in the lists shown, as at `now`: those needing
 /// action or under way (§4.8.1 `progress`), and the Task state they were
 /// read in, for `task_changes` later.
-pub fn open_tasks(s: &Session, lists: &[JmapTaskList], now: i64) -> Result<(Vec<JmapTask>, String)> {
+pub fn open_tasks(
+    s: &Session,
+    lists: &[JmapTaskList],
+    now: i64,
+) -> Result<(Vec<JmapTask>, String)> {
     let Some(account) = s.tasks_account() else {
         return Ok((Vec::new(), String::new()));
     };
-    let ids = match query_all(s, "Task/query", account, json!({ "progress": ["needs-action", "in-process"] })) {
+    let ids = match query_all(
+        s,
+        "Task/query",
+        account,
+        json!({ "progress": ["needs-action", "in-process"] }),
+    ) {
         // A server that can't filter by progress: every task, sorted here.
         Err(e) if refused(&e, "unsupportedFilter") || refused(&e, "invalidArguments") => {
             query_all(s, "Task/query", account, Value::Null)?
@@ -2665,7 +3157,13 @@ pub fn open_tasks(s: &Session, lists: &[JmapTaskList], now: i64) -> Result<(Vec<
         let v = s.call_one("Task/get", json!({ "accountId": account, "ids": [] }))?;
         state = v["state"].as_str().unwrap_or_default().to_owned();
     }
-    Ok((found.iter().filter_map(|v| jmap_task(v, lists, now)).collect(), state))
+    Ok((
+        found
+            .iter()
+            .filter_map(|v| jmap_task(v, lists, now))
+            .collect(),
+        state,
+    ))
 }
 /// Tasks still to do that changed, ids gone, and the new Task state.
 pub type TaskChanges = (Vec<JmapTask>, Vec<String>, String);
@@ -2687,20 +3185,31 @@ pub fn completed_tasks(s: &Session, lists: &[JmapTaskList], since: i64) -> Resul
         s.call_one("Task/query", args)
     };
     let v = match query(true) {
-        Err(e) if refused(&e, "unsupportedSort") || refused(&e, "invalidArguments") => query(false)?,
+        Err(e) if refused(&e, "unsupportedSort") || refused(&e, "invalidArguments") => {
+            query(false)?
+        }
         other => other?,
     };
-    let ids: Vec<String> = v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_owned)).collect();
+    let ids: Vec<String> = v["ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| i.as_str().map(str::to_owned))
+        .collect();
     let (found, _) = get_all(s, "Task/get", account, &ids)?;
     let mut out = Vec::new();
     for v in &found {
         let Some(id) = v["id"].as_str() else { continue };
         let task_ids = task_lists_of(v);
-        let Some(list) = lists.iter().find(|l| l.shown && task_ids.contains(&l.id)) else { continue };
+        let Some(list) = lists.iter().find(|l| l.shown && task_ids.contains(&l.id)) else {
+            continue;
+        };
         if task_rule(v).is_some() {
             continue;
         }
-        let Some(mut event) = from_jstask(v) else { continue };
+        let Some(mut event) = from_jstask(v) else {
+            continue;
+        };
         event.completed_at = v["updated"]
             .as_str()
             .and_then(|u| DateTime::parse_from_rfc3339(u).ok())
@@ -2711,7 +3220,12 @@ pub fn completed_tasks(s: &Session, lists: &[JmapTaskList], since: i64) -> Resul
         if event.uid.is_empty() {
             event.uid = id.to_owned();
         }
-        out.push(JmapTask { list: list.id.clone(), event, version: event_version(v), id: id.to_owned() });
+        out.push(JmapTask {
+            list: list.id.clone(),
+            event,
+            version: event_version(v),
+            id: id.to_owned(),
+        });
     }
     out.sort_by_key(|t| std::cmp::Reverse(t.event.completed_at));
     Ok(out)
@@ -2727,12 +3241,19 @@ pub fn task_changes(
     again: &[String],
     now: i64,
 ) -> Result<Option<TaskChanges>> {
-    let account = s.tasks_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let account = s
+        .tasks_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
     let Some(changed) = changes(s, "Task/changes", account, since)? else {
         return Ok(None);
     };
     let mut ids = changed.changed;
-    ids.extend(again.iter().filter(|i| !changed.destroyed.contains(i)).cloned());
+    ids.extend(
+        again
+            .iter()
+            .filter(|i| !changed.destroyed.contains(i))
+            .cloned(),
+    );
     ids.sort();
     ids.dedup();
     let (found, _) = get_all(s, "Task/get", account, &ids)?;
@@ -2746,12 +3267,17 @@ pub fn task_changes(
         }
     }
     // Asked for but no longer there.
-    gone.extend(ids.into_iter().filter(|i| !found.iter().any(|v| v["id"] == i.as_str())));
+    gone.extend(
+        ids.into_iter()
+            .filter(|i| !found.iter().any(|v| v["id"] == i.as_str())),
+    );
     Ok(Some((open, gone, changed.state)))
 }
 /// A task's version on the server now (as an event's), by id.
 pub fn task_version_of(s: &Session, id: &str) -> Result<String> {
-    let account = s.tasks_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let account = s
+        .tasks_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
     let (list, _) = get_all(s, "Task/get", account, &[id.to_owned()])?;
     Ok(list.first().map(event_version).unwrap_or_default())
 }
@@ -2766,13 +3292,18 @@ fn occurrence_patch(task: &ical::Event, current: &Value, at: i64) -> Map<String,
     let view = occurrence_view(current, &key);
     let mut series = Map::new();
     let changes = to_jstask(task, Some(&view));
-    let mut own: Map<String, Value> = current["recurrenceOverrides"][&key].as_object().cloned().unwrap_or_default();
+    let mut own: Map<String, Value> = current["recurrenceOverrides"][&key]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     for (k, val) in changes {
         match k.as_str() {
             // The series': the same in every occurrence, so taken out of
             // this one's override.
-            _ if matches!(k.as_str(), "title" | "description" | "priority" | "keywords" | "relatedTo" | "links")
-                || k.starts_with("links/") =>
+            _ if matches!(
+                k.as_str(),
+                "title" | "description" | "priority" | "keywords" | "relatedTo" | "links"
+            ) || k.starts_with("links/") =>
             {
                 if current[&k] != val {
                     series.insert(k.clone(), val);
@@ -2791,7 +3322,10 @@ fn occurrence_patch(task: &ical::Event, current: &Value, at: i64) -> Map<String,
         }
     }
     if current["recurrenceOverrides"].is_object() {
-        series.insert(format!("recurrenceOverrides/{}", pointer_key(&key)), Value::Object(own));
+        series.insert(
+            format!("recurrenceOverrides/{}", pointer_key(&key)),
+            Value::Object(own),
+        );
     } else {
         series.insert("recurrenceOverrides".into(), json!({ key: own }));
     }
@@ -2802,8 +3336,16 @@ fn occurrence_patch(task: &ical::Event, current: &Value, at: i64) -> Map<String,
 /// change made elsewhere meanwhile is a `Conflict`, not overwritten. A
 /// repeating task's occurrence (`recurrence_id`) changes as
 /// `occurrence_patch` says.
-pub fn save_task(s: &Session, id: Option<&str>, list: &str, task: &ical::Event, in_state: Option<&str>) -> Result<String> {
-    let account = s.tasks_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+pub fn save_task(
+    s: &Session,
+    id: Option<&str>,
+    list: &str,
+    task: &ical::Event,
+    in_state: Option<&str>,
+) -> Result<String> {
+    let account = s
+        .tasks_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
     let (current, read_state) = match id {
         Some(id) => get_all(s, "Task/get", account, &[id.to_owned()])
             .map(|(list, state)| (list.into_iter().next(), state))
@@ -2815,7 +3357,10 @@ pub fn save_task(s: &Session, id: Option<&str>, list: &str, task: &ical::Event, 
         _ => to_jstask(task, current.as_ref()),
     };
     // Already in the list: its other lists stay. Else moved to it alone.
-    if !current.as_ref().is_some_and(|c| task_lists_of(c).iter().any(|l| l == list)) {
+    if !current
+        .as_ref()
+        .is_some_and(|c| task_lists_of(c).iter().any(|l| l == list))
+    {
         props.insert("taskListIds".into(), json!({ list: true }));
     }
     let args = match id {
@@ -2826,19 +3371,41 @@ pub fn save_task(s: &Session, id: Option<&str>, list: &str, task: &ical::Event, 
     let v = match (in_state.filter(|s| !s.is_empty()), id, &current) {
         (Some(version), Some(id), Some(current)) => {
             ensure!(event_version(current) == version, Conflict(CHANGED));
-            set_if_unchanged(s, "Task", account, id, version, &read_state, args, event_version, CHANGED)?
+            set_if_unchanged(
+                s,
+                "Task",
+                account,
+                id,
+                version,
+                &read_state,
+                args,
+                event_version,
+                CHANGED,
+            )?
         }
         _ => s.call_one("Task/set", args)?,
     };
-    let error = |e: &Value| e["description"].as_str().or(e["type"].as_str()).unwrap_or(t!("sync-jscal-refused")).to_owned();
+    let error = |e: &Value| {
+        e["description"]
+            .as_str()
+            .or(e["type"].as_str())
+            .unwrap_or(t!("sync-jscal-refused"))
+            .to_owned()
+    };
     if let Some(id) = id {
         if let Some(e) = v["notUpdated"].get(id) {
-            bail!(t!("sync-jscal-the-server-didnt-change-the-task", error = error(e)));
+            bail!(t!(
+                "sync-jscal-the-server-didnt-change-the-task",
+                error = error(e)
+            ));
         }
         return Ok(id.to_owned());
     }
     if let Some(e) = v["notCreated"].get("t") {
-        bail!(t!("sync-jscal-the-server-didnt-add-the-task", error = error(e)));
+        bail!(t!(
+            "sync-jscal-the-server-didnt-add-the-task",
+            error = error(e)
+        ));
     }
     Ok(v["created"]["t"]["id"]
         .as_str()
@@ -2847,7 +3414,9 @@ pub fn save_task(s: &Session, id: Option<&str>, list: &str, task: &ical::Event, 
 }
 /// Removes a task (a repeating one: the whole series).
 pub fn delete_task(s: &Session, id: &str) -> Result<()> {
-    let account = s.tasks_account().with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let account = s
+        .tasks_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
     let v = s.call_one("Task/set", json!({ "accountId": account, "destroy": [id] }))?;
     if let Some(e) = v["notDestroyed"].get(id)
         && e["type"] != "notFound"
@@ -2929,7 +3498,10 @@ mod tests {
         assert_eq!(e.exdates.len(), 1);
         // Written back, it reads the same.
         let back = from_jscalendar(&Value::Object(to_jscalendar(&e, &[]))).unwrap();
-        assert_eq!((back.start, back.end, &back.tzid), (e.start, e.end, &e.tzid));
+        assert_eq!(
+            (back.start, back.end, &back.tzid),
+            (e.start, e.end, &e.tzid)
+        );
         assert_eq!(back.recurrence, e.recurrence);
         assert_eq!(back.location, e.location);
         assert_eq!(back.attendees.len(), 2);
@@ -2942,7 +3514,11 @@ mod tests {
     /// Picacho edits is written back.
     #[test]
     fn jscalendar_tasks_read_and_write() {
-        let list = |id: &str, shown: bool| JmapTaskList { id: id.into(), shown, ..Default::default() };
+        let list = |id: &str, shown: bool| JmapTaskList {
+            id: id.into(),
+            shown,
+            ..Default::default()
+        };
         let lists = [list("hidden", false), list("l1", true), list("l2", true)];
         let v = json!({
             "@type": "Task", "id": "T1", "uid": "taxes@x", "taskListIds": { "hidden": true, "l1": true }, "title": "Taxes",
@@ -2950,22 +3526,44 @@ mod tests {
             "timeZone": "Europe/Berlin", "progress": "in-process", "priority": 1, "sequence": 2,
         });
         let t = jmap_task(&v, &lists, 0).unwrap();
-        assert_eq!((t.id.as_str(), t.list.as_str()), ("T1", "l1"), "the list shown");
-        assert!(jmap_task(&v, &[list("l1", false)], 0).is_none(), "in no list shown");
+        assert_eq!(
+            (t.id.as_str(), t.list.as_str()),
+            ("T1", "l1"),
+            "the list shown"
+        );
+        assert!(
+            jmap_task(&v, &[list("l1", false)], 0).is_none(),
+            "in no list shown"
+        );
         let e = &t.event;
         assert!(e.task && !e.completed && !e.floating);
-        assert_eq!((e.summary.as_str(), e.description.as_str(), e.sequence), ("Taxes", "Forms", 2));
+        assert_eq!(
+            (e.summary.as_str(), e.description.as_str(), e.sequence),
+            ("Taxes", "Forms", 2)
+        );
         // 17:00 in Berlin in November is 16:00 UTC: the due time, not the start.
         assert_eq!(e.start % 86_400, 16 * 3600);
         assert_eq!(e.start, e.end);
-        assert_eq!((e.tzid.as_str(), e.status.as_str()), ("Europe/Berlin", "IN-PROCESS"));
+        assert_eq!(
+            (e.tzid.as_str(), e.status.as_str()),
+            ("Europe/Berlin", "IN-PROCESS")
+        );
         // An edit: due in the task's own zone; its zone, start, priority
         // and lists left alone, and still under way.
         let mut edited = e.clone();
         edited.start += 3600;
         let patch = to_jstask(&edited, Some(&v));
         assert_eq!(patch["due"], "2026-11-30T18:00:00");
-        for kept in ["timeZone", "start", "priority", "progress", "uid", "@type", "showWithoutTime", "taskListIds"] {
+        for kept in [
+            "timeZone",
+            "start",
+            "priority",
+            "progress",
+            "uid",
+            "@type",
+            "showWithoutTime",
+            "taskListIds",
+        ] {
             assert!(!patch.contains_key(kept), "{kept} isn't sent");
         }
         // No due date: the start keeps the zone valid (§4.6).
@@ -2976,11 +3574,17 @@ mod tests {
         // Done (§7.2: with percentComplete), then open again.
         edited.completed = true;
         let done = to_jstask(&edited, Some(&v));
-        assert_eq!((&done["progress"], &done["percentComplete"]), (&json!("completed"), &json!(100)));
+        assert_eq!(
+            (&done["progress"], &done["percentComplete"]),
+            (&json!("completed"), &json!(100))
+        );
         let finished = json!({ "@type": "Task", "id": "T1", "uid": "taxes@x", "taskListIds": { "l1": true }, "progress": "completed", "percentComplete": 100 });
         edited.completed = false;
         let reopened = to_jstask(&edited, Some(&finished));
-        assert_eq!((&reopened["progress"], &reopened["percentComplete"]), (&json!("needs-action"), &Value::Null));
+        assert_eq!(
+            (&reopened["progress"], &reopened["percentComplete"]),
+            (&json!("needs-action"), &Value::Null)
+        );
         // A due date removed with neither start nor any other time: the
         // zone and the alerts needing a time go too (§4.6, §5).
         let due_only = json!({ "@type": "Task", "id": "T4", "uid": "d@x", "taskListIds": { "l1": true }, "due": "2026-11-30T17:00:00",
@@ -2991,14 +3595,26 @@ mod tests {
         let mut none = from_jstask(&due_only).unwrap();
         none.start = 0;
         let patch = to_jstask(&none, Some(&due_only));
-        assert_eq!((&patch["due"], &patch["timeZone"]), (&Value::Null, &Value::Null));
+        assert_eq!(
+            (&patch["due"], &patch["timeZone"]),
+            (&Value::Null, &Value::Null)
+        );
         assert_eq!(patch.get("alerts/before~1due"), Some(&Value::Null));
-        assert!(!patch.keys().any(|k| k == "alerts/at"), "an absolute alert stays");
+        assert!(
+            !patch.keys().any(|k| k == "alerts/at"),
+            "an absolute alert stays"
+        );
         // No due date; a date alone.
         let v = json!({ "@type": "Task", "id": "T2", "taskListIds": { "l2": true }, "title": "Someday" });
         let t = jmap_task(&v, &lists, 0).unwrap();
-        assert_eq!((t.event.start, t.event.uid.as_str(), t.list.as_str()), (0, "T2", "l2"));
-        assert!(!to_jstask(&t.event, Some(&v)).contains_key("due"), "nothing to remove");
+        assert_eq!(
+            (t.event.start, t.event.uid.as_str(), t.list.as_str()),
+            (0, "T2", "l2")
+        );
+        assert!(
+            !to_jstask(&t.event, Some(&v)).contains_key("due"),
+            "nothing to remove"
+        );
         let v = json!({ "@type": "Task", "id": "T3", "uid": "d@x", "taskListIds": { "l1": true }, "due": "2026-12-24T00:00:00", "showWithoutTime": true });
         let t = jmap_task(&v, &lists, 0).unwrap();
         assert!(t.event.all_day);
@@ -3008,15 +3624,31 @@ mod tests {
         let v = json!({ "@type": "Task", "id": "T5", "uid": "f@x", "taskListIds": { "l1": true }, "due": "2026-12-01T09:00:00" });
         let t = jmap_task(&v, &lists, 0).unwrap();
         assert!(t.event.floating);
-        let local = DateTime::from_timestamp(t.event.start, 0).unwrap().with_timezone(&chrono::Local);
-        assert_eq!(local.format("%Y-%m-%dT%H:%M:%S").to_string(), "2026-12-01T09:00:00");
+        let local = DateTime::from_timestamp(t.event.start, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local);
+        assert_eq!(
+            local.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            "2026-12-01T09:00:00"
+        );
         let patch = to_jstask(&t.event, Some(&v));
         assert_eq!(patch["due"], "2026-12-01T09:00:00");
         assert!(!patch.contains_key("timeZone"));
         // New: due in UTC; nothing the server sets itself.
-        let new = ical::Event { uid: "n@x".into(), summary: "New".into(), start: 4_100_000_000, end: 4_100_000_000, task: true, utc: true, ..Default::default() };
+        let new = ical::Event {
+            uid: "n@x".into(),
+            summary: "New".into(),
+            start: 4_100_000_000,
+            end: 4_100_000_000,
+            task: true,
+            utc: true,
+            ..Default::default()
+        };
         let made = to_jstask(&new, None);
-        assert_eq!((&made["@type"], &made["timeZone"]), (&json!("Task"), &json!("Etc/UTC")));
+        assert_eq!(
+            (&made["@type"], &made["timeZone"]),
+            (&json!("Task"), &json!("Etc/UTC"))
+        );
         for absent in ["progress", "description", "showWithoutTime"] {
             assert!(!made.contains_key(absent), "{absent}");
         }
@@ -3028,7 +3660,11 @@ mod tests {
     #[test]
     fn repeating_tasks_are_done_one_occurrence_at_a_time() {
         let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().timestamp();
-        let lists = [JmapTaskList { id: "l1".into(), shown: true, ..Default::default() }];
+        let lists = [JmapTaskList {
+            id: "l1".into(),
+            shown: true,
+            ..Default::default()
+        }];
         let mut v = json!({
             "@type": "Task", "id": "T1", "uid": "bins@x", "taskListIds": { "l1": true }, "title": "Bins",
             "start": "2026-11-02T09:00:00", "due": "2026-11-02T17:00:00", "timeZone": "Etc/UTC",
@@ -3037,14 +3673,24 @@ mod tests {
         // None done: the latest due by now (16th), not the first missed.
         let t = jmap_task(&v, &lists, at("2026-11-20T12:00:00Z")).unwrap();
         assert_eq!(t.event.recurrence_id, Some(at("2026-11-16T09:00:00Z")));
-        assert_eq!(t.event.start, at("2026-11-16T17:00:00Z"), "due as long after its start as the series'");
+        assert_eq!(
+            t.event.start,
+            at("2026-11-16T17:00:00Z"),
+            "due as long after its start as the series'"
+        );
         assert_eq!(t.event.recurrence, "FREQ=WEEKLY");
         // Done: only that occurrence, in an override of its own.
         let mut done = t.event.clone();
         done.completed = true;
         let patch = occurrence_patch(&done, &v, t.event.recurrence_id.unwrap());
-        assert_eq!(patch["recurrenceOverrides"], json!({ "2026-11-16T09:00:00": { "progress": "completed", "percentComplete": 100 } }));
-        assert!(!patch.contains_key("title") && !patch.contains_key("progress"), "{patch:?}");
+        assert_eq!(
+            patch["recurrenceOverrides"],
+            json!({ "2026-11-16T09:00:00": { "progress": "completed", "percentComplete": 100 } })
+        );
+        assert!(
+            !patch.contains_key("title") && !patch.contains_key("progress"),
+            "{patch:?}"
+        );
         v["recurrenceOverrides"] = patch["recurrenceOverrides"].clone();
         // Then the next, though not yet due; one left out is skipped.
         v["recurrenceOverrides"]["2026-11-23T09:00:00"] = json!({ "excluded": true });
@@ -3057,10 +3703,19 @@ mod tests {
         moved.start += 3600;
         let patch = occurrence_patch(&moved, &v, t.event.recurrence_id.unwrap());
         assert_eq!(patch["title"], "Recycling");
-        assert_eq!(patch["recurrenceOverrides/2026-11-30T09:00:00"], json!({ "due": "2026-11-30T18:00:00" }));
+        assert_eq!(
+            patch["recurrenceOverrides/2026-11-30T09:00:00"],
+            json!({ "due": "2026-11-30T18:00:00" })
+        );
         // An occurrence's own title is shown.
         v["recurrenceOverrides"]["2026-11-30T09:00:00"] = json!({ "title": "Bins and glass" });
-        assert_eq!(jmap_task(&v, &lists, at("2026-11-20T12:00:00Z")).unwrap().event.summary, "Bins and glass");
+        assert_eq!(
+            jmap_task(&v, &lists, at("2026-11-20T12:00:00Z"))
+                .unwrap()
+                .event
+                .summary,
+            "Bins and glass"
+        );
         // Every occurrence done (a count of two): none to do.
         v["recurrenceRule"]["count"] = json!(2);
         v["recurrenceOverrides"] = json!({ "2026-11-09T09:00:00": { "progress": "completed" } });
@@ -3115,7 +3770,12 @@ mod tests {
         e.alarms.sort();
         assert_eq!(e.alarms, [-300, 600]);
         let written = Value::Object(to_jscalendar(&e, &[]));
-        let mut offsets: Vec<&str> = written["alerts"].as_object().unwrap().values().map(|a| a["trigger"]["offset"].as_str().unwrap()).collect();
+        let mut offsets: Vec<&str> = written["alerts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|a| a["trigger"]["offset"].as_str().unwrap())
+            .collect();
         offsets.sort();
         assert_eq!(offsets, ["-PT10M", "PT5M"]);
     }
@@ -3161,12 +3821,23 @@ mod tests {
         assert_eq!(p["recurrenceRules"][0]["firstDayOfWeek"], "mo");
         assert_eq!(p["recurrenceRules"][1]["frequency"], "monthly");
         // The override's own alert.
-        assert_eq!(p["recurrenceOverrides"]["2026-12-01T10:00:00"]["alerts"]["x"]["trigger"]["@type"], "AbsoluteTrigger");
+        assert_eq!(
+            p["recurrenceOverrides"]["2026-12-01T10:00:00"]["alerts"]["x"]["trigger"]["@type"],
+            "AbsoluteTrigger"
+        );
         // The email alert stays; the reminder keeps its entry.
         assert_eq!(p["alerts"]["mail"]["action"], "email");
         assert_eq!(p["alerts"]["mine"]["acknowledged"], "2026-11-24T08:50:00Z");
         // Not modelled at all: not sent, so the server keeps them.
-        for k in ["virtualLocations", "privacy", "color", "keywords", "links", "localizations", "timeZones"] {
+        for k in [
+            "virtualLocations",
+            "privacy",
+            "color",
+            "keywords",
+            "links",
+            "localizations",
+            "timeZones",
+        ] {
             assert!(p.get(k).is_none(), "{k} isn't sent");
         }
         // A reminder removed goes; the email one stays.
@@ -3201,14 +3872,26 @@ mod tests {
         edited.note = "Met in Paris".into();
         let patch = to_jscontact(&edited, Some(&v));
         assert_eq!(patch["notes"]["n"]["note"], "Met in Paris");
-        for k in ["version", "emails", "phones", "name", "titles", "nicknames", "example.com:custom", "localizations"] {
+        for k in [
+            "version",
+            "emails",
+            "phones",
+            "name",
+            "titles",
+            "nicknames",
+            "example.com:custom",
+            "localizations",
+        ] {
             assert!(!patch.contains_key(k), "{k} isn't sent: {patch:?}");
         }
         // The name changes: its localizations go, the title's stay.
         let mut renamed = card.clone();
         renamed.name = "Sophie Martin".into();
         let patch = to_jscontact(&renamed, Some(&v));
-        assert_eq!(patch["localizations"], json!({ "fr": { "titles/t/name": "Chercheuse" } }));
+        assert_eq!(
+            patch["localizations"],
+            json!({ "fr": { "titles/t/name": "Chercheuse" } })
+        );
         // A new card says its version.
         assert_eq!(to_jscontact(&card, None)["version"], "1.0");
     }
@@ -3256,32 +3939,65 @@ mod tests {
             "links": { "k1": { "@type": "Link", "href": "https://example.org/a" } },
         });
         let e = from_jstask(&v).unwrap();
-        assert_eq!((e.priority, e.parent.as_str(), e.url.as_str()), (3, "taxes@x", "https://example.org/a"));
+        assert_eq!(
+            (e.priority, e.parent.as_str(), e.url.as_str()),
+            (3, "taxes@x", "https://example.org/a")
+        );
         assert_eq!(e.categories, ["home", "money"]);
         // Unchanged: none of them is sent.
         let same = to_jstask(&e, Some(&v));
         for k in ["priority", "keywords", "relatedTo", "links"] {
-            assert!(!same.keys().any(|p| p.starts_with(k)), "{k} isn't sent: {same:?}");
+            assert!(
+                !same.keys().any(|p| p.starts_with(k)),
+                "{k} isn't sent: {same:?}"
+            );
         }
         // Changed: priority and tags as they are now; the parent gone, the
         // other relation kept; the link changed where it is.
-        let changed = ical::Event { priority: 0, categories: vec!["work".into()], parent: String::new(), url: "mid:m@x".into(), ..e.clone() };
+        let changed = ical::Event {
+            priority: 0,
+            categories: vec!["work".into()],
+            parent: String::new(),
+            url: "mid:m@x".into(),
+            ..e.clone()
+        };
         let p = to_jstask(&changed, Some(&v));
         assert_eq!(p["priority"], json!(0));
         assert_eq!(p["keywords"], json!({ "work": true }));
-        assert_eq!(p["relatedTo"], json!({ "s@x": { "@type": "Relation", "relation": { "next": true } } }));
+        assert_eq!(
+            p["relatedTo"],
+            json!({ "s@x": { "@type": "Relation", "relation": { "next": true } } })
+        );
         assert_eq!(p["links/k1"], json!({ "@type": "Link", "href": "mid:m@x" }));
         // A new task with them: whole.
-        let new = ical::Event { uid: "n@x".into(), summary: "Call".into(), task: true, priority: 1, parent: "p@x".into(), url: "mid:m@x".into(), categories: vec!["a".into()], ..Default::default() };
+        let new = ical::Event {
+            uid: "n@x".into(),
+            summary: "Call".into(),
+            task: true,
+            priority: 1,
+            parent: "p@x".into(),
+            url: "mid:m@x".into(),
+            categories: vec!["a".into()],
+            ..Default::default()
+        };
         let p = to_jstask(&new, None);
         assert_eq!(p["priority"], json!(1));
         assert_eq!(p["keywords"], json!({ "a": true }));
         assert_eq!(p["relatedTo"]["p@x"]["relation"]["parent"], json!(true));
         assert_eq!(p["links"]["picacho"]["href"], json!("mid:m@x"));
         let back = from_jstask(&Value::Object(p)).unwrap();
-        assert_eq!((back.priority, back.parent.as_str(), back.url.as_str()), (1, "p@x", "mid:m@x"));
+        assert_eq!(
+            (back.priority, back.parent.as_str(), back.url.as_str()),
+            (1, "p@x", "mid:m@x")
+        );
         // A link taken off: gone from its place.
-        let unlinked = to_jstask(&ical::Event { url: String::new(), ..e.clone() }, Some(&v));
+        let unlinked = to_jstask(
+            &ical::Event {
+                url: String::new(),
+                ..e.clone()
+            },
+            Some(&v),
+        );
         assert_eq!(unlinked["links/k1"], Value::Null);
     }
 }

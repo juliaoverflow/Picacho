@@ -44,14 +44,45 @@ pub fn set_hides_contents(store: &Store, on: bool) -> Result<()> {
     Ok(())
 }
 
-/// Loads the setting for `hiding`, once a store is open.
+/// Loads the setting for `hiding`, once a store is open, and whether the
+/// lock is on for `lock_on`.
 pub fn load_hiding(store: &Store) {
     HIDING.store(hides_contents(store), Ordering::Relaxed);
+    LOCK_ON.store(LockSettings::load(store).enabled(), Ordering::Relaxed);
+}
+
+/// Whether the app lock is on, as last loaded or saved, for notifications,
+/// which are shown without a store at hand.
+static LOCK_ON: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app lock is on, as last loaded (`load_hiding`) or saved:
+/// notifications then offer no buttons that change mail unseen.
+pub fn lock_on() -> bool {
+    LOCK_ON.load(Ordering::Relaxed)
 }
 
 /// Whether notifications leave out what mail says, as last loaded.
 pub fn hiding() -> bool {
     HIDING.load(Ordering::Relaxed)
+}
+
+/// Whether this process's window is unlocked: false until the lock screen
+/// is passed (or there is no lock), and again from when it locks. A process
+/// with no window (the background checks) never unlocks.
+static UNLOCKED: AtomicBool = AtomicBool::new(false);
+
+/// Records the window's lock as locked or not (the display's lock screen).
+pub fn set_locked(locked: bool) {
+    UNLOCKED.store(!locked, Ordering::Release);
+}
+
+/// Whether what's behind the lock must stay there now: the lock is on and
+/// this process's window hasn't been unlocked (or has locked again). For
+/// what answers other programs (the desktop's search), which mustn't
+/// show mail the lock screen hides.
+#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
+pub fn locked_now(store: &Store) -> bool {
+    !UNLOCKED.load(Ordering::Acquire) && LockSettings::load(store).enabled()
 }
 
 /// The shortest passcode.
@@ -104,9 +135,12 @@ impl LockSettings {
         if self.passcode.is_none() {
             store.remove_preference(PREFERENCE)?;
             store.remove_preference(FAILURES)?;
+            LOCK_ON.store(false, Ordering::Relaxed);
             return Ok(());
         }
-        store.set_preference(PREFERENCE, &serde_json::to_string(self)?)
+        store.set_preference(PREFERENCE, &serde_json::to_string(self)?)?;
+        LOCK_ON.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn enabled(&self) -> bool {
@@ -183,7 +217,10 @@ impl PasscodeHash {
 /// Why `passcode` can't be a passcode, if it can't.
 pub fn check_passcode(passcode: &str) -> Result<()> {
     if passcode.chars().count() < MIN_PASSCODE {
-        bail!(t!("manage-applock-a-passcode-needs-at-least-characters", min_passcode = MIN_PASSCODE));
+        bail!(t!(
+            "manage-applock-a-passcode-needs-at-least-characters",
+            min_passcode = MIN_PASSCODE
+        ));
     }
     if passcode.trim() != passcode {
         bail!(t!("manage-applock-a-passcode-cant-begin-or-end"));

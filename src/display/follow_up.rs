@@ -49,7 +49,9 @@ impl MailApp {
             .into_iter()
             .filter_map(|a| self.follow_ups.get(a))
             .flatten()
-            .fold((0, 0), |(all, over), f| (all + 1, over + usize::from(f.overdue(now))))
+            .fold((0, 0), |(all, over), f| {
+                (all + 1, over + usize::from(f.overdue(now)))
+            })
     }
     /// The (account, Message-ID)s the open Waiting For lists.
     pub(super) fn waited_on(&self) -> HashSet<(String, String)> {
@@ -95,7 +97,9 @@ impl MailApp {
                 for (a, replies, revision) in jobs {
                     // Nothing waited on here: only what another computer
                     // may have shared (now and then) is read.
-                    let check = if b.follow_ups(&a.id).is_empty() && !b.sync_follow_ups(&a, false).unwrap_or(false) {
+                    let check = if b.follow_ups(&a.id).is_empty()
+                        && !b.sync_follow_ups(&a, false).unwrap_or(false)
+                    {
                         FollowUpCheck::default()
                     } else {
                         b.check_follow_ups_online(&a, replies)?
@@ -143,11 +147,18 @@ impl MailApp {
                     [] => {}
                     // A notice has no Show code to click.
                     [one] => this.notice(
-                        t!("follow-up-no-reply-yet-to", subject = this.hide_codes_in(&one.subject)),
+                        t!(
+                            "follow-up-no-reply-yet-to",
+                            subject = this.hide_codes_in(&one.subject)
+                        ),
                         false,
                         cx,
                     ),
-                    many => this.notice(t!("follow-up-messages-without-a-reply", count = many.len()), false, cx),
+                    many => this.notice(
+                        t!("follow-up-messages-without-a-reply", count = many.len()),
+                        false,
+                        cx,
+                    ),
                 }
                 if due.is_empty() {
                     match replied.as_slice() {
@@ -161,7 +172,9 @@ impl MailApp {
                             false,
                             cx,
                         ),
-                        many => this.notice(t!("follow-up-replies-came", count = many.len()), false, cx),
+                        many => {
+                            this.notice(t!("follow-up-replies-came", count = many.len()), false, cx)
+                        }
                     }
                 }
                 if changed {
@@ -200,8 +213,9 @@ impl MailApp {
         let parser = self.when.clone();
         let mobile = self.mobile.on;
         let picker = cx.new(|cx| {
-            let picker = DateTimePicker::new("follow-up", t!("follow-up-remind-me"), presets, colors)
-                .phone(mobile);
+            let picker =
+                DateTimePicker::new("follow-up", t!("follow-up-remind-me"), presets, colors)
+                    .phone(mobile);
             let picker = match due {
                 Some(at) => picker.at(at),
                 None => picker,
@@ -256,7 +270,12 @@ impl MailApp {
         );
     }
     /// Stops waiting for a reply to a sent message.
-    pub(super) fn stop_waiting(&mut self, account: String, message_id: String, cx: &mut Context<Self>) {
+    pub(super) fn stop_waiting(
+        &mut self,
+        account: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
         // Gone from the list at once.
         if let Some(list) = self.follow_ups.get_mut(&account) {
             list.retain(|f| f.message_id != message_id.trim());
@@ -307,7 +326,11 @@ impl MailApp {
         let again = self
             .button(
                 "remind-again",
-                if overdue { t!("follow-up-remind-me-again") } else { t!("follow-up-change-reminder") },
+                if overdue {
+                    t!("follow-up-remind-me-again")
+                } else {
+                    t!("follow-up-change-reminder")
+                },
                 "clock",
                 Action::FollowUpMenu(m.id.clone()),
                 false,
@@ -332,7 +355,10 @@ impl MailApp {
         }
         let when = crate::manage::composing::describe_later(f.due, now);
         let text = if overdue {
-            t!("follow-up-no-reply-since", sent = describe_since(f.sent, now))
+            t!(
+                "follow-up-no-reply-since",
+                sent = describe_since(f.sent, now)
+            )
         } else {
             t!("follow-up-waiting-reminds-you", when = when)
         };
@@ -411,7 +437,11 @@ impl MailApp {
                 .when(active, |d| d.bg(rgb(c.soft)))
                 .hover(move |s| s.bg(rgb(if active { c.soft } else { c.surface })))
                 .text_color(rgb(if active { c.text } else { c.muted }))
-                .child(icon_el("waiting", 16., if active { c.accent } else { c.muted }))
+                .child(icon_el(
+                    "waiting",
+                    16.,
+                    if active { c.accent } else { c.muted },
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -431,7 +461,11 @@ impl MailApp {
                         div()
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(if overdue > 0 || active { c.accent } else { c.muted }))
+                            .text_color(rgb(if overdue > 0 || active {
+                                c.accent
+                            } else {
+                                c.muted
+                            }))
                             .child(fmt_count(if overdue > 0 { overdue } else { all })),
                     )
                 })
@@ -446,15 +480,25 @@ impl MailApp {
         if all == 0 && !active {
             return None;
         }
-        Some(self.rail_button(
-            format!("rail-{id}-waiting"),
-            t!("follow-up-waiting-for").into(),
-            icon_el("waiting", 17., if active || overdue > 0 { c.accent } else { c.muted })
+        Some(
+            self.rail_button(
+                format!("rail-{id}-waiting"),
+                t!("follow-up-waiting-for").into(),
+                icon_el(
+                    "waiting",
+                    17.,
+                    if active || overdue > 0 {
+                        c.accent
+                    } else {
+                        c.muted
+                    },
+                )
                 .into_any_element(),
-            active,
-            Action::OpenWaiting(id.to_owned()),
-            cx,
-        ))
+                active,
+                Action::OpenWaiting(id.to_owned()),
+                cx,
+            ),
+        )
     }
 }
 
@@ -479,7 +523,8 @@ pub(super) fn waiting_list(b: &Backend, accounts: &[String]) -> anyhow::Result<V
 /// When something was sent, as a sentence part: "today", "yesterday", "3
 /// days ago".
 fn describe_since<Tz: chrono::TimeZone>(sent: i64, now: chrono::DateTime<Tz>) -> String {
-    let Some(at) = chrono::DateTime::from_timestamp(sent, 0).map(|t| t.with_timezone(&now.timezone()))
+    let Some(at) =
+        chrono::DateTime::from_timestamp(sent, 0).map(|t| t.with_timezone(&now.timezone()))
     else {
         return String::new();
     };
@@ -499,7 +544,11 @@ mod tests {
     fn how_long_ago_it_was_sent() {
         let tz = chrono::FixedOffset::east_opt(3600).unwrap();
         let now = tz.with_ymd_and_hms(2025, 11, 19, 10, 20, 0).unwrap();
-        let at = |d: u32, h: u32| tz.with_ymd_and_hms(2025, 11, d, h, 0, 0).unwrap().timestamp();
+        let at = |d: u32, h: u32| {
+            tz.with_ymd_and_hms(2025, 11, d, h, 0, 0)
+                .unwrap()
+                .timestamp()
+        };
         assert_eq!(super::describe_since(at(19, 8), now), "today");
         assert_eq!(super::describe_since(at(18, 23), now), "yesterday");
         assert_eq!(super::describe_since(at(15, 9), now), "4 days ago");

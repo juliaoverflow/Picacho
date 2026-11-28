@@ -108,7 +108,9 @@ pub fn parse_record(text: &str) -> Option<Record> {
     }
     let mut record = Record::default();
     for tag in tags {
-        let Some((k, v)) = tag.split_once('=') else { continue };
+        let Some((k, v)) = tag.split_once('=') else {
+            continue;
+        };
         let value: String = v.chars().filter(|c| !c.is_whitespace()).collect();
         match k.trim().to_ascii_lowercase().as_str() {
             "l" => record.location = value,
@@ -147,9 +149,16 @@ pub fn record(domain: &str) -> Result<Option<(Record, String)>> {
 /// Fetches a mark certificate chain (PEM) from `url`: HTTPS, on the
 /// internet only, and small.
 pub fn fetch_certificate(url: &str) -> Result<Vec<u8>> {
-    let parsed = url::Url::parse(url).with_context(|| t!("bimi-the-certificate-address-isnt-valid"))?;
-    ensure!(parsed.scheme() == "https", t!("bimi-the-certificate-isnt-served-over-https"));
-    ensure!(!crate::sync::public_net::names_local_address(&parsed), t!("bimi-the-certificate-address-isnt-valid"));
+    let parsed =
+        url::Url::parse(url).with_context(|| t!("bimi-the-certificate-address-isnt-valid"))?;
+    ensure!(
+        parsed.scheme() == "https",
+        t!("bimi-the-certificate-isnt-served-over-https")
+    );
+    ensure!(
+        !crate::sync::public_net::reaches_inside(&parsed),
+        t!("bimi-the-certificate-address-isnt-valid")
+    );
     let client = reqwest::blocking::Client::builder()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(std::time::Duration::from_secs(10))
@@ -162,11 +171,17 @@ pub fn fetch_certificate(url: &str) -> Result<Vec<u8>> {
         .get(parsed)
         .send()
         .with_context(|| t!("bimi-couldnt-fetch-the-certificate"))?;
-    ensure!(response.status().is_success(), t!("bimi-couldnt-fetch-the-certificate"));
+    ensure!(
+        response.status().is_success(),
+        t!("bimi-couldnt-fetch-the-certificate")
+    );
     use std::io::Read as _;
     let mut bytes = Vec::new();
     response.take(MAX_CERTIFICATE + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= MAX_CERTIFICATE, t!("bimi-the-certificate-is-too-large"));
+    ensure!(
+        bytes.len() as u64 <= MAX_CERTIFICATE,
+        t!("bimi-the-certificate-is-too-large")
+    );
     Ok(bytes)
 }
 
@@ -197,9 +212,12 @@ pub fn verify(pem: &[u8], domains: &[&str], now: i64) -> Result<Mark> {
 
 fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result<Mark> {
     let roots = store_at(roots, now)?;
-    let chain = X509::stack_from_pem(pem).map_err(|_| anyhow::anyhow!(t!("bimi-the-certificate-cant-be-read")))?;
+    let chain = X509::stack_from_pem(pem)
+        .map_err(|_| anyhow::anyhow!(t!("bimi-the-certificate-cant-be-read")))?;
     let mut chain = chain.into_iter();
-    let leaf = chain.next().with_context(|| t!("bimi-the-certificate-cant-be-read"))?;
+    let leaf = chain
+        .next()
+        .with_context(|| t!("bimi-the-certificate-cant-be-read"))?;
     let rest: Vec<X509> = chain.collect();
     let mut untrusted = openssl::stack::Stack::new()?;
     for c in &rest {
@@ -209,16 +227,22 @@ fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result
     let mut context = openssl::x509::X509StoreContext::new()?;
     let checked = context.init(&roots, &leaf, &untrusted, |c| {
         let ok = c.verify_cert()?;
-        let issuer = c.chain().and_then(|chain| chain.get(1).map(|i| i.to_owned()));
+        let issuer = c
+            .chain()
+            .and_then(|chain| chain.get(1).map(|i| i.to_owned()));
         Ok((ok, c.error(), issuer))
     })?;
     let (ok, error, issuer) = checked;
     if !ok {
-        bail!(t!("bimi-the-certificate-isnt-vouched-for", error = error.error_string()));
+        bail!(t!(
+            "bimi-the-certificate-isnt-vouched-for",
+            error = error.error_string()
+        ));
     }
     let issuer = issuer.with_context(|| t!("bimi-the-certificate-cant-be-read"))?;
     let der = leaf.to_der()?;
-    let (_, parsed) = x509_parser::parse_x509_certificate(&der).map_err(|_| anyhow::anyhow!(t!("bimi-the-certificate-cant-be-read")))?;
+    let (_, parsed) = x509_parser::parse_x509_certificate(&der)
+        .map_err(|_| anyhow::anyhow!(t!("bimi-the-certificate-cant-be-read")))?;
     // For BIMI: its extended key usage names it.
     let for_bimi = parsed
         .extended_key_usage()
@@ -236,7 +260,9 @@ fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result
                 .general_names
                 .iter()
                 .filter_map(|n| match n {
-                    x509_parser::extensions::GeneralName::DNSName(d) => Some(d.trim_end_matches('.').to_ascii_lowercase()),
+                    x509_parser::extensions::GeneralName::DNSName(d) => {
+                        Some(d.trim_end_matches('.').to_ascii_lowercase())
+                    }
                     _ => None,
                 })
                 .collect()
@@ -244,16 +270,22 @@ fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result
         .unwrap_or_default();
     let names_domain = domains.iter().any(|d| {
         let d = d.to_ascii_lowercase();
-        names.iter().any(|n| *n == d || *n == format!("default._bimi.{d}"))
+        names
+            .iter()
+            .any(|n| *n == d || *n == format!("default._bimi.{d}"))
     });
-    ensure!(names_domain, t!("bimi-the-certificate-is-for-another-domain"));
+    ensure!(
+        names_domain,
+        t!("bimi-the-certificate-is-for-another-domain")
+    );
     // The logo it carries.
     let extension = parsed
         .extensions()
         .iter()
         .find(|e| e.oid.to_id_string() == LOGOTYPE)
         .with_context(|| t!("bimi-the-certificate-carries-no-logo"))?;
-    let svg = logo_of(extension.value).with_context(|| t!("bimi-the-certificate-carries-no-logo"))?;
+    let svg =
+        logo_of(extension.value).with_context(|| t!("bimi-the-certificate-carries-no-logo"))?;
     // Who holds it, and what kind of mark.
     let mut holder = String::new();
     let mut mark_type = String::new();
@@ -266,7 +298,10 @@ fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result
             holder = value;
         }
     }
-    let kind = if matches!(mark_type.trim(), "Prior Use Mark" | "Modified Registered Mark") {
+    let kind = if matches!(
+        mark_type.trim(),
+        "Prior Use Mark" | "Modified Registered Mark"
+    ) {
         MarkKind::Common
     } else {
         MarkKind::Verified
@@ -286,7 +321,9 @@ fn verify_with(pem: &[u8], domains: &[&str], now: i64, roots: &[X509]) -> Result
 pub fn logo_of(value: &[u8]) -> Option<Vec<u8>> {
     let mut found = Vec::new();
     ia5_strings(value, 0, &mut found);
-    let uri = found.into_iter().find(|s| s.to_ascii_lowercase().starts_with("data:image/svg+xml"))?;
+    let uri = found
+        .into_iter()
+        .find(|s| s.to_ascii_lowercase().starts_with("data:image/svg+xml"))?;
     let url = data_url::DataUrl::process(&uri).ok()?;
     let (bytes, _) = url.decode_to_vec().ok()?;
     if bytes.starts_with(&[0x1f, 0x8b]) {
@@ -313,10 +350,15 @@ fn ia5_strings(mut input: &[u8], depth: usize, out: &mut Vec<String>) {
             n if n < 0x80 => (n as usize, 2),
             0x81 if input.len() >= 3 => (input[2] as usize, 3),
             0x82 if input.len() >= 4 => (((input[2] as usize) << 8) | input[3] as usize, 4),
-            0x83 if input.len() >= 5 => (((input[2] as usize) << 16) | ((input[3] as usize) << 8) | input[4] as usize, 5),
+            0x83 if input.len() >= 5 => (
+                ((input[2] as usize) << 16) | ((input[3] as usize) << 8) | input[4] as usize,
+                5,
+            ),
             _ => return,
         };
-        let Some(content) = input.get(header..header + len) else { return };
+        let Some(content) = input.get(header..header + len) else {
+            return;
+        };
         if tag == 0x16 {
             if let Ok(s) = std::str::from_utf8(content) {
                 out.push(s.to_owned());
@@ -336,7 +378,16 @@ fn ia5_strings(mut input: &[u8], depth: usize, out: &mut Vec<String>) {
 /// here: nothing that runs, nothing from outside it.
 fn tiny_ps(svg: &str) -> bool {
     let lower = svg.to_ascii_lowercase();
-    let forbidden = ["<script", "<foreignobject", "<image", "<iframe", "javascript:", "@import", "url(http", "url(//"];
+    let forbidden = [
+        "<script",
+        "<foreignobject",
+        "<image",
+        "<iframe",
+        "javascript:",
+        "@import",
+        "url(http",
+        "url(//",
+    ];
     if forbidden.iter().any(|f| lower.contains(f)) {
         return false;
     }
@@ -361,7 +412,8 @@ fn tiny_ps(svg: &str) -> bool {
 /// names loaded.
 pub fn rasterize(svg: &[u8]) -> Result<Vec<u8>> {
     ensure!(svg.len() <= MAX_SVG, t!("bimi-the-logo-is-too-large"));
-    let text = std::str::from_utf8(svg).map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))?;
+    let text =
+        std::str::from_utf8(svg).map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))?;
     ensure!(tiny_ps(text), t!("bimi-the-logo-isnt-svg-tiny-ps"));
     let options = resvg::usvg::Options {
         resources_dir: None,
@@ -371,21 +423,29 @@ pub fn rasterize(svg: &[u8]) -> Result<Vec<u8>> {
         },
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_data(svg, &options).map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))?;
+    let tree = resvg::usvg::Tree::from_data(svg, &options)
+        .map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))?;
     let size = tree.size();
     let (w, h) = (size.width().max(1.), size.height().max(1.));
     let side = LOGO_SIZE as f32;
     let scale = side / w.max(h);
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(LOGO_SIZE, LOGO_SIZE).with_context(|| t!("bimi-the-logo-cant-be-drawn"))?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(LOGO_SIZE, LOGO_SIZE)
+        .with_context(|| t!("bimi-the-logo-cant-be-drawn"))?;
     let transform = resvg::tiny_skia::Transform::from_scale(scale, scale)
         .post_translate((side - w * scale) / 2., (side - h * scale) / 2.);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    pixmap.encode_png().map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))
+    pixmap
+        .encode_png()
+        .map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))
 }
 
 /// The author domain of a From header's address.
 pub fn author_domain(from: &str) -> Option<String> {
-    let address = crate::sync::smtp::recipients(from).ok()?.into_iter().next()?.1;
+    let address = crate::sync::smtp::recipients(from)
+        .ok()?
+        .into_iter()
+        .next()?
+        .1;
     let (_, domain) = address.rsplit_once('@')?;
     let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
     (!domain.is_empty()).then_some(domain)
@@ -403,7 +463,8 @@ mod tests {
 
     #[test]
     fn records_are_read_with_their_tags() {
-        let r = parse_record("v=BIMI1; l=https://a.example/logo.svg; a=https://a.example/vmc.pem;").unwrap();
+        let r = parse_record("v=BIMI1; l=https://a.example/logo.svg; a=https://a.example/vmc.pem;")
+            .unwrap();
         assert_eq!(r.location, "https://a.example/logo.svg");
         assert_eq!(r.authority, "https://a.example/vmc.pem");
         // Split TXT strings, joined with a space.
@@ -442,33 +503,53 @@ mod tests {
     fn common_mark_certificates_are_told_apart_and_expire() {
         let mark = verify(SSLCOM, &["ssl.com"], JANUARY_2026).unwrap();
         assert_eq!(mark.kind, MarkKind::Common);
-        assert!(verify(SSLCOM, &["ssl.com"], DECEMBER_2026).is_err(), "expired in June 2026");
+        assert!(
+            verify(SSLCOM, &["ssl.com"], DECEMBER_2026).is_err(),
+            "expired in June 2026"
+        );
     }
 
     #[test]
     fn a_chain_to_another_root_is_refused() {
         // Only the certificate, with its issuers left out, and no root
         // of the authorities to reach: not vouched for.
-        let only = X509::stack_from_pem(PAYPAL).unwrap().remove(0).to_pem().unwrap();
+        let only = X509::stack_from_pem(PAYPAL)
+            .unwrap()
+            .remove(0)
+            .to_pem()
+            .unwrap();
         assert!(verify_with(PAYPAL, &["paypal.com"], DECEMBER_2026, &[]).is_err());
         assert!(verify(&only, &["paypal.com"], DECEMBER_2026).is_err());
     }
 
     #[test]
     fn logos_may_not_reach_outside_themselves() {
-        assert!(tiny_ps(r##"<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>"##));
-        assert!(!tiny_ps(r##"<svg xmlns="http://www.w3.org/2000/svg"><use href="other.svg#a"/></svg>"##));
-        assert!(tiny_ps(r##"<svg xmlns="http://www.w3.org/2000/svg"><linearGradient xlink:href="#g"/></svg>"##));
-        assert!(!tiny_ps(r#"<svg><a href="https://evil.example/">x</a></svg>"#));
+        assert!(tiny_ps(
+            r##"<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>"##
+        ));
+        assert!(!tiny_ps(
+            r##"<svg xmlns="http://www.w3.org/2000/svg"><use href="other.svg#a"/></svg>"##
+        ));
+        assert!(tiny_ps(
+            r##"<svg xmlns="http://www.w3.org/2000/svg"><linearGradient xlink:href="#g"/></svg>"##
+        ));
+        assert!(!tiny_ps(
+            r#"<svg><a href="https://evil.example/">x</a></svg>"#
+        ));
         assert!(!tiny_ps(r#"<svg><script>alert(1)</script></svg>"#));
         assert!(!tiny_ps(r#"<svg><image href="file:///etc/passwd"/></svg>"#));
-        assert!(!tiny_ps(r#"<svg><style>@import url(http://x/a.css);</style></svg>"#));
+        assert!(!tiny_ps(
+            r#"<svg><style>@import url(http://x/a.css);</style></svg>"#
+        ));
         assert!(rasterize(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>"#).is_ok());
     }
 
     #[test]
     fn author_domains_come_from_the_from_address() {
-        assert_eq!(author_domain("PayPal <service@PayPal.com>").as_deref(), Some("paypal.com"));
+        assert_eq!(
+            author_domain("PayPal <service@PayPal.com>").as_deref(),
+            Some("paypal.com")
+        );
         assert_eq!(author_domain("nobody").as_deref(), None);
     }
 }

@@ -400,13 +400,21 @@ impl MailApp {
         }
     }
     fn calendar_hrefs(&self) -> Vec<String> {
-        self.workspace_calendars().into_iter().map(|(c, _)| c.href).collect()
+        self.workspace_calendars()
+            .into_iter()
+            .map(|(c, _)| c.href)
+            .collect()
     }
     /// The calendars a workspace can show, and the task lists kept apart
     /// from them (JMAP's, Microsoft To Do's, Google Tasks'): whether each
     /// is a task list.
     fn workspace_calendars(&self) -> Vec<(crate::sync::caldav::Calendar, bool)> {
-        let mut out: Vec<(crate::sync::caldav::Calendar, bool)> = self.backend.calendars().into_iter().map(|c| (c, false)).collect();
+        let mut out: Vec<(crate::sync::caldav::Calendar, bool)> = self
+            .backend
+            .calendars()
+            .into_iter()
+            .map(|c| (c, false))
+            .collect();
         for list in self.backend.task_lists() {
             if !out.iter().any(|(c, _)| c.href == list.href) {
                 out.push((list, true));
@@ -1360,7 +1368,11 @@ impl MailApp {
             ));
             if ws.calendars.is_some() {
                 for (cal, task_list) in &calendars {
-                    let name = if *task_list { t!("workspaces-task-list", name = cal.name) } else { cal.name.clone() };
+                    let name = if *task_list {
+                        t!("workspaces-task-list", name = cal.name)
+                    } else {
+                        cal.name.clone()
+                    };
                     let color = u32::from_str_radix(
                         cal.color.trim_start_matches('#').get(..6).unwrap_or(""),
                         16,

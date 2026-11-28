@@ -476,8 +476,7 @@ fn only_primary_is_announced_when_asked(cx: &mut TestAppContext) {
             ..Mail::default()
         };
         assert!(this.announces(&figma) && this.announces(&alex));
-        this.control.notifications.mode =
-            crate::manage::inbox_control::NotifyMode::PrimaryAndVips;
+        this.control.notifications.mode = crate::manage::inbox_control::NotifyMode::PrimaryAndVips;
         assert!(!this.announces(&figma));
         assert!(this.announces(&alex));
         // A code is Primary, though a quick look can't tell.
@@ -493,8 +492,7 @@ fn only_primary_is_announced_when_asked(cx: &mut TestAppContext) {
         assert!(!this.announces(&figma));
         assert!(this.announces(&alex));
         // Categories off: everything is Primary.
-        this.control.notifications.mode =
-            crate::manage::inbox_control::NotifyMode::PrimaryAndVips;
+        this.control.notifications.mode = crate::manage::inbox_control::NotifyMode::PrimaryAndVips;
         Arc::make_mut(&mut this.sorting.sorter).prefs.enabled = false;
         assert!(this.announces(&figma));
     });

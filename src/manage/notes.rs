@@ -89,7 +89,13 @@ pub(crate) fn note_data(raw: &[u8], kind: &str) -> Option<String> {
     match parsed.headers.get_first_value(NOTE_HEADER) {
         Some(marked) if !marked.trim().eq_ignore_ascii_case(kind) => return None,
         Some(_) => {}
-        None if titled(&parsed.headers.get_first_value("Subject").unwrap_or_default(), kind) => {}
+        None if titled(
+            &parsed
+                .headers
+                .get_first_value("Subject")
+                .unwrap_or_default(),
+            kind,
+        ) => {}
         None => return None,
     }
     let text = parsed.get_body().ok()?;
@@ -107,7 +113,11 @@ pub(crate) fn titled(subject: &str, kind: &str) -> bool {
 impl Backend {
     /// The account's notes of `kind` (each one's id there, and its data);
     /// `None` when it has no Picacho folder yet (nothing was ever kept).
-    pub(crate) fn read_notes(&self, a: &Account, kind: &str) -> Result<Option<Vec<(String, String)>>> {
+    pub(crate) fn read_notes(
+        &self,
+        a: &Account,
+        kind: &str,
+    ) -> Result<Option<Vec<(String, String)>>> {
         let sources = if a.imap() {
             self.read_notes_imap(a, kind)?
         } else if a.gmail_api() {
@@ -132,7 +142,13 @@ impl Backend {
     }
     /// Keeps `data` as the account's note of `kind`, in Picacho's folder
     /// (made if missing), then removes the notes `old` (by id, as read).
-    pub(crate) fn write_note(&self, a: &Account, kind: &str, data: &str, old: &[String]) -> Result<()> {
+    pub(crate) fn write_note(
+        &self,
+        a: &Account,
+        kind: &str,
+        data: &str,
+        old: &[String],
+    ) -> Result<()> {
         let raw = note_message(kind, &a.email, data);
         if a.imap() {
             self.write_note_imap(a, &raw, old)
@@ -172,7 +188,9 @@ impl Backend {
             if uids.is_empty() {
                 return Ok(Some(Vec::new()));
             }
-            let fetched = c.session.uid_fetch(uid_ranges(&uids), "(UID BODY.PEEK[])")?;
+            let fetched = c
+                .session
+                .uid_fetch(uid_ranges(&uids), "(UID BODY.PEEK[])")?;
             Ok(Some(
                 fetched
                     .iter()
@@ -217,7 +235,10 @@ mod tests {
         let read = note_data(&raw, "follow-ups").unwrap();
         assert!(read.is_ascii());
         let back: serde_json::Value = serde_json::from_str(&read).unwrap();
-        assert_eq!(back, serde_json::from_str::<serde_json::Value>(data).unwrap());
+        assert_eq!(
+            back,
+            serde_json::from_str::<serde_json::Value>(data).unwrap()
+        );
         let data = read.as_str();
         assert_eq!(note_data(&raw, "snoozed"), None);
         let parsed = mailparse::parse_mail(&raw).unwrap();
@@ -225,12 +246,26 @@ mod tests {
         let subject = parsed.headers.get_first_value("Subject").unwrap();
         assert!(titled(&subject, "follow-ups"));
         // Its own sender, and marked automatic: never taken for a reply.
-        assert_eq!(parsed.headers.get_first_value("Auto-Submitted").as_deref(), Some("auto-generated"));
+        assert_eq!(
+            parsed.headers.get_first_value("Auto-Submitted").as_deref(),
+            Some("auto-generated")
+        );
         // Ordinary mail isn't a note.
-        assert_eq!(note_data(b"Subject: Picacho: follow-up reminders\r\n\r\nhello", "follow-ups"), None);
+        assert_eq!(
+            note_data(
+                b"Subject: Picacho: follow-up reminders\r\n\r\nhello",
+                "follow-ups"
+            ),
+            None
+        );
         // Rebuilt from its parts, without its mark: still read, by its title.
-        let rebuilt = format!("From: me@example.com\r\nSubject: Picacho: follow-up reminders\r\n\r\nText.\r\n\r\n{BEGIN}\r\n{data}\r\n{END}\r\n");
-        assert_eq!(note_data(rebuilt.as_bytes(), "follow-ups").as_deref(), Some(data));
+        let rebuilt = format!(
+            "From: me@example.com\r\nSubject: Picacho: follow-up reminders\r\n\r\nText.\r\n\r\n{BEGIN}\r\n{data}\r\n{END}\r\n"
+        );
+        assert_eq!(
+            note_data(rebuilt.as_bytes(), "follow-ups").as_deref(),
+            Some(data)
+        );
         let other = rebuilt.replace("follow-up reminders", "something else");
         assert_eq!(note_data(other.as_bytes(), "follow-ups"), None);
     }

@@ -84,17 +84,32 @@ fn ical_time(name: &str, v: &Value) -> Option<String> {
         return Some(format!("{name};VALUE=DATE:{}", date.replace('-', "")));
     }
     let at = chrono::DateTime::parse_from_rfc3339(v["dateTime"].as_str()?).ok()?;
-    if let Some(zone) = v["timeZone"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
-        return Some(format!("{name};TZID={zone}:{}", at.with_timezone(&zone).format("%Y%m%dT%H%M%S")));
+    if let Some(zone) = v["timeZone"]
+        .as_str()
+        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+    {
+        return Some(format!(
+            "{name};TZID={zone}:{}",
+            at.with_timezone(&zone).format("%Y%m%dT%H%M%S")
+        ));
     }
-    Some(format!("{name}:{}", at.with_timezone(&chrono::Utc).format("%Y%m%dT%H%M%SZ")))
+    Some(format!(
+        "{name}:{}",
+        at.with_timezone(&chrono::Utc).format("%Y%m%dT%H%M%SZ")
+    ))
 }
 
 /// A Google time as Unix seconds, read as `ical_time` writes it.
 fn unix_of(v: &Value) -> Option<i64> {
     let line = ical_time("DTSTART", v)?;
-    let text = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n{line}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
-    ical::parse(&text).events.into_iter().next().map(|e| e.start)
+    let text = format!(
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n{line}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    ical::parse(&text)
+        .events
+        .into_iter()
+        .next()
+        .map(|e| e.start)
 }
 
 fn partstat(response: &str) -> &'static str {
@@ -119,10 +134,16 @@ fn person(name: &str, v: &Value, with_status: bool) -> String {
     let mut line = name.to_owned();
     let display = text(&v["displayName"]);
     if !display.is_empty() {
-        line.push_str(&format!(";CN=\"{}\"", display.replace(['"', '\r', '\n'], "")));
+        line.push_str(&format!(
+            ";CN=\"{}\"",
+            display.replace(['"', '\r', '\n'], "")
+        ));
     }
     if with_status {
-        line.push_str(&format!(";PARTSTAT={}", partstat(v["responseStatus"].as_str().unwrap_or_default())));
+        line.push_str(&format!(
+            ";PARTSTAT={}",
+            partstat(v["responseStatus"].as_str().unwrap_or_default())
+        ));
     }
     let email = text(&v["email"]).replace(['\r', '\n'], "");
     format!("{line}:mailto:{email}")
@@ -131,25 +152,44 @@ fn person(name: &str, v: &Value, with_status: bool) -> String {
 /// An event as Google describes it, as an event here. `alarms` are its
 /// calendar's reminders, for events that keep them (`useDefault`).
 pub fn event_of(v: &Value, default_alarms: &[i64]) -> Option<Event> {
-    let mut lines = vec!["BEGIN:VCALENDAR".to_owned(), "VERSION:2.0".to_owned(), "BEGIN:VEVENT".to_owned()];
-    let uid = v["iCalUID"].as_str().filter(|u| !u.is_empty()).map_or_else(|| text(&v["id"]), str::to_owned);
+    let mut lines = vec![
+        "BEGIN:VCALENDAR".to_owned(),
+        "VERSION:2.0".to_owned(),
+        "BEGIN:VEVENT".to_owned(),
+    ];
+    let uid = v["iCalUID"]
+        .as_str()
+        .filter(|u| !u.is_empty())
+        .map_or_else(|| text(&v["id"]), str::to_owned);
     lines.push(format!("UID:{}", ical::escape(&uid)));
     lines.push(ical_time("DTSTART", &v["start"])?);
     lines.extend(ical_time("DTEND", &v["end"]));
     if v["originalStartTime"].is_object() {
         lines.extend(ical_time("RECURRENCE-ID", &v["originalStartTime"]));
     }
-    for (property, key) in [("SUMMARY", "summary"), ("DESCRIPTION", "description"), ("LOCATION", "location")] {
+    for (property, key) in [
+        ("SUMMARY", "summary"),
+        ("DESCRIPTION", "description"),
+        ("LOCATION", "location"),
+    ] {
         let value = text(&v[key]);
         if !value.is_empty() {
             lines.push(format!("{property}:{}", ical::escape(&value)));
         }
     }
     // Its rule and the times left out or added, as Google keeps them.
-    for rule in v["recurrence"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    for rule in v["recurrence"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
         let rule = rule.replace(['\r', '\n'], "");
         let upper = rule.to_ascii_uppercase();
-        if ["RRULE", "EXDATE", "RDATE", "EXRULE"].iter().any(|p| upper.starts_with(p)) {
+        if ["RRULE", "EXDATE", "RDATE", "EXRULE"]
+            .iter()
+            .any(|p| upper.starts_with(p))
+        {
             lines.push(rule);
         }
     }
@@ -199,7 +239,11 @@ pub fn event_of(v: &Value, default_alarms: &[i64]) -> Option<Event> {
             "END:VALARM".to_owned(),
         ]);
     }
-    lines.extend(["END:VEVENT".to_owned(), "END:VCALENDAR".to_owned(), String::new()]);
+    lines.extend([
+        "END:VEVENT".to_owned(),
+        "END:VCALENDAR".to_owned(),
+        String::new(),
+    ]);
     let mut event = ical::parse(&lines.join("\r\n")).events.into_iter().next()?;
     // Written back as Google's JSON, never as this text.
     event.source.clear();
@@ -208,7 +252,10 @@ pub fn event_of(v: &Value, default_alarms: &[i64]) -> Option<Event> {
 
 /// The Google id an occurrence changed on its own was read with, if any.
 pub fn occurrence_id(e: &Event) -> Option<&str> {
-    e.kept.lines().find_map(|l| l.strip_prefix(GOOGLE_ID)).map(str::trim)
+    e.kept
+        .lines()
+        .find_map(|l| l.strip_prefix(GOOGLE_ID))
+        .map(str::trim)
 }
 
 /// A time of `e` as Google takes it: a date for all-day events, else the
@@ -234,7 +281,11 @@ fn rule_time(name: &str, e: &Event, at: i64) -> String {
         return format!("{name};VALUE=DATE:{}", utc.format("%Y%m%d"));
     }
     match e.tzid.parse::<chrono_tz::Tz>() {
-        Ok(zone) if !e.utc => format!("{name};TZID={}:{}", zone.name(), utc.with_timezone(&zone).format("%Y%m%dT%H%M%S")),
+        Ok(zone) if !e.utc => format!(
+            "{name};TZID={}:{}",
+            zone.name(),
+            utc.with_timezone(&zone).format("%Y%m%dT%H%M%S")
+        ),
         _ => format!("{name}:{}", utc.format("%Y%m%dT%H%M%SZ")),
     }
 }
@@ -242,7 +293,11 @@ fn rule_time(name: &str, e: &Event, at: i64) -> String {
 /// An event here as Google takes it. `series`: its rule, and the times it
 /// leaves out and adds, go too (not for one occurrence).
 pub fn event_json(e: &Event, series: bool) -> Value {
-    let end = if e.end > e.start { e.end } else { e.start + if e.all_day { 86_400 } else { 3_600 } };
+    let end = if e.end > e.start {
+        e.end
+    } else {
+        e.start + if e.all_day { 86_400 } else { 3_600 }
+    };
     let mut v = json!({
         "summary": e.summary,
         "description": e.description,
@@ -270,7 +325,11 @@ pub fn event_json(e: &Event, series: bool) -> Value {
         let mut rules = Vec::new();
         let rule = e.recurrence.trim();
         if !rule.is_empty() {
-            rules.push(if rule.to_ascii_uppercase().starts_with("RRULE:") { rule.to_owned() } else { format!("RRULE:{rule}") });
+            rules.push(if rule.to_ascii_uppercase().starts_with("RRULE:") {
+                rule.to_owned()
+            } else {
+                format!("RRULE:{rule}")
+            });
         }
         rules.extend(e.exdates.iter().map(|at| rule_time("EXDATE", e, *at)));
         rules.extend(e.rdates.iter().map(|at| rule_time("RDATE", e, *at)));
@@ -330,7 +389,10 @@ pub fn card_of(v: &Value) -> Card {
         org: first("organizations", "name"),
         title: first("organizations", "title"),
         note: first("biographies", "value"),
-        addresses: all("addresses", "formattedValue").into_iter().map(|a| a.replace('\n', ", ")).collect(),
+        addresses: all("addresses", "formattedValue")
+            .into_iter()
+            .map(|a| a.replace('\n', ", "))
+            .collect(),
         birthday,
         photo,
         nicknames: all("nicknames", "value"),
@@ -343,7 +405,12 @@ pub fn card_of(v: &Value) -> Card {
 
 /// A card here as Google takes a person.
 pub fn person_json(c: &Card) -> Value {
-    let values = |items: &[String]| items.iter().map(|x| json!({"value": x})).collect::<Vec<_>>();
+    let values = |items: &[String]| {
+        items
+            .iter()
+            .map(|x| json!({"value": x}))
+            .collect::<Vec<_>>()
+    };
     let mut v = json!({
         "names": if c.name.is_empty() { json!([]) } else { json!([{"unstructuredName": c.name}]) },
         "emailAddresses": values(&c.emails),
@@ -357,9 +424,9 @@ pub fn person_json(c: &Card) -> Value {
     let birthday = c.birthday.trim();
     let parts: Vec<&str> = birthday.trim_start_matches("--").split('-').collect();
     let date = match parts.as_slice() {
-        [y, m, d] if !birthday.starts_with("--") => {
-            Some(json!({"year": y.parse::<u32>().ok(), "month": m.parse::<u32>().ok(), "day": d.parse::<u32>().ok()}))
-        }
+        [y, m, d] if !birthday.starts_with("--") => Some(
+            json!({"year": y.parse::<u32>().ok(), "month": m.parse::<u32>().ok(), "day": d.parse::<u32>().ok()}),
+        ),
         [m, d] => Some(json!({"month": m.parse::<u32>().ok(), "day": d.parse::<u32>().ok()})),
         _ => None,
     };
@@ -374,7 +441,12 @@ pub fn person_json(c: &Card) -> Value {
 }
 
 impl Session {
-    pub fn open(calendar_base: &str, people_base: &str, token: &str, tls: native_tls::TlsConnector) -> Result<Self> {
+    pub fn open(
+        calendar_base: &str,
+        people_base: &str,
+        token: &str,
+        tls: native_tls::TlsConnector,
+    ) -> Result<Self> {
         Ok(Self {
             calendar: Rest::new(calendar_base, token, "Google Calendar", tls.clone())?,
             people: Rest::new(people_base, token, "Google Contacts", tls)?,
@@ -404,13 +476,21 @@ impl Session {
 
     /// The calendars in the person's list, theirs first, hidden ones left out.
     pub fn calendars(&self) -> Result<Vec<GoogleCalendar>> {
-        let items = Self::pages(&self.calendar, &format!("{CALENDAR}/users/me/calendarList?maxResults=250"), "items")?;
+        let items = Self::pages(
+            &self.calendar,
+            &format!("{CALENDAR}/users/me/calendarList?maxResults=250"),
+            "items",
+        )?;
         let mut out: Vec<GoogleCalendar> = items
             .iter()
-            .filter(|c| !c["deleted"].as_bool().unwrap_or(false) && !c["hidden"].as_bool().unwrap_or(false))
+            .filter(|c| {
+                !c["deleted"].as_bool().unwrap_or(false) && !c["hidden"].as_bool().unwrap_or(false)
+            })
             .map(|c| GoogleCalendar {
                 id: text(&c["id"]),
-                name: Some(text(&c["summaryOverride"])).filter(|s| !s.is_empty()).unwrap_or_else(|| text(&c["summary"])),
+                name: Some(text(&c["summaryOverride"]))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| text(&c["summary"])),
                 writable: matches!(c["accessRole"].as_str(), Some("owner" | "writer")),
                 color: text(&c["backgroundColor"]),
                 primary: c["primary"].as_bool().unwrap_or(false),
@@ -430,7 +510,12 @@ impl Session {
 
     /// The events of `calendars` that happen between `from` and `to`, each
     /// series with its changed occurrences.
-    pub fn events_in(&self, calendars: &[GoogleCalendar], from: i64, to: i64) -> Result<Vec<GoogleEvent>> {
+    pub fn events_in(
+        &self,
+        calendars: &[GoogleCalendar],
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<GoogleEvent>> {
         let mut out = Vec::new();
         for cal in calendars {
             let path = format!(
@@ -439,24 +524,43 @@ impl Session {
                 escape(&rfc3339(from)),
                 escape(&rfc3339(to)),
             );
-            out.extend(series_of(&Self::pages(&self.calendar, &path, "items")?, cal));
+            out.extend(series_of(
+                &Self::pages(&self.calendar, &path, "items")?,
+                cal,
+            ));
         }
         Ok(out)
     }
 
     /// Adds an event to `calendar` (`id` none), or changes it; returns its
     /// id and version. `tell`: Google tells its guests.
-    pub fn save_event(&self, calendar: &str, id: Option<&str>, e: &Event, series: bool, tell: bool) -> Result<(String, String)> {
+    pub fn save_event(
+        &self,
+        calendar: &str,
+        id: Option<&str>,
+        e: &Event,
+        series: bool,
+        tell: bool,
+    ) -> Result<(String, String)> {
         let mut body = event_json(e, series);
         let saved = match id {
             Some(id) => self.calendar.patch(
-                &format!("{CALENDAR}/calendars/{}/events/{}?sendUpdates={}", escape(calendar), escape(id), send_updates(tell)),
+                &format!(
+                    "{CALENDAR}/calendars/{}/events/{}?sendUpdates={}",
+                    escape(calendar),
+                    escape(id),
+                    send_updates(tell)
+                ),
                 &body,
             )?,
             None => {
                 body["iCalUID"] = e.uid.clone().into();
                 self.calendar.post(
-                    &format!("{CALENDAR}/calendars/{}/events?sendUpdates={}", escape(calendar), send_updates(tell)),
+                    &format!(
+                        "{CALENDAR}/calendars/{}/events?sendUpdates={}",
+                        escape(calendar),
+                        send_updates(tell)
+                    ),
                     &body,
                 )?
             }
@@ -507,7 +611,11 @@ impl Session {
     /// Answers an invitation in a calendar of yours: your answer on Google's
     /// copy, told to the organizer.
     pub fn respond_event(&self, calendar: &str, id: &str, status: PartStat) -> Result<()> {
-        let path = format!("{CALENDAR}/calendars/{}/events/{}", escape(calendar), escape(id));
+        let path = format!(
+            "{CALENDAR}/calendars/{}/events/{}",
+            escape(calendar),
+            escape(id)
+        );
         let mut event = self.calendar.get(&path)?;
         let mut guests = event["attendees"].as_array().cloned().unwrap_or_default();
         let me = guests
@@ -516,28 +624,37 @@ impl Session {
             .context(t!("sync-google-youre-not-a-guest-of-this-event"))?;
         me["responseStatus"] = response(Some(status)).into();
         event = json!({"attendees": guests});
-        self.calendar.patch(&format!("{path}?sendUpdates=all"), &event)?;
+        self.calendar
+            .patch(&format!("{path}?sendUpdates=all"), &event)?;
         Ok(())
     }
 
     pub fn create_calendar(&self, name: &str) -> Result<String> {
-        let made = self.calendar.post(&format!("{CALENDAR}/calendars"), &json!({"summary": name}))?;
+        let made = self
+            .calendar
+            .post(&format!("{CALENDAR}/calendars"), &json!({"summary": name}))?;
         Ok(text(&made["id"]))
     }
     /// Renames a calendar of yours, and colours it (empty: as it is).
     pub fn update_calendar(&self, id: &str, name: &str, color: &str) -> Result<()> {
-        self.calendar
-            .patch(&format!("{CALENDAR}/calendars/{}", escape(id)), &json!({"summary": name}))?;
+        self.calendar.patch(
+            &format!("{CALENDAR}/calendars/{}", escape(id)),
+            &json!({"summary": name}),
+        )?;
         if !color.is_empty() {
             self.calendar.patch(
-                &format!("{CALENDAR}/users/me/calendarList/{}?colorRgbFormat=true", escape(id)),
+                &format!(
+                    "{CALENDAR}/users/me/calendarList/{}?colorRgbFormat=true",
+                    escape(id)
+                ),
                 &json!({"backgroundColor": color, "foregroundColor": "#000000"}),
             )?;
         }
         Ok(())
     }
     pub fn delete_calendar(&self, id: &str) -> Result<()> {
-        self.calendar.delete(&format!("{CALENDAR}/calendars/{}", escape(id)))
+        self.calendar
+            .delete(&format!("{CALENDAR}/calendars/{}", escape(id)))
     }
 
     /// When each of `people` is busy over `from`..`to`, as Google knows.
@@ -550,7 +667,11 @@ impl Session {
                 "items": people.iter().map(|p| json!({"id": p})).collect::<Vec<_>>(),
             }),
         )?;
-        let at = |v: &Value| chrono::DateTime::parse_from_rfc3339(v.as_str().unwrap_or_default()).map(|t| t.timestamp()).ok();
+        let at = |v: &Value| {
+            chrono::DateTime::parse_from_rfc3339(v.as_str().unwrap_or_default())
+                .map(|t| t.timestamp())
+                .ok()
+        };
         Ok(people
             .iter()
             .map(|p| FreeBusy {
@@ -572,11 +693,18 @@ impl Session {
             &format!("/v1/people/me/connections?pageSize=1000&personFields={PERSON_FIELDS}"),
             "connections",
         )?;
-        Ok(people.iter().map(card_of).filter(|c| !c.uid.is_empty()).collect())
+        Ok(people
+            .iter()
+            .map(card_of)
+            .filter(|c| !c.uid.is_empty())
+            .collect())
     }
     /// Adds a contact, or changes one read from Google; returns it as saved.
     pub fn save_contact(&self, c: &Card) -> Result<Card> {
-        let resource = c.href.strip_prefix("google:").filter(|r| r.starts_with("people/"));
+        let resource = c
+            .href
+            .strip_prefix("google:")
+            .filter(|r| r.starts_with("people/"));
         let saved = match resource {
             Some(resource) => self.people.patch(
                 &format!("/v1/{resource}:updateContact?updatePersonFields={UPDATE_FIELDS}&personFields={PERSON_FIELDS}"),
@@ -593,7 +721,11 @@ impl Session {
         Ok(card_of(&saved))
     }
     pub fn delete_contact(&self, c: &Card) -> Result<()> {
-        let Some(resource) = c.href.strip_prefix("google:").filter(|r| r.starts_with("people/")) else {
+        let Some(resource) = c
+            .href
+            .strip_prefix("google:")
+            .filter(|r| r.starts_with("people/"))
+        else {
             return Ok(());
         };
         match self.people.delete(&format!("/v1/{resource}:deleteContact")) {
@@ -631,7 +763,13 @@ fn series_of(items: &[Value], cal: &GoogleCalendar) -> Vec<GoogleEvent> {
             // cancelled.
             if !cancelled && let Some(mut event) = event_of(v, &cal.default_alarms) {
                 event.recurrence_id = None;
-                out.push(GoogleEvent { event, calendar: cal.id.clone(), id: text(&v["id"]), etag: text(&v["etag"]), ..Default::default() });
+                out.push(GoogleEvent {
+                    event,
+                    calendar: cal.id.clone(),
+                    id: text(&v["id"]),
+                    etag: text(&v["etag"]),
+                    ..Default::default()
+                });
             }
             continue;
         };
@@ -646,7 +784,9 @@ fn series_of(items: &[Value], cal: &GoogleCalendar) -> Vec<GoogleEvent> {
         }
         if let Some(mut occurrence) = event_of(v, &cal.default_alarms) {
             occurrence.uid = master.event.uid.clone();
-            occurrence.kept.push_str(&format!("{GOOGLE_ID}{}\r\n", text(&v["id"])));
+            occurrence
+                .kept
+                .push_str(&format!("{GOOGLE_ID}{}\r\n", text(&v["id"])));
             master.overrides.push(occurrence);
         }
     }

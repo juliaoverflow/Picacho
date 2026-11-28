@@ -331,7 +331,8 @@ impl MailApp {
         match stage {
             ProtonStage::SecondFactor { code, key, pin } => {
                 if code {
-                    content = content.child(self.field(t!("proton-login-authentication-code"), TOTP));
+                    content =
+                        content.child(self.field(t!("proton-login-authentication-code"), TOTP));
                 }
                 if code && key {
                     content = content.child(
@@ -348,7 +349,8 @@ impl MailApp {
                 }
                 if key {
                     if pin {
-                        content = content.child(self.field(t!("proton-login-security-key-pin"), KEY_PIN));
+                        content =
+                            content.child(self.field(t!("proton-login-security-key-pin"), KEY_PIN));
                     }
                     content = content.children(KeyMethod::offered().iter().map(|m| {
                         let busy = self.connecting && self.key_method == Some(*m);
@@ -369,7 +371,8 @@ impl MailApp {
                 }
             }
             ProtonStage::MailboxPassword => {
-                content = content.child(self.field(t!("proton-login-mailbox-password"), MAILBOX_PASSWORD));
+                content = content
+                    .child(self.field(t!("proton-login-mailbox-password"), MAILBOX_PASSWORD));
             }
         }
         Some(content.into_any_element())

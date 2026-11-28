@@ -39,9 +39,10 @@ pub(crate) fn start_bound(target: &str, application_data: Vec<u8>) -> Result<Box
 /// Explains a failure to start: usually no ticket, or one for another realm.
 #[allow(dead_code)]
 fn explain(detail: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        t!("sync-gss-kerberos-sign-in-failed-get-a", detail = detail)
-    )
+    anyhow::anyhow!(t!(
+        "sync-gss-kerberos-sign-in-failed-get-a",
+        detail = detail
+    ))
 }
 
 #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
@@ -220,9 +221,10 @@ pub(crate) mod imp {
                 Err(e) => last = Some(e),
             }
         }
-        bail!(
-            t!("sync-gss-this-computer-has-no-kerberos-gss", detail = last.map(|e| format!(" ({e})")).unwrap_or_default())
-        )
+        bail!(t!(
+            "sync-gss-this-computer-has-no-kerberos-gss",
+            detail = last.map(|e| format!(" ({e})")).unwrap_or_default()
+        ))
     }
 
     fn bind(library: libloading::Library) -> Result<Library> {
@@ -232,7 +234,10 @@ pub(crate) mod imp {
             macro_rules! function {
                 ($name:literal) => {
                     *library.get($name).with_context(|| {
-                        t!("sync-gss-the-kerberos-library-lacks", function = String::from_utf8_lossy(&$name[..$name.len() - 1]))
+                        t!(
+                            "sync-gss-the-kerberos-library-lacks",
+                            function = String::from_utf8_lossy(&$name[..$name.len() - 1])
+                        )
                     })?
                 };
             }
@@ -387,9 +392,9 @@ pub(crate) mod imp {
                 acceptor_address: Buffer::empty(),
                 application_data: Buffer::of(data),
             });
-            let bindings_ptr = bindings
-                .as_mut()
-                .map_or(std::ptr::null_mut(), |b| b as *mut ChannelBindings as *mut c_void);
+            let bindings_ptr = bindings.as_mut().map_or(std::ptr::null_mut(), |b| {
+                b as *mut ChannelBindings as *mut c_void
+            });
             // SAFETY: GSS_C_NO_CREDENTIAL (the default ticket) and
             // GSS_C_NO_OID (the default mechanism, Kerberos); buffers and
             // the bindings live through the call, and the output is
@@ -443,7 +448,10 @@ pub(crate) mod imp {
             Ok((out, done))
         }
         fn unwrap(&mut self, message: &[u8]) -> Result<Vec<u8>> {
-            ensure!(self.established, t!("sync-gss-the-kerberos-sign-in-isnt-complete"));
+            ensure!(
+                self.established,
+                t!("sync-gss-the-kerberos-sign-in-isnt-complete")
+            );
             let mut minor = 0;
             let mut input = Buffer::of(message);
             let mut output = Buffer::empty();
@@ -462,14 +470,18 @@ pub(crate) mod imp {
             };
             let out = unsafe { take(self.library, &mut output) };
             if major & ERROR_MASK != 0 {
-                bail!(
-                    t!("sync-gss-the-servers-kerberos-message-couldnt-be", error = self.library.describe(major, minor))
-                );
+                bail!(t!(
+                    "sync-gss-the-servers-kerberos-message-couldnt-be",
+                    error = self.library.describe(major, minor)
+                ));
             }
             Ok(out)
         }
         fn wrap(&mut self, message: &[u8]) -> Result<Vec<u8>> {
-            ensure!(self.established, t!("sync-gss-the-kerberos-sign-in-isnt-complete"));
+            ensure!(
+                self.established,
+                t!("sync-gss-the-kerberos-sign-in-isnt-complete")
+            );
             let mut minor = 0;
             let mut input = Buffer::of(message);
             let mut output = Buffer::empty();
@@ -489,9 +501,10 @@ pub(crate) mod imp {
             };
             let out = unsafe { take(self.library, &mut output) };
             if major & ERROR_MASK != 0 {
-                bail!(
-                    t!("sync-gss-picacho-couldnt-sign-its-kerberos-answer", error = self.library.describe(major, minor))
-                );
+                bail!(t!(
+                    "sync-gss-picacho-couldnt-sign-its-kerberos-answer",
+                    error = self.library.describe(major, minor)
+                ));
             }
             Ok(out)
         }
@@ -570,9 +583,9 @@ pub(crate) mod imp {
                     acceptor_address: Buffer::empty(),
                     application_data: Buffer::of(data),
                 });
-                let bindings_ptr = bindings
-                    .as_mut()
-                    .map_or(std::ptr::null_mut(), |b| b as *mut ChannelBindings as *mut c_void);
+                let bindings_ptr = bindings.as_mut().map_or(std::ptr::null_mut(), |b| {
+                    b as *mut ChannelBindings as *mut c_void
+                });
                 let major = unsafe {
                     (self.accept)(
                         &mut minor,
@@ -671,9 +684,8 @@ mod imp {
         AcquireCredentialsHandleW, DecryptMessage, DeleteSecurityContext, EncryptMessage,
         FreeContextBuffer, FreeCredentialsHandle, ISC_REQ_ALLOCATE_MEMORY, ISC_REQ_CONFIDENTIALITY,
         ISC_REQ_INTEGRITY, ISC_REQ_MUTUAL_AUTH, ISC_REQ_SEQUENCE_DETECT, ISC_RET_INTEGRITY,
-        ISC_RET_MUTUAL_AUTH,
-        InitializeSecurityContextW, QueryContextAttributesW, SECBUFFER_DATA, SECBUFFER_PADDING,
-        SECBUFFER_STREAM, SECBUFFER_TOKEN, SECBUFFER_VERSION, SECPKG_ATTR_SIZES,
+        ISC_RET_MUTUAL_AUTH, InitializeSecurityContextW, QueryContextAttributesW, SECBUFFER_DATA,
+        SECBUFFER_PADDING, SECBUFFER_STREAM, SECBUFFER_TOKEN, SECBUFFER_VERSION, SECPKG_ATTR_SIZES,
         SECPKG_CRED_OUTBOUND, SECQOP_WRAP_NO_ENCRYPT, SECURITY_NATIVE_DREP, SecBuffer,
         SecBufferDesc, SecPkgContext_Sizes,
     };
@@ -739,7 +751,10 @@ mod imp {
             )
         };
         if status != SEC_E_OK {
-            bail!(explain(&t!("sync-gss-windows-has-no-kerberos-credentials-for", status = format!("{:#x}", status))));
+            bail!(explain(&t!(
+                "sync-gss-windows-has-no-kerberos-credentials-for",
+                status = format!("{:#x}", status)
+            )));
         }
         Ok(Box::new(Sspi {
             credentials,
@@ -812,7 +827,11 @@ mod imp {
                         | ISC_REQ_ALLOCATE_MEMORY,
                     0,
                     SECURITY_NATIVE_DREP,
-                    if count > 0 { &in_desc } else { std::ptr::null() },
+                    if count > 0 {
+                        &in_desc
+                    } else {
+                        std::ptr::null()
+                    },
                     0,
                     &mut next,
                     &mut out_desc,
@@ -834,7 +853,10 @@ mod imp {
                 bytes
             };
             if status != SEC_E_OK && status != SEC_I_CONTINUE_NEEDED {
-                bail!(explain(&t!("sync-gss-sspi-refused", status = format!("{status:#x}"))));
+                bail!(explain(&t!(
+                    "sync-gss-sspi-refused",
+                    status = format!("{status:#x}")
+                )));
             }
             self.context = Some(next);
             let done = status == SEC_E_OK;
@@ -879,7 +901,10 @@ mod imp {
             let status = unsafe { DecryptMessage(&context, &desc, 0, &mut qop) };
             ensure!(
                 status == SEC_E_OK,
-                t!("sync-gss-the-servers-kerberos-message-couldnt-be-2", status = format!("{:#x}", status))
+                t!(
+                    "sync-gss-the-servers-kerberos-message-couldnt-be-2",
+                    status = format!("{:#x}", status)
+                )
             );
             let start = (buffers[1].pvBuffer as usize).checked_sub(data.as_ptr() as usize);
             let end = start.and_then(|s| s.checked_add(buffers[1].cbBuffer as usize));
@@ -900,7 +925,10 @@ mod imp {
             };
             ensure!(
                 status == SEC_E_OK,
-                t!("sync-gss-picacho-couldnt-sign-its-kerberos-answer-2", status = format!("{:#x}", status))
+                t!(
+                    "sync-gss-picacho-couldnt-sign-its-kerberos-answer-2",
+                    status = format!("{:#x}", status)
+                )
             );
             let mut trailer = vec![0u8; sizes.cbSecurityTrailer as usize];
             let mut data = message.to_vec();
@@ -931,7 +959,10 @@ mod imp {
             let status = unsafe { EncryptMessage(&context, SECQOP_WRAP_NO_ENCRYPT, &desc, 0) };
             ensure!(
                 status == SEC_E_OK,
-                t!("sync-gss-picacho-couldnt-sign-its-kerberos-answer-2", status = format!("{:#x}", status))
+                t!(
+                    "sync-gss-picacho-couldnt-sign-its-kerberos-answer-2",
+                    status = format!("{:#x}", status)
+                )
             );
             let mut out = trailer[..buffers[0].cbBuffer as usize].to_vec();
             out.extend_from_slice(&data[..buffers[1].cbBuffer as usize]);
@@ -1124,12 +1155,17 @@ pub(crate) mod tests {
         // RFC 5801 §5: channel bindings (GS2's header and the TLS
         // binding) must be the same on both sides to be accepted.
         let bound = b"p=tls-server-end-point,,\x01\x02\x03".to_vec();
-        for (theirs, accepted) in [(bound.clone(), true), (b"p=tls-server-end-point,,\x09".to_vec(), false)] {
+        for (theirs, accepted) in [
+            (bound.clone(), true),
+            (b"p=tls-server-end-point,,\x09".to_vec(), false),
+        ] {
             let mut client = start_bound("imap@localhost", bound.clone())?;
             let mut server = imp::acceptor::Acceptor::new()?;
             server.bindings = Some(theirs);
             let (token, _) = client.step(&[])?;
-            let result = server.step(&token).and_then(|(back, _)| client.step(&back).map(|_| ()));
+            let result = server
+                .step(&token)
+                .and_then(|(back, _)| client.step(&back).map(|_| ()));
             assert_eq!(result.is_ok(), accepted, "{result:?}");
         }
         // GS2-KRB5 end to end (RFC 5801): the SASL exchange's first
@@ -1149,8 +1185,12 @@ pub(crate) mod tests {
         );
         let first = sasl.initial().unwrap();
         let header = b"p=tls-server-end-point,,";
-        let inner = first.strip_prefix(header.as_slice()).expect("the GS2 header");
-        let mut oid = vec![0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02];
+        let inner = first
+            .strip_prefix(header.as_slice())
+            .expect("the GS2 header");
+        let mut oid = vec![
+            0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02,
+        ];
         oid.extend_from_slice(inner);
         let mut framed = vec![0x60];
         match oid.len() {

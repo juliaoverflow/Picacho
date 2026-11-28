@@ -71,7 +71,13 @@ impl Backend {
     /// A file holding `m`'s attachment `part`, to hand to another app: the
     /// file it was saved as while that's unchanged, else Picacho's copy,
     /// written now if it isn't there yet.
-    pub fn attachment_file(&self, a: &Account, m: &Mail, part: usize, name: &str) -> Result<PathBuf> {
+    pub fn attachment_file(
+        &self,
+        a: &Account,
+        m: &Mail,
+        part: usize,
+        name: &str,
+    ) -> Result<PathBuf> {
         if let Some(saved) = self.saved_attachment(&m.id, part) {
             return Ok(saved);
         }
@@ -99,12 +105,15 @@ impl Backend {
         }
         create_private_dir(&dir)?;
         // Of encrypted mail: kept a day, not a month (`tidy_opened_attachments`).
-        let sealed = self
-            .store
-            .raw(&m.id)
-            .ok()
-            .flatten()
-            .is_some_and(|raw| crate::manage::crypto::is_encrypted(&raw));
+        // So is every copy while the database is encrypted: a month of
+        // plain copies beside it would undo what encrypting it keeps safe.
+        let sealed = self.store.encrypted()
+            || self
+                .store
+                .raw(&m.id)
+                .ok()
+                .flatten()
+                .is_some_and(|raw| crate::manage::crypto::is_encrypted(&raw));
         if sealed {
             let _ = std::fs::write(dir.join(SEALED_MARK), b"");
         }
@@ -120,7 +129,13 @@ impl Backend {
     /// too large to keep, from an IMAP server, goes to the file as it
     /// downloads and is never held whole in memory; others as `attachment`
     /// gives them. A file left half-written by a failure is removed.
-    pub fn attachment_to(&self, a: &Account, m: &Mail, part: usize, path: &Path) -> Result<Written> {
+    pub fn attachment_to(
+        &self,
+        a: &Account,
+        m: &Mail,
+        part: usize,
+        path: &Path,
+    ) -> Result<Written> {
         use std::io::Write as _;
         let mut out = Hashing {
             file: std::io::BufWriter::new(std::fs::File::create(path)?),
@@ -129,7 +144,10 @@ impl Backend {
         let mut write = || -> Result<u64> {
             // Proton's come whole from its API, to be decrypted, and are
             // at most 25 MB: as `attachment` gives them.
-            if let Some(attachment) = m.attachments().iter().find(|x| x.part == part && !x.section.is_empty())
+            if let Some(attachment) = m
+                .attachments()
+                .iter()
+                .find(|x| x.part == part && !x.section.is_empty())
                 && a.provider != Provider::Proton
                 && !self.store.has_raw(&m.id)?
             {
@@ -160,7 +178,12 @@ impl Backend {
                 return Err(e);
             }
         };
-        let sha256 = out.hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let sha256 = out
+            .hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         Ok(Written { size, sha256 })
     }
 
@@ -178,7 +201,9 @@ impl Backend {
         );
         // Only the latest few hundred are remembered.
         while saved.len() > 500 {
-            let Some(first) = saved.keys().next().cloned() else { break };
+            let Some(first) = saved.keys().next().cloned() else {
+                break;
+            };
             saved.remove(&first);
         }
         if let Ok(json) = serde_json::to_string(&saved) {
@@ -213,7 +238,11 @@ impl Backend {
             }
             hasher.update(&buffer[..n]);
         }
-        let hash: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let hash: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         (hash == saved.sha256).then_some(saved.path)
     }
 
@@ -245,12 +274,18 @@ impl Backend {
         };
         for dir in dirs.flatten() {
             let path = dir.path();
-            let keep = if path.join(SEALED_MARK).exists() { KEEP_SEALED } else { KEEP };
-            large::remove_older_than(&path, keep, |file| file.file_name() != Some(std::ffi::OsStr::new(SEALED_MARK)));
+            let keep = if path.join(SEALED_MARK).exists() {
+                KEEP_SEALED
+            } else {
+                KEEP
+            };
+            large::remove_older_than(&path, keep, |file| {
+                file.file_name() != Some(std::ffi::OsStr::new(SEALED_MARK))
+            });
             // Only the mark left: the folder goes too.
-            if std::fs::read_dir(&path).is_ok_and(|mut d| {
-                d.all(|e| e.is_ok_and(|e| e.file_name() == SEALED_MARK))
-            }) {
+            if std::fs::read_dir(&path)
+                .is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| e.file_name() == SEALED_MARK)))
+            {
                 let _ = std::fs::remove_file(path.join(SEALED_MARK));
             }
             // Empty now: gone too.
@@ -275,18 +310,33 @@ pub fn safe_file_name(name: &str) -> String {
         .collect();
     // Not ending in dots or spaces either: Windows drops them, so
     // "invoice.exe." would be saved, and run, as "invoice.exe".
-    let cleaned = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).trim();
+    let cleaned = cleaned
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' '])
+        .trim();
     if cleaned.is_empty() {
         return "attachment".into();
     }
     // Nor a Windows device name, with any extension ("CON", "nul.txt",
     // "COM1.png"): writing to one writes to the device, not a file.
-    let stem = cleaned.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || (stem.chars().count() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && matches!(stem.chars().nth(3), Some('0'..='9' | '¹' | '²' | '³')));
-    if device { format!("_{cleaned}") } else { cleaned.to_owned() }
+    let stem = cleaned
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || (stem.chars().count() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(stem.chars().nth(3), Some('0'..='9' | '¹' | '²' | '³')));
+    if device {
+        format!("_{cleaned}")
+    } else {
+        cleaned.to_owned()
+    }
 }
 
 /// Marks `path` (an attachment written from an email) as having come from
@@ -346,19 +396,89 @@ pub fn mark_from_internet(path: &Path) {
 pub fn runs_code(name: &str) -> bool {
     const KINDS: &[&str] = &[
         // Windows: programs, installers, scripts, shortcuts, disk images.
-        "exe", "com", "scr", "pif", "bat", "cmd", "msi", "msp", "mst", "msix", "msixbundle", "appx",
-        "appxbundle", "appinstaller", "application", "lnk", "url", "hta", "js", "jse", "vbs", "vbe",
-        "wsf", "wsh", "ws", "wsc", "ps1", "psm1", "psd1", "ps1xml", "reg", "cpl", "inf", "scf", "chm",
-        "jar", "jnlp", "gadget", "iso", "img", "vhd", "vhdx", "settingcontent-ms", "library-ms",
-        "search-ms", "xll", "xbap", "msc", "diagcab",
+        "exe",
+        "com",
+        "scr",
+        "pif",
+        "bat",
+        "cmd",
+        "msi",
+        "msp",
+        "mst",
+        "msix",
+        "msixbundle",
+        "appx",
+        "appxbundle",
+        "appinstaller",
+        "application",
+        "lnk",
+        "url",
+        "hta",
+        "js",
+        "jse",
+        "vbs",
+        "vbe",
+        "wsf",
+        "wsh",
+        "ws",
+        "wsc",
+        "ps1",
+        "psm1",
+        "psd1",
+        "ps1xml",
+        "reg",
+        "cpl",
+        "inf",
+        "scf",
+        "chm",
+        "jar",
+        "jnlp",
+        "gadget",
+        "iso",
+        "img",
+        "vhd",
+        "vhdx",
+        "settingcontent-ms",
+        "library-ms",
+        "search-ms",
+        "xll",
+        "xbap",
+        "msc",
+        "diagcab",
         // macOS.
-        "app", "command", "tool", "terminal", "pkg", "mpkg", "workflow", "scpt", "applescript",
-        "fileloc", "inetloc", "webloc", "dmg", "sparseimage", "sparsebundle",
+        "app",
+        "command",
+        "tool",
+        "terminal",
+        "pkg",
+        "mpkg",
+        "workflow",
+        "scpt",
+        "applescript",
+        "fileloc",
+        "inetloc",
+        "webloc",
+        "dmg",
+        "sparseimage",
+        "sparsebundle",
         // Linux and other Unix.
-        "desktop", "sh", "bash", "zsh", "csh", "run", "bin", "appimage", "deb", "rpm",
-        "flatpakref", "flatpak", "snap",
+        "desktop",
+        "sh",
+        "bash",
+        "zsh",
+        "csh",
+        "run",
+        "bin",
+        "appimage",
+        "deb",
+        "rpm",
+        "flatpakref",
+        "flatpak",
+        "snap",
         // Android.
-        "apk", "apks", "xapk",
+        "apk",
+        "apks",
+        "xapk",
     ];
     let name = name.trim_end_matches(['.', ' ']);
     name.rsplit_once('.')
@@ -370,7 +490,10 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
     }
     #[cfg(not(unix))]
     std::fs::create_dir_all(dir)
@@ -384,10 +507,25 @@ mod tests {
     /// case and however Windows would trim it; documents aren't.
     #[test]
     fn programs_are_told_from_documents() {
-        for name in ["invoice.exe", "INVOICE.EXE", "a.pdf.lnk", "x.js", "run.command", "y.exe. ", "z.desktop"] {
+        for name in [
+            "invoice.exe",
+            "INVOICE.EXE",
+            "a.pdf.lnk",
+            "x.js",
+            "run.command",
+            "y.exe. ",
+            "z.desktop",
+        ] {
             assert!(runs_code(name), "{name}");
         }
-        for name in ["report.pdf", "photo.jpg", "notes.txt", "exe", "archive.zip", "sheet.xlsx"] {
+        for name in [
+            "report.pdf",
+            "photo.jpg",
+            "notes.txt",
+            "exe",
+            "archive.zip",
+            "sheet.xlsx",
+        ] {
             assert!(!runs_code(name), "{name}");
         }
         assert_eq!(safe_file_name("invoice.exe. . "), "invoice.exe");
@@ -399,14 +537,23 @@ mod tests {
     fn file_names_stay_in_their_folder() {
         assert_eq!(safe_file_name("..\\..\\Startup\\run.bat"), "run.bat");
         assert_eq!(safe_file_name("../../.bashrc"), "bashrc");
-        assert_eq!(safe_file_name("x.txt:Zone.Identifier"), "x.txt_Zone.Identifier");
+        assert_eq!(
+            safe_file_name("x.txt:Zone.Identifier"),
+            "x.txt_Zone.Identifier"
+        );
         assert_eq!(safe_file_name("CON"), "_CON");
         assert_eq!(safe_file_name("nul.txt"), "_nul.txt");
         assert_eq!(safe_file_name("com1.png"), "_com1.png");
         assert_eq!(safe_file_name("console.txt"), "console.txt");
         assert_eq!(safe_file_name(".."), "attachment");
-        assert_eq!(crate::manage::backend::picture_extension("image/..\\..\\x"), "x");
-        assert_eq!(crate::manage::backend::picture_extension("image/svg+xml"), "svg");
+        assert_eq!(
+            crate::manage::backend::picture_extension("image/..\\..\\x"),
+            "x"
+        );
+        assert_eq!(
+            crate::manage::backend::picture_extension("image/svg+xml"),
+            "svg"
+        );
         assert_eq!(crate::manage::backend::picture_extension("image/"), "png");
     }
 
@@ -436,7 +583,10 @@ mod tests {
         // Saved: opens from there, until the file there changes.
         let saved = path.join("Saved notes.txt");
         let written = b.attachment_to(&a, &m, part, &saved)?;
-        assert_eq!((written.size, written.sha256.as_str()), (9, digest(b"The notes").as_str()));
+        assert_eq!(
+            (written.size, written.sha256.as_str()),
+            (9, digest(b"The notes").as_str())
+        );
         assert_eq!(std::fs::read(&saved)?, bytes);
         b.note_saved_attachment(&m, part, &saved, &written);
         assert_eq!(b.attachment_file(&a, &m, part, "notes.txt")?, saved);

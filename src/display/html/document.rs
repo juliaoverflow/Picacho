@@ -71,7 +71,7 @@ pub fn warm_up() {
 /// browsers' quirks modes, so sliced images in table cells meet without gaps.
 const READER_CSS: &str = "body { margin: 12px; font: 14px sans-serif; overflow-wrap: break-word; } \
 img { max-width: 100%; height: auto; } \
-iframe, object, embed, input, button, textarea, select { display: none !important; } \
+iframe, noembed, object, embed, input, button, textarea, select { display: none !important; } \
 label { cursor: pointer; } \
 [data-picacho-fixed] { position: absolute !important; } \
 [data-picacho-sticky] { position: relative !important; } \
@@ -107,8 +107,58 @@ font: 12px/1.35 sans-serif; color: #80868b; text-align: center; text-decoration:
 /// `<br>` tags swallow everything after them and the `<` in its CSS starts
 /// elements, and the email shows nothing. A comment first stops the sniffing
 /// and changes nothing else: HTML allows one before the DOCTYPE.
+///
+/// Its `<iframe>` tags are made `<noembed>` ones (`without_frames`).
 pub(super) fn as_html(html: &str) -> String {
-    format!("<!---->{html}")
+    format!("<!---->{}", without_frames(html))
+}
+
+/// `html` with each `<iframe` and `</iframe` tag made a `<noembed` one.
+/// Hiding an iframe (`READER_CSS`) doesn't stop Blitz loading what it
+/// names, nested ten deep: a `cid:` part naming itself a few times over
+/// made a tiny email load millions of documents, remote content blocked
+/// or not, and with it allowed, hidden pages were fetched. A `noembed` is
+/// parsed as an iframe is (its content as text up to its end tag), so the
+/// rest of the email reads as before, and loads nothing.
+fn without_frames(html: &str) -> std::borrow::Cow<'_, str> {
+    let bytes = html.as_bytes();
+    let tag_at = |i: usize| -> Option<usize> {
+        // `<iframe` or `</iframe`, ending the name as the tokenizer does.
+        let rest = &bytes[i..];
+        let name = if rest.starts_with(b"</") {
+            2
+        } else if rest.starts_with(b"<") {
+            1
+        } else {
+            return None;
+        };
+        let word = rest.get(name..name + 6)?;
+        let after = rest.get(name + 6).copied();
+        (word.eq_ignore_ascii_case(b"iframe")
+            && after
+                .is_none_or(|b| matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>')))
+        .then_some(name)
+    };
+    if !(0..bytes.len()).any(|i| bytes[i] == b'<' && tag_at(i).is_some()) {
+        return std::borrow::Cow::Borrowed(html);
+    }
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut from = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<'
+            && let Some(name) = tag_at(i)
+        {
+            out.push_str(&html[from..i + name]);
+            out.push_str("noembed");
+            i += name + 6;
+            from = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&html[from..]);
+    std::borrow::Cow::Owned(out)
 }
 
 /// How the body is colored.
@@ -141,12 +191,15 @@ fn light_only(html: &str) -> bool {
     while let Some(at) = rest.find("<meta") {
         rest = &rest[at + 5..];
         let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
-        if !(tag.contains("name=\"color-scheme\"") || tag.contains("name='color-scheme'")
+        if !(tag.contains("name=\"color-scheme\"")
+            || tag.contains("name='color-scheme'")
             || tag.contains("name=color-scheme"))
         {
             continue;
         }
-        let Some(at) = tag.find("content=") else { continue };
+        let Some(at) = tag.find("content=") else {
+            continue;
+        };
         let value = tag[at + 8..].trim_start_matches(['"', '\'']);
         let value = &value[..value.find(['"', '\'']).unwrap_or(value.len())];
         let words: Vec<&str> = value.split_whitespace().collect();
@@ -214,10 +267,16 @@ pub(super) fn compat_mode(html: &str) -> Compat {
     let mut rest = html.trim_start_matches('\u{feff}').trim_start();
     // Comments may come first.
     while let Some(after) = rest.strip_prefix("<!--") {
-        rest = after.find("-->").map_or("", |end| &after[end + 3..]).trim_start();
+        rest = after
+            .find("-->")
+            .map_or("", |end| &after[end + 3..])
+            .trim_start();
     }
     // `get`: the ninth byte may fall inside a character ("<!DOCTYé").
-    if !rest.get(..9).is_some_and(|start| start.eq_ignore_ascii_case("<!doctype")) {
+    if !rest
+        .get(..9)
+        .is_some_and(|start| start.eq_ignore_ascii_case("<!doctype"))
+    {
         return Compat::Quirks;
     }
     let doctype = &rest[9..rest.find('>').unwrap_or(rest.len())];
@@ -229,7 +288,11 @@ pub(super) fn compat_mode(html: &str) -> Compat {
     let Some(public) = lower.find("public") else {
         return Compat::Standards;
     };
-    let quoted: Vec<&str> = lower[public..].split(['"', '\'']).skip(1).step_by(2).collect();
+    let quoted: Vec<&str> = lower[public..]
+        .split(['"', '\''])
+        .skip(1)
+        .step_by(2)
+        .collect();
     let public_id = quoted.first().copied().unwrap_or("");
     let has_system_id = quoted.len() > 1;
     if public_id.starts_with("-//w3c//dtd xhtml 1.0 transitional//")
@@ -467,7 +530,9 @@ impl EmailDocument {
     /// Whether an element's content is images alone (in inline wrappers such
     /// as links), with at least one image and no text.
     fn holds_only_images(&self, id: NodeId) -> bool {
-        const WRAPPERS: &[&str] = &["a", "span", "font", "b", "strong", "i", "em", "u", "br", "center"];
+        const WRAPPERS: &[&str] = &[
+            "a", "span", "font", "b", "strong", "i", "em", "u", "br", "center",
+        ];
         let mut images = 0;
         let mut stack: Vec<NodeId> = self
             .doc
@@ -562,7 +627,8 @@ impl EmailDocument {
                     let lower = v.to_ascii_lowercase();
                     lower.contains("http:") || lower.contains("https:") || lower.contains("url(//")
                 };
-                e.attr(LocalName::from("background")).is_some_and(|b| remote(b.trim()))
+                e.attr(LocalName::from("background"))
+                    .is_some_and(|b| remote(b.trim()))
                     || e.attr(LocalName::from("style")).is_some_and(|st| {
                         let lower = st.to_ascii_lowercase();
                         lower.contains("background") && lower.contains("url(") && remote(&lower)
@@ -593,7 +659,10 @@ impl EmailDocument {
                         None => {}
                     }
                 }
-                match attr("align").map(|a| a.trim().to_ascii_lowercase()).as_deref() {
+                match attr("align")
+                    .map(|a| a.trim().to_ascii_lowercase())
+                    .as_deref()
+                {
                     Some("left") => style += "float: left; ",
                     Some("right") => style += "float: right; ",
                     _ => {}
@@ -660,7 +729,9 @@ impl EmailDocument {
             if let Some(element) = node.element_data()
                 && element.is_link()
             {
-                return element.attr(blitz_dom::local_name!("href")).map(String::from);
+                return element
+                    .attr(blitz_dom::local_name!("href"))
+                    .map(String::from);
             }
             next = node.parent.and_then(|id| self.doc.get_node(id));
         }
@@ -883,7 +954,10 @@ impl EmailDocument {
         let root = self.doc.root_element();
         let layout = root.final_layout();
         let mut right = layout.size.width.max(layout.scrollable_overflow_rect.right);
-        let mut bottom = layout.size.height.max(layout.scrollable_overflow_rect.bottom);
+        let mut bottom = layout
+            .size
+            .height
+            .max(layout.scrollable_overflow_rect.bottom);
         let unclipped = kurbo::Rect::new(f64::MIN, f64::MIN, f64::MAX, f64::MAX);
         let mut stack = vec![(root.id, unclipped)];
         while let Some((id, clip)) = stack.pop() {
@@ -976,7 +1050,10 @@ impl EmailDocument {
             root.children
                 .iter()
                 .filter_map(|id| self.doc.get_node(*id))
-                .find(|n| n.data.is_element_with_tag_name(&blitz_dom::local_name!("body")))
+                .find(|n| {
+                    n.data
+                        .is_element_with_tag_name(&blitz_dom::local_name!("body"))
+                })
                 .and_then(color)
         })
     }
@@ -1178,7 +1255,9 @@ fn darken_scene(scene: &mut anyrender::Scene) {
     // every run of text.
     let add = |under: &mut Vec<Under>, new: Under| {
         let r = new.rect;
-        under.retain(|u| !(r.x0 <= u.rect.x0 && r.y0 <= u.rect.y0 && r.x1 >= u.rect.x1 && r.y1 >= u.rect.y1));
+        under.retain(|u| {
+            !(r.x0 <= u.rect.x0 && r.y0 <= u.rect.y0 && r.x1 >= u.rect.x1 && r.y1 >= u.rect.y1)
+        });
         under.push(new);
     };
     // Each open layer, and whether it holds an image.
@@ -1207,31 +1286,43 @@ fn darken_scene(scene: &mut anyrender::Scene) {
         }
         match command {
             RenderCommand::Fill(fill) => {
-                let rect = fill.transform.transform_rect_bbox(fill.shape.bounding_box());
+                let rect = fill
+                    .transform
+                    .transform_rect_bbox(fill.shape.bounding_box());
                 if matches!(fill.brush, Paint::Image(_)) {
-                    add(&mut under, Under {
-                        rect,
-                        lightness: None,
-                    });
+                    add(
+                        &mut under,
+                        Under {
+                            rect,
+                            lightness: None,
+                        },
+                    );
                     continue;
                 }
                 let area = rect.area();
                 // A border or rule: a narrow bar, or the edges of a box.
-                let (short, long) = (rect.width().min(rect.height()), rect.width().max(rect.height()));
+                let (short, long) = (
+                    rect.width().min(rect.height()),
+                    rect.width().max(rect.height()),
+                );
                 let thin = short <= 3.
                     || (short <= 6. && long >= short * 4.)
                     || (area > 0.
-                        && fill.shape.area().abs() * fill.transform.determinant().abs() < area * 0.35);
+                        && fill.shape.area().abs() * fill.transform.determinant().abs()
+                            < area * 0.35);
                 if thin {
                     let center = rect.center();
                     if under_at(&under, center).is_some_and(|l| l < 0.6) {
                         recolor(&mut fill.brush, Role::Line);
                     }
                 } else if let Some(lightness) = recolor(&mut fill.brush, Role::Surface) {
-                    add(&mut under, Under {
-                        rect,
-                        lightness: Some(lightness),
-                    });
+                    add(
+                        &mut under,
+                        Under {
+                            rect,
+                            lightness: Some(lightness),
+                        },
+                    );
                 }
             }
             RenderCommand::Stroke(stroke) => {
@@ -1246,7 +1337,11 @@ fn darken_scene(scene: &mut anyrender::Scene) {
                 let Some(glyph) = run.glyphs.get(run.glyphs.len() / 2) else {
                     continue;
                 };
-                let at = run.transform * kurbo::Point::new(glyph.x as f64, glyph.y as f64 - run.font_size as f64 * 0.3);
+                let at = run.transform
+                    * kurbo::Point::new(
+                        glyph.x as f64,
+                        glyph.y as f64 - run.font_size as f64 * 0.3,
+                    );
                 // Over an image, or a surface that stays light, the text
                 // keeps the contrast its sender gave it.
                 if let Some(surface) = under_at(&under, at).filter(|l| *l < 0.6) {
@@ -1268,7 +1363,11 @@ fn darken_scene(scene: &mut anyrender::Scene) {
 /// WCAG 2.1's relative luminance of a straight sRGB color.
 fn luminance([r, g, b, _]: [f32; 4]) -> f32 {
     let linear = |c: f32| {
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     };
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
@@ -1547,14 +1646,32 @@ impl EmailDocument {
     pub(super) fn accessible_text(&self) -> (String, Vec<(String, String)>) {
         const SKIP: &[&str] = &["script", "style", "head", "title", "template", "noscript"];
         const BLOCK: &[&str] = &[
-            "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote",
-            "section", "article", "header", "footer", "hr",
+            "p",
+            "div",
+            "br",
+            "li",
+            "tr",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "table",
+            "blockquote",
+            "section",
+            "article",
+            "header",
+            "footer",
+            "hr",
         ];
         let mut text = String::new();
         let mut links = Vec::new();
         let mut stack = vec![(self.doc.root_node().id, false)];
         while let Some((id, after)) = stack.pop() {
-            let Some(node) = self.doc.get_node(id) else { continue };
+            let Some(node) = self.doc.get_node(id) else {
+                continue;
+            };
             if after {
                 if !text.ends_with('\n') {
                     text.push('\n');
@@ -1578,20 +1695,36 @@ impl EmailDocument {
             let tag: &str = &e.name.local;
             if SKIP.contains(&tag)
                 || e.attr(LocalName::from("aria-hidden")) == Some("true")
-                || node.primary_styles().is_some_and(|s| s.get_box().display.is_none())
+                || node
+                    .primary_styles()
+                    .is_some_and(|s| s.get_box().display.is_none())
             {
                 continue;
             }
             if tag == "img"
-                && let Some(alt) = e.attr(LocalName::from("alt")).map(str::trim).filter(|a| !a.is_empty())
+                && let Some(alt) = e
+                    .attr(LocalName::from("alt"))
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
             {
                 text.push_str(&format!(" [{alt}] "));
             }
             if tag == "a"
                 && let Some(href) = e.attr(LocalName::from("href"))
             {
-                let label = node.text_content().split_whitespace().collect::<Vec<_>>().join(" ");
-                links.push((if label.is_empty() { href.to_owned() } else { label }, href.to_owned()));
+                let label = node
+                    .text_content()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                links.push((
+                    if label.is_empty() {
+                        href.to_owned()
+                    } else {
+                        label
+                    },
+                    href.to_owned(),
+                ));
             }
             if BLOCK.contains(&tag) {
                 stack.push((id, true));
@@ -1641,7 +1774,9 @@ impl EmailDocument {
         if fragment.is_empty() {
             return None;
         }
-        let node = self.doc.get_node(self.doc.get_fragment_target(&fragment)?)?;
+        let node = self
+            .doc
+            .get_node(self.doc.get_fragment_target(&fragment)?)?;
         let top = node.absolute_position(0., 0.).y;
         Some((top, top + node.final_layout().size.height))
     }
@@ -1744,10 +1879,35 @@ impl EmailDocument {
         // Only addresses that are safe to open: web pages and email links, and
         // for images only web pages. A `file:` or `smb:` source could open or
         // run a program from this computer or a network share.
-        target.link = target.link.filter(|href| super::openable_url(href).is_some());
+        target.link = target
+            .link
+            .filter(|href| super::openable_url(href).is_some());
         target.image = target
             .image
             .filter(|src| url::Url::parse(src.trim()).is_ok_and(|u| resources::remote_url(&u)));
         target
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::without_frames;
+
+    /// Iframes become noembeds (which load nothing), whatever their case;
+    /// other tags and text that only looks alike stay.
+    #[test]
+    fn iframes_load_nothing() {
+        assert_eq!(
+            without_frames(r#"<p>a</p><IFRAME src="cid:x"></iframe ><iframe/>"#),
+            r#"<p>a</p><noembed src="cid:x"></noembed ><noembed/>"#
+        );
+        assert_eq!(
+            without_frames("<iframes> <iframe-x> text"),
+            "<iframes> <iframe-x> text"
+        );
+        assert!(matches!(
+            without_frames("<p>plain</p>"),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 }

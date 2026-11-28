@@ -184,7 +184,11 @@ impl DateTimePicker {
             Some(w) => {
                 let when = crate::manage::composing::describe_later(w.at, Local::now());
                 let line = match &w.rule {
-                    Some(rule) => t!("datetime-the-first-time-of-a-repeating", when = when, repeat = repeat_words(rule)),
+                    Some(rule) => t!(
+                        "datetime-the-first-time-of-a-repeating",
+                        when = when,
+                        repeat = repeat_words(rule)
+                    ),
                     None => when,
                 };
                 (line, c.accent)
@@ -235,9 +239,7 @@ impl DateTimePicker {
                 cx.notify();
             }
             None => {
-                self.error = Some(
-                    t!("datetime-that-time-doesnt-exist-here-the").into(),
-                );
+                self.error = Some(t!("datetime-that-time-doesnt-exist-here-the").into());
                 cx.notify();
             }
         }
@@ -308,21 +310,32 @@ impl DateTimePicker {
         let can_go_back = self.month > today.with_day(1).unwrap_or(today);
         let phone = self.phone;
         let mut grid = div().flex().flex_col().gap(px(2.));
-        grid = grid.child(div().flex().when(phone, |d| d.w_full()).children(
-            [t!("datetime-mo"), t!("datetime-tu"), t!("datetime-we"), t!("datetime-th"), t!("datetime-fr"), t!("datetime-sa"), t!("datetime-su")].map(|d| {
-                div()
-                    .when(!phone, |d| d.w(px(34.)))
-                    .when(phone, |d| d.flex_1())
-                    .h(px(22.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(10.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(c.muted))
-                    .child(d)
-            }),
-        ));
+        grid = grid.child(
+            div().flex().when(phone, |d| d.w_full()).children(
+                [
+                    t!("datetime-mo"),
+                    t!("datetime-tu"),
+                    t!("datetime-we"),
+                    t!("datetime-th"),
+                    t!("datetime-fr"),
+                    t!("datetime-sa"),
+                    t!("datetime-su"),
+                ]
+                .map(|d| {
+                    div()
+                        .when(!phone, |d| d.w(px(34.)))
+                        .when(phone, |d| d.flex_1())
+                        .h(px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(c.muted))
+                        .child(d)
+                }),
+            ),
+        );
         for week in 0..6u64 {
             let mut row = div().flex().when(phone, |d| d.w_full());
             for weekday in 0..7u64 {
@@ -608,9 +621,12 @@ impl Render for DateTimePicker {
                         .child(format!("{} {summary}", self.confirm)),
                 )
                 .child(
-                    self.small_button(format!("{key}-cancel"), t!("datetime-cancel"), cx, |_, cx| {
-                        cx.emit(PickerEvent::Cancel)
-                    })
+                    self.small_button(
+                        format!("{key}-cancel"),
+                        t!("datetime-cancel"),
+                        cx,
+                        |_, cx| cx.emit(PickerEvent::Cancel),
+                    )
                     .when(!phone, |d| d.h(px(30.)))
                     .when(phone, |d| d.flex_1())
                     .px_3(),
@@ -687,7 +703,9 @@ fn repeat_words(rule: &str) -> String {
         Some("MONTHLY") => "month",
         _ => "year",
     };
-    let interval = field("INTERVAL").and_then(|n| n.parse::<u32>().ok()).unwrap_or(1);
+    let interval = field("INTERVAL")
+        .and_then(|n| n.parse::<u32>().ok())
+        .unwrap_or(1);
     let repeat = t!("datetime-repeat", unit = unit, interval = interval);
     let Some(days) = field("BYDAY") else {
         return repeat;
@@ -709,5 +727,9 @@ fn repeat_words(rule: &str) -> String {
             day.map_or_else(|| code.to_owned(), |d| crate::i18n::dates::weekday(d, true))
         })
         .collect();
-    t!("datetime-repeat-on-days", repeat = repeat, days = days.join(", "))
+    t!(
+        "datetime-repeat-on-days",
+        repeat = repeat,
+        days = days.join(", ")
+    )
 }

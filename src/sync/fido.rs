@@ -71,7 +71,9 @@ impl Method {
         match self {
             Self::SecurityKey => t!("sync-fido-use-a-security-key"),
             Self::Phone if cfg!(target_os = "android") => t!("sync-fido-use-a-passkey"),
-            Self::Phone if cfg!(target_os = "ios") => t!("sync-fido-use-a-passkey-on-another-device"),
+            Self::Phone if cfg!(target_os = "ios") => {
+                t!("sync-fido-use-a-passkey-on-another-device")
+            }
             Self::Phone => t!("sync-fido-use-a-passkey-on-your-phone"),
             #[cfg(windows)]
             Self::Windows => t!("sync-fido-use-a-passkey-or-security-key"),
@@ -124,7 +126,9 @@ pub struct Assertion {
 /// where it is missing or empty (an authenticator that stored none).
 fn user_handle(handle: Option<&[u8]>) -> Option<Vec<u8>> {
     // §5.4.3: at most 64 bytes; a longer one isn't a user handle.
-    handle.filter(|h| !h.is_empty() && h.len() <= 64).map(<[u8]>::to_vec)
+    handle
+        .filter(|h| !h.is_empty() && h.len() <= 64)
+        .map(<[u8]>::to_vec)
 }
 
 /// The authenticator library's questions, answered from the sign-in.
@@ -160,7 +164,9 @@ impl UiCallback for Answers {
     fn cable_status_update(&self, state: CableState) {
         self.show(Prompt::Phone(match state {
             CableState::ConnectingToTunnelServer => t!("sync-fido-connecting-to-your-phone"),
-            CableState::WaitingForAuthenticatorResponse => t!("sync-fido-confirm-the-sign-in-on-your"),
+            CableState::WaitingForAuthenticatorResponse => {
+                t!("sync-fido-confirm-the-sign-in-on-your")
+            }
             _ => t!("sync-fido-talking-to-your-phone"),
         }));
     }
@@ -179,8 +185,8 @@ fn proton_rp(rp_id: &str) -> bool {
     // but as an origin it is evil.example's.
     crate::sync::mta_sts::is_domain(rp_id)
         && ["proton.me", "protonmail.com", "protonmail.ch"]
-        .iter()
-        .any(|d| rp_id == *d || rp_id.ends_with(&format!(".{d}")))
+            .iter()
+            .any(|d| rp_id == *d || rp_id.ends_with(&format!(".{d}")))
 }
 
 /// Proton's `AuthenticationOptions` (bytes as arrays of numbers) as a
@@ -189,8 +195,8 @@ pub fn request_options(options: &Value) -> Result<PublicKeyCredentialRequestOpti
     let pk = options
         .get("publicKey")
         .ok_or_else(|| anyhow!(t!("sync-fido-proton-didnt-say-which-security-keys")))?;
-    let challenge =
-        bytes(pk.get("challenge")).ok_or_else(|| anyhow!(t!("sync-fido-proton-sent-no-challenge")))?;
+    let challenge = bytes(pk.get("challenge"))
+        .ok_or_else(|| anyhow!(t!("sync-fido-proton-sent-no-challenge")))?;
     let rp_id = pk
         .get("rpId")
         .and_then(Value::as_str)
@@ -247,12 +253,20 @@ pub fn request_options(options: &Value) -> Result<PublicKeyCredentialRequestOpti
             .get("extensions")
             .and_then(|e| e.get("appid"))
             .and_then(Value::as_str)
-            .filter(|a| a.starts_with("https://") && url::Url::parse(a).ok().and_then(|u| u.host_str().map(proton_rp)).unwrap_or(false))
-            .map(|appid| webauthn_rs_proto::extensions::RequestAuthenticationExtensions {
-                appid: Some(appid.to_owned()),
-                uvm: None,
-                hmac_get_secret: None,
-            }),
+            .filter(|a| {
+                a.starts_with("https://")
+                    && url::Url::parse(a)
+                        .ok()
+                        .and_then(|u| u.host_str().map(proton_rp))
+                        .unwrap_or(false)
+            })
+            .map(
+                |appid| webauthn_rs_proto::extensions::RequestAuthenticationExtensions {
+                    appid: Some(appid.to_owned()),
+                    uvm: None,
+                    hmac_get_secret: None,
+                },
+            ),
     })
 }
 
@@ -260,42 +274,41 @@ pub fn request_options(options: &Value) -> Result<PublicKeyCredentialRequestOpti
 fn explain(e: WebauthnCError, answers: &Answers) -> anyhow::Error {
     use webauthn_authenticator_rs::error::CtapError::*;
     match e {
-        WebauthnCError::Ctap(Ctap2PinInvalid | Ctap2PinAuthInvalid) => anyhow::Error::new(
-            NeedsPin(t!("sync-fido-that-pin-isnt-right-enter-your")),
-        ),
-        WebauthnCError::Ctap(Ctap2PinBlocked | Ctap2PinAuthBlocked) => anyhow!(
-            t!("sync-fido-this-security-key-is-locked-after")
-        ),
-        _ if answers.pin_asked.load(Ordering::Relaxed) && answers.pin.is_none() => {
-            anyhow::Error::new(NeedsPin(
-                t!("sync-fido-this-security-key-has-a-pin"),
-            ))
+        WebauthnCError::Ctap(Ctap2PinInvalid | Ctap2PinAuthInvalid) => {
+            anyhow::Error::new(NeedsPin(t!("sync-fido-that-pin-isnt-right-enter-your")))
         }
-        WebauthnCError::PinTooShort | WebauthnCError::PinTooLong => anyhow::Error::new(NeedsPin(
-            t!("sync-fido-that-pin-isnt-the-right-length"),
-        )),
+        WebauthnCError::Ctap(Ctap2PinBlocked | Ctap2PinAuthBlocked) => {
+            anyhow!(t!("sync-fido-this-security-key-is-locked-after"))
+        }
+        _ if answers.pin_asked.load(Ordering::Relaxed) && answers.pin.is_none() => {
+            anyhow::Error::new(NeedsPin(t!("sync-fido-this-security-key-has-a-pin")))
+        }
+        WebauthnCError::PinTooShort | WebauthnCError::PinTooLong => {
+            anyhow::Error::new(NeedsPin(t!("sync-fido-that-pin-isnt-the-right-length")))
+        }
         WebauthnCError::Ctap(Ctap1Timeout | Ctap2UserActionTimeout | Ctap2ActionTimeout) => {
             anyhow!(t!("sync-fido-the-security-key-wasnt-touched-in"))
         }
         WebauthnCError::Cancelled | WebauthnCError::Ctap(Ctap2KeepAliveCancel) => {
             anyhow!(t!("sync-fido-using-the-security-key-was-cancelled"))
         }
-        WebauthnCError::PermissionDenied => anyhow!(
-            t!("sync-fido-picacho-isnt-allowed-to-use-bluetooth")
-        ),
-        WebauthnCError::NoBluetoothAdapter if cfg!(target_os = "ios") => anyhow!(
-            t!("sync-fido-a-passkey-on-another-device-needs")
-        ),
-        WebauthnCError::NoBluetoothAdapter => anyhow!(
-            t!("sync-fido-a-passkey-on-a-phone-needs")
-        ),
-        WebauthnCError::Ctap(Ctap2NoCredentials) => anyhow!(
-            t!("sync-fido-that-key-or-passkey-isnt-registered")
-        ),
-        WebauthnCError::ApduTransmission => anyhow!(
-            t!("sync-fido-the-connection-to-the-security-key")
-        ),
-        other => anyhow!(t!("sync-fido-the-security-key-or-passkey-didnt", error = format!("{:?}", other))),
+        WebauthnCError::PermissionDenied => {
+            anyhow!(t!("sync-fido-picacho-isnt-allowed-to-use-bluetooth"))
+        }
+        WebauthnCError::NoBluetoothAdapter if cfg!(target_os = "ios") => {
+            anyhow!(t!("sync-fido-a-passkey-on-another-device-needs"))
+        }
+        WebauthnCError::NoBluetoothAdapter => anyhow!(t!("sync-fido-a-passkey-on-a-phone-needs")),
+        WebauthnCError::Ctap(Ctap2NoCredentials) => {
+            anyhow!(t!("sync-fido-that-key-or-passkey-isnt-registered"))
+        }
+        WebauthnCError::ApduTransmission => {
+            anyhow!(t!("sync-fido-the-connection-to-the-security-key"))
+        }
+        other => anyhow!(t!(
+            "sync-fido-the-security-key-or-passkey-didnt",
+            error = format!("{:?}", other)
+        )),
     }
 }
 
@@ -327,10 +340,9 @@ pub async fn assert(
         // Offered only with webauthn.dll, which is delay-loaded: checked
         // again, as calling it without one would end the process.
         #[cfg(windows)]
-        Method::Windows if !crate::display::windows::has_windows_hello() => Err(anyhow!(
-            t!("sync-fido-windows-hello-isnt-available-on-this")
-        )
-        .into()),
+        Method::Windows if !crate::display::windows::has_windows_hello() => {
+            Err(anyhow!(t!("sync-fido-windows-hello-isnt-available-on-this")).into())
+        }
         #[cfg(windows)]
         Method::Windows => windows(options, cancel).await,
     };
@@ -400,9 +412,9 @@ pub async fn assert(
     Ok(Assertion {
         client_data_json: client_data_json.to_vec(),
         user_handle: user_handle(credential.response.user_handle.as_deref()),
-        authenticator_data: credential.response.authenticator_data.into(),
-        signature: credential.response.signature.into(),
-        credential_id: credential.raw_id.into(),
+        authenticator_data: credential.response.authenticator_data,
+        signature: credential.response.signature,
+        credential_id: credential.raw_id,
     })
 }
 
@@ -420,18 +432,20 @@ async fn android_key(
     let search = KeySearch::start()?;
     answers.show(match search.nfc {
         Nfc::On => Prompt::Insert,
-        Nfc::Off => Prompt::Phone(
-            t!("sync-fido-plug-in-your-security-key-or"),
-        ),
+        Nfc::Off => Prompt::Phone(t!("sync-fido-plug-in-your-security-key-or")),
         Nfc::Missing => Prompt::Phone(t!("sync-fido-plug-in-your-security-key")),
     });
     let token = search.find(cancel, WAIT)?;
     let button = token.has_button();
     answers.show(Prompt::Working);
-    let mut auth = CtapAuthenticator::new(token, answers).await.ok_or_else(|| {
-        anyhow!(t!("sync-fido-that-security-key-couldnt-be-used"))
-    })?;
-    answers.show(if button { Prompt::Touch } else { Prompt::Working });
+    let mut auth = CtapAuthenticator::new(token, answers)
+        .await
+        .ok_or_else(|| anyhow!(t!("sync-fido-that-security-key-couldnt-be-used")))?;
+    answers.show(if button {
+        Prompt::Touch
+    } else {
+        Prompt::Working
+    });
     let signed = AuthenticatorBackendHashedClientData::perform_auth(
         &mut auth,
         hash.to_vec(),
@@ -597,10 +611,7 @@ async fn ios_key(
     answers.show(Prompt::Working);
     let Some(mut auth) = CtapAuthenticator::new(token, answers).await else {
         search.finish(Some(t!("sync-fido-that-security-key-couldnt-be-used-3")));
-        return Err(anyhow!(
-            t!("sync-fido-that-security-key-couldnt-be-used-2")
-        )
-        .into());
+        return Err(anyhow!(t!("sync-fido-that-security-key-couldnt-be-used-2")).into());
     };
     let signed = AuthenticatorBackendHashedClientData::perform_auth(
         &mut auth,
@@ -609,7 +620,11 @@ async fn ios_key(
         WAIT.as_millis() as u32,
     );
     drop(auth);
-    search.finish(signed.is_err().then_some(t!("sync-fido-the-security-key-didnt-sign-in")));
+    search.finish(
+        signed
+            .is_err()
+            .then_some(t!("sync-fido-the-security-key-didnt-sign-in")),
+    );
     Ok((signed?, None))
 }
 
@@ -664,7 +679,11 @@ mod tests {
         assert_eq!(user_handle(None), None);
         assert_eq!(user_handle(Some(&[7; 65])), None);
         // A cancelled sign-in says so, rather than that the key failed.
-        let answers = Answers { pin: None, pin_asked: AtomicBool::new(false), prompt: Default::default() };
+        let answers = Answers {
+            pin: None,
+            pin_asked: AtomicBool::new(false),
+            prompt: Default::default(),
+        };
         let e = explain(WebauthnCError::Cancelled, &answers);
         assert_eq!(e.to_string(), "Using the security key was cancelled.");
     }

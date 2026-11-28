@@ -57,7 +57,8 @@ fn text(v: &Value) -> String {
 fn utc(v: &Value) -> i64 {
     let date = v["dateTime"].as_str().unwrap_or_default();
     let date = date.split('.').next().unwrap_or(date);
-    chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M:%S").map_or(0, |d| d.and_utc().timestamp())
+    chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M:%S")
+        .map_or(0, |d| d.and_utc().timestamp())
 }
 fn date_time(at: i64) -> Value {
     json!({"dateTime": graph_time(at).trim_end_matches('Z'), "timeZone": "UTC"})
@@ -84,7 +85,10 @@ fn person(v: &Value) -> Attendee {
 pub fn event_of(v: &Value) -> Event {
     let all_day = v["isAllDay"].as_bool().unwrap_or(false);
     Event {
-        uid: v["iCalUId"].as_str().filter(|u| !u.is_empty()).map_or_else(|| text(&v["id"]), str::to_owned),
+        uid: v["iCalUId"]
+            .as_str()
+            .filter(|u| !u.is_empty())
+            .map_or_else(|| text(&v["id"]), str::to_owned),
         summary: text(&v["subject"]),
         location: text(&v["location"]["displayName"]),
         description: if v["body"]["contentType"].as_str() == Some("text") {
@@ -96,21 +100,38 @@ pub fn event_of(v: &Value) -> Event {
         end: utc(&v["end"]),
         all_day,
         utc: !all_day,
-        organizer: v["organizer"]["emailAddress"]["address"].as_str().map(|_| person(&v["organizer"])),
-        attendees: v["attendees"].as_array().into_iter().flatten().map(person).collect(),
+        organizer: v["organizer"]["emailAddress"]["address"]
+            .as_str()
+            .map(|_| person(&v["organizer"])),
+        attendees: v["attendees"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(person)
+            .collect(),
         cancelled: v["isCancelled"].as_bool().unwrap_or(false),
         alarms: if v["isReminderOn"].as_bool().unwrap_or(false) {
             vec![v["reminderMinutesBeforeStart"].as_i64().unwrap_or(15) * 60]
         } else {
             Vec::new()
         },
-        categories: v["categories"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+        categories: v["categories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
         class: match v["sensitivity"].as_str() {
             Some("private") => "PRIVATE".into(),
             Some("confidential") => "CONFIDENTIAL".into(),
             _ => String::new(),
         },
-        status: if v["isCancelled"].as_bool() == Some(true) { "CANCELLED".into() } else { "CONFIRMED".into() },
+        status: if v["isCancelled"].as_bool() == Some(true) {
+            "CANCELLED".into()
+        } else {
+            "CONFIRMED".into()
+        },
         ..Default::default()
     }
 }
@@ -156,20 +177,28 @@ pub fn recurrence(rrule: &str, start: i64) -> Option<Value> {
         .map(|(k, v)| (k.to_ascii_uppercase(), v.to_owned()))
         .collect();
     let day_name = |d: &str| -> Option<&'static str> {
-        Some(match d.trim_start_matches(|c: char| c == '-' || c == '+' || c.is_ascii_digit()) {
-            "MO" => "monday",
-            "TU" => "tuesday",
-            "WE" => "wednesday",
-            "TH" => "thursday",
-            "FR" => "friday",
-            "SA" => "saturday",
-            "SU" => "sunday",
-            _ => return None,
-        })
+        Some(
+            match d.trim_start_matches(|c: char| c == '-' || c == '+' || c.is_ascii_digit()) {
+                "MO" => "monday",
+                "TU" => "tuesday",
+                "WE" => "wednesday",
+                "TH" => "thursday",
+                "FR" => "friday",
+                "SA" => "saturday",
+                "SU" => "sunday",
+                _ => return None,
+            },
+        )
     };
     let first = chrono::DateTime::from_timestamp(start, 0)?;
-    let interval: i64 = parts.get("INTERVAL").and_then(|i| i.parse().ok()).unwrap_or(1);
-    let days: Vec<&str> = parts.get("BYDAY").map(|d| d.split(',').filter_map(day_name).collect()).unwrap_or_default();
+    let interval: i64 = parts
+        .get("INTERVAL")
+        .and_then(|i| i.parse().ok())
+        .unwrap_or(1);
+    let days: Vec<&str> = parts
+        .get("BYDAY")
+        .map(|d| d.split(',').filter_map(day_name).collect())
+        .unwrap_or_default();
     use chrono::Datelike as _;
     let pattern = match parts.get("FREQ")?.as_str() {
         "DAILY" => json!({"type": "daily", "interval": interval}),
@@ -196,7 +225,10 @@ pub fn recurrence(rrule: &str, start: i64) -> Option<Value> {
         }
         "MONTHLY" => match parts.get("BYDAY") {
             Some(by) => {
-                let n: i64 = by.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().ok()?;
+                let n: i64 = by
+                    .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                    .parse()
+                    .ok()?;
                 let index = match n {
                     1 => "first",
                     2 => "second",
@@ -207,9 +239,13 @@ pub fn recurrence(rrule: &str, start: i64) -> Option<Value> {
                 };
                 json!({"type": "relativeMonthly", "interval": interval, "daysOfWeek": [day_name(by)?], "index": index})
             }
-            None => json!({"type": "absoluteMonthly", "interval": interval, "dayOfMonth": first.day()}),
+            None => {
+                json!({"type": "absoluteMonthly", "interval": interval, "dayOfMonth": first.day()})
+            }
         },
-        "YEARLY" => json!({"type": "absoluteYearly", "interval": interval, "dayOfMonth": first.day(), "month": first.month()}),
+        "YEARLY" => {
+            json!({"type": "absoluteYearly", "interval": interval, "dayOfMonth": first.day(), "month": first.month()})
+        }
         _ => return None,
     };
     let start_date = first.format("%Y-%m-%d").to_string();
@@ -242,7 +278,12 @@ pub fn rrule_of(r: &Value) -> Option<String> {
             _ => return None,
         })
     };
-    let days: Vec<&str> = p["daysOfWeek"].as_array().into_iter().flatten().filter_map(day).collect();
+    let days: Vec<&str> = p["daysOfWeek"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(day)
+        .collect();
     let index = match p["index"].as_str().unwrap_or("first") {
         "first" => 1,
         "second" => 2,
@@ -264,8 +305,16 @@ pub fn rrule_of(r: &Value) -> Option<String> {
         "weekly" => format!("FREQ=WEEKLY;BYDAY={}", days.join(",")),
         "absoluteMonthly" => format!("FREQ=MONTHLY;BYMONTHDAY={}", p["dayOfMonth"].as_i64()?),
         "relativeMonthly" if !days.is_empty() => format!("FREQ=MONTHLY;{}", relative(&days)),
-        "absoluteYearly" => format!("FREQ=YEARLY;BYMONTH={};BYMONTHDAY={}", p["month"].as_i64()?, p["dayOfMonth"].as_i64()?),
-        "relativeYearly" if !days.is_empty() => format!("FREQ=YEARLY;BYMONTH={};{}", p["month"].as_i64()?, relative(&days)),
+        "absoluteYearly" => format!(
+            "FREQ=YEARLY;BYMONTH={};BYMONTHDAY={}",
+            p["month"].as_i64()?,
+            p["dayOfMonth"].as_i64()?
+        ),
+        "relativeYearly" if !days.is_empty() => format!(
+            "FREQ=YEARLY;BYMONTH={};{}",
+            p["month"].as_i64()?,
+            relative(&days)
+        ),
         _ => return None,
     };
     let interval = p["interval"].as_i64().unwrap_or(1);
@@ -274,9 +323,13 @@ pub fn rrule_of(r: &Value) -> Option<String> {
     }
     let range = &r["range"];
     match range["type"].as_str() {
-        Some("numbered") => rule.push_str(&format!(";COUNT={}", range["numberOfOccurrences"].as_i64()?)),
+        Some("numbered") => rule.push_str(&format!(
+            ";COUNT={}",
+            range["numberOfOccurrences"].as_i64()?
+        )),
         Some("endDate") => {
-            let end = chrono::NaiveDate::parse_from_str(range["endDate"].as_str()?, "%Y-%m-%d").ok()?;
+            let end =
+                chrono::NaiveDate::parse_from_str(range["endDate"].as_str()?, "%Y-%m-%d").ok()?;
             rule.push_str(&format!(";UNTIL={}T235959Z", end.format("%Y%m%d")));
         }
         _ => {}
@@ -286,27 +339,59 @@ pub fn rrule_of(r: &Value) -> Option<String> {
 
 /// The id at Exchange of an occurrence read from it (see `GRAPH_ID`).
 pub fn occurrence_id(e: &Event) -> Option<&str> {
-    e.kept.lines().find_map(|l| l.strip_prefix(GRAPH_ID)).map(str::trim)
+    e.kept
+        .lines()
+        .find_map(|l| l.strip_prefix(GRAPH_ID))
+        .map(str::trim)
 }
 
 /// A contact as Exchange describes it, as a card here.
 pub fn card_of(v: &Value) -> Card {
     let id = text(&v["id"]);
-    let mut phones: Vec<String> = v["mobilePhone"].as_str().filter(|p| !p.is_empty()).map(str::to_owned).into_iter().collect();
+    let mut phones: Vec<String> = v["mobilePhone"]
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
     for key in ["businessPhones", "homePhones"] {
-        phones.extend(v[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+        phones.extend(
+            v[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
     }
     Card {
         uid: format!("graph-{id}"),
         name: text(&v["displayName"]),
-        emails: v["emailAddresses"].as_array().into_iter().flatten().map(|e| text(&e["address"])).filter(|e| !e.is_empty()).collect(),
+        emails: v["emailAddresses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| text(&e["address"]))
+            .filter(|e| !e.is_empty())
+            .collect(),
         phones,
         org: text(&v["companyName"]),
         title: text(&v["jobTitle"]),
         note: text(&v["personalNotes"]),
-        birthday: v["birthday"].as_str().map(|b| b.get(..10).unwrap_or(b).to_owned()).unwrap_or_default(),
-        nicknames: v["nickName"].as_str().filter(|n| !n.is_empty()).map(|n| vec![n.to_owned()]).unwrap_or_default(),
-        urls: v["businessHomePage"].as_str().filter(|u| !u.is_empty()).map(|u| vec![u.to_owned()]).unwrap_or_default(),
+        birthday: v["birthday"]
+            .as_str()
+            .map(|b| b.get(..10).unwrap_or(b).to_owned())
+            .unwrap_or_default(),
+        nicknames: v["nickName"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map(|n| vec![n.to_owned()])
+            .unwrap_or_default(),
+        urls: v["businessHomePage"]
+            .as_str()
+            .filter(|u| !u.is_empty())
+            .map(|u| vec![u.to_owned()])
+            .unwrap_or_default(),
         href: format!("graph:{id}"),
         etag: text(&v["changeKey"]),
         ..Default::default()
@@ -348,11 +433,17 @@ fn normal_rule(rule: &str) -> String {
 /// A time Graph gives as `DateTimeOffset` text, in Unix seconds.
 fn time_of(v: &Value) -> Option<i64> {
     let s = v.as_str()?;
-    chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp()).or_else(|| {
-        chrono::NaiveDateTime::parse_from_str(s.split('.').next()?.trim_end_matches('Z'), "%Y-%m-%dT%H:%M:%S")
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.timestamp())
+        .or_else(|| {
+            chrono::NaiveDateTime::parse_from_str(
+                s.split('.').next()?.trim_end_matches('Z'),
+                "%Y-%m-%dT%H:%M:%S",
+            )
             .ok()
             .map(|d| d.and_utc().timestamp())
-    })
+        })
 }
 fn single(v: &Value, calendar: &str) -> GraphEvent {
     GraphEvent {
@@ -360,14 +451,26 @@ fn single(v: &Value, calendar: &str) -> GraphEvent {
         overrides: Vec::new(),
         calendar: calendar.to_owned(),
         id: text(&v["id"]),
-        etag: v["@odata.etag"].as_str().map(str::to_owned).unwrap_or_default(),
+        etag: v["@odata.etag"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_default(),
     }
 }
 /// A series from its own event and its occurrences in the range read.
-fn series_of(master: &Value, instances: &[Value], calendar: &str, from: i64, to: i64) -> GraphEvent {
+fn series_of(
+    master: &Value,
+    instances: &[Value],
+    calendar: &str,
+    from: i64,
+    to: i64,
+) -> GraphEvent {
     let mut event = event_of(master);
     event.recurrence = rrule_of(&master["recurrence"]).unwrap_or_default();
-    if let Some(zone) = master["originalStartTimeZone"].as_str().and_then(crate::sync::ical::iana_zone) {
+    if let Some(zone) = master["originalStartTimeZone"]
+        .as_str()
+        .and_then(crate::sync::ical::iana_zone)
+    {
         event.tzid = zone;
         event.utc = false;
     }
@@ -399,7 +502,10 @@ fn series_of(master: &Value, instances: &[Value], calendar: &str, from: i64, to:
         overrides,
         calendar: calendar.to_owned(),
         id: text(&master["id"]),
-        etag: master["@odata.etag"].as_str().map(str::to_owned).unwrap_or_default(),
+        etag: master["@odata.etag"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_default(),
     }
 }
 
@@ -407,7 +513,10 @@ impl Session {
     /// The calendars.
     pub fn calendars(&self) -> Result<Vec<GraphCalendar>> {
         Ok(self
-            .all_pages("/me/calendars?$top=250&$select=id,name,canEdit,hexColor,isDefaultCalendar", 1000)?
+            .all_pages(
+                "/me/calendars?$top=250&$select=id,name,canEdit,hexColor,isDefaultCalendar",
+                1000,
+            )?
             .iter()
             .map(|c| GraphCalendar {
                 id: text(&c["id"]),
@@ -420,7 +529,12 @@ impl Session {
     }
     /// Every event in each calendar between `from` and `to`: single ones,
     /// and repeating ones as their series (see the module comment).
-    pub fn events_in(&self, calendars: &[GraphCalendar], from: i64, to: i64) -> Result<Vec<GraphEvent>> {
+    pub fn events_in(
+        &self,
+        calendars: &[GraphCalendar],
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<GraphEvent>> {
         let mut out = Vec::new();
         for c in calendars {
             let path = format!(
@@ -473,12 +587,18 @@ impl Session {
         Ok(self
             .all_pages_with(&path, 50, &[("Prefer", PREFER)])?
             .iter()
-            .find(|v| (time_of(&v["originalStart"]).unwrap_or_else(|| utc(&v["start"])) - at).abs() < SLACK)
+            .find(|v| {
+                (time_of(&v["originalStart"]).unwrap_or_else(|| utc(&v["start"])) - at).abs()
+                    < SLACK
+            })
             .map(|v| text(&v["id"])))
     }
     /// A series' rule as Exchange has it now (an RRULE).
     pub fn series_rule(&self, master: &str) -> Result<Option<String>> {
-        let v = self.rest.get(&Self::p(&format!("/me/events/{}?$select=recurrence", escape(master))))?;
+        let v = self.rest.get(&Self::p(&format!(
+            "/me/events/{}?$select=recurrence",
+            escape(master)
+        )))?;
         Ok(rrule_of(&v["recurrence"]))
     }
     /// Saves an event: a new one in `calendar`, or changes to `id`. Its id.
@@ -488,15 +608,29 @@ impl Session {
         let v = match id {
             Some(id) => {
                 let rule_changed = !e.recurrence.is_empty()
-                    && self.series_rule(id)?.as_deref().map(normal_rule) != Some(normal_rule(&e.recurrence));
-                self.rest.patch(&Self::p(&format!("/me/events/{}", escape(id))), &event_json(e, rule_changed))?
+                    && self.series_rule(id)?.as_deref().map(normal_rule)
+                        != Some(normal_rule(&e.recurrence));
+                self.rest.patch(
+                    &Self::p(&format!("/me/events/{}", escape(id))),
+                    &event_json(e, rule_changed),
+                )?
             }
-            None => self.rest.post(&Self::p(&format!("/me/calendars/{}/events", escape(calendar))), &event_json(e, true))?,
+            None => self.rest.post(
+                &Self::p(&format!("/me/calendars/{}/events", escape(calendar))),
+                &event_json(e, true),
+            )?,
         };
-        Ok(v["id"].as_str().map(str::to_owned).or_else(|| id.map(str::to_owned)).unwrap_or_default())
+        Ok(v["id"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| id.map(str::to_owned))
+            .unwrap_or_default())
     }
     pub fn delete_event(&self, id: &str) -> Result<()> {
-        match self.rest.delete(&Self::p(&format!("/me/events/{}", escape(id)))) {
+        match self
+            .rest
+            .delete(&Self::p(&format!("/me/events/{}", escape(id))))
+        {
             Err(e) if crate::sync::rest::not_found(&e) => Ok(()),
             other => other,
         }
@@ -510,7 +644,10 @@ impl Session {
             PartStat::Declined => "decline",
             _ => return Ok(()),
         };
-        self.rest.post(&Self::p(&format!("/me/events/{}/{action}", escape(id))), &json!({"sendResponse": false}))?;
+        self.rest.post(
+            &Self::p(&format!("/me/events/{}/{action}", escape(id))),
+            &json!({"sendResponse": false}),
+        )?;
         Ok(())
     }
     pub fn create_calendar(&self, name: &str, color: &str) -> Result<String> {
@@ -526,11 +663,13 @@ impl Session {
         if !color.is_empty() {
             body["hexColor"] = color.into();
         }
-        self.rest.patch(&Self::p(&format!("/me/calendars/{}", escape(id))), &body)?;
+        self.rest
+            .patch(&Self::p(&format!("/me/calendars/{}", escape(id))), &body)?;
         Ok(())
     }
     pub fn delete_calendar(&self, id: &str) -> Result<()> {
-        self.rest.delete(&Self::p(&format!("/me/calendars/{}", escape(id))))
+        self.rest
+            .delete(&Self::p(&format!("/me/calendars/{}", escape(id))))
     }
     /// When people are busy (`getSchedule`), from their calendars at
     /// Exchange.
@@ -559,7 +698,10 @@ impl Session {
     /// The contacts in the default folder.
     pub fn contacts(&self) -> Result<Vec<Card>> {
         Ok(self
-            .all_pages(&format!("/me/contacts?$top=500&$select={CONTACT_SELECT}"), 50_000)?
+            .all_pages(
+                &format!("/me/contacts?$top=500&$select={CONTACT_SELECT}"),
+                50_000,
+            )?
             .iter()
             .map(card_of)
             .collect())
@@ -567,18 +709,29 @@ impl Session {
     /// Saves a contact: a new one, or changes to the one it came from.
     pub fn save_contact(&self, c: &Card) -> Result<Card> {
         let v = match c.href.strip_prefix("graph:") {
-            Some(id) => self.rest.patch(&Self::p(&format!("/me/contacts/{}", escape(id))), &contact_json(c))?,
+            Some(id) => self.rest.patch(
+                &Self::p(&format!("/me/contacts/{}", escape(id))),
+                &contact_json(c),
+            )?,
             None => self.rest.post(&Self::p("/me/contacts"), &contact_json(c))?,
         };
         let mut saved = card_of(&v);
         if saved.href == "graph:" {
-            saved = Card { href: c.href.clone(), ..c.clone() };
+            saved = Card {
+                href: c.href.clone(),
+                ..c.clone()
+            };
         }
         Ok(saved)
     }
     pub fn delete_contact(&self, c: &Card) -> Result<()> {
-        let Some(id) = c.href.strip_prefix("graph:") else { return Ok(()) };
-        match self.rest.delete(&Self::p(&format!("/me/contacts/{}", escape(id)))) {
+        let Some(id) = c.href.strip_prefix("graph:") else {
+            return Ok(());
+        };
+        match self
+            .rest
+            .delete(&Self::p(&format!("/me/contacts/{}", escape(id))))
+        {
             Err(e) if crate::sync::rest::not_found(&e) => Ok(()),
             other => other,
         }
@@ -587,11 +740,21 @@ impl Session {
     /// for a work or school account, the organization's directory (People
     /// search). As cards, not saved anywhere.
     pub fn search_directory(&self, text_: &str, most: usize) -> Result<Vec<Card>> {
-        let path = format!("/me/people?$search={}&$top={most}", escape(&format!("\"{}\"", text_.replace('"', ""))));
+        let path = format!(
+            "/me/people?$search={}&$top={most}",
+            escape(&format!("\"{}\"", text_.replace('"', "")))
+        );
         let mut out: Vec<Card> = Vec::new();
         for p in self.all_pages(&path, most)? {
-            let email = p["scoredEmailAddresses"][0]["address"].as_str().unwrap_or_default().to_owned();
-            if email.is_empty() || out.iter().any(|c| c.emails.iter().any(|e| e.eq_ignore_ascii_case(&email))) {
+            let email = p["scoredEmailAddresses"][0]["address"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if email.is_empty()
+                || out
+                    .iter()
+                    .any(|c| c.emails.iter().any(|e| e.eq_ignore_ascii_case(&email)))
+            {
                 continue;
             }
             let mut phones: Vec<String> = Vec::new();
@@ -616,7 +779,12 @@ impl Session {
     }
 
     /// As `all_pages`, sending `headers` with each page's request.
-    pub fn all_pages_with(&self, first: &str, most: usize, headers: &[(&str, &str)]) -> Result<Vec<Value>> {
+    pub fn all_pages_with(
+        &self,
+        first: &str,
+        most: usize,
+        headers: &[(&str, &str)],
+    ) -> Result<Vec<Value>> {
         /// As `all_pages`: no page asked for twice, nor without end.
         const MAX_PAGES: usize = 1000;
         let mut out = Vec::new();
@@ -657,10 +825,26 @@ pub(crate) mod tests {
     use crate::sync::rest::test_server::{Answer, Request, json as answer};
 
     /// The fake's calendars, events, contacts and people.
-    pub(crate) fn respond(f: &mut Fake, r: &Request, parts: &[&str], params: &[(String, String)], _base: &str) -> Answer {
-        let param = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+    pub(crate) fn respond(
+        f: &mut Fake,
+        r: &Request,
+        parts: &[&str],
+        params: &[(String, String)],
+        _base: &str,
+    ) -> Answer {
+        let param = |name: &str| {
+            params
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
         let ok = |v: Value| answer(200, v);
-        let missing = || answer(404, json!({"error": {"code": "ErrorItemNotFound", "message": "Not found"}}));
+        let missing = || {
+            answer(
+                404,
+                json!({"error": {"code": "ErrorItemNotFound", "message": "Not found"}}),
+            )
+        };
         match (r.method.as_str(), parts) {
             ("GET", ["me", "calendars"]) => ok(json!({"value": f.calendars})),
             ("POST", ["me", "calendars"]) => {
@@ -672,7 +856,9 @@ pub(crate) mod tests {
             }
             ("PATCH", ["me", "calendars", id]) => {
                 let v = r.json();
-                let Some(c) = f.calendars.iter_mut().find(|c| c["id"] == *id) else { return missing() };
+                let Some(c) = f.calendars.iter_mut().find(|c| c["id"] == *id) else {
+                    return missing();
+                };
                 c["name"] = v["name"].clone();
                 ok(c.clone())
             }
@@ -703,7 +889,9 @@ pub(crate) mod tests {
             }
             ("PATCH", ["me", "events", id]) => {
                 let v = r.json();
-                let Some(e) = f.events.iter_mut().find(|e| e["id"] == *id) else { return missing() };
+                let Some(e) = f.events.iter_mut().find(|e| e["id"] == *id) else {
+                    return missing();
+                };
                 for (k, value) in v.as_object().unwrap() {
                     e[k] = value.clone();
                 }
@@ -713,11 +901,17 @@ pub(crate) mod tests {
             ("DELETE", ["me", "events", id]) => {
                 let before = f.events.len();
                 f.events.retain(|e| e["id"] != *id);
-                if before == f.events.len() { missing() } else { answer(204, Value::Null) }
+                if before == f.events.len() {
+                    missing()
+                } else {
+                    answer(204, Value::Null)
+                }
             }
-            ("POST", ["me", "calendar", "getSchedule"]) => ok(json!({"value": r.json()["schedules"].as_array().unwrap().iter().map(|s| json!({
+            ("POST", ["me", "calendar", "getSchedule"]) => ok(
+                json!({"value": r.json()["schedules"].as_array().unwrap().iter().map(|s| json!({
                 "scheduleId": s, "scheduleItems": [{"status": "busy", "start": {"dateTime": "2026-12-01T10:00:00.0000000", "timeZone": "UTC"}, "end": {"dateTime": "2026-12-01T11:00:00.0000000", "timeZone": "UTC"}}]
-            })).collect::<Vec<_>>()})),
+            })).collect::<Vec<_>>()}),
+            ),
             ("GET", ["me", "contacts"]) => ok(json!({"value": f.contacts})),
             ("POST", ["me", "contacts"]) => {
                 let mut c = r.json();
@@ -728,7 +922,9 @@ pub(crate) mod tests {
             }
             ("PATCH", ["me", "contacts", id]) => {
                 let v = r.json();
-                let Some(c) = f.contacts.iter_mut().find(|c| c["id"] == *id) else { return missing() };
+                let Some(c) = f.contacts.iter_mut().find(|c| c["id"] == *id) else {
+                    return missing();
+                };
                 for (k, value) in v.as_object().unwrap() {
                     c[k] = value.clone();
                 }
@@ -740,12 +936,18 @@ pub(crate) mod tests {
                 answer(204, Value::Null)
             }
             ("GET", ["me", "people"]) => {
-                let q = param("$search").unwrap_or_default().trim_matches('"').to_lowercase();
+                let q = param("$search")
+                    .unwrap_or_default()
+                    .trim_matches('"')
+                    .to_lowercase();
                 ok(json!({"value": f.people.iter().filter(|p| {
                     p["displayName"].as_str().unwrap_or_default().to_lowercase().contains(&q)
                 }).cloned().collect::<Vec<_>>()}))
             }
-            _ => answer(400, json!({"error": {"code": "BadRequest", "message": format!("unknown {} {}", r.method, r.path)}})),
+            _ => answer(
+                400,
+                json!({"error": {"code": "BadRequest", "message": format!("unknown {} {}", r.method, r.path)}}),
+            ),
         }
     }
 
@@ -753,31 +955,56 @@ pub(crate) mod tests {
     fn exchange_repeats_become_rrules() {
         let weekly = json!({"pattern": {"type": "weekly", "interval": 2, "daysOfWeek": ["monday", "friday"]},
                             "range": {"type": "numbered", "numberOfOccurrences": 6}});
-        assert_eq!(rrule_of(&weekly).as_deref(), Some("FREQ=WEEKLY;BYDAY=MO,FR;INTERVAL=2;COUNT=6"));
+        assert_eq!(
+            rrule_of(&weekly).as_deref(),
+            Some("FREQ=WEEKLY;BYDAY=MO,FR;INTERVAL=2;COUNT=6")
+        );
         let weekday = json!({"pattern": {"type": "relativeMonthly", "interval": 1, "index": "last",
                              "daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"]},
                              "range": {"type": "endDate", "endDate": "2027-03-31"}});
-        assert_eq!(rrule_of(&weekday).as_deref(), Some("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;UNTIL=20270331T235959Z"));
+        assert_eq!(
+            rrule_of(&weekday).as_deref(),
+            Some("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;UNTIL=20270331T235959Z")
+        );
         let yearly = json!({"pattern": {"type": "absoluteYearly", "interval": 1, "month": 4, "dayOfMonth": 2}, "range": {"type": "noEnd"}});
-        assert_eq!(rrule_of(&yearly).as_deref(), Some("FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=2"));
+        assert_eq!(
+            rrule_of(&yearly).as_deref(),
+            Some("FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=2")
+        );
         // There and back.
-        let start = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z").unwrap().timestamp();
+        let start = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+            .unwrap()
+            .timestamp();
         let rule = "FREQ=WEEKLY;BYDAY=TU,TH;COUNT=8";
-        assert_eq!(normal_rule(&rrule_of(&recurrence(rule, start).unwrap()).unwrap()), normal_rule(rule));
+        assert_eq!(
+            normal_rule(&rrule_of(&recurrence(rule, start).unwrap()).unwrap()),
+            normal_rule(rule)
+        );
     }
 
     #[test]
     fn rrules_become_exchange_repeats() {
-        let start = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z").unwrap().timestamp();
+        let start = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+            .unwrap()
+            .timestamp();
         let weekly = recurrence("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=10", start).unwrap();
         assert_eq!(weekly["pattern"]["type"], "weekly");
         assert_eq!(weekly["pattern"]["interval"], 2);
-        assert_eq!(weekly["pattern"]["daysOfWeek"], json!(["monday", "wednesday"]));
-        assert_eq!(weekly["range"], json!({"type": "numbered", "startDate": "2026-12-01", "numberOfOccurrences": 10}));
+        assert_eq!(
+            weekly["pattern"]["daysOfWeek"],
+            json!(["monday", "wednesday"])
+        );
+        assert_eq!(
+            weekly["range"],
+            json!({"type": "numbered", "startDate": "2026-12-01", "numberOfOccurrences": 10})
+        );
         let monthly = recurrence("FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20270601T000000Z", start).unwrap();
         assert_eq!(monthly["pattern"]["index"], "last");
         assert_eq!(monthly["range"]["endDate"], "2027-06-01");
-        assert_eq!(recurrence("FREQ=WEEKLY", start).unwrap()["pattern"]["daysOfWeek"], json!(["tuesday"]));
+        assert_eq!(
+            recurrence("FREQ=WEEKLY", start).unwrap()["pattern"]["daysOfWeek"],
+            json!(["tuesday"])
+        );
         assert!(recurrence("FREQ=HOURLY", start).is_none());
         assert!(recurrence("", start).is_none());
     }
@@ -790,7 +1017,11 @@ pub(crate) mod tests {
             description: "Bring notes".into(),
             start: 1_796_000_000,
             end: 1_796_003_600,
-            attendees: vec![Attendee { email: "bo@example.se".into(), name: "Bo".into(), ..Default::default() }],
+            attendees: vec![Attendee {
+                email: "bo@example.se".into(),
+                name: "Bo".into(),
+                ..Default::default()
+            }],
             alarms: vec![900],
             ..Default::default()
         };
@@ -799,8 +1030,18 @@ pub(crate) mod tests {
         v["iCalUId"] = "uid-1".into();
         v["attendees"][0]["status"] = json!({"response": "accepted"});
         let back = event_of(&v);
-        assert_eq!((back.summary.as_str(), back.location.as_str(), back.description.as_str()), ("Review", "Room 4", "Bring notes"));
-        assert_eq!((back.start, back.end, back.alarms.as_slice()), (e.start, e.end, &[900][..]));
+        assert_eq!(
+            (
+                back.summary.as_str(),
+                back.location.as_str(),
+                back.description.as_str()
+            ),
+            ("Review", "Room 4", "Bring notes")
+        );
+        assert_eq!(
+            (back.start, back.end, back.alarms.as_slice()),
+            (e.start, e.end, &[900][..])
+        );
         assert_eq!(back.attendees[0].status, Some(PartStat::Accepted));
         assert_eq!(back.uid, "uid-1");
         let card = Card {
@@ -814,7 +1055,17 @@ pub(crate) mod tests {
         let mut v = contact_json(&card);
         v["id"] = "ct1".into();
         let back = card_of(&v);
-        assert_eq!((back.name.as_str(), back.emails.as_slice(), back.phones.len()), ("Ana Lima", &["ana@example.org".to_owned()][..], 2));
-        assert_eq!((back.birthday.as_str(), back.href.as_str()), ("1990-04-02", "graph:ct1"));
+        assert_eq!(
+            (
+                back.name.as_str(),
+                back.emails.as_slice(),
+                back.phones.len()
+            ),
+            ("Ana Lima", &["ana@example.org".to_owned()][..], 2)
+        );
+        assert_eq!(
+            (back.birthday.as_str(), back.href.as_str()),
+            ("1990-04-02", "graph:ct1")
+        );
     }
 }

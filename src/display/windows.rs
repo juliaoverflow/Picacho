@@ -52,7 +52,11 @@ pub fn has_windows_hello() -> bool {
         // SAFETY: `name` is NUL-terminated and outlives the call. The module
         // stays loaded for the process's life, on purpose.
         let module = unsafe {
-            LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)
+            LoadLibraryExW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
         };
         !module.is_null()
     })
@@ -127,7 +131,11 @@ pub fn register_default_app_if_unclaimed() {
         let claimed_elsewhere = current.as_deref().is_some_and(|c| {
             !c.eq_ignore_ascii_case(&ours) && command_exe(c).is_some_and(|exe| exe.is_file())
         });
-        if current.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&ours)) || claimed_elsewhere {
+        if current
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case(&ours))
+            || claimed_elsewhere
+        {
             return;
         }
         register_default_app();
@@ -153,7 +161,11 @@ pub fn register_default_app() {
         }
     };
 
-    set(r"Software\Classes\Picacho.mailto", "", "URL:MailTo Protocol");
+    set(
+        r"Software\Classes\Picacho.mailto",
+        "",
+        "URL:MailTo Protocol",
+    );
     set(r"Software\Classes\Picacho.mailto", "URL Protocol", "");
     set(r"Software\Classes\Picacho.mailto\DefaultIcon", "", &icon);
     set(MAILTO_COMMAND, "", &command);
@@ -166,15 +178,27 @@ pub fn register_default_app() {
 
     set(r"Software\Classes\Picacho.eml", "", "Email Message");
     set(r"Software\Classes\Picacho.eml\DefaultIcon", "", &icon);
-    set(r"Software\Classes\Picacho.eml\shell\open\command", "", &command);
+    set(
+        r"Software\Classes\Picacho.eml\shell\open\command",
+        "",
+        &command,
+    );
     set(r"Software\Classes\.eml\OpenWithProgids", "Picacho.eml", "");
 
     set(r"Software\Classes\Picacho.msg", "", "Outlook Email Message");
     set(r"Software\Classes\Picacho.msg\DefaultIcon", "", &icon);
-    set(r"Software\Classes\Picacho.msg\shell\open\command", "", &command);
+    set(
+        r"Software\Classes\Picacho.msg\shell\open\command",
+        "",
+        &command,
+    );
     set(r"Software\Classes\.msg\OpenWithProgids", "Picacho.msg", "");
 
-    set(r"Software\Pinal Tech\Picacho\Capabilities", "ApplicationName", "Picacho");
+    set(
+        r"Software\Pinal Tech\Picacho\Capabilities",
+        "ApplicationName",
+        "Picacho",
+    );
     set(
         r"Software\Pinal Tech\Picacho\Capabilities",
         "ApplicationDescription",
@@ -196,7 +220,11 @@ pub fn register_default_app() {
         "Picacho.msg",
     );
     set(r"Software\Clients\Mail\Picacho", "", "Picacho");
-    set(r"Software\Clients\Mail\Picacho\Capabilities", "ApplicationName", "Picacho");
+    set(
+        r"Software\Clients\Mail\Picacho\Capabilities",
+        "ApplicationName",
+        "Picacho",
+    );
     set(
         r"Software\RegisteredApplications",
         "Picacho",
@@ -258,6 +286,8 @@ pub fn open_default_apps() -> anyhow::Result<()> {
 
 /// "Show animations in Windows" (Settings → Accessibility → Visual
 /// effects), asked of the system rather than read from the registry.
+// Asked by `motion`, which tests don't build.
+#[cfg_attr(test, allow(dead_code))]
 pub fn animations_off() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
@@ -270,12 +300,18 @@ pub fn animations_off() -> bool {
 }
 
 /// Whether Windows' high contrast (contrast themes) is on.
+// Asked by `motion`, which tests don't build.
+#[cfg_attr(test, allow(dead_code))]
 pub fn high_contrast() -> bool {
     use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
-    let mut hc = HIGHCONTRASTW { cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    let mut hc = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
     // SAFETY: SPI_GETHIGHCONTRAST fills the HIGHCONTRASTW whose size it is told.
-    let asked = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast(), 0) };
+    let asked =
+        unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast(), 0) };
     asked != 0 && hc.dwFlags & HCF_HIGHCONTRASTON != 0
 }
 

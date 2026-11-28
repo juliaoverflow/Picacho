@@ -414,7 +414,11 @@ fn labels_come_from_gmail_labels_or_keywords() -> Result<()> {
             assert_eq!(m.labels(), ["Work"]);
         }
         let m = b.change(&a, m, Change::Label("Urgent".into(), true))?;
-        assert!(m.labels().contains(&"Urgent".to_owned()), "{:?}", m.labels());
+        assert!(
+            m.labels().contains(&"Urgent".to_owned()),
+            "{:?}",
+            m.labels()
+        );
         let cached = b.store.message(&m.id)?.unwrap();
         assert!(cached.labels().contains(&"Urgent".to_owned()));
         if gmail {
@@ -660,12 +664,23 @@ fn drafts_sync_with_the_drafts_folder() -> Result<()> {
     // Another device (here: this one, without its copy) opens it.
     b.store.delete_draft("draft-here")?;
     b.sync_drafts(&a)?;
-    let back = b.store.drafts(&a.id)?.into_iter().find(|d| d.subject == "Written here").expect("the sealed draft opens");
-    assert!(back.body.contains("Secret plans") && back.encrypt && back.encrypt_subject, "{back:?}");
+    let back = b
+        .store
+        .drafts(&a.id)?
+        .into_iter()
+        .find(|d| d.subject == "Written here")
+        .expect("the sealed draft opens");
+    assert!(
+        back.body.contains("Secret plans") && back.encrypt && back.encrypt_subject,
+        "{back:?}"
+    );
     assert_eq!(back.remote.as_ref().unwrap().uid, sealed_uid);
     // With S/MIME instead: sealed to your certificate, and read back.
     let mut certs = crate::manage::smime::Certificates::default();
-    certs.import_identity(&crate::manage::smime::test_identity("qa@example.com", ""), "")?;
+    certs.import_identity(
+        &crate::manage::smime::test_identity("qa@example.com", ""),
+        "",
+    )?;
     b.set_certificates(certs)?;
     let mut smime = back.clone();
     smime.smime = true;
@@ -677,8 +692,16 @@ fn drafts_sync_with_the_drafts_folder() -> Result<()> {
     assert!(copies[0].contains("enveloped-data") && !copies[0].contains("Certificate secret"));
     b.store.delete_draft(&back.id)?;
     b.sync_drafts(&a)?;
-    let back = b.store.drafts(&a.id)?.into_iter().find(|d| d.subject == "Written here").expect("the S/MIME draft opens");
-    assert!(back.smime && back.encrypt && back.body.contains("Certificate secret"), "{back:?}");
+    let back = b
+        .store
+        .drafts(&a.id)?
+        .into_iter()
+        .find(|d| d.subject == "Written here")
+        .expect("the S/MIME draft opens");
+    assert!(
+        back.smime && back.encrypt && back.body.contains("Certificate secret"),
+        "{back:?}"
+    );
     // Deleted here: gone from the server.
     b.discard_draft(&phone.id)?;
     let saved_elsewhere = b
@@ -1452,7 +1475,9 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
                 p.send("* LIST (\\Subscribed) \".\" \"#mh/inbox.drafts\"\r\n");
             } else if upper.starts_with("LIST \"\" \"OTHER USERS/*\"") {
             } else if upper.starts_with("SELECT") {
-                p.send("* 3 EXISTS\r\n* OK [UIDVALIDITY 77] stable\r\n* OK [HIGHESTMODSEQ 40] ok\r\n");
+                p.send(
+                    "* 3 EXISTS\r\n* OK [UIDVALIDITY 77] stable\r\n* OK [HIGHESTMODSEQ 40] ok\r\n",
+                );
             } else if upper.starts_with("UID MOVE") {
                 p.send("* OK [COPYUID 77 7 101] Moved\r\n* 1 EXPUNGE\r\n");
             } else if upper.starts_with("UID SEARCH") {
@@ -1523,7 +1548,10 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
         .store
         .message(&format!("{}:Receipts:77:101", a.id))?
         .expect("placed under its new UID");
-    assert_eq!((placed.uid, placed.remote_folder.as_str()), (101, "Receipts"));
+    assert_eq!(
+        (placed.uid, placed.remote_folder.as_str()),
+        (101, "Receipts")
+    );
     assert_eq!(placed.subject, "Receipt");
     // A sent copy saved in Sent is there at once, searched for by ESEARCH.
     let raw = b"From: qa@example.com\r\nTo: r@example.com\r\nSubject: Sent copy\r\nMessage-ID: <sent@example.com>\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\n\r\nHello.\r\n";
@@ -1536,7 +1564,10 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
     assert!(!sent.unread);
     b.disconnect(&a.id);
     let seen = server.join().unwrap();
-    assert!(seen.iter().any(|c| c == "UID MOVE 7 \"Receipts\""), "{seen:?}");
+    assert!(
+        seen.iter().any(|c| c == "UID MOVE 7 \"Receipts\""),
+        "{seen:?}"
+    );
     assert!(!seen.iter().any(|c| c.starts_with("ENABLE")), "{seen:?}");
     drop(b);
     std::fs::remove_dir_all(path)?;
@@ -1680,7 +1711,11 @@ fn scheduled_mail_is_handed_to_a_server_that_holds_it() -> Result<()> {
         },
     )?;
     assert!(handed?);
-    let mail = seen.commands.iter().find(|c| c.starts_with("MAIL")).unwrap();
+    let mail = seen
+        .commands
+        .iter()
+        .find(|c| c.starts_with("MAIL"))
+        .unwrap();
     let seconds: u64 = mail
         .split("HOLDFOR=")
         .nth(1)
@@ -1702,7 +1737,11 @@ fn scheduled_mail_is_handed_to_a_server_that_holds_it() -> Result<()> {
         },
     )?;
     assert!(!handed?);
-    assert!(!seen.commands.iter().any(|c| c.starts_with("MAIL")), "{:?}", seen.commands);
+    assert!(
+        !seen.commands.iter().any(|c| c.starts_with("MAIL")),
+        "{:?}",
+        seen.commands
+    );
     Ok(())
 }
 
@@ -1873,7 +1912,9 @@ fn newer_extensions_save_round_trips() -> Result<()> {
             3 => "Status: RO\nX-Status: FD\n",
             _ => "",
         };
-        format!("From qa@example.com Sat Nov 21 10:00:00 2026\nFrom: Ana <ana@example.com>\nSubject: Note {n}\nMessage-ID: <n{n}@example.com>\n{status}\nBody {n}\n\n")
+        format!(
+            "From qa@example.com Sat Nov 21 10:00:00 2026\nFrom: Ana <ana@example.com>\nSubject: Note {n}\nMessage-ID: <n{n}@example.com>\n{status}\nBody {n}\n\n"
+        )
     };
     std::fs::write(&mbox, format!("{}{}{}", one(1), one(2), one(3)))?;
     let moved = b.import_messages(
@@ -1897,21 +1938,32 @@ fn newer_extensions_save_round_trips() -> Result<()> {
     let imported = server.join().unwrap();
     assert_eq!(imported, 3);
     let seen = seen.lock().unwrap();
-    let appends: Vec<&String> = seen.iter().filter(|c| c.starts_with("APPEND \"Work\"")).collect();
+    let appends: Vec<&String> = seen
+        .iter()
+        .filter(|c| c.starts_with("APPEND \"Work\""))
+        .collect();
     assert_eq!(appends.len(), 1, "{seen:?}");
     assert_eq!(
         appends[0],
         "APPEND \"Work\" (\\Seen) \"21-Nov-2026 10:00:00 +0000\" {} () \"21-Nov-2026 10:00:00 +0000\" {} (\\Seen \\Flagged) \"21-Nov-2026 10:00:00 +0000\" {}"
     );
-    assert!(seen.iter().any(|c| c.starts_with("UID REPLACE")), "{seen:?}");
-    assert!(!seen.iter().any(|c| c.starts_with("UID EXPUNGE")), "nothing to remove: {seen:?}");
-    assert!(!seen.iter().any(|c| c == "AUTHENTICATE PLAIN"), "SASL-IR: {seen:?}");
+    assert!(
+        seen.iter().any(|c| c.starts_with("UID REPLACE")),
+        "{seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|c| c.starts_with("UID EXPUNGE")),
+        "nothing to remove: {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|c| c == "AUTHENTICATE PLAIN"),
+        "SASL-IR: {seen:?}"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
-
 
 /// A high-priority message goes with MT-PRIORITY (RFC 6710) and the
 /// headers recipients' apps read; a delivery time limit with DELIVERBY
@@ -1932,17 +1984,32 @@ fn smtp_priority_and_delivery_time_limit() -> Result<()> {
         draft.clone(),
     )?;
     assert!(result?.is_empty());
-    let mail = commands.iter().find(|c| c.starts_with("MAIL FROM")).unwrap();
+    let mail = commands
+        .iter()
+        .find(|c| c.starts_with("MAIL FROM"))
+        .unwrap();
     assert!(mail.contains(" MT-PRIORITY=4"), "{mail}");
     // One hour asked; the server takes no less than two.
     assert!(mail.contains(" BY=7200;R"), "{mail}");
-    assert!(message.contains("Importance: high") && message.contains("X-Priority: 1"), "{message}");
+    assert!(
+        message.contains("Importance: high") && message.contains("X-Priority: 1"),
+        "{message}"
+    );
     // A server without them is told neither; the headers still go.
-    let (result, commands, message) =
-        smtp_exchange("250-fixture\r\n250 AUTH PLAIN\r\n", |a| a.deliver_within_hours = 1, draft)?;
+    let (result, commands, message) = smtp_exchange(
+        "250-fixture\r\n250 AUTH PLAIN\r\n",
+        |a| a.deliver_within_hours = 1,
+        draft,
+    )?;
     assert!(result?.is_empty());
-    let mail = commands.iter().find(|c| c.starts_with("MAIL FROM")).unwrap();
-    assert!(!mail.contains("MT-PRIORITY") && !mail.contains("BY="), "{mail}");
+    let mail = commands
+        .iter()
+        .find(|c| c.starts_with("MAIL FROM"))
+        .unwrap();
+    assert!(
+        !mail.contains("MT-PRIORITY") && !mail.contains("BY="),
+        "{mail}"
+    );
     assert!(message.contains("Importance: high"), "{message}");
     Ok(())
 }
@@ -1991,7 +2058,14 @@ fn rev2_multisearch_within_and_fuzzy() -> Result<()> {
     // What the search finds is already cached, so nothing is fetched.
     for (remote, validity, uid) in [("INBOX", 7, 3), ("INBOX", 7, 4), ("Archive", 9, 5)] {
         let id = format!("{}:{remote}:{validity}:{uid}", a.id);
-        let mut m = parse_message(b"Subject: Report\r\n\r\nBody", &a, &id, Folder::Inbox, remote, uid)?;
+        let mut m = parse_message(
+            b"Subject: Report\r\n\r\nBody",
+            &a,
+            &id,
+            Folder::Inbox,
+            remote,
+            uid,
+        )?;
         m.date = 1_700_000_000 + i64::from(uid);
         b.store.save_messages(&[m])?;
     }
@@ -2003,9 +2077,20 @@ fn rev2_multisearch_within_and_fuzzy() -> Result<()> {
     let enable = seen.iter().find(|c| c.starts_with("ENABLE")).unwrap();
     assert!(enable.contains("IMAP4rev2"), "{enable}");
     let search = seen.iter().find(|c| c.starts_with("ESEARCH IN")).unwrap();
-    assert!(search.contains("(mailboxes (\"INBOX\" \"Archive\"))"), "{search}");
-    assert!(search.contains("YOUNGER 172800") && search.contains("FUZZY (TEXT \"report\")"), "{search}");
-    assert!(!seen.iter().any(|c| c.starts_with("SELECT") || c.starts_with("EXAMINE")), "{seen:?}");
+    assert!(
+        search.contains("(mailboxes (\"INBOX\" \"Archive\"))"),
+        "{search}"
+    );
+    assert!(
+        search.contains("YOUNGER 172800") && search.contains("FUZZY (TEXT \"report\")"),
+        "{search}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|c| c.starts_with("SELECT") || c.starts_with("EXAMINE")),
+        "{seen:?}"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -2030,7 +2115,10 @@ fn extension_replies_with_literals_are_read() -> Result<()> {
             while let Some((tag, command, _)) = p.command() {
                 let upper = command.to_ascii_uppercase();
                 seen.push(command.clone());
-                if upper.starts_with("LOGIN") || upper.starts_with("CREATE") || upper.starts_with("SUBSCRIBE") {
+                if upper.starts_with("LOGIN")
+                    || upper.starts_with("CREATE")
+                    || upper.starts_with("SUBSCRIBE")
+                {
                 } else if upper == "CAPABILITY" {
                     p.send("* CAPABILITY IMAP4rev1 NAMESPACE METADATA\r\n");
                 } else if upper == "LIST \"\" \"\"" {
@@ -2068,7 +2156,11 @@ fn extension_replies_with_literals_are_read() -> Result<()> {
     let seen = server.join().unwrap();
     let creates: Vec<_> = seen.iter().filter(|c| c.starts_with("CREATE")).collect();
     assert_eq!(creates, ["CREATE \"INBOX.Travel\"", "CREATE \"Trips\""]);
-    assert_eq!(seen.iter().filter(|c| *c == "LIST \"\" \"\"").count(), 1, "{seen:?}");
+    assert_eq!(
+        seen.iter().filter(|c| *c == "LIST \"\" \"\"").count(),
+        1,
+        "{seen:?}"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -2174,12 +2266,22 @@ fn read_only_mailboxes_are_not_changed() -> Result<()> {
         ..Mail::default()
     };
     b.store.save_messages(std::slice::from_ref(&m))?;
-    for change in [Change::Read(true), Change::Star(true), Change::Move(Folder::Trash)] {
+    for change in [
+        Change::Read(true),
+        Change::Star(true),
+        Change::Move(Folder::Trash),
+    ] {
         let refused = b.change(&a, &m, change).unwrap_err();
-        assert!(format!("{refused:#}").contains("can only be read"), "{refused:#}");
+        assert!(
+            format!("{refused:#}").contains("can only be read"),
+            "{refused:#}"
+        );
     }
     let refused = b.delete_forever(&a, std::slice::from_ref(&m)).unwrap_err();
-    assert!(format!("{refused:#}").contains("can only be read"), "{refused:#}");
+    assert!(
+        format!("{refused:#}").contains("can only be read"),
+        "{refused:#}"
+    );
     assert!(b.store.message(&m.id)?.is_some());
     b.disconnect(&a.id);
     let seen = server.join().unwrap();
@@ -2214,7 +2316,9 @@ fn mdn_sent_is_kept_locally_where_the_server_cannot() -> Result<()> {
                 } else if upper.starts_with("LIST") {
                     p.send("* LIST () \"/\" INBOX\r\n");
                 } else if upper.starts_with("SELECT") {
-                    p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n* OK [UIDNEXT 8] next\r\n");
+                    p.send(
+                        "* 1 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n* OK [UIDNEXT 8] next\r\n",
+                    );
                     p.send("* OK [PERMANENTFLAGS (\\Seen \\Flagged)] no keywords\r\n");
                 } else if upper.starts_with("UID SEARCH") {
                     p.send("* SEARCH 7\r\n");
@@ -2305,7 +2409,10 @@ fn imap4rev2_sign_in_sends_the_initial_response() -> Result<()> {
     b.create_remote_folder(&a, None, "Travel")?;
     b.disconnect(&a.id);
     let seen = server.join().unwrap();
-    assert!(seen.iter().any(|c| c.starts_with("AUTHENTICATE PLAIN ")), "{seen:?}");
+    assert!(
+        seen.iter().any(|c| c.starts_with("AUTHENTICATE PLAIN ")),
+        "{seen:?}"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -2333,7 +2440,10 @@ fn objectid_copies_download_once() -> Result<()> {
                     p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n");
                 } else if upper.starts_with("UID FETCH") && upper.contains("BODY.PEEK[]") {
                     fetches.push(command.clone());
-                    p.send(&format!("* 1 FETCH (UID 7 BODY[] {{{}}}\r\n{body})\r\n", body.len()));
+                    p.send(&format!(
+                        "* 1 FETCH (UID 7 BODY[] {{{}}}\r\n{body})\r\n",
+                        body.len()
+                    ));
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
                     break 'connections;
@@ -2402,7 +2512,10 @@ fn large_messages_list_attachments_by_their_decoded_size() -> Result<()> {
                     p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n");
                 } else if upper.contains("BODY.PEEK[HEADER]") {
                     let header = "From: Ana <ana@example.com>\r\nSubject: Big\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n";
-                    p.send(&format!("* 1 FETCH (UID 7 BODY[HEADER] {{{}}}\r\n{header})\r\n", header.len()));
+                    p.send(&format!(
+                        "* 1 FETCH (UID 7 BODY[HEADER] {{{}}}\r\n{header})\r\n",
+                        header.len()
+                    ));
                 } else if upper.contains("BODYSTRUCTURE") {
                     p.send("* 1 FETCH (UID 7 BODYSTRUCTURE ((\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 5 1 NIL NIL NIL NIL)(\"application\" \"pdf\" (\"name\" \"big.pdf\") NIL NIL \"base64\" 400000000 NIL (\"attachment\" (\"filename\" \"big.pdf\")) NIL NIL) \"mixed\" (\"boundary\" \"b\") NIL NIL NIL))\r\n");
                 } else if upper.contains("BINARY.PEEK[1]") {
@@ -2436,10 +2549,16 @@ fn large_messages_list_attachments_by_their_decoded_size() -> Result<()> {
     assert_eq!(read.body.as_deref(), Some("Hello"));
     let attachments = read.attachments();
     assert_eq!(attachments.len(), 1);
-    assert_eq!((attachments[0].name.as_str(), attachments[0].size), ("big.pdf", 291_234_567));
+    assert_eq!(
+        (attachments[0].name.as_str(), attachments[0].size),
+        ("big.pdf", 291_234_567)
+    );
     b.disconnect(&a.id);
     let seen = server.join().unwrap();
-    assert!(seen.iter().any(|c| c == "UID FETCH 7 (UID BINARY.SIZE[2])"), "{seen:?}");
+    assert!(
+        seen.iter().any(|c| c == "UID FETCH 7 (UID BINARY.SIZE[2])"),
+        "{seen:?}"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -2451,7 +2570,9 @@ fn large_messages_list_attachments_by_their_decoded_size() -> Result<()> {
 #[test]
 fn large_attachments_download_in_pieces_to_their_file() -> Result<()> {
     use base64::Engine as _;
-    let data: Vec<u8> = (0..17_000_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    let data: Vec<u8> = (0..17_000_000u32)
+        .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+        .collect();
     let encoded: Vec<u8> = base64::engine::general_purpose::STANDARD
         .encode(&data)
         .as_bytes()
@@ -2480,12 +2601,17 @@ fn large_attachments_download_in_pieces_to_their_file() -> Result<()> {
                     p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n");
                 } else if let Some(rest) = upper.split("BODY.PEEK[").nth(1) {
                     let section: usize = rest[..1].parse().unwrap();
-                    let (offset, length) = rest[3..].trim_end_matches(">)").split_once('.').unwrap();
-                    let (offset, length): (usize, usize) = (offset.parse().unwrap(), length.parse().unwrap());
+                    let (offset, length) =
+                        rest[3..].trim_end_matches(">)").split_once('.').unwrap();
+                    let (offset, length): (usize, usize) =
+                        (offset.parse().unwrap(), length.parse().unwrap());
                     let part = &parts[section - 2];
                     let piece = &part[offset.min(part.len())..(offset + length).min(part.len())];
                     pieces += 1;
-                    p.send(&format!("* 1 FETCH (UID 7 BODY[{section}]<{offset}> {{{}}}\r\n", piece.len()));
+                    p.send(&format!(
+                        "* 1 FETCH (UID 7 BODY[{section}]<{offset}> {{{}}}\r\n",
+                        piece.len()
+                    ));
                     p.send_bytes(piece);
                     p.send(")\r\n");
                 } else if upper == "LOGOUT" {
@@ -2530,7 +2656,10 @@ fn large_attachments_download_in_pieces_to_their_file() -> Result<()> {
     assert!(std::fs::read(&file)? == data, "base64 decoded whole");
     let notes = path.join("notes.txt");
     b.attachment_to(&a, &m, 3, &notes)?;
-    assert!(std::fs::read(&notes)? == qp_plain, "quoted-printable decoded whole");
+    assert!(
+        std::fs::read(&notes)? == qp_plain,
+        "quoted-printable decoded whole"
+    );
     b.disconnect(&a.id);
     let pieces = server.join().unwrap();
     assert!(pieces >= 6, "fetched in pieces: {pieces}");
@@ -2557,7 +2686,9 @@ fn mailbox_access_lists() -> Result<()> {
                     p.send("* CAPABILITY IMAP4rev1 ACL RIGHTS=texk\r\n");
                 } else if upper.starts_with("GETACL") {
                     seen.push(command.clone());
-                    p.send("* ACL \"Team\" qa@example.com lrswipkxtecda \"-guest\" w anyone lr\r\n");
+                    p.send(
+                        "* ACL \"Team\" qa@example.com lrswipkxtecda \"-guest\" w anyone lr\r\n",
+                    );
                 } else if upper.starts_with("LISTRIGHTS") {
                     seen.push(command.clone());
                     p.send("* LISTRIGHTS \"Team\" \"bo@example.com\" \"\" l r s w i p k x t e c d a\r\n");
@@ -2587,8 +2718,14 @@ fn mailbox_access_lists() -> Result<()> {
     );
     b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("+lrs"))?;
     b.set_mailbox_acl(&a, "Team", "guest", None)?;
-    assert!(b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("all")).is_ok());
-    assert!(b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("l r")).is_err());
+    assert!(
+        b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("all"))
+            .is_ok()
+    );
+    assert!(
+        b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("l r"))
+            .is_err()
+    );
     let (required, optional) = b.mailbox_listrights(&a, "Team", "bo@example.com")?.unwrap();
     assert_eq!(required, "");
     assert_eq!(optional.len(), 13);
@@ -2639,7 +2776,9 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
                         p.send("* LIST () \"/\" Old\r\n");
                     }
                 } else if upper.starts_with("EXAMINE") || upper.starts_with("SELECT") {
-                    p.send("* 0 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n* OK [UIDNEXT 1] next\r\n");
+                    p.send(
+                        "* 0 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n* OK [UIDNEXT 1] next\r\n",
+                    );
                 } else if upper.starts_with("NOTIFY SET") && upper.contains("MAILBOXNAME") {
                     p.send(&format!("{tag} NO [BADEVENT (MessageNew MessageExpunge FlagChange MailboxName)] not that\r\n"));
                     continue;
@@ -2690,15 +2829,20 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
     a.incoming_port = port;
     let b = Arc::new(b);
     // Folders as an earlier check kept them.
-    b.store.save_folders(&a.id, &custom_folders(&[
-        crate::sync::transport::Name::for_test("Work", "/", &[]),
-        crate::sync::transport::Name::for_test("Old", "/", &[]),
-    ]))?;
+    b.store.save_folders(
+        &a.id,
+        &custom_folders(&[
+            crate::sync::transport::Name::for_test("Work", "/", &[]),
+            crate::sync::transport::Name::for_test("Old", "/", &[]),
+        ]),
+    )?;
     let (tx, rx) = std::sync::mpsc::channel();
     b.watch_inbox(&a, move |m| {
         let _ = tx.send(m);
     });
-    let asked = rx.recv_timeout(Duration::from_secs(10)).expect("a check was asked for");
+    let asked = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a check was asked for");
     assert_eq!(asked, Mailbox::Standard(Folder::Inbox));
     // One burst, one check.
     std::thread::sleep(Duration::from_millis(300));
@@ -2712,9 +2856,15 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
     assert_eq!(kept, ["Work"]);
     b.disconnect(&a.id);
     let seen = server.join().unwrap();
-    let notify: Vec<&String> = seen.iter().filter(|c| c.starts_with("NOTIFY SET")).collect();
+    let notify: Vec<&String> = seen
+        .iter()
+        .filter(|c| c.starts_with("NOTIFY SET"))
+        .collect();
     assert_eq!(notify.len(), 2, "{seen:?}");
-    assert!(notify[0].contains("MailboxName SubscriptionChange"), "{notify:?}");
+    assert!(
+        notify[0].contains("MailboxName SubscriptionChange"),
+        "{notify:?}"
+    );
     assert!(!notify[1].contains("MailboxName"), "{notify:?}");
     drop(b);
     std::fs::remove_dir_all(path)?;
@@ -2747,7 +2897,10 @@ fn utf8_messages_are_appended_as_utf8() -> Result<()> {
                     p.send("* SEARCH\r\n");
                 } else if upper.starts_with("APPEND") {
                     appends.push((command.clone(), literals));
-                    p.send(&format!("{tag} OK [APPENDUID 42 {}] Saved\r\n", appends.len()));
+                    p.send(&format!(
+                        "{tag} OK [APPENDUID 42 {}] Saved\r\n",
+                        appends.len()
+                    ));
                     continue;
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
@@ -2832,7 +2985,11 @@ fn follow_ups_are_shared_and_replies_found_on_the_server() -> Result<()> {
                     } else {
                         let start = command.find("follow-ups \"").unwrap() + "follow-ups \"".len();
                         let end = command.rfind("\")").unwrap();
-                        Some(command[start..end].replace("\\\"", "\"").replace("\\\\", "\\"))
+                        Some(
+                            command[start..end]
+                                .replace("\\\"", "\"")
+                                .replace("\\\\", "\\"),
+                        )
                     };
                 } else if upper.starts_with("SELECT") || upper.starts_with("EXAMINE") {
                     p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT 6] ok\r\n");
@@ -2845,7 +3002,8 @@ fn follow_ups_are_shared_and_replies_found_on_the_server() -> Result<()> {
                         p.send("* SEARCH\r\n");
                     }
                 } else if upper.starts_with("UID FETCH") {
-                    let header = "From: Ana Lima <ana@example.org>\r\nSubject: Re: About it\r\n\r\n";
+                    let header =
+                        "From: Ana Lima <ana@example.org>\r\nSubject: Re: About it\r\n\r\n";
                     p.send(&format!(
                         "* 1 FETCH (UID 5 BODY[HEADER.FIELDS (FROM SUBJECT AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE)] {{{}}}\r\n{header})\r\n",
                         header.len()
@@ -2870,21 +3028,41 @@ fn follow_ups_are_shared_and_replies_found_on_the_server() -> Result<()> {
     assert_eq!(check.replied.len(), 1);
     assert_eq!(check.replied[0].0.message_id, "<overdue@me>");
     assert_eq!(check.replied[0].1, "Ana Lima");
-    let ids: Vec<String> = b.follow_ups(&a.id).into_iter().map(|f| f.message_id).collect();
+    let ids: Vec<String> = b
+        .follow_ups(&a.id)
+        .into_iter()
+        .map(|f| f.message_id)
+        .collect();
     assert_eq!(ids, ["<theirs@me>"]);
     b.disconnect(&a.id);
     drop(listener_closer(port));
     let (stored, searches) = server.join().unwrap();
     // What went back: the other computer's wait, and both stops.
     let stored: serde_json::Value = serde_json::from_str(&stored.expect("shared"))?;
-    let waiting: Vec<&str> = stored["entries"].as_array().unwrap().iter().map(|f| f["message_id"].as_str().unwrap()).collect();
+    let waiting: Vec<&str> = stored["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["message_id"].as_str().unwrap())
+        .collect();
     assert_eq!(waiting, ["<theirs@me>"]);
-    let mut gone: Vec<&str> = stored["gone"].as_array().unwrap().iter().map(|g| g["message_id"].as_str().unwrap()).collect();
+    let mut gone: Vec<&str> = stored["gone"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["message_id"].as_str().unwrap())
+        .collect();
     gone.sort();
     assert_eq!(gone, ["<overdue@me>", "<stopped@me>"]);
     // The server's search leaves out mail of the account's own and automatic mail.
-    assert!(searches[0].contains("HEADER In-Reply-To \"<overdue@me>\""), "{searches:?}");
-    assert!(searches[0].contains("NOT FROM \"") && searches[0].contains("NOT HEADER Auto-Submitted auto"));
+    assert!(
+        searches[0].contains("HEADER In-Reply-To \"<overdue@me>\""),
+        "{searches:?}"
+    );
+    assert!(
+        searches[0].contains("NOT FROM \"")
+            && searches[0].contains("NOT HEADER Auto-Submitted auto")
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -2923,20 +3101,36 @@ fn follow_ups_are_shared_through_a_note_without_metadata() -> Result<()> {
                 } else if upper.starts_with("CREATE") {
                     folder_made = command.contains("Picacho");
                 } else if upper.starts_with("SELECT") || upper.starts_with("EXAMINE") {
-                    selected = command.split_whitespace().nth(1).unwrap_or_default().trim_matches('"').to_owned();
-                    let count = if selected == "Picacho" { notes.iter().filter(|n| !n.2).count() } else { 0 };
+                    selected = command
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .trim_matches('"')
+                        .to_owned();
+                    let count = if selected == "Picacho" {
+                        notes.iter().filter(|n| !n.2).count()
+                    } else {
+                        0
+                    };
                     p.send(&format!("* {count} EXISTS\r\n* OK [UIDVALIDITY 3] ok\r\n* OK [UIDNEXT {next}] ok\r\n"));
                     p.send(&format!("{tag} OK [READ-WRITE] done\r\n"));
                     continue;
                 } else if upper.starts_with("APPEND") {
-                    assert!(command.contains("Picacho") && upper.contains("\\SEEN"), "{command}");
+                    assert!(
+                        command.contains("Picacho") && upper.contains("\\SEEN"),
+                        "{command}"
+                    );
                     notes.push((next, literal, false));
                     p.send(&format!("{tag} OK [APPENDUID 3 {next}] done\r\n"));
                     next += 1;
                     continue;
                 } else if upper.starts_with("UID SEARCH") {
                     if selected == "Picacho" && command.contains("X-Picacho-Note") {
-                        let uids: Vec<String> = notes.iter().filter(|n| !n.2).map(|n| n.0.to_string()).collect();
+                        let uids: Vec<String> = notes
+                            .iter()
+                            .filter(|n| !n.2)
+                            .map(|n| n.0.to_string())
+                            .collect();
                         p.send(&format!("* SEARCH {}\r\n", uids.join(" ")));
                     } else {
                         p.send("* SEARCH\r\n");
@@ -2944,13 +3138,21 @@ fn follow_ups_are_shared_through_a_note_without_metadata() -> Result<()> {
                 } else if upper.starts_with("UID FETCH") {
                     for (i, (uid, raw, _)) in notes.iter().filter(|n| !n.2).enumerate() {
                         if command.contains(&uid.to_string()) {
-                            p.send(&format!("* {} FETCH (UID {uid} BODY[] {{{}}}\r\n", i + 1, raw.len()));
+                            p.send(&format!(
+                                "* {} FETCH (UID {uid} BODY[] {{{}}}\r\n",
+                                i + 1,
+                                raw.len()
+                            ));
                             p.send_bytes(raw);
                             p.send(")\r\n");
                         }
                     }
                 } else if upper.starts_with("UID STORE") {
-                    let set = command.split_whitespace().nth(2).unwrap_or_default().to_owned();
+                    let set = command
+                        .split_whitespace()
+                        .nth(2)
+                        .unwrap_or_default()
+                        .to_owned();
                     for n in &mut notes {
                         if set.split(',').any(|u| u == n.0.to_string()) {
                             n.2 = true;
@@ -2987,7 +3189,11 @@ fn follow_ups_are_shared_through_a_note_without_metadata() -> Result<()> {
     a2.incoming_port = port;
     b2.store.save_account(&a2)?;
     assert!(b2.sync_follow_ups(&a2, true)?);
-    let mut ids: Vec<String> = b2.follow_ups(&a2.id).into_iter().map(|f| f.message_id).collect();
+    let mut ids: Vec<String> = b2
+        .follow_ups(&a2.id)
+        .into_iter()
+        .map(|f| f.message_id)
+        .collect();
     ids.sort();
     assert_eq!(ids, ["<one@me>", "<two@me>"]);
     b2.disconnect(&a2.id);
@@ -3011,7 +3217,9 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let until = chrono::Utc::now().timestamp() + 86400;
-    let older = format!(r#"[{{"message_id":"<old@x>","subject":"Old","sender":"Ana","until":{until},"folder":"Picacho/Snoozed"}}]"#);
+    let older = format!(
+        r#"[{{"message_id":"<old@x>","subject":"Old","sender":"Ana","until":{until},"folder":"Picacho/Snoozed"}}]"#
+    );
     let server = std::thread::spawn(move || {
         let mut values: Vec<(String, String)> =
             vec![("/private/vendor/tech.pinal.picacho/snoozed".into(), older)];
@@ -3023,7 +3231,10 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
                 } else if upper.starts_with("LIST") {
                     p.send("* LIST () \"/\" INBOX\r\n");
                 } else if upper.starts_with("GETMETADATA") {
-                    let asked: Vec<&str> = command.split(['(', ')', ' ']).filter(|w| w.starts_with("/private")).collect();
+                    let asked: Vec<&str> = command
+                        .split(['(', ')', ' '])
+                        .filter(|w| w.starts_with("/private"))
+                        .collect();
                     let parts: Vec<String> = asked
                         .iter()
                         .map(|e| match values.iter().find(|(k, _)| k == e) {
@@ -3033,7 +3244,12 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
                         .collect();
                     p.send(&format!("* METADATA \"INBOX\" ({})\r\n", parts.join(" ")));
                 } else if upper.starts_with("SETMETADATA") {
-                    let entry = command.split_whitespace().find(|w| w.starts_with("(/private")).unwrap().trim_start_matches('(').to_owned();
+                    let entry = command
+                        .split_whitespace()
+                        .find(|w| w.starts_with("(/private"))
+                        .unwrap()
+                        .trim_start_matches('(')
+                        .to_owned();
                     values.retain(|(k, _)| *k != entry);
                     let value = if !literal.is_empty() {
                         Some(String::from_utf8_lossy(&literal).into_owned())
@@ -3042,7 +3258,11 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
                     } else {
                         let start = command.find(&format!("{entry} \"")).unwrap() + entry.len() + 2;
                         let end = command.rfind("\")").unwrap();
-                        Some(command[start..end].replace("\\\"", "\"").replace("\\\\", "\\"))
+                        Some(
+                            command[start..end]
+                                .replace("\\\"", "\"")
+                                .replace("\\\\", "\\"),
+                        )
                     };
                     if let Some(v) = value {
                         values.push((entry, v));
@@ -3078,9 +3298,19 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
     b.disconnect(&a.id);
     drop(listener_closer(port));
     let values = server.join().unwrap();
-    let value = |e: &str| values.iter().find(|(k, _)| k.ends_with(e)).map(|(_, v)| serde_json::from_str::<serde_json::Value>(v).unwrap());
+    let value = |e: &str| {
+        values
+            .iter()
+            .find(|(k, _)| k.ends_with(e))
+            .map(|(_, v)| serde_json::from_str::<serde_json::Value>(v).unwrap())
+    };
     let entries = value("/snoozed").expect("kept");
-    let mut kept: Vec<&str> = entries.as_array().expect("an array, as before").iter().map(|s| s["message_id"].as_str().unwrap()).collect();
+    let mut kept: Vec<&str> = entries
+        .as_array()
+        .expect("an array, as before")
+        .iter()
+        .map(|s| s["message_id"].as_str().unwrap())
+        .collect();
     kept.sort();
     assert_eq!(kept, ["<here@x>", "<old@x>"]);
     let gone = value("/snoozed-gone").expect("removals beside it");

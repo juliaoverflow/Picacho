@@ -30,7 +30,10 @@ fn pins() -> std::sync::MutexGuard<'static, Pins> {
 /// Keeps a security key's PIN (checked already) for `PIN_IDLE`. `key` is
 /// the key's id (`openpgp/card.rs`'s `pin_id`, `smime/token.rs`'s).
 pub fn remember_pin(key: &str, pin: &str) {
-    pins().insert(key.to_owned(), (Zeroizing::new(pin.to_owned()), Instant::now()));
+    pins().insert(
+        key.to_owned(),
+        (Zeroizing::new(pin.to_owned()), Instant::now()),
+    );
 }
 
 /// The PIN kept for a key, if it is still fresh; using it keeps it longer.
@@ -96,7 +99,10 @@ pub enum Kind {
 
 /// Every security key known: the OpenPGP keyring's cards, then the S/MIME
 /// tokens, each once (one token can hold several identities).
-pub fn listed(ring: &crate::manage::openpgp::Keyring, certs: &crate::manage::smime::Certificates) -> Vec<SecurityKey> {
+pub fn listed(
+    ring: &crate::manage::openpgp::Keyring,
+    certs: &crate::manage::smime::Certificates,
+) -> Vec<SecurityKey> {
     let mut out: Vec<SecurityKey> = Vec::new();
     for card in &ring.cards {
         let id = crate::manage::openpgp::card::pin_id(&card.ident);
@@ -159,7 +165,8 @@ impl crate::manage::backend::Backend {
     ) -> anyhow::Result<crate::manage::openpgp::card::CardKey> {
         use crate::manage::openpgp::card;
         let ring = self.keyring();
-        let mut candidates: Vec<Vec<u8>> = ring.public.iter().map(|k| k.clone().into_bytes()).collect();
+        let mut candidates: Vec<Vec<u8>> =
+            ring.public.iter().map(|k| k.clone().into_bytes()).collect();
         if !pasted.trim().is_empty() {
             candidates.insert(0, pasted.trim().as_bytes().to_vec());
         }
@@ -181,7 +188,8 @@ impl crate::manage::backend::Backend {
             }
             certificate = card::certificate_for(card, &fetched);
         }
-        let certificate = certificate.ok_or_else(|| anyhow::anyhow!(t!("security-keys-paste-the-certificate")))?;
+        let certificate = certificate
+            .ok_or_else(|| anyhow::anyhow!(t!("security-keys-paste-the-certificate")))?;
         let key = card::card_key(card, &certificate)?;
         if !pin.is_empty() {
             card::unlock(&card.ident, pin)?;
@@ -193,7 +201,11 @@ impl crate::manage::backend::Backend {
     }
     /// Adds the S/MIME identities on the tokens a PKCS#11 module reaches,
     /// checking (and keeping) their PIN.
-    pub fn add_token_identities(&self, module: &str, pin: &str) -> anyhow::Result<Vec<crate::manage::smime::CertInfo>> {
+    pub fn add_token_identities(
+        &self,
+        module: &str,
+        pin: &str,
+    ) -> anyhow::Result<Vec<crate::manage::smime::CertInfo>> {
         let found = crate::manage::smime::token::discover(module.trim(), pin)?;
         let mut certs = crate::manage::smime::Certificates::clone(&self.certificates());
         let added = certs.add_tokens(found);
@@ -248,19 +260,23 @@ impl crate::manage::backend::Backend {
         if self.locked_security_keys().is_empty() {
             return false;
         }
-        if self.verdict(&m.id).is_some_and(|v| v.decrypted) || self.smime_verdict(&m.id).is_some_and(|v| v.decrypted) {
+        if self.verdict(&m.id).is_some_and(|v| v.decrypted)
+            || self.smime_verdict(&m.id).is_some_and(|v| v.decrypted)
+        {
             return false;
         }
-        self.store
-            .raw(&m.id)
-            .ok()
-            .flatten()
-            .is_some_and(|raw| crate::manage::crypto::is_encrypted(&raw) && !crate::manage::crypto::sender_encrypted(&raw))
+        self.store.raw(&m.id).ok().flatten().is_some_and(|raw| {
+            crate::manage::crypto::is_encrypted(&raw)
+                && !crate::manage::crypto::sender_encrypted(&raw)
+        })
     }
     /// The locked security keys that hold a key a message may be
     /// encrypted to: the reader offers to unlock them for an unreadable one.
     pub fn locked_security_keys(&self) -> Vec<SecurityKey> {
-        self.security_keys().into_iter().filter(|k| !k.unlocked).collect()
+        self.security_keys()
+            .into_iter()
+            .filter(|k| !k.unlocked)
+            .collect()
     }
 }
 
@@ -286,7 +302,10 @@ mod tests {
     fn security_keys_are_listed_once_per_key_and_removed() {
         use crate::manage::backend::Backend;
         use crate::manage::openpgp::{card::CardKey, test_key};
-        let dir = std::env::temp_dir().join(format!("picacho-hardware-{}", uuid::Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!(
+            "picacho-hardware-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
         let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = std::sync::Arc::default();
         let store = crate::manage::store::Store::open_with_keys(&dir, keys).unwrap();
         let b = Backend::new(std::sync::Arc::new(store));
@@ -309,7 +328,10 @@ mod tests {
         // Autocrypt offers it.
         assert!(b.keyring().own_public("ana@example.org").is_some());
         assert!(b.keyring().key_for("ana@example.org").is_some());
-        assert!(b.keyring().own_key("ana@example.org").is_none(), "nothing secret is kept");
+        assert!(
+            b.keyring().own_key("ana@example.org").is_none(),
+            "nothing secret is kept"
+        );
         b.remove_security_key(&listed[0].id).unwrap();
         assert!(b.security_keys().is_empty());
         let _ = std::fs::remove_dir_all(dir);

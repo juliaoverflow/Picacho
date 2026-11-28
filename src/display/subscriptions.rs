@@ -31,9 +31,9 @@ impl MailApp {
     }
     fn save_unsubscribed(&self) {
         if let Ok(json) = serde_json::to_string(&self.unsubscribed) {
-            self
-                .backend
-                .store.set_preference_soon(subs::UNSUBSCRIBED_PREFERENCE, &json);
+            self.backend
+                .store
+                .set_preference_soon(subs::UNSUBSCRIBED_PREFERENCE, &json);
         }
     }
     /// Finds the subscriptions in mail cached before they were detected:
@@ -41,7 +41,12 @@ impl MailApp {
     /// used to keep no List-Unsubscribe (opening each message found it).
     pub(super) fn backfill_subscriptions(&mut self, cx: &mut Context<Self>) {
         let all = self.backend.store.preference(BACKFILL_PREFERENCE).is_none();
-        let proton: Vec<String> = if self.backend.store.preference(PROTON_BACKFILL_PREFERENCE).is_none() {
+        let proton: Vec<String> = if self
+            .backend
+            .store
+            .preference(PROTON_BACKFILL_PREFERENCE)
+            .is_none()
+        {
             self.accounts
                 .iter()
                 .filter(|a| a.provider == Provider::Proton)
@@ -129,7 +134,12 @@ impl MailApp {
                 .collect()
         }
     }
-    pub(super) fn open_subscriptions(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_subscriptions(
+        &mut self,
+        id: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_mailbox(Some(id), Folder::Inbox.into(), w, cx);
         // The list shows subscriptions, not the Inbox it was opened over.
         self.load_generation += 1;
@@ -184,7 +194,11 @@ impl MailApp {
     /// Lists a subscription's mail in place of the subscriptions.
     pub(super) fn open_subscription(&mut self, sub: MailSubscription, cx: &mut Context<Self>) {
         // Clicking the open one again leaves its list as it is.
-        if self.subs_sender.as_ref().is_some_and(|s| s.key() == sub.key()) {
+        if self
+            .subs_sender
+            .as_ref()
+            .is_some_and(|s| s.key() == sub.key())
+        {
             return;
         }
         self.html_view.update(cx, |view, cx| view.clear(cx));
@@ -269,7 +283,11 @@ impl MailApp {
     /// What can be done with all of a subscription's mail: its row's
     /// context menu, and the More button by Unsubscribe.
     pub(super) fn subscription_entries(&self, sub: &MailSubscription) -> Vec<Entry> {
-        let unread = if self.subs_sender.as_ref().is_some_and(|s| s.key() == sub.key()) {
+        let unread = if self
+            .subs_sender
+            .as_ref()
+            .is_some_and(|s| s.key() == sub.key())
+        {
             self.messages.iter().any(|m| m.unread)
         } else {
             sub.unread > 0
@@ -278,15 +296,39 @@ impl MailApp {
         let moved = |folder| change(Change::Move(folder));
         vec![
             if unread {
-                entry(t!("subscriptions-mark-all-as-read"), "mail-open", change(Change::Read(true)))
+                entry(
+                    t!("subscriptions-mark-all-as-read"),
+                    "mail-open",
+                    change(Change::Read(true)),
+                )
             } else {
-                entry(t!("subscriptions-mark-all-as-unread"), "mail", change(Change::Read(false)))
+                entry(
+                    t!("subscriptions-mark-all-as-unread"),
+                    "mail",
+                    change(Change::Read(false)),
+                )
             },
             Entry::Separator,
-            entry(t!("subscriptions-move-all-to-inbox"), "inbox", moved(Folder::Inbox)),
-            entry(t!("subscriptions-archive-all"), "archive", moved(Folder::Archive)),
-            entry(t!("subscriptions-move-all-to-spam"), "spam", moved(Folder::Junk)),
-            danger(t!("subscriptions-move-all-to-trash"), "trash", moved(Folder::Trash)),
+            entry(
+                t!("subscriptions-move-all-to-inbox"),
+                "inbox",
+                moved(Folder::Inbox),
+            ),
+            entry(
+                t!("subscriptions-archive-all"),
+                "archive",
+                moved(Folder::Archive),
+            ),
+            entry(
+                t!("subscriptions-move-all-to-spam"),
+                "spam",
+                moved(Folder::Junk),
+            ),
+            danger(
+                t!("subscriptions-move-all-to-trash"),
+                "trash",
+                moved(Folder::Trash),
+            ),
         ]
         .into_iter()
         .chain(self.move_folder_entry(
@@ -396,14 +438,37 @@ impl MailApp {
                     Ok(n) => {
                         let messages = t!("subscriptions-message", count = n, shown = fmt_count(n));
                         let done = match &change {
-                            Change::Read(true) => t!("subscriptions-marked-from-as-read", messages = messages, who = who),
-                            Change::Read(false) => t!("subscriptions-marked-from-as-unread", messages = messages, who = who),
-                            Change::Move(_) | Change::MoveTo(_) => t!("subscriptions-moved-from-to", messages = messages, who = who, to = this.destination_label(&account_id, &change).unwrap_or_default()),
+                            Change::Read(true) => t!(
+                                "subscriptions-marked-from-as-read",
+                                messages = messages,
+                                who = who
+                            ),
+                            Change::Read(false) => t!(
+                                "subscriptions-marked-from-as-unread",
+                                messages = messages,
+                                who = who
+                            ),
+                            Change::Move(_) | Change::MoveTo(_) => t!(
+                                "subscriptions-moved-from-to",
+                                messages = messages,
+                                who = who,
+                                to = this
+                                    .destination_label(&account_id, &change)
+                                    .unwrap_or_default()
+                            ),
                             Change::Star(_) | Change::Label(..) | Change::Mark(_) => String::new(),
                         };
                         this.notice(done, false, cx);
                     }
-                    Err(e) => this.notice(t!("subscriptions-couldnt-change-s-mail", who = who, e = format!("{:#}", e)), true, cx),
+                    Err(e) => this.notice(
+                        t!(
+                            "subscriptions-couldnt-change-s-mail",
+                            who = who,
+                            e = format!("{:#}", e)
+                        ),
+                        true,
+                        cx,
+                    ),
                 }
                 if this.subs_open {
                     this.reload_subscriptions(cx);
@@ -416,14 +481,23 @@ impl MailApp {
     /// Asks a subscription's sender to stop, and remembers that it was.
     /// Works out how first (checking the sender's signature), and asks the
     /// person before sending mail from their account or opening a page.
-    pub(super) fn unsubscribe(&mut self, sub: MailSubscription, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn unsubscribe(
+        &mut self,
+        sub: MailSubscription,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = sub.key();
         if self.unsubscribed.contains(&key) || !self.unsubscribing.insert(key.clone()) {
             return;
         }
         let Some(account) = self.accounts.iter().find(|a| a.id == sub.account).cloned() else {
             self.unsubscribing.remove(&key);
-            self.notice(t!("subscriptions-add-this-mailboxs-account-to-unsubscribe"), true, cx);
+            self.notice(
+                t!("subscriptions-add-this-mailboxs-account-to-unsubscribe"),
+                true,
+                cx,
+            );
             return;
         };
         let who = if sub.name.is_empty() || sub.name.eq_ignore_ascii_case(&sub.address) {
@@ -433,7 +507,11 @@ impl MailApp {
         };
         // Finding a trustworthy way to unsubscribe can take a few seconds
         // (the sender's signature is checked against its DNS); say so now.
-        self.notice(t!("subscriptions-checking-how-to-unsubscribe-from", who = who), false, cx);
+        self.notice(
+            t!("subscriptions-checking-how-to-unsubscribe-from", who = who),
+            false,
+            cx,
+        );
         let window = w.window_handle();
         let planning = account.clone();
         self.task(
@@ -444,7 +522,11 @@ impl MailApp {
                     Ok(plan) => plan,
                     Err(e) => {
                         this.unsubscribing.remove(&key);
-                        this.notice(t!("subscriptions-couldnt-unsubscribe", e = format!("{:#}", e)), true, cx);
+                        this.notice(
+                            t!("subscriptions-couldnt-unsubscribe", e = format!("{:#}", e)),
+                            true,
+                            cx,
+                        );
                         return;
                     }
                 };
@@ -455,7 +537,12 @@ impl MailApp {
                 let (title, mut detail, go) = match &plan.method {
                     subs::Method::Mail { to, subject } => (
                         t!("subscriptions-email-to-unsubscribe", to = to),
-                        t!("subscriptions-a-message-saying-unsubscribe-with-the", subject = subject, email = account.email, to = to),
+                        t!(
+                            "subscriptions-a-message-saying-unsubscribe-with-the",
+                            subject = subject,
+                            email = account.email,
+                            to = to
+                        ),
                         t!("subscriptions-send"),
                     ),
                     subs::Method::Web(url) => (
@@ -466,10 +553,19 @@ impl MailApp {
                     subs::Method::OneClick(_) => unreachable!("one click needs no confirmation"),
                 };
                 if !plan.verified {
-                    detail.push_str(&t!("subscriptions-the-senders-signature-doesnt-cover-this", address = sub_address(&key)));
+                    detail.push_str(&t!(
+                        "subscriptions-the-senders-signature-doesnt-cover-this",
+                        address = sub_address(&key)
+                    ));
                 }
                 let answer = window.update(cx, |_, window, cx| {
-                    window.prompt(PromptLevel::Info, &title, Some(&detail), &[go, t!("subscriptions-cancel")], cx)
+                    window.prompt(
+                        PromptLevel::Info,
+                        &title,
+                        Some(&detail),
+                        &[go, t!("subscriptions-cancel")],
+                        cx,
+                    )
                 });
                 let Ok(answer) = answer else {
                     this.unsubscribing.remove(&key);
@@ -509,9 +605,11 @@ impl MailApp {
                         this.unsubscribed.insert(key);
                         this.save_unsubscribed();
                         match outcome {
-                            Outcome::Done => {
-                                this.notice(t!("subscriptions-unsubscribed-from", who = who), false, cx)
-                            }
+                            Outcome::Done => this.notice(
+                                t!("subscriptions-unsubscribed-from", who = who),
+                                false,
+                                cx,
+                            ),
                             Outcome::Open(url) => {
                                 // The sender's page: only a web link, as an
                                 // email's links are (not cleaned of what
@@ -520,19 +618,30 @@ impl MailApp {
                                 match crate::display::html::openable_url(&url) {
                                     Some(url) => this.open_external(url.as_str(), cx),
                                     None => {
-                                        this.notice(t!("subscriptions-picacho-only-opens-web-and-email"), true, cx);
+                                        this.notice(
+                                            t!("subscriptions-picacho-only-opens-web-and-email"),
+                                            true,
+                                            cx,
+                                        );
                                         return;
                                     }
                                 }
                                 this.notice(
-                                    t!("subscriptions-finish-unsubscribing-from-on-the-page", who = who),
+                                    t!(
+                                        "subscriptions-finish-unsubscribing-from-on-the-page",
+                                        who = who
+                                    ),
                                     false,
                                     cx,
                                 );
                             }
                         }
                     }
-                    Err(e) => this.notice(t!("subscriptions-couldnt-unsubscribe", e = format!("{:#}", e)), true, cx),
+                    Err(e) => this.notice(
+                        t!("subscriptions-couldnt-unsubscribe", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    ),
                 }
                 cx.notify();
             },
@@ -540,7 +649,12 @@ impl MailApp {
         cx.notify();
     }
     /// The Unsubscribe button for a subscription, as it stands.
-    fn unsubscribe_button(&self, id: String, sub: &MailSubscription, cx: &Context<Self>) -> Stateful<Div> {
+    fn unsubscribe_button(
+        &self,
+        id: String,
+        sub: &MailSubscription,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
         let key = sub.key();
         if self.unsubscribed.contains(&key) {
@@ -560,7 +674,11 @@ impl MailApp {
         let busy = self.unsubscribing.contains(&key);
         self.button(
             id,
-            if busy { t!("subscriptions-unsubscribing") } else { t!("subscriptions-unsubscribe") },
+            if busy {
+                t!("subscriptions-unsubscribing")
+            } else {
+                t!("subscriptions-unsubscribe")
+            },
             "",
             Action::Unsubscribe(sub.clone()),
             false,
@@ -638,8 +756,12 @@ impl MailApp {
         self.rail_button(
             format!("rail-{id}-subscriptions"),
             t!("subscriptions-subscriptions").into(),
-            icon_el("subscriptions", 17., if active { c.accent } else { c.muted })
-                .into_any_element(),
+            icon_el(
+                "subscriptions",
+                17.,
+                if active { c.accent } else { c.muted },
+            )
+            .into_any_element(),
             active,
             Action::OpenSubscriptions(id.to_owned()),
             cx,
@@ -794,13 +916,19 @@ impl MailApp {
                     .gap_1()
                     .child(tab(
                         "subs-tab-subscribed",
-                        t!("subscriptions-subscribed", shown = fmt_count(self.subs.len() - unsubscribed)),
+                        t!(
+                            "subscriptions-subscribed",
+                            shown = fmt_count(self.subs.len() - unsubscribed)
+                        ),
                         self.subs_tab == SubsTab::Subscribed,
                         Action::SubscriptionsTab(false),
                     ))
                     .child(tab(
                         "subs-tab-unsubscribed",
-                        t!("subscriptions-unsubscribed-2", shown = fmt_count(unsubscribed)),
+                        t!(
+                            "subscriptions-unsubscribed-2",
+                            shown = fmt_count(unsubscribed)
+                        ),
                         self.subs_tab == SubsTab::Unsubscribed,
                         Action::SubscriptionsTab(true),
                     )),
@@ -813,7 +941,14 @@ impl MailApp {
                     .child(if count == 0 {
                         t!("subscriptions-senders-whose-mail-offers-to-unsubscribe").to_string()
                     } else {
-                        t!("subscriptions-sender-message-unread", senders = count, senders_shown = fmt_count(count), messages = total, messages_shown = fmt_count(total), unread = fmt_count(unread))
+                        t!(
+                            "subscriptions-sender-message-unread",
+                            senders = count,
+                            senders_shown = fmt_count(count),
+                            messages = total,
+                            messages_shown = fmt_count(total),
+                            unread = fmt_count(unread)
+                        )
                     }),
             )
     }
@@ -866,7 +1001,12 @@ impl MailApp {
         .into_any_element()
     }
     /// The More button that opens a subscription's menu.
-    fn subscription_menu_button(&self, id: String, sub: &MailSubscription, cx: &Context<Self>) -> Stateful<Div> {
+    fn subscription_menu_button(
+        &self,
+        id: String,
+        sub: &MailSubscription,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
         let busy = self.subs_busy.contains(&sub.key());
         div()
@@ -877,9 +1017,16 @@ impl MailApp {
             .gap_1()
             .when(busy, |d| d.child(spinner(13., c.muted)))
             .child(
-                self.button(id, t!("subscriptions-more-actions"), "ellipsis", Action::SubscriptionMenu(sub.clone()), false, cx)
-                    .h(px(28.))
-                    .w(px(28.)),
+                self.button(
+                    id,
+                    t!("subscriptions-more-actions"),
+                    "ellipsis",
+                    Action::SubscriptionMenu(sub.clone()),
+                    false,
+                    cx,
+                )
+                .h(px(28.))
+                .w(px(28.)),
             )
             // The row under it opens the subscription; this must not.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -904,7 +1051,10 @@ impl MailApp {
         }
         let open = sub.clone();
         let menu = sub.clone();
-        let current = self.subs_sender.as_ref().is_some_and(|s| s.key() == sub.key());
+        let current = self
+            .subs_sender
+            .as_ref()
+            .is_some_and(|s| s.key() == sub.key());
         div()
             .id(SharedString::from(format!("subscription-{index}")))
             .debug_selector(move || format!("subscription-{index}"))
@@ -938,7 +1088,11 @@ impl MailApp {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .font_weight(if sub.unread > 0 { FontWeight::BOLD } else { FontWeight::SEMIBOLD })
+                            .font_weight(if sub.unread > 0 {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::SEMIBOLD
+                            })
                             .truncate()
                             .child(name),
                     )
@@ -969,13 +1123,30 @@ impl MailApp {
                                         .flex_shrink_0()
                                         .text_color(rgb(c.accent))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child(format!("{} · ", t!("subscriptions-unread", count = sub.unread, shown = fmt_count(sub.unread)))),
+                                        .child(format!(
+                                            "{} · ",
+                                            t!(
+                                                "subscriptions-unread",
+                                                count = sub.unread,
+                                                shown = fmt_count(sub.unread)
+                                            )
+                                        )),
                                 )
                             })
                             .child(div().min_w_0().truncate().child({
-                                let messages = t!("subscriptions-message-2", count = sub.count, shown = fmt_count(sub.count));
+                                let messages = t!(
+                                    "subscriptions-message-2",
+                                    count = sub.count,
+                                    shown = fmt_count(sub.count)
+                                );
                                 if sub.latest > 0 {
-                                    format!("{messages} · {}", t!("subscriptions-last-email", date = date_short(sub.latest)))
+                                    format!(
+                                        "{messages} · {}",
+                                        t!(
+                                            "subscriptions-last-email",
+                                            date = date_short(sub.latest)
+                                        )
+                                    )
                                 } else {
                                     messages
                                 }
@@ -985,7 +1156,9 @@ impl MailApp {
             .child(self.subscription_menu_button(format!("subscription-{index}-menu"), sub, cx))
             .child(
                 div()
-                    .id(SharedString::from(format!("subscription-{index}-unsubscribe")))
+                    .id(SharedString::from(format!(
+                        "subscription-{index}-unsubscribe"
+                    )))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(self.unsubscribe_button(format!("unsubscribe-{index}"), sub, cx)),
@@ -1015,13 +1188,58 @@ impl MailApp {
                         .pr_2()
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(t!("subscriptions-selected", shown = fmt_count(n), count = n)),
+                        .child(t!(
+                            "subscriptions-selected",
+                            shown = fmt_count(n),
+                            count = n
+                        )),
                 )
-                .child(self.button("sender-selected-read", t!("subscriptions-mark-as-read"), "mail-open", Action::ApplySelection(Change::Read(true)), false, cx).h(px(30.)))
-                .child(self.button("sender-selected-archive", "@Archive", "archive", Action::Move(Folder::Archive), false, cx).h(px(30.)))
-                .child(self.button("sender-selected-trash", t!("subscriptions-move-to-trash"), "trash", Action::Move(Folder::Trash), false, cx).h(px(30.)))
+                .child(
+                    self.button(
+                        "sender-selected-read",
+                        t!("subscriptions-mark-as-read"),
+                        "mail-open",
+                        Action::ApplySelection(Change::Read(true)),
+                        false,
+                        cx,
+                    )
+                    .h(px(30.)),
+                )
+                .child(
+                    self.button(
+                        "sender-selected-archive",
+                        "@Archive",
+                        "archive",
+                        Action::Move(Folder::Archive),
+                        false,
+                        cx,
+                    )
+                    .h(px(30.)),
+                )
+                .child(
+                    self.button(
+                        "sender-selected-trash",
+                        t!("subscriptions-move-to-trash"),
+                        "trash",
+                        Action::Move(Folder::Trash),
+                        false,
+                        cx,
+                    )
+                    .h(px(30.)),
+                )
                 .child(div().flex_1())
-                .child(self.button("sender-selected-done", t!("subscriptions-done"), "", Action::StopSelecting, false, cx).h(px(30.)).text_size(px(12.)))
+                .child(
+                    self.button(
+                        "sender-selected-done",
+                        t!("subscriptions-done"),
+                        "",
+                        Action::StopSelecting,
+                        false,
+                        cx,
+                    )
+                    .h(px(30.))
+                    .text_size(px(12.)),
+                )
         } else {
             div()
                 .flex()
@@ -1076,7 +1294,13 @@ impl MailApp {
                     .text_size(px(11.))
                     .text_color(rgb(c.muted))
                     .truncate()
-                    .child(t!("subscriptions-message-unread", address = sub.address, count = total, shown = fmt_count(total), unread = fmt_count(unread))),
+                    .child(t!(
+                        "subscriptions-message-unread",
+                        address = sub.address,
+                        count = total,
+                        shown = fmt_count(total),
+                        unread = fmt_count(unread)
+                    )),
             )
             .child(actions)
     }
@@ -1099,7 +1323,11 @@ impl MailApp {
                 } else {
                     icon_el("mail", 28., c.border).into_any_element()
                 })
-                .child(if self.subs_sender_loading { t!("subscriptions-loading") } else { t!("subscriptions-no-messages") })
+                .child(if self.subs_sender_loading {
+                    t!("subscriptions-loading")
+                } else {
+                    t!("subscriptions-no-messages")
+                })
                 .into_any_element();
         }
         let entity = cx.entity();

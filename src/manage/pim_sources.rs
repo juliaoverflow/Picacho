@@ -54,7 +54,11 @@ pub(crate) fn inside(kind: Pim) -> bool {
 /// `base`'s key in source `id`: `base` itself for the first, `base@id`
 /// for the others.
 pub fn key_in(base: &str, id: &str) -> String {
-    if id.is_empty() { base.to_owned() } else { format!("{base}@{id}") }
+    if id.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base}@{id}")
+    }
 }
 /// `base`'s key in the source this thread works within (the first
 /// source's outside any).
@@ -115,7 +119,8 @@ impl Backend {
             let _lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
             let mut ids = extra_sources(&self.store, kind);
             ids.push(id.clone());
-            self.store.set_preference(kind.list_key(), &serde_json::to_string(&ids)?)?;
+            self.store
+                .set_preference(kind.list_key(), &serde_json::to_string(&ids)?)?;
         }
         match within(kind, &id, work) {
             Ok(done) => Ok(done),
@@ -133,7 +138,8 @@ impl Backend {
         let _lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
         let mut ids = extra_sources(&self.store, kind);
         ids.retain(|i| i != id);
-        self.store.set_preference(kind.list_key(), &serde_json::to_string(&ids)?)
+        self.store
+            .set_preference(kind.list_key(), &serde_json::to_string(&ids)?)
     }
     /// Empties source `id`'s `keys` (removed for the other sources, as
     /// nothing reads them again; emptied for the first).
@@ -164,11 +170,16 @@ mod tests {
             assert_eq!(key(Pim::Calendar, "calendars"), "calendars@s1");
             // Contacts aren't worked on within a calendar source.
             assert_eq!(key(Pim::Contacts, "contacts"), "contacts");
-            within(Pim::Calendar, "", || assert_eq!(key(Pim::Calendar, "calendars"), "calendars"));
+            within(Pim::Calendar, "", || {
+                assert_eq!(key(Pim::Calendar, "calendars"), "calendars")
+            });
             assert_eq!(current(Pim::Calendar).as_deref(), Some("s1"));
         });
         let _ = std::panic::catch_unwind(|| within(Pim::Calendar, "s2", || panic!("work failed")));
-        assert!(!inside(Pim::Calendar), "a panic doesn't leave the source behind");
+        assert!(
+            !inside(Pim::Calendar),
+            "a panic doesn't leave the source behind"
+        );
     }
 
     #[test]
@@ -176,8 +187,14 @@ mod tests {
         let path = std::env::temp_dir().join(format!("picacho-sources-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
         let kept = b.add_source(Pim::Contacts, || Ok(current(Pim::Contacts).unwrap()))?;
-        assert!(b.add_source::<()>(Pim::Contacts, || bail!("refused")).is_err());
-        assert_eq!(extra_sources(&b.store, Pim::Contacts), std::slice::from_ref(&kept));
+        assert!(
+            b.add_source::<()>(Pim::Contacts, || bail!("refused"))
+                .is_err()
+        );
+        assert_eq!(
+            extra_sources(&b.store, Pim::Contacts),
+            std::slice::from_ref(&kept)
+        );
         assert_eq!(source_ids(&b.store, Pim::Contacts), ["".to_owned(), kept]);
         drop(b);
         std::fs::remove_dir_all(path)?;

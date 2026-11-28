@@ -86,12 +86,18 @@ impl Person {
         (!email.is_empty() || !name.is_empty()).then_some(Self { name, email })
     }
     fn list(v: &Value) -> Vec<Self> {
-        v.as_array().map(|l| l.iter().filter_map(Self::from_json).collect()).unwrap_or_default()
+        v.as_array()
+            .map(|l| l.iter().filter_map(Self::from_json).collect())
+            .unwrap_or_default()
     }
 }
 /// People as a header writes them.
 pub fn shown(people: &[Person]) -> String {
-    people.iter().map(Person::shown).collect::<Vec<_>>().join(", ")
+    people
+        .iter()
+        .map(Person::shown)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What the message list shows of a message.
@@ -129,12 +135,25 @@ impl Message {
         let mut size = 0;
         let mut last_verb = None;
         let mut item_class = String::new();
-        for p in v["singleValueExtendedProperties"].as_array().into_iter().flatten() {
+        for p in v["singleValueExtendedProperties"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
             let value = p["value"].as_str().and_then(|s| s.parse::<i64>().ok());
-            match p["id"].as_str().unwrap_or_default().to_ascii_lowercase().as_str() {
-                "integer 0xe08" | "integer 0x0e08" => size = value.unwrap_or_default().max(0) as u64,
+            match p["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "integer 0xe08" | "integer 0x0e08" => {
+                    size = value.unwrap_or_default().max(0) as u64
+                }
                 "integer 0x1081" => last_verb = value,
-                "string 0x1a" | "string 0x001a" => item_class = p["value"].as_str().unwrap_or_default().to_owned(),
+                "string 0x1a" | "string 0x001a" => {
+                    item_class = p["value"].as_str().unwrap_or_default().to_owned()
+                }
                 _ => {}
             }
         }
@@ -152,7 +171,12 @@ impl Message {
             flagged: v["flag"]["flagStatus"].as_str() == Some("flagged"),
             categories: v["categories"]
                 .as_array()
-                .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .map(|l| {
+                    l.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
                 .unwrap_or_default(),
             has_attachments: v["hasAttachments"].as_bool().unwrap_or(false),
             preview: text(&v["bodyPreview"]),
@@ -213,8 +237,12 @@ pub struct Session {
 
 impl Session {
     pub fn open(base: &str, token: &str, tls: native_tls::TlsConnector) -> Result<Self> {
-        let rest = Rest::new(base, token, "Microsoft 365", tls)?.with_header("Prefer", "IdType=\"ImmutableId\"");
-        Ok(Self { rest, folders: Mutex::new(Vec::new()) })
+        let rest = Rest::new(base, token, "Microsoft 365", tls)?
+            .with_header("Prefer", "IdType=\"ImmutableId\"");
+        Ok(Self {
+            rest,
+            folders: Mutex::new(Vec::new()),
+        })
     }
     /// A path under the API's version (`/me/messages` → `/v1.0/me/messages`).
     fn p(path: &str) -> String {
@@ -224,8 +252,14 @@ impl Session {
     /// The signed-in mailbox's address and name.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn me(&self) -> Result<(String, String)> {
-        let v = self.rest.get(&Self::p("/me?$select=mail,userPrincipalName,displayName"))?;
-        let email = v["mail"].as_str().filter(|m| !m.is_empty()).or(v["userPrincipalName"].as_str()).unwrap_or_default();
+        let v = self
+            .rest
+            .get(&Self::p("/me?$select=mail,userPrincipalName,displayName"))?;
+        let email = v["mail"]
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .or(v["userPrincipalName"].as_str())
+            .unwrap_or_default();
         Ok((email.to_owned(), text(&v["displayName"])))
     }
 
@@ -272,7 +306,11 @@ impl Session {
         let mut i = 0;
         while i < out.len() && out.len() < 5000 {
             let (f, depth, parent_path) = out[i].clone();
-            let path = if parent_path.is_empty() { text(&f["displayName"]) } else { format!("{parent_path}/{}", text(&f["displayName"])) };
+            let path = if parent_path.is_empty() {
+                text(&f["displayName"])
+            } else {
+                format!("{parent_path}/{}", text(&f["displayName"]))
+            };
             if f["childFolderCount"].as_u64().unwrap_or(0) > 0 && depth < 12 {
                 let id = text(&f["id"]);
                 for child in self.all_pages(
@@ -313,7 +351,11 @@ impl Session {
                 let id = text(&f["id"]);
                 MailFolder {
                     well_known: known.get(&id).cloned(),
-                    path: if parent_path.is_empty() { name.clone() } else { format!("{parent_path}/{name}") },
+                    path: if parent_path.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{parent_path}/{name}")
+                    },
                     id,
                     name,
                     parent_id: text(&f["parentFolderId"]),
@@ -328,7 +370,11 @@ impl Session {
     /// The folders as last read (read now if they never were).
     pub fn folders(&self) -> Result<Vec<MailFolder>> {
         let known = self.folders.lock().unwrap().clone();
-        if known.is_empty() { self.reload_folders() } else { Ok(known) }
+        if known.is_empty() {
+            self.reload_folders()
+        } else {
+            Ok(known)
+        }
     }
     /// The space the mailbox's mail takes, in bytes: the sum of its mail
     /// folders' sizes (PR_MESSAGE_SIZE_EXTENDED, an extended property),
@@ -349,10 +395,17 @@ impl Session {
             if status != 200 {
                 continue;
             }
-            for p in body["singleValueExtendedProperties"].as_array().into_iter().flatten() {
+            for p in body["singleValueExtendedProperties"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
                 // Named `Long 0x0E08` or `Long 0xe08`.
                 let id = text(&p["id"]);
-                let tag = id.split_whitespace().nth(1).and_then(|t| t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")));
+                let tag = id
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|t| t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")));
                 if tag.and_then(|t| u32::from_str_radix(t, 16).ok()) == Some(0x0E08)
                     && let Ok(size) = text(&p["value"]).trim().parse::<u64>()
                 {
@@ -365,7 +418,9 @@ impl Session {
     /// Something that changes whenever the inbox does: its counts and its
     /// newest message's id and last change.
     pub fn inbox_signature(&self) -> Result<String> {
-        let folder = self.rest.get(&Self::p("/me/mailFolders/inbox?$select=totalItemCount,unreadItemCount"))?;
+        let folder = self.rest.get(&Self::p(
+            "/me/mailFolders/inbox?$select=totalItemCount,unreadItemCount",
+        ))?;
         let newest = self.rest.get(&Self::p(
             "/me/mailFolders/inbox/messages?$top=1&$select=id,lastModifiedDateTime&$orderby=lastModifiedDateTime%20desc",
         ))?;
@@ -378,7 +433,10 @@ impl Session {
         ))
     }
     pub fn folder_total(&self, id: &str) -> Result<u64> {
-        let v = self.rest.get(&Self::p(&format!("/me/mailFolders/{}?$select=totalItemCount", escape(id))))?;
+        let v = self.rest.get(&Self::p(&format!(
+            "/me/mailFolders/{}?$select=totalItemCount",
+            escape(id)
+        )))?;
         Ok(v["totalItemCount"].as_u64().unwrap_or_default())
     }
     pub fn create_folder(&self, parent: Option<&str>, name: &str) -> Result<String> {
@@ -386,17 +444,23 @@ impl Session {
             Some(p) => format!("/me/mailFolders/{}/childFolders", escape(p)),
             None => "/me/mailFolders".to_owned(),
         };
-        let v = self.rest.post(&Self::p(&path), &json!({"displayName": name}))?;
+        let v = self
+            .rest
+            .post(&Self::p(&path), &json!({"displayName": name}))?;
         self.reload_folders()?;
         Ok(text(&v["id"]))
     }
     pub fn rename_folder(&self, id: &str, name: &str) -> Result<()> {
-        self.rest.patch(&Self::p(&format!("/me/mailFolders/{}", escape(id))), &json!({"displayName": name}))?;
+        self.rest.patch(
+            &Self::p(&format!("/me/mailFolders/{}", escape(id))),
+            &json!({"displayName": name}),
+        )?;
         self.reload_folders()?;
         Ok(())
     }
     pub fn delete_folder(&self, id: &str) -> Result<()> {
-        self.rest.delete(&Self::p(&format!("/me/mailFolders/{}", escape(id))))?;
+        self.rest
+            .delete(&Self::p(&format!("/me/mailFolders/{}", escape(id))))?;
         self.reload_folders()?;
         Ok(())
     }
@@ -422,13 +486,19 @@ impl Session {
                     escape(EXPAND)
                 );
                 if let Some(since) = since {
-                    path.push_str(&format!("&$filter={}", escape(&format!("receivedDateTime ge {}", graph_time(since)))));
+                    path.push_str(&format!(
+                        "&$filter={}",
+                        escape(&format!("receivedDateTime ge {}", graph_time(since)))
+                    ));
                 }
                 Self::p(&path)
             }
         };
         let v = self.rest.get(&path)?;
-        let messages = v["value"].as_array().map(|l| l.iter().map(Message::from_json).collect()).unwrap_or_default();
+        let messages = v["value"]
+            .as_array()
+            .map(|l| l.iter().map(Message::from_json).collect())
+            .unwrap_or_default();
         Ok((messages, v["@odata.nextLink"].as_str().map(str::to_owned)))
     }
     /// A conversation's messages, wherever they are (up to 100).
@@ -439,7 +509,10 @@ impl Session {
             escape(&format!("conversationId eq '{}'", id.replace('\'', "''")))
         );
         let v = self.rest.get(&Self::p(&path))?;
-        Ok(v["value"].as_array().map(|l| l.iter().map(Message::from_json).collect()).unwrap_or_default())
+        Ok(v["value"]
+            .as_array()
+            .map(|l| l.iter().map(Message::from_json).collect())
+            .unwrap_or_default())
     }
     /// What the message list shows of each of `ids`; those gone are left out.
     pub fn messages(&self, ids: &[String]) -> Result<Vec<Message>> {
@@ -461,7 +534,8 @@ impl Session {
     }
     /// A message's source.
     pub fn raw(&self, id: &str) -> Result<Vec<u8>> {
-        self.rest.get_bytes(&Self::p(&format!("/me/messages/{}/$value", escape(id))))
+        self.rest
+            .get_bytes(&Self::p(&format!("/me/messages/{}/$value", escape(id))))
     }
     /// Changes the same properties of each message.
     pub fn update(&self, ids: &[String], patch: &Value) -> Result<()> {
@@ -506,11 +580,18 @@ impl Session {
     }
     /// The ids of a folder's messages matching an OData `$filter`, up to `most`.
     pub fn ids_where(&self, folder: &str, filter: &str, most: usize) -> Result<Vec<String>> {
-        let mut path = format!("/me/mailFolders/{}/messages?$top=1000&$select=id", escape(folder));
+        let mut path = format!(
+            "/me/mailFolders/{}/messages?$top=1000&$select=id",
+            escape(folder)
+        );
         if !filter.is_empty() {
             path.push_str(&format!("&$filter={}", escape(filter)));
         }
-        Ok(self.all_pages(&path, most)?.iter().map(|m| text(&m["id"])).collect())
+        Ok(self
+            .all_pages(&path, most)?
+            .iter()
+            .map(|m| text(&m["id"]))
+            .collect())
     }
     /// Microsoft's own search (KQL) within a folder, up to `most` results.
     pub fn search(&self, folder: &str, query: &str, most: usize) -> Result<Vec<Message>> {
@@ -521,7 +602,11 @@ impl Session {
             escape(EXPAND),
             escape(&quoted)
         );
-        Ok(self.all_pages(&path, most)?.iter().map(Message::from_json).collect())
+        Ok(self
+            .all_pages(&path, most)?
+            .iter()
+            .map(Message::from_json)
+            .collect())
     }
 
     /// Sends a finished message: Microsoft sends it to those its To, Cc and
@@ -530,7 +615,12 @@ impl Session {
     pub fn send(&self, raw: &[u8]) -> Result<()> {
         if raw.len() <= MIME_MOST {
             let body = base64::engine::general_purpose::STANDARD.encode(raw);
-            self.rest.upload(reqwest::Method::POST, &Self::p("/me/sendMail"), "text/plain", body.into_bytes())?;
+            self.rest.upload(
+                reqwest::Method::POST,
+                &Self::p("/me/sendMail"),
+                "text/plain",
+                body.into_bytes(),
+            )?;
             return Ok(());
         }
         self.send_draft(raw, None)
@@ -547,7 +637,9 @@ impl Session {
         raw.len() > MIME_MOST
             && mailparse::parse_mail(raw).is_ok_and(|p| {
                 let kind = p.ctype.mimetype.to_ascii_lowercase();
-                kind == "multipart/signed" || kind == "multipart/encrypted" || kind.contains("pkcs7")
+                kind == "multipart/signed"
+                    || kind == "multipart/encrypted"
+                    || kind.contains("pkcs7")
             })
     }
     /// Sends a message as a draft: from MIME where it fits one request;
@@ -574,7 +666,10 @@ impl Session {
                     &json!({"singleValueExtendedProperties": [{"id": "SystemTime 0x3FEF", "value": graph_time(at)}]}),
                 )?;
             }
-            self.rest.post(&Self::p(&format!("/me/messages/{}/send", escape(&draft))), &Value::Null)?;
+            self.rest.post(
+                &Self::p(&format!("/me/messages/{}/send", escape(&draft))),
+                &Value::Null,
+            )?;
             Ok(())
         })();
         if result.is_err() {
@@ -583,24 +678,38 @@ impl Session {
         result
     }
     /// Adds a file to a draft in 4 MB pieces (an upload session).
-    fn upload_attachment(&self, draft: &str, name: &str, kind: &str, inline_id: Option<&str>, bytes: &[u8]) -> Result<()> {
+    fn upload_attachment(
+        &self,
+        draft: &str,
+        name: &str,
+        kind: &str,
+        inline_id: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<()> {
         let mut item = json!({"attachmentType": "file", "name": name, "size": bytes.len(), "contentType": kind});
         if let Some(id) = inline_id {
             item["isInline"] = true.into();
             item["contentId"] = id.into();
         }
         let session = self.rest.post(
-            &Self::p(&format!("/me/messages/{}/attachments/createUploadSession", escape(draft))),
+            &Self::p(&format!(
+                "/me/messages/{}/attachments/createUploadSession",
+                escape(draft)
+            )),
             &json!({"AttachmentItem": item}),
         )?;
-        let url = session["uploadUrl"].as_str().with_context(|| t!("sync-graph-microsoft-gave-nowhere-to-upload"))?;
+        let url = session["uploadUrl"]
+            .as_str()
+            .with_context(|| t!("sync-graph-microsoft-gave-nowhere-to-upload"))?;
         // The upload address is Outlook's own, signed; it takes no token.
         // Over https (in tests, the loopback server's http), never to this
         // computer's network, and not redirected: the file goes where
         // Microsoft said, with the account's TLS settings.
-        let parsed = url::Url::parse(url).with_context(|| t!("sync-graph-microsoft-gave-nowhere-to-upload"))?;
+        let parsed = url::Url::parse(url)
+            .with_context(|| t!("sync-graph-microsoft-gave-nowhere-to-upload"))?;
         ensure!(
-            (parsed.scheme() == "https" || cfg!(test)) && !crate::sync::public_net::vouched_reaches_inside(&parsed),
+            (parsed.scheme() == "https" || cfg!(test))
+                && !crate::sync::public_net::vouched_reaches_inside(&parsed),
             t!("sync-graph-microsoft-gave-nowhere-to-upload")
         );
         let http = reqwest::blocking::Client::builder()
@@ -610,6 +719,9 @@ impl Session {
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
             .https_only(!cfg!(test))
+            // `vouched_reaches_inside` checks addresses and proxies; a name
+            // that leads inside is caught as it is looked up.
+            .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
             .build()?;
         const PIECE: usize = 4 * 1024 * 1024 - 64 * 1024;
         let total = bytes.len();
@@ -624,7 +736,8 @@ impl Session {
                 .send()?;
             if !response.status().is_success() {
                 let status = response.status();
-                let body = crate::sync::public_net::bounded_text(response, 64 * 1024).unwrap_or_default();
+                let body =
+                    crate::sync::public_net::bounded_text(response, 64 * 1024).unwrap_or_default();
                 return Err(self.rest.problem(status, &body, None));
             }
         }
@@ -641,7 +754,12 @@ impl Session {
             None => "/me/messages".to_owned(),
         };
         let body = base64::engine::general_purpose::STANDARD.encode(raw);
-        let v = self.rest.upload(reqwest::Method::POST, &Self::p(&path), "text/plain", body.into_bytes())?;
+        let v = self.rest.upload(
+            reqwest::Method::POST,
+            &Self::p(&path),
+            "text/plain",
+            body.into_bytes(),
+        )?;
         Ok(text(&v["id"]))
     }
     /// Puts a received or sent message in `folder` as a message, not a
@@ -671,24 +789,39 @@ impl Session {
                 })
                 .unwrap_or_default()
         };
-        let (mut plain, mut html, mut files): (Option<String>, Option<String>, Files) = (None, None, Vec::new());
+        let (mut plain, mut html, mut files): (Option<String>, Option<String>, Files) =
+            (None, None, Vec::new());
         let mut leaves = Vec::new();
         super::mime::collect_leaves(&parsed, &mut leaves);
         for leaf in leaves {
             let disposition = leaf.get_content_disposition();
-            let name = disposition.params.get("filename").or_else(|| leaf.ctype.params.get("name")).cloned();
-            let content_id = leaf.headers.get_first_value("Content-ID").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
+            let name = disposition
+                .params
+                .get("filename")
+                .or_else(|| leaf.ctype.params.get("name"))
+                .cloned();
+            let content_id = leaf
+                .headers
+                .get_first_value("Content-ID")
+                .map(|v| v.trim().trim_matches(['<', '>']).to_owned());
             let mime = leaf.ctype.mimetype.to_ascii_lowercase();
-            let attached = name.is_some() || disposition.disposition == mailparse::DispositionType::Attachment;
+            let attached =
+                name.is_some() || disposition.disposition == mailparse::DispositionType::Attachment;
             if !attached && mime == "text/html" && html.is_none() {
                 html = leaf.get_body().ok();
             } else if !attached && mime == "text/plain" && plain.is_none() {
                 plain = leaf.get_body().ok();
             } else if attached || content_id.is_some() {
-                files.push((name.unwrap_or_else(|| "attachment".into()), mime, content_id, leaf.get_body_raw()?));
+                files.push((
+                    name.unwrap_or_else(|| "attachment".into()),
+                    mime,
+                    content_id,
+                    leaf.get_body_raw()?,
+                ));
             }
         }
-        let date = mailparse::dateparse(&header("Date")).unwrap_or_else(|_| chrono::Utc::now().timestamp());
+        let date = mailparse::dateparse(&header("Date"))
+            .unwrap_or_else(|_| chrono::Utc::now().timestamp());
         let mut item = json!({
             "subject": header("Subject"),
             "body": match &html {
@@ -738,11 +871,17 @@ impl Session {
             a
         };
         item["attachments"] = small.iter().map(attachment).collect::<Vec<_>>().into();
-        let made = self.rest.post(&Self::p(&format!("/me/mailFolders/{}/messages", escape(folder))), &item)?;
+        let made = self.rest.post(
+            &Self::p(&format!("/me/mailFolders/{}/messages", escape(folder))),
+            &item,
+        )?;
         let id = text(&made["id"]);
         for f in &large {
             if f.3.len() < 3 * 1024 * 1024 {
-                self.rest.post(&Self::p(&format!("/me/messages/{}/attachments", escape(&id))), &attachment(f))?;
+                self.rest.post(
+                    &Self::p(&format!("/me/messages/{}/attachments", escape(&id))),
+                    &attachment(f),
+                )?;
             } else {
                 self.upload_attachment(&id, &f.0, &f.1, f.2.as_deref(), &f.3)?;
             }
@@ -750,7 +889,8 @@ impl Session {
         Ok(id)
     }
     pub fn delete_message(&self, id: &str) -> Result<()> {
-        self.rest.delete(&Self::p(&format!("/me/messages/{}", escape(id))))
+        self.rest
+            .delete(&Self::p(&format!("/me/messages/{}", escape(id))))
     }
     /// The drafts' ids.
     pub fn draft_ids(&self, most: usize) -> Result<Vec<String>> {
@@ -767,26 +907,45 @@ impl Session {
         Ok(self
             .all_pages("/me/mailFolders/inbox/messageRules", 1000)?
             .into_iter()
-            .map(|json| Rule { id: text(&json["id"]), json })
+            .map(|json| Rule {
+                id: text(&json["id"]),
+                json,
+            })
             .collect())
     }
     pub fn create_rule(&self, rule: &Value) -> Result<String> {
-        let v = self.rest.post(&Self::p("/me/mailFolders/inbox/messageRules"), rule)?;
+        let v = self
+            .rest
+            .post(&Self::p("/me/mailFolders/inbox/messageRules"), rule)?;
         Ok(text(&v["id"]))
     }
     pub fn update_rule(&self, id: &str, rule: &Value) -> Result<()> {
-        self.rest.patch(&Self::p(&format!("/me/mailFolders/inbox/messageRules/{}", escape(id))), rule)?;
+        self.rest.patch(
+            &Self::p(&format!(
+                "/me/mailFolders/inbox/messageRules/{}",
+                escape(id)
+            )),
+            rule,
+        )?;
         Ok(())
     }
     pub fn delete_rule(&self, id: &str) -> Result<()> {
-        self.rest.delete(&Self::p(&format!("/me/mailFolders/inbox/messageRules/{}", escape(id))))
+        self.rest.delete(&Self::p(&format!(
+            "/me/mailFolders/inbox/messageRules/{}",
+            escape(id)
+        )))
     }
     pub fn automatic_replies(&self) -> Result<AutomaticReplies> {
-        let v = self.rest.get(&Self::p("/me/mailboxSettings/automaticRepliesSetting"))?;
+        let v = self
+            .rest
+            .get(&Self::p("/me/mailboxSettings/automaticRepliesSetting"))?;
         let at = |v: &Value| {
             let date = v["dateTime"].as_str().unwrap_or_default();
-            chrono::NaiveDateTime::parse_from_str(date.split('.').next().unwrap_or(date), "%Y-%m-%dT%H:%M:%S")
-                .map_or(0, |d| d.and_utc().timestamp())
+            chrono::NaiveDateTime::parse_from_str(
+                date.split('.').next().unwrap_or(date),
+                "%Y-%m-%dT%H:%M:%S",
+            )
+            .map_or(0, |d| d.and_utc().timestamp())
         };
         let status = v["status"].as_str().unwrap_or("disabled");
         let scheduled = status == "scheduled";
@@ -795,13 +954,22 @@ impl Session {
             external: text(&v["externalReplyMessage"]),
             internal: text(&v["internalReplyMessage"]),
             contacts_only: v["externalAudience"].as_str() == Some("contactsOnly"),
-            start: if scheduled { at(&v["scheduledStartDateTime"]) } else { 0 },
-            end: if scheduled { at(&v["scheduledEndDateTime"]) } else { 0 },
+            start: if scheduled {
+                at(&v["scheduledStartDateTime"])
+            } else {
+                0
+            },
+            end: if scheduled {
+                at(&v["scheduledEndDateTime"])
+            } else {
+                0
+            },
         })
     }
     pub fn set_automatic_replies(&self, r: &AutomaticReplies) -> Result<()> {
         let scheduled = r.enabled && r.start > 0 && r.end > r.start;
-        let utc = |at: i64| json!({"dateTime": graph_time(at).trim_end_matches('Z'), "timeZone": "UTC"});
+        let utc =
+            |at: i64| json!({"dateTime": graph_time(at).trim_end_matches('Z'), "timeZone": "UTC"});
         let mut setting = json!({
             "status": if !r.enabled { "disabled" } else if scheduled { "scheduled" } else { "alwaysEnabled" },
             "externalAudience": if r.contacts_only { "contactsOnly" } else { "all" },
@@ -812,7 +980,10 @@ impl Session {
             setting["scheduledStartDateTime"] = utc(r.start);
             setting["scheduledEndDateTime"] = utc(r.end);
         }
-        self.rest.patch(&Self::p("/me/mailboxSettings"), &json!({"automaticRepliesSetting": setting}))?;
+        self.rest.patch(
+            &Self::p("/me/mailboxSettings"),
+            &json!({"automaticRepliesSetting": setting}),
+        )?;
         Ok(())
     }
 
@@ -826,7 +997,11 @@ impl Session {
         let mut answers: Vec<Option<(u16, Value)>> = vec![None; requests.len()];
         for attempt in 0..3u64 {
             let waiting: Vec<usize> = (0..requests.len())
-                .filter(|&i| answers[i].as_ref().is_none_or(|(s, _)| *s == 429 && attempt > 0))
+                .filter(|&i| {
+                    answers[i]
+                        .as_ref()
+                        .is_none_or(|(s, _)| *s == 429 && attempt > 0)
+                })
                 .collect();
             if waiting.is_empty() {
                 break;
@@ -843,11 +1018,18 @@ impl Session {
                         r
                     })
                     .collect();
-                let v = self.rest.post(&Self::p("/$batch"), &json!({"requests": batch}))?;
+                let v = self
+                    .rest
+                    .post(&Self::p("/$batch"), &json!({"requests": batch}))?;
                 for r in v["responses"].as_array().into_iter().flatten() {
-                    let Some(i) = r["id"].as_str().and_then(|i| i.parse::<usize>().ok()) else { continue };
+                    let Some(i) = r["id"].as_str().and_then(|i| i.parse::<usize>().ok()) else {
+                        continue;
+                    };
                     if i < answers.len() {
-                        answers[i] = Some((r["status"].as_u64().unwrap_or(502) as u16, r["body"].clone()));
+                        answers[i] = Some((
+                            r["status"].as_u64().unwrap_or(502) as u16,
+                            r["body"].clone(),
+                        ));
                     }
                 }
             }
@@ -857,7 +1039,11 @@ impl Session {
             .map(|a| match a {
                 Some((429, _)) => bail!(
                     "[THROTTLED] {}",
-                    t!("sync-rest-is-limiting-requests", service = "Microsoft 365", status = 429u16)
+                    t!(
+                        "sync-rest-is-limiting-requests",
+                        service = "Microsoft 365",
+                        status = 429u16
+                    )
                 ),
                 Some(a) => Ok(a),
                 None => bail!(t!("sync-gmail-gmail-left-a-request-unanswered")),
@@ -875,7 +1061,8 @@ impl Session {
         Ok(())
     }
     fn batch_problem(&self, status: u16, body: &Value) -> anyhow::Error {
-        let code = reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
+        let code =
+            reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
         self.rest.problem(code, &body.to_string(), None)
     }
 }
@@ -890,13 +1077,18 @@ fn split_attachments(raw: &[u8], parsed: &mailparse::ParsedMail) -> Result<(Vec<
     let mut cut: Vec<&[u8]> = Vec::new();
     for leaf in leaves {
         let disposition = leaf.get_content_disposition();
-        let name = disposition.params.get("filename").or_else(|| leaf.ctype.params.get("name")).cloned();
+        let name = disposition
+            .params
+            .get("filename")
+            .or_else(|| leaf.ctype.params.get("name"))
+            .cloned();
         let inline_id = leaf
             .headers
             .iter()
             .find(|h| h.get_key().eq_ignore_ascii_case("Content-ID"))
             .map(|h| h.get_value().trim().trim_matches(['<', '>']).to_owned());
-        let is_file = name.is_some() || disposition.disposition == mailparse::DispositionType::Attachment;
+        let is_file =
+            name.is_some() || disposition.disposition == mailparse::DispositionType::Attachment;
         if is_file && !leaf.ctype.mimetype.starts_with("multipart/") {
             files.push((
                 name.unwrap_or_else(|| "attachment".into()),
@@ -911,7 +1103,10 @@ fn split_attachments(raw: &[u8], parsed: &mailparse::ParsedMail) -> Result<(Vec<
     let mut text = raw.to_vec();
     for part in cut {
         if let Some(at) = memchr::memmem::find(&text, part) {
-            text.splice(at..at + part.len(), b"Content-Type: text/plain\r\n\r\n".iter().copied());
+            text.splice(
+                at..at + part.len(),
+                b"Content-Type: text/plain\r\n\r\n".iter().copied(),
+            );
         }
     }
     Ok((text, files))

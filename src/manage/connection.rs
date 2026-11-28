@@ -146,9 +146,12 @@ impl Connection {
         if let Some(tap) = &self.tap {
             tap.start();
         }
-        let result = self
-            .session
-            .append_with_flags_and_date(mailbox, raw, flags, append_date(raw, received));
+        let result = self.session.append_with_flags_and_date(
+            mailbox,
+            raw,
+            flags,
+            append_date(raw, received),
+        );
         let copy = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
         result.map(|()| copy)
     }
@@ -159,10 +162,7 @@ impl Connection {
     }
     /// Runs a command with literals (`Part`s, text first), returning what
     /// the server sent for it. Needs the tap, which carries the literals.
-    fn with_literals(
-        &mut self,
-        parts: &[crate::sync::stream::Part<'_>],
-    ) -> Result<Vec<u8>> {
+    fn with_literals(&mut self, parts: &[crate::sync::stream::Part<'_>]) -> Result<Vec<u8>> {
         let tap = self
             .tap
             .clone()
@@ -190,7 +190,9 @@ impl Connection {
         if messages.len() < 2 || !self.extensions()?.multiappend || self.tap.is_none() || utf8 {
             return messages
                 .iter()
-                .map(|(raw, flags, received)| Ok(self.append_dated(mailbox, raw, flags, *received)?))
+                .map(
+                    |(raw, flags, received)| Ok(self.append_dated(mailbox, raw, flags, *received)?),
+                )
                 .collect();
         }
         let head = format!("APPEND {}", crate::sync::transport::quote(mailbox)?);
@@ -224,7 +226,10 @@ impl Connection {
     ) -> Result<Option<Vec<u8>>> {
         use crate::sync::stream::Part;
         // A draft with UTF-8 headers is appended as UTF8 instead.
-        if !self.extensions()?.replace || self.tap.is_none() || (self.enabled.utf8 && utf8_headers(raw)) {
+        if !self.extensions()?.replace
+            || self.tap.is_none()
+            || (self.enabled.utf8 && utf8_headers(raw))
+        {
             return Ok(None);
         }
         let head = format!(
@@ -232,7 +237,9 @@ impl Connection {
             crate::sync::transport::quote(mailbox)?,
             flag_list(flags)
         );
-        Ok(Some(self.with_literals(&[Part::Text(&head), Part::Literal(raw)])?))
+        Ok(Some(
+            self.with_literals(&[Part::Text(&head), Part::Literal(raw)])?,
+        ))
     }
     /// Appends a message made of `before`, then the body of the message
     /// `uid` in `source` (a wire name) as it is on the server, then
@@ -282,7 +289,10 @@ impl Connection {
         validity: u32,
         uid: u32,
     ) -> Result<String> {
-        ensure!(self.extensions()?.urlauth, t!("manage-connection-the-server-cant-authorize-urls-no"));
+        ensure!(
+            self.extensions()?.urlauth,
+            t!("manage-connection-the-server-cant-authorize-urls-no")
+        );
         ensure!(
             crate::sync::transport::reads_urlauth(),
             t!("manage-connection-this-build-cant-read-the-servers")
@@ -305,7 +315,8 @@ impl Connection {
             "GENURLAUTH {} INTERNAL",
             crate::sync::transport::quote(&url)?
         ))?;
-        authorized_url(&heard).with_context(|| t!("manage-connection-the-server-didnt-authorize-the-url"))
+        authorized_url(&heard)
+            .with_context(|| t!("manage-connection-the-server-didnt-authorize-the-url"))
     }
     /// The server's folder for `folder` (Sent, Archive, Trash, Junk,
     /// Drafts), making it where there is none and the server can mark it
@@ -329,7 +340,12 @@ impl Connection {
         let wire = self.mailbox(&name)?;
         self.session
             .run_command_and_check_ok(format!("CREATE {wire} (USE ({special}))"))
-            .with_context(|| t!("manage-connection-the-server-has-no-folder-and", label = folder.label()))?;
+            .with_context(|| {
+                t!(
+                    "manage-connection-the-server-has-no-folder-and",
+                    label = folder.label()
+                )
+            })?;
         let _ = self
             .session
             .run_command_and_check_ok(format!("SUBSCRIBE {wire}"));
@@ -349,7 +365,9 @@ impl Connection {
         }
         let wire = self.mailbox(mailbox)?;
         let limit = match self.heard(&format!("STATUS {wire} (APPENDLIMIT)")) {
-            Ok(heard) => crate::sync::transport::status_append_limit(&heard).unwrap_or(ext.append_limit),
+            Ok(heard) => {
+                crate::sync::transport::status_append_limit(&heard).unwrap_or(ext.append_limit)
+            }
             // A mailbox that can't say: the server's limit, if any.
             Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => ext.append_limit,
             Err(e) => return Err(e.into()),
@@ -435,7 +453,11 @@ impl Connection {
                 condstore: ext.condstore,
                 subscribed_only: self.subscribed_only,
             };
-            let others = self.namespaces.as_ref().map(|n| n.listed_apart()).unwrap_or_default();
+            let others = self
+                .namespaces
+                .as_ref()
+                .map(|n| n.listed_apart())
+                .unwrap_or_default();
             let (names, statuses) = crate::sync::transport::list_full(
                 &mut self.session,
                 &options,
@@ -465,24 +487,24 @@ impl Connection {
             return Ok(Default::default());
         }
         match crate::sync::transport::namespaces(&mut self.session) {
-                Ok(found) => Ok(found),
-                // A broken connection is no answer about namespaces.
-                Err(e) if connection_failed(&e) => return Err(e),
-                Err(e) => {
-                    // RFC 2342 is only advice on where folders go: without
-                    // it, the hierarchy's delimiter (LIST "" "", RFC 9051
-                    // §6.3.9) is all that is needed, and new folders go at
-                    // the top, as on servers without NAMESPACE.
-                    let delimiter = self
-                        .session
-                        .list(Some(""), Some("\"\""))?
-                        .iter()
-                        .find_map(|n| n.delimiter().map(str::to_owned));
-                    eprintln!(
-                        "Picacho: the server's NAMESPACE reply couldn't be used ({e:#}); folders go at the top, delimiter {delimiter:?}."
-                    );
-                    Ok(Default::default())
-                }
+            Ok(found) => Ok(found),
+            // A broken connection is no answer about namespaces.
+            Err(e) if connection_failed(&e) => Err(e),
+            Err(e) => {
+                // RFC 2342 is only advice on where folders go: without
+                // it, the hierarchy's delimiter (LIST "" "", RFC 9051
+                // §6.3.9) is all that is needed, and new folders go at
+                // the top, as on servers without NAMESPACE.
+                let delimiter = self
+                    .session
+                    .list(Some(""), Some("\"\""))?
+                    .iter()
+                    .find_map(|n| n.delimiter().map(str::to_owned));
+                eprintln!(
+                    "Picacho: the server's NAMESPACE reply couldn't be used ({e:#}); folders go at the top, delimiter {delimiter:?}."
+                );
+                Ok(Default::default())
+            }
         }
     }
     /// Refuses, before trying, what this sign-in has no right to do in
@@ -507,9 +529,13 @@ impl Connection {
         };
         if let Some(missing) = crate::sync::transport::lacks_rights(&rights, needed) {
             let label = crate::sync::transport::decode_name(mailbox);
-            bail!(
-                t!("manage-connection-this-account-doesnt-have-permission-to", what = what, label = label, rights = rights, missing = missing)
-            );
+            bail!(t!(
+                "manage-connection-this-account-doesnt-have-permission-to",
+                what = what,
+                label = label,
+                rights = rights,
+                missing = missing
+            ));
         }
         Ok(())
     }
@@ -518,9 +544,11 @@ impl Connection {
     /// 9051 §6.3.2 and §7.1): STORE, MOVE and EXPUNGE would be refused.
     pub(super) fn require_writable(&self, what: &str) -> Result<()> {
         if let Some(s) = self.selected.as_ref().filter(|s| s.read_only) {
-            bail!(
-                t!("manage-connection-can-only-be-read-on-the", folder = crate::sync::transport::decode_name(&s.name), what = what)
-            );
+            bail!(t!(
+                "manage-connection-can-only-be-read-on-the",
+                folder = crate::sync::transport::decode_name(&s.name),
+                what = what
+            ));
         }
         Ok(())
     }
@@ -672,17 +700,17 @@ impl Backend {
         // (its organization may have turned IMAP off).
         ensure!(
             a.imap(),
-            t!("manage-connection-this-isnt-available-for-accounts", service = a.service_label())
+            t!(
+                "manage-connection-this-isnt-available-for-accounts",
+                service = a.service_label()
+            )
         );
         let mut connection = match self.pooled(a) {
             Some(c) => c,
             None => {
                 let secret = self.credentials(a)?;
-                let (session, tap) = crate::sync::transport::imap_login_tapped(
-                    a,
-                    &secret,
-                    &self.tls_connector()?,
-                )?;
+                let (session, tap) =
+                    crate::sync::transport::imap_login_tapped(a, &secret, &self.tls_connector()?)?;
                 Connection::open_tapped(session, Some(tap))?
             }
         };
@@ -699,7 +727,11 @@ impl Backend {
         {
             let mut seen = std::collections::HashSet::new();
             for alert in alerts.iter().filter(|t| seen.insert(t.as_str())) {
-                hear(a, t!("manage-connection-message-from-your-mail-server"), alert);
+                hear(
+                    a,
+                    t!("manage-connection-message-from-your-mail-server"),
+                    alert,
+                );
             }
         }
         match &result {
@@ -723,7 +755,9 @@ impl Backend {
             }),
             // A full mailbox (RFC 9208's [OVERQUOTA]) isn't a rate limit:
             // waiting won't help, making room will.
-            _ if crate::sync::transport::over_quota(&e) => e.context(t!("manage-connection-the-mailbox-is-full-the-servers")),
+            _ if crate::sync::transport::over_quota(&e) => {
+                e.context(t!("manage-connection-the-mailbox-is-full-the-servers"))
+            }
             // Other response codes, said plainly (the server's own words
             // stay in the chain).
             _ => match crate::sync::transport::response_code_meaning(&e) {
@@ -805,7 +839,13 @@ impl Backend {
                 budget: false,
             }));
         }
-        let next_login = self.limits.lock().unwrap().pop_next_login.get(&a.id).copied();
+        let next_login = self
+            .limits
+            .lock()
+            .unwrap()
+            .pop_next_login
+            .get(&a.id)
+            .copied();
         if a.provider == Provider::Pop3
             && let Some(until) = next_login.filter(|t| *t > chrono::Utc::now().timestamp())
         {
@@ -894,10 +934,12 @@ fn append_date(raw: &[u8], received: Option<i64>) -> Option<chrono::DateTime<chr
     // Not before 1971 nor in the future: a server refuses those.
     let now = chrono::Utc::now().timestamp();
     let sane = |t: i64| (31_536_000..=now + 86_400).contains(&t);
-    message_date(raw).filter(|d| sane(d.timestamp())).or_else(|| {
-        let at = received.filter(|t| sane(*t))?;
-        Some(chrono::DateTime::from_timestamp(at, 0)?.fixed_offset())
-    })
+    message_date(raw)
+        .filter(|d| sane(d.timestamp()))
+        .or_else(|| {
+            let at = received.filter(|t| sane(*t))?;
+            Some(chrono::DateTime::from_timestamp(at, 0)?.fixed_offset())
+        })
 }
 /// A message's Date header, if it reads as one.
 fn message_date(raw: &[u8]) -> Option<chrono::DateTime<chrono::FixedOffset>> {
@@ -930,7 +972,9 @@ fn flag_list(flags: &[imap::types::Flag<'_>]) -> String {
 /// for a computer whose clock is off (this is the computer's time, not
 /// the server's).
 fn url_expiry(now: chrono::DateTime<chrono::Utc>) -> String {
-    (now + chrono::Duration::hours(4)).format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    (now + chrono::Duration::hours(4))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
 }
 
 /// A mailbox name in an IMAP URL (RFC 5092): percent-encoded where it
@@ -989,8 +1033,12 @@ fn authorized_url(heard: &[u8]) -> Option<String> {
         .lines()
         .find(|l| l.to_ascii_uppercase().starts_with("* GENURLAUTH "))?;
     let rest = line["* GENURLAUTH ".len()..].trim();
-    let url = rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(rest);
-    url.starts_with("imap://").then(|| url.replace("\\\"", "\"").replace("\\\\", "\\"))
+    let url = rest
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(rest);
+    url.starts_with("imap://")
+        .then(|| url.replace("\\\"", "\"").replace("\\\\", "\\"))
 }
 
 #[cfg(test)]
@@ -1001,25 +1049,46 @@ mod url_tests {
     fn imap_urls_and_their_authorization() {
         assert_eq!(url_mailbox("Sent Items"), "Sent%20Items");
         // Four hours on, by this computer's clock.
-        let now = chrono::DateTime::parse_from_rfc3339("2026-11-23T10:00:00Z").unwrap().to_utc();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-23T10:00:00Z")
+            .unwrap()
+            .to_utc();
         assert_eq!(url_expiry(now), "2026-11-23T14:00:00Z");
         assert_eq!(url_mailbox("INBOX/Work"), "INBOX/Work");
         assert_eq!(url_mailbox("ana@example.com"), "ana@example.com");
         let heard = b"* GENURLAUTH \"imap://ana@mail.example/Sent;UIDVALIDITY=7/;UID=3;urlauth=submit+ana:internal:91354a473744909de610943775f92038\"\r\na5 OK done\r\n";
         assert_eq!(
             authorized_url(heard).as_deref(),
-            Some("imap://ana@mail.example/Sent;UIDVALIDITY=7/;UID=3;urlauth=submit+ana:internal:91354a473744909de610943775f92038")
+            Some(
+                "imap://ana@mail.example/Sent;UIDVALIDITY=7/;UID=3;urlauth=submit+ana:internal:91354a473744909de610943775f92038"
+            )
         );
         assert_eq!(authorized_url(b"a5 NO no\r\n"), None);
-        assert_eq!(status_size(b"* STATUS \"Sent Items\" (SIZE 44827)\r\na3 OK\r\n"), Some(44827));
-        assert_eq!(status_size(b"* STATUS INBOX (MESSAGES 3 SIZE 9)\r\n"), Some(9));
+        assert_eq!(
+            status_size(b"* STATUS \"Sent Items\" (SIZE 44827)\r\na3 OK\r\n"),
+            Some(44827)
+        );
+        assert_eq!(
+            status_size(b"* STATUS INBOX (MESSAGES 3 SIZE 9)\r\n"),
+            Some(9)
+        );
         assert_eq!(status_size(b"a3 OK\r\n"), None);
-        assert_eq!(flag_list(&[imap::types::Flag::Seen, imap::types::Flag::Recent]), "\\Seen");
+        assert_eq!(
+            flag_list(&[imap::types::Flag::Seen, imap::types::Flag::Recent]),
+            "\\Seen"
+        );
         // APPEND's date: Date where it reads, else the mbox line's time.
         let dated = b"Date: Mon, 1 Jan 2024 10:00:00 +0100\r\n\r\nx";
-        assert_eq!(append_date(dated, Some(1)).unwrap().timestamp(), 1_704_099_600);
+        assert_eq!(
+            append_date(dated, Some(1)).unwrap().timestamp(),
+            1_704_099_600
+        );
         let undated = b"Date: someday\r\n\r\nx";
-        assert_eq!(append_date(undated, Some(1_704_103_200)).unwrap().timestamp(), 1_704_103_200);
+        assert_eq!(
+            append_date(undated, Some(1_704_103_200))
+                .unwrap()
+                .timestamp(),
+            1_704_103_200
+        );
         assert_eq!(append_date(undated, None), None);
         assert_eq!(append_date(undated, Some(5)), None);
     }

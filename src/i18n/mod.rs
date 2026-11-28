@@ -281,10 +281,17 @@ pub fn text(id: &'static str) -> &'static str {
 /// placeholder, when the language changes. `None` when it isn't such a
 /// message (or wasn't shown).
 pub fn reword(text: &str) -> Option<&'static str> {
-    let catalogs: Vec<Arc<Catalog>> = LOADED.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+    let catalogs: Vec<Arc<Catalog>> = LOADED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .cloned()
+        .collect();
     let id = catalogs.iter().find_map(|catalog| {
         let kept = catalog.kept.lock().unwrap_or_else(|e| e.into_inner());
-        kept.iter().find(|(_, shown)| **shown == text).map(|(id, _)| *id)
+        kept.iter()
+            .find(|(_, shown)| **shown == text)
+            .map(|(id, _)| *id)
     })?;
     Some(self::text(id))
 }

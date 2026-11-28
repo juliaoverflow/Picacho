@@ -93,6 +93,8 @@ final class Notifier {
                     continue;
                 }
                 // Each button its own request code, so each keeps its target.
+                // Ids are at most 500,000,000 (android.rs's notification_id),
+                // so this doesn't overflow onto another notification's.
                 int requestCode = id * MAX_ACTIONS + i + 1;
                 PendingIntent pending = "reply".equals(parts[0])
                         ? open(context, requestCode, parts[2])
@@ -223,11 +225,19 @@ final class Notifier {
                 || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
             return null;
         }
-        String target = intent.getStringExtra(EXTRA_OPEN);
+        String target;
+        String given;
+        try {
+            target = intent.getStringExtra(EXTRA_OPEN);
+            given = intent.getStringExtra(EXTRA_KEY);
+        } catch (RuntimeException e) {
+            // Extras another app made unreadable (a Parcelable that isn't
+            // ours): reading them throws, which would end the app.
+            return null;
+        }
         if (target == null || target.isEmpty()) {
             return null;
         }
-        String given = intent.getStringExtra(EXTRA_KEY);
         if (given == null
                 || !MessageDigest.isEqual(
                         given.getBytes(StandardCharsets.UTF_8),

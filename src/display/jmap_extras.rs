@@ -22,12 +22,19 @@ pub(super) struct ServerIdentities {
 impl MailApp {
     /// Settings → account → Sending: the server's own identities, for JMAP
     /// accounts.
-    pub(super) fn server_identities_setting(&self, a: &Account, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn server_identities_setting(
+        &self,
+        a: &Account,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         if a.provider != crate::manage::model::Provider::Jmap {
             return None;
         }
         let c = self.colors();
-        let loaded = self.server_identities.as_ref().filter(|s| s.account == a.id);
+        let loaded = self
+            .server_identities
+            .as_ref()
+            .filter(|s| s.account == a.id);
         let mut list = div().flex().flex_col().gap_2();
         if let Some(s) = loaded {
             for (i, identity) in s.list.iter().enumerate() {
@@ -48,7 +55,12 @@ impl MailApp {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_size(px(13.)).truncate().child(identity.email.clone()))
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .truncate()
+                                        .child(identity.email.clone()),
+                                )
                                 .child(
                                     div()
                                         .text_size(px(11.5))
@@ -91,17 +103,18 @@ impl MailApp {
                 .child(self.setting(
                     t!("jmap-extras-addresses-on-the-server"),
                     t!("jmap-extras-the-addresses-your-mail-service-lets"),
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(self.button(
-                            SharedString::from(format!("server-identities-load-{}", a.id)),
-                            if loaded.is_some() { t!("jmap-extras-read-again") } else { t!("jmap-extras-show") },
-                            "refresh",
-                            Action::LoadServerIdentities(a.id.clone()),
-                            false,
-                            cx,
-                        )),
+                    div().flex().gap_2().child(self.button(
+                        SharedString::from(format!("server-identities-load-{}", a.id)),
+                        if loaded.is_some() {
+                            t!("jmap-extras-read-again")
+                        } else {
+                            t!("jmap-extras-show")
+                        },
+                        "refresh",
+                        Action::LoadServerIdentities(a.id.clone()),
+                        false,
+                        cx,
+                    )),
                 ))
                 .child(list)
                 .when(loaded.is_some(), |d| {
@@ -111,12 +124,11 @@ impl MailApp {
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .id("server-identity-field")
-                                    .w(px(240.))
-                                    .child(field(Input::new(&self.collection_name), c, false)),
-                            )
+                            .child(div().id("server-identity-field").w(px(240.)).child(field(
+                                Input::new(&self.collection_name),
+                                c,
+                                false,
+                            )))
                             .child(self.button(
                                 SharedString::from(format!("server-identity-add-{}", a.id)),
                                 t!("jmap-extras-add-address"),
@@ -127,40 +139,61 @@ impl MailApp {
                             )),
                     )
                 })
-                .children(loaded.and_then(|s| s.error.clone()).map(|e| {
-                    div().text_size(px(12.)).text_color(rgb(c.danger)).child(e)
-                }))
+                .children(
+                    loaded
+                        .and_then(|s| s.error.clone())
+                        .map(|e| div().text_size(px(12.)).text_color(rgb(c.danger)).child(e)),
+                )
                 .into_any_element(),
         )
     }
 
     /// Handles the server identity actions.
-    pub(super) fn server_identity_action(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn server_identity_action(
+        &mut self,
+        action: Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let account_of = |this: &Self, id: &str| this.accounts.iter().find(|a| a.id == id).cloned();
         let typed = self.collection_name.read(cx).value().trim().to_owned();
         match action {
             Action::LoadServerIdentities(id) => {
-                let Some(a) = account_of(self, &id) else { return };
+                let Some(a) = account_of(self, &id) else {
+                    return;
+                };
                 self.load_server_identities(a, cx);
             }
             Action::RenameServerIdentity(id, identity) => {
-                let Some(a) = account_of(self, &id) else { return };
+                let Some(a) = account_of(self, &id) else {
+                    return;
+                };
                 let change = crate::sync::jmap::IdentityChange {
                     name: Some(typed),
                     ..Default::default()
                 };
-                self.collection_name.update(cx, |i, cx| i.set_text("", w, cx));
-                self.server_identity_job(a, cx, move |b, a| b.update_jmap_identity(a, &identity, &change));
+                self.collection_name
+                    .update(cx, |i, cx| i.set_text("", w, cx));
+                self.server_identity_job(a, cx, move |b, a| {
+                    b.update_jmap_identity(a, &identity, &change)
+                });
             }
             Action::RemoveServerIdentity(id, identity) => {
-                let Some(a) = account_of(self, &id) else { return };
+                let Some(a) = account_of(self, &id) else {
+                    return;
+                };
                 self.server_identity_job(a, cx, move |b, a| b.destroy_jmap_identity(a, &identity));
             }
             Action::AddServerIdentity(id) => {
-                let Some(a) = account_of(self, &id) else { return };
+                let Some(a) = account_of(self, &id) else {
+                    return;
+                };
                 let name = a.name.clone();
-                self.collection_name.update(cx, |i, cx| i.set_text("", w, cx));
-                self.server_identity_job(a, cx, move |b, a| b.create_jmap_identity(a, &typed, &name).map(drop));
+                self.collection_name
+                    .update(cx, |i, cx| i.set_text("", w, cx));
+                self.server_identity_job(a, cx, move |b, a| {
+                    b.create_jmap_identity(a, &typed, &name).map(drop)
+                });
             }
             _ => {}
         }
@@ -228,13 +261,22 @@ impl MailApp {
             None => div()
                 .mt_3()
                 .flex()
-                .child(self.button("delivery-check", t!("jmap-extras-delivery"), "send", Action::CheckDelivery, false, cx))
+                .child(self.button(
+                    "delivery-check",
+                    t!("jmap-extras-delivery"),
+                    "send",
+                    Action::CheckDelivery,
+                    false,
+                    cx,
+                ))
                 .into_any_element(),
         })
     }
 
     pub(super) fn check_delivery(&mut self, cx: &mut Context<Self>) {
-        let Some(m) = self.selected_mail() else { return };
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
         let Some(a) = self.account_of(&m) else { return };
         let id = m.id.clone();
         if !self.delivery_states.contains_key(&a.id) {
@@ -290,9 +332,13 @@ impl MailApp {
     }
 
     pub(super) fn preview_attachment(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(m) = self.selected_mail() else { return };
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
         let Some(a) = self.account_of(&m) else { return };
-        let Some(part) = m.attachments().get(index).map(|x| x.part) else { return };
+        let Some(part) = m.attachments().get(index).map(|x| x.part) else {
+            return;
+        };
         let key = (m.id.clone(), index);
         self.task(
             cx,
@@ -312,7 +358,9 @@ impl MailApp {
     /// Other JMAP accounts sharing the open message's account's sign-in:
     /// (id, label).
     pub(super) fn jmap_copy_targets(&self) -> Vec<(String, String)> {
-        let Some(m) = self.selected_mail() else { return Vec::new() };
+        let Some(m) = self.selected_mail() else {
+            return Vec::new();
+        };
         let Some(from) = self.accounts.iter().find(|a| a.id == m.account) else {
             return Vec::new();
         };
@@ -320,25 +368,52 @@ impl MailApp {
             return Vec::new();
         }
         let owner = |a: &Account| {
-            if a.credentials_of.is_empty() { a.id.clone() } else { a.credentials_of.clone() }
+            if a.credentials_of.is_empty() {
+                a.id.clone()
+            } else {
+                a.credentials_of.clone()
+            }
         };
         let mine = owner(from);
         self.accounts
             .iter()
-            .filter(|a| a.id != from.id && a.provider == crate::manage::model::Provider::Jmap && owner(a) == mine)
-            .map(|a| (a.id.clone(), if a.name.is_empty() { a.email.clone() } else { a.name.clone() }))
+            .filter(|a| {
+                a.id != from.id
+                    && a.provider == crate::manage::model::Provider::Jmap
+                    && owner(a) == mine
+            })
+            .map(|a| {
+                (
+                    a.id.clone(),
+                    if a.name.is_empty() {
+                        a.email.clone()
+                    } else {
+                        a.name.clone()
+                    },
+                )
+            })
             .collect()
     }
 
     pub(super) fn copy_to_jmap_account(&mut self, to: String, cx: &mut Context<Self>) {
-        let Some(m) = self.selected_mail() else { return };
-        let Some(from) = self.account_of(&m) else { return };
-        let Some(target) = self.accounts.iter().find(|a| a.id == to).cloned() else { return };
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
+        let Some(from) = self.account_of(&m) else {
+            return;
+        };
+        let Some(target) = self.accounts.iter().find(|a| a.id == to).cloned() else {
+            return;
+        };
         self.task(
             cx,
             move |b| b.copy_between_jmap(&from, &[m], &target, &Mailbox::Standard(Folder::Inbox)),
             |this, result, cx| match result {
-                Ok(n) => this.notice(t!("jmap-extras-copied-to-the-other-accounts-inbox", n = n), false, cx),
+                Ok(n) => this.notice(
+                    t!("jmap-extras-copied-to-the-other-accounts-inbox", n = n),
+                    false,
+                    cx,
+                ),
                 Err(e) => this.notice(format!("{e:#}"), true, cx),
             },
         );
@@ -352,7 +427,9 @@ impl MailApp {
         if self.thread_states.contains_key(account) {
             return;
         }
-        let Some(a) = self.accounts.iter().find(|a| a.id == account).cloned() else { return };
+        let Some(a) = self.accounts.iter().find(|a| a.id == account).cloned() else {
+            return;
+        };
         self.thread_states.insert(account.to_owned(), String::new());
         let id = account.to_owned();
         self.task(
@@ -373,7 +450,9 @@ impl MailApp {
             if since.is_empty() {
                 continue;
             }
-            let Some(a) = self.accounts.iter().find(|a| a.id == account).cloned() else { continue };
+            let Some(a) = self.accounts.iter().find(|a| a.id == account).cloned() else {
+                continue;
+            };
             let deliveries = self.delivery_states.get(&account).cloned();
             self.task(
                 cx,
@@ -386,7 +465,9 @@ impl MailApp {
                     Ok((threads, delivered))
                 },
                 move |this, result: anyhow::Result<Refreshed>, cx| {
-                    let Ok((threads, delivered)) = result else { return };
+                    let Ok((threads, delivered)) = result else {
+                        return;
+                    };
                     match threads {
                         Some((changed, gone, state)) => {
                             for t in changed.iter().chain(&gone) {
@@ -401,7 +482,12 @@ impl MailApp {
                         }
                     }
                     if let Some((message_ids, state)) = delivered {
-                        let bare = |id: &str| id.trim().trim_start_matches('<').trim_end_matches('>').to_ascii_lowercase();
+                        let bare = |id: &str| {
+                            id.trim()
+                                .trim_start_matches('<')
+                                .trim_end_matches('>')
+                                .to_ascii_lowercase()
+                        };
                         let wanted: Vec<String> = message_ids.iter().map(|i| bare(i)).collect();
                         let stale: Vec<String> = this
                             .messages
@@ -427,8 +513,16 @@ impl MailApp {
             move |b| b.jmap_identities(&a),
             move |this, result, cx| {
                 this.server_identities = Some(match result {
-                    Ok(list) => ServerIdentities { account: id.clone(), list, error: None },
-                    Err(e) => ServerIdentities { account: id.clone(), list: Vec::new(), error: Some(format!("{e:#}")) },
+                    Ok(list) => ServerIdentities {
+                        account: id.clone(),
+                        list,
+                        error: None,
+                    },
+                    Err(e) => ServerIdentities {
+                        account: id.clone(),
+                        list: Vec::new(),
+                        error: Some(format!("{e:#}")),
+                    },
                 });
                 cx.notify();
             },

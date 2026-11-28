@@ -346,16 +346,34 @@ pub fn summarize_at(found: Vec<(Parcel, Sighting)>, now: i64) -> Vec<Tracked> {
     }
     // An order's confirmation, and its messages that don't say what is in
     // the shipment: with its one shipment, or each of several; or alone.
+    // The shipments that say what's in them, by (account, order): looked
+    // up for each message, rather than going through all of them each
+    // time. None are added below (those added say nothing of contents).
+    let mut shipments_of: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for ((account, order, contents), &j) in &by_contents {
+        if contents.is_some() {
+            shipments_of
+                .entry((account.clone(), order.clone()))
+                .or_default()
+                .push(j);
+        }
+    }
+    for list in shipments_of.values_mut() {
+        // As the map gave them before: in no order; sorted, the same each time.
+        list.sort_unstable();
+    }
     for &i in &later {
         let (p, s) = &found[i];
         let mut shipments: Vec<usize> = Vec::new();
         for order in orders_of(p) {
-            for ((account, o, contents), &j) in &by_contents {
-                if *account == s.account && *o == order && contents.is_some() {
-                    let r = joins.root(j);
-                    if !shipments.iter().any(|&k| joins.root(k) == r) {
-                        shipments.push(j);
-                    }
+            for &j in shipments_of
+                .get(&(s.account.clone(), order))
+                .into_iter()
+                .flatten()
+            {
+                let r = joins.root(j);
+                if !shipments.iter().any(|&k| joins.root(k) == r) {
+                    shipments.push(j);
                 }
             }
         }
@@ -376,7 +394,7 @@ pub fn summarize_at(found: Vec<(Parcel, Sighting)>, now: i64) -> Vec<Tracked> {
             several => copies.push((i, several.to_vec())),
         }
     }
-    let copied: Vec<usize> = copies.iter().map(|(i, _)| *i).collect();
+    let copied: std::collections::HashSet<usize> = copies.iter().map(|(i, _)| *i).collect();
     let mut members: HashMap<usize, Vec<usize>> = HashMap::new();
     for i in 0..found.len() {
         if !copied.contains(&i) {
@@ -392,20 +410,22 @@ pub fn summarize_at(found: Vec<(Parcel, Sighting)>, now: i64) -> Vec<Tracked> {
         // confirmation, nor one naming the first of several ("… and 3 more
         // items").
         let subject = found[i].1.subject.to_lowercase();
-        let whole_order = found[i].0.status == Some(Status::Processing)
-            || subject.contains(" more item");
+        let whole_order =
+            found[i].0.status == Some(Status::Processing) || subject.contains(" more item");
         let named: Vec<usize> = roots
             .iter()
             .copied()
             .filter(|r| {
                 members.get(r).is_some_and(|m| {
-                    m.iter().any(|&j| names(&found[j].0).iter().any(|n| subject.contains(n.as_str())))
+                    m.iter().any(|&j| {
+                        names(&found[j].0)
+                            .iter()
+                            .any(|n| subject.contains(n.as_str()))
+                    })
                 })
             })
             .collect();
-        if !whole_order
-            && let [one] = named.as_slice()
-        {
+        if !whole_order && let [one] = named.as_slice() {
             roots = vec![*one];
         }
         for r in roots {
@@ -435,9 +455,9 @@ pub fn summarize_at(found: Vec<(Parcel, Sighting)>, now: i64) -> Vec<Tracked> {
                 .collect();
             let came = groups[b].delivered.unwrap_or(groups[b].first);
             let on_the_day = fits.iter().copied().find(|&a| {
-                groups[a]
-                    .expected
-                    .is_some_and(|e| came >= e - 86_400 - EXPECTED_NEAR && came <= e + EXPECTED_NEAR)
+                groups[a].expected.is_some_and(|e| {
+                    came >= e - 86_400 - EXPECTED_NEAR && came <= e + EXPECTED_NEAR
+                })
             });
             if let Some(a) = on_the_day.or(fits.first().copied()) {
                 pair = Some((a, b));
@@ -467,14 +487,17 @@ pub fn summarize_at(found: Vec<(Parcel, Sighting)>, now: i64) -> Vec<Tracked> {
             && !t.has_order
             && t.delivered.is_none()
             && o.numbers.is_empty()
-            && o.delivered.is_some_and(|d| {
-                d >= t.last - 86_400 && d <= t.last + CARRIER_TO_SHOP
-            })
+            && o.delivered
+                .is_some_and(|d| d >= t.last - 86_400 && d <= t.last + CARRIER_TO_SHOP)
     };
     // How many parcels fit each delivery, counted once (counted again for
     // every parcel, it was cubic).
     let fitted: Vec<usize> = (0..groups.len())
-        .map(|o| (0..groups.len()).filter(|&u| fits(&groups[u], &groups[o])).count())
+        .map(|o| {
+            (0..groups.len())
+                .filter(|&u| fits(&groups[u], &groups[o]))
+                .count()
+        })
         .collect();
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     for t in 0..groups.len() {
@@ -485,22 +508,17 @@ pub fn summarize_at(found: Vec<(Parcel, Sighting)>, now: i64) -> Vec<Tracked> {
             pairs.push((t, o));
         }
     }
-    let mut gone: Vec<usize> = Vec::new();
+    let mut gone: std::collections::HashSet<usize> = std::collections::HashSet::new();
     for (t, o) in pairs {
         let taken = std::mem::take(&mut groups[o].members);
         groups[t].members.extend(taken);
-        gone.push(o);
+        gone.insert(o);
     }
     let mut out: Vec<Tracked> = groups
         .into_iter()
         .enumerate()
         .filter(|(i, g)| !gone.contains(i) && !g.members.is_empty())
-        .filter_map(|(_, g)| {
-            gather(
-                g.members.iter().map(|&i| found[i].clone()).collect(),
-                now,
-            )
-        })
+        .filter_map(|(_, g)| gather(g.members.iter().map(|&i| found[i].clone()).collect(), now))
         .collect();
     out.sort_by(|a, b| {
         b.updated

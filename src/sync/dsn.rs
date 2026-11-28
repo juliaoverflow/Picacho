@@ -69,8 +69,17 @@ impl RecipientStatus {
             .and_then(|(c, s, d)| crate::sync::smtp::meaning(c, s, d))
             .filter(|_| matches!(self.action, Action::Failed | Action::Delayed));
         match why {
-            Some(why) => t!("sync-dsn-status-why", action = action, recipient = self.recipient, why = why),
-            None => t!("sync-dsn-status", action = action, recipient = self.recipient),
+            Some(why) => t!(
+                "sync-dsn-status-why",
+                action = action,
+                recipient = self.recipient,
+                why = why
+            ),
+            None => t!(
+                "sync-dsn-status",
+                action = action,
+                recipient = self.recipient
+            ),
         }
     }
 }
@@ -188,7 +197,9 @@ fn decode_utf8_addr(address: &str) -> String {
     while let Some(c) = rest.chars().next() {
         if let Some(after) = rest.strip_prefix("\\x{")
             && let Some(end) = after.find('}')
-            && let Some(decoded) = u32::from_str_radix(&after[..end], 16).ok().and_then(char::from_u32)
+            && let Some(decoded) = u32::from_str_radix(&after[..end], 16)
+                .ok()
+                .and_then(char::from_u32)
         {
             out.push(decoded);
             rest = &after[end + 1..];
@@ -261,20 +272,35 @@ Subject: Hello\r\n\
         assert_eq!(report.envelope_id, "draft-42");
         assert_eq!(report.reporting_mta, "mx.example.com");
         assert_eq!(report.recipients.len(), 3);
-        let [gone, slow, fine] = &report.recipients[..] else { unreachable!() };
+        let [gone, slow, fine] = &report.recipients[..] else {
+            unreachable!()
+        };
         assert_eq!(gone.recipient, "Nobody+Tag@example.org");
         assert_eq!(gone.action, Action::Failed);
         assert_eq!(gone.status, Some((5, 1, 1)));
         assert_eq!(gone.remote_mta, "mx.example.org");
-        assert!(gone.diagnostic.starts_with("550 5.1.1 <nobody@example.org>:"), "{}", gone.diagnostic);
-        assert!(gone.diagnostic.ends_with("User unknown"), "{}", gone.diagnostic);
+        assert!(
+            gone.diagnostic
+                .starts_with("550 5.1.1 <nobody@example.org>:"),
+            "{}",
+            gone.diagnostic
+        );
+        assert!(
+            gone.diagnostic.ends_with("User unknown"),
+            "{}",
+            gone.diagnostic
+        );
         assert_eq!(
             gone.summary(),
             "Nobody+Tag@example.org couldn't be delivered: That mailbox doesn't exist."
         );
         assert_eq!(slow.action, Action::Delayed);
         assert_eq!(slow.retry_until, "Fri, 27 Nov 2026 10:00:00 +0000");
-        assert!(slow.summary().starts_with("slow@example.net is delayed"), "{}", slow.summary());
+        assert!(
+            slow.summary().starts_with("slow@example.net is delayed"),
+            "{}",
+            slow.summary()
+        );
         assert_eq!(fine.summary(), "ana@example.com was delivered.");
     }
 
@@ -292,7 +318,9 @@ Final-Recipient: utf-8; j\\x{F6}rg@b\\x{FC}cher.example\r\nAction: delivered\r\n
         )
         .expect("a report");
         assert_eq!(report.recipients[0].recipient, "jörg@bücher.example");
-        assert!(parse(b"Subject: hi\r\nContent-Type: text/plain\r\n\r\nNot a report.\r\n").is_none());
+        assert!(
+            parse(b"Subject: hi\r\nContent-Type: text/plain\r\n\r\nNot a report.\r\n").is_none()
+        );
         // A read receipt is a report too, but not of delivery.
         assert!(
             parse(b"Content-Type: multipart/report; report-type=disposition-notification; boundary=y\r\n\r\n--y\r\nContent-Type: message/disposition-notification\r\n\r\nFinal-Recipient: rfc822; a@b\r\n--y--\r\n")

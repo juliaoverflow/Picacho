@@ -32,7 +32,10 @@ pub fn request(arg: &str) -> Option<String> {
     if arg.is_empty() || arg.len() > MAX_REQUEST || arg.contains(['\n', '\r']) {
         return None;
     }
-    if arg.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("mailto:")) {
+    if arg
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("mailto:"))
+    {
         return Some(arg.to_owned());
     }
     if crate::manage::widgets::WidgetAction::parse(arg).is_some() {
@@ -59,7 +62,9 @@ pub fn request(arg: &str) -> Option<String> {
         return path.is_file().then(|| format!("attach:{}", path.display()));
     }
     let path = match arg.get(..7) {
-        Some(p) if p.eq_ignore_ascii_case("file://") => url::Url::parse(arg).ok()?.to_file_path().ok()?,
+        Some(p) if p.eq_ignore_ascii_case("file://") => {
+            url::Url::parse(arg).ok()?.to_file_path().ok()?
+        }
         _ => match arg.strip_prefix("file:") {
             Some(p) => PathBuf::from(p),
             None => PathBuf::from(arg),
@@ -163,7 +168,10 @@ pub fn load_pending(dir: &Path) -> Vec<String> {
 
 /// Keeps a request for the main window.
 pub fn push(request: String) {
-    REQUESTS.lock().unwrap_or_else(|e| e.into_inner()).push(request);
+    REQUESTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(request);
     if let Some(wake) = WAKE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let _ = wake.unbounded_send(());
     }
@@ -201,14 +209,29 @@ mod tests {
 
     #[test]
     fn mailto_and_email_files_are_requests() {
-        assert_eq!(request("MAILTO:a@example.com?subject=Hi").as_deref(), Some("MAILTO:a@example.com?subject=Hi"));
-        assert_eq!(request("picacho://widget/inbox").as_deref(), Some("picacho://widget/inbox"));
-        assert_eq!(request("picacho://widget/calendar").as_deref(), Some("picacho://widget/calendar"));
-        assert_eq!(request("picacho://widget/compose?account=a1").as_deref(), Some("picacho://widget/compose?account=a1"));
+        assert_eq!(
+            request("MAILTO:a@example.com?subject=Hi").as_deref(),
+            Some("MAILTO:a@example.com?subject=Hi")
+        );
+        assert_eq!(
+            request("picacho://widget/inbox").as_deref(),
+            Some("picacho://widget/inbox")
+        );
+        assert_eq!(
+            request("picacho://widget/calendar").as_deref(),
+            Some("picacho://widget/calendar")
+        );
+        assert_eq!(
+            request("picacho://widget/compose?account=a1").as_deref(),
+            Some("picacho://widget/compose?account=a1")
+        );
         assert_eq!(request("picacho://callback?code=xyz"), None);
         assert_eq!(request("https://example.com"), None);
         assert_eq!(request("mailto:a@b\nc"), None);
-        assert!(request(r#"notification:{"account":"a","mailbox":"x"}"#).is_none(), "not a target");
+        assert!(
+            request(r#"notification:{"account":"a","mailbox":"x"}"#).is_none(),
+            "not a target"
+        );
         // A notification target opens or replies, never changes mail.
         let target = |action: Option<&str>| {
             format!(

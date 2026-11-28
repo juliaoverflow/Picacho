@@ -111,36 +111,38 @@ fn backend() -> anyhow::Result<Arc<Backend>> {
 /// start; the host then shows nothing rather than an empty window.
 #[unsafe(no_mangle)]
 pub extern "C" fn picacho_ios_start() -> bool {
-    init();
-    let Some(path) = data_dir() else {
-        log::error!("no home directory");
-        return false;
-    };
-    let opened = backend();
-    if let Ok(backend) = &opened {
-        set_background(background::enabled(&backend.store));
-    }
-    register_categories();
-
-    // The platform keeps the launch callback for `gpui_ios_did_finish_launching`.
-    ffi::gpui_ios_initialize();
-    let platform = Rc::new(gpui_mobile::ios::IosPlatform::new());
-    let app = gpui::Application::with_platform(platform);
-    match opened {
-        Ok(backend) => display::run_on(app, backend),
-        // A window says why (an encrypted database whose key is gone, say)
-        // and offers to try again or start over.
-        Err(e) => {
-            log::error!("could not open the mail store at {}: {e:#}", path.display());
-            display::run_recovery_on(app, path, e, || {
-                let backend = backend()?;
-                set_background(background::enabled(&backend.store));
-                Ok(backend)
-            });
+    guarded("picacho_ios_start", false, move || {
+        init();
+        let Some(path) = data_dir() else {
+            log::error!("no home directory");
+            return false;
+        };
+        let opened = backend();
+        if let Ok(backend) = &opened {
+            set_background(background::enabled(&backend.store));
         }
-    }
-    ffi::gpui_ios_did_finish_launching(std::ptr::null_mut());
-    !ffi::gpui_ios_get_window().is_null()
+        register_categories();
+
+        // The platform keeps the launch callback for `gpui_ios_did_finish_launching`.
+        ffi::gpui_ios_initialize();
+        let platform = Rc::new(gpui_mobile::ios::IosPlatform::new());
+        let app = gpui::Application::with_platform(platform);
+        match opened {
+            Ok(backend) => display::run_on(app, backend),
+            // A window says why (an encrypted database whose key is gone, say)
+            // and offers to try again or start over.
+            Err(e) => {
+                log::error!("could not open the mail store at {}: {e:#}", path.display());
+                display::run_recovery_on(app, path, e, || {
+                    let backend = backend()?;
+                    set_background(background::enabled(&backend.store));
+                    Ok(backend)
+                });
+            }
+        }
+        ffi::gpui_ios_did_finish_launching(std::ptr::null_mut());
+        !ffi::gpui_ios_get_window().is_null()
+    })
 }
 
 unsafe extern "C" {
@@ -259,6 +261,15 @@ pub fn verify(url: &str, cancel: &AtomicBool) -> anyhow::Result<Option<(String, 
     outcome
 }
 
+/// Runs an entry point's `body`, a panic in it logged and taken for
+/// `fallback`: one crossing into Swift aborts the app.
+pub(crate) fn guarded<T>(what: &str, fallback: T, body: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or_else(|_| {
+        log::error!("{what} panicked");
+        fallback
+    })
+}
+
 /// A completion the Swift side passed in: called once, from any thread,
 /// with whether the work went.
 struct Done {
@@ -271,7 +282,11 @@ struct Done {
 unsafe impl Send for Done {}
 impl Done {
     fn new(call: extern "C" fn(*mut c_void, bool), context: *mut c_void) -> Self {
-        Self { call, context, called: false }
+        Self {
+            call,
+            context,
+            called: false,
+        }
     }
     fn finish(mut self, ok: bool) {
         self.called = true;
@@ -326,11 +341,13 @@ unsafe fn text(ptr: *const u8, len: usize) -> Option<String> {
 /// `target` points to `len` readable bytes for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn picacho_ios_notification_tapped(target: *const u8, len: usize) {
-    init();
-    // Safety: as the caller promises.
-    if let Some(target) = unsafe { text(target, len) } {
-        display::notify::clicked(&target);
-    }
+    guarded("picacho_ios_notification_tapped", (), move || {
+        init();
+        // Safety: as the caller promises.
+        if let Some(target) = unsafe { text(target, len) } {
+            display::notify::clicked(&target);
+        }
+    })
 }
 
 /// How long iOS is asked to keep Picacho awake for the window to act on a
@@ -357,48 +374,71 @@ pub unsafe extern "C" fn picacho_ios_notification_action(
     done: extern "C" fn(*mut c_void, bool),
     context: *mut c_void,
 ) {
-    init();
-    let done = Done::new(done, context);
-    // Safety: as the caller promises.
-    let (target, action) = unsafe { (text(target, target_len), text(action, action_len)) };
-    let (Some(json), Some(action)) = (target, action) else {
-        return done.finish(false);
-    };
-    let Ok(mut target) = serde_json::from_str::<display::notify::Target>(&json) else {
-        return done.finish(false);
-    };
-    let Some(change) = display::notify::quick_change(&action) else {
-        target.action = Some(action);
-        if let Ok(json) = serde_json::to_string(&target) {
-            display::notify::clicked(&json);
+    guarded("picacho_ios_notification_action", (), move || {
+        init();
+        let done = Done::new(done, context);
+        // Safety: as the caller promises.
+        let (target, action) = unsafe { (text(target, target_len), text(action, action_len)) };
+        let (Some(json), Some(action)) = (target, action) else {
+            return done.finish(false);
+        };
+        let Ok(mut target) = serde_json::from_str::<display::notify::Target>(&json) else {
+            return done.finish(false);
+        };
+        let Some(change) = display::notify::quick_change(&action) else {
+            target.action = Some(action);
+            if let Ok(json) = serde_json::to_string(&target) {
+                display::notify::clicked(&json);
+            }
+            return done.finish(true);
+        };
+        if display::notify::window_listening() {
+            display::notify::quick(&json, &action);
+            // Not started: `done` went with the closure, and was called
+            // (unsuccessful) as it was dropped.
+            let _ = std::thread::Builder::new()
+                .name("picacho-grace".into())
+                .spawn(move || {
+                    std::thread::sleep(GRACE);
+                    done.finish(true);
+                });
+            return;
         }
-        return done.finish(true);
-    };
-    if display::notify::window_listening() {
-        display::notify::quick(&json, &action);
-        std::thread::spawn(move || {
-            std::thread::sleep(GRACE);
-            done.finish(true);
-        });
-        return;
-    }
-    std::thread::spawn(move || {
-        let acted = backend().and_then(|b| display::notify::act(&b, &target, change));
-        if let Err(e) = &acted {
-            log::warn!("a notification's button couldn't act: {e:#}");
-        }
-        done.finish(acted.is_ok());
-    });
+        let _ = std::thread::Builder::new()
+            .name("picacho-quick".into())
+            .spawn(move || {
+                // With the app lock on, the button opens Picacho, which acts once
+                // unlocked, rather than changing mail from the lock screen.
+                let locked = match backend() {
+                    Ok(b) => display::notify::locked(&b),
+                    Err(_) => true,
+                };
+                if locked {
+                    target.action = Some(action);
+                    if let Ok(json) = serde_json::to_string(&target) {
+                        display::notify::clicked(&json);
+                    }
+                    return done.finish(true);
+                }
+                let acted = backend().and_then(|b| display::notify::act(&b, &target, change));
+                if let Err(e) = &acted {
+                    log::warn!("a notification's button couldn't act: {e:#}");
+                }
+                done.finish(acted.is_ok());
+            });
+    })
 }
 
 /// Whether to ask iOS for background app refresh: checking in the
 /// background is on (Settings → General). On if the store can't be read.
 #[unsafe(no_mangle)]
 pub extern "C" fn picacho_ios_background_enabled() -> bool {
-    init();
-    backend()
-        .map(|b| background::enabled(&b.store))
-        .unwrap_or(true)
+    guarded("picacho_ios_background_enabled", true, move || {
+        init();
+        backend()
+            .map(|b| background::enabled(&b.store))
+            .unwrap_or(true)
+    })
 }
 
 /// A background refresh is running: its time can be cut short.
@@ -413,50 +453,54 @@ pub extern "C" fn picacho_ios_background_refresh(
     done: extern "C" fn(*mut c_void, bool),
     context: *mut c_void,
 ) {
-    init();
-    let done = Done::new(done, context);
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut refreshing = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
-        if refreshing.is_some() {
-            return done.finish(true);
+    guarded("picacho_ios_background_refresh", (), move || {
+        init();
+        let done = Done::new(done, context);
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut refreshing = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
+            if refreshing.is_some() {
+                return done.finish(true);
+            }
+            *refreshing = Some(cancel.clone());
         }
-        *refreshing = Some(cancel.clone());
-    }
-    let spawned = std::thread::Builder::new()
-        .name("picacho-refresh".into())
-        .spawn(move || {
-            let ok = match backend() {
-                Ok(backend) if background::enabled(&backend.store) => {
-                    let announce: background::Announce = Box::new(display::notify::announce);
-                    let ok = background::check_once(backend.clone(), &announce, cancel);
-                    backend.store.flush();
-                    ok
-                }
-                Ok(_) => true,
-                Err(e) => {
-                    log::warn!("could not check mail in the background: {e:#}");
-                    false
-                }
-            };
+        let spawned = std::thread::Builder::new()
+            .name("picacho-refresh".into())
+            .spawn(move || {
+                let ok = match backend() {
+                    Ok(backend) if background::enabled(&backend.store) => {
+                        let announce: background::Announce = Box::new(display::notify::announce);
+                        let ok = background::check_once(backend.clone(), &announce, cancel);
+                        backend.store.flush();
+                        ok
+                    }
+                    Ok(_) => true,
+                    Err(e) => {
+                        log::warn!("could not check mail in the background: {e:#}");
+                        false
+                    }
+                };
+                *REFRESHING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                done.finish(ok);
+            });
+        if let Err(e) = spawned {
+            // Its `done` went with the closure, and was called (unsuccessful)
+            // as it was dropped.
+            log::error!("could not check mail in the background: {e}");
             *REFRESHING.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            done.finish(ok);
-        });
-    if let Err(e) = spawned {
-        // Its `done` went with the closure, and was called (unsuccessful)
-        // as it was dropped.
-        log::error!("could not check mail in the background: {e}");
-        *REFRESHING.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
+        }
+    })
 }
 
 /// iOS's time for the background refresh is up: it stops between steps
 /// (and calls its `done`).
 #[unsafe(no_mangle)]
 pub extern "C" fn picacho_ios_background_expire() {
-    if let Some(cancel) = &*REFRESHING.lock().unwrap_or_else(|e| e.into_inner()) {
-        cancel.store(true, Ordering::Relaxed);
-    }
+    guarded("picacho_ios_background_expire", (), move || {
+        if let Some(cancel) = &*REFRESHING.lock().unwrap_or_else(|e| e.into_inner()) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    })
 }
 
 /// Something to open (Shares.swift: what the Share extension handed over;
@@ -468,10 +512,13 @@ pub extern "C" fn picacho_ios_background_expire() {
 /// `request` points to `len` readable bytes for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn picacho_ios_launch(request: *const u8, len: usize) {
-    init();
-    // Safety: as the caller promises.
-    if let Some(request) = unsafe { text(request, len) }.and_then(|r| display::launch::request(&r))
-    {
-        display::launch::push(request);
-    }
+    guarded("picacho_ios_launch", (), move || {
+        init();
+        // Safety: as the caller promises.
+        if let Some(request) =
+            unsafe { text(request, len) }.and_then(|r| display::launch::request(&r))
+        {
+            display::launch::push(request);
+        }
+    })
 }

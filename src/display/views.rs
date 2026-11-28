@@ -160,7 +160,9 @@ impl Mask {
     }
     /// What the alias is called as a sender: its name, else its address.
     pub fn sender(&self) -> String {
-        self.alias_name.clone().unwrap_or_else(|| self.alias.clone())
+        self.alias_name
+            .clone()
+            .unwrap_or_else(|| self.alias.clone())
     }
 }
 
@@ -178,6 +180,10 @@ pub(super) const ALIAS_REFRESH: Duration = Duration::from_secs(5 * 60);
 /// were fetched this recently.
 pub(super) const ALIAS_REFRESH_SOON: Duration = Duration::from_secs(30);
 
+/// A list built in the background: its messages, their layout, and what
+/// they were built from.
+type Listed = (Vec<Mail>, Option<Layout>, ListKey);
+
 impl MailApp {
     /// The sidebar arrangement's entries: accounts, then aliases shown as accounts.
     pub(super) fn tree_ids(accounts: &[Account], forwarding: &[ForwardingAccount]) -> Vec<String> {
@@ -192,7 +198,12 @@ impl MailApp {
         self.scope = match &self.account {
             // All Accounts (and aliases delivered anywhere) draw only on the
             // workspace's accounts.
-            Some(id) => fwd::scope(id, self.folder, &self.workspace_accounts(), &self.forwarding),
+            Some(id) => fwd::scope(
+                id,
+                self.folder,
+                &self.workspace_accounts(),
+                &self.forwarding,
+            ),
             None => fwd::Scope::default(),
         };
     }
@@ -218,7 +229,9 @@ impl MailApp {
             waiting: self.waiting_open,
         };
         if let Ok(json) = serde_json::to_string(&place) {
-            self.backend.store.set_preference_soon(PLACE_PREFERENCE, &json);
+            self.backend
+                .store
+                .set_preference_soon(PLACE_PREFERENCE, &json);
         }
     }
     /// The place saved last, when it can still be opened: its account,
@@ -242,14 +255,18 @@ impl MailApp {
         let listed = if id == ALL_MAIL {
             self.shows_all_mail()
         } else if fwd::is_view(id) {
-            fwd::separate_views(&self.forwarding).iter().any(|v| v == id)
+            fwd::separate_views(&self.forwarding)
+                .iter()
+                .any(|v| v == id)
         } else {
             self.accounts.iter().any(|a| a.id == id)
         };
         listed
             && self.in_workspace(id)
             && match mailbox {
-                Mailbox::Standard(folder) if fwd::is_view(id) => Self::view_folders(id).contains(folder),
+                Mailbox::Standard(folder) if fwd::is_view(id) => {
+                    Self::view_folders(id).contains(folder)
+                }
                 Mailbox::Standard(folder) => *folder != Folder::Other,
                 Mailbox::Remote(name) => {
                     !fwd::is_view(id)
@@ -340,7 +357,10 @@ impl MailApp {
                 .iter()
                 .filter(|f| f.service.has_contacts())
                 .find_map(|f| {
-                    let a = f.aliases.iter().find(|a| a.email.eq_ignore_ascii_case(&alias))?;
+                    let a = f
+                        .aliases
+                        .iter()
+                        .find(|a| a.email.eq_ignore_ascii_case(&alias))?;
                     Some((f.clone(), a.clone()))
                 })
             else {
@@ -354,7 +374,8 @@ impl MailApp {
                 move |b| fwd::learn_contacts(&b, &account, &a),
                 |this, result, cx| {
                     if result.is_ok() {
-                        this.reverse_contacts = Arc::new(fwd::reverse_contacts(&this.backend.store));
+                        this.reverse_contacts =
+                            Arc::new(fwd::reverse_contacts(&this.backend.store));
                         cx.notify();
                     }
                 },
@@ -369,16 +390,20 @@ impl MailApp {
         fwd::sent_as(&m.from, &m.to, m.cc(), &self.forwarding, &self.alias_routes)
     }
     pub(super) fn shows_all_mail(&self) -> bool {
-        self.all_mail && self.accounts.iter().filter(|a| self.in_workspace(&a.id)).count() > 1
+        self.all_mail
+            && self
+                .accounts
+                .iter()
+                .filter(|a| self.in_workspace(&a.id))
+                .count()
+                > 1
     }
     /// Lists the open view from the cache: one mailbox as it is, with its
     /// placeholders, or several merged newest first.
     pub(super) fn list_job(
         &self,
         mailbox: Mailbox,
-    ) -> impl FnOnce(Arc<Backend>) -> anyhow::Result<(Vec<Mail>, Option<Layout>, ListKey)>
-           + Send
-           + 'static {
+    ) -> impl FnOnce(Arc<Backend>) -> anyhow::Result<Listed> + Send + 'static {
         let accounts = self.scope.accounts.clone();
         let generation = self.load_generation;
         let key = mailbox.key();
@@ -589,7 +614,11 @@ impl MailApp {
         Some((
             alias.email.clone(),
             match into {
-                Some(email) => t!("views-alias-forwards-to", label = f.service.label(), email = email),
+                Some(email) => t!(
+                    "views-alias-forwards-to",
+                    label = f.service.label(),
+                    email = email
+                ),
                 None => t!("views-alias", label = f.service.label()),
             },
             "alias",
@@ -605,7 +634,11 @@ impl MailApp {
     pub(super) fn view_entries(&self, id: &str) -> Vec<Entry> {
         let id = id.to_owned();
         let mut entries = vec![
-            entry(t!("views-refresh"), "refresh", Action::RefreshAccount(id.clone())),
+            entry(
+                t!("views-refresh"),
+                "refresh",
+                Action::RefreshAccount(id.clone()),
+            ),
             entry(
                 t!("views-mark-inbox-as-read"),
                 "mail-open",
@@ -623,7 +656,11 @@ impl MailApp {
             ),
         ];
         if id == ALL_MAIL {
-            entries.push(entry(t!("views-hide-all-accounts"), "eye-off", Action::SetAllMail(false)));
+            entries.push(entry(
+                t!("views-hide-all-accounts"),
+                "eye-off",
+                Action::SetAllMail(false),
+            ));
         } else if let Some((f, alias)) = fwd::find_alias(&self.forwarding, &id) {
             entries.push(entry(
                 t!("views-copy-address"),
@@ -891,7 +928,12 @@ impl MailApp {
                 let button = self.rail_button(
                     format!("rail-{id}-{}", folder.key()),
                     if count > 0 {
-                        t!("views-unread", label = folder.label(), shown = fmt_count(count), count = count)
+                        t!(
+                            "views-unread",
+                            label = folder.label(),
+                            shown = fmt_count(count),
+                            count = count
+                        )
                     } else {
                         folder.label().into()
                     },
@@ -956,9 +998,9 @@ impl MailApp {
 
     pub(super) fn set_all_mail(&mut self, on: bool, cx: &mut Context<Self>) {
         self.all_mail = on;
-        self
-            .backend
-            .store.set_preference_soon(fwd::ALL_MAIL_PREFERENCE, if on { "true" } else { "false" });
+        self.backend
+            .store
+            .set_preference_soon(fwd::ALL_MAIL_PREFERENCE, if on { "true" } else { "false" });
         self.views_changed(cx);
     }
     /// After aliases, services or All Accounts change: saves them, updates the
@@ -977,7 +1019,9 @@ impl MailApp {
         let gone = match self.account.as_deref() {
             Some(ALL_MAIL) => !self.shows_all_mail(),
             Some(id) if fwd::is_view(id) => {
-                !fwd::separate_views(&self.forwarding).iter().any(|v| v == id)
+                !fwd::separate_views(&self.forwarding)
+                    .iter()
+                    .any(|v| v == id)
                     || !self.in_workspace(id)
             }
             // An account the workspace on hides.
@@ -1063,7 +1107,9 @@ impl MailApp {
             cx,
             move |b| match service {
                 ForwardingService::Proton => {
-                    let account = proton.ok_or_else(|| anyhow::anyhow!(t!("views-sign-in-to-proton-directly-first")))?;
+                    let account = proton.ok_or_else(|| {
+                        anyhow::anyhow!(t!("views-sign-in-to-proton-directly-first"))
+                    })?;
                     fwd::connect_proton(&b, &account, &accounts, &sign_in)
                 }
                 _ => fwd::connect(service, &server, &key, &accounts),
@@ -1090,13 +1136,21 @@ impl MailApp {
         );
     }
     /// A service just connected, or why it couldn't be.
-    fn forwarding_connected(&mut self, result: anyhow::Result<ForwardingAccount>, cx: &mut Context<Self>) {
+    fn forwarding_connected(
+        &mut self,
+        result: anyhow::Result<ForwardingAccount>,
+        cx: &mut Context<Self>,
+    ) {
         self.fwd_busy.remove("connect");
         match result {
             Ok(account) => {
                 let count = account.aliases.len();
                 self.notice(
-                    t!("views-connected-alias", label = account.service.label(), count = count),
+                    t!(
+                        "views-connected-alias",
+                        label = account.service.label(),
+                        count = count
+                    ),
                     false,
                     cx,
                 );
@@ -1145,7 +1199,9 @@ impl MailApp {
             Self::set(&self.form[i], "", w, cx);
         }
         self.fwd_pass_login = Some(account.id.clone());
-        self.start_proton(None, cx, move |b, cancel| b.proton_pass_begin(&account, password, cancel));
+        self.start_proton(None, cx, move |b, cancel| {
+            b.proton_pass_begin(&account, password, cancel)
+        });
     }
     /// Lists Proton's aliases with the Proton Pass session just signed in.
     pub(super) fn connect_proton_aliases(&mut self, cx: &mut Context<Self>) {
@@ -1272,11 +1328,7 @@ impl MailApp {
         let prefix = fwd::clean_prefix(&Self::value(&self.fwd_prefix, cx));
         let typed = !Self::value(&self.fwd_prefix, cx).trim().is_empty();
         if typed && prefix.is_empty() {
-            self.notice(
-                t!("views-use-letters-numbers-dots-dashes-or"),
-                true,
-                cx,
-            );
+            self.notice(t!("views-use-letters-numbers-dots-dashes-or"), true, cx);
             return;
         }
         let new = fwd::NewAlias {
@@ -1328,7 +1380,12 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(service) = self.forwarding.iter().find(|f| f.id == id).map(|f| f.service) else {
+        let Some(service) = self
+            .forwarding
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.service)
+        else {
             return;
         };
         self.fwd_creating = Some(id.clone());
@@ -1475,19 +1532,20 @@ impl MailApp {
             && !options.prefix_suggestion.is_empty()
         {
             entries.push(entry(
-                t!("views-suggested", prefix_suggestion = options.prefix_suggestion),
+                t!(
+                    "views-suggested",
+                    prefix_suggestion = options.prefix_suggestion
+                ),
                 "star",
                 Action::SetAliasPrefix(options.prefix_suggestion.clone()),
             ));
             entries.push(Entry::Separator);
         }
-        entries.extend(fwd::AliasFormat::ALL.into_iter().map(|format| {
-            entry(
-                format.label(),
-                "refresh",
-                Action::RandomPrefix(format),
-            )
-        }));
+        entries.extend(
+            fwd::AliasFormat::ALL
+                .into_iter()
+                .map(|format| entry(format.label(), "refresh", Action::RandomPrefix(format))),
+        );
         entries
     }
     /// SimpleLogin takes the prefix as given, so a random one is made here
@@ -1680,13 +1738,22 @@ mod tests {
     #[test]
     fn account_parts_merge_newest_first() {
         let mail = |id: &str, date: i64| {
-            let mut m = Mail::placeholder(id.into(), "a", &Mailbox::Standard(Folder::Inbox), "INBOX", 1);
+            let mut m = Mail::placeholder(
+                id.into(),
+                "a",
+                &Mailbox::Standard(Folder::Inbox),
+                "INBOX",
+                1,
+            );
             m.date = date;
             m
         };
         let merged = merge_newest_first(
             vec![mail("x", 9), mail("y", 4)],
-            [vec![mail("p", 8), mail("q", 1)], vec![mail("r", 5), mail("s", 4)]],
+            [
+                vec![mail("p", 8), mail("q", 1)],
+                vec![mail("r", 5), mail("s", 4)],
+            ],
         );
         let ids: Vec<&str> = merged.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["x", "p", "r", "y", "s", "q"]);
@@ -1753,14 +1820,28 @@ mod tests {
     #[gpui::test]
     fn all_accounts_rebuilds_only_the_accounts_that_changed(cx: &mut TestAppContext) {
         let (view, cx, work) = setup(cx);
-        act(&view, Action::OpenMailbox(ALL_MAIL.into(), Folder::Inbox.into()), cx);
+        act(
+            &view,
+            Action::OpenMailbox(ALL_MAIL.into(), Folder::Inbox.into()),
+            cx,
+        );
         let (home, total) = view.read_with(cx, |this, _| {
             assert_eq!(this.list_freshness(), Freshness::Current);
-            let home = this.scope.accounts.iter().find(|a| **a != work).unwrap().clone();
+            let home = this
+                .scope
+                .accounts
+                .iter()
+                .find(|a| **a != work)
+                .unwrap()
+                .clone();
             (home, this.messages.len())
         });
         let mark = |this: &mut MailApp, account: &str| {
-            let m = this.messages.iter_mut().find(|m| m.account == account).unwrap();
+            let m = this
+                .messages
+                .iter_mut()
+                .find(|m| m.account == account)
+                .unwrap();
             m.subject = "Marked in the list only".into();
         };
         let marked = |this: &MailApp, account: &str| {
@@ -1775,7 +1856,9 @@ mod tests {
         // A check that finds nothing new rebuilds nothing.
         view.update(cx, |this, cx| this.reload_if_changed(cx));
         cx.run_until_parked();
-        view.read_with(cx, |this, _| assert!(marked(this, &home) && marked(this, &work)));
+        view.read_with(cx, |this, _| {
+            assert!(marked(this, &home) && marked(this, &work))
+        });
         // New mail in Work: only Work's part is listed again.
         let fresh = view.read_with(cx, |this, _| {
             let mut m = this.backend.store.summaries(&work, Folder::Inbox).unwrap()[0].clone();
@@ -1786,7 +1869,9 @@ mod tests {
             m.date = this.messages.iter().map(|m| m.date).max().unwrap() + 60;
             m
         });
-        view.update(cx, |this, _| this.backend.store.save_messages(&[fresh]).unwrap());
+        view.update(cx, |this, _| {
+            this.backend.store.save_messages(&[fresh]).unwrap()
+        });
         view.read_with(cx, |this, _| {
             let i = this.scope.accounts.iter().position(|a| *a == work).unwrap();
             assert_eq!(this.list_freshness(), Freshness::Stale(vec![i]));
@@ -1854,7 +1939,11 @@ mod tests {
         let all: &'static str = Box::leak(format!("nav-{work}-all").into_boxed_str());
         assert!(cx.debug_bounds(all).is_some());
         assert!(cx.debug_bounds("nav-all-mail-all").is_some());
-        act(&view, Action::OpenMailbox(work.clone(), Folder::All.into()), cx);
+        act(
+            &view,
+            Action::OpenMailbox(work.clone(), Folder::All.into()),
+            cx,
+        );
         cx.run_until_parked();
         let work_all = view.read_with(cx, |this, _| {
             assert!(this.visible.len() >= 8, "{}", this.visible.len());
@@ -1864,12 +1953,24 @@ mod tests {
             }));
             this.visible.len()
         });
-        act(&view, Action::OpenMailbox(ALL_MAIL.into(), Folder::All.into()), cx);
+        act(
+            &view,
+            Action::OpenMailbox(ALL_MAIL.into(), Folder::All.into()),
+            cx,
+        );
         cx.run_until_parked();
         view.read_with(cx, |this, _| {
             assert!(this.visible.len() > work_all);
-            assert!(this.visible.iter().any(|i| this.messages[*i].account != work));
-            assert!(this.visible.iter().all(|i| this.messages[*i].folder != Folder::Drafts));
+            assert!(
+                this.visible
+                    .iter()
+                    .any(|i| this.messages[*i].account != work)
+            );
+            assert!(
+                this.visible
+                    .iter()
+                    .all(|i| this.messages[*i].folder != Folder::Drafts)
+            );
         });
 
         // Showing the alias in its mailbox again puts its mail back there.
@@ -2071,7 +2172,10 @@ mod tests {
         act(&view, Action::Settings, cx);
         act(&view, Action::SettingsPage(Page::Forwarding), cx);
         frame(cx);
-        assert!(cx.debug_bounds("forwarding-pass-sign-in-pp").is_some(), "its card offers to sign in");
+        assert!(
+            cx.debug_bounds("forwarding-pass-sign-in-pp").is_some(),
+            "its card offers to sign in"
+        );
         act(&view, Action::PassSignIn("pp".into()), cx);
         frame(cx);
         view.update(cx, |this, _| {
@@ -2084,10 +2188,14 @@ mod tests {
         assert!(cx.debug_bounds("pass-sign-in-submit").is_some());
         // An empty password isn't sent.
         act(&view, Action::SubmitPassSignIn("pp".into()), cx);
-        view.update(cx, |this, _| assert!(!this.connecting && this.fwd_pass_again.is_none()));
+        view.update(cx, |this, _| {
+            assert!(!this.connecting && this.fwd_pass_again.is_none())
+        });
         // Closing it gives the sign-in up.
         act(&view, Action::Close, cx);
-        view.update(cx, |this, _| assert!(this.modal.is_none() && this.fwd_pass_again.is_none()));
+        view.update(cx, |this, _| {
+            assert!(this.modal.is_none() && this.fwd_pass_again.is_none())
+        });
     }
 
     #[gpui::test]
@@ -2123,13 +2231,21 @@ mod tests {
         frame(cx);
         let page = cx.debug_bounds("reverse-page").unwrap();
         let panel = cx.debug_bounds("reverse-aliases").expect("the panel shows");
-        assert!(panel.right() <= page.right() + px(1.), "{panel:?} in {page:?}");
+        assert!(
+            panel.right() <= page.right() + px(1.),
+            "{panel:?} in {page:?}"
+        );
         assert!(cx.debug_bounds("reverse-back").is_some(), "a way back");
         // The alias is named in full, not squeezed to an ellipsis.
-        let email = cx.debug_bounds("reverse-alias-email").expect("the alias is named");
+        let email = cx
+            .debug_bounds("reverse-alias-email")
+            .expect("the alias is named");
         assert!(email.size.width > px(50.), "{email:?}");
         // Contacts sit on the page, as wide as it.
-        assert!(panel.size.width > page.size.width - px(100.), "{panel:?} in {page:?}");
+        assert!(
+            panel.size.width > page.size.width - px(100.),
+            "{panel:?} in {page:?}"
+        );
         // Only a page of contacts is laid out, not all 450 rows.
         assert!(
             panel.size.height < px(46. * 60.),
@@ -2236,15 +2352,26 @@ mod tests {
             y
         });
         frame(cx);
-        act(&view, Action::ToggleReverseAliases("sl".into(), "5".into()), cx);
+        act(
+            &view,
+            Action::ToggleReverseAliases("sl".into(), "5".into()),
+            cx,
+        );
         frame(cx);
-        assert!(cx.debug_bounds("reverse-page").is_some(), "the subpage shows");
+        assert!(
+            cx.debug_bounds("reverse-page").is_some(),
+            "the subpage shows"
+        );
         // Scrolling the subpage leaves Forwarding's place alone.
         view.update(cx, |this, _| {
             this.fwd_reverse_scroll.set_offset(point(px(0.), px(-40.)))
         });
         frame(cx);
-        act(&view, Action::ToggleReverseAliases("sl".into(), "5".into()), cx);
+        act(
+            &view,
+            Action::ToggleReverseAliases("sl".into(), "5".into()),
+            cx,
+        );
         frame(cx);
         view.read_with(cx, |this, _| {
             assert_eq!(this.fwd_reverse, None);
@@ -2259,18 +2386,34 @@ mod tests {
         frame(cx);
         view.read_with(cx, |this, _| {
             assert!(this.subs_open);
-            assert_eq!(this.subs.len(), 1, "{:?} {} {}", this.subs, this.status, this.subs_loading);
+            assert_eq!(
+                this.subs.len(),
+                1,
+                "{:?} {} {}",
+                this.subs,
+                this.status,
+                this.subs_loading
+            );
             assert_eq!(this.subs[0].address, "hello@thebrowser.com");
             assert_eq!(this.subs[0].count, 1);
             assert_eq!(this.subs[0].account, work);
         });
         assert!(cx.debug_bounds("subscription-list").is_some());
-        assert!(cx.debug_bounds(Box::leak(format!("nav-{work}-subscriptions").into_boxed_str())).is_some());
+        assert!(
+            cx.debug_bounds(Box::leak(
+                format!("nav-{work}-subscriptions").into_boxed_str()
+            ))
+            .is_some()
+        );
         // Every mailbox's, in All Subscriptions.
         act(&view, Action::OpenSubscriptions(ALL_MAIL.into()), cx);
         view.read_with(cx, |this, _| assert_eq!(this.subs.len(), 2));
         // Opening a mailbox shows its mail again.
-        act(&view, Action::OpenMailbox(work.clone(), Folder::Inbox.into()), cx);
+        act(
+            &view,
+            Action::OpenMailbox(work.clone(), Folder::Inbox.into()),
+            cx,
+        );
         view.read_with(cx, |this, _| assert!(!this.subs_open));
         // An email from the subscription offers to unsubscribe; others don't.
         let id = format!("{work}:demo-9");
@@ -2279,8 +2422,10 @@ mod tests {
         assert!(cx.debug_bounds("unsubscribe-banner").is_some());
         // Once unsubscribed, it says so instead of asking again.
         view.update(cx, |this, _| {
-            this.unsubscribed
-                .insert(crate::manage::subscriptions::key(&work, "hello@thebrowser.com"));
+            this.unsubscribed.insert(crate::manage::subscriptions::key(
+                &work,
+                "hello@thebrowser.com",
+            ));
         });
         let subs = view.read_with(cx, |this, _| this.subs.clone());
         let (done, other): (Vec<_>, Vec<_>) = subs
@@ -2333,10 +2478,21 @@ mod tests {
             });
         });
         // Nor by any other way of sending.
-        let a = store.accounts().unwrap().into_iter().find(|a| a.id == work).unwrap();
+        let a = store
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == work)
+            .unwrap();
         let backend = view.read_with(cx, |this, _| this.backend.clone());
         let refused = backend
-            .send(&a, &Draft { to: "ana@example.org".into(), ..Draft::default() })
+            .send(
+                &a,
+                &Draft {
+                    to: "ana@example.org".into(),
+                    ..Draft::default()
+                },
+            )
             .unwrap_err()
             .to_string();
         assert!(refused.contains("sends only as its aliases"), "{refused}");
@@ -2361,7 +2517,11 @@ mod tests {
             this.compose_reply(1, Some(m), Some(Placement::Floating), w, cx);
             let draft = this.composers.last().unwrap().read(cx).draft.clone();
             assert_eq!(draft.send_as, "shop@sl.io");
-            assert!(!draft.body.to_lowercase().contains("work@example.com"), "{}", draft.body);
+            assert!(
+                !draft.body.to_lowercase().contains("work@example.com"),
+                "{}",
+                draft.body
+            );
         });
         // Its sent mail is from the alias.
         let sent = Mail {
@@ -2473,7 +2633,10 @@ mod tests {
         let latest = cx.debug_bounds("subscription-0-latest").unwrap();
         // Under the address, lined up with it, inside the row.
         assert_eq!(latest.left(), address.left());
-        assert!(latest.top() >= address.bottom(), "{latest:?} under {address:?}");
+        assert!(
+            latest.top() >= address.bottom(),
+            "{latest:?} under {address:?}"
+        );
         assert!(latest.bottom() <= row.bottom(), "{latest:?} in {row:?}");
         assert!(cx.debug_bounds("subs-tab-unsubscribed").is_some());
         // What to do with all of its mail is in a menu, not beside it.
@@ -2490,7 +2653,13 @@ mod tests {
                 .collect();
             assert_eq!(
                 labels,
-                ["Mark All as Read", "Move All to Inbox", "Archive All", "Move All to Spam", "Move All to Trash"]
+                [
+                    "Mark All as Read",
+                    "Move All to Inbox",
+                    "Archive All",
+                    "Move All to Spam",
+                    "Move All to Trash"
+                ]
             );
         });
         // Clicking it lists its mail on the right, beside the subscriptions.
@@ -2515,7 +2684,9 @@ mod tests {
         frame(cx);
         view.read_with(cx, |this, _| assert_eq!(this.selected.as_ref(), Some(&id)));
         assert!(cx.debug_bounds("subscription-mail-back").is_some());
-        view.read_with(cx, |this, _| assert!(this.selected_ref().is_some(), "the message shows"));
+        view.read_with(cx, |this, _| {
+            assert!(this.selected_ref().is_some(), "the message shows")
+        });
         act(&view, Action::BackToList, cx);
         frame(cx);
         view.read_with(cx, |this, _| {
@@ -2531,7 +2702,11 @@ mod tests {
         });
         view.read_with(cx, |this, _| {
             assert!(this.subs_sender.is_none());
-            assert!(this.subs_shown().iter().all(|&i| this.subs[i].key() != sub.key()));
+            assert!(
+                this.subs_shown()
+                    .iter()
+                    .all(|&i| this.subs[i].key() != sub.key())
+            );
         });
         act(&view, Action::SubscriptionsTab(true), cx);
         view.read_with(cx, |this, _| {

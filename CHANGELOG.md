@@ -746,6 +746,36 @@ same version in `Cargo.toml`.
   render.
 - Release builds' signing key is only given to builds that publish, never to
   a pull request's.
+- A signed message with no From, or with its From only inside the signed
+  part, is no longer shown as signed by its sender; a signed or encrypted
+  part without Header Protection can't add headers (From, Reply-To) of its
+  own. S/MIME signatures made with MD5 or SHA-1, or under a revoked
+  intermediate authority, aren't accepted, and an AES-GCM tag cut short is
+  refused on security tokens too.
+- Brand logos, Microsoft uploads, Exchange Autodiscover, keyserver
+  publishing, account setup and JMAP downloads can't be sent to your
+  computer or local network; JMAP sessions, and Fastmail Masked Email's,
+  keep your password and token within the server's own domain.
+- An email can't run Picacho out of memory with a crafted web font or SVG,
+  or load documents through hidden frames, with remote content blocked or
+  not.
+- With the local database encrypted, widgets leave out what mail says
+  (unless **Show mail in widgets while encrypted** is on) and desktop search
+  on Linux finds no mail (unless **Answer desktop search while encrypted**
+  is on); it also finds none while Picacho is locked. Widget snapshots name
+  accounts and workspaces by number when mail is hidden, are readable only
+  by you on Windows, and stay out of Time Machine.
+- With the app lock on, notifications offer no Archive, Delete or Mark as
+  Read; a button pressed on an older one opens Picacho, which acts once
+  unlocked. Private keys are forgotten from memory when Picacho locks, and
+  removing a long credential removes all of it from the keychain.
+- Inside Flatpak, credentials are kept in a keyring file encrypted with a
+  key from the Secret portal, rather than in the host's Secret Service;
+  those saved by earlier versions move across the first time they're read.
+- HTML signatures from a provider are cleaned as the composer cleans pasted
+  HTML; obfuscated CSS no longer gets past the composer's filters.
+- Android: other apps can no longer crash Picacho with malformed extras;
+  saved attachments go through the app's own cache.
 
 ### Performance
 
@@ -772,6 +802,22 @@ same version in `Cargo.toml`.
   longer hold every message of an account at once.
 - Marking a Proton folder read keeps only the unread messages' ids, not the
   whole folder's listing.
+- A message's text is kept apart from its other details, so marking it
+  read, listing mail and every sync no longer read or rewrite it (done once
+  for an existing cache, at the first start). Syncing Gmail API, Microsoft
+  Graph, Exchange, JMAP and Proton accounts compares ids alone.
+- Background downloads save several messages at once; attachments are
+  counted rather than decoded, and only files whose text is indexed are
+  read; large Exchange downloads come in smaller batches.
+- The sidebar, Command Palette, label menu, Local AI settings, plain-text
+  Find and message windows no longer read the database or the disk on
+  every frame, and selecting thousands of messages no longer slows drawing.
+- Repeating events from large invitations, calendars with many time zone
+  changes, malformed mbox files, heavy-shopping accounts' widgets, the
+  Screener with many approved senders and large CalDAV/CardDAV collections
+  no longer take time or memory growing with the square of their size.
+- KDE Plasma widgets read Picacho's snapshot only when it changed, and find
+  it under Flatpak.
 
 ## [0.1.0] - 2026-11-16
 

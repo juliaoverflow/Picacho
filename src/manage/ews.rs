@@ -27,7 +27,11 @@ const SEARCH_MOST: usize = 500;
 const MOVED_KEPT: usize = 500;
 
 fn ews_remote(id: &str) -> RemoteDraft {
-    RemoteDraft { mailbox: format!("ews:{id}"), validity: 0, uid: 0 }
+    RemoteDraft {
+        mailbox: format!("ews:{id}"),
+        validity: 0,
+        uid: 0,
+    }
 }
 fn ews_draft(r: &RemoteDraft) -> Option<&str> {
     r.mailbox.strip_prefix("ews:")
@@ -39,7 +43,10 @@ pub(super) fn row_id(a: &Account, id: &str) -> String {
     format!("{}:ews:{id}", a.id)
 }
 fn ids(a: &Account, mails: &[Mail]) -> Vec<String> {
-    mails.iter().filter_map(|m| ews_id(a, m).map(str::to_owned)).collect()
+    mails
+        .iter()
+        .filter_map(|m| ews_id(a, m).map(str::to_owned))
+        .collect()
 }
 
 fn standard(distinguished: &str) -> Option<Folder> {
@@ -62,16 +69,20 @@ fn folder_for(folders: &[MailFolder], folder: Folder) -> Option<String> {
         Folder::Drafts => "drafts".into(),
         Folder::Trash => "deleteditems".into(),
         Folder::Junk => "junkemail".into(),
-        Folder::Archive => folders.iter().find(|f| f.distinguished.as_deref() == Some("archive"))?.id.clone(),
+        Folder::Archive => folders
+            .iter()
+            .find(|f| f.distinguished.as_deref() == Some("archive"))?
+            .id
+            .clone(),
         _ => return None,
     })
 }
 /// Mail folders of the account's own: not standard, not calendars or
 /// contacts, not Outbox.
 fn own(folders: &[MailFolder]) -> impl Iterator<Item = &MailFolder> {
-    folders
-        .iter()
-        .filter(|f| f.distinguished.is_none() && (f.class.is_empty() || f.class.starts_with("IPF.Note")))
+    folders.iter().filter(|f| {
+        f.distinguished.is_none() && (f.class.is_empty() || f.class.starts_with("IPF.Note"))
+    })
 }
 pub(super) fn location(m: &Message, folders: &[MailFolder]) -> (Folder, String) {
     match folders.iter().find(|f| f.id == m.folder_id) {
@@ -91,13 +102,19 @@ fn folder_id(folders: &[MailFolder], path: &str) -> Result<String> {
 /// The folder a mailbox is.
 fn listing(folders: &[MailFolder], mailbox: &Mailbox) -> Result<String> {
     match mailbox {
-        Mailbox::Standard(folder) => folder_for(folders, *folder).with_context(|| t!("manage-proton-choose-one-of-the-accounts-folders")),
+        Mailbox::Standard(folder) => folder_for(folders, *folder)
+            .with_context(|| t!("manage-proton-choose-one-of-the-accounts-folders")),
         Mailbox::Remote(name) => folder_id(folders, name),
     }
 }
 pub(super) fn remote_folders(folders: &[MailFolder]) -> Vec<RemoteFolder> {
     own(folders)
-        .map(|f| RemoteFolder { name: f.path.clone(), label: f.name.clone(), depth: f.depth, nestable: true })
+        .map(|f| RemoteFolder {
+            name: f.path.clone(),
+            label: f.name.clone(),
+            depth: f.depth,
+            nestable: true,
+        })
         .collect()
 }
 /// The account's sign-in for EWS: the organization's (an access token),
@@ -109,7 +126,10 @@ fn auth(a: &Account, secret: &Secret) -> Auth {
     } else if a.kerberos {
         Auth::Kerberos
     } else if a.ews_basic {
-        Auth::Basic { user: a.login().to_owned(), password: secret.password.clone() }
+        Auth::Basic {
+            user: a.login().to_owned(),
+            password: secret.password.clone(),
+        }
     } else {
         Auth::Ntlm(ews::ntlm::Identity::new(a.login(), &secret.password))
     }
@@ -132,14 +152,30 @@ impl Backend {
             return Ok(s.clone());
         }
         let secret = self.credentials(a)?;
-        let session = Arc::new(Session::open(&a.ews_endpoint(), &a.email, auth(a, &secret), self.tls_connector()?)?);
+        let session = Arc::new(Session::open(
+            &a.ews_endpoint(),
+            &a.email,
+            auth(a, &secret),
+            self.tls_connector()?,
+        )?);
         // A token's session lasts as long as the token.
-        let expires = if a.sso.is_some() && secret.expires_at > 0 { secret.expires_at } else { i64::MAX };
-        self.ews.lock().unwrap().insert(a.id.clone(), (session.clone(), expires));
+        let expires = if a.sso.is_some() && secret.expires_at > 0 {
+            secret.expires_at
+        } else {
+            i64::MAX
+        };
+        self.ews
+            .lock()
+            .unwrap()
+            .insert(a.id.clone(), (session.clone(), expires));
         Ok(session)
     }
     /// Runs `work` with the account's session; a refused sign-in drops it.
-    pub(super) fn with_ews<T>(&self, a: &Account, work: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
+    pub(super) fn with_ews<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&Session) -> Result<T>,
+    ) -> Result<T> {
         let session = self.ews_session(a)?;
         let result = work(&session);
         if let Err(e) = &result {
@@ -154,27 +190,54 @@ impl Backend {
     /// EWS address was given, Autodiscover finds it (kept in the account).
     pub(super) fn check_ews(&self, a: &mut Account, secret: &Secret) -> Result<()> {
         if a.ews_url.is_empty()
-            && let Ok(Some(found)) = ews::autodiscover(&a.email, &autodiscover_auth(a, secret), self.tls_connector()?)
+            && let Ok(Some(found)) = ews::autodiscover(
+                &a.email,
+                &autodiscover_auth(a, secret),
+                self.tls_connector()?,
+            )
         {
             a.ews_url = found;
-            if let Some(host) = url::Url::parse(&a.ews_url).ok().and_then(|u| u.host_str().map(str::to_owned)) {
+            if let Some(host) = url::Url::parse(&a.ews_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+            {
                 a.incoming_host = host.clone();
                 a.smtp_host = host;
             }
         }
-        let s = Session::open(&a.ews_endpoint(), &a.email, auth(a, secret), self.tls_connector()?)?;
+        let s = Session::open(
+            &a.ews_endpoint(),
+            &a.email,
+            auth(a, secret),
+            self.tls_connector()?,
+        )?;
         s.reload_folders()?;
         Ok(())
     }
-    pub(super) fn ews_folders(&self, a: &Account, s: &Session, reload: bool) -> Result<Vec<MailFolder>> {
-        let folders = if reload { s.reload_folders()? } else { s.folders()? };
+    pub(super) fn ews_folders(
+        &self,
+        a: &Account,
+        s: &Session,
+        reload: bool,
+    ) -> Result<Vec<MailFolder>> {
+        let folders = if reload {
+            s.reload_folders()?
+        } else {
+            s.folders()?
+        };
         if reload {
             let _ = self.store.save_folders(&a.id, &remote_folders(&folders));
         }
         Ok(folders)
     }
 
-    pub(super) fn ews_mail(&self, a: &Account, folders: &[MailFolder], m: &Message, pre: Option<&Prefetched>) -> Result<Mail> {
+    pub(super) fn ews_mail(
+        &self,
+        a: &Account,
+        folders: &[MailFolder],
+        m: &Message,
+        pre: Option<&Prefetched>,
+    ) -> Result<Mail> {
         let id = row_id(a, &m.id);
         let (folder, remote) = location(m, folders);
         let mut mail = match Prefetched::cached(pre, &self.store, &id)? {
@@ -183,9 +246,17 @@ impl Backend {
                 id,
                 account: a.id.clone(),
                 from: m.from_email.clone(),
-                sender: if m.from_name.trim().is_empty() { m.from_email.clone() } else { m.from_name.trim().to_owned() },
+                sender: if m.from_name.trim().is_empty() {
+                    m.from_email.clone()
+                } else {
+                    m.from_name.trim().to_owned()
+                },
                 to: m.display_to.clone(),
-                subject: if m.subject.is_empty() { "(No subject)".into() } else { m.subject.clone() },
+                subject: if m.subject.is_empty() {
+                    "(No subject)".into()
+                } else {
+                    m.subject.clone()
+                },
                 date: m.received,
                 message_id: m.message_id.clone(),
                 has_attachments: m.has_attachments,
@@ -220,7 +291,12 @@ impl Backend {
         Ok(mail)
     }
 
-    pub(super) fn sync_ews(&self, a: &Account, mailbox: &Mailbox, limit: usize) -> Result<Vec<Mail>> {
+    pub(super) fn sync_ews(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        limit: usize,
+    ) -> Result<Vec<Mail>> {
         if mailbox.folder() == Folder::Drafts {
             return Ok(vec![]);
         }
@@ -232,11 +308,18 @@ impl Backend {
                 return self.store.newest(&a.id, mailbox.clone(), limit);
             }
             let folder = listing(&folders, mailbox)?;
-            let since = (a.sync.days > 0).then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
+            let since = (a.sync.days > 0)
+                .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
             let mut listed: Vec<Message> = Vec::new();
             let mut complete = false;
             while listed.len() < limit {
-                let (page, last) = s.list(&folder, listed.len(), (limit - listed.len()).min(PAGE), since, None)?;
+                let (page, last) = s.list(
+                    &folder,
+                    listed.len(),
+                    (limit - listed.len()).min(PAGE),
+                    since,
+                    None,
+                )?;
                 let short = page.is_empty();
                 listed.extend(page);
                 if last || short {
@@ -246,15 +329,27 @@ impl Backend {
             }
             listed.truncate(limit);
             let mut rows = Vec::with_capacity(listed.len());
-            let pre = Prefetched::new(&self.store, listed.iter().map(|m| row_id(a, &m.id)).collect())?;
+            let pre = Prefetched::new(
+                &self.store,
+                listed.iter().map(|m| row_id(a, &m.id)).collect(),
+            )?;
             for m in &listed {
                 rows.push(self.ews_mail(a, &folders, m, Some(&pre))?);
             }
-            let oldest = listed.iter().map(|m| m.received).filter(|&t| t > 0).min().unwrap_or(i64::MIN);
+            let oldest = listed
+                .iter()
+                .map(|m| m.received)
+                .filter(|&t| t > 0)
+                .min()
+                .unwrap_or(i64::MIN);
             let listed_ids: HashSet<&str> = rows.iter().map(|m| m.id.as_str()).collect();
             let unlisted: Vec<Mail> = self
                 .store
-                .summaries(&a.id, mailbox.clone())?
+                .cached_since(
+                    &a.id,
+                    mailbox.clone(),
+                    if complete { i64::MIN } else { oldest },
+                )?
                 .into_iter()
                 .filter(|m| ews_id(a, m).is_some() && !listed_ids.contains(m.id.as_str()))
                 .filter(|m| complete || m.date >= oldest)
@@ -262,15 +357,25 @@ impl Backend {
             if !unlisted.is_empty() {
                 let current = s.messages(&ids(a, &unlisted))?;
                 let still: HashSet<String> = current.iter().map(|m| row_id(a, &m.id)).collect();
-                let pre = Prefetched::new(&self.store, current.iter().map(|m| row_id(a, &m.id)).collect())?;
+                let pre = Prefetched::new(
+                    &self.store,
+                    current.iter().map(|m| row_id(a, &m.id)).collect(),
+                )?;
                 for m in &current {
                     rows.push(self.ews_mail(a, &folders, m, Some(&pre))?);
                 }
-                let gone: Vec<String> = unlisted.iter().map(|m| m.id.clone()).filter(|id| !still.contains(id)).collect();
+                let gone: Vec<String> = unlisted
+                    .iter()
+                    .map(|m| m.id.clone())
+                    .filter(|id| !still.contains(id))
+                    .collect();
                 if !gone.is_empty() {
                     self.store.delete_ids(&a.id, &gone)?;
                     let gone: HashSet<&String> = gone.iter().collect();
-                    self.readable.lock().unwrap().retain(|id, _| !gone.contains(id));
+                    self.readable
+                        .lock()
+                        .unwrap()
+                        .retain(|id, _| !gone.contains(id));
                 }
             }
             self.store.save_messages(&rows)?;
@@ -278,7 +383,12 @@ impl Backend {
         })
     }
 
-    pub(super) fn catalog_ews(&self, a: &Account, mailbox: &Mailbox, batch: usize) -> Result<Catalog> {
+    pub(super) fn catalog_ews(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        batch: usize,
+    ) -> Result<Catalog> {
         self.with_ews(a, |s| {
             let folders = self.ews_folders(a, s, false)?;
             let folder = listing(&folders, mailbox)?;
@@ -288,9 +398,14 @@ impl Backend {
                 .map(|f| f.total as usize);
             let cached = self.store.count_messages(&a.id, mailbox.clone())?;
             if total.is_some_and(|t| cached >= t) {
-                return Ok(Catalog { cataloged: cached, total: cached, ..Default::default() });
+                return Ok(Catalog {
+                    cataloged: cached,
+                    total: cached,
+                    ..Default::default()
+                });
             }
-            let since = (a.sync.days > 0).then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
+            let since = (a.sync.days > 0)
+                .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
             let mut added = Vec::new();
             let mut offset = cached.saturating_sub(PAGE);
             let mut ended = false;
@@ -317,14 +432,23 @@ impl Backend {
             let cataloged = cached + added.len();
             let done = ended || added.is_empty();
             let total = total.unwrap_or(cataloged).max(cataloged);
-            Ok(Catalog { cataloged: if done { total } else { cataloged }, total, added, layout: None })
+            Ok(Catalog {
+                cataloged: if done { total } else { cataloged },
+                total,
+                added,
+                layout: None,
+            })
         })
     }
 
     pub(super) fn download_ews(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
-        let id = ews_id(a, m).with_context(|| t!("manage-gmail-this-message-isnt-from-this-gmail"))?;
+        let id =
+            ews_id(a, m).with_context(|| t!("manage-gmail-this-message-isnt-from-this-gmail"))?;
         let raw = self.with_ews(a, |s| s.mime(id))?;
-        ensure!(raw.len() <= large::MAX_DOWNLOAD, t!("manage-proton-message-exceeds-the-download-limit"));
+        ensure!(
+            raw.len() <= large::MAX_DOWNLOAD,
+            t!("manage-proton-message-exceeds-the-download-limit")
+        );
         self.note_traffic(a, raw.len());
         self.store.save_raw(&m.id, &raw)?;
         Ok(raw)
@@ -335,6 +459,19 @@ impl Backend {
         if missing.is_empty() {
             return Ok(0);
         }
+        // As many as come to about 12 MB at most (one, if it's larger):
+        // GetItem answers with all of them at once, base64 in XML, held
+        // whole while it is read (twenty of up to 25 MB each, before).
+        const BATCH_BYTES: usize = 12 * 1024 * 1024;
+        let mut bytes = 0;
+        let missing: Vec<Mail> = missing
+            .into_iter()
+            .take_while(|m| {
+                let first = bytes == 0;
+                bytes += m.size.max(1) as usize;
+                first || bytes <= BATCH_BYTES
+            })
+            .collect();
         let asked = ids(a, &missing);
         let got = self.with_ews(a, |s| s.mimes(&asked))?;
         let mut stored = 0;
@@ -373,12 +510,21 @@ impl Backend {
                 None => break,
             }
         }
-        self.store.message(&id).ok().flatten().unwrap_or_else(|| m.clone())
+        self.store
+            .message(&id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| m.clone())
     }
 
     /// Makes a change at Exchange. A move gives the rows their new ids
     /// here (saying so in `moved`); other changes are committed by the caller.
-    pub(super) fn change_ews(&self, a: &Account, current: &[Mail], change: &Change) -> Result<bool> {
+    pub(super) fn change_ews(
+        &self,
+        a: &Account,
+        current: &[Mail],
+        change: &Change,
+    ) -> Result<bool> {
         let all = ids(a, current);
         if all.is_empty() {
             return Ok(false);
@@ -394,7 +540,12 @@ impl Backend {
                     .iter()
                     .filter_map(|m| {
                         let id = ews_id(a, m)?.to_owned();
-                        let mut labels: Vec<String> = m.labels().iter().filter(|l| !l.eq_ignore_ascii_case(name)).cloned().collect();
+                        let mut labels: Vec<String> = m
+                            .labels()
+                            .iter()
+                            .filter(|l| !l.eq_ignore_ascii_case(name))
+                            .cloned()
+                            .collect();
                         if *on {
                             labels.push(name.clone());
                         }
@@ -407,7 +558,9 @@ impl Backend {
                 let folders = s.folders()?;
                 let (target, folder, remote) = match change {
                     Change::Move(f) => (
-                        folder_for(&folders, *f).with_context(|| t!("manage-gmail-gmail-doesnt-move-mail-to", label = f.label()))?,
+                        folder_for(&folders, *f).with_context(|| {
+                            t!("manage-gmail-gmail-doesnt-move-mail-to", label = f.label())
+                        })?,
                         *f,
                         f.label().to_owned(),
                     ),
@@ -430,7 +583,11 @@ impl Backend {
                 let mut rows = Vec::new();
                 let mut gone = Vec::new();
                 let mut renamed = Vec::new();
-                for (m, new) in current.iter().filter(|m| ews_id(a, m).is_some()).zip(new_ids) {
+                for (m, new) in current
+                    .iter()
+                    .filter(|m| ews_id(a, m).is_some())
+                    .zip(new_ids)
+                {
                     gone.push(m.id.clone());
                     if new.is_empty() {
                         continue;
@@ -443,7 +600,10 @@ impl Backend {
                     } else {
                         folders
                             .iter()
-                            .find(|f| f.id == target || f.distinguished.as_deref() == Some(target.as_str()))
+                            .find(|f| {
+                                f.id == target
+                                    || f.distinguished.as_deref() == Some(target.as_str())
+                            })
                             .map_or(remote.clone(), |f| f.name.clone())
                     };
                     renamed.push((m.id.clone(), row.id.clone()));
@@ -452,7 +612,8 @@ impl Backend {
                 }
                 let skip = moved.len().saturating_sub(MOVED_KEPT);
                 moved.drain(..skip);
-                self.store.set_preference(&Self::ews_moved_key(a), &serde_json::to_string(&moved)?)?;
+                self.store
+                    .set_preference(&Self::ews_moved_key(a), &serde_json::to_string(&moved)?)?;
                 // The new rows first, then their downloaded sources copied
                 // over as stored (not inflated and compressed again), and
                 // only then the old rows gone: saved before its row existed,
@@ -482,7 +643,8 @@ impl Backend {
         let mailbox = Mailbox::Standard(folder);
         let count = self.with_ews(a, |s| {
             let folders = s.folders()?;
-            let target = folder_for(&folders, folder).with_context(|| t!("manage-proton-choose-one-of-the-accounts-folders"))?;
+            let target = folder_for(&folders, folder)
+                .with_context(|| t!("manage-proton-choose-one-of-the-accounts-folders"))?;
             let count = s.ids_in(&target, false, 100_000)?.len();
             s.empty(&target)?;
             Ok(count)
@@ -492,10 +654,20 @@ impl Backend {
         Ok(count)
     }
     /// Server search: Exchange's own (AQS), within the folder.
-    pub(super) fn search_ews(&self, a: &Account, mailbox: &Mailbox, query: &str, limit: usize) -> Result<ServerResults> {
+    pub(super) fn search_ews(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        query: &str,
+        limit: usize,
+    ) -> Result<ServerResults> {
         self.with_ews(a, |s| {
             let folders = s.folders()?;
-            let folder = if mailbox.folder().is_virtual() { "msgfolderroot".to_owned() } else { listing(&folders, mailbox)? };
+            let folder = if mailbox.folder().is_virtual() {
+                "msgfolderroot".to_owned()
+            } else {
+                listing(&folders, mailbox)?
+            };
             let mut found = Vec::new();
             while found.len() < SEARCH_MOST {
                 let (page, last) = s.list(&folder, found.len(), 250, None, Some(query.trim()))?;
@@ -505,8 +677,14 @@ impl Backend {
                     break;
                 }
             }
-            let mut out = ServerResults { total: found.len(), ..Default::default() };
-            let pre = Prefetched::new(&self.store, found.iter().take(limit).map(|m| row_id(a, &m.id)).collect())?;
+            let mut out = ServerResults {
+                total: found.len(),
+                ..Default::default()
+            };
+            let pre = Prefetched::new(
+                &self.store,
+                found.iter().take(limit).map(|m| row_id(a, &m.id)).collect(),
+            )?;
             for m in found.iter().take(limit) {
                 out.mails.push(self.ews_mail(a, &folders, m, Some(&pre))?);
             }
@@ -529,7 +707,13 @@ impl Backend {
     }
     /// Sends through Exchange, which keeps it in Sent Items; with
     /// `hold_until`, Exchange holds it until then.
-    pub(super) fn send_ews(&self, a: &Account, d: &Draft, raw: &[u8], hold_until: Option<i64>) -> Result<()> {
+    pub(super) fn send_ews(
+        &self,
+        a: &Account,
+        d: &Draft,
+        raw: &[u8],
+        hold_until: Option<i64>,
+    ) -> Result<()> {
         let raw = crate::sync::smtp::with_bcc(raw.to_vec(), d)?;
         self.with_ews(a, |s| s.send(&raw, hold_until))
     }
@@ -537,7 +721,13 @@ impl Backend {
         self.with_ews(a, |s| s.import(raw, "sentitems", true).map(drop))
     }
     /// Puts imported mail in a mailbox, as received mail.
-    pub(super) fn import_ews(&self, a: &Account, mailbox: &Mailbox, raw: &[u8], read: bool) -> Result<()> {
+    pub(super) fn import_ews(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        raw: &[u8],
+        read: bool,
+    ) -> Result<()> {
         self.with_ews(a, |s| {
             let folder = listing(&s.folders()?, mailbox)?;
             s.import(raw, &folder, read).map(drop)
@@ -548,7 +738,11 @@ impl Backend {
         let _ = self.file_queued_sent_copies_with(a, |raw| self.file_sent_copy_ews(a, raw));
         self.with_ews(a, |s| {
             let pending = self.draft_removals(&a.id);
-            let gone: Vec<String> = pending.iter().filter_map(ews_draft).map(str::to_owned).collect();
+            let gone: Vec<String> = pending
+                .iter()
+                .filter_map(ews_draft)
+                .map(str::to_owned)
+                .collect();
             if !gone.is_empty()
                 && let Err(e) = s.delete(&gone)
                 && crate::sync::retry::later(&e)
@@ -564,7 +758,9 @@ impl Backend {
             let mut changed = 0;
             let mut locals = self.store.drafts(&a.id)?;
             for d in &mut locals {
-                let Some(id) = d.remote.as_ref().and_then(ews_draft) else { continue };
+                let Some(id) = d.remote.as_ref().and_then(ews_draft) else {
+                    continue;
+                };
                 if !complete || listed.contains(id) {
                     continue;
                 }
@@ -578,11 +774,20 @@ impl Backend {
                 }
             }
             locals.retain(|d| !d.id.is_empty());
-            let claimed: HashSet<String> =
-                locals.iter().filter_map(|d| d.remote.as_ref().and_then(ews_draft).map(str::to_owned)).collect();
-            let new: Vec<String> = on_server.iter().filter(|id| !claimed.contains(*id)).cloned().collect();
+            let claimed: HashSet<String> = locals
+                .iter()
+                .filter_map(|d| d.remote.as_ref().and_then(ews_draft).map(str::to_owned))
+                .collect();
+            let new: Vec<String> = on_server
+                .iter()
+                .filter(|id| !claimed.contains(*id))
+                .cloned()
+                .collect();
             for (id, raw) in s.mimes(&new)? {
-                ensure!(raw.len() <= MAX_MESSAGE, t!("manage-gmail-a-draft-at-gmail-is-too-large"));
+                ensure!(
+                    raw.len() <= MAX_MESSAGE,
+                    t!("manage-gmail-a-draft-at-gmail-is-too-large")
+                );
                 let mut d = self.draft_from(a, &uuid::Uuid::new_v4().to_string(), &raw)?;
                 d.remote = Some(ews_remote(&id));
                 d.uploaded = d.fingerprint();
@@ -610,7 +815,9 @@ impl Backend {
                 if let Some(old) = d.remote.as_ref().and_then(ews_draft) {
                     let _ = s.delete(&[old.to_owned()]);
                 }
-                if !self.finish_draft_upload(d, ews_remote(&id), fingerprint)? && s.delete(std::slice::from_ref(&id)).is_err() {
+                if !self.finish_draft_upload(d, ews_remote(&id), fingerprint)?
+                    && s.delete(std::slice::from_ref(&id)).is_err()
+                {
                     self.queue_draft_removal(&a.id, ews_remote(&id))?;
                 }
             }
@@ -620,7 +827,12 @@ impl Backend {
 
     // Folders.
 
-    pub(super) fn create_folder_ews(&self, a: &Account, parent: Option<&str>, leaf: &str) -> Result<FolderChange> {
+    pub(super) fn create_folder_ews(
+        &self,
+        a: &Account,
+        parent: Option<&str>,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         self.with_ews(a, |s| {
             let folders = s.folders()?;
             let parent = match parent {
@@ -630,10 +842,18 @@ impl Backend {
             s.create_folder(&parent, leaf)?;
             let folders = remote_folders(&s.folders()?);
             self.store.save_folders(&a.id, &folders)?;
-            Ok(FolderChange { moved: Vec::new(), folders })
+            Ok(FolderChange {
+                moved: Vec::new(),
+                folders,
+            })
         })
     }
-    pub(super) fn rename_folder_ews(&self, a: &Account, name: &str, leaf: &str) -> Result<FolderChange> {
+    pub(super) fn rename_folder_ews(
+        &self,
+        a: &Account,
+        name: &str,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         let change = self.with_ews(a, |s| {
             let before = s.folders()?;
             s.rename_folder(&folder_id(&before, name)?, leaf)?;
@@ -644,7 +864,10 @@ impl Backend {
                     (new.path != old.path).then(|| (old.path.clone(), new.path.clone()))
                 })
                 .collect();
-            Ok(FolderChange { moved, folders: remote_folders(&after) })
+            Ok(FolderChange {
+                moved,
+                folders: remote_folders(&after),
+            })
         })?;
         self.store.save_folders(&a.id, &change.folders)?;
         for (old, new) in &change.moved {
@@ -658,7 +881,9 @@ impl Backend {
             Ok(remote_folders(&s.folders()?))
         })?;
         self.store.save_folders(&a.id, &folders)?;
-        let rows = self.store.summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
+        let rows = self
+            .store
+            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
         self.store.commit_changes(&rows, true)?;
         Ok(folders)
     }
@@ -692,59 +917,108 @@ impl Backend {
     pub(super) fn filters_ews(&self, a: &Account) -> Result<crate::sync::sieve::State> {
         self.with_ews(a, |s| {
             let folders = Self::ews_rule_folders(&s.folders()?);
-            let rules: Vec<crate::sync::graph::Rule> =
-                s.rules()?.into_iter().map(|r| crate::sync::graph::Rule { id: r.id, json: r.json }).collect();
+            let rules: Vec<crate::sync::graph::Rule> = s
+                .rules()?
+                .into_iter()
+                .map(|r| crate::sync::graph::Rule {
+                    id: r.id,
+                    json: r.json,
+                })
+                .collect();
             Ok(super::api_filters::graph_state(&rules, &folders, &Self::ews_replies(&s.oof()?)).0)
         })
     }
-    pub(super) fn save_filters_ews(&self, a: &Account, filters: &crate::sync::sieve::Filters) -> Result<crate::sync::sieve::State> {
+    pub(super) fn save_filters_ews(
+        &self,
+        a: &Account,
+        filters: &crate::sync::sieve::Filters,
+    ) -> Result<crate::sync::sieve::State> {
         self.with_ews(a, |s| {
             let folders = Self::ews_rule_folders(&s.reload_folders()?);
             let wanted = super::api_filters::graph_rules(&filters.rules, &folders)?;
-            let current: Vec<crate::sync::graph::Rule> =
-                s.rules()?.into_iter().map(|r| crate::sync::graph::Rule { id: r.id, json: r.json }).collect();
+            let current: Vec<crate::sync::graph::Rule> = s
+                .rules()?
+                .into_iter()
+                .map(|r| crate::sync::graph::Rule {
+                    id: r.id,
+                    json: r.json,
+                })
+                .collect();
             let (_, ids) = super::api_filters::graph_state(&current, &folders, &Default::default());
             let mut operations = String::new();
             for (i, rule) in wanted.iter().enumerate() {
                 match ids.get(i) {
-                    Some(id) => operations.push_str(&format!("<t:SetRuleOperation>{}</t:SetRuleOperation>", ews::rule_xml(rule, Some(id)))),
-                    None => operations.push_str(&format!("<t:CreateRuleOperation>{}</t:CreateRuleOperation>", ews::rule_xml(rule, None))),
+                    Some(id) => operations.push_str(&format!(
+                        "<t:SetRuleOperation>{}</t:SetRuleOperation>",
+                        ews::rule_xml(rule, Some(id))
+                    )),
+                    None => operations.push_str(&format!(
+                        "<t:CreateRuleOperation>{}</t:CreateRuleOperation>",
+                        ews::rule_xml(rule, None)
+                    )),
                 }
             }
             for id in ids.iter().skip(wanted.len()) {
-                operations.push_str(&format!("<t:DeleteRuleOperation><t:RuleId>{}</t:RuleId></t:DeleteRuleOperation>", ews::esc(id)));
+                operations.push_str(&format!(
+                    "<t:DeleteRuleOperation><t:RuleId>{}</t:RuleId></t:DeleteRuleOperation>",
+                    ews::esc(id)
+                ));
             }
             s.update_rules(&operations)?;
             let replies = super::api_filters::graph_replies(&filters.vacation);
-            s.set_oof(&ews::Oof { enabled: replies.enabled, internal: replies.internal, external: replies.external, start: replies.start, end: replies.end })?;
-            let rules: Vec<crate::sync::graph::Rule> =
-                s.rules()?.into_iter().map(|r| crate::sync::graph::Rule { id: r.id, json: r.json }).collect();
+            s.set_oof(&ews::Oof {
+                enabled: replies.enabled,
+                internal: replies.internal,
+                external: replies.external,
+                start: replies.start,
+                end: replies.end,
+            })?;
+            let rules: Vec<crate::sync::graph::Rule> = s
+                .rules()?
+                .into_iter()
+                .map(|r| crate::sync::graph::Rule {
+                    id: r.id,
+                    json: r.json,
+                })
+                .collect();
             Ok(super::api_filters::graph_state(&rules, &folders, &Self::ews_replies(&s.oof()?)).0)
         })
     }
 
     // Calendars and contacts.
 
-    pub(super) fn with_ews_locked<T>(&self, a: &Account, work: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
+    pub(super) fn with_ews_locked<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&Session) -> Result<T>,
+    ) -> Result<T> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_ews(a, work)
     }
     /// Every event of the mailbox's calendars ending after `from`, each
     /// series with its changed occurrences: (calendars, events).
-    pub(super) fn ews_events(&self, a: &Account, from: i64) -> Result<(Vec<caldav::Calendar>, Vec<Stored>)> {
+    pub(super) fn ews_events(
+        &self,
+        a: &Account,
+        from: i64,
+    ) -> Result<(Vec<caldav::Calendar>, Vec<Stored>)> {
         self.with_ews_locked(a, |s| {
             let calendars = s.calendars()?;
             let mut stored = Vec::new();
             for (folder, _) in &calendars {
                 let ids = s.item_ids(folder, Some(from), 20_000)?;
                 for (id, ics) in s.mimes(&ids)? {
-                    let mut events = crate::sync::ical::parse(&String::from_utf8_lossy(&ics)).events;
+                    let mut events =
+                        crate::sync::ical::parse(&String::from_utf8_lossy(&ics)).events;
                     events.retain(|e| !e.task);
                     if events.is_empty() {
                         continue;
                     }
-                    let series = events.iter().position(|e| e.recurrence_id.is_none()).unwrap_or(0);
+                    let series = events
+                        .iter()
+                        .position(|e| e.recurrence_id.is_none())
+                        .unwrap_or(0);
                     let event = events.remove(series);
                     stored.push(Stored {
                         event,
@@ -776,8 +1050,16 @@ impl Backend {
     /// event as it was. Where Exchange won't make it beside the earlier one
     /// (the same UID), the earlier one goes first, and is put back as it
     /// was if the new one still can't be made.
-    pub(super) fn ews_save_event(&self, a: &Account, calendar: &str, stored: &Stored, invite: bool) -> Result<Stored> {
-        let folder = calendar.strip_prefix("ews:").with_context(|| t!("manage-calendar-not-an-exchange-calendar"))?;
+    pub(super) fn ews_save_event(
+        &self,
+        a: &Account,
+        calendar: &str,
+        stored: &Stored,
+        invite: bool,
+    ) -> Result<Stored> {
+        let folder = calendar
+            .strip_prefix("ews:")
+            .with_context(|| t!("manage-calendar-not-an-exchange-calendar"))?;
         let ics = if stored.overrides.is_empty() {
             crate::sync::ical::to_store(&stored.event)
         } else {
@@ -815,7 +1097,12 @@ impl Backend {
                 }
             }
         })?;
-        Ok(Stored { calendar: calendar.to_owned(), href: format!("ews:{id}"), etag: String::new(), ..stored.clone() })
+        Ok(Stored {
+            calendar: calendar.to_owned(),
+            href: format!("ews:{id}"),
+            etag: String::new(),
+            ..stored.clone()
+        })
     }
     /// Contacts in the default contacts folder, as cards.
     pub(super) fn ews_contacts(&self, a: &Account) -> Result<Vec<Card>> {
@@ -845,10 +1132,16 @@ impl Backend {
             }
             Ok(id)
         })?;
-        Ok(Card { uid: format!("ews-{id}"), href: format!("ews:{id}"), ..card.clone() })
+        Ok(Card {
+            uid: format!("ews-{id}"),
+            href: format!("ews:{id}"),
+            ..card.clone()
+        })
     }
     pub(super) fn ews_delete_contact(&self, a: &Account, card: &Card) -> Result<()> {
-        let Some(id) = card.href.strip_prefix("ews:") else { return Ok(()) };
+        let Some(id) = card.href.strip_prefix("ews:") else {
+            return Ok(());
+        };
         match self.with_ews_locked(a, |s| s.delete(&[id.to_owned()])) {
             Err(e) if not_found(&e) => Ok(()),
             other => other,
@@ -878,9 +1171,15 @@ fn contact_xml(c: &Card) -> String {
     let esc = ews::esc;
     let mut x = String::from("<t:Contact>");
     if !c.note.is_empty() {
-        x.push_str(&format!(r#"<t:Body BodyType="Text">{}</t:Body>"#, esc(&c.note)));
+        x.push_str(&format!(
+            r#"<t:Body BodyType="Text">{}</t:Body>"#,
+            esc(&c.note)
+        ));
     }
-    x.push_str(&format!("<t:FileAs>{0}</t:FileAs><t:DisplayName>{0}</t:DisplayName>", esc(&c.name)));
+    x.push_str(&format!(
+        "<t:FileAs>{0}</t:FileAs><t:DisplayName>{0}</t:DisplayName>",
+        esc(&c.name)
+    ));
     if let Some(n) = c.nicknames.first() {
         x.push_str(&format!("<t:Nickname>{}</t:Nickname>", esc(n)));
     }
@@ -890,22 +1189,41 @@ fn contact_xml(c: &Card) -> String {
     if !c.emails.is_empty() {
         x.push_str("<t:EmailAddresses>");
         for (i, e) in c.emails.iter().take(3).enumerate() {
-            x.push_str(&format!(r#"<t:Entry Key="EmailAddress{}">{}</t:Entry>"#, i + 1, esc(e)));
+            x.push_str(&format!(
+                r#"<t:Entry Key="EmailAddress{}">{}</t:Entry>"#,
+                i + 1,
+                esc(e)
+            ));
         }
         x.push_str("</t:EmailAddresses>");
     }
     if !c.phones.is_empty() {
         x.push_str("<t:PhoneNumbers>");
-        for (key, p) in ["MobilePhone", "BusinessPhone", "HomePhone", "BusinessPhone2", "OtherTelephone"].iter().zip(&c.phones) {
+        for (key, p) in [
+            "MobilePhone",
+            "BusinessPhone",
+            "HomePhone",
+            "BusinessPhone2",
+            "OtherTelephone",
+        ]
+        .iter()
+        .zip(&c.phones)
+        {
             x.push_str(&format!(r#"<t:Entry Key="{key}">{}</t:Entry>"#, esc(p)));
         }
         x.push_str("</t:PhoneNumbers>");
     }
     if !c.birthday.is_empty() {
-        x.push_str(&format!("<t:Birthday>{}T12:00:00Z</t:Birthday>", esc(&c.birthday)));
+        x.push_str(&format!(
+            "<t:Birthday>{}T12:00:00Z</t:Birthday>",
+            esc(&c.birthday)
+        ));
     }
     if let Some(u) = c.urls.first() {
-        x.push_str(&format!("<t:BusinessHomePage>{}</t:BusinessHomePage>", esc(u)));
+        x.push_str(&format!(
+            "<t:BusinessHomePage>{}</t:BusinessHomePage>",
+            esc(u)
+        ));
     }
     if !c.title.is_empty() {
         x.push_str(&format!("<t:JobTitle>{}</t:JobTitle>", esc(&c.title)));
@@ -926,11 +1244,17 @@ impl Backend {
             return Ok(None);
         }
         let id = s.create_folder("msgfolderroot", parent)?;
-        let _ = self.store.save_folders(&a.id, &remote_folders(&s.reload_folders()?));
+        let _ = self
+            .store
+            .save_folders(&a.id, &remote_folders(&s.reload_folders()?));
         Ok(Some(id))
     }
     /// The notes in Picacho's folder, by item id.
-    pub(super) fn read_notes_ews(&self, a: &Account, kind: &str) -> Result<super::notes::NoteSources> {
+    pub(super) fn read_notes_ews(
+        &self,
+        a: &Account,
+        kind: &str,
+    ) -> Result<super::notes::NoteSources> {
         self.with_ews(a, |s| {
             let Some(folder) = self.picacho_folder_ews(a, s, false)? else {
                 return Ok(None);
@@ -965,7 +1289,10 @@ impl Backend {
     pub(super) fn ews_conversation(&self, a: &Account, conversation: &str) -> Result<Vec<Mail>> {
         self.with_ews(a, |s| {
             let folders = s.folders()?;
-            s.conversation(conversation)?.iter().map(|m| self.ews_mail(a, &folders, m, None)).collect()
+            s.conversation(conversation)?
+                .iter()
+                .map(|m| self.ews_mail(a, &folders, m, None))
+                .collect()
         })
     }
 }

@@ -208,8 +208,10 @@ pub fn system_prefers_contrast() -> bool {
 /// What emails' media queries see (`prefers-reduced-motion`,
 /// `prefers-contrast`): set by the window as its settings change, read by
 /// the HTML renderer's worker threads.
-static EMAIL_REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static EMAIL_MORE_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static EMAIL_REDUCED_MOTION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static EMAIL_MORE_CONTRAST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_email_preferences(reduced_motion: bool, more_contrast: bool) {
     use std::sync::atomic::Ordering::Relaxed;

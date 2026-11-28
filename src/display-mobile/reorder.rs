@@ -45,7 +45,11 @@ impl MailApp {
         Some(
             self.touch_text(
                 "mobile-reorder",
-                if on { t!("mobile-reorder-done") } else { t!("mobile-reorder-edit") },
+                if on {
+                    t!("mobile-reorder-done")
+                } else {
+                    t!("mobile-reorder-edit")
+                },
                 on,
                 Rc::new(move |this: &mut MailApp, _, cx: &mut Context<MailApp>| {
                     this.mobile_set_reordering(!on, cx)
@@ -156,10 +160,7 @@ impl MailApp {
             .gap_3()
             .bg(rgb(c.surface))
             .when_some(offset, |d, offset| {
-                d.relative()
-                    .top(px(offset))
-                    .bg(rgb(c.soft))
-                    .shadow_md()
+                d.relative().top(px(offset)).bg(rgb(c.soft)).shadow_md()
             })
             .child(lead)
             .child(
@@ -168,12 +169,7 @@ impl MailApp {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(17.))
-                            .child(title),
-                    )
+                    .child(div().truncate().text_size(px(17.)).child(title))
                     .children(subtitle.map(|s| {
                         div()
                             .truncate()
@@ -260,7 +256,11 @@ impl MailApp {
                 tree::DropAt::Before(order[i - 1].clone())
             } else {
                 // At either end it only gives a little.
-                let max = if i + 1 < order.len() { f32::MAX } else { PITCH / 3. };
+                let max = if i + 1 < order.len() {
+                    f32::MAX
+                } else {
+                    PITCH / 3.
+                };
                 let min = if i > 0 { f32::MIN } else { -PITCH / 3. };
                 offset = offset.clamp(min, max);
                 break;

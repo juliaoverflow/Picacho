@@ -289,27 +289,22 @@ public final class PicachoActivity extends GpuiInputActivity {
             intent.removeExtra(WidgetStore.EXTRA_KEY);
             Native.launch(widgetUri);
         }
-        if (intent != null && !intent.getBooleanExtra(HANDLED, false)) {
+        boolean handled;
+        try {
+            handled = intent == null || intent.getBooleanExtra(HANDLED, false);
+        } catch (RuntimeException e) {
+            // Extras another app made unreadable (a Parcelable that isn't
+            // ours): reading them throws, which would end the app. Such an
+            // intent is not acted on.
+            return;
+        }
+        if (!handled) {
             intent.putExtra(HANDLED, true);
-            // Copying shared files may take long (large files, another
-            // app's slow provider): off the UI thread, one share at a time,
-            // each handed to Rust once copied.
-            android.content.Context app = context.getApplicationContext();
-            Intent shared = new Intent(intent);
-            SHARES.execute(() -> {
-                for (String request : Shared.requests(app, shared)) {
-                    Native.launch(request);
-                }
-            });
+            // Links go at once; shared files are copied off the UI thread,
+            // bounded in time and in waiting shares (see Shared.dispatch).
+            Shared.dispatch(context, intent);
         }
     }
-    /** The thread shares are copied on, one after another. */
-    private static final java.util.concurrent.ExecutorService SHARES =
-            java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "picacho-shared");
-                thread.setDaemon(true);
-                return thread;
-            });
     /** Marks an intent whose share or link was handed to Rust already. */
     private static final String HANDLED = "tech.pinal.picacho.HANDLED";
 

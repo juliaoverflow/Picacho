@@ -203,6 +203,9 @@ sample-data = []
 # its tokens open the mailbox. Build with --no-default-features to hide it;
 # existing Pinal accounts keep working either way.
 pinal = []
+# Linux: the window stall watchdog (display/stalls.rs), for development. It
+# lets any process of the user trace Picacho, so releases are built without it.
+stalls = []
 default = ["pinal"]
 
 [profile.release]
@@ -488,6 +491,12 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "b
 # GNOME's and KDE's searches ask Picacho for mail over D-Bus
 # (manage/system_search/desktop_search.rs); the version ashpd and ksni use.
 zbus = { version = "5", default-features = false, features = ["blocking-api"] }
+# Credentials inside Flatpak (manage/portal_keyring.rs): a keyring file in
+# the sandbox, encrypted with a key the Secret portal gives, rather than the
+# whole host Secret Service. On async-io, as ashpd and zbus are here.
+oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
+keyring-core = "1"
+futures-lite = "2"
 
 [patch.crates-io]
 # Patched crates, one folder each with its patches and README:

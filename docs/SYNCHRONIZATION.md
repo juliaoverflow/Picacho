@@ -367,7 +367,9 @@ next try signs in again.
   `messagingengine.com` go to Fastmail (`api.fastmail.com`). For other
   domains, an `_jmap._tcp` SRV record (looked up with the resolver used for
   sender checks) wins over autoconfig, since the domain names its JMAP server
-  itself. A domain that only answers at `/.well-known/jmap` (a 401 with a
+  itself, but only a target in the domain: DNS isn't authenticated, and the
+  first session request carries the password, so a target elsewhere is never
+  used (it can be entered by hand). A domain that only answers at `/.well-known/jmap` (a 401 with a
   Basic or Bearer challenge, or a redirect to a JMAP path) is used when
   autoconfig, the ISPDB and MX records found nothing, before ports are
   probed.

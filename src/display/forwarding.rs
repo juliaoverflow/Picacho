@@ -70,10 +70,16 @@ impl ContactRow {
                 .map(|ts| t!("forwarding-last-written", date = date_short(ts)))
                 .unwrap_or_default()
                 .into(),
-            received: Self::count(t!("forwarding-received"), contact.stats.map(|s| {
-                (s.received_recent, s.received, s.partial)
-            })),
-            sent: Self::count(t!("forwarding-sent"), contact.stats.map(|s| (s.sent_recent, s.sent, s.partial))),
+            received: Self::count(
+                t!("forwarding-received"),
+                contact
+                    .stats
+                    .map(|s| (s.received_recent, s.received, s.partial)),
+            ),
+            sent: Self::count(
+                t!("forwarding-sent"),
+                contact.stats.map(|s| (s.sent_recent, s.sent, s.partial)),
+            ),
             search: contact.contact.to_lowercase(),
             contact,
         }
@@ -83,7 +89,14 @@ impl ContactRow {
     fn count(what: &str, counts: Option<(u64, u64, bool)>) -> SharedString {
         counts
             .map(|(recent, total, partial)| {
-                t!("forwarding-d-total", what = what, recent = recent, contact_recent_days = fwd::CONTACT_RECENT_DAYS, total = total, partial = if partial { "yes" } else { "no" })
+                t!(
+                    "forwarding-d-total",
+                    what = what,
+                    recent = recent,
+                    contact_recent_days = fwd::CONTACT_RECENT_DAYS,
+                    total = total,
+                    partial = if partial { "yes" } else { "no" }
+                )
             })
             .unwrap_or_default()
             .into()
@@ -340,7 +353,11 @@ impl MailApp {
                             .flex_1()
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(if first { t!("forwarding-add-a-service") } else { t!("forwarding-add-service") }),
+                            .child(if first {
+                                t!("forwarding-add-a-service")
+                            } else {
+                                t!("forwarding-add-service")
+                            }),
                     )
                     .when(!first, |d| {
                         d.child(self.fwd_icon_button(
@@ -388,55 +405,64 @@ impl MailApp {
                 )
                 .max_w(px(420.)),
             )
-            .when(service.uses_proton_account(), |d| d.child(self.proton_account_choice(cx)))
-            .when(!service.uses_proton_account(), |d| d.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(label(t!("forwarding-api-key")))
-                    .child(
-                        div()
-                            .id("forwarding-key")
-                            .debug_selector(|| "forwarding-key".into())
-                            .max_w(px(420.))
-                            .child(field(Input::new(&self.fwd_key), c, busy)),
-                    )
-                    .child(
+            .when(service.uses_proton_account(), |d| {
+                d.child(self.proton_account_choice(cx))
+            })
+            .when(!service.uses_proton_account(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(label(t!("forwarding-api-key")))
+                        .child(
+                            div()
+                                .id("forwarding-key")
+                                .debug_selector(|| "forwarding-key".into())
+                                .max_w(px(420.))
+                                .child(field(Input::new(&self.fwd_key), c, busy)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .text_size(px(11.))
+                                .text_color(rgb(c.muted))
+                                .child(help)
+                                .child(self.link(
+                                    "forwarding-key-help",
+                                    t!("forwarding-open"),
+                                    Action::OpenUrl(url.into()),
+                                    cx,
+                                )),
+                        ),
+                )
+            })
+            .when(service.uses_jmap(), |d| {
+                d.children(self.fastmail_account_choice(cx))
+            })
+            .when(
+                !service.uses_proton_account() && service != ForwardingService::DuckDuckGo,
+                |d| {
+                    d.child(
                         div()
                             .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .text_size(px(11.))
-                            .text_color(rgb(c.muted))
-                            .child(help)
-                            .child(self.link(
-                                "forwarding-key-help",
-                                t!("forwarding-open"),
-                                Action::OpenUrl(url.into()),
-                                cx,
-                            )),
-                    ),
-            ))
-            .when(service.uses_jmap(), |d| d.children(self.fastmail_account_choice(cx)))
-            .when(!service.uses_proton_account() && service != ForwardingService::DuckDuckGo, |d| d.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(label(t!("forwarding-server")))
-                    .child(div().id("forwarding-server").max_w(px(420.)).child(field(
-                        Input::new(&self.fwd_server),
-                        c,
-                        busy,
-                    )))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(c.muted))
-                            .child(t!("forwarding-only-for-a-self-hosted-server", default_server = service.default_server())),
-                    ),
-            ))
+                            .flex_col()
+                            .gap_1()
+                            .child(label(t!("forwarding-server")))
+                            .child(div().id("forwarding-server").max_w(px(420.)).child(field(
+                                Input::new(&self.fwd_server),
+                                c,
+                                busy,
+                            )))
+                            .child(div().text_size(px(11.)).text_color(rgb(c.muted)).child(t!(
+                                "forwarding-only-for-a-self-hosted-server",
+                                default_server = service.default_server()
+                            ))),
+                    )
+                },
+            )
             .when_some(self.fwd_error.clone(), |d, e| {
                 d.child(
                     div()
@@ -469,16 +495,22 @@ impl MailApp {
                         .text_color(rgb(c.muted))
                         .child(t!("masked-email-or-use-an-account-added-here")),
                 )
-                .child(div().flex().flex_wrap().gap_2().children(open.into_iter().map(|a| {
-                    self.small_button(
-                        format!("forwarding-fastmail-{}", a.id),
-                        &a.email,
-                        "",
-                        Action::ConnectFastmailAccount(a.id.clone()),
-                        cx,
-                    )
-                    .when(busy, |d| d.opacity(0.6))
-                }))),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(open.into_iter().map(|a| {
+                            self.small_button(
+                                format!("forwarding-fastmail-{}", a.id),
+                                &a.email,
+                                "",
+                                Action::ConnectFastmailAccount(a.id.clone()),
+                                cx,
+                            )
+                            .when(busy, |d| d.opacity(0.6))
+                        })),
+                ),
         )
     }
     /// Connect; or, signing in to Proton Pass, the buttons Proton Mail's
@@ -489,7 +521,11 @@ impl MailApp {
             return row.child(
                 self.button(
                     "forwarding-connect",
-                    if busy { t!("forwarding-connecting") } else { t!("forwarding-connect") },
+                    if busy {
+                        t!("forwarding-connecting")
+                    } else {
+                        t!("forwarding-connect")
+                    },
                     "plus",
                     Action::ConnectForwarding,
                     true,
@@ -499,11 +535,19 @@ impl MailApp {
             );
         }
         let stepping = self.proton_stage.is_some() && self.fwd_pass_login.is_some();
-        let label = if busy { Some(t!("forwarding-connecting")) } else { self.proton_submit_label() };
+        let label = if busy {
+            Some(t!("forwarding-connecting"))
+        } else {
+            self.proton_submit_label()
+        };
         row.when(stepping, |d| {
             d.child(self.button(
                 "forwarding-pass-back",
-                if self.connecting { t!("ui-cancel") } else { t!("ui-back") },
+                if self.connecting {
+                    t!("ui-cancel")
+                } else {
+                    t!("ui-back")
+                },
                 "",
                 Action::ProtonBack,
                 false,
@@ -513,8 +557,15 @@ impl MailApp {
         // A security key alone has its own buttons.
         .when_some(label, |d, label| {
             d.child(
-                self.button("forwarding-connect", label, "", Action::ConnectForwarding, true, cx)
-                    .when(busy || self.connecting, |d| d.opacity(0.7)),
+                self.button(
+                    "forwarding-connect",
+                    label,
+                    "",
+                    Action::ConnectForwarding,
+                    true,
+                    cx,
+                )
+                .when(busy || self.connecting, |d| d.opacity(0.7)),
             )
         })
     }
@@ -528,7 +579,12 @@ impl MailApp {
         if let Some(id) = &self.fwd_pass_login
             && let Some(step) = self.proton_step_view(true, cx)
         {
-            let email = self.accounts.iter().find(|a| &a.id == id).map(|a| a.email.clone()).unwrap_or_default();
+            let email = self
+                .accounts
+                .iter()
+                .find(|a| &a.id == id)
+                .map(|a| a.email.clone())
+                .unwrap_or_default();
             return div()
                 .max_w(px(420.))
                 .flex()
@@ -542,7 +598,8 @@ impl MailApp {
         // so with a spinner, rather than the form looking as it did before
         // (its password field empty again) with only a faded button.
         let loading = self.fwd_busy.contains("connect");
-        let signing_in = self.connecting && self.fwd_pass_login.is_some() && self.proton_stage.is_none();
+        let signing_in =
+            self.connecting && self.fwd_pass_login.is_some() && self.proton_stage.is_none();
         if loading || signing_in {
             let email = self
                 .fwd_pass_login
@@ -615,21 +672,24 @@ impl MailApp {
         // with Pass, so a build with a Pass registration signs in again:
         // the password, as Proton Mail's sign-in asks for it; a second
         // factor follows, where the account has one.
-        d = d.when(!open.is_empty() && crate::sync::proton::pass_sign_in(), |d| {
-            d.child(
-                div()
-                    .id("forwarding-proton-password")
-                    .pt_2()
-                    .max_w(px(420.))
-                    .child(self.field(t!("forwarding-proton-password"), PASSWORD)),
-            )
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(rgb(c.muted))
-                    .child(t!("forwarding-proton-pass-signs-in-on-its-own")),
-            )
-        });
+        d = d.when(
+            !open.is_empty() && crate::sync::proton::pass_sign_in(),
+            |d| {
+                d.child(
+                    div()
+                        .id("forwarding-proton-password")
+                        .pt_2()
+                        .max_w(px(420.))
+                        .child(self.field(t!("forwarding-proton-password"), PASSWORD)),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("forwarding-proton-pass-signs-in-on-its-own")),
+                )
+            },
+        );
         d = d.when(!open.is_empty(), |d| {
             d.child(
                 div()
@@ -758,11 +818,16 @@ impl MailApp {
                 move || format!("forwarding-{id}")
             })
             .child(header)
-            .when(self.fwd_pass_expired.contains(&f.id), |d| d.child(self.pass_expired_strip(f, cx)))
+            .when(self.fwd_pass_expired.contains(&f.id), |d| {
+                d.child(self.pass_expired_strip(f, cx))
+            })
             .when(removing, |d| {
                 d.child(self.confirm_strip(
                     format!("forwarding-remove-{}", f.id),
-                    t!("forwarding-remove-its-aliases-keep-working-picacho", label = f.service.label()),
+                    t!(
+                        "forwarding-remove-its-aliases-keep-working-picacho",
+                        label = f.service.label()
+                    ),
                     t!("forwarding-remove"),
                     Action::RemoveForwarding(f.id.clone()),
                     cx,
@@ -810,26 +875,32 @@ impl MailApp {
             .hover(move |s| s.border_color(rgb(c.muted)))
             .text_size(px(12.))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.deliver_label(f).unwrap_or_else(|| t!("forwarding-any-mailbox").into())),
+                div().flex_1().min_w_0().truncate().child(
+                    self.deliver_label(f)
+                        .unwrap_or_else(|| t!("forwarding-any-mailbox").into()),
+                ),
             )
             .child(icon_el("chevrons-up-down", 12., c.muted))
             .tooltip(|w, cx| {
-                Tooltip::new(t!("forwarding-where-the-aliases-mail-arrives-any"))
-                    .build(w, cx)
+                Tooltip::new(t!("forwarding-where-the-aliases-mail-arrives-any")).build(w, cx)
             })
             .on_click(cx.listener({
                 let action = Action::DeliverMenu(f.id.clone());
                 move |this, _, w, cx| this.handle(action.clone(), w, cx)
             }));
         let sending: SharedString = if f.service.can_send() {
-            t!("forwarding-send-as-an-alias-by-choosing", mailbox = self.deliver_label(f)
-                    .unwrap_or_else(|| t!("forwarding-the-mailbox-you-write-from").into()), label = f.service.label())
+            t!(
+                "forwarding-send-as-an-alias-by-choosing",
+                mailbox = self
+                    .deliver_label(f)
+                    .unwrap_or_else(|| t!("forwarding-the-mailbox-you-write-from").into()),
+                label = f.service.label()
+            )
         } else {
-            t!("forwarding-only-relays-replies-to-mail-it", label = f.service.label())
+            t!(
+                "forwarding-only-relays-replies-to-mail-it",
+                label = f.service.label()
+            )
         }
         .into();
         let info = div()
@@ -903,7 +974,11 @@ impl MailApp {
             let mailboxes = if protected.is_empty() {
                 t!("forwarding-no-mailbox-here-receives-its-aliases").to_owned()
             } else {
-                t!("forwarding-cant-write-as-new-mail-and", aliases = protected.join(", "), count = protected.len())
+                t!(
+                    "forwarding-cant-write-as-new-mail-and",
+                    aliases = protected.join(", "),
+                    count = protected.len()
+                )
             };
             div()
                 .px_4()
@@ -975,7 +1050,12 @@ impl MailApp {
         // Stable: otherwise in the service's order.
         matching.sort_by_key(|a| !a.pinned);
         let pages = matching.len().div_ceil(ALIASES_PER_PAGE).max(1);
-        let page = self.fwd_pages.get(&f.id).copied().unwrap_or(0).min(pages - 1);
+        let page = self
+            .fwd_pages
+            .get(&f.id)
+            .copied()
+            .unwrap_or(0)
+            .min(pages - 1);
         let start = page * ALIASES_PER_PAGE;
         let end = (start + ALIASES_PER_PAGE).min(matching.len());
         let mut list = div()
@@ -998,7 +1078,11 @@ impl MailApp {
                     .text_size(px(12.))
                     .text_color(rgb(c.muted))
                     .child(icon_el(
-                        if f.aliases.is_empty() { "alias" } else { "search" },
+                        if f.aliases.is_empty() {
+                            "alias"
+                        } else {
+                            "search"
+                        },
                         18.,
                         c.muted,
                     ))
@@ -1015,7 +1099,12 @@ impl MailApp {
                 &format!("aliases-{}", f.id),
                 page,
                 pages,
-                t!("forwarding-of-aliases", first = start + 1, end = end, count = matching.len()),
+                t!(
+                    "forwarding-of-aliases",
+                    first = start + 1,
+                    end = end,
+                    count = matching.len()
+                ),
                 move |p| Action::AliasPage(id.clone(), p),
                 cx,
             ));
@@ -1055,7 +1144,12 @@ impl MailApp {
             .items_center()
             .gap_3()
             .child(side(page > 0, "first", t!("forwarding-first"), 0))
-            .child(side(page > 0, "prev", t!("forwarding-previous"), page.saturating_sub(1)))
+            .child(side(
+                page > 0,
+                "prev",
+                t!("forwarding-previous"),
+                page.saturating_sub(1),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -1063,10 +1157,25 @@ impl MailApp {
                     .justify_center()
                     .text_size(px(12.))
                     .text_color(rgb(c.muted))
-                    .child(t!("forwarding-page-of", page = page + 1, pages = pages, label = label)),
+                    .child(t!(
+                        "forwarding-page-of",
+                        page = page + 1,
+                        pages = pages,
+                        label = label
+                    )),
             )
-            .child(side(page + 1 < pages, "next", t!("forwarding-next"), page + 1))
-            .child(side(page + 1 < pages, "last", t!("forwarding-last"), pages - 1))
+            .child(side(
+                page + 1 < pages,
+                "next",
+                t!("forwarding-next"),
+                page + 1,
+            ))
+            .child(side(
+                page + 1 < pages,
+                "last",
+                t!("forwarding-last"),
+                pages - 1,
+            ))
     }
     /// The new alias form, laid out like the address it makes: a prefix
     /// (typed, suggested or random) and a domain where the service lets
@@ -1081,16 +1190,27 @@ impl MailApp {
         let prefix_ok = domain.is_none_or(|d| d.custom_prefix);
         let prefix = fwd::clean_prefix(&Self::value(&self.fwd_prefix, cx));
         let random = match self.fwd_format {
-            Some(format) => t!("forwarding-a-prefix", to_lowercase = format.label().to_lowercase()),
+            Some(format) => t!(
+                "forwarding-a-prefix",
+                to_lowercase = format.label().to_lowercase()
+            ),
             None => t!("forwarding-a-random-prefix").into(),
         };
         let preview = domain.map(|d| {
             if prefix_ok && !prefix.is_empty() {
                 t!("forwarding-creates", prefix = prefix, suffix = d.suffix)
             } else if prefix_ok {
-                t!("forwarding-creates-with", random = random, suffix = d.suffix)
+                t!(
+                    "forwarding-creates-with",
+                    random = random,
+                    suffix = d.suffix
+                )
             } else {
-                t!("forwarding-creates-with-this-domain-only-takes", random = random, suffix = d.suffix)
+                t!(
+                    "forwarding-creates-with-this-domain-only-takes",
+                    random = random,
+                    suffix = d.suffix
+                )
             }
         });
         let domain_button = div()
@@ -1114,17 +1234,11 @@ impl MailApp {
             .cursor_pointer()
             .hover(move |s| s.border_color(rgb(c.muted)))
             .text_size(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(match domain {
-                        Some(d) => d.suffix.clone(),
-                        None if loading => t!("forwarding-loading-domains").into(),
-                        None => t!("forwarding-default-domain").to_string(),
-                    }),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(match domain {
+                Some(d) => d.suffix.clone(),
+                None if loading => t!("forwarding-loading-domains").into(),
+                None => t!("forwarding-default-domain").to_string(),
+            }))
             .when_some(domain, |d, domain| {
                 d.child(self.pill(
                     domain.kind.label(),
@@ -1143,12 +1257,8 @@ impl MailApp {
                 let action = Action::DomainMenu(id.clone());
                 move |this, _, w, cx| this.handle(action.clone(), w, cx)
             }));
-        let hint = |text: String, color: u32| {
-            div()
-                .text_size(px(11.))
-                .text_color(rgb(color))
-                .child(text)
-        };
+        let hint =
+            |text: String, color: u32| div().text_size(px(11.)).text_color(rgb(color)).child(text);
         let mailbox = self
             .fwd_mailbox
             .as_ref()
@@ -1161,7 +1271,10 @@ impl MailApp {
         }
         if matches!(options, Some(Ok(o)) if !o.can_create) {
             hints = hints.child(hint(
-                t!("forwarding-wont-make-more-aliases-on-this", label = f.service.label()),
+                t!(
+                    "forwarding-wont-make-more-aliases-on-this",
+                    label = f.service.label()
+                ),
                 c.danger,
             ));
         }
@@ -1252,12 +1365,11 @@ impl MailApp {
                         .child(domain_button),
                 )
             })
-            .child(
-                div()
-                    .id("alias-note")
-                    .min_w_0()
-                    .child(field(Input::new(&self.fwd_note), c, busy)),
-            )
+            .child(div().id("alias-note").min_w_0().child(field(
+                Input::new(&self.fwd_note),
+                c,
+                busy,
+            )))
             .child(
                 div()
                     .flex()
@@ -1267,7 +1379,11 @@ impl MailApp {
                     .child(
                         self.button(
                             format!("alias-create-{id}"),
-                            if busy { t!("forwarding-creating") } else { t!("forwarding-create") },
+                            if busy {
+                                t!("forwarding-creating")
+                            } else {
+                                t!("forwarding-create")
+                            },
                             "",
                             Action::CreateAlias(id.clone()),
                             true,
@@ -1313,8 +1429,11 @@ impl MailApp {
                 Action::SetAliasEnabled(f.id.clone(), a.id.clone(), !a.enabled),
                 cx,
             )
-            .tooltip(|w, cx| Tooltip::new(t!("forwarding-forward-mail-sent-to-this-alias")).build(w, cx));
-        let details = !a.enabled || separate || !a.note.is_empty() || !a.name.is_empty() || a.is_address();
+            .tooltip(|w, cx| {
+                Tooltip::new(t!("forwarding-forward-mail-sent-to-this-alias")).build(w, cx)
+            });
+        let details =
+            !a.enabled || separate || !a.note.is_empty() || !a.name.is_empty() || a.is_address();
         let row = div()
             .id(SharedString::from(format!("alias-{key}")))
             .min_h(px(46.))
@@ -1358,9 +1477,15 @@ impl MailApp {
                                 .min_w_0()
                                 .text_size(px(12.))
                                 .text_color(rgb(c.muted))
-                                .when(!a.enabled, |d| d.child(self.pill(t!("forwarding-off"), Tone::Danger)))
-                                .when_some(a.proton_address, |d, kind| d.child(self.pill(kind.label(), Tone::Muted)))
-                                .when(separate, |d| d.child(self.pill(t!("forwarding-own-account"), Tone::Accent)))
+                                .when(!a.enabled, |d| {
+                                    d.child(self.pill(t!("forwarding-off"), Tone::Danger))
+                                })
+                                .when_some(a.proton_address, |d, kind| {
+                                    d.child(self.pill(kind.label(), Tone::Muted))
+                                })
+                                .when(separate, |d| {
+                                    d.child(self.pill(t!("forwarding-own-account"), Tone::Accent))
+                                })
                                 .when(!a.name.is_empty(), |d| {
                                     d.child(
                                         div()
@@ -1408,12 +1533,11 @@ impl MailApp {
                                 .text_color(rgb(c.muted))
                                 .child(which.label()),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(field(Input::new(&self.fwd_description), c, false)),
-                        )
+                        .child(div().flex_1().min_w_0().child(field(
+                            Input::new(&self.fwd_description),
+                            c,
+                            false,
+                        )))
                         .child(self.small_button(
                             format!("alias-note-cancel-{key}"),
                             t!("forwarding-cancel"),
@@ -1442,7 +1566,11 @@ impl MailApp {
                     } else {
                         t!("masked-email-forget-it-keeps-forwarding", email = a.email)
                     },
-                    if f.service.manages_aliases() { t!("forwarding-delete") } else { t!("masked-email-forget") },
+                    if f.service.manages_aliases() {
+                        t!("forwarding-delete")
+                    } else {
+                        t!("masked-email-forget")
+                    },
                     Action::DeleteAlias(f.id.clone(), a.id.clone()),
                     cx,
                 ))
@@ -1540,12 +1668,7 @@ impl MailApp {
 
     /// A SimpleLogin alias's reverse aliases: a search, a way to write to
     /// someone new, and the contacts, a page at a time.
-    fn reverse_panel(
-        &self,
-        f: &ForwardingAccount,
-        a: &Alias,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    fn reverse_panel(&self, f: &ForwardingAccount, a: &Alias, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         let key = format!("{}:{}", f.id, a.id);
         let adding = self.fwd_busy.contains(&format!("contact-add:{key}"));
@@ -1621,7 +1744,11 @@ impl MailApp {
                 .child(
                     self.small_button(
                         format!("reverse-add-{key}"),
-                        if adding { t!("forwarding-adding") } else { t!("forwarding-add") },
+                        if adding {
+                            t!("forwarding-adding")
+                        } else {
+                            t!("forwarding-add")
+                        },
                         "plus",
                         Action::AddContact(f.id.clone(), a.id.clone()),
                         cx,
@@ -1638,18 +1765,31 @@ impl MailApp {
             .and_then(|k| k.strip_prefix(':'))
             .and_then(|id| list.rows.iter().find(|r| r.contact.id == id));
         if let Some(row) = confirm {
-            panel = panel.child(div().child(self.confirm_strip(
-                format!("reverse-delete-{key}"),
-                t!("forwarding-delete-the-contact-its-reverse-alias", title = row.title),
-                t!("forwarding-delete"),
-                Action::DeleteContact(f.id.clone(), a.id.clone(), row.contact.id.clone()),
-                cx,
-            ).mx_0().mb_0()));
+            panel = panel.child(
+                div().child(
+                    self.confirm_strip(
+                        format!("reverse-delete-{key}"),
+                        t!(
+                            "forwarding-delete-the-contact-its-reverse-alias",
+                            title = row.title
+                        ),
+                        t!("forwarding-delete"),
+                        Action::DeleteContact(f.id.clone(), a.id.clone(), row.contact.id.clone()),
+                        cx,
+                    )
+                    .mx_0()
+                    .mb_0(),
+                ),
+            );
         }
         if list.shown.is_empty() {
             return panel.child(note(
                 if list.rows.is_empty() {
-                    t!("forwarding-none-yet-simplelogin-makes-one-for", label = f.service.label()).into()
+                    t!(
+                        "forwarding-none-yet-simplelogin-makes-one-for",
+                        label = f.service.label()
+                    )
+                    .into()
                 } else {
                     t!("forwarding-no-contact-matches").into()
                 },
@@ -1662,7 +1802,15 @@ impl MailApp {
         let end = (start + CONTACTS_PER_PAGE).min(list.shown.len());
         let total_shown = list.shown.len();
         let rows = list.shown[start..end].iter().map(|&index| {
-            self.contact_row(&key, &f.id, &a.id, index, &list.rows[index], index != list.shown[start], cx)
+            self.contact_row(
+                &key,
+                &f.id,
+                &a.id,
+                index,
+                &list.rows[index],
+                index != list.shown[start],
+                cx,
+            )
         });
         panel
             .child(
@@ -1675,19 +1823,28 @@ impl MailApp {
                     .border_color(rgb(c.border))
                     .children(rows),
             )
-        .when(pages > 1, |d| {
-            d.child(self.pager(
-                &format!("reverse-pages-{key}"),
-                page,
-                pages,
-                t!("forwarding-of-contacts", first = start + 1, end = end, total_shown = total_shown),
-                Action::ContactPage,
-                cx,
-            ).px_0())
-        })
+            .when(pages > 1, |d| {
+                d.child(
+                    self.pager(
+                        &format!("reverse-pages-{key}"),
+                        page,
+                        pages,
+                        t!(
+                            "forwarding-of-contacts",
+                            first = start + 1,
+                            end = end,
+                            total_shown = total_shown
+                        ),
+                        Action::ContactPage,
+                        cx,
+                    )
+                    .px_0(),
+                )
+            })
     }
     /// One contact, at the list's fixed row height, with how much mail it
     /// has had. Its reverse alias is never shown; it can be copied.
+    #[allow(clippy::too_many_arguments)]
     fn contact_row(
         &self,
         key: &str,
@@ -1734,7 +1891,9 @@ impl MailApp {
                             .text_size(px(11.))
                             .text_color(rgb(c.muted))
                             .child(div().min_w_0().truncate().child(row.hidden.clone()))
-                            .when(blocked, |d| d.child(self.pill(t!("forwarding-blocked"), Tone::Danger)))
+                            .when(blocked, |d| {
+                                d.child(self.pill(t!("forwarding-blocked"), Tone::Danger))
+                            })
                             .when(!row.when.is_empty(), |d| {
                                 d.child(div().flex_shrink_0().child(row.when.clone()))
                             }),
@@ -1796,7 +1955,12 @@ impl MailApp {
         self.fwd_contact_page = 0;
         self.load_reverse_aliases(id, alias, cx);
     }
-    pub(super) fn load_reverse_aliases(&mut self, id: String, alias: String, cx: &mut Context<Self>) {
+    pub(super) fn load_reverse_aliases(
+        &mut self,
+        id: String,
+        alias: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(account) = self.forwarding.iter().find(|f| f.id == id).cloned() else {
             return;
         };
@@ -1837,7 +2001,8 @@ impl MailApp {
                         } else {
                             String::new()
                         };
-                        this.fwd_contacts.insert(key, Ok(Contacts::new(list, &query)));
+                        this.fwd_contacts
+                            .insert(key, Ok(Contacts::new(list, &query)));
                     }
                     // Keep the ones already listed, and say why they weren't refreshed.
                     Err(e) if matches!(this.fwd_contacts.get(&key), Some(Ok(_))) => {
@@ -2033,7 +2198,10 @@ impl MailApp {
                             Arc::new(fwd::reverse_contacts(&this.backend.store));
                         cx.write_to_clipboard(ClipboardItem::new_string(contact.address.clone()));
                         this.notice(
-                            t!("forwarding-reverse-alias-for-ready-copied", contact = contact.contact),
+                            t!(
+                                "forwarding-reverse-alias-for-ready-copied",
+                                contact = contact.contact
+                            ),
                             false,
                             cx,
                         );
@@ -2131,7 +2299,13 @@ impl MailApp {
             cx,
         );
     }
-    pub(super) fn set_alias_pgp(&mut self, id: String, alias: String, on: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_alias_pgp(
+        &mut self,
+        id: String,
+        alias: String,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.change_alias(
             &id,
             &alias,
@@ -2143,12 +2317,12 @@ impl MailApp {
     /// The service's mailboxes (or recipients), checked where the alias
     /// forwards. An addy.io alias with none uses the default recipient.
     pub(super) fn alias_mailbox_entries(&self, id: &str, alias: &str) -> Vec<Entry> {
-        let Some((f, a)) = self.forwarding.iter().find(|f| f.id == id).and_then(|f| {
-            f.aliases
-                .iter()
-                .find(|a| a.id == alias)
-                .map(|a| (f, a))
-        }) else {
+        let Some((f, a)) = self
+            .forwarding
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.aliases.iter().find(|a| a.id == alias).map(|a| (f, a)))
+        else {
             return vec![];
         };
         let mut entries = Vec::new();
@@ -2214,7 +2388,9 @@ impl MailApp {
         id: &str,
         alias: &str,
         change: impl FnOnce(&mut Alias),
-        at_service: impl FnOnce(&Backend, &ForwardingAccount, &Alias) -> anyhow::Result<()> + Send + 'static,
+        at_service: impl FnOnce(&Backend, &ForwardingAccount, &Alias) -> anyhow::Result<()>
+        + Send
+        + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(account) = self.forwarding.iter().find(|f| f.id == id).cloned() else {
@@ -2271,7 +2447,11 @@ impl MailApp {
             Action::RefreshAliases(id.into()),
         )];
         if pass {
-            entries.push(entry(t!("forwarding-sign-in-to-proton-pass-again"), "lock", Action::PassSignIn(id.into())));
+            entries.push(entry(
+                t!("forwarding-sign-in-to-proton-pass-again"),
+                "lock",
+                Action::PassSignIn(id.into()),
+            ));
         }
         entries.extend([
             Entry::Separator,
@@ -2298,23 +2478,27 @@ impl MailApp {
             ),
             Entry::Separator,
         ];
-        entries.extend(tree::sidebar_ordered(&self.tree, &self.accounts).into_iter().map(|(_, a)| {
-            checked(
-                a.email.clone(),
-                current.as_deref() == Some(a.id.as_str()),
-                Action::SetDeliverTo(id.into(), Some(a.id.clone())),
-            )
-        }));
+        entries.extend(
+            tree::sidebar_ordered(&self.tree, &self.accounts)
+                .into_iter()
+                .map(|(_, a)| {
+                    checked(
+                        a.email.clone(),
+                        current.as_deref() == Some(a.id.as_str()),
+                        Action::SetDeliverTo(id.into(), Some(a.id.clone())),
+                    )
+                }),
+        );
         entries
     }
     /// The menu of an alias's row: what its service lets be changed.
     pub(super) fn alias_entries(&self, id: &str, alias: &str) -> Vec<Entry> {
-        let Some((f, a)) = self.forwarding.iter().find(|f| f.id == id).and_then(|f| {
-            f.aliases
-                .iter()
-                .find(|a| a.id == alias)
-                .map(|a| (f, a))
-        }) else {
+        let Some((f, a)) = self
+            .forwarding
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.aliases.iter().find(|a| a.id == alias).map(|a| (f, a)))
+        else {
             return vec![];
         };
         let show = |label: &str, display: AliasDisplay| {
@@ -2327,7 +2511,11 @@ impl MailApp {
         // One of a Proton account's own addresses: a name, on or off, and
         // deleting, as Proton's address settings; the rest is Pass's.
         let address = a.is_address();
-        let mut entries = vec![entry(t!("forwarding-copy-address"), "copy", Action::CopyText(a.email.clone()))];
+        let mut entries = vec![entry(
+            t!("forwarding-copy-address"),
+            "copy",
+            Action::CopyText(a.email.clone()),
+        )];
         if !address {
             entries.push(entry(
                 if a.note.is_empty() {
@@ -2352,7 +2540,11 @@ impl MailApp {
         }
         if f.service.can_pin() && !address {
             entries.push(entry(
-                if a.pinned { t!("forwarding-unpin") } else { t!("forwarding-pin") },
+                if a.pinned {
+                    t!("forwarding-unpin")
+                } else {
+                    t!("forwarding-pin")
+                },
                 "pin",
                 Action::SetAliasPinned(id.into(), alias.into(), !a.pinned),
             ));
@@ -2389,7 +2581,10 @@ impl MailApp {
         entries.extend([
             Entry::Separator,
             show(t!("forwarding-show-in-its-mailbox"), AliasDisplay::Included),
-            show(t!("forwarding-show-as-its-own-account"), AliasDisplay::Separate),
+            show(
+                t!("forwarding-show-as-its-own-account"),
+                AliasDisplay::Separate,
+            ),
             Entry::Separator,
             danger(
                 if !f.service.manages_aliases() {
@@ -2433,7 +2628,10 @@ impl MailApp {
     fn pass_expired_strip(&self, f: &ForwardingAccount, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         div()
-            .id(SharedString::from(format!("forwarding-pass-expired-{}", f.id)))
+            .id(SharedString::from(format!(
+                "forwarding-pass-expired-{}",
+                f.id
+            )))
             .mx_4()
             .mb_3()
             .px_3()
@@ -2478,7 +2676,12 @@ impl MailApp {
     }
     /// The next step: the password (and extra password), then whatever
     /// Proton asks for, as signing in to Proton Mail again does.
-    pub(super) fn submit_pass_sign_in(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_pass_sign_in(
+        &mut self,
+        id: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.connecting || self.fwd_busy.contains(&format!("pass:{id}")) {
             return;
         }
@@ -2506,7 +2709,9 @@ impl MailApp {
         Self::set(&self.form[PASSWORD], "", w, cx);
         Self::set(&self.fwd_pass_password, "", w, cx);
         self.fwd_pass_again = Some(id);
-        self.start_proton(None, cx, move |b, cancel| b.proton_pass_begin(&account, password, cancel));
+        self.start_proton(None, cx, move |b, cancel| {
+            b.proton_pass_begin(&account, password, cancel)
+        });
     }
     /// Keeps the Pass session just signed in for the service, lists its
     /// aliases with it, and goes back to Forwarding settings.
@@ -2524,7 +2729,9 @@ impl MailApp {
             move |b| {
                 let pass = b
                     .take_proton_pass_session(&account.proton_account)
-                    .ok_or_else(|| anyhow::anyhow!(t!("sync-proton-aliases-sign-in-to-proton-pass")))?;
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(t!("sync-proton-aliases-sign-in-to-proton-pass"))
+                    })?;
                 fwd::sign_in_to_pass_again(&b, &account, pass, &extra)
             },
             move |this, result, cx| {
@@ -2562,8 +2769,16 @@ impl MailApp {
             .and_then(|f| self.accounts.iter().find(|a| a.id == f.proton_account))
             .map(|a| a.email.clone())
             .unwrap_or_default();
-        let content = div().w_full().flex().flex_col().gap_3().child(div().text_size(px(13.)).child(email));
-        if let Some(step) = self.proton_step_view(true, cx).filter(|_| self.fwd_pass_again.as_deref() == Some(id)) {
+        let content = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_size(px(13.)).child(email));
+        if let Some(step) = self
+            .proton_step_view(true, cx)
+            .filter(|_| self.fwd_pass_again.as_deref() == Some(id))
+        {
             return content.child(step).into_any_element();
         }
         let busy = self.connecting;
@@ -2586,11 +2801,11 @@ impl MailApp {
                             .font_weight(FontWeight::MEDIUM)
                             .child(t!("forwarding-proton-pass-extra-password")),
                     )
-                    .child(
-                        div()
-                            .id("pass-sign-in-extra")
-                            .child(field(Input::new(&self.fwd_pass_password), c, busy)),
-                    )
+                    .child(div().id("pass-sign-in-extra").child(field(
+                        Input::new(&self.fwd_pass_password),
+                        c,
+                        busy,
+                    )))
                     .child(
                         div()
                             .text_size(px(11.))

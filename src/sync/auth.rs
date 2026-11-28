@@ -15,8 +15,8 @@
 //! remote image would tell it the message was opened.
 use super::mime::{Arrival, Details};
 use mail_auth::{
-    AuthenticatedMessage, DkimOutput, DkimResult, DmarcResult, DnsCache, MessageAuthenticator,
-    Mx, Negative, Parameters, RecordSet, ResolverCache, SpfOutput, SpfResult, TxtRecord,
+    AuthenticatedMessage, DkimOutput, DkimResult, DmarcResult, DnsCache, MessageAuthenticator, Mx,
+    Negative, Parameters, RecordSet, ResolverCache, SpfOutput, SpfResult, TxtRecord,
     dmarc::verify::DmarcParameters, spf::verify::SpfParameters,
 };
 use std::{
@@ -47,7 +47,9 @@ impl<K, V> Default for MapCache<K, V> {
 impl<K, V> MapCache<K, V> {
     /// The answers, also after a check panicked while holding them.
     fn map(&self) -> std::sync::MutexGuard<'_, HashMap<K, (V, Instant)>> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 impl<K: Hash + Eq, V: Clone> ResolverCache<K, V> for MapCache<K, V> {
@@ -249,20 +251,29 @@ async fn verify(
         result => Some(dkim_name(result).to_owned()),
     };
     // A passing signature with a body length (`l=`) covers only part.
-    let partly_signed = dkim.iter().any(|o| {
-        *o.result() == DkimResult::Pass && o.signature().is_some_and(|s| s.l > 0)
-    });
+    let partly_signed = dkim
+        .iter()
+        .any(|o| *o.result() == DkimResult::Pass && o.signature().is_some_and(|s| s.l > 0));
     // SPF needs the address the provider received the message from.
     let spf = match arrival.and_then(|a| a.ip.map(|ip| (a, ip))) {
         Some((a, ip)) => {
-            let helo = if a.helo.is_empty() { "unknown" } else { a.helo.as_str() };
+            let helo = if a.helo.is_empty() {
+                "unknown"
+            } else {
+                a.helo.as_str()
+            };
             Some(
                 authenticator
                     // HELO checked too (RFC 7208 §2.3): its failure counts,
                     // and with a null sender it is the identity.
                     .verify_spf(
-                        Parameters::new(SpfParameters::helo_and_mail_from(ip, helo, &a.by, return_path))
-                            .with_cache(cache),
+                        Parameters::new(SpfParameters::helo_and_mail_from(
+                            ip,
+                            helo,
+                            &a.by,
+                            return_path,
+                        ))
+                        .with_cache(cache),
                     )
                     .await,
             )
@@ -448,7 +459,9 @@ pub(crate) enum Validation {
 impl Validation {
     /// The validation of an RRset from its records' proofs: secure only if
     /// every record is; bogus if any is.
-    fn of(proofs: impl IntoIterator<Item = mail_auth::hickory_resolver::proto::dnssec::Proof>) -> Self {
+    fn of(
+        proofs: impl IntoIterator<Item = mail_auth::hickory_resolver::proto::dnssec::Proof>,
+    ) -> Self {
         use mail_auth::hickory_resolver::proto::dnssec::Proof;
         let mut all_secure = true;
         let mut any = false;
@@ -460,7 +473,11 @@ impl Validation {
                 _ => all_secure = false,
             }
         }
-        if any && all_secure { Self::Secure } else { Self::Insecure }
+        if any && all_secure {
+            Self::Secure
+        } else {
+            Self::Insecure
+        }
     }
 }
 
@@ -482,7 +499,8 @@ fn validating() -> Option<&'static mail_auth::hickory_resolver::TokioResolver> {
             options.timeout = Duration::from_secs(4);
             options.attempts = 2;
             options.validate = true;
-            let mut builder = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
+            let mut builder =
+                TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
             *builder.options_mut() = options;
             builder.build().ok()
         })
@@ -494,9 +512,13 @@ fn validating() -> Option<&'static mail_auth::hickory_resolver::TokioResolver> {
 async fn validated_lookup(
     name: &str,
     kind: mail_auth::hickory_resolver::proto::rr::RecordType,
-) -> anyhow::Result<(Vec<mail_auth::hickory_resolver::proto::rr::RData>, Validation)> {
+) -> anyhow::Result<(
+    Vec<mail_auth::hickory_resolver::proto::rr::RData>,
+    Validation,
+)> {
     use mail_auth::hickory_resolver::net::{DnsError, NetError};
-    let resolver = validating().ok_or_else(|| anyhow::anyhow!(t!("sync-auth-dns-isnt-available")))?;
+    let resolver =
+        validating().ok_or_else(|| anyhow::anyhow!(t!("sync-auth-dns-isnt-available")))?;
     match resolver.lookup(name, kind).await {
         Ok(found) => {
             let records: Vec<_> = found
@@ -508,14 +530,19 @@ async fn validated_lookup(
             if validation == Validation::Bogus {
                 return Ok((Vec::new(), Validation::Bogus));
             }
-            Ok((records.into_iter().map(|r| r.data.clone()).collect(), validation))
+            Ok((
+                records.into_iter().map(|r| r.data.clone()).collect(),
+                validation,
+            ))
         }
         Err(NetError::Dns(DnsError::DnssecBogus)) => Ok((Vec::new(), Validation::Bogus)),
         Err(NetError::Dns(DnsError::Nsec { proof, .. })) => {
             // A proof that there are none: secure or not, as proven.
             Ok((Vec::new(), Validation::of([proof])))
         }
-        Err(e) if e.is_no_records_found() || e.is_nx_domain() => Ok((Vec::new(), Validation::Insecure)),
+        Err(e) if e.is_no_records_found() || e.is_nx_domain() => {
+            Ok((Vec::new(), Validation::Insecure))
+        }
         Err(e) => anyhow::bail!("{e}"),
     }
 }
@@ -635,9 +662,11 @@ pub(crate) fn dane(domain: &str) -> anyhow::Result<bool> {
                 let records: Vec<_> = found.iter().filter_map(tlsa_of).collect();
                 match dane_state(&records, validation) {
                     DaneState::Usable => any = true,
-                    DaneState::Bogus => anyhow::bail!(
-                        t!("sync-auth-s-dane-records-fail-dnssec-validation", host = host, domain = domain)
-                    ),
+                    DaneState::Bogus => anyhow::bail!(t!(
+                        "sync-auth-s-dane-records-fail-dnssec-validation",
+                        host = host,
+                        domain = domain
+                    )),
                     DaneState::None => {}
                 }
             }
@@ -681,7 +710,10 @@ pub(crate) fn dns_keys(keys: Vec<Vec<u8>>, validation: Validation) -> DnsKeys {
 fn hashed_name(email: &str, label: &str) -> anyhow::Result<String> {
     use anyhow::Context as _;
     use sha2::Digest as _;
-    let (local, domain) = email.trim().rsplit_once('@').with_context(|| t!("sync-auth-not-an-address"))?;
+    let (local, domain) = email
+        .trim()
+        .rsplit_once('@')
+        .with_context(|| t!("sync-auth-not-an-address"))?;
     let hash = sha2::Sha256::digest(local.as_bytes());
     let hex: String = hash[..28].iter().map(|b| format!("{b:02x}")).collect();
     Ok(format!("{hex}.{label}.{}.", domain.trim_end_matches('.')))
@@ -832,7 +864,10 @@ fn srv_order(
     let mut out = Vec::with_capacity(records.len());
     while !records.is_empty() {
         let priority = records[0].0;
-        let end = records.iter().position(|r| r.0 != priority).unwrap_or(records.len());
+        let end = records
+            .iter()
+            .position(|r| r.0 != priority)
+            .unwrap_or(records.len());
         let mut group: Vec<_> = records.drain(..end).collect();
         // Zero weights first, so they have a small chance (RFC 2782).
         group.sort_by_key(|r| r.1 != 0);
@@ -958,23 +993,48 @@ mod tests {
     /// any is, else insecure (indeterminate counts as insecure).
     #[test]
     fn dnssec_proofs_map_to_secure_insecure_and_bogus() {
-        assert_eq!(Validation::of([Proof::Secure, Proof::Secure]), Validation::Secure);
-        assert_eq!(Validation::of([Proof::Secure, Proof::Insecure]), Validation::Insecure);
+        assert_eq!(
+            Validation::of([Proof::Secure, Proof::Secure]),
+            Validation::Secure
+        );
+        assert_eq!(
+            Validation::of([Proof::Secure, Proof::Insecure]),
+            Validation::Insecure
+        );
         assert_eq!(Validation::of([Proof::Indeterminate]), Validation::Insecure);
-        assert_eq!(Validation::of([Proof::Secure, Proof::Bogus]), Validation::Bogus);
+        assert_eq!(
+            Validation::of([Proof::Secure, Proof::Bogus]),
+            Validation::Bogus
+        );
         assert_eq!(Validation::of([]), Validation::Insecure);
         // DNS-published keys: marked validated only when secure, and none
         // at all from a bogus answer.
         let key = vec![vec![1u8, 2, 3]];
-        assert_eq!(dns_keys(key.clone(), Validation::Secure), DnsKeys { keys: key.clone(), dnssec_validated: true });
-        assert_eq!(dns_keys(key.clone(), Validation::Insecure), DnsKeys { keys: key.clone(), dnssec_validated: false });
+        assert_eq!(
+            dns_keys(key.clone(), Validation::Secure),
+            DnsKeys {
+                keys: key.clone(),
+                dnssec_validated: true
+            }
+        );
+        assert_eq!(
+            dns_keys(key.clone(), Validation::Insecure),
+            DnsKeys {
+                keys: key.clone(),
+                dnssec_validated: false
+            }
+        );
         assert_eq!(dns_keys(key, Validation::Bogus), DnsKeys::default());
         // RFC 7929 §3 and RFC 8162 §3.1's owner names.
         assert_eq!(
             hashed_name("hugh@example.com", "_openpgpkey").unwrap(),
             "c93f1e400f26708f98cb19d936620da35eec8f72e57f9eec01c1afd6._openpgpkey.example.com."
         );
-        assert!(hashed_name("hugh@example.com", "_smimecert").unwrap().ends_with("._smimecert.example.com."));
+        assert!(
+            hashed_name("hugh@example.com", "_smimecert")
+                .unwrap()
+                .ends_with("._smimecert.example.com.")
+        );
     }
 
     /// RFC 7672 §3.1 and RFC 6698 §2.1: only usages SMTP uses, known
@@ -982,7 +1042,11 @@ mod tests {
     /// count as none (§2.2), bogus ones refuse delivery (§2.1.1).
     #[test]
     fn tlsa_records_are_checked_for_smtp() {
-        let t = |usage, selector, matching| Tlsa { usage, selector, matching };
+        let t = |usage, selector, matching| Tlsa {
+            usage,
+            selector,
+            matching,
+        };
         assert!(t(3, 1, 1).usable(32));
         assert!(t(2, 0, 2).usable(64));
         assert!(t(3, 0, 0).usable(800));
@@ -1013,8 +1077,14 @@ mod tests {
             (10, vec!["mx1.example.com.".to_owned()]),
             (10, vec!["MX2.example.com".to_owned()]),
         ];
-        assert_eq!(dane_hosts("example.com", &mx), Some(vec!["mx1.example.com".into(), "mx2.example.com".into()]));
-        assert_eq!(dane_hosts("example.com", &[]), Some(vec!["example.com".into()]));
+        assert_eq!(
+            dane_hosts("example.com", &mx),
+            Some(vec!["mx1.example.com".into(), "mx2.example.com".into()])
+        );
+        assert_eq!(
+            dane_hosts("example.com", &[]),
+            Some(vec!["example.com".into()])
+        );
         assert_eq!(dane_hosts("example.com", &[(0, vec![".".into()])]), None);
     }
 
@@ -1026,7 +1096,10 @@ mod tests {
         let options = mail_auth::hickory_resolver::config::ResolverOpts::default();
         assert!(!options.validate);
         if let Ok((_, system)) = mail_auth::hickory_resolver::system_conf::read_system_conf() {
-            assert!(!system.validate, "the system configuration turns validation on");
+            assert!(
+                !system.validate,
+                "the system configuration turns validation on"
+            );
         }
     }
 
@@ -1040,7 +1113,10 @@ mod tests {
         assert_eq!(dane("gmail.com").ok(), Some(false));
         // Bogus: refused, whether found so here or by a validating resolver
         // upstream (which answers SERVFAIL).
-        assert!(dane("dnssec-failed.org").is_err(), "bogus records refuse delivery");
+        assert!(
+            dane("dnssec-failed.org").is_err(),
+            "bogus records refuse delivery"
+        );
     }
 
     #[test]
@@ -1172,13 +1248,26 @@ mod tests {
         let cache = bank_dns();
         let check = |raw: &str| {
             let message = AuthenticatedMessage::parse(raw.as_bytes()).unwrap();
-            runtime.block_on(unsubscribe_signature(&authenticator, &cache, &message, raw.as_bytes()))
+            runtime.block_on(unsubscribe_signature(
+                &authenticator,
+                &cache,
+                &message,
+                raw.as_bytes(),
+            ))
         };
         let message = "From: Bank News <news@mail.bank.example>\r\nSubject: News\r\nList-Unsubscribe: <https://bank.example/u/1>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\nHello.\r\n";
-        let all = ["From", "Subject", "List-Unsubscribe", "List-Unsubscribe-Post"];
+        let all = [
+            "From",
+            "Subject",
+            "List-Unsubscribe",
+            "List-Unsubscribe-Post",
+        ];
         assert_eq!(
             check(&sign(message, &all)),
-            Some(SignedUnsubscribe { header: "<https://bank.example/u/1>".into(), one_click: true })
+            Some(SignedUnsubscribe {
+                header: "<https://bank.example/u/1>".into(),
+                one_click: true
+            })
         );
         // The header signed, but not the request for one click.
         assert_eq!(
@@ -1188,7 +1277,8 @@ mod tests {
         // Signed, but the header isn't among what was signed.
         assert_eq!(check(&sign(message, &["From", "Subject"])), None);
         // A header changed after signing (as a forger replaying it would).
-        let replaced = sign(message, &all).replace("https://bank.example/u/1", "https://evil.example/u");
+        let replaced =
+            sign(message, &all).replace("https://bank.example/u/1", "https://evil.example/u");
         assert_eq!(check(&replaced), None);
         // A valid signature from a domain other than the From address's.
         let other = message.replace("news@mail.bank.example", "news@news.example");
@@ -1244,7 +1334,10 @@ mod tests {
         let a = age(backdated.as_bytes()).unwrap();
         assert!((3500..3700).contains(&a), "{a}");
         // Only a Date: nothing says how old it is.
-        assert_eq!(age(b"Date: Mon, 1 Jan 2001 00:00:00 +0000\r\nFrom: a@b.example\r\n\r\nHi\r\n"), None);
+        assert_eq!(
+            age(b"Date: Mon, 1 Jan 2001 00:00:00 +0000\r\nFrom: a@b.example\r\n\r\nHi\r\n"),
+            None
+        );
     }
 
     #[test]

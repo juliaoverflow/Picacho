@@ -77,10 +77,29 @@ pub fn might_be_code(subject: &str, preview: &str) -> bool {
 
 /// Codes that aren't for signing in: a place's, a shop's, a program's.
 const OTHER_CODES: &[&str] = &[
-    "zip code", "postal code", "post code", "postcode", "area code", "country code", "promo code",
-    "promotional code", "discount code", "coupon code", "gift code", "offer code", "voucher code",
-    "referral code", "source code", "dress code", "error code", "status code", "tracking code",
-    "product code", "qr code", "bar code", "barcode",
+    "zip code",
+    "postal code",
+    "post code",
+    "postcode",
+    "area code",
+    "country code",
+    "promo code",
+    "promotional code",
+    "discount code",
+    "coupon code",
+    "gift code",
+    "offer code",
+    "voucher code",
+    "referral code",
+    "source code",
+    "dress code",
+    "error code",
+    "status code",
+    "tracking code",
+    "product code",
+    "qr code",
+    "bar code",
+    "barcode",
 ];
 
 /// Any of `OTHER_CODES`, however written.
@@ -151,32 +170,80 @@ mod tests {
 
     #[test]
     fn codes_by_rule() {
-        assert!(code_by_rule("Your verification code", "Your code is 482913. It expires in 10 minutes."));
-        assert!(code_by_rule("Sign in to Example", "Your sign-in code is 731 204."));
+        assert!(code_by_rule(
+            "Your verification code",
+            "Your code is 482913. It expires in 10 minutes."
+        ));
+        assert!(code_by_rule(
+            "Sign in to Example",
+            "Your sign-in code is 731 204."
+        ));
         assert!(code_by_rule("Tu código de verificación", "Código: 552190"));
         // A promotion's code, and a code with nothing shaped like one.
-        assert!(!code_by_rule("20% off this weekend", "Use code SAVE20 at checkout"));
-        assert!(!code_by_rule("Your discount code", "Code SAVE2024 - offer expires Sunday"));
+        assert!(!code_by_rule(
+            "20% off this weekend",
+            "Use code SAVE20 at checkout"
+        ));
+        assert!(!code_by_rule(
+            "Your discount code",
+            "Code SAVE2024 - offer expires Sunday"
+        ));
         // A code word and a number, but not one code: a job alert.
-        assert!(!code_by_rule("12 new jobs near you", "Sign in to see jobs in zip code 85140.\nApply by Nov 30"));
-        assert!(!code_by_rule("Security alert", "Someone signed in to your account.\nIf this was you, there's nothing to do. Reference 4821 9930."));
-        assert!(!code_by_rule("Verify your email", "Click the link to verify your address."));
+        assert!(!code_by_rule(
+            "12 new jobs near you",
+            "Sign in to see jobs in zip code 85140.\nApply by Nov 30"
+        ));
+        assert!(!code_by_rule(
+            "Security alert",
+            "Someone signed in to your account.\nIf this was you, there's nothing to do. Reference 4821 9930."
+        ));
+        assert!(!code_by_rule(
+            "Verify your email",
+            "Click the link to verify your address."
+        ));
         assert!(might_be_code("Your one-time passcode", ""));
         assert!(!might_be_code("Weekly report", "Numbers for the week"));
     }
 
     #[test]
     fn package_updates_by_rule() {
-        assert!(package_by_rule("Your package has been delivered", "", "shop@example.com"));
-        assert!(package_by_rule("Shipped: \"Kettle\"", "Your package is on the way", "ship-confirm@amazon.com"));
-        assert!(!package_by_rule("Free shipping this weekend", "Shop now", "news@shop.example"));
+        assert!(package_by_rule(
+            "Your package has been delivered",
+            "",
+            "shop@example.com"
+        ));
+        assert!(package_by_rule(
+            "Shipped: \"Kettle\"",
+            "Your package is on the way",
+            "ship-confirm@amazon.com"
+        ));
+        assert!(!package_by_rule(
+            "Free shipping this weekend",
+            "Shop now",
+            "news@shop.example"
+        ));
     }
 
     #[test]
     fn receipts_by_rule() {
-        assert!(receipt_by_rule("Your receipt from Example Store.", "", "Example Store", "receipts@store.example"));
-        assert!(receipt_by_rule("Order #58201946 confirmed", "", "Shop", "orders@shop.example"));
-        assert!(!receipt_by_rule("Your order is ready to ship", "", "Shop", "orders@shop.example"));
+        assert!(receipt_by_rule(
+            "Your receipt from Example Store.",
+            "",
+            "Example Store",
+            "receipts@store.example"
+        ));
+        assert!(receipt_by_rule(
+            "Order #58201946 confirmed",
+            "",
+            "Shop",
+            "orders@shop.example"
+        ));
+        assert!(!receipt_by_rule(
+            "Your order is ready to ship",
+            "",
+            "Shop",
+            "orders@shop.example"
+        ));
         assert!(!receipt_by_rule(
             "We've received your payment",
             "",

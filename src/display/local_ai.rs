@@ -23,13 +23,19 @@ pub(super) struct Inferred<K, V> {
 }
 impl<K, V> Default for Inferred<K, V> {
     fn default() -> Self {
-        Self { found: HashMap::new(), running: HashMap::new() }
+        Self {
+            found: HashMap::new(),
+            running: HashMap::new(),
+        }
     }
 }
 impl<K: PartialEq + Clone, V> Inferred<K, V> {
     /// What was found in message `id` from `key`.
     pub(super) fn get(&self, id: &str, key: &K) -> Option<Rc<V>> {
-        self.found.get(id).filter(|(k, _)| k == key).map(|(_, v)| v.clone())
+        self.found
+            .get(id)
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
     }
     /// Notes that the model starts on message `id` from `key`: false where
     /// it already is.
@@ -148,7 +154,12 @@ impl MailApp {
         // no message id has.
         let id = format!("\0text\0{text}");
         let key = (text.len(), 0);
-        let cached = self.otp_found.borrow().get(&id).filter(|(k, _)| *k == key).map(|(_, c)| c.clone());
+        let cached = self
+            .otp_found
+            .borrow()
+            .get(&id)
+            .filter(|(k, _)| *k == key)
+            .map(|(_, c)| c.clone());
         let codes = cached.unwrap_or_else(|| {
             let codes = Rc::new(detector.codes(text, ""));
             let mut found = self.otp_found.borrow_mut();
@@ -182,12 +193,21 @@ impl MailApp {
         let shown = self.codes_shown.contains(&m.id);
         let toggle = self.link(
             "codes-toggle",
-            if shown { t!("local-ai-hide-code") } else { t!("local-ai-show-code") },
+            if shown {
+                t!("local-ai-hide-code")
+            } else {
+                t!("local-ai-show-code")
+            },
             Action::ShowCodes(m.id.clone(), !shown),
             cx,
         );
         // Copies without showing it.
-        let copy = self.link("codes-copy", t!("local-ai-copy-code"), Action::CopyCode(m.id.clone()), cx);
+        let copy = self.link(
+            "codes-copy",
+            t!("local-ai-copy-code"),
+            Action::CopyCode(m.id.clone()),
+            cx,
+        );
         Some(
             self.banner(
                 "codes-banner",
@@ -280,13 +300,21 @@ impl MailApp {
     /// a message it hasn't read.
     pub(super) fn smart_replies(&self, m: &Mail) -> Rc<replies::Suggestions> {
         match self.replies_wanted(m) {
-            Some((_, key)) => self.replies_found.borrow().get(&m.id, &key).unwrap_or_default(),
+            Some((_, key)) => self
+                .replies_found
+                .borrow()
+                .get(&m.id, &key)
+                .unwrap_or_default(),
             None => Rc::default(),
         }
     }
     /// `smart_replies`, starting the model off the window's thread where it
     /// hasn't read `m` yet: the suggestions appear once it has.
-    pub(super) fn smart_replies_for(&self, m: &Mail, cx: &Context<Self>) -> Rc<replies::Suggestions> {
+    pub(super) fn smart_replies_for(
+        &self,
+        m: &Mail,
+        cx: &Context<Self>,
+    ) -> Rc<replies::Suggestions> {
         let Some((model, key)) = self.replies_wanted(m) else {
             return Rc::default();
         };
@@ -302,8 +330,20 @@ impl MailApp {
         let history = self.reply_history.clone();
         self.infer(
             cx,
-            move || model.suggest(&subject, &body, &history, replies::fallback_language(), replies::MAX_SUGGESTIONS),
-            move |this, found| this.replies_found.borrow_mut().finish(&id, key, found.unwrap_or_default()),
+            move || {
+                model.suggest(
+                    &subject,
+                    &body,
+                    &history,
+                    replies::fallback_language(),
+                    replies::MAX_SUGGESTIONS,
+                )
+            },
+            move |this, found| {
+                this.replies_found
+                    .borrow_mut()
+                    .finish(&id, key, found.unwrap_or_default())
+            },
         );
         Rc::default()
     }
@@ -321,7 +361,10 @@ impl MailApp {
             return None;
         }
         let body = m.body.as_deref().unwrap_or(&m.snippet);
-        Some((model.clone(), (m.subject.len(), body.len(), self.reply_history_rev)))
+        Some((
+            model.clone(),
+            (m.subject.len(), body.len(), self.reply_history_rev),
+        ))
     }
 
     /// Runs a model's `work` off the window's thread, then `done` with what
@@ -334,10 +377,12 @@ impl MailApp {
         done: impl FnOnce(&mut Self, Option<T>) -> bool + 'static,
     ) {
         cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_executor()
-                .spawn(async move { std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok() })
-                .await;
+            let found =
+                cx.background_executor()
+                    .spawn(async move {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok()
+                    })
+                    .await;
             let _ = this.update(cx, |this, cx| {
                 if done(this, found) {
                     cx.notify();
@@ -396,7 +441,7 @@ impl MailApp {
             return;
         }
         let _ = local_ai::remove_stale(&self.backend.store);
-        if local_ai::REPLIES.is_installed(&self.backend.store) {
+        if local_ai::on_disk(&self.backend.store).has(&local_ai::REPLIES) {
             self.load_replies(cx);
         } else {
             self.install_replies(cx);
@@ -470,7 +515,7 @@ impl MailApp {
         }
         // An earlier version of the model is replaced, not kept beside it.
         let _ = local_ai::remove_stale(&self.backend.store);
-        if local_ai::OTP.is_installed(&self.backend.store) {
+        if local_ai::on_disk(&self.backend.store).has(&local_ai::OTP) {
             self.load_otp(cx);
         } else {
             self.install_otp(cx);
@@ -524,7 +569,9 @@ impl MailApp {
     pub(super) fn follow_download(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(100)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
                 let busy = this
                     .update(cx, |this, cx| {
                         cx.notify();
@@ -548,7 +595,7 @@ impl MailApp {
             return;
         }
         let _ = local_ai::remove_stale(&self.backend.store);
-        if local_ai::WHEN.is_installed(&self.backend.store) {
+        if local_ai::on_disk(&self.backend.store).has(&local_ai::WHEN) {
             self.load_when(cx);
         } else {
             self.install_when(cx);
@@ -612,7 +659,7 @@ impl MailApp {
             return;
         }
         let _ = local_ai::remove_stale(&self.backend.store);
-        if local_ai::PARCEL.is_installed(&self.backend.store) {
+        if local_ai::on_disk(&self.backend.store).has(&local_ai::PARCEL) {
             self.load_parcels(cx);
         } else {
             self.install_parcels(cx);
@@ -665,9 +712,10 @@ impl MailApp {
     pub(super) fn set_find_parcels(&mut self, on: bool, cx: &mut Context<Self>) {
         let on = on && self.local_ai;
         self.find_parcels = on;
-        self.backend
-            .store
-            .set_preference_soon(local_ai::PARCEL_PREFERENCE, if on { "true" } else { "false" });
+        self.backend.store.set_preference_soon(
+            local_ai::PARCEL_PREFERENCE,
+            if on { "true" } else { "false" },
+        );
         if on {
             self.start_parcels(cx);
         } else {
@@ -742,7 +790,10 @@ impl MailApp {
         }
         match model.remove(&self.backend.store) {
             Ok(()) => self.notice(
-                t!("local-ai-deleted-the", to_lowercase = model.label.to_lowercase()),
+                t!(
+                    "local-ai-deleted-the",
+                    to_lowercase = model.label.to_lowercase()
+                ),
                 false,
                 cx,
             ),
@@ -876,7 +927,10 @@ impl MailApp {
             ))
             .row(feature(
                 t!("local-ai-understand-typed-dates"),
-                &t!("local-ai-type-when-to-snooze-a-message", size = mb(local_ai::WHEN.size)),
+                &t!(
+                    "local-ai-type-when-to-snooze-a-message",
+                    size = mb(local_ai::WHEN.size)
+                ),
                 "local-ai-when",
                 self.understand_dates,
                 Action::SetUnderstandDates(self.local_ai && !self.understand_dates),
@@ -886,7 +940,10 @@ impl MailApp {
             ))
             .row(feature(
                 t!("local-ai-find-tracking-numbers"),
-                &t!("local-ai-confirm-the-tracking-numbers-found-in", size = mb(local_ai::PARCEL.size)),
+                &t!(
+                    "local-ai-confirm-the-tracking-numbers-found-in",
+                    size = mb(local_ai::PARCEL.size)
+                ),
                 "local-ai-parcel",
                 self.find_parcels,
                 Action::SetFindParcels(self.local_ai && !self.find_parcels),
@@ -896,7 +953,10 @@ impl MailApp {
             ))
             .row(feature(
                 t!("local-ai-suggest-replies"),
-                &t!("local-ai-offer-a-few-short-replies-under", size = mb(local_ai::REPLIES.size)),
+                &t!(
+                    "local-ai-offer-a-few-short-replies-under",
+                    size = mb(local_ai::REPLIES.size)
+                ),
                 "local-ai-replies",
                 self.suggest_replies,
                 Action::SetSuggestReplies(self.local_ai && !self.suggest_replies),
@@ -950,7 +1010,10 @@ impl MailApp {
                         .child(div().flex_1().min_w_0().child(if hidden == 0 {
                             t!("local-ai-picacho-remembers-which-suggested-replies-you").to_owned()
                         } else {
-                            t!("local-ai-picacho-remembers-which-suggested-replies-you-2", hidden = hidden)
+                            t!(
+                                "local-ai-picacho-remembers-which-suggested-replies-you-2",
+                                hidden = hidden
+                            )
                         }))
                         .child(self.link(
                             "local-ai-replies-forget",
@@ -960,7 +1023,7 @@ impl MailApp {
                         )),
                 )
             });
-        let total = local_ai::installed_size(&self.backend.store);
+        let total = local_ai::on_disk(&self.backend.store).total;
         self.settings_column()
             .child(self.settings_group(
                 t!("local-ai-local-ai"),
@@ -1020,7 +1083,7 @@ impl MailApp {
     ) -> AnyElement {
         let c = self.colors();
         let store = &self.backend.store;
-        let installed = model.is_installed(store);
+        let installed = local_ai::on_disk(store).has(model);
         let downloading = self.model_downloading(model);
         let status: AnyElement = if downloading {
             let fraction = self.model_fraction(model);
@@ -1061,10 +1124,17 @@ impl MailApp {
             if fraction >= 1. {
                 t!("local-ai-installing").to_owned()
             } else {
-                t!("local-ai-downloading-of", percent = format!("{:.0}", fraction * 100.), size = mb(model.size))
+                t!(
+                    "local-ai-downloading-of",
+                    percent = format!("{:.0}", fraction * 100.),
+                    size = mb(model.size)
+                )
             }
         } else if installed {
-            t!("local-ai-installed", size = mb(model.installed_size(store)))
+            t!(
+                "local-ai-installed",
+                size = mb(local_ai::on_disk(store).size(model))
+            )
         } else {
             t!("local-ai-not-installed-download", size = mb(model.size))
         };
@@ -1092,12 +1162,11 @@ impl MailApp {
                             .font_weight(FontWeight::MEDIUM)
                             .child(model.label),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(c.muted))
-                            .child(t!("local-ai-used-by", detail = detail, features = model.features.join(", "))),
-                    ),
+                    .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
+                        "local-ai-used-by",
+                        detail = detail,
+                        features = model.features.join(", ")
+                    ))),
             )
             .when(installed && !downloading, |d| {
                 d.child(
@@ -1130,14 +1199,16 @@ impl MailApp {
                 div()
                     .text_size(px(14.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(t!("local-ai-delete-the", model = model.label.to_lowercase(), size = mb(model.installed_size(&self.backend.store)))),
+                    .child(t!(
+                        "local-ai-delete-the",
+                        model = model.label.to_lowercase(),
+                        size = mb(local_ai::on_disk(&self.backend.store).size(model))
+                    )),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(c.muted))
-                    .child(t!("local-ai-deleting-it-turns-off-these-features", count = features.len())),
-            )
+            .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
+                "local-ai-deleting-it-turns-off-these-features",
+                count = features.len()
+            )))
             .children(features.into_iter().map(|f| {
                 div()
                     .flex()
@@ -1190,5 +1261,8 @@ impl MailApp {
 
 /// Megabytes, as Settings shows sizes.
 fn mb(bytes: u64) -> String {
-    t!("local-ai-mb", mb = format!("{:.1}", bytes as f64 / 1_000_000.))
+    t!(
+        "local-ai-mb",
+        mb = format!("{:.1}", bytes as f64 / 1_000_000.)
+    )
 }

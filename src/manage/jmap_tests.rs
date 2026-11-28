@@ -174,7 +174,11 @@ impl Server {
         })
     }
     fn object_limit(&self) -> usize {
-        if self.max_objects == 0 { 100 } else { self.max_objects }
+        if self.max_objects == 0 {
+            100
+        } else {
+            self.max_objects
+        }
     }
     /// RFC 8620 §5.1, §5.3: a call naming more objects than the session
     /// allows is refused.
@@ -210,7 +214,11 @@ impl Server {
     }
     fn ids_in(text: Option<String>) -> Value {
         match text {
-            Some(t) => json!(t.split_whitespace().map(|i| i.trim_matches(['<', '>'])).collect::<Vec<_>>()),
+            Some(t) => json!(
+                t.split_whitespace()
+                    .map(|i| i.trim_matches(['<', '>']))
+                    .collect::<Vec<_>>()
+            ),
             None => Value::Null,
         }
     }
@@ -321,7 +329,9 @@ impl Server {
         let state = self.state.to_string();
         match name {
             "Mailbox/set" => {
-                let boxes = self.boxes.get_or_insert_with(|| Self::mailboxes().as_array().unwrap().clone());
+                let boxes = self
+                    .boxes
+                    .get_or_insert_with(|| Self::mailboxes().as_array().unwrap().clone());
                 let mut out = json!({ "updated": {}, "created": {}, "destroyed": [] });
                 for (key, props) in args["create"].as_object().into_iter().flatten() {
                     let id = format!("box{}", boxes.len());
@@ -331,7 +341,10 @@ impl Server {
                     out["created"][key] = json!({ "id": id });
                 }
                 for (id, patch) in args["update"].as_object().into_iter().flatten() {
-                    let rights = boxes.iter().find(|m| m["id"] == id.as_str()).map(|m| m["myRights"].clone());
+                    let rights = boxes
+                        .iter()
+                        .find(|m| m["id"] == id.as_str())
+                        .map(|m| m["myRights"].clone());
                     if rights.as_ref().is_some_and(|r| r["mayRename"] == false) {
                         out["notUpdated"][id] = json!({ "type": "forbidden" });
                         continue;
@@ -354,16 +367,26 @@ impl Server {
                     for e in &mut self.emails {
                         e.mailboxes.retain(|m| *m != id);
                     }
-                    self.boxes.as_mut().unwrap().retain(|m| m["id"] != id.as_str());
+                    self.boxes
+                        .as_mut()
+                        .unwrap()
+                        .retain(|m| m["id"] != id.as_str());
                     out["destroyed"].as_array_mut().unwrap().push(json!(id));
                 }
                 vec![(name.into(), out)]
             }
             "Mailbox/query" => {
-                let all = self.boxes.clone().unwrap_or_else(|| Self::mailboxes().as_array().unwrap().clone());
+                let all = self
+                    .boxes
+                    .clone()
+                    .unwrap_or_else(|| Self::mailboxes().as_array().unwrap().clone());
                 let ids: Vec<&Value> = all
                     .iter()
-                    .filter(|m| args["filter"]["isSubscribed"].as_bool().is_none_or(|on| m["isSubscribed"].as_bool().unwrap_or(true) == on))
+                    .filter(|m| {
+                        args["filter"]["isSubscribed"]
+                            .as_bool()
+                            .is_none_or(|on| m["isSubscribed"].as_bool().unwrap_or(true) == on)
+                    })
                     .map(|m| &m["id"])
                     .collect();
                 vec![(name.into(), json!({ "ids": ids, "queryState": "mq1" }))]
@@ -554,25 +577,42 @@ impl Server {
                 vec![(name.into(), json!({ "created": created }))]
             }
             "Identity/get" => {
-                let all = vec![json!({ "id": "id1", "name": "QA", "email": "qa@example.com",
+                let all = vec![
+                    json!({ "id": "id1", "name": "QA", "email": "qa@example.com",
                     "replyTo": [{ "name": "QA desk", "email": "desk@example.com" }],
-                    "bcc": null, "textSignature": "-- \nQA", "htmlSignature": "<p>QA</p>" })];
+                    "bcc": null, "textSignature": "-- \nQA", "htmlSignature": "<p>QA</p>" }),
+                ];
                 let mut all = all;
                 all.extend(self.extra_identities.iter().cloned());
                 let list: Vec<Value> = match ids_of(args) {
-                    Some(ids) => all.into_iter().filter(|i| ids.iter().any(|w| i["id"] == w.as_str())).collect(),
+                    Some(ids) => all
+                        .into_iter()
+                        .filter(|i| ids.iter().any(|w| i["id"] == w.as_str()))
+                        .collect(),
                     None => all,
                 };
-                vec![(name.into(), json!({ "list": list, "state": format!("i{}", self.extra_identities.len()) }))]
+                vec![(
+                    name.into(),
+                    json!({ "list": list, "state": format!("i{}", self.extra_identities.len()) }),
+                )]
             }
             "Identity/changes" => {
-                let since: usize = args["sinceState"].as_str().unwrap().trim_start_matches('i').parse().unwrap_or(0);
-                let created: Vec<&Value> = self.extra_identities[since.min(self.extra_identities.len())..]
+                let since: usize = args["sinceState"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches('i')
+                    .parse()
+                    .unwrap_or(0);
+                let created: Vec<&Value> = self.extra_identities
+                    [since.min(self.extra_identities.len())..]
                     .iter()
                     .map(|i| &i["id"])
                     .collect();
-                vec![(name.into(), json!({ "oldState": format!("i{since}"), "newState": format!("i{}", self.extra_identities.len()),
-                    "hasMoreChanges": false, "created": created, "updated": [], "destroyed": [] }))]
+                vec![(
+                    name.into(),
+                    json!({ "oldState": format!("i{since}"), "newState": format!("i{}", self.extra_identities.len()),
+                    "hasMoreChanges": false, "created": created, "updated": [], "destroyed": [] }),
+                )]
             }
             "Calendar/get" => vec![(
                 name.into(),
@@ -581,7 +621,11 @@ impl Server {
                 ], "state": "c" }),
             )],
             "CalendarEvent/query" => {
-                let ids: Vec<&str> = self.events.iter().filter_map(|e| e["id"].as_str()).collect();
+                let ids: Vec<&str> = self
+                    .events
+                    .iter()
+                    .filter_map(|e| e["id"].as_str())
+                    .collect();
                 let total = ids.len();
                 // Paged as asked, never more than the server's own limit.
                 let from = args["position"].as_u64().unwrap_or(0) as usize;
@@ -593,17 +637,33 @@ impl Server {
                 vec![(name.into(), json!({ "ids": page, "total": total }))]
             }
             "CalendarEvent/changes" | "ContactCard/changes" if self.dav_changes => {
-                let kind = if name.starts_with("Calendar") { 'e' } else { 'k' };
-                let since: u64 = args["sinceState"].as_str().unwrap().trim_start_matches(kind).parse().unwrap_or(0);
+                let kind = if name.starts_with("Calendar") {
+                    'e'
+                } else {
+                    'k'
+                };
+                let since: u64 = args["sinceState"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches(kind)
+                    .parse()
+                    .unwrap_or(0);
                 let mut updated = Vec::new();
                 let mut destroyed = Vec::new();
                 for (state, k, id, gone) in &self.dav_log {
                     if *k == kind && *state > since {
-                        if *gone { destroyed.push(id.clone()) } else { updated.push(id.clone()) }
+                        if *gone {
+                            destroyed.push(id.clone())
+                        } else {
+                            updated.push(id.clone())
+                        }
                     }
                 }
-                vec![(name.into(), json!({ "created": [], "updated": updated, "destroyed": destroyed,
-                    "newState": format!("{kind}{}", self.dav_state), "hasMoreChanges": false }))]
+                vec![(
+                    name.into(),
+                    json!({ "created": [], "updated": updated, "destroyed": destroyed,
+                    "newState": format!("{kind}{}", self.dav_state), "hasMoreChanges": false }),
+                )]
             }
             "CalendarEvent/get" => {
                 let wanted = ids_of(args).unwrap_or_default();
@@ -612,14 +672,22 @@ impl Server {
                     .iter()
                     .filter(|e| wanted.iter().any(|w| e["id"] == w.as_str()))
                     .collect();
-                let state = if self.dav_changes { format!("e{}", self.dav_state) } else { "e".into() };
+                let state = if self.dav_changes {
+                    format!("e{}", self.dav_state)
+                } else {
+                    "e".into()
+                };
                 vec![(name.into(), json!({ "list": list, "state": state }))]
             }
             "ContactCard/set" | "CalendarEvent/set"
                 if args["ifInState"].is_string() && self.dav_changes =>
             {
                 // RFC 8620 §5.3: refused unless the state is still that.
-                let kind = if name.starts_with("Calendar") { 'e' } else { 'k' };
+                let kind = if name.starts_with("Calendar") {
+                    'e'
+                } else {
+                    'k'
+                };
                 if args["ifInState"] != format!("{kind}{}", self.dav_state).as_str() {
                     return vec![("error".into(), json!({ "type": "stateMismatch" }))];
                 }
@@ -641,7 +709,8 @@ impl Server {
                     .flat_map(|(_, e)| e["participants"].as_object().into_iter().flatten())
                     .filter_map(|(_, p)| p["scheduleAgent"].as_str().map(str::to_owned))
                     .collect();
-                self.scheduling.push((args["sendSchedulingMessages"] == true, agents));
+                self.scheduling
+                    .push((args["sendSchedulingMessages"] == true, agents));
                 let mut out = json!({});
                 if let Some(create) = args["create"].as_object() {
                     for (key, props) in create {
@@ -654,7 +723,11 @@ impl Server {
                 }
                 if let Some(update) = args["update"].as_object() {
                     for (id, patch) in update {
-                        let e = self.events.iter_mut().find(|e| e["id"] == id.as_str()).unwrap();
+                        let e = self
+                            .events
+                            .iter_mut()
+                            .find(|e| e["id"] == id.as_str())
+                            .unwrap();
                         for (k, v) in patch.as_object().unwrap() {
                             e[k] = v.clone();
                         }
@@ -693,12 +766,23 @@ impl Server {
                     .map(|b| (b.as_str().unwrap().to_owned(), json!([{ "@type": "Event", "uid": "p@x", "title": "Parsed",
                         "start": "2026-12-01T09:00:00", "timeZone": "Etc/UTC", "duration": "PT30M" }])))
                     .collect();
-                vec![(name.into(), json!({ "parsed": parsed, "notParsable": [], "notFound": [] }))]
+                vec![(
+                    name.into(),
+                    json!({ "parsed": parsed, "notParsable": [], "notFound": [] }),
+                )]
             }
-            "Calendar/set" if args["update"].as_object().is_some_and(|u| u.values().any(|p| p.get("shareWith").is_some())) => {
+            "Calendar/set"
+                if args["update"]
+                    .as_object()
+                    .is_some_and(|u| u.values().any(|p| p.get("shareWith").is_some())) =>
+            {
                 self.shared_with.push(args["update"].clone());
-                let updated: serde_json::Map<String, Value> =
-                    args["update"].as_object().unwrap().keys().map(|k| (k.clone(), Value::Null)).collect();
+                let updated: serde_json::Map<String, Value> = args["update"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(|k| (k.clone(), Value::Null))
+                    .collect();
                 vec![(name.into(), json!({ "updated": updated }))]
             }
             "Principal/get" => vec![(
@@ -710,7 +794,10 @@ impl Server {
                 self.shared_with.push(args["update"].clone());
                 vec![(name.into(), json!({ "updated": { "P1": null } }))]
             }
-            "TaskList/get" => vec![(name.into(), json!({ "list": self.task_lists, "state": "tl" }))],
+            "TaskList/get" => vec![(
+                name.into(),
+                json!({ "list": self.task_lists, "state": "tl" }),
+            )],
             "TaskList/set" => {
                 let mut out = json!({});
                 for (key, props) in args["create"].as_object().into_iter().flatten() {
@@ -728,10 +815,16 @@ impl Server {
                 let ids: Vec<&Value> = self
                     .tasks
                     .iter()
-                    .filter(|t| f["inTaskList"].as_str().is_none_or(|l| t["taskListIds"][l] == true))
+                    .filter(|t| {
+                        f["inTaskList"]
+                            .as_str()
+                            .is_none_or(|l| t["taskListIds"][l] == true)
+                    })
                     .filter(|t| {
                         let progress = t["progress"].as_str().unwrap_or("needs-action");
-                        f["progress"].as_array().is_none_or(|p| p.iter().any(|x| x == progress))
+                        f["progress"]
+                            .as_array()
+                            .is_none_or(|p| p.iter().any(|x| x == progress))
                     })
                     .map(|t| &t["id"])
                     .collect();
@@ -739,27 +832,52 @@ impl Server {
             }
             "Task/get" => {
                 let wanted = ids_of(args).unwrap_or_default();
-                let list: Vec<&Value> = self.tasks.iter().filter(|t| wanted.iter().any(|w| t["id"] == w.as_str())).collect();
-                vec![(name.into(), json!({ "list": list, "state": format!("t{}", self.task_state) }))]
+                let list: Vec<&Value> = self
+                    .tasks
+                    .iter()
+                    .filter(|t| wanted.iter().any(|w| t["id"] == w.as_str()))
+                    .collect();
+                vec![(
+                    name.into(),
+                    json!({ "list": list, "state": format!("t{}", self.task_state) }),
+                )]
             }
             "Task/changes" => {
-                let since: u64 = args["sinceState"].as_str().unwrap().trim_start_matches('t').parse().unwrap();
+                let since: u64 = args["sinceState"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches('t')
+                    .parse()
+                    .unwrap();
                 let (mut updated, mut destroyed) = (Vec::new(), Vec::new());
                 for (state, id, gone) in &self.task_log {
                     if *state > since {
-                        if *gone { destroyed.push(id.clone()) } else { updated.push(id.clone()) }
+                        if *gone {
+                            destroyed.push(id.clone())
+                        } else {
+                            updated.push(id.clone())
+                        }
                     }
                 }
-                vec![(name.into(), json!({ "oldState": args["sinceState"], "newState": format!("t{}", self.task_state),
-                    "hasMoreChanges": false, "created": [], "updated": updated, "destroyed": destroyed }))]
+                vec![(
+                    name.into(),
+                    json!({ "oldState": args["sinceState"], "newState": format!("t{}", self.task_state),
+                    "hasMoreChanges": false, "created": [], "updated": updated, "destroyed": destroyed }),
+                )]
             }
-            "TaskNotification/get" => vec![(name.into(), json!({ "list": self.task_notifications, "state": "n" }))],
+            "TaskNotification/get" => vec![(
+                name.into(),
+                json!({ "list": self.task_notifications, "state": "n" }),
+            )],
             "TaskNotification/set" => {
                 let gone = args["destroy"].as_array().cloned().unwrap_or_default();
                 self.task_notifications.retain(|n| !gone.contains(&n["id"]));
                 vec![(name.into(), json!({ "destroyed": gone }))]
             }
-            "Task/set" if args["ifInState"].is_string() && args["ifInState"] != format!("t{}", self.task_state).as_str() => {
+            "Task/set"
+                if args["ifInState"].is_string()
+                    && args["ifInState"] != format!("t{}", self.task_state).as_str() =>
+            {
                 vec![("error".into(), json!({ "type": "stateMismatch" }))]
             }
             "Task/set" => {
@@ -774,17 +892,26 @@ impl Server {
                     out["created"][key] = json!({ "id": id });
                 }
                 for (id, patch) in args["update"].as_object().into_iter().flatten() {
-                    let at = self.tasks.iter().position(|t| t["id"] == id.as_str()).unwrap();
+                    let at = self
+                        .tasks
+                        .iter()
+                        .position(|t| t["id"] == id.as_str())
+                        .unwrap();
                     let mut t = self.tasks[at].as_object().unwrap().clone();
                     let mut invalid_patch = false;
                     for (path, v) in patch.as_object().unwrap() {
                         // A patch path (`alerts/a1`) or a property; RFC 8620
                         // §5.3: every part before the last must be there.
-                        let mut keys: Vec<String> = path.split('/').map(|k| k.replace("~1", "/").replace("~0", "~")).collect();
+                        let mut keys: Vec<String> = path
+                            .split('/')
+                            .map(|k| k.replace("~1", "/").replace("~0", "~"))
+                            .collect();
                         let last = keys.pop().unwrap();
                         let mut obj = Some(&mut t);
                         for k in keys {
-                            obj = obj.and_then(|o| o.get_mut(&k)).and_then(Value::as_object_mut);
+                            obj = obj
+                                .and_then(|o| o.get_mut(&k))
+                                .and_then(Value::as_object_mut);
                         }
                         match obj {
                             Some(obj) if v.is_null() => {
@@ -803,11 +930,21 @@ impl Server {
                     // §4.6: a zone or a time-less task needs a due or start
                     // time; §5: an alert, the time it's relative to.
                     let has = |k: &str| t.get(k).is_some_and(Value::is_string);
-                    let zoned = t.get("timeZone").is_some_and(Value::is_string) || t.get("showWithoutTime") == Some(&json!(true));
-                    let orphan_alert = t.get("alerts").and_then(Value::as_object).into_iter().flatten().any(|(_, a)| {
-                        a["trigger"]["@type"] == "OffsetTrigger"
-                            && !has(if a["trigger"]["relativeTo"] == "end" { "due" } else { "start" })
-                    });
+                    let zoned = t.get("timeZone").is_some_and(Value::is_string)
+                        || t.get("showWithoutTime") == Some(&json!(true));
+                    let orphan_alert = t
+                        .get("alerts")
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flatten()
+                        .any(|(_, a)| {
+                            a["trigger"]["@type"] == "OffsetTrigger"
+                                && !has(if a["trigger"]["relativeTo"] == "end" {
+                                    "due"
+                                } else {
+                                    "start"
+                                })
+                        });
                     if (zoned && !has("due") && !has("start")) || orphan_alert {
                         out["notUpdated"][id] = json!({ "type": "invalidProperties" });
                         continue;
@@ -820,7 +957,8 @@ impl Server {
                 for id in args["destroy"].as_array().into_iter().flatten() {
                     self.tasks.retain(|t| t["id"] != *id);
                     self.task_state += 1;
-                    self.task_log.push((self.task_state, id.as_str().unwrap().to_owned(), true));
+                    self.task_log
+                        .push((self.task_state, id.as_str().unwrap().to_owned(), true));
                 }
                 vec![(name.into(), out)]
             }
@@ -833,9 +971,17 @@ impl Server {
                 let list: Vec<&Value> = self
                     .cards
                     .iter()
-                    .filter(|c| wanted.as_ref().is_none_or(|w| w.iter().any(|i| c["id"] == i.as_str())))
+                    .filter(|c| {
+                        wanted
+                            .as_ref()
+                            .is_none_or(|w| w.iter().any(|i| c["id"] == i.as_str()))
+                    })
                     .collect();
-                let state = if self.dav_changes { format!("k{}", self.dav_state) } else { "k".into() };
+                let state = if self.dav_changes {
+                    format!("k{}", self.dav_state)
+                } else {
+                    "k".into()
+                };
                 vec![(name.into(), json!({ "list": list, "state": state }))]
             }
             "ContactCard/set" => {
@@ -851,7 +997,11 @@ impl Server {
                 }
                 if let Some(update) = args["update"].as_object() {
                     for (id, patch) in update {
-                        let c = self.cards.iter_mut().find(|c| c["id"] == id.as_str()).unwrap();
+                        let c = self
+                            .cards
+                            .iter_mut()
+                            .find(|c| c["id"] == id.as_str())
+                            .unwrap();
                         for (k, v) in patch.as_object().unwrap() {
                             c[k] = v.clone();
                         }
@@ -863,7 +1013,12 @@ impl Server {
                 vec![(name.into(), out)]
             }
             "EmailSubmission/query" => {
-                let ids: Vec<&String> = self.undo.iter().filter(|(_, u)| *u == "pending").map(|(k, _)| k).collect();
+                let ids: Vec<&String> = self
+                    .undo
+                    .iter()
+                    .filter(|(_, u)| *u == "pending")
+                    .map(|(k, _)| k)
+                    .collect();
                 vec![(name.into(), json!({ "ids": ids }))]
             }
             "EmailSubmission/get" => {
@@ -898,8 +1053,11 @@ impl Server {
                 vec![(name.into(), out)]
             }
             "EmailSubmission/queryChanges" => {
-                vec![(name.into(), json!({ "oldQueryState": args["sinceQueryState"], "newQueryState": "sq2",
-                    "removed": ["held0"], "added": [{ "id": "held9", "index": 0 }] }))]
+                vec![(
+                    name.into(),
+                    json!({ "oldQueryState": args["sinceQueryState"], "newQueryState": "sq2",
+                    "removed": ["held0"], "added": [{ "id": "held9", "index": 0 }] }),
+                )]
             }
             "EmailSubmission/set" if args.get("update").is_some() => {
                 let mut out = json!({ "updated": {} });
@@ -965,13 +1123,19 @@ impl Server {
                 let part = &data[from.min(data.len())..from.saturating_add(len).min(data.len())];
                 use base64::Engine as _;
                 let mut item = json!({ "id": blob, "data:asBase64": base64::engine::general_purpose::STANDARD.encode(part) });
-                if args["properties"].as_array().unwrap().iter().any(|p| p == "digest:sha-256") {
+                if args["properties"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p == "digest:sha-256")
+                {
                     use sha2::Digest as _;
                     let mut hash = sha2::Sha256::digest(part).to_vec();
                     if self.bad_digest {
                         hash[0] ^= 1;
                     }
-                    item["digest:sha-256"] = json!(base64::engine::general_purpose::STANDARD.encode(hash));
+                    item["digest:sha-256"] =
+                        json!(base64::engine::general_purpose::STANDARD.encode(hash));
                 }
                 vec![(name.into(), json!({ "list": [item], "notFound": [] }))]
             }
@@ -981,7 +1145,12 @@ impl Server {
                     .unwrap()
                     .iter()
                     .map(|b| {
-                        let users: Vec<&String> = self.emails.iter().filter(|m| m.blob == b.as_str().unwrap()).map(|m| &m.id).collect();
+                        let users: Vec<&String> = self
+                            .emails
+                            .iter()
+                            .filter(|m| m.blob == b.as_str().unwrap())
+                            .map(|m| &m.id)
+                            .collect();
                         json!({ "id": b, "matchedIds": { "Email": users } })
                     })
                     .collect();
@@ -991,7 +1160,10 @@ impl Server {
                 let mut sent = serde_json::Map::new();
                 for (key, mdn) in args["send"].as_object().into_iter().flatten() {
                     self.mdns.push(mdn.clone());
-                    sent.insert(key.clone(), json!({ "finalRecipient": "rfc822; qa@example.com" }));
+                    sent.insert(
+                        key.clone(),
+                        json!({ "finalRecipient": "rfc822; qa@example.com" }),
+                    );
                     // onSuccessUpdateEmail runs as an implicit Email/set.
                     if let Some(patch) = args["onSuccessUpdateEmail"][format!("#{key}")].as_object()
                         && let Some(id) = mdn["forEmailId"].as_str()
@@ -1011,7 +1183,10 @@ impl Server {
                         "disposition": { "actionMode": "automatic-action", "sendingMode": "mdn-sent-automatically", "type": "displayed" },
                     }));
                 }
-                vec![(name.into(), json!({ "parsed": parsed, "notParsable": [], "notFound": [] }))]
+                vec![(
+                    name.into(),
+                    json!({ "parsed": parsed, "notParsable": [], "notFound": [] }),
+                )]
             }
             "Email/parse" => {
                 let mut parsed = serde_json::Map::new();
@@ -1029,19 +1204,28 @@ impl Server {
                     }
                     parsed.insert(blob.to_owned(), e);
                 }
-                vec![(name.into(), json!({ "parsed": parsed, "notParsable": [], "notFound": [] }))]
+                vec![(
+                    name.into(),
+                    json!({ "parsed": parsed, "notParsable": [], "notFound": [] }),
+                )]
             }
             "Email/copy" => {
                 let mut created = serde_json::Map::new();
                 for (key, c) in args["create"].as_object().into_iter().flatten() {
-                    let Some(original) = self.emails.iter().find(|m| m.id == c["id"]).cloned() else {
+                    let Some(original) = self.emails.iter().find(|m| m.id == c["id"]).cloned()
+                    else {
                         continue;
                     };
                     self.next += 1;
                     let id = format!("C{}", self.next);
                     self.emails.push(Message {
                         id: id.clone(),
-                        mailboxes: c["mailboxIds"].as_object().unwrap().keys().cloned().collect(),
+                        mailboxes: c["mailboxIds"]
+                            .as_object()
+                            .unwrap()
+                            .keys()
+                            .cloned()
+                            .collect(),
                         ..original
                     });
                     created.insert(key.clone(), json!({ "id": id }));
@@ -1076,13 +1260,22 @@ impl Server {
                 let ids: Vec<&String> = self
                     .scripts
                     .iter()
-                    .filter(|x| args["filter"]["isActive"].as_bool().is_none_or(|on| x.3 == on))
+                    .filter(|x| {
+                        args["filter"]["isActive"]
+                            .as_bool()
+                            .is_none_or(|on| x.3 == on)
+                    })
                     .filter(|x| args["filter"]["name"].as_str().is_none_or(|n| x.1 == n))
                     .map(|x| &x.0)
                     .collect();
                 vec![(name.into(), json!({ "ids": ids, "queryState": "sq" }))]
             }
-            "SieveScript/set" if args.get("destroy").is_some() || args["update"].as_object().is_some_and(|u| u.values().any(|p| p.get("name").is_some())) => {
+            "SieveScript/set"
+                if args.get("destroy").is_some()
+                    || args["update"]
+                        .as_object()
+                        .is_some_and(|u| u.values().any(|p| p.get("name").is_some())) =>
+            {
                 let mut out = json!({ "updated": {}, "destroyed": [] });
                 for (id, p) in args["update"].as_object().into_iter().flatten() {
                     let new = p["name"].as_str().unwrap().to_owned();
@@ -1096,7 +1289,9 @@ impl Server {
                 for id in args["destroy"].as_array().into_iter().flatten() {
                     let id = id.as_str().unwrap();
                     match self.scripts.iter().find(|x| x.0 == id) {
-                        Some(x) if x.3 => out["notDestroyed"][id] = json!({ "type": "sieveIsActive" }),
+                        Some(x) if x.3 => {
+                            out["notDestroyed"][id] = json!({ "type": "sieveIsActive" })
+                        }
                         Some(_) => {
                             self.scripts.retain(|x| x.0 != id);
                             out["destroyed"].as_array_mut().unwrap().push(json!(id));
@@ -1172,8 +1367,10 @@ impl Server {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|id| json!({ "emailId": id, "subject": null,
-                                      "preview": "…the <mark>fixture</mark> &amp; more" }))
+                    .map(|id| {
+                        json!({ "emailId": id, "subject": null,
+                                      "preview": "…the <mark>fixture</mark> &amp; more" })
+                    })
                     .collect();
                 vec![(name.into(), json!({ "list": list }))]
             }
@@ -1184,10 +1381,22 @@ impl Server {
                         "state": format!("qs{}", self.quota_state) }),
             )],
             "Quota/changes" => {
-                let since: u64 = args["sinceState"].as_str().unwrap().trim_start_matches("qs").parse().unwrap();
-                let updated: Vec<&str> = if since < self.quota_state { vec!["q"] } else { vec![] };
-                vec![(name.into(), json!({ "oldState": args["sinceState"], "newState": format!("qs{}", self.quota_state),
-                    "hasMoreChanges": false, "created": [], "updated": updated, "destroyed": [] }))]
+                let since: u64 = args["sinceState"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("qs")
+                    .parse()
+                    .unwrap();
+                let updated: Vec<&str> = if since < self.quota_state {
+                    vec!["q"]
+                } else {
+                    vec![]
+                };
+                vec![(
+                    name.into(),
+                    json!({ "oldState": args["sinceState"], "newState": format!("qs{}", self.quota_state),
+                    "hasMoreChanges": false, "created": [], "updated": updated, "destroyed": [] }),
+                )]
             }
             "Quota/query" => vec![(name.into(), json!({ "ids": ["q"], "queryState": "qq" }))],
             _ => vec![("error".into(), json!({ "type": "unknownMethod" }))],
@@ -1222,7 +1431,8 @@ impl Server {
                     session["capabilities"]["urn:ietf:params:jmap:tasks"] = json!({});
                     session["primaryAccounts"]["urn:ietf:params:jmap:tasks"] = json!("u1");
                     if let Some(may) = self.may_create_task_list {
-                        session["accounts"]["u1"]["accountCapabilities"]["urn:ietf:params:jmap:tasks"] = json!({ "mayCreateTaskList": may });
+                        session["accounts"]["u1"]["accountCapabilities"]["urn:ietf:params:jmap:tasks"] =
+                            json!({ "mayCreateTaskList": may });
                     }
                 }
                 return (200, session.to_string().into_bytes());
@@ -1269,12 +1479,18 @@ impl Server {
                 let (name, args, id) = (call[0].as_str().unwrap(), &call[1], &call[2]);
                 if name.starts_with("Task/") || name.starts_with("TaskList/") {
                     assert!(
-                        request["using"].as_array().unwrap().iter().any(|u| u == "urn:ietf:params:jmap:tasks"),
+                        request["using"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|u| u == "urn:ietf:params:jmap:tasks"),
                         "{name} is asked using JMAP for Tasks"
                     );
                 }
                 assert!(
-                    args["accountId"] == "u1" || (self.modern && (args["accountId"] == "u2" || args["accountId"] == "u3")),
+                    args["accountId"] == "u1"
+                        || (self.modern
+                            && (args["accountId"] == "u2" || args["accountId"] == "u3")),
                     "{name} names the account"
                 );
                 for (n, v) in self.method(name, args, &earlier) {
@@ -1284,7 +1500,8 @@ impl Server {
                     }
                 }
             }
-            let mut reply = json!({ "methodResponses": responses, "sessionState": self.state_name() });
+            let mut reply =
+                json!({ "methodResponses": responses, "sessionState": self.state_name() });
             if request.get("createdIds").is_some() {
                 let mut ids = request["createdIds"].clone();
                 for v in &earlier[carried..] {
@@ -1296,7 +1513,8 @@ impl Server {
             }
             return (200, reply.to_string().into_bytes());
         }
-        if method == "POST" && (path.starts_with("/upload/u1/") || path.starts_with("/upload/u2/")) {
+        if method == "POST" && (path.starts_with("/upload/u1/") || path.starts_with("/upload/u2/"))
+        {
             self.next += 1;
             let blob = format!("B{}", self.next);
             self.blobs.insert(blob.clone(), body.to_vec());
@@ -1427,7 +1645,10 @@ fn serve(
         let stream = reader.get_mut();
         // A redirect's reply is where it goes.
         let (location, reply) = if (300..400).contains(&status) {
-            (format!("Location: {}\r\n", String::from_utf8_lossy(&reply)), Vec::new())
+            (
+                format!("Location: {}\r\n", String::from_utf8_lossy(&reply)),
+                Vec::new(),
+            )
         } else {
             (String::new(), reply)
         };
@@ -1802,7 +2023,10 @@ fn jmap_submission_extensions_reach_the_envelope() -> Result<()> {
     );
     let envelope = server.lock().unwrap().envelopes[0].clone();
     let from = &envelope["mailFrom"]["parameters"];
-    assert!(from.as_object().unwrap().contains_key("REQUIRETLS"), "{envelope}");
+    assert!(
+        from.as_object().unwrap().contains_key("REQUIRETLS"),
+        "{envelope}"
+    );
     assert_eq!(from["RET"], "HDRS");
     assert_eq!(from["ENVID"], "dsn-draft");
     assert_eq!(
@@ -1815,16 +2039,34 @@ fn jmap_submission_extensions_reach_the_envelope() -> Result<()> {
         hold_until: Some(chrono::Utc::now().timestamp() + 3600),
         ..Default::default()
     };
-    b.send_jmap(&a, "qa@example.com", &["recipient@example.com".into()], MESSAGE, &options)?;
+    b.send_jmap(
+        &a,
+        "qa@example.com",
+        &["recipient@example.com".into()],
+        MESSAGE,
+        &options,
+    )?;
     let envelope = server.lock().unwrap().envelopes[1].clone();
-    let until = envelope["mailFrom"]["parameters"]["HOLDUNTIL"].as_str().unwrap().to_owned();
+    let until = envelope["mailFrom"]["parameters"]["HOLDUNTIL"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(until.ends_with('Z') && until.len() == 20, "{until}");
     // Too far ahead for it: refused before anything is sent.
     let too_far = crate::sync::jmap::SendOptions {
         hold_until: Some(chrono::Utc::now().timestamp() + 3 * 86400),
         ..Default::default()
     };
-    assert!(b.send_jmap(&a, "qa@example.com", &["r@example.com".into()], MESSAGE, &too_far).is_err());
+    assert!(
+        b.send_jmap(
+            &a,
+            "qa@example.com",
+            &["r@example.com".into()],
+            MESSAGE,
+            &too_far
+        )
+        .is_err()
+    );
 
     // A scheduled draft handed to the server, which holds it.
     a.require_tls = false;
@@ -1843,7 +2085,10 @@ fn jmap_submission_extensions_reach_the_envelope() -> Result<()> {
     assert!(b.hand_to_server(&a, "later")?);
     assert!(b.store.draft("later")?.is_none());
     let envelope = server.lock().unwrap().envelopes.last().unwrap().clone();
-    assert!(envelope["mailFrom"]["parameters"]["HOLDUNTIL"].is_string(), "{envelope}");
+    assert!(
+        envelope["mailFrom"]["parameters"]["HOLDUNTIL"].is_string(),
+        "{envelope}"
+    );
     // Too far ahead for it: stays scheduled here.
     let far = Draft {
         id: "far".into(),
@@ -1960,7 +2205,12 @@ fn jmap_shared_accounts_are_added_and_sign_in_as_their_owner() -> Result<()> {
     let error = b
         .with_jmap(&archive, |s| s.destroy(&["M1".to_owned()]))
         .unwrap_err();
-    assert!(error.downcast_ref::<crate::sync::jmap::ReadOnly>().is_some(), "{error:#}");
+    assert!(
+        error
+            .downcast_ref::<crate::sync::jmap::ReadOnly>()
+            .is_some(),
+        "{error:#}"
+    );
     b.remove_account(&archive.id)?;
     b.sync(&team, Folder::Inbox, 50)?;
     let error = format!("{:#}", b.remove_account(&a.id).unwrap_err());
@@ -2043,7 +2293,8 @@ fn jmap_shipping_mail_downloads_in_batches_for_the_summary() -> Result<()> {
         let mut s = server.lock().unwrap();
         for n in 1..=3 {
             let blob = format!("B-S{n}");
-            let source = String::from_utf8_lossy(MESSAGE).replace("local JMAP fixture", &format!("parcel {n}"));
+            let source = String::from_utf8_lossy(MESSAGE)
+                .replace("local JMAP fixture", &format!("parcel {n}"));
             s.blobs.insert(blob.clone(), source.into_bytes());
             s.emails.push(Message {
                 id: format!("S{n}"),
@@ -2070,7 +2321,8 @@ fn jmap_shipping_mail_downloads_in_batches_for_the_summary() -> Result<()> {
         b.store.save_account(&a)?;
         let inbox = b.sync(&a, Folder::Inbox, 50)?;
         assert_eq!(inbox.len(), 3);
-        let wanted: Vec<(String, String)> = inbox.iter().map(|m| (a.id.clone(), m.id.clone())).collect();
+        let wanted: Vec<(String, String)> =
+            inbox.iter().map(|m| (a.id.clone(), m.id.clone())).collect();
         let before = server.lock().unwrap().calls.len();
         let got = b.download_for_parcels(&wanted, &AtomicBool::new(false))?;
         assert_eq!(got, 3);
@@ -2108,8 +2360,12 @@ fn jmap_listing_changes_come_from_query_changes() -> Result<()> {
         subject: format!("Message {id}"),
         received: received.into(),
     };
-    fixture.emails.push(message("e1", "i", "2026-10-24T10:00:00Z"));
-    fixture.emails.push(message("e2", "i", "2026-10-25T10:00:00Z"));
+    fixture
+        .emails
+        .push(message("e1", "i", "2026-10-24T10:00:00Z"));
+    fixture
+        .emails
+        .push(message("e2", "i", "2026-10-25T10:00:00Z"));
     let (cert, port, server, _running) = start(fixture)?;
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
@@ -2121,15 +2377,28 @@ fn jmap_listing_changes_come_from_query_changes() -> Result<()> {
         let mut s = server.lock().unwrap();
         s.emails.push(message("e3", "i", "2026-10-26T10:00:00Z"));
         s.touch("e3", false);
-        s.emails.iter_mut().find(|m| m.id == "e1").unwrap().mailboxes = vec!["t".into()];
+        s.emails
+            .iter_mut()
+            .find(|m| m.id == "e1")
+            .unwrap()
+            .mailboxes = vec!["t".into()];
         s.touch("e1", false);
     }
     let before = server.lock().unwrap().calls.len();
     let inbox = b.sync(&a, Folder::Inbox, 50)?;
     let calls = server.lock().unwrap().calls[before..].to_vec();
-    assert!(calls.contains(&"Email/queryChanges".to_owned()), "{calls:?}");
-    assert!(!calls.contains(&"Email/query".to_owned()), "not listed again: {calls:?}");
-    let ids: Vec<String> = inbox.iter().map(|m| m.id.rsplit(':').next().unwrap().to_owned()).collect();
+    assert!(
+        calls.contains(&"Email/queryChanges".to_owned()),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.contains(&"Email/query".to_owned()),
+        "not listed again: {calls:?}"
+    );
+    let ids: Vec<String> = inbox
+        .iter()
+        .map(|m| m.id.rsplit(':').next().unwrap().to_owned())
+        .collect();
     assert_eq!(ids, ["e3", "e2"]);
     // The moved message's row is in Trash now.
     let moved = b.store.message(&format!("{}:jmap:e1", a.id))?.unwrap();
@@ -2175,7 +2444,10 @@ fn jmap_calendars_contacts_and_held_messages() -> Result<()> {
     b.connect_jmap_calendar(&a)?;
     let cals = b.calendars();
     assert_eq!(cals.len(), 1);
-    assert_eq!((cals[0].href.as_str(), cals[0].color.as_str()), ("jmap:c1", "#3366ff"));
+    assert_eq!(
+        (cals[0].href.as_str(), cals[0].color.as_str()),
+        ("jmap:c1", "#3366ff")
+    );
     let events = b.calendar_events();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event.summary, "Dentist");
@@ -2200,19 +2472,37 @@ fn jmap_calendars_contacts_and_held_messages() -> Result<()> {
         assert_eq!(made["calendarIds"]["c1"], true);
         assert_eq!(made["participants"]["p0"]["scheduleAgent"], "client");
         // Picacho invites by mail: the server is told to send nothing.
-        assert!(s.scheduling.iter().all(|(sends, _)| !sends), "{:?}", s.scheduling);
+        assert!(
+            s.scheduling.iter().all(|(sends, _)| !sends),
+            "{:?}",
+            s.scheduling
+        );
     }
     b.delete_event(&saved.event.uid)?;
-    assert!(!server.lock().unwrap().events.iter().any(|e| e["title"] == "Lunch"));
+    assert!(
+        !server
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e["title"] == "Lunch")
+    );
     // Contacts.
     assert_eq!(b.connect_jmap_contacts(&a)?, 1);
-    let mut bo = b.contacts().into_iter().find(|c| c.name == "Bo Lindqvist").unwrap();
+    let mut bo = b
+        .contacts()
+        .into_iter()
+        .find(|c| c.name == "Bo Lindqvist")
+        .unwrap();
     bo.phones.push("+46 8 123".into());
     b.save_contact(bo)?;
     {
         let s = server.lock().unwrap();
         let card = s.cards.iter().find(|c| c["id"] == "K0").unwrap();
-        assert_eq!(card["emails"]["work"]["contexts"]["work"], true, "the label stays");
+        assert_eq!(
+            card["emails"]["work"]["contexts"]["work"], true,
+            "the label stays"
+        );
         assert_eq!(card["phones"]["phones1"]["number"], "+46 8 123");
     }
     let cy = b.save_contact(crate::sync::carddav::Card {
@@ -2244,14 +2534,35 @@ fn jmap_calendars_contacts_and_held_messages() -> Result<()> {
     // Its record goes once no longer needed; a pending one stays.
     b.with_jmap(&a, |s| s.forget_submissions(&["held1".to_owned()]))?;
     assert!(!server.lock().unwrap().undo.contains_key("held1"));
-    server.lock().unwrap().undo.insert("held2".into(), "pending".into());
-    assert!(b.with_jmap(&a, |s| s.forget_submissions(&["held2".to_owned()])).is_err());
-    let changes = b.with_jmap(&a, |s| s.pending_submission_changes("sq1"))?.unwrap();
-    assert_eq!((changes.removed, changes.added), (vec!["held0".to_owned()], vec![("held9".to_owned(), 0)]));
+    server
+        .lock()
+        .unwrap()
+        .undo
+        .insert("held2".into(), "pending".into());
+    assert!(
+        b.with_jmap(&a, |s| s.forget_submissions(&["held2".to_owned()]))
+            .is_err()
+    );
+    let changes = b
+        .with_jmap(&a, |s| s.pending_submission_changes("sq1"))?
+        .unwrap();
+    assert_eq!(
+        (changes.removed, changes.added),
+        (vec!["held0".to_owned()], vec![("held9".to_owned(), 0)])
+    );
     // Sent without keeping a copy: the message is gone once sent.
     let before = server.lock().unwrap().emails.len();
-    let options = crate::sync::jmap::SendOptions { keep_no_copy: true, ..Default::default() };
-    b.send_jmap(&a, "qa@example.com", &["r@example.com".into()], MESSAGE, &options)?;
+    let options = crate::sync::jmap::SendOptions {
+        keep_no_copy: true,
+        ..Default::default()
+    };
+    b.send_jmap(
+        &a,
+        "qa@example.com",
+        &["r@example.com".into()],
+        MESSAGE,
+        &options,
+    )?;
     assert_eq!(server.lock().unwrap().emails.len(), before);
     Ok(())
 }
@@ -2290,7 +2601,14 @@ fn jmap_tasks_read_and_written() -> Result<()> {
     b.connect_jmap_calendar(&a)?;
     let tasks = b.calendar_tasks();
     assert_eq!(tasks.len(), 1, "{tasks:?}");
-    assert_eq!((tasks[0].event.summary.as_str(), tasks[0].href.as_str(), tasks[0].calendar.as_str()), ("Taxes", "jmap:T1", "jmap:l1"));
+    assert_eq!(
+        (
+            tasks[0].event.summary.as_str(),
+            tasks[0].href.as_str(),
+            tasks[0].calendar.as_str()
+        ),
+        ("Taxes", "jmap:T1", "jmap:l1")
+    );
     assert!(tasks[0].event.task);
     // The default list first; hidden and unsubscribed lists aren't kept.
     let lists: Vec<String> = b.task_lists().into_iter().map(|l| l.href).collect();
@@ -2303,8 +2621,18 @@ fn jmap_tasks_read_and_written() -> Result<()> {
     {
         let s = server.lock().unwrap();
         let t = s.tasks.iter().find(|t| t["id"] == "T1").unwrap();
-        assert_eq!((&t["title"], &t["description"], &t["due"]), (&json!("Taxes 2026"), &json!("Forms"), &json!("2099-12-01T17:00:00")));
-        assert_eq!((&t["timeZone"], &t["priority"]), (&json!("Europe/Berlin"), &json!(1)));
+        assert_eq!(
+            (&t["title"], &t["description"], &t["due"]),
+            (
+                &json!("Taxes 2026"),
+                &json!("Forms"),
+                &json!("2099-12-01T17:00:00")
+            )
+        );
+        assert_eq!(
+            (&t["timeZone"], &t["priority"]),
+            (&json!("Europe/Berlin"), &json!(1))
+        );
     }
     // Its due date removed: the server takes it (§4.6, §5), without the
     // zone and the alert before the due time.
@@ -2322,19 +2650,35 @@ fn jmap_tasks_read_and_written() -> Result<()> {
     {
         let s = server.lock().unwrap();
         let t = s.tasks.iter().find(|t| t["id"] == id.as_str()).unwrap();
-        assert_eq!((&t["@type"], &t["taskListIds"], &t["title"]), (&json!("Task"), &json!({ "l1": true }), &json!("Call Bo")));
+        assert_eq!(
+            (&t["@type"], &t["taskListIds"], &t["title"]),
+            (&json!("Task"), &json!({ "l1": true }), &json!("Call Bo"))
+        );
         assert!(t.get("due").is_none());
     }
     assert_eq!(b.calendar_tasks().len(), 2);
     b.complete_task(&added.event.uid, true)?;
-    assert_eq!(server.lock().unwrap().tasks.iter().find(|t| t["id"] == id.as_str()).unwrap()["progress"], "completed");
+    assert_eq!(
+        server
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .find(|t| t["id"] == id.as_str())
+            .unwrap()["progress"],
+        "completed"
+    );
     assert_eq!(b.calendar_tasks().len(), 1);
     b.delete_task("taxes@x")?;
     assert!(!server.lock().unwrap().tasks.iter().any(|t| t["id"] == "T1"));
     assert!(b.calendar_tasks().is_empty());
     assert_eq!(b.sync_tasks()?, 0);
     // Only a hidden list to write to: not used, and none made beside it.
-    server.lock().unwrap().task_lists.retain(|l| l["id"] == "hid" || l["id"] == "un");
+    server
+        .lock()
+        .unwrap()
+        .task_lists
+        .retain(|l| l["id"] == "hid" || l["id"] == "un");
     b.sync_tasks()?;
     assert!(b.add_task("Water plants", 0).is_err());
     assert_eq!(server.lock().unwrap().task_lists.len(), 2);
@@ -2353,8 +2697,13 @@ fn jmap_tasks_read_and_written() -> Result<()> {
 /// the Completed history, and can be made to do again.
 #[test]
 fn jmap_tasks_move_in_place_and_completed_history() -> Result<()> {
-    let recently = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() - 3600, 0).unwrap().to_rfc3339();
-    let long_ago = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() - 200 * 86_400, 0).unwrap().to_rfc3339();
+    let recently = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() - 3600, 0)
+        .unwrap()
+        .to_rfc3339();
+    let long_ago =
+        chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() - 200 * 86_400, 0)
+            .unwrap()
+            .to_rfc3339();
     let fixture = Server {
         modern: true,
         tasks_on: true,
@@ -2380,9 +2729,17 @@ fn jmap_tasks_move_in_place_and_completed_history() -> Result<()> {
     b.store.save_account(&a)?;
     b.connect_jmap_calendar(&a)?;
     assert_eq!(b.calendar_tasks().len(), 2);
-    let draft = super::calendar::tasks::TaskDraft { summary: "Taxes".into(), priority: 2, list: "jmap:l0".into(), ..Default::default() };
+    let draft = super::calendar::tasks::TaskDraft {
+        summary: "Taxes".into(),
+        priority: 2,
+        list: "jmap:l0".into(),
+        ..Default::default()
+    };
     let moved = b.edit_task_draft("taxes@x", &draft)?;
-    assert_eq!((moved.href.as_str(), moved.calendar.as_str()), ("jmap:T1", "jmap:l0"));
+    assert_eq!(
+        (moved.href.as_str(), moved.calendar.as_str()),
+        ("jmap:T1", "jmap:l0")
+    );
     {
         let s = server.lock().unwrap();
         for id in ["T1", "T5"] {
@@ -2399,7 +2756,16 @@ fn jmap_tasks_move_in_place_and_completed_history() -> Result<()> {
     assert_eq!(done[0].event.uid, "old@x");
     assert!(done[0].event.completed_at > 0);
     b.reopen_task("old@x")?;
-    assert_eq!(server.lock().unwrap().tasks.iter().find(|t| t["id"] == "T2").unwrap()["progress"], "needs-action");
+    assert_eq!(
+        server
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .find(|t| t["id"] == "T2")
+            .unwrap()["progress"],
+        "needs-action"
+    );
     assert!(b.calendar_tasks().iter().any(|t| t.event.uid == "old@x"));
     Ok(())
 }
@@ -2410,13 +2776,20 @@ fn jmap_tasks_move_in_place_and_completed_history() -> Result<()> {
 #[test]
 fn jmap_tasks_follow_changes_repeat_remind_and_notify() -> Result<()> {
     let now = chrono::Utc::now().timestamp();
-    let utc = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let utc = |t: i64| {
+        chrono::DateTime::from_timestamp(t, 0)
+            .unwrap()
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string()
+    };
     // A weekly task that began three weeks ago, at 09:00 UTC.
     let first = (now - 21 * 86_400) / 86_400 * 86_400 + 9 * 3600;
     let fixture = Server {
         modern: true,
         tasks_on: true,
-        task_lists: vec![json!({ "id": "l1", "name": "Home", "isDefault": true, "myRights": { "mayWrite": true } })],
+        task_lists: vec![
+            json!({ "id": "l1", "name": "Home", "isDefault": true, "myRights": { "mayWrite": true } }),
+        ],
         tasks: vec![
             json!({ "@type": "Task", "id": "T1", "uid": "taxes@x", "taskListIds": { "l1": true }, "title": "Taxes",
                     "due": utc(now + 1800), "timeZone": "Etc/UTC",
@@ -2438,16 +2811,30 @@ fn jmap_tasks_follow_changes_repeat_remind_and_notify() -> Result<()> {
     b.store.save_account(&a)?;
     b.connect_jmap_calendar(&a)?;
     // Told once, then gone from the server.
-    assert!(b.calendar_notices().iter().any(|n| n == "Bo changed Taxes."), "{:?}", b.calendar_notices());
+    assert!(
+        b.calendar_notices()
+            .iter()
+            .any(|n| n == "Bo changed Taxes."),
+        "{:?}",
+        b.calendar_notices()
+    );
     assert!(server.lock().unwrap().task_notifications.is_empty());
-    let bins = |b: &Backend| b.calendar_tasks().into_iter().find(|t| t.event.uid == "bins@x").unwrap();
+    let bins = |b: &Backend| {
+        b.calendar_tasks()
+            .into_iter()
+            .find(|t| t.event.uid == "bins@x")
+            .unwrap()
+    };
     // The latest occurrence already due: three weeks on, or two.
     let shown = bins(&b).event.recurrence_id.unwrap();
     let latest_due = first + (now - first - 3600) / (7 * 86_400) * 7 * 86_400;
     assert_eq!(shown, latest_due);
     // The task alert an hour before it's due, half an hour ago: a reminder.
     let reminders = b.due_reminders(now);
-    assert!(reminders.iter().any(|(e, _)| e.summary == "Taxes"), "{reminders:?}");
+    assert!(
+        reminders.iter().any(|(e, _)| e.summary == "Taxes"),
+        "{reminders:?}"
+    );
     // Changed on the server: read by Task/changes, not all again.
     {
         let mut s = server.lock().unwrap();
@@ -2461,17 +2848,32 @@ fn jmap_tasks_follow_changes_repeat_remind_and_notify() -> Result<()> {
     assert_eq!(b.sync_tasks()?, 2);
     {
         let s = server.lock().unwrap();
-        assert!(s.calls.contains(&"Task/changes".to_owned()), "{:?}", s.calls);
-        assert!(!s.calls.contains(&"Task/query".to_owned()), "only changes: {:?}", s.calls);
+        assert!(
+            s.calls.contains(&"Task/changes".to_owned()),
+            "{:?}",
+            s.calls
+        );
+        assert!(
+            !s.calls.contains(&"Task/query".to_owned()),
+            "only changes: {:?}",
+            s.calls
+        );
     }
-    assert!(b.calendar_tasks().iter().any(|t| t.event.summary == "Taxes 2026"));
+    assert!(
+        b.calendar_tasks()
+            .iter()
+            .any(|t| t.event.summary == "Taxes 2026")
+    );
     // The repeating one done: that occurrence alone, and the next listed.
     b.complete_task("bins@x", true)?;
     let key = utc(shown);
     {
         let s = server.lock().unwrap();
         let t = s.tasks.iter().find(|t| t["id"] == "T5").unwrap();
-        assert_eq!(t["recurrenceOverrides"][&key]["progress"], "completed", "{t}");
+        assert_eq!(
+            t["recurrenceOverrides"][&key]["progress"], "completed",
+            "{t}"
+        );
         assert!(t.get("progress").is_none(), "the series isn't done");
     }
     let next = bins(&b).event.recurrence_id.unwrap();
@@ -2479,7 +2881,19 @@ fn jmap_tasks_follow_changes_repeat_remind_and_notify() -> Result<()> {
     // Again: patched into the overrides now there.
     b.complete_task("bins@x", true)?;
     assert_eq!(bins(&b).event.recurrence_id, Some(next + 7 * 86_400));
-    assert_eq!(server.lock().unwrap().tasks.iter().find(|t| t["id"] == "T5").unwrap()["recurrenceOverrides"].as_object().unwrap().len(), 2);
+    assert_eq!(
+        server
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .find(|t| t["id"] == "T5")
+            .unwrap()["recurrenceOverrides"]
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
     Ok(())
 }
 
@@ -2487,8 +2901,12 @@ fn jmap_tasks_follow_changes_repeat_remind_and_notify() -> Result<()> {
 /// asked to.
 #[test]
 fn jmap_task_lists_are_made_only_where_allowed() -> Result<()> {
-    let (cert, port, server, _running) =
-        start(Server { modern: true, tasks_on: true, may_create_task_list: Some(false), ..Default::default() })?;
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        tasks_on: true,
+        may_create_task_list: Some(false),
+        ..Default::default()
+    })?;
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
     a.provider = Provider::Jmap;
@@ -2497,7 +2915,13 @@ fn jmap_task_lists_are_made_only_where_allowed() -> Result<()> {
     b.connect_jmap_calendar(&a)?;
     let error = b.add_task("Taxes", 0).unwrap_err().to_string();
     assert!(error.contains("make task lists"), "{error}");
-    assert!(!server.lock().unwrap().calls.contains(&"TaskList/set".to_owned()));
+    assert!(
+        !server
+            .lock()
+            .unwrap()
+            .calls
+            .contains(&"TaskList/set".to_owned())
+    );
     Ok(())
 }
 
@@ -2505,7 +2929,10 @@ fn jmap_task_lists_are_made_only_where_allowed() -> Result<()> {
 /// one is added.
 #[test]
 fn jmap_without_tasks_has_none() -> Result<()> {
-    let (cert, port, _server, _running) = start(Server { modern: true, ..Default::default() })?;
+    let (cert, port, _server, _running) = start(Server {
+        modern: true,
+        ..Default::default()
+    })?;
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
     a.provider = Provider::Jmap;
@@ -2564,8 +2991,16 @@ fn jmap_calendars_and_contacts_sync_by_changes() -> Result<()> {
     assert!(events.iter().any(|e| e.event.summary == "Renamed"));
     {
         let s = server.lock().unwrap();
-        assert!(s.calls.contains(&"CalendarEvent/changes".to_owned()), "{:?}", s.calls);
-        assert!(!s.calls.contains(&"CalendarEvent/query".to_owned()), "only changes: {:?}", s.calls);
+        assert!(
+            s.calls.contains(&"CalendarEvent/changes".to_owned()),
+            "{:?}",
+            s.calls
+        );
+        assert!(
+            !s.calls.contains(&"CalendarEvent/query".to_owned()),
+            "only changes: {:?}",
+            s.calls
+        );
     }
     // Contacts: changes only, then a card changed elsewhere isn't overwritten.
     b.connect_jmap_contacts(&a)?;
@@ -2573,18 +3008,30 @@ fn jmap_calendars_and_contacts_sync_by_changes() -> Result<()> {
         let mut s = server.lock().unwrap();
         s.dav_state += 1;
         let state = s.dav_state;
-        s.cards.push(json!({ "@type": "Card", "id": "K1", "uid": "cy", "name": { "full": "Cy" } }));
+        s.cards
+            .push(json!({ "@type": "Card", "id": "K1", "uid": "cy", "name": { "full": "Cy" } }));
         s.dav_log.push((state, 'k', "K1".into(), false));
         s.calls.clear();
     }
     b.sync_contacts()?;
     assert!(b.contacts().iter().any(|c| c.name == "Cy"));
-    assert!(server.lock().unwrap().calls.contains(&"ContactCard/changes".to_owned()));
+    assert!(
+        server
+            .lock()
+            .unwrap()
+            .calls
+            .contains(&"ContactCard/changes".to_owned())
+    );
     let mut bo = b.contacts().into_iter().find(|c| c.name == "Bo").unwrap();
     server.lock().unwrap().cards[0]["updated"] = json!("2026-11-02T00:00:00Z");
     bo.note = "Mine".into();
     let error = b.save_contact(bo).unwrap_err();
-    assert!(error.downcast_ref::<crate::sync::jscal::Conflict>().is_some(), "{error:#}");
+    assert!(
+        error
+            .downcast_ref::<crate::sync::jscal::Conflict>()
+            .is_some(),
+        "{error:#}"
+    );
     {
         let s = server.lock().unwrap();
         let sets = s.calls.iter().filter(|c| *c == "ContactCard/set").count();
@@ -2604,7 +3051,9 @@ fn jmap_contact_photos_download_once_and_are_reused() -> Result<()> {
     };
     for i in 0..6 {
         let blob = format!("P{i}");
-        fixture.blobs.insert(blob.clone(), format!("photo {i}").into_bytes());
+        fixture
+            .blobs
+            .insert(blob.clone(), format!("photo {i}").into_bytes());
         fixture.cards.push(json!({
             "@type": "Card", "id": format!("K{i}"), "uid": format!("u{i}"), "name": { "full": format!("Person {i}") },
             "media": { "p": { "@type": "Media", "kind": "photo", "blobId": blob, "mediaType": "image/png" } },
@@ -2622,7 +3071,11 @@ fn jmap_contact_photos_download_once_and_are_reused() -> Result<()> {
         downloads.sort();
         assert_eq!(downloads, ["P0", "P1", "P2", "P3", "P4", "P5"]);
     }
-    let three = b.contacts().into_iter().find(|c| c.name == "Person 3").unwrap();
+    let three = b
+        .contacts()
+        .into_iter()
+        .find(|c| c.name == "Person 3")
+        .unwrap();
     assert_eq!(three.photo_bytes().as_deref(), Some(&b"photo 3"[..]));
     assert_eq!(three.photo_blob, "P3");
     // Read again: the photos are already here.
@@ -2640,14 +3093,25 @@ fn jmap_contact_photos_download_once_and_are_reused() -> Result<()> {
     }
     b.sync_contacts()?;
     assert_eq!(server.lock().unwrap().downloads, ["P9"]);
-    let one = b.contacts().into_iter().find(|c| c.name == "Person 1").unwrap();
+    let one = b
+        .contacts()
+        .into_iter()
+        .find(|c| c.name == "Person 1")
+        .unwrap();
     assert_eq!(one.photo_bytes().as_deref(), Some(&b"photo 9"[..]));
     // Changed, but its photo is the same blob: not downloaded again.
-    let three = b.contacts().into_iter().find(|c| c.name == "Person 3b").unwrap();
+    let three = b
+        .contacts()
+        .into_iter()
+        .find(|c| c.name == "Person 3b")
+        .unwrap();
     assert_eq!(three.photo_bytes().as_deref(), Some(&b"photo 3"[..]));
     // A photo kept from before isn't an edit: saving leaves `media` alone.
     b.save_contact(three)?;
-    assert_eq!(server.lock().unwrap().cards[3]["media"]["p"]["blobId"], "P3");
+    assert_eq!(
+        server.lock().unwrap().cards[3]["media"]["p"]["blobId"],
+        "P3"
+    );
     Ok(())
 }
 
@@ -2666,11 +3130,24 @@ fn jmap_refused_submission_leaves_no_orphaned_import() -> Result<()> {
     a.incoming_port = port;
     let options = crate::sync::jmap::SendOptions::default();
     let error = b
-        .send_jmap(&a, "qa@example.com", &["r@example.com".into()], MESSAGE, &options)
+        .send_jmap(
+            &a,
+            "qa@example.com",
+            &["r@example.com".into()],
+            MESSAGE,
+            &options,
+        )
         .unwrap_err();
-    assert!(format!("{error:#}").contains("EmailSubmission/set"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("EmailSubmission/set"),
+        "{error:#}"
+    );
     let s = server.lock().unwrap();
-    assert!(s.calls.contains(&"Email/import".to_owned()), "{:?}", s.calls);
+    assert!(
+        s.calls.contains(&"Email/import".to_owned()),
+        "{:?}",
+        s.calls
+    );
     assert!(s.emails.is_empty(), "the imported copy is removed");
     Ok(())
 }
@@ -2683,7 +3160,9 @@ fn jmap_contacts_without_changes_are_read_whole() -> Result<()> {
         modern: true,
         ..Default::default()
     };
-    fixture.cards.push(json!({ "@type": "Card", "id": "K0", "uid": "bo", "name": { "full": "Bo" } }));
+    fixture
+        .cards
+        .push(json!({ "@type": "Card", "id": "K0", "uid": "bo", "name": { "full": "Bo" } }));
     let (cert, port, server, _running) = start(fixture)?;
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
@@ -2758,7 +3237,8 @@ fn jmap_batches_respect_the_object_limits() -> Result<()> {
 #[test]
 fn jmap_session_redirects_are_followed_and_kept() -> Result<()> {
     let (cert, port, server, _running) = start(Server::default())?;
-    server.lock().unwrap().session_redirect = Some(format!("https://localhost:{port}/jmap/session"));
+    server.lock().unwrap().session_redirect =
+        Some(format!("https://localhost:{port}/jmap/session"));
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
     a.provider = Provider::Jmap;
@@ -2775,13 +3255,21 @@ fn jmap_session_redirects_are_followed_and_kept() -> Result<()> {
     b.with_jmap(&a, |s| s.identities().map(drop))?;
     assert_eq!(server.lock().unwrap().paths[0], "/jmap/session");
     // Another host (an IP address isn't the name entered): refused.
-    server.lock().unwrap().session_redirect = Some(format!("https://127.0.0.1:{port}/jmap/session"));
+    server.lock().unwrap().session_redirect =
+        Some(format!("https://127.0.0.1:{port}/jmap/session"));
     let (b2, mut other, path2) = backend(&cert)?;
     let _cleanup2 = Cleanup(path2);
     other.provider = Provider::Jmap;
     other.incoming_port = port;
-    let error = format!("{:#}", b2.check_jmap(&other, &b2.test_secret.clone().unwrap()).unwrap_err());
-    assert!(error.contains("127.0.0.1") && error.contains("enter that as the server"), "{error}");
+    let error = format!(
+        "{:#}",
+        b2.check_jmap(&other, &b2.test_secret.clone().unwrap())
+            .unwrap_err()
+    );
+    assert!(
+        error.contains("127.0.0.1") && error.contains("enter that as the server"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -2792,26 +3280,36 @@ fn jmap_blob_redirects_drop_credentials_off_the_origin() -> Result<()> {
     let mut fixture = Server::default();
     fixture.blobs.insert("B-cdn".into(), MESSAGE.to_vec());
     let (cert, port, server, _running) = start(fixture)?;
-    server
-        .lock()
-        .unwrap()
-        .blob_redirects
-        .insert("B-cdn".into(), format!("https://127.0.0.1:{port}/cdn/B-cdn"));
+    server.lock().unwrap().blob_redirects.insert(
+        "B-cdn".into(),
+        format!("https://127.0.0.1:{port}/cdn/B-cdn"),
+    );
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
     a.provider = Provider::Jmap;
     a.incoming_port = port;
-    let bytes = b.with_jmap(&a, |s| s.download("B-cdn", "m.eml", "message/rfc822", 1 << 20))?;
+    let bytes = b.with_jmap(&a, |s| {
+        s.download("B-cdn", "m.eml", "message/rfc822", 1 << 20)
+    })?;
     assert_eq!(bytes, MESSAGE);
-    assert_eq!(server.lock().unwrap().cdn_auth, [""], "no Authorization off the origin");
+    assert_eq!(
+        server.lock().unwrap().cdn_auth,
+        [""],
+        "no Authorization off the origin"
+    );
     // Back on the origin, the credentials go again.
+    server.lock().unwrap().blob_redirects.insert(
+        "B-cdn".into(),
+        format!("https://localhost:{port}/download/u1/B-1/m.eml"),
+    );
     server
         .lock()
         .unwrap()
-        .blob_redirects
-        .insert("B-cdn".into(), format!("https://localhost:{port}/download/u1/B-1/m.eml"));
-    server.lock().unwrap().blobs.insert("B-1".into(), b"one".to_vec());
-    let bytes = b.with_jmap(&a, |s| s.download("B-cdn", "m.eml", "message/rfc822", 1 << 20))?;
+        .blobs
+        .insert("B-1".into(), b"one".to_vec());
+    let bytes = b.with_jmap(&a, |s| {
+        s.download("B-cdn", "m.eml", "message/rfc822", 1 << 20)
+    })?;
     assert_eq!(bytes, b"one");
     Ok(())
 }
@@ -2871,7 +3369,10 @@ fn jmap_card_changes_use_if_in_state() -> Result<()> {
     let mut bo = b.contacts().into_iter().find(|c| c.name == "Bo").unwrap();
     bo.note = "One".into();
     let bo = b.save_contact(bo)?;
-    assert_eq!(server.lock().unwrap().cards[0]["notes"]["n1"]["note"], "One");
+    assert_eq!(
+        server.lock().unwrap().cards[0]["notes"]["n1"]["note"],
+        "One"
+    );
     // Another card changes on the server: the state moves, this card is
     // still as read, so the change goes through on the second try.
     {
@@ -2885,7 +3386,12 @@ fn jmap_card_changes_use_if_in_state() -> Result<()> {
     {
         let s = server.lock().unwrap();
         assert_eq!(s.cards[0]["notes"]["n1"]["note"], "Two");
-        assert_eq!(s.calls.iter().filter(|c| *c == "ContactCard/set").count(), 2, "{:?}", s.calls);
+        assert_eq!(
+            s.calls.iter().filter(|c| *c == "ContactCard/set").count(),
+            2,
+            "{:?}",
+            s.calls
+        );
     }
     Ok(())
 }
@@ -2898,11 +3404,11 @@ fn jmap_card_changes_use_if_in_state() -> Result<()> {
 fn jmap_mailbox_rights_moves_and_removal() -> Result<()> {
     let mut fixture = Server {
         boxes: Some(vec![
-        json!({ "id": "i", "name": "Inbox", "role": "inbox", "parentId": null, "totalThreads": 3, "unreadThreads": 1,
+            json!({ "id": "i", "name": "Inbox", "role": "inbox", "parentId": null, "totalThreads": 3, "unreadThreads": 1,
                 "myRights": { "mayRename": false, "mayDelete": false, "mayCreateChild": true, "mayAddItems": true } }),
-        json!({ "id": "w", "name": "Work", "parentId": null, "isSubscribed": true }),
-        json!({ "id": "r", "name": "Reports", "parentId": null, "myRights": { "mayAddItems": false } }),
-        json!({ "id": "p", "name": "Projects", "parentId": null, "isSubscribed": false }),
+            json!({ "id": "w", "name": "Work", "parentId": null, "isSubscribed": true }),
+            json!({ "id": "r", "name": "Reports", "parentId": null, "myRights": { "mayAddItems": false } }),
+            json!({ "id": "p", "name": "Projects", "parentId": null, "isSubscribed": false }),
         ]),
         ..Default::default()
     };
@@ -2925,7 +3431,10 @@ fn jmap_mailbox_rights_moves_and_removal() -> Result<()> {
         let inbox = boxes.iter().find(|m| m.id == "i").unwrap();
         assert_eq!((inbox.total_threads, inbox.unread_threads), (3, 1));
         assert!(!inbox.may_rename() && !inbox.may_delete() && inbox.may_create_child());
-        assert_eq!(boxes.iter().find(|m| m.id == "p").unwrap().is_subscribed, Some(false));
+        assert_eq!(
+            boxes.iter().find(|m| m.id == "p").unwrap().is_subscribed,
+            Some(false)
+        );
         // Refused here: the server isn't asked.
         let before = server.lock().unwrap().calls.len();
         assert!(s.rename_mailbox("i", "Post").is_err());
@@ -2943,13 +3452,32 @@ fn jmap_mailbox_rights_moves_and_removal() -> Result<()> {
     })?;
     // Moved under Work, its path changing with it, and subscribed to.
     let change = b.move_folder_jmap(&a, "Projects", Some("Work"))?;
-    assert_eq!(change.moved, [("Projects".to_owned(), "Work/Projects".to_owned())]);
-    assert!(b.move_folder_jmap(&a, "Work", Some("Work/Projects")).is_err(), "not inside itself");
-    assert!(!b.subscribed_folders_jmap(&a)?.contains(&"Work/Projects".to_owned()));
+    assert_eq!(
+        change.moved,
+        [("Projects".to_owned(), "Work/Projects".to_owned())]
+    );
+    assert!(
+        b.move_folder_jmap(&a, "Work", Some("Work/Projects"))
+            .is_err(),
+        "not inside itself"
+    );
+    assert!(
+        !b.subscribed_folders_jmap(&a)?
+            .contains(&"Work/Projects".to_owned())
+    );
     b.subscribe_folder_jmap(&a, "Work/Projects", true)?;
     // This fixture has no Mailbox/queryChanges: listed again.
-    assert!(b.subscribed_folders_jmap(&a)?.contains(&"Work/Projects".to_owned()));
-    assert!(server.lock().unwrap().calls.contains(&"Mailbox/queryChanges".to_owned()));
+    assert!(
+        b.subscribed_folders_jmap(&a)?
+            .contains(&"Work/Projects".to_owned())
+    );
+    assert!(
+        server
+            .lock()
+            .unwrap()
+            .calls
+            .contains(&"Mailbox/queryChanges".to_owned())
+    );
     // Deleted with the mail only it held.
     let left = b.delete_remote_folder(&a, "Work/Projects")?;
     assert!(left.iter().all(|f| f.name != "Work/Projects"));
@@ -2968,10 +3496,17 @@ fn jmap_identities_read_their_defaults_and_changes() -> Result<()> {
     a.incoming_port = port;
     let list = b.jmap_identities(&a)?;
     assert_eq!(list.len(), 1);
-    assert_eq!(crate::sync::jmap::addresses(&list[0].reply_to), "QA desk <desk@example.com>");
+    assert_eq!(
+        crate::sync::jmap::addresses(&list[0].reply_to),
+        "QA desk <desk@example.com>"
+    );
     assert_eq!(list[0].text_signature, "-- \nQA");
     assert_eq!(list[0].html_signature, "<p>QA</p>");
-    server.lock().unwrap().extra_identities.push(json!({ "id": "id2", "name": "Ops", "email": "ops@example.com" }));
+    server
+        .lock()
+        .unwrap()
+        .extra_identities
+        .push(json!({ "id": "id2", "name": "Ops", "email": "ops@example.com" }));
     let before = server.lock().unwrap().calls.len();
     let list = b.jmap_identities(&a)?;
     assert_eq!(list.len(), 2);
@@ -3010,17 +3545,27 @@ fn jmap_calendar_scheduling_uses_one_channel() -> Result<()> {
             utc: true,
             ..Default::default()
         };
-        e.organizer = Some(crate::sync::ical::Attendee { email: organizer.into(), ..Default::default() });
-        e.attendees.push(crate::sync::ical::Attendee { email: "bo@example.se".into(), ..Default::default() });
+        e.organizer = Some(crate::sync::ical::Attendee {
+            email: organizer.into(),
+            ..Default::default()
+        });
+        e.attendees.push(crate::sync::ical::Attendee {
+            email: "bo@example.se".into(),
+            ..Default::default()
+        });
         e
     };
     let mails = |server: &Arc<Mutex<Server>>| server.lock().unwrap().sent.len();
-    let last = |server: &Arc<Mutex<Server>>| server.lock().unwrap().scheduling.last().cloned().unwrap();
+    let last =
+        |server: &Arc<Mutex<Server>>| server.lock().unwrap().scheduling.last().cloned().unwrap();
 
     // Off: byte-for-byte as before. The server sends nothing, participants
     // are client-scheduled, and Picacho emails the guest.
     b.save_event(lunch("off@x", "qa@example.com"), None)?;
-    assert_eq!(last(&server), (false, vec!["client".to_owned(), "client".to_owned()]));
+    assert_eq!(
+        last(&server),
+        (false, vec!["client".to_owned(), "client".to_owned()])
+    );
     let before = mails(&server);
     assert_eq!(b.send_invitations(&a, "off@x")?, 1);
     assert_eq!(mails(&server), before + 1, "invited by mail");
@@ -3036,10 +3581,18 @@ fn jmap_calendar_scheduling_uses_one_channel() -> Result<()> {
     // On, organized here: the server sends; Picacho emails nothing.
     let before = mails(&server);
     b.save_event(lunch("on@x", "qa@example.com"), None)?;
-    assert_eq!(last(&server), (true, vec!["server".to_owned(), "server".to_owned()]));
+    assert_eq!(
+        last(&server),
+        (true, vec!["server".to_owned(), "server".to_owned()])
+    );
     assert_eq!(b.send_invitations(&a, "on@x")?, 1);
     // Changed: the server again.
-    let mut changed = b.calendar_events().into_iter().find(|s| s.event.uid == "on@x").unwrap().event;
+    let mut changed = b
+        .calendar_events()
+        .into_iter()
+        .find(|s| s.event.uid == "on@x")
+        .unwrap()
+        .event;
     changed.summary = "Long lunch".into();
     b.save_event(changed, None)?;
     assert!(last(&server).0);
@@ -3052,7 +3605,10 @@ fn jmap_calendar_scheduling_uses_one_channel() -> Result<()> {
     // Someone else's event (an invitation answered here): the server
     // sends nothing for it; the answer goes by mail.
     b.save_event(lunch("theirs@x", "ana@example.org"), None)?;
-    assert_eq!(last(&server), (false, vec!["client".to_owned(), "client".to_owned()]));
+    assert_eq!(
+        last(&server),
+        (false, vec!["client".to_owned(), "client".to_owned()])
+    );
     Ok(())
 }
 
@@ -3080,15 +3636,38 @@ fn jmap_mail_limits_are_honoured() -> Result<()> {
         s.reload_mailboxes()?;
         let before = server.lock().unwrap().calls.len();
         assert!(s.create_mailbox("Top", None).is_err(), "not at the top");
-        assert!(s.create_mailbox(&"n".repeat(101), Some("w")).is_err(), "name too long");
-        assert!(s.import(MESSAGE, &["i", "w"], &[]).is_err(), "one folder per message");
+        assert!(
+            s.create_mailbox(&"n".repeat(101), Some("w")).is_err(),
+            "name too long"
+        );
+        assert!(
+            s.import(MESSAGE, &["i", "w"], &[]).is_err(),
+            "one folder per message"
+        );
         let mut patch = serde_json::Map::new();
-        patch.insert("M1".into(), json!({ "mailboxIds": { "i": true, "w": true } }));
+        patch.insert(
+            "M1".into(),
+            json!({ "mailboxIds": { "i": true, "w": true } }),
+        );
         assert!(s.update(patch).is_err());
         let options = crate::sync::jmap::SendOptions::default();
-        let e = s.send("id1", "qa@example.com", &["r@example.com".into()], big.as_bytes(), Some("d"), Some("s"), &options).unwrap_err();
+        let e = s
+            .send(
+                "id1",
+                "qa@example.com",
+                &["r@example.com".into()],
+                big.as_bytes(),
+                Some("d"),
+                Some("s"),
+                &options,
+            )
+            .unwrap_err();
         assert!(e.to_string().contains("attachments"), "{e}");
-        assert_eq!(server.lock().unwrap().calls.len(), before, "nothing was asked of the server");
+        assert_eq!(
+            server.lock().unwrap().calls.len(),
+            before,
+            "nothing was asked of the server"
+        );
         // Within the limits: made.
         let id = s.create_mailbox("Inner", Some("w"))?;
         // Inner is 2 deep; one inside it would be 3.
@@ -3109,15 +3688,24 @@ fn jmap_parsed_messages_read_their_text() -> Result<()> {
     let _cleanup = Cleanup(path);
     a.provider = Provider::Jmap;
     a.incoming_port = port;
-    let (e, text) = b.with_jmap(&a, |s| s.parse_blob_with_text("B-att", 4096))?.unwrap();
+    let (e, text) = b
+        .with_jmap(&a, |s| s.parse_blob_with_text("B-att", 4096))?
+        .unwrap();
     assert_eq!(e.subject.as_deref(), Some("Attached"));
     assert_eq!(text, "The whole first paragraph of the attached message.");
-    let (_, cut) = b.with_jmap(&a, |s| s.parse_blob_with_text("B-att", 9))?.unwrap();
+    let (_, cut) = b
+        .with_jmap(&a, |s| s.parse_blob_with_text("B-att", 9))?
+        .unwrap();
     assert_eq!(cut, "The whole");
-    let (plain, none) = b.with_jmap(&a, |s| s.parse_blob_with_text("B-att", 0))?.unwrap();
+    let (plain, none) = b
+        .with_jmap(&a, |s| s.parse_blob_with_text("B-att", 0))?
+        .unwrap();
     assert_eq!(plain.preview.as_deref(), Some("Short preview"));
     assert!(none.is_empty());
-    assert!(b.with_jmap(&a, |s| s.parse_blob_with_text("B-none", 0))?.is_none());
+    assert!(
+        b.with_jmap(&a, |s| s.parse_blob_with_text("B-none", 0))?
+            .is_none()
+    );
     Ok(())
 }
 
@@ -3178,9 +3766,15 @@ fn jmap_sieve_query_rename_destroy_and_limits() -> Result<()> {
         sieve_max_size: Some(40),
         ..Default::default()
     };
-    fixture.blobs.insert("B-v".into(), b"require \"fileinto\";".to_vec());
-    fixture.scripts.push(("V".into(), "vendor".into(), "B-v".into(), true));
-    fixture.scripts.push(("O".into(), "old".into(), "B-v".into(), false));
+    fixture
+        .blobs
+        .insert("B-v".into(), b"require \"fileinto\";".to_vec());
+    fixture
+        .scripts
+        .push(("V".into(), "vendor".into(), "B-v".into(), true));
+    fixture
+        .scripts
+        .push(("O".into(), "old".into(), "B-v".into(), false));
     let (cert, port, server, _running) = start(fixture)?;
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
@@ -3199,7 +3793,10 @@ fn jmap_sieve_query_rename_destroy_and_limits() -> Result<()> {
         Ok(())
     })?;
     let s = server.lock().unwrap();
-    assert_eq!(s.scripts.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["vendor"]);
+    assert_eq!(
+        s.scripts.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(),
+        ["vendor"]
+    );
     Ok(())
 }
 
@@ -3283,22 +3880,38 @@ fn jmap_calendars_and_contacts_changes_copy_parse_and_sharing() -> Result<()> {
     use crate::sync::jscal;
     b.with_jmap(&a, |s| {
         let c = jscal::collection_changes(s, "Calendar", "c1")?.unwrap();
-        assert_eq!((c.changed, c.destroyed, c.state), (vec!["c9".to_owned()], vec!["c1".to_owned()], "c2".to_owned()));
+        assert_eq!(
+            (c.changed, c.destroyed, c.state),
+            (
+                vec!["c9".to_owned()],
+                vec!["c1".to_owned()],
+                "c2".to_owned()
+            )
+        );
         assert!(jscal::collection_changes(s, "AddressBook", "b1")?.is_some());
         assert!(jscal::collection_changes(s, "ShareNotification", "n1")?.is_some());
         // A server without ParticipantIdentity/changes: read again.
         assert!(jscal::collection_changes(s, "ParticipantIdentity", "x")?.is_none());
         let q = jscal::query_changes(s, "CalendarEvent", json!({}), "q1")?.unwrap();
-        assert_eq!((q.removed, q.added), (vec!["E0".to_owned()], vec![("E9".to_owned(), 0)]));
+        assert_eq!(
+            (q.removed, q.added),
+            (vec!["E0".to_owned()], vec![("E9".to_owned(), 0)])
+        );
         let copied = jscal::copy_from(s, "ContactCard", "u2", &["K5".to_owned()], "b1")?;
         assert_eq!(copied["K5"], "copy-K5");
         let parsed = jscal::parse_events(s, &["ics1".to_owned()])?;
         assert_eq!(parsed["ics1"][0].summary, "Parsed");
         let mut with = serde_json::Map::new();
-        with.insert("P1".into(), json!({ "mayReadItems": true, "mayWriteAll": false }));
+        with.insert(
+            "P1".into(),
+            json!({ "mayReadItems": true, "mayWriteAll": false }),
+        );
         jscal::share_with(s, "Calendar", "c1", &with)?;
         let people = jscal::principals(s, None)?;
-        assert_eq!((people[0].name.as_str(), people[0].email.as_str()), ("Bo Lindqvist", "bo@example.se"));
+        assert_eq!(
+            (people[0].name.as_str(), people[0].email.as_str()),
+            ("Bo Lindqvist", "bo@example.se")
+        );
         assert_eq!(people[0].accounts, ["u2"]);
         let mut patch = serde_json::Map::new();
         patch.insert("description".into(), json!("On leave in December"));
@@ -3308,9 +3921,24 @@ fn jmap_calendars_and_contacts_changes_copy_parse_and_sharing() -> Result<()> {
     let shared = server.lock().unwrap().shared_with.clone();
     assert_eq!(shared[0]["c1"]["shareWith"]["P1"]["mayReadItems"], true);
     assert_eq!(shared[1]["P1"]["description"], "On leave in December");
-    let limits = jscal::collection_limits(&json!({ "maxCalendarsPerEvent": 1, "mayCreateCalendar": false }), "Calendar");
-    assert_eq!(limits, jscal::CollectionLimits { max_per_item: Some(1), may_create: false });
-    assert_eq!(jscal::collection_limits(&json!({}), "AddressBook"), jscal::CollectionLimits { max_per_item: None, may_create: true });
+    let limits = jscal::collection_limits(
+        &json!({ "maxCalendarsPerEvent": 1, "mayCreateCalendar": false }),
+        "Calendar",
+    );
+    assert_eq!(
+        limits,
+        jscal::CollectionLimits {
+            max_per_item: Some(1),
+            may_create: false
+        }
+    );
+    assert_eq!(
+        jscal::collection_limits(&json!({}), "AddressBook"),
+        jscal::CollectionLimits {
+            max_per_item: None,
+            may_create: true
+        }
+    );
     Ok(())
 }
 
@@ -3326,7 +3954,11 @@ fn encrypted_bcc_over_jmap_goes_to_each_alone() -> Result<()> {
     let _cleanup = Cleanup(path);
     a.provider = Provider::Jmap;
     a.incoming_port = port;
-    let (ring, keys) = keyring_for(&["Ana <ana@example.com>", "Bo <bo@example.com>", "Di <di@example.com>"])?;
+    let (ring, keys) = keyring_for(&[
+        "Ana <ana@example.com>",
+        "Bo <bo@example.com>",
+        "Di <di@example.com>",
+    ])?;
     b.set_keyring(ring)?;
     let d = Draft {
         id: "jmap-bcc".into(),
@@ -3342,24 +3974,51 @@ fn encrypted_bcc_over_jmap_goes_to_each_alone() -> Result<()> {
     b.send(&a, &d)?;
     let s = server.lock().unwrap();
     let rcpts: Vec<Vec<String>> = s.sent.iter().map(|(_, _, to)| to.clone()).collect();
-    assert_eq!(rcpts, [vec!["ana@example.com".to_owned()], vec!["bo@example.com".into()], vec!["di@example.com".into()]]);
+    assert_eq!(
+        rcpts,
+        [
+            vec!["ana@example.com".to_owned()],
+            vec!["bo@example.com".into()],
+            vec!["di@example.com".into()]
+        ]
+    );
     // The submitted copies are gone; one copy is left, in Sent.
-    assert_eq!(s.emails.len(), 1, "{:?}", s.emails.iter().map(|e| &e.mailboxes).collect::<Vec<_>>());
+    assert_eq!(
+        s.emails.len(),
+        1,
+        "{:?}",
+        s.emails.iter().map(|e| &e.mailboxes).collect::<Vec<_>>()
+    );
     assert_eq!(s.emails[0].mailboxes, ["s"]);
     let filed = &s.blobs[&s.emails[0].blob];
-    assert!(filed.starts_with(b"Bcc: "), "{}", String::from_utf8_lossy(&filed[..80]));
+    assert!(
+        filed.starts_with(b"Bcc: "),
+        "{}",
+        String::from_utf8_lossy(&filed[..80])
+    );
     // Each copy uploaded: only its recipient's key opens it, and it shows
     // no Bcc. Uploads are kept by blob id, in the order they were sent.
     let [ana, bo, di] = [&keys[0], &keys[1], &keys[2]];
-    let copies: Vec<&Vec<u8>> = s.blobs.values().filter(|raw| !raw.starts_with(b"Bcc: ")).collect();
+    let copies: Vec<&Vec<u8>> = s
+        .blobs
+        .values()
+        .filter(|raw| !raw.starts_with(b"Bcc: "))
+        .collect();
     assert_eq!(copies.len(), 3);
     let opened = |key| copies.iter().filter(|raw| opens(raw, key)).count();
     assert_eq!((opened(ana), opened(bo), opened(di)), (1, 1, 1));
     for raw in &copies {
         let text = String::from_utf8_lossy(raw);
         // Encrypted copies show only their outer headers: To, no Bcc.
-        let headers = text.split("\r\n\r\n").next().unwrap_or_default().to_ascii_lowercase();
-        assert!(!headers.starts_with("bcc:") && !headers.contains("\r\nbcc:"), "{headers}");
+        let headers = text
+            .split("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        assert!(
+            !headers.starts_with("bcc:") && !headers.contains("\r\nbcc:"),
+            "{headers}"
+        );
         assert!(text.contains("To: Ana <ana@example.com>"), "{text}");
     }
     Ok(())
@@ -3370,7 +4029,10 @@ fn encrypted_bcc_over_jmap_goes_to_each_alone() -> Result<()> {
 /// R mode, and not with a message held for later.
 #[test]
 fn jmap_submissions_carry_the_delivery_time_limit() -> Result<()> {
-    let (cert, port, server, _running) = start(Server { modern: true, ..Default::default() })?;
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        ..Default::default()
+    })?;
     let (b, mut a, path) = backend(&cert)?;
     let _cleanup = Cleanup(path);
     a.provider = Provider::Jmap;
@@ -3381,20 +4043,42 @@ fn jmap_submissions_carry_the_delivery_time_limit() -> Result<()> {
     };
     a.deliver_within_hours = 4;
     a.deliver_late_notify = true;
-    b.send_jmap(&a, "qa@example.com", &["r@example.com".into()], MESSAGE, &by(&a))?;
+    b.send_jmap(
+        &a,
+        "qa@example.com",
+        &["r@example.com".into()],
+        MESSAGE,
+        &by(&a),
+    )?;
     a.deliver_within_hours = 0;
-    b.send_jmap(&a, "qa@example.com", &["r@example.com".into()], MESSAGE, &by(&a))?;
+    b.send_jmap(
+        &a,
+        "qa@example.com",
+        &["r@example.com".into()],
+        MESSAGE,
+        &by(&a),
+    )?;
     a.deliver_within_hours = 4;
     let held = crate::sync::jmap::SendOptions {
         hold_until: Some(chrono::Utc::now().timestamp() + 3600),
         ..by(&a)
     };
-    b.send_jmap(&a, "qa@example.com", &["r@example.com".into()], MESSAGE, &held)?;
+    b.send_jmap(
+        &a,
+        "qa@example.com",
+        &["r@example.com".into()],
+        MESSAGE,
+        &held,
+    )?;
     let s = server.lock().unwrap();
     let params = |i: usize| s.envelopes[i]["mailFrom"]["parameters"].clone();
     assert_eq!(params(0)["BY"], json!("14400;N"));
     assert!(params(1).get("BY").is_none(), "{}", params(1));
-    assert!(params(2).get("BY").is_none() && params(2).get("HOLDUNTIL").is_some(), "{}", params(2));
+    assert!(
+        params(2).get("BY").is_none() && params(2).get("HOLDUNTIL").is_some(),
+        "{}",
+        params(2)
+    );
     Ok(())
 }
 
@@ -3411,7 +4095,11 @@ fn jmap_attachments_download_straight_to_their_file() -> Result<()> {
     let _cleanup = Cleanup(path.clone());
     a.provider = Provider::Jmap;
     a.incoming_port = port;
-    let mut m = Mail { id: format!("{}:jmap:m1", a.id), account: a.id.clone(), ..Mail::default() };
+    let mut m = Mail {
+        id: format!("{}:jmap:m1", a.id),
+        account: a.id.clone(),
+        ..Mail::default()
+    };
     m.set_attachments(vec![Attachment {
         name: "data.bin".into(),
         size: data.len(),
@@ -3426,8 +4114,14 @@ fn jmap_attachments_download_straight_to_their_file() -> Result<()> {
     assert_eq!(std::fs::read(&file)?, data);
     // A missing blob leaves no half-written file behind.
     let mut gone = m.clone();
-    gone.set_attachments(vec![Attachment { section: "B-gone".into(), ..m.attachments()[0].clone() }]);
-    assert!(b.attachment_to(&a, &gone, 1, &path.join("gone.bin")).is_err());
+    gone.set_attachments(vec![Attachment {
+        section: "B-gone".into(),
+        ..m.attachments()[0].clone()
+    }]);
+    assert!(
+        b.attachment_to(&a, &gone, 1, &path.join("gone.bin"))
+            .is_err()
+    );
     assert!(!path.join("gone.bin").exists());
     Ok(())
 }
@@ -3440,14 +4134,40 @@ fn jmap_attachments_download_straight_to_their_file() -> Result<()> {
 #[test]
 fn jmap_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     use crate::manage::backend::FollowUp;
-    let mut fixture = Server { state: 1, ..Default::default() };
+    let mut fixture = Server {
+        state: 1,
+        ..Default::default()
+    };
     let raw = |from: &str, subject: &str, id: &str, extra: &str| {
         format!("From: {from}\r\nTo: qa@example.com\r\nSubject: {subject}\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\nMessage-ID: <{id}>\r\n{extra}MIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nHi.\r\n").into_bytes()
     };
-    fixture.blobs.insert("B-S".into(), raw("QA <qa@example.com>", "Question", "sent@qa", ""));
-    fixture.blobs.insert("B-R".into(), raw("Sophie Chen <sophie@example.com>", "Re: Question", "r@sophie", "In-Reply-To: <sent@qa>\r\nReferences: <sent@qa>\r\n"));
-    fixture.blobs.insert("B-A".into(), raw("Sophie Chen <sophie@example.com>", "Away", "a@sophie", "Auto-Submitted: auto-replied\r\n"));
-    for (id, blob, mailbox, subject) in [("S", "B-S", "s", "Question"), ("R", "B-R", "w", "Re: Question"), ("A", "B-A", "i", "Away")] {
+    fixture.blobs.insert(
+        "B-S".into(),
+        raw("QA <qa@example.com>", "Question", "sent@qa", ""),
+    );
+    fixture.blobs.insert(
+        "B-R".into(),
+        raw(
+            "Sophie Chen <sophie@example.com>",
+            "Re: Question",
+            "r@sophie",
+            "In-Reply-To: <sent@qa>\r\nReferences: <sent@qa>\r\n",
+        ),
+    );
+    fixture.blobs.insert(
+        "B-A".into(),
+        raw(
+            "Sophie Chen <sophie@example.com>",
+            "Away",
+            "a@sophie",
+            "Auto-Submitted: auto-replied\r\n",
+        ),
+    );
+    for (id, blob, mailbox, subject) in [
+        ("S", "B-S", "s", "Question"),
+        ("R", "B-R", "w", "Re: Question"),
+        ("A", "B-A", "i", "Away"),
+    ] {
         fixture.emails.push(Message {
             id: id.into(),
             blob: blob.into(),
@@ -3464,7 +4184,13 @@ fn jmap_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     a.incoming_port = port;
     b.store.save_account(&a)?;
     let inbox = b.sync(&a, Folder::Inbox, 50)?;
-    assert_eq!(inbox.iter().map(|m| (m.subject.as_str(), m.automatic())).collect::<Vec<_>>(), [("Away", true)]);
+    assert_eq!(
+        inbox
+            .iter()
+            .map(|m| (m.subject.as_str(), m.automatic()))
+            .collect::<Vec<_>>(),
+        [("Away", true)]
+    );
     let now = chrono::Utc::now().timestamp();
     let waiting = |id: &str, subject: &str, due: i64| FollowUp {
         message_id: id.into(),
@@ -3483,8 +4209,16 @@ fn jmap_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     assert_eq!(check.replied[0].1, "Sophie Chen");
     {
         let s = server.lock().unwrap();
-        let picacho = s.boxes.as_ref().and_then(|b| b.iter().find(|m| m["name"] == "Picacho")).map(|m| m["id"].as_str().unwrap().to_owned());
-        let notes: Vec<_> = s.emails.iter().filter(|e| Some(&e.mailboxes[0]) == picacho.as_ref()).collect();
+        let picacho = s
+            .boxes
+            .as_ref()
+            .and_then(|b| b.iter().find(|m| m["name"] == "Picacho"))
+            .map(|m| m["id"].as_str().unwrap().to_owned());
+        let notes: Vec<_> = s
+            .emails
+            .iter()
+            .filter(|e| Some(&e.mailboxes[0]) == picacho.as_ref())
+            .collect();
         assert_eq!(notes.len(), 1, "one note, in a Picacho mailbox");
         assert!(notes[0].keywords.contains(&"$seen".to_owned()));
     }
@@ -3494,7 +4228,11 @@ fn jmap_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     a2.incoming_port = port;
     b2.store.save_account(&a2)?;
     assert!(b2.sync_follow_ups(&a2, true)?);
-    let ids: Vec<String> = b2.follow_ups(&a2.id).into_iter().map(|f| f.message_id).collect();
+    let ids: Vec<String> = b2
+        .follow_ups(&a2.id)
+        .into_iter()
+        .map(|f| f.message_id)
+        .collect();
     assert_eq!(ids, ["<later@qa>"]);
     Ok(())
 }

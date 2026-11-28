@@ -341,13 +341,17 @@ impl ForwardingAccount {
                 backend,
                 account: self.proton_account.clone(),
                 secret_id: self.secret_id(),
-                extra: Some(zeroize::Zeroizing::new(secret.password.clone())).filter(|p| !p.is_empty()),
+                extra: Some(zeroize::Zeroizing::new(secret.password.clone()))
+                    .filter(|p| !p.is_empty()),
                 pass: Some(secret.proton()).filter(|p| !p.uid.is_empty()),
             }));
         }
         if self.service.uses_jmap() {
             if !self.jmap_account.is_empty() {
-                return Ok(Api::Masked(MaskedApi::Account(backend, self.jmap_account.clone())));
+                return Ok(Api::Masked(MaskedApi::Account(
+                    backend,
+                    self.jmap_account.clone(),
+                )));
             }
             let key = store::read_secret(&self.secret_id())?.password;
             return crate::sync::masked_email::Token::open(&self.server, &key)
@@ -389,7 +393,10 @@ enum MaskedApi<'a> {
     Account(&'a Backend, String),
 }
 impl MaskedApi<'_> {
-    fn run<T>(&self, work: impl FnOnce(&dyn crate::sync::masked_email::Caller) -> Result<T>) -> Result<T> {
+    fn run<T>(
+        &self,
+        work: impl FnOnce(&dyn crate::sync::masked_email::Caller) -> Result<T>,
+    ) -> Result<T> {
         match self {
             MaskedApi::Token(t) => work(t.as_ref()),
             MaskedApi::Account(backend, id) => {
@@ -468,7 +475,13 @@ impl Api<'_> {
             Api::Http(c) => c.aliases(),
             Api::Masked(m) => m.run(masked::aliases),
             Api::Proton(p) => {
-                let own = p.backend.store.accounts()?.into_iter().find(|a| a.id == p.account).map(|a| a.email);
+                let own = p
+                    .backend
+                    .store
+                    .accounts()?
+                    .into_iter()
+                    .find(|a| a.id == p.account)
+                    .map(|a| a.email);
                 p.run(|s| proton_aliases_and_addresses(s, own.as_deref()))
             }
         }
@@ -508,7 +521,9 @@ impl Api<'_> {
     fn set_pgp(&self, alias: &Alias, enabled: bool) -> Result<()> {
         match self {
             Api::Http(c) => c.set_pgp(alias, enabled),
-            Api::Proton(..) | Api::Masked(..) => anyhow::bail!(t!("sync-forwarding-only-simplelogin-encrypts-forwarded-mail-per")),
+            Api::Proton(..) | Api::Masked(..) => anyhow::bail!(t!(
+                "sync-forwarding-only-simplelogin-encrypts-forwarded-mail-per"
+            )),
         }
     }
     /// An alias's contacts. Proton's come with their counts.
@@ -606,7 +621,11 @@ fn connect_masked(server: &str, key: &str, accounts: &[Account]) -> Result<Forwa
     let account = ForwardingAccount {
         id: uuid::Uuid::new_v4().to_string(),
         service: ForwardingService::Fastmail,
-        server: if session == crate::sync::masked_email::FASTMAIL_SESSION { String::new() } else { session },
+        server: if session == crate::sync::masked_email::FASTMAIL_SESSION {
+            String::new()
+        } else {
+            session
+        },
         name: token.username.clone(),
         deliver_to: accounts
             .iter()
@@ -646,17 +665,27 @@ pub fn connect_jmap_account(backend: &Backend, account: &Account) -> Result<Forw
 }
 /// The JMAP accounts whose Masked Email isn't listed here yet: those that
 /// might be at Fastmail. Whether one has Masked Email shows on connecting.
-pub fn jmap_accounts<'a>(forwarding: &[ForwardingAccount], accounts: &'a [Account]) -> Vec<&'a Account> {
+pub fn jmap_accounts<'a>(
+    forwarding: &[ForwardingAccount],
+    accounts: &'a [Account],
+) -> Vec<&'a Account> {
     accounts
         .iter()
         .filter(|a| a.provider == Provider::Jmap && a.credentials_of.is_empty())
-        .filter(|a| !forwarding.iter().any(|f| f.service.uses_jmap() && f.jmap_account == a.id))
+        .filter(|a| {
+            !forwarding
+                .iter()
+                .any(|f| f.service.uses_jmap() && f.jmap_account == a.id)
+        })
         .collect()
 }
 
 /// A Proton account's Pass aliases, then its own addresses but `own` (the
 /// one it is signed in with here), each address after the aliases.
-fn proton_aliases_and_addresses(s: &crate::sync::proton::Session, own: Option<&str>) -> Result<Vec<Alias>> {
+fn proton_aliases_and_addresses(
+    s: &crate::sync::proton::Session,
+    own: Option<&str>,
+) -> Result<Vec<Alias>> {
     let mut all = s.proton_aliases()?;
     let addresses: Vec<Alias> = s
         .proton_addresses()?
@@ -689,7 +718,10 @@ pub fn sign_in_to_pass_again(
     pass: crate::sync::proton::Saved,
     extra_password: &str,
 ) -> Result<Refreshed> {
-    anyhow::ensure!(account.service.uses_proton_account(), t!("sync-proton-aliases-sign-in-to-proton-pass"));
+    anyhow::ensure!(
+        account.service.uses_proton_account(),
+        t!("sync-proton-aliases-sign-in-to-proton-pass")
+    );
     let mut secret = store::read_secret(&account.secret_id()).unwrap_or_default();
     let old = Some(secret.proton()).filter(|p| !p.uid.is_empty() && p.uid != pass.uid);
     if !extra_password.is_empty() {
@@ -741,11 +773,16 @@ pub fn connect_proton(
 ) -> Result<ForwardingAccount> {
     anyhow::ensure!(
         account.provider == Provider::Proton,
-        t!("manage-forwarding-proton-aliases-need-a-proton-account", email = account.email)
+        t!(
+            "manage-forwarding-proton-aliases-need-a-proton-account",
+            email = account.email
+        )
     );
     let pass = with.pass.clone();
     if pass.is_none() && crate::sync::proton::pass_sign_in() {
-        return Err(PassSignInNeeded(t!("sync-proton-aliases-sign-in-to-proton-pass").into()).into());
+        return Err(
+            PassSignInNeeded(t!("sync-proton-aliases-sign-in-to-proton-pass").into()).into(),
+        );
     }
     let listed = backend.with_proton_account(&account.id, |s| {
         if let Some(pass) = &pass {
@@ -755,7 +792,13 @@ pub fn connect_proton(
         let (name, mailbox) = s.proton_alias_profile();
         let aliases = proton_aliases_and_addresses(s, Some(&account.email))?;
         let renewed = pass.as_ref().and_then(|p| s.pass_renewed(p));
-        Ok((name, mailbox, aliases, s.proton_alias_mailboxes().unwrap_or_default(), renewed))
+        Ok((
+            name,
+            mailbox,
+            aliases,
+            s.proton_alias_mailboxes().unwrap_or_default(),
+            renewed,
+        ))
     });
     let (name, mailbox, aliases, mailboxes, renewed) = match listed {
         Ok(listed) => listed,
@@ -781,7 +824,11 @@ pub fn connect_proton(
     Ok(ForwardingAccount {
         id,
         service: ForwardingService::Proton,
-        name: if name.is_empty() { account.email.clone() } else { name },
+        name: if name.is_empty() {
+            account.email.clone()
+        } else {
+            name
+        },
         deliver_to: accounts
             .iter()
             .find(|a| a.email.eq_ignore_ascii_case(&mailbox))
@@ -795,11 +842,18 @@ pub fn connect_proton(
 }
 /// The Proton accounts signed in without Bridge whose aliases aren't
 /// listed here yet.
-pub fn proton_accounts<'a>(forwarding: &[ForwardingAccount], accounts: &'a [Account]) -> Vec<&'a Account> {
+pub fn proton_accounts<'a>(
+    forwarding: &[ForwardingAccount],
+    accounts: &'a [Account],
+) -> Vec<&'a Account> {
     accounts
         .iter()
         .filter(|a| a.provider == Provider::Proton)
-        .filter(|a| !forwarding.iter().any(|f| f.service.uses_proton_account() && f.proton_account == a.id))
+        .filter(|a| {
+            !forwarding
+                .iter()
+                .any(|f| f.service.uses_proton_account() && f.proton_account == a.id)
+        })
         .collect()
 }
 /// What a service lists now: its aliases, and its mailboxes (None when
@@ -813,7 +867,10 @@ pub struct Refreshed {
 pub fn refresh(backend: &Backend, account: &ForwardingAccount) -> Result<Refreshed> {
     if !account.service.lists_aliases() {
         // Nothing to ask: the ones made here are all that is known.
-        return Ok(Refreshed { aliases: account.aliases.clone(), mailboxes: None });
+        return Ok(Refreshed {
+            aliases: account.aliases.clone(),
+            mailboxes: None,
+        });
     }
     let api = account.api(backend)?;
     Ok(Refreshed {
@@ -822,31 +879,64 @@ pub fn refresh(backend: &Backend, account: &ForwardingAccount) -> Result<Refresh
     })
 }
 /// Changes the name recipients see on mail from an alias; empty for none.
-pub fn set_name(backend: &Backend, account: &ForwardingAccount, alias: &Alias, name: &str) -> Result<()> {
+pub fn set_name(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+    name: &str,
+) -> Result<()> {
     account.api(backend)?.set_name(alias, name)
 }
-pub fn set_pinned(backend: &Backend, account: &ForwardingAccount, alias: &Alias, pinned: bool) -> Result<()> {
+pub fn set_pinned(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+    pinned: bool,
+) -> Result<()> {
     account.api(backend)?.set_pinned(alias, pinned)
 }
 /// Chooses which of the service's mailboxes an alias forwards to.
-pub fn set_mailboxes(backend: &Backend, account: &ForwardingAccount, alias: &Alias, ids: &[String]) -> Result<()> {
+pub fn set_mailboxes(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+    ids: &[String],
+) -> Result<()> {
     account.api(backend)?.set_mailboxes(alias, ids)
 }
 /// SimpleLogin: turns PGP encryption of an alias's forwarded mail on or off.
-pub fn set_pgp(backend: &Backend, account: &ForwardingAccount, alias: &Alias, enabled: bool) -> Result<()> {
+pub fn set_pgp(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+    enabled: bool,
+) -> Result<()> {
     account.api(backend)?.set_pgp(alias, enabled)
 }
 /// SimpleLogin: blocks or unblocks mail from a contact; returns whether it
 /// is blocked now.
-pub fn toggle_contact(backend: &Backend, account: &ForwardingAccount, contact: &ReverseAlias) -> Result<bool> {
+pub fn toggle_contact(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    contact: &ReverseAlias,
+) -> Result<bool> {
     account.api(backend)?.toggle_contact(contact)
 }
-pub fn delete_contact(backend: &Backend, account: &ForwardingAccount, contact: &ReverseAlias) -> Result<()> {
+pub fn delete_contact(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    contact: &ReverseAlias,
+) -> Result<()> {
     account.api(backend)?.delete_contact(contact)
 }
 /// SimpleLogin: the reverse alias for writing to `address` as the alias,
 /// made unless it exists.
-pub fn add_contact(backend: &Backend, account: &ForwardingAccount, alias: &Alias, address: &str) -> Result<ReverseAlias> {
+pub fn add_contact(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+    address: &str,
+) -> Result<ReverseAlias> {
     account.api(backend)?.add_contact(alias, address)
 }
 pub fn create(backend: &Backend, account: &ForwardingAccount, new: &NewAlias) -> Result<Alias> {
@@ -858,7 +948,12 @@ pub fn options(backend: &Backend, account: &ForwardingAccount) -> Result<AliasOp
 }
 /// Changes an alias's description at the service.
 /// For DuckDuckGo, whose API keeps no descriptions, the note stays here.
-pub fn set_note(backend: &Backend, account: &ForwardingAccount, alias: &Alias, note: &str) -> Result<()> {
+pub fn set_note(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+    note: &str,
+) -> Result<()> {
     if !account.service.manages_aliases() {
         return Ok(());
     }
@@ -970,19 +1065,27 @@ pub fn tally(contacts: &mut [ReverseAlias], activity: &[Activity], partial: bool
 /// A SimpleLogin alias's reverse aliases, as the service lists them now,
 /// with how much mail each has had. Stats are left out, rather than the
 /// list failing, when the activity can't be read.
-pub fn reverse_aliases(backend: &Backend, account: &ForwardingAccount, alias: &Alias) -> Result<Vec<ReverseAlias>> {
+pub fn reverse_aliases(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+) -> Result<Vec<ReverseAlias>> {
     let client = match account.api(backend)? {
         // Proton's contacts come with their counts.
         api @ Api::Proton(..) => return api.contacts(alias),
-        Api::Masked(..) => anyhow::bail!(t!("sync-forwarding-only-simplelogin-has-reverse-aliases")),
+        Api::Masked(..) => {
+            anyhow::bail!(t!("sync-forwarding-only-simplelogin-has-reverse-aliases"))
+        }
         Api::Http(client) => client,
     };
     let (contacts, activity) = std::thread::scope(|scope| {
         let activity = scope.spawn(|| client.activity(alias));
         let contacts = client.contacts(alias);
-        let activity = activity
-            .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("manage-forwarding-reading-the-aliass-activity-failed"))));
+        let activity = activity.join().unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(t!(
+                "manage-forwarding-reading-the-aliass-activity-failed"
+            )))
+        });
         (contacts, activity)
     });
     let mut contacts = contacts?;
@@ -1122,7 +1225,12 @@ pub fn clean_prefix(prefix: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         .collect()
 }
-pub fn set_enabled(backend: &Backend, account: &ForwardingAccount, alias: &Alias, enabled: bool) -> Result<()> {
+pub fn set_enabled(
+    backend: &Backend,
+    account: &ForwardingAccount,
+    alias: &Alias,
+    enabled: bool,
+) -> Result<()> {
     anyhow::ensure!(
         account.service.manages_aliases(),
         t!("masked-email-turn-duck-addresses-off-on-duckduckgo")
@@ -1195,7 +1303,11 @@ pub fn forwards_to(f: &ForwardingAccount, accounts: &[Account]) -> Vec<String> {
 
 /// Whether `account` may send only as an alias: a service that can send
 /// forwards to it, with "Send only as aliases" on.
-pub fn requires_alias(forwarding: &[ForwardingAccount], accounts: &[Account], account: &str) -> bool {
+pub fn requires_alias(
+    forwarding: &[ForwardingAccount],
+    accounts: &[Account],
+    account: &str,
+) -> bool {
     forwarding.iter().any(|f| {
         f.aliases_only
             && f.service.can_send()
@@ -1290,8 +1402,15 @@ pub struct AliasGone {
 impl std::fmt::Display for AliasGone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.service {
-            Some(s) => f.write_str(&t!("manage-forwarding-no-longer-exists-at", email = self.email, service = s.label())),
-            None => f.write_str(&t!("manage-forwarding-is-no-longer-an-alias-picacho", email = self.email)),
+            Some(s) => f.write_str(&t!(
+                "manage-forwarding-no-longer-exists-at",
+                email = self.email,
+                service = s.label()
+            )),
+            None => f.write_str(&t!(
+                "manage-forwarding-is-no-longer-an-alias-picacho",
+                email = self.email
+            )),
         }
     }
 }
@@ -1344,7 +1463,11 @@ pub fn route(backend: &Backend, draft: &Draft) -> Result<Draft> {
     };
     anyhow::ensure!(
         alias.enabled,
-        t!("manage-forwarding-is-turned-off-at-turn-it", email = alias.email, label = account.service.label())
+        t!(
+            "manage-forwarding-is-turned-off-at-turn-it",
+            email = alias.email,
+            label = account.service.label()
+        )
     );
     let fields = [&draft.to, &draft.cc, &draft.bcc]
         .map(|list| crate::sync::smtp::recipients(list))
@@ -1416,7 +1539,9 @@ pub fn route(backend: &Backend, draft: &Draft) -> Result<Draft> {
             );
             out
         }
-        ForwardingService::FirefoxRelay | ForwardingService::Fastmail | ForwardingService::DuckDuckGo => {
+        ForwardingService::FirefoxRelay
+        | ForwardingService::Fastmail
+        | ForwardingService::DuckDuckGo => {
             unreachable!("{} cannot send", account.service.label())
         }
     };
@@ -1521,7 +1646,10 @@ pub fn remember_contacts<I: IntoIterator<Item = (String, String)>>(
 /// of its reverse aliases stands for.
 pub fn learn_contacts(backend: &Backend, account: &ForwardingAccount, alias: &Alias) -> Result<()> {
     let contacts = account.api(backend)?.contacts(alias)?;
-    remember_contacts(&backend.store, contacts.into_iter().map(|c| (c.address, c.contact)))
+    remember_contacts(
+        &backend.store,
+        contacts.into_iter().map(|c| (c.address, c.contact)),
+    )
 }
 
 /// A recipient list with each known reverse alias in it replaced by the
@@ -1601,9 +1729,12 @@ fn addy_route(alias: &str, recipient: &str) -> Result<String> {
     let (alias_local, alias_domain) = alias
         .rsplit_once('@')
         .with_context(|| t!("manage-forwarding-is-not-an-email-address", alias = alias))?;
-    let (local, domain) = recipient
-        .rsplit_once('@')
-        .with_context(|| t!("manage-forwarding-is-not-an-email-address-2", recipient = recipient))?;
+    let (local, domain) = recipient.rsplit_once('@').with_context(|| {
+        t!(
+            "manage-forwarding-is-not-an-email-address-2",
+            recipient = recipient
+        )
+    })?;
     if domain.eq_ignore_ascii_case(alias_domain)
         && local
             .to_lowercase()
@@ -1804,7 +1935,10 @@ mod tests {
             email: email.into(),
             ..Account::new(Provider::Imap)
         };
-        let accounts = [account("w", "work@example.com"), account("h", "home@example.com")];
+        let accounts = [
+            account("w", "work@example.com"),
+            account("h", "home@example.com"),
+        ];
         let alias = |email: &str, enabled, pinned| Alias {
             id: email.into(),
             email: email.into(),
@@ -1833,13 +1967,20 @@ mod tests {
         assert!(requires_alias(&services, &accounts, "w"));
         assert!(requires_alias(&services, &accounts, "h"));
         // A pinned, turned-on alias first.
-        assert_eq!(default_alias(&services, &accounts, "w").as_deref(), Some("b@sl.io"));
+        assert_eq!(
+            default_alias(&services, &accounts, "w").as_deref(),
+            Some("b@sl.io")
+        );
         // Firefox Relay can't send, so it never keeps a mailbox from sending.
         services[0].service = ForwardingService::FirefoxRelay;
         assert!(!requires_alias(&services, &accounts, "w"));
 
         assert_eq!(
-            mask_address("To: Work <WORK@example.com>, work@example.com", "work@example.com", "a@sl.io"),
+            mask_address(
+                "To: Work <WORK@example.com>, work@example.com",
+                "work@example.com",
+                "a@sl.io"
+            ),
             "To: Work <a@sl.io>, a@sl.io"
         );
         assert!(matches!(
@@ -1855,14 +1996,23 @@ mod tests {
         remember_contacts(
             &store,
             [
-                ("RA+abc@SimpleLogin.co".to_owned(), "ana@example.org".to_owned()),
-                ("ra+def@simplelogin.co".to_owned(), "bo@example.net".to_owned()),
+                (
+                    "RA+abc@SimpleLogin.co".to_owned(),
+                    "ana@example.org".to_owned(),
+                ),
+                (
+                    "ra+def@simplelogin.co".to_owned(),
+                    "bo@example.net".to_owned(),
+                ),
             ],
         )?;
         let contacts = reverse_contacts(&store);
         assert_eq!(contacts.len(), 2);
         assert_eq!(
-            unreverse("Ana <RA+abc@simplelogin.co>, ra+def@simplelogin.co, cy@example.com", &contacts),
+            unreverse(
+                "Ana <RA+abc@simplelogin.co>, ra+def@simplelogin.co, cy@example.com",
+                &contacts
+            ),
             "Ana <ana@example.org>, bo@example.net, cy@example.com"
         );
         assert!(matches!(
@@ -1908,7 +2058,10 @@ mod tests {
             sent("\"ana at example.org\" <ra+abc@simplelogin.co>", "").as_deref(),
             Some("news@sl.io")
         );
-        assert_eq!(sent("bo@example.net", "ra+def@simplelogin.co").as_deref(), Some("news@sl.io"));
+        assert_eq!(
+            sent("bo@example.net", "ra+def@simplelogin.co").as_deref(),
+            Some("news@sl.io")
+        );
         // addy.io's routed addresses name their alias.
         assert_eq!(
             sent("shop+ana=example.org@me.anonaddy.com", "").as_deref(),
@@ -2181,7 +2334,12 @@ mod tests {
             act(ActivityKind::Other, "ra+ana@sl.co", "ana@example.org", 2),
             // No reverse alias given: matched by the contact's address.
             act(ActivityKind::Reply, "", "bo@example.org", 20),
-            act(ActivityKind::Forward, "ra+someone@sl.co", "x@example.org", 1),
+            act(
+                ActivityKind::Forward,
+                "ra+someone@sl.co",
+                "x@example.org",
+                1,
+            ),
         ];
         tally(&mut list, &activity, false, now);
         assert_eq!(
@@ -2243,7 +2401,10 @@ mod tests {
         // No reverse aliases: the recipients stay, and From names the address.
         let routed = route(&backend, &draft)?;
         assert_eq!(routed.to, draft.to);
-        assert_eq!((routed.from_address.as_str(), routed.from_name.as_str()), ("me@example.org", "Jo"));
+        assert_eq!(
+            (routed.from_address.as_str(), routed.from_name.as_str()),
+            ("me@example.org", "Jo")
+        );
         assert_eq!(sendable(&load(&store))[0].email, "me@example.org");
         Ok(())
     }
@@ -2263,13 +2424,22 @@ mod tests {
             ..ForwardingAccount::default()
         }];
         // Each Proton account's aliases are listed once; others aren't Proton.
-        let open: Vec<&str> = proton_accounts(&listed, &accounts).iter().map(|a| a.id.as_str()).collect();
+        let open: Vec<&str> = proton_accounts(&listed, &accounts)
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect();
         assert_eq!(open, ["p2"]);
         assert_eq!(proton_accounts(&[], &accounts).len(), 2);
         // Proton's aliases never go through an API key.
         assert!(Client::new(ForwardingService::Proton, "", "key").is_err());
         let p = ForwardingService::Proton;
-        assert!(p.uses_proton_account() && p.can_send() && p.has_contacts() && p.needs_mailbox() && p.takes_prefix());
+        assert!(
+            p.uses_proton_account()
+                && p.can_send()
+                && p.has_contacts()
+                && p.needs_mailbox()
+                && p.takes_prefix()
+        );
         assert!(!ForwardingService::SimpleLogin.uses_proton_account());
     }
 }

@@ -578,7 +578,9 @@ impl MailApp {
                 };
                 // After its saves, in order (`queue_draft_write`).
                 let backend = self.backend.clone();
-                drop(super::composer::queue_draft_write(move || backend.discard_draft(&id)));
+                drop(super::composer::queue_draft_write(move || {
+                    backend.discard_draft(&id)
+                }));
                 self.close_composer(&composer, cx);
                 self.refresh_drafts(cx);
                 self.sync_drafts_soon(&account, cx);
@@ -905,7 +907,12 @@ impl MailApp {
     /// got. Closing the composer doesn't stop it, and what's left is kept:
     /// quitting, the rest go when Picacho starts again. All sent, the draft
     /// goes; otherwise it stays, saying to whom they couldn't be sent.
-    fn merge_send(&mut self, composer: Entity<Composer>, drafts: Vec<Draft>, cx: &mut Context<Self>) {
+    fn merge_send(
+        &mut self,
+        composer: Entity<Composer>,
+        drafts: Vec<Draft>,
+        cx: &mut Context<Self>,
+    ) {
         if self.merge_queue.is_some() {
             composer.update(cx, |c, cx| {
                 c.error = Some(t!("compose-merge-already-sending").into());
@@ -917,7 +924,13 @@ impl MailApp {
             let d = &composer.read(cx).draft;
             (d.id.clone(), d.account.clone())
         };
-        let queue = crate::manage::authoring::merge::Queue { draft: id, account, total: drafts.len(), remaining: drafts, failed: vec![] };
+        let queue = crate::manage::authoring::merge::Queue {
+            draft: id,
+            account,
+            total: drafts.len(),
+            remaining: drafts,
+            failed: vec![],
+        };
         if let Err(e) = queue.save(&self.backend.store) {
             composer.update(cx, |c, cx| {
                 c.error = Some(format!("{e:#}"));
@@ -942,23 +955,37 @@ impl MailApp {
         if self.merge_queue.is_some() {
             return;
         }
-        let Some(queue) = crate::manage::authoring::merge::Queue::load(&self.backend.store) else { return };
+        let Some(queue) = crate::manage::authoring::merge::Queue::load(&self.backend.store) else {
+            return;
+        };
         let left = queue.remaining.len();
         if left > 0 {
             self.notice(t!("compose-merge-resuming", count = left), false, cx);
         }
-        self.merge_composer = self.composers.iter().find(|c| c.read(cx).draft.id == queue.draft).cloned();
+        self.merge_composer = self
+            .composers
+            .iter()
+            .find(|c| c.read(cx).draft.id == queue.draft)
+            .cloned();
         self.merge_queue = Some(queue);
         self.merge_next(true, cx);
     }
 
     fn merge_next(&mut self, first: bool, cx: &mut Context<Self>) {
-        let Some(queue) = &self.merge_queue else { return };
+        let Some(queue) = &self.merge_queue else {
+            return;
+        };
         let Some(d) = queue.remaining.first().cloned() else {
             return self.merge_done(cx);
         };
         let (total, left) = (queue.total, queue.remaining.len());
-        let Some(a) = self.accounts.iter().find(|a| a.id == queue.account).or(self.accounts.first()).cloned() else {
+        let Some(a) = self
+            .accounts
+            .iter()
+            .find(|a| a.id == queue.account)
+            .or(self.accounts.first())
+            .cloned()
+        else {
             // Without an account, nothing more can go.
             let error = t!("compose-connect-an-account-before-sending-your");
             if let Some(q) = &mut self.merge_queue {
@@ -974,7 +1001,10 @@ impl MailApp {
                 cx.notify();
             });
         }
-        let d = Draft { account: a.id.clone(), ..d };
+        let d = Draft {
+            account: a.id.clone(),
+            ..d
+        };
         let to = d.to.clone();
         self.task(
             cx,
@@ -984,7 +1014,10 @@ impl MailApp {
                 }
                 use crate::manage::authoring::merge::Queue;
                 Queue::take(&b.store, &d.id)?;
-                let result = b.send_noting(&a, &d).map(|_| ()).map_err(|e| format!("{e:#}"));
+                let result = b
+                    .send_noting(&a, &d)
+                    .map(|_| ())
+                    .map_err(|e| format!("{e:#}"));
                 Queue::done(&b.store, &to, result.clone().err())?;
                 Ok((to, result))
             },
@@ -1009,7 +1042,9 @@ impl MailApp {
                     return this.merge_next(false, cx);
                 }
                 cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_millis(800)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(800))
+                        .await;
                     let _ = this.update(cx, |this, cx| this.merge_next(false, cx));
                 })
                 .detach();
@@ -1018,22 +1053,33 @@ impl MailApp {
     }
 
     fn merge_done(&mut self, cx: &mut Context<Self>) {
-        let Some(queue) = self.merge_queue.take() else { return };
+        let Some(queue) = self.merge_queue.take() else {
+            return;
+        };
         let composer = self.merge_composer.take();
         let _ = crate::manage::authoring::merge::Queue::clear(&self.backend.store);
         let (count, failed) = (queue.total, queue.failed);
-        let open = composer.as_ref().is_some_and(|c| self.composers.contains(c));
+        let open = composer
+            .as_ref()
+            .is_some_and(|c| self.composers.contains(c));
         if failed.is_empty() {
             let backend = self.backend.clone();
             let id = queue.draft.clone();
-            drop(super::composer::queue_draft_write(move || backend.discard_draft(&id)));
+            drop(super::composer::queue_draft_write(move || {
+                backend.discard_draft(&id)
+            }));
             if let Some(c) = &composer {
                 self.close_composer(c, cx);
             }
             self.notice(t!("compose-merge-sent", count = count), false, cx);
         } else {
             let sent = count.saturating_sub(failed.len());
-            let error = t!("compose-merge-some-failed", sent = sent, count = count, failed = failed.join("; "));
+            let error = t!(
+                "compose-merge-some-failed",
+                sent = sent,
+                count = count,
+                failed = failed.join("; ")
+            );
             if let Some(c) = &composer {
                 c.update(cx, |c, cx| {
                     c.sending = false;
@@ -1238,7 +1284,8 @@ impl MailApp {
         let mut changed = false;
         for f in &mut self.forwarding {
             let before = f.aliases.len();
-            f.aliases.retain(|a| !a.email.eq_ignore_ascii_case(&gone.email));
+            f.aliases
+                .retain(|a| !a.email.eq_ignore_ascii_case(&gone.email));
             changed |= f.aliases.len() != before;
         }
         if changed {
@@ -1320,7 +1367,9 @@ impl MailApp {
                     };
                     // After its saves, in order (`queue_draft_write`).
                     let backend = this.backend.clone();
-                    drop(super::composer::queue_draft_write(move || backend.discard_draft(&id)));
+                    drop(super::composer::queue_draft_write(move || {
+                        backend.discard_draft(&id)
+                    }));
                     this.close_composer(&composer, cx);
                     this.refresh_drafts(cx);
                     this.sync_drafts_soon(&account, cx);
@@ -1702,7 +1751,11 @@ mod tests {
                 id: i.to_string(),
                 from: format!("sender{}@x.com", i % 7),
                 sender: format!("Sender {}", i % 7),
-                to: if i % 3 == 0 { "Me <me@example.com>".into() } else { format!("Ana <ana@x.com>, bo{}@x.com", i % 4) },
+                to: if i % 3 == 0 {
+                    "Me <me@example.com>".into()
+                } else {
+                    format!("Ana <ana@x.com>, bo{}@x.com", i % 4)
+                },
                 date: i as i64 * if i % 2 == 0 { 1 } else { -1 },
                 ..Mail::default()
             };
@@ -1720,7 +1773,11 @@ mod tests {
                 let mut people = vec![(m.sender.clone(), m.from.clone())];
                 for list in [m.to.as_str(), m.cc()] {
                     if let Ok(parsed) = crate::sync::smtp::recipients(list) {
-                        people.extend(parsed.into_iter().map(|(n, e)| (n.unwrap_or_else(|| e.clone()), e)));
+                        people.extend(
+                            parsed
+                                .into_iter()
+                                .map(|(n, e)| (n.unwrap_or_else(|| e.clone()), e)),
+                        );
                     }
                 }
                 for (name, email) in people {

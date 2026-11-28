@@ -31,7 +31,10 @@ impl Backend {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        self.store.path.join(crate::manage::sealed_files::PARTIALS).join(name)
+        self.store
+            .path
+            .join(crate::manage::sealed_files::PARTIALS)
+            .join(name)
     }
     /// Pieces of downloads left a week (the message was deleted, or never
     /// opened again) are deleted rather than kept forever. Run when the
@@ -45,7 +48,9 @@ impl Backend {
             .map_or(0, |d| d.as_secs());
         let last = LAST.load(Ordering::Relaxed);
         if now.saturating_sub(last) < 86_400
-            || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err()
+            || LAST
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_err()
         {
             return;
         }
@@ -83,7 +88,9 @@ impl Backend {
         if crate::manage::sealed_files::is_sealed_partial(&path) {
             let _ = std::fs::remove_file(&path);
         }
-        let dir = path.parent().with_context(|| t!("manage-large-invalid-download-folder"))?;
+        let dir = path
+            .parent()
+            .with_context(|| t!("manage-large-invalid-download-folder"))?;
         std::fs::create_dir_all(dir)?;
         self.remove_stale_partials();
         // What arrived before, by its length alone: the pieces stay in the
@@ -126,9 +133,17 @@ impl Backend {
     /// `download_resumable` while the database is encrypted: each piece
     /// sealed as it arrives with keys from `key`, the database's file key,
     /// and every kept piece checked before the download resumes after it.
-    fn download_sealed(&self, c: &mut Connection, m: &Mail, path: &std::path::Path, key: &[u8; 32]) -> Result<Vec<u8>> {
+    fn download_sealed(
+        &self,
+        c: &mut Connection,
+        m: &Mail,
+        path: &std::path::Path,
+        key: &[u8; 32],
+    ) -> Result<Vec<u8>> {
         use crate::manage::sealed_files::SealedPartial;
-        let dir = path.parent().with_context(|| t!("manage-large-invalid-download-folder"))?;
+        let dir = path
+            .parent()
+            .with_context(|| t!("manage-large-invalid-download-folder"))?;
         std::fs::create_dir_all(dir)?;
         self.remove_stale_partials();
         let mut partial = SealedPartial::open(path, key, &m.id, CHUNK)?;
@@ -151,7 +166,10 @@ impl Backend {
                 break;
             }
         }
-        ensure!(partial.len() > 0, t!("manage-large-message-no-longer-exists-on-the"));
+        ensure!(
+            partial.len() > 0,
+            t!("manage-large-message-no-longer-exists-on-the")
+        );
         let whole = partial.read_all(CHUNK);
         let _ = std::fs::remove_file(path);
         whole
@@ -216,7 +234,11 @@ impl Backend {
             let mut any = false;
             for leaf in &leaves {
                 let Some(id) = &leaf.content_id else { continue };
-                let bare = id.trim().trim_start_matches('<').trim_end_matches('>').to_ascii_lowercase();
+                let bare = id
+                    .trim()
+                    .trim_start_matches('<')
+                    .trim_end_matches('>')
+                    .to_ascii_lowercase();
                 if bare.is_empty()
                     || leaf.mime.starts_with("text/")
                     || !lower.contains(&format!("cid:{bare}"))
@@ -316,8 +338,14 @@ impl Backend {
         // Base64 (nearly every large attachment), quoted-printable and the
         // encodings that need none are decoded piece by piece as they
         // arrive and written on; any other is decoded whole.
-        let mut base64 = leaf.encoding.eq_ignore_ascii_case("base64").then(Base64Stream::default);
-        let mut qp = leaf.encoding.eq_ignore_ascii_case("quoted-printable").then(QpStream::default);
+        let mut base64 = leaf
+            .encoding
+            .eq_ignore_ascii_case("base64")
+            .then(Base64Stream::default);
+        let mut qp = leaf
+            .encoding
+            .eq_ignore_ascii_case("quoted-printable")
+            .then(QpStream::default);
         let identity = matches!(
             leaf.encoding.trim().to_ascii_lowercase().as_str(),
             "" | "7bit" | "8bit" | "binary"
@@ -338,12 +366,18 @@ impl Backend {
                 .with_context(|| t!("manage-large-the-message-no-longer-exists-on"))?;
             let done = piece.len() < CHUNK;
             offset += piece.len();
-            ensure!(offset <= MAX_PART * 2, t!("manage-large-this-attachment-is-too-large"));
+            ensure!(
+                offset <= MAX_PART * 2,
+                t!("manage-large-this-attachment-is-too-large")
+            );
             match &mut base64 {
                 Some(stream) => {
                     stream.feed(&piece)?;
                     written += stream.out.len() as u64;
-                    ensure!(written <= MAX_PART as u64, t!("manage-large-this-attachment-is-too-large"));
+                    ensure!(
+                        written <= MAX_PART as u64,
+                        t!("manage-large-this-attachment-is-too-large")
+                    );
                     out.write_all(&stream.out)?;
                     stream.out.clear();
                 }
@@ -351,14 +385,20 @@ impl Backend {
                     // Not encoded: as large as the file, which may be no
                     // larger than `MAX_PART`.
                     written += piece.len() as u64;
-                    ensure!(written <= MAX_PART as u64, t!("manage-large-this-attachment-is-too-large"));
+                    ensure!(
+                        written <= MAX_PART as u64,
+                        t!("manage-large-this-attachment-is-too-large")
+                    );
                     out.write_all(&piece)?;
                 }
                 None => match &mut qp {
                     Some(stream) => {
                         let decoded = stream.feed(&piece)?;
                         written += decoded.len() as u64;
-                        ensure!(written <= MAX_PART as u64, t!("manage-large-this-attachment-is-too-large"));
+                        ensure!(
+                            written <= MAX_PART as u64,
+                            t!("manage-large-this-attachment-is-too-large")
+                        );
                         out.write_all(&decoded)?;
                     }
                     None => raw.extend_from_slice(&piece),
@@ -404,7 +444,10 @@ fn download_in_memory(c: &mut Connection, m: &Mail) -> Result<Vec<u8>> {
             break;
         }
     }
-    ensure!(!whole.is_empty(), t!("manage-large-message-no-longer-exists-on-the"));
+    ensure!(
+        !whole.is_empty(),
+        t!("manage-large-message-no-longer-exists-on-the")
+    );
     Ok(whole)
 }
 
@@ -474,7 +517,9 @@ impl QpStream {
         let len = self.pending.len();
         let cut = match memchr::memrchr(b'\n', &self.pending) {
             Some(at) => at + 1,
-            None if len > CHUNK => (len.saturating_sub(2)..len).find(|&i| self.pending[i] == b'=').unwrap_or(len),
+            None if len > CHUNK => (len.saturating_sub(2)..len)
+                .find(|&i| self.pending[i] == b'=')
+                .unwrap_or(len),
             None => 0,
         };
         if cut == 0 {

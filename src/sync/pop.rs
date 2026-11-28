@@ -25,7 +25,9 @@ impl Rejected {
         let (code, text) = match text.strip_prefix('[').and_then(|t| t.split_once(']')) {
             Some((code, rest))
                 if !code.is_empty()
-                    && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/') =>
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/') =>
             {
                 (Some(code.trim().to_ascii_uppercase()), rest.trim())
             }
@@ -48,7 +50,9 @@ impl Rejected {
     /// must treat unknown sub-codes as their parent).
     fn is(&self, code: &str) -> bool {
         self.code.as_deref().is_some_and(|c| {
-            c == code || c.strip_prefix(code).is_some_and(|rest| rest.starts_with('/'))
+            c == code
+                || c.strip_prefix(code)
+                    .is_some_and(|rest| rest.starts_with('/'))
         })
     }
     /// A sign-in refused for the credentials themselves: `AUTH`, or no
@@ -64,9 +68,15 @@ impl std::fmt::Display for Rejected {
         let what = if self.is("IN-USE") {
             t!("sync-pop-the-pop3-mailbox-is-in-use").to_owned()
         } else if self.is("LOGIN-DELAY") {
-            format!("{} [THROTTLED]", t!("sync-pop-the-pop3-server-limits-how-often-this"))
+            format!(
+                "{} [THROTTLED]",
+                t!("sync-pop-the-pop3-server-limits-how-often-this")
+            )
         } else if self.is("SYS/TEMP") {
-            format!("{} [UNAVAILABLE]", t!("sync-pop-the-pop3-server-has-a-temporary"))
+            format!(
+                "{} [UNAVAILABLE]",
+                t!("sync-pop-the-pop3-server-has-a-temporary")
+            )
         } else if self.is("SYS/PERM") {
             t!("sync-pop-the-pop3-server-has-a-lasting").to_owned()
         } else if self.is("UTF8") {
@@ -191,7 +201,10 @@ impl<T: Read + Write> PopSession<T> {
     /// saving a round trip per message; else one at a time. A message the
     /// server refuses (deleted meanwhile, say) is an empty header block.
     pub(crate) fn top_many(&mut self, numbers: &[u32], max: usize) -> Result<Option<Vec<Vec<u8>>>> {
-        ensure!(numbers.iter().all(|n| *n > 0), t!("sync-pop-invalid-pop3-message-number"));
+        ensure!(
+            numbers.iter().all(|n| *n > 0),
+            t!("sync-pop-invalid-pop3-message-number")
+        );
         if !self.has("PIPELINING") || !self.has("TOP") {
             let mut out = Vec::with_capacity(numbers.len());
             for n in numbers {
@@ -214,11 +227,10 @@ impl<T: Read + Write> PopSession<T> {
         let mut failed = None;
         for _ in numbers {
             match self.status() {
-                Ok(_) => match self.multiline(max) {
-                    Ok(header) => out.push(header),
-                    // A reply cut short or too long: the rest can't be read.
-                    Err(e) => return Err(e),
-                },
+                Ok(_) => {
+                    let header = self.multiline(max)?;
+                    out.push(header)
+                }
                 Err(e) if e.is::<Rejected>() => out.push(Vec::new()),
                 Err(e) => {
                     failed = Some(e);
@@ -248,7 +260,10 @@ impl<T: Read + Write> PopSession<T> {
         Ok(out)
     }
     pub(crate) fn command(&mut self, command: &str) -> Result<String> {
-        ensure!(!command.contains(['\r', '\n']), t!("sync-pop-invalid-pop3-command"));
+        ensure!(
+            !command.contains(['\r', '\n']),
+            t!("sync-pop-invalid-pop3-command")
+        );
         write!(self.reader.get_mut(), "{command}\r\n")?;
         self.reader.get_mut().flush()?;
         self.status()
@@ -294,7 +309,11 @@ impl<T: Read + Write> PopSession<T> {
             .lines()
             .map(str::trim)
             // One mechanism name a line (RFC 4422 §3.1's characters).
-            .filter(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            .filter(|m| {
+                !m.is_empty()
+                    && m.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
             .map(str::to_ascii_uppercase)
             .collect())
     }
@@ -305,7 +324,11 @@ impl<T: Read + Write> PopSession<T> {
         // follows the server's empty challenge.
         let mut command = format!("AUTH {}", exchange.mechanism().name());
         if let Some(first) = exchange.initial() {
-            let encoded = if first.is_empty() { "=".to_owned() } else { sasl::encode(&first) };
+            let encoded = if first.is_empty() {
+                "=".to_owned()
+            } else {
+                sasl::encode(&first)
+            };
             if command.len() + 1 + encoded.len() + 2 <= 255 {
                 command = format!("{command} {encoded}");
             } else {
@@ -368,7 +391,10 @@ impl<T: Read + Write> PopSession<T> {
                 .take((max.saturating_sub(result.len()).saturating_add(3)) as u64)
                 .read_until(b'\n', &mut line)?;
             ensure!(n > 0, t!("sync-pop-pop3-connection-closed-unexpectedly"));
-            ensure!(line.ends_with(b"\n"), t!("sync-pop-incomplete-pop3-response-line"));
+            ensure!(
+                line.ends_with(b"\n"),
+                t!("sync-pop-incomplete-pop3-response-line")
+            );
             if line == b".\r\n" || line == b".\n" {
                 break;
             }
@@ -409,7 +435,9 @@ impl<T: Read + Write> PopSession<T> {
         let mut words = line.split_ascii_whitespace().skip(1);
         let count = words.next().and_then(|n| n.parse().ok());
         let size = words.next().and_then(|n| n.parse().ok());
-        count.zip(size).with_context(|| t!("sync-pop-invalid-pop3-stat-reply"))
+        count
+            .zip(size)
+            .with_context(|| t!("sync-pop-invalid-pop3-stat-reply"))
     }
     /// Unmarks every message marked for deletion in this session (RSET,
     /// RFC 1939 §5), so QUIT removes nothing.
@@ -466,8 +494,13 @@ impl<T: Read + Write> PopSession<T> {
             .lines()
         {
             let mut parts = line.split_ascii_whitespace();
-            let number: u32 = parts.next().with_context(|| t!("sync-pop-invalid-pop3-uidl"))?.parse()?;
-            let uid = parts.next().with_context(|| t!("sync-pop-invalid-pop3-uidl"))?;
+            let number: u32 = parts
+                .next()
+                .with_context(|| t!("sync-pop-invalid-pop3-uidl"))?
+                .parse()?;
+            let uid = parts
+                .next()
+                .with_context(|| t!("sync-pop-invalid-pop3-uidl"))?;
             ensure!(
                 number > 0 && parts.next().is_none(),
                 t!("sync-pop-invalid-pop3-uidl-entry")
@@ -494,7 +527,9 @@ impl<T: Read + Write> PopSession<T> {
 fn language_tag(locale: &str) -> Option<String> {
     let locale = locale.split(['.', '@']).next().unwrap_or_default();
     let mut parts = locale.split(['_', '-']);
-    let language = parts.next().filter(|l| (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphabetic()))?;
+    let language = parts
+        .next()
+        .filter(|l| (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphabetic()))?;
     let mut tag = language.to_ascii_lowercase();
     if let Some(region) = parts
         .next()
@@ -536,10 +571,7 @@ pub(crate) fn header_identity(header: &[u8]) -> String {
 /// Connects with TLS from the start, or (`Account::incoming_starttls`)
 /// in the clear and upgrades with STLS (RFC 2595) before anything else: a
 /// server that doesn't offer or refuses it is left without signing in.
-fn pop_connect(
-    a: &Account,
-    tls: &native_tls::TlsConnector,
-) -> Result<native_tls::TlsStream<Wire>> {
+fn pop_connect(a: &Account, tls: &native_tls::TlsConnector) -> Result<native_tls::TlsStream<Wire>> {
     let tcp = tcp(&a.incoming_host, a.incoming_port)?;
     if !a.incoming_starttls {
         return Ok(tls.connect(&a.incoming_host, tcp)?);
@@ -548,11 +580,15 @@ fn pop_connect(
     let caps = plain.capabilities()?;
     ensure!(
         caps.is_empty() || plain.has("STLS"),
-        t!("sync-pop-doesnt-offer-encryption-stls-on-port", host = a.incoming_host, port = a.incoming_port)
+        t!(
+            "sync-pop-doesnt-offer-encryption-stls-on-port",
+            host = a.incoming_host,
+            port = a.incoming_port
+        )
     );
-    plain.command("STLS").map_err(|e| {
-        e.context(t!("sync-pop-the-pop3-server-refused-to-start"))
-    })?;
+    plain
+        .command("STLS")
+        .map_err(|e| e.context(t!("sync-pop-the-pop3-server-refused-to-start")))?;
     // A server must not send anything before the handshake; bytes already
     // read could be an attacker's injected commands' replies.
     ensure!(
@@ -560,8 +596,12 @@ fn pop_connect(
         t!("sync-pop-unexpected-data-from-the-pop3-server")
     );
     let socket = plain.reader.into_inner();
-    tls.connect(&a.incoming_host, socket)
-        .map_err(|e| anyhow::anyhow!(t!("sync-pop-pop3-tls-handshake-failed", error = e.to_string())))
+    tls.connect(&a.incoming_host, socket).map_err(|e| {
+        anyhow::anyhow!(t!(
+            "sync-pop-pop3-tls-handshake-failed",
+            error = e.to_string()
+        ))
+    })
 }
 /// The session after STLS has no greeting; this starts one already past it.
 impl<T: Read + Write> PopSession<T> {
@@ -598,15 +638,16 @@ pub(crate) fn pop_login(
     s.language(&sys_locale::get_locale().unwrap_or_default());
     // Asked by bare AUTH only where it matters: a server without CAPA's
     // SASL line, for an account that can't use a password.
-    let mechanisms = if a.oauth || a.kerberos || !(caps.is_empty() || caps.iter().any(|c| c == "USER")) {
-        s.mechanisms()?
-    } else {
-        caps.iter()
-            .filter_map(|c| c.strip_prefix("SASL "))
-            .flat_map(str::split_ascii_whitespace)
-            .map(str::to_owned)
-            .collect()
-    };
+    let mechanisms =
+        if a.oauth || a.kerberos || !(caps.is_empty() || caps.iter().any(|c| c == "USER")) {
+            s.mechanisms()?
+        } else {
+            caps.iter()
+                .filter_map(|c| c.strip_prefix("SASL "))
+                .flat_map(str::split_ascii_whitespace)
+                .map(str::to_owned)
+                .collect()
+        };
     let offered: Vec<&str> = mechanisms.iter().map(String::as_str).collect();
     let credentials = sasl::Credentials {
         user: a.login().to_owned(),
@@ -621,12 +662,19 @@ pub(crate) fn pop_login(
         // never the token as a password.
         let mechanism = Mechanism::choose(&sasl::TOKEN_ORDER, offered.iter().copied())
             .with_context(|| {
-                t!("sync-pop-doesnt-take-sign-in-tokens-sasl", host = a.incoming_host)
+                t!(
+                    "sync-pop-doesnt-take-sign-in-tokens-sasl",
+                    host = a.incoming_host
+                )
             })?;
         s.authenticate(&mut sasl::Exchange::new(
             mechanism,
             sasl::Credentials {
-                user: if a.sso.is_some() { a.login().to_owned() } else { a.email.clone() },
+                user: if a.sso.is_some() {
+                    a.login().to_owned()
+                } else {
+                    a.email.clone()
+                },
                 ..credentials
             },
         ))
@@ -638,10 +686,17 @@ pub(crate) fn pop_login(
         // Kerberos only: never a password, and never another mechanism.
         // Bound to the TLS channel (GS2-KRB5-PLUS) where there is one, as
         // SMTP and ManageSieve do.
-        let mechanism = Mechanism::choose_bound(&sasl::KERBEROS_ORDER, offered.iter().copied(), !binding.is_empty())
-            .with_context(|| {
-                t!("sync-pop-doesnt-offer-kerberos-sign-in-sasl", host = a.incoming_host)
-            })?;
+        let mechanism = Mechanism::choose_bound(
+            &sasl::KERBEROS_ORDER,
+            offered.iter().copied(),
+            !binding.is_empty(),
+        )
+        .with_context(|| {
+            t!(
+                "sync-pop-doesnt-offer-kerberos-sign-in-sasl",
+                host = a.incoming_host
+            )
+        })?;
         s.authenticate(&mut sasl::Exchange::new(
             mechanism,
             sasl::Credentials {
@@ -678,7 +733,10 @@ pub(crate) fn pop_login(
         None => {
             ensure!(
                 user_pass || s.apop.is_some(),
-                t!("sync-pop-offers-no-sign-in-method-picacho", host = a.incoming_host)
+                t!(
+                    "sync-pop-offers-no-sign-in-method-picacho",
+                    host = a.incoming_host
+                )
             );
             // USER/PASS are ASCII unless UTF8 is turned on first (RFC
             // 6856 §2: allowed before signing in where listed as
@@ -691,11 +749,15 @@ pub(crate) fn pop_login(
             }
             // APOP where the server lists no USER but greeted with a
             // timestamp: the password goes as a digest (RFC 1939 §7).
-            if !s.caps.is_empty() && !s.has("USER") && let Some(stamp) = s.apop.clone() {
+            if !s.caps.is_empty()
+                && !s.has("USER")
+                && let Some(stamp) = s.apop.clone()
+            {
                 use md5::Digest as _;
                 let digest = md5::Md5::digest(format!("{stamp}{password}").as_bytes());
                 let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-                s.command(&format!("APOP {} {hex}", a.login())).map_err(rejected)?;
+                s.command(&format!("APOP {} {hex}", a.login()))
+                    .map_err(rejected)?;
             } else {
                 for command in [format!("USER {}", a.login()), format!("PASS {password}")] {
                     s.command(&command).map_err(rejected)?;
@@ -855,13 +917,19 @@ mod tests {
         pop.rset()?;
         let ids = pop.identities(4096)?;
         assert_eq!(ids.len(), 3);
-        assert!(ids.iter().all(|(_, id)| id.starts_with("hdr-") && id.len() <= 70));
+        assert!(
+            ids.iter()
+                .all(|(_, id)| id.starts_with("hdr-") && id.len() <= 70)
+        );
         assert_ne!(ids[0].1, ids[1].1);
         // The same headers again: told apart, the same way every session.
         assert_eq!(ids[2].1, format!("{}-2", ids[0].1));
         assert_eq!(header_identity(a.as_bytes()), ids[0].1);
         let sent = String::from_utf8(pop.reader.get_ref().sent.clone()).unwrap();
-        assert_eq!(sent, "CAPA\r\nSTAT\r\nRSET\r\nSTAT\r\nTOP 1 0\r\nTOP 2 0\r\nTOP 3 0\r\n");
+        assert_eq!(
+            sent,
+            "CAPA\r\nSTAT\r\nRSET\r\nSTAT\r\nTOP 1 0\r\nTOP 2 0\r\nTOP 3 0\r\n"
+        );
         Ok(())
     }
     /// RFC 6856 §3: the system's language goes as a language tag, where
@@ -890,15 +958,20 @@ mod tests {
     #[test]
     fn bare_auth_lists_mechanisms() -> Result<()> {
         let mut pop = PopSession::new(Cursor::new(
-            b"+OK ready\r\n+OK\r\nTOP\r\n.\r\n+OK methods\r\nPLAIN\r\ngssapi\r\nbad name!\r\n.\r\n".to_vec(),
+            b"+OK ready\r\n+OK\r\nTOP\r\n.\r\n+OK methods\r\nPLAIN\r\ngssapi\r\nbad name!\r\n.\r\n"
+                .to_vec(),
         ))?;
         pop.capabilities()?;
         assert_eq!(pop.mechanisms()?, ["PLAIN", "GSSAPI"]);
-        let mut pop = PopSession::new(Cursor::new(b"+OK ready\r\n-ERR no\r\n-ERR what\r\n".to_vec()))?;
+        let mut pop = PopSession::new(Cursor::new(
+            b"+OK ready\r\n-ERR no\r\n-ERR what\r\n".to_vec(),
+        ))?;
         pop.capabilities()?;
         assert!(pop.mechanisms()?.is_empty());
         // CAPA's SASL line is enough: nothing is asked.
-        let mut pop = PopSession::new(Cursor::new(b"+OK ready\r\n+OK\r\nSASL SCRAM-SHA-256\r\n.\r\n".to_vec()))?;
+        let mut pop = PopSession::new(Cursor::new(
+            b"+OK ready\r\n+OK\r\nSASL SCRAM-SHA-256\r\n.\r\n".to_vec(),
+        ))?;
         pop.capabilities()?;
         assert_eq!(pop.mechanisms()?, ["SCRAM-SHA-256"]);
         Ok(())
@@ -908,10 +981,19 @@ mod tests {
     #[test]
     fn capa_limits_and_response_codes() {
         let caps = |l: &[&str]| l.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
-        assert_eq!(Limits::from_caps(&caps(&["USER", "LOGIN-DELAY 900"])).login_delay, Some(900));
-        assert_eq!(Limits::from_caps(&caps(&["LOGIN-DELAY USER"])).login_delay, None);
+        assert_eq!(
+            Limits::from_caps(&caps(&["USER", "LOGIN-DELAY 900"])).login_delay,
+            Some(900)
+        );
+        assert_eq!(
+            Limits::from_caps(&caps(&["LOGIN-DELAY USER"])).login_delay,
+            None
+        );
         assert_eq!(Limits::from_caps(&caps(&["USER"])).login_delay, None);
-        assert_eq!(Rejected::parse("-ERR [IN-USE] busy").code.as_deref(), Some("IN-USE"));
+        assert_eq!(
+            Rejected::parse("-ERR [IN-USE] busy").code.as_deref(),
+            Some("IN-USE")
+        );
         let r = Rejected::parse("-ERR [mailbox locked by pid 7] try later");
         assert_eq!(r.code, None);
         assert_eq!(r.text, "[mailbox locked by pid 7] try later");
@@ -924,7 +1006,14 @@ mod tests {
         let mut pop = PopSession::new(Cursor::new(replies.as_bytes().to_vec()))?;
         pop.capabilities()?;
         let tops = pop.top_many(&[1, 2, 3], 4096)?.unwrap();
-        assert_eq!(tops, [b"Subject: 1\r\n\r\n".to_vec(), Vec::new(), b"Subject: 3\r\n\r\n".to_vec()]);
+        assert_eq!(
+            tops,
+            [
+                b"Subject: 1\r\n\r\n".to_vec(),
+                Vec::new(),
+                b"Subject: 3\r\n\r\n".to_vec()
+            ]
+        );
         Ok(())
     }
     #[test]

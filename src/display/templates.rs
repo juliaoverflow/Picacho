@@ -28,7 +28,12 @@ impl TemplatesUi {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             signature_for: None,
-            name: input(t!("templates-name-as-thanks-for-applying"), false, window, cx),
+            name: input(
+                t!("templates-name-as-thanks-for-applying"),
+                false,
+                window,
+                cx,
+            ),
             subject: input(t!("templates-subject-optional"), false, window, cx),
             body: textarea(t!("templates-what-the-template-writes-as-hi"), window, cx),
             snippet_name: input(t!("templates-snippet-name"), false, window, cx),
@@ -106,13 +111,24 @@ impl MailApp {
                     self.notice(t!("templates-a-template-needs-a-name-and"), true, cx);
                     return;
                 }
-                self.save_template(Template { name, subject, body }, cx);
+                self.save_template(
+                    Template {
+                        name,
+                        subject,
+                        body,
+                    },
+                    cx,
+                );
                 Self::set(&self.templates.name, "", w, cx);
                 Self::set(&self.templates.subject, "", w, cx);
-                self.templates.body.update(cx, |s, cx| s.set_value("", w, cx));
+                self.templates
+                    .body
+                    .update(cx, |s, cx| s.set_value("", w, cx));
             }
             TemplateAction::AddSnippet => {
-                let name = Self::value(&self.templates.snippet_name, cx).trim().to_owned();
+                let name = Self::value(&self.templates.snippet_name, cx)
+                    .trim()
+                    .to_owned();
                 let body = self.templates.snippet_body.read(cx).value().to_string();
                 if name.is_empty() || body.trim().is_empty() {
                     self.notice(t!("templates-a-snippet-needs-a-name-and"), true, cx);
@@ -120,7 +136,9 @@ impl MailApp {
                 }
                 self.save_snippet(Snippet { name, body }, cx);
                 Self::set(&self.templates.snippet_name, "", w, cx);
-                self.templates.snippet_body.update(cx, |s, cx| s.set_value("", w, cx));
+                self.templates
+                    .snippet_body
+                    .update(cx, |s, cx| s.set_value("", w, cx));
             }
             TemplateAction::RemoveSnippet(i) => {
                 let mut options = self.compose_options.clone();
@@ -179,36 +197,44 @@ impl MailApp {
     pub(super) fn templates_settings(&self, cx: &Context<Self>) -> Rows {
         let c = self.colors();
         Rows::new()
-            .rows(self.compose_options.templates.iter().enumerate().map(|(i, t)| {
-                div()
-                    .id(SharedString::from(format!("template-row-{i}")))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
+            .rows(
+                self.compose_options
+                    .templates
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .id(SharedString::from(format!("template-row-{i}")))
                             .flex()
-                            .flex_col()
-                            .child(div().text_size(px(13.)).truncate().child(t.name.clone()))
+                            .items_center()
+                            .gap_3()
                             .child(
                                 div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(c.muted))
-                                    .truncate()
-                                    .child(t.body.lines().next().unwrap_or("").to_owned()),
-                            ),
-                    )
-                    .child(self.button(
-                        format!("remove-template-{i}"),
-                        t!("templates-remove-template"),
-                        "trash",
-                        Action::Templates(TemplateAction::Remove(i)),
-                        false,
-                        cx,
-                    ))
-            }))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div().text_size(px(13.)).truncate().child(t.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(c.muted))
+                                            .truncate()
+                                            .child(t.body.lines().next().unwrap_or("").to_owned()),
+                                    ),
+                            )
+                            .child(self.button(
+                                format!("remove-template-{i}"),
+                                t!("templates-remove-template"),
+                                "trash",
+                                Action::Templates(TemplateAction::Remove(i)),
+                                false,
+                                cx,
+                            ))
+                    }),
+            )
             .row(
                 div()
                     .flex()
@@ -216,41 +242,46 @@ impl MailApp {
                     .gap_2()
                     .child(field(Input::new(&self.templates.name), c, false))
                     .child(field(Input::new(&self.templates.subject), c, false))
+                    .child(div().h(px(110.)).child(
+                        textarea_field(Textarea::new(&self.templates.body), c, false).h_full(),
+                    ))
                     .child(
                         div()
-                            .h(px(110.))
-                            .child(textarea_field(Textarea::new(&self.templates.body), c, false).h_full()),
-                    )
-                    .child(div().flex().items_center().justify_between().child(
-                        // The placeholders a template can use, on hover.
-                        div()
-                            .id("template-placeholders")
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .text_size(px(12.))
-                            .text_color(rgb(c.muted))
-                            .child(icon_el("info", 13., c.muted))
-                            .child(t!("templates-placeholders"))
-                            .tooltip(|w, cx| {
-                                Tooltip::new(t!(
-                                    "templates-placeholders-fill-in-as-a-template",
-                                    placeholders = crate::manage::composing::PLACEHOLDERS
-                                        .iter()
-                                        .map(|(p, what)| format!("{p} {what}"))
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                ))
-                                .build(w, cx)
-                            }),
-                    ).child(self.button(
-                        "add-template",
-                        t!("templates-add-template"),
-                        "plus",
-                        Action::Templates(TemplateAction::Add),
-                        true,
-                        cx,
-                    ))),
+                            .justify_between()
+                            .child(
+                                // The placeholders a template can use, on hover.
+                                div()
+                                    .id("template-placeholders")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(c.muted))
+                                    .child(icon_el("info", 13., c.muted))
+                                    .child(t!("templates-placeholders"))
+                                    .tooltip(|w, cx| {
+                                        Tooltip::new(t!(
+                                            "templates-placeholders-fill-in-as-a-template",
+                                            placeholders = crate::manage::composing::PLACEHOLDERS
+                                                .iter()
+                                                .map(|(p, what)| format!("{p} {what}"))
+                                                .collect::<Vec<_>>()
+                                                .join(", ")
+                                        ))
+                                        .build(w, cx)
+                                    }),
+                            )
+                            .child(self.button(
+                                "add-template",
+                                t!("templates-add-template"),
+                                "plus",
+                                Action::Templates(TemplateAction::Add),
+                                true,
+                                cx,
+                            )),
+                    ),
             )
     }
 
@@ -259,38 +290,62 @@ impl MailApp {
     pub(super) fn snippets_settings(&self, cx: &Context<Self>) -> Rows {
         let c = self.colors();
         Rows::new()
-            .row(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!("templates-snippets-explained")))
-            .rows(self.compose_options.snippets.iter().enumerate().map(|(i, s)| {
+            .row(
                 div()
-                    .id(SharedString::from(format!("snippet-row-{i}")))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
+                    .text_size(px(12.))
+                    .text_color(rgb(c.muted))
+                    .child(t!("templates-snippets-explained")),
+            )
+            .rows(
+                self.compose_options
+                    .snippets
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| {
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .id(SharedString::from(format!("snippet-row-{i}")))
                             .flex()
-                            .flex_col()
-                            .child(div().text_size(px(13.)).truncate().child(s.name.clone()))
-                            .child(div().text_size(px(11.)).text_color(rgb(c.muted)).truncate().child(s.body.lines().next().unwrap_or("").to_owned())),
-                    )
-                    .child(self.button(
-                        format!("remove-snippet-{i}"),
-                        t!("templates-remove-snippet"),
-                        "trash",
-                        Action::Templates(TemplateAction::RemoveSnippet(i)),
-                        false,
-                        cx,
-                    ))
-            }))
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div().text_size(px(13.)).truncate().child(s.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(c.muted))
+                                            .truncate()
+                                            .child(s.body.lines().next().unwrap_or("").to_owned()),
+                                    ),
+                            )
+                            .child(self.button(
+                                format!("remove-snippet-{i}"),
+                                t!("templates-remove-snippet"),
+                                "trash",
+                                Action::Templates(TemplateAction::RemoveSnippet(i)),
+                                false,
+                                cx,
+                            ))
+                    }),
+            )
             .row(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(field(Input::new(&self.templates.snippet_name), c, false))
-                    .child(div().h(px(80.)).child(textarea_field(Textarea::new(&self.templates.snippet_body), c, false).h_full()))
+                    .child(
+                        div().h(px(80.)).child(
+                            textarea_field(Textarea::new(&self.templates.snippet_body), c, false)
+                                .h_full(),
+                        ),
+                    )
                     .child(div().flex().justify_end().child(self.button(
                         "add-snippet",
                         t!("templates-add-snippet"),

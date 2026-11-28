@@ -14,12 +14,12 @@
 use super::Change;
 use anyhow::Result;
 use block2::RcBlock;
+use objc2::msg_send;
 use objc2::rc::{Allocated, Retained, autoreleasepool};
 use objc2::runtime::AnyClass;
 use objc2::runtime::AnyObject;
 #[cfg(target_os = "macos")]
 use objc2::runtime::{Bool, Imp, Sel};
-use objc2::msg_send;
 #[cfg(target_os = "macos")]
 use objc2::{ClassType as _, Encode as _, sel};
 use objc2_foundation::{NSArray, NSError, NSString};
@@ -49,7 +49,12 @@ fn framework() -> Option<&'static libloading::Library> {
         .get_or_init(|| {
             // SAFETY: a system framework, whose initializers only register
             // its Objective-C classes.
-            unsafe { libloading::Library::new("/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight").ok() }
+            unsafe {
+                libloading::Library::new(
+                    "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight",
+                )
+                .ok()
+            }
         })
         .as_ref()
 }
@@ -61,7 +66,9 @@ fn constant(name: &CStr, fallback: &str) -> String {
         // SAFETY: the symbol is an `NSString *const` (a pointer to an
         // immutable string object that lives as long as the framework).
         unsafe {
-            let symbol = lib.get::<*const *const NSString>(name.to_bytes_with_nul()).ok()?;
+            let symbol = lib
+                .get::<*const *const NSString>(name.to_bytes_with_nul())
+                .ok()?;
             let string = (**symbol).as_ref()?;
             Some(string.to_string())
         }
@@ -71,7 +78,8 @@ fn constant(name: &CStr, fallback: &str) -> String {
 
 fn class(name: &CStr) -> Result<&'static AnyClass> {
     framework();
-    AnyClass::get(name).ok_or_else(|| anyhow::anyhow!(t!("manage-system-search-spotlight-unavailable")))
+    AnyClass::get(name)
+        .ok_or_else(|| anyhow::anyhow!(t!("manage-system-search-spotlight-unavailable")))
 }
 
 /// Picacho's searchable index, where this Mac can index.
@@ -100,8 +108,13 @@ fn wait(call: impl FnOnce(&block2::Block<dyn Fn(*mut NSError)>)) -> Result<()> {
     call(&done);
     match rx.recv_timeout(WAIT) {
         Ok(None) => Ok(()),
-        Ok(Some(message)) => Err(anyhow::anyhow!(t!("manage-system-search-spotlight-said", e = message))),
-        Err(_) => Err(anyhow::anyhow!(t!("manage-system-search-spotlight-didnt-answer"))),
+        Ok(Some(message)) => Err(anyhow::anyhow!(t!(
+            "manage-system-search-spotlight-said",
+            e = message
+        ))),
+        Err(_) => Err(anyhow::anyhow!(t!(
+            "manage-system-search-spotlight-didnt-answer"
+        ))),
     }
 }
 
@@ -131,10 +144,19 @@ fn item(entry: &super::Entry) -> Option<Retained<AnyObject>> {
             msg_send![set, initWithItemContentType: &*NSString::from_str(EMAIL_TYPE)];
         let set = set?;
         let subject = m.subject.trim();
-        let title = if subject.is_empty() { t!("manage-system-search-no-subject") } else { subject };
+        let title = if subject.is_empty() {
+            t!("manage-system-search-no-subject")
+        } else {
+            subject
+        };
         let _: () = msg_send![&*set, setTitle: &*NSString::from_str(title)];
         let _: () = msg_send![&*set, setDisplayName: &*NSString::from_str(title)];
-        let summary: String = m.text.split_whitespace().take(60).collect::<Vec<_>>().join(" ");
+        let summary: String = m
+            .text
+            .split_whitespace()
+            .take(60)
+            .collect::<Vec<_>>()
+            .join(" ");
         let _: () = msg_send![&*set, setContentDescription: &*NSString::from_str(&summary)];
         let _: () = msg_send![&*set, setTextContent: &*NSString::from_str(&m.text)];
         let author = super::person(&m.sender, &m.from);
@@ -148,7 +170,11 @@ fn item(entry: &super::Entry) -> Option<Retained<AnyObject>> {
         let (recipient_names, recipient_addresses) = super::people(&recipients);
         let _: () = msg_send![&*set, setRecipientNames: &*strings(&recipient_names)];
         let _: () = msg_send![&*set, setRecipientEmailAddresses: &*strings(&recipient_addresses)];
-        let everyone: Vec<String> = author_addresses.iter().chain(&recipient_addresses).cloned().collect();
+        let everyone: Vec<String> = author_addresses
+            .iter()
+            .chain(&recipient_addresses)
+            .cloned()
+            .collect();
         let _: () = msg_send![&*set, setEmailAddresses: &*strings(&everyone)];
         if let Some(when) = date(m.date as f64) {
             let _: () = msg_send![&*set, setContentCreationDate: &*when];
@@ -215,7 +241,8 @@ pub fn apply(changes: &[Change]) -> Result<Vec<Option<String>>> {
             let items = NSArray::from_retained_slice(&items);
             // SAFETY: -[CSSearchableIndex indexSearchableItems:completionHandler:].
             wait(|done| unsafe {
-                let _: () = msg_send![&*index, indexSearchableItems: &*items, completionHandler: done];
+                let _: () =
+                    msg_send![&*index, indexSearchableItems: &*items, completionHandler: done];
             })?;
         }
         Ok(names)
@@ -251,8 +278,13 @@ static OPEN: OnceLock<fn(String)> = OnceLock::new();
 static PREVIOUS: OnceLock<Imp> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
-type ContinueActivity =
-    unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut AnyObject) -> Bool;
+type ContinueActivity = unsafe extern "C-unwind" fn(
+    *mut AnyObject,
+    Sel,
+    *mut AnyObject,
+    *mut AnyObject,
+    *mut AnyObject,
+) -> Bool;
 
 #[cfg(target_os = "macos")]
 /// The link of the message a Spotlight result stands for, when `activity`
@@ -273,8 +305,10 @@ unsafe fn link_of(activity: *mut AnyObject) -> Option<String> {
         }
         let info: Option<Retained<AnyObject>> = msg_send![activity, userInfo];
         static KEY: OnceLock<String> = OnceLock::new();
-        let key = KEY.get_or_init(|| constant(c"CSSearchableItemActivityIdentifier", ACTIVITY_IDENTIFIER));
-        let value: Option<Retained<AnyObject>> = msg_send![&*info?, objectForKey: &*NSString::from_str(key)];
+        let key = KEY
+            .get_or_init(|| constant(c"CSSearchableItemActivityIdentifier", ACTIVITY_IDENTIFIER));
+        let value: Option<Retained<AnyObject>> =
+            msg_send![&*info?, objectForKey: &*NSString::from_str(key)];
         let value = value?;
         let is_string: bool = msg_send![&*value, isKindOfClass: NSString::class()];
         if !is_string {
@@ -303,7 +337,8 @@ unsafe extern "C-unwind" fn continue_activity(
     match PREVIOUS.get() {
         // SAFETY: the method this one replaced, of the same signature.
         Some(previous) => unsafe {
-            let previous: ContinueActivity = std::mem::transmute::<Imp, ContinueActivity>(*previous);
+            let previous: ContinueActivity =
+                std::mem::transmute::<Imp, ContinueActivity>(*previous);
             previous(this, cmd, app, activity, handler)
         },
         None => Bool::NO,
@@ -333,7 +368,8 @@ pub fn handle_activities(delegate: &CStr, open: fn(String)) -> bool {
         let imp = std::mem::transmute::<ContinueActivity, Imp>(method);
         let cls = cls as *const AnyClass as *mut AnyClass;
         let selector = sel!(application:continueUserActivity:restorationHandler:);
-        if let Some(previous) = objc2::ffi::class_replaceMethod(cls, selector, imp, types.as_ptr()) {
+        if let Some(previous) = objc2::ffi::class_replaceMethod(cls, selector, imp, types.as_ptr())
+        {
             let _ = PREVIOUS.set(previous);
         }
     }

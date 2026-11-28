@@ -44,21 +44,36 @@ struct Search {
 }
 
 impl Search {
+    /// Whether searches are answered: on, allowed, and not while Picacho
+    /// is locked (`applock::locked_now`; in a process with no window, while
+    /// the lock is on at all), which hides mail as much as the window.
     fn on(&self) -> bool {
-        enabled(&self.store) && allowed(&self.store)
+        enabled(&self.store)
+            && allowed(&self.store)
+            && !crate::manage::applock::locked_now(&self.store)
     }
 
     /// The messages matching every one of `words`, best first, but junk
     /// and trash: their links and summaries.
     fn find(&self, words: &[String]) -> Vec<(String, SystemSearchMessage)> {
-        let words: Vec<String> = words.iter().map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()).collect();
-        let letters: usize = words.iter().map(|w| w.chars().filter(|c| c.is_alphanumeric()).count()).sum();
+        let words: Vec<String> = words
+            .iter()
+            .map(|w| w.trim().to_owned())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let letters: usize = words
+            .iter()
+            .map(|w| w.chars().filter(|c| c.is_alphanumeric()).count())
+            .sum();
         if letters < FEWEST_LETTERS || !self.on() {
             return Vec::new();
         }
-        let ids = self.store.search_texts(&words, &[], MOST * 3).unwrap_or_default();
+        let ids = self
+            .store
+            .search_texts(&words, &[], MOST * 3)
+            .unwrap_or_default();
         self.store
-            .system_search_messages(&ids, 200)
+            .system_search_messages(&ids, 0)
             .unwrap_or_default()
             .into_iter()
             .filter(|(_, m)| listed_mailbox(&m.mailbox))
@@ -67,18 +82,14 @@ impl Search {
             .collect()
     }
 
-    /// The message a result names, if it's one here that may be shown.
-    fn summary(&self, result: &str) -> Option<SystemSearchMessage> {
-        let Some(WidgetAction::Message { account, id }) = WidgetAction::parse(result) else {
-            return None;
-        };
-        let (_, m) = self.store.system_search_messages(&[id], 200).ok()?.pop()?;
-        (m.account == account && listed_mailbox(&m.mailbox)).then_some(m)
-    }
-
     /// Opens a result chosen: a message's link, and only while on.
     fn activate(&self, result: &str) {
-        if self.on() && matches!(WidgetAction::parse(result), Some(WidgetAction::Message { .. })) {
+        if self.on()
+            && matches!(
+                WidgetAction::parse(result),
+                Some(WidgetAction::Message { .. })
+            )
+        {
             (self.open)(result.to_owned());
         }
     }
@@ -87,7 +98,11 @@ impl Search {
 /// A result's title: its subject.
 fn title(m: &SystemSearchMessage) -> String {
     let subject = m.subject.trim();
-    if subject.is_empty() { t!("manage-system-search-no-subject").to_owned() } else { subject.replace(['\n', '\r'], " ") }
+    if subject.is_empty() {
+        t!("manage-system-search-no-subject").to_owned()
+    } else {
+        subject.replace(['\n', '\r'], " ")
+    }
 }
 
 /// A result's line below: who sent it, and when.
@@ -98,9 +113,15 @@ fn subtitle(m: &SystemSearchMessage) -> String {
         _ => from,
     };
     let date = chrono::DateTime::from_timestamp(m.date, 0)
-        .map(|d| crate::i18n::dates::format(&d.with_timezone(&chrono::Local), t!("dates-month-day-year")))
+        .map(|d| {
+            crate::i18n::dates::format(&d.with_timezone(&chrono::Local), t!("dates-month-day-year"))
+        })
         .unwrap_or_default();
-    if date.is_empty() { from } else { t!("manage-system-search-from-on", from = from, date = date) }
+    if date.is_empty() {
+        from
+    } else {
+        t!("manage-system-search-from-on", from = from, date = date)
+    }
 }
 
 fn value(text: String) -> OwnedValue {
@@ -113,25 +134,62 @@ struct Gnome(Arc<Search>);
 #[zbus::interface(name = "org.gnome.Shell.SearchProvider2")]
 impl Gnome {
     fn get_initial_result_set(&self, terms: Vec<String>) -> Vec<String> {
-        self.0.find(&terms).into_iter().map(|(link, _)| link).collect()
+        self.0
+            .find(&terms)
+            .into_iter()
+            .map(|(link, _)| link)
+            .collect()
     }
 
-    fn get_subsearch_result_set(&self, _previous_results: Vec<String>, terms: Vec<String>) -> Vec<String> {
-        self.0.find(&terms).into_iter().map(|(link, _)| link).collect()
+    fn get_subsearch_result_set(
+        &self,
+        _previous_results: Vec<String>,
+        terms: Vec<String>,
+    ) -> Vec<String> {
+        self.0
+            .find(&terms)
+            .into_iter()
+            .map(|(link, _)| link)
+            .collect()
     }
 
     fn get_result_metas(&self, identifiers: Vec<String>) -> Vec<HashMap<String, OwnedValue>> {
         if !self.0.on() {
             return Vec::new();
         }
-        identifiers
+        // No more than a search gives: any program on the bus may ask, and
+        // each was a query of its own.
+        let wanted: Vec<(String, String)> = identifiers
             .into_iter()
-            .filter_map(|id| {
-                let m = self.0.summary(&id)?;
+            .take(MOST)
+            .filter_map(|link| match WidgetAction::parse(&link) {
+                Some(WidgetAction::Message { account, id }) => {
+                    Some((link, format!("{account}\n{id}")))
+                }
+                _ => None,
+            })
+            .collect();
+        let ids: Vec<String> = wanted
+            .iter()
+            .filter_map(|(_, key)| key.split_once('\n').map(|(_, id)| id.to_owned()))
+            .collect();
+        let found: HashMap<String, SystemSearchMessage> = self
+            .0
+            .store
+            .system_search_messages(&ids, 0)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, m)| listed_mailbox(&m.mailbox))
+            .map(|(id, m)| (format!("{}\n{id}", m.account), m))
+            .collect();
+        wanted
+            .into_iter()
+            .filter_map(|(id, key)| {
+                let m = found.get(&key)?;
                 Some(HashMap::from([
                     ("id".to_owned(), value(id)),
-                    ("name".to_owned(), value(title(&m))),
-                    ("description".to_owned(), value(subtitle(&m))),
+                    ("name".to_owned(), value(title(m))),
+                    ("description".to_owned(), value(subtitle(m))),
                     ("gicon".to_owned(), value(ICON.to_owned())),
                 ]))
             })
@@ -151,7 +209,14 @@ impl Gnome {
 }
 
 /// One KRunner result: id, text, icon, kind, relevance, properties.
-type Match = (String, String, String, i32, f64, HashMap<String, OwnedValue>);
+type Match = (
+    String,
+    String,
+    String,
+    i32,
+    f64,
+    HashMap<String, OwnedValue>,
+);
 
 /// KDE's KRunner (its D-Bus runner API, version 1).
 struct KRunner(Arc<Search>);
@@ -173,7 +238,14 @@ impl KRunner {
             .map(|(i, (link, m))| {
                 let properties = HashMap::from([("subtext".to_owned(), value(subtitle(&m)))]);
                 let relevance = (0.7 - i as f64 * 0.04).max(0.1);
-                (link, title(&m), ICON.to_owned(), POSSIBLE_MATCH, relevance, properties)
+                (
+                    link,
+                    title(&m),
+                    ICON.to_owned(),
+                    POSSIBLE_MATCH,
+                    relevance,
+                    properties,
+                )
             })
             .collect()
     }
@@ -192,32 +264,37 @@ pub fn serve(store: Arc<Store>, open: fn(String)) {
     static SERVING: OnceLock<zbus::blocking::Connection> = OnceLock::new();
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(move || {
-        let started = std::thread::Builder::new().name("desktop-search".into()).spawn(move || {
-            let search = Arc::new(Search { store, open });
-            let connected = (|| -> zbus::Result<zbus::blocking::Connection> {
-                let connection = zbus::blocking::connection::Builder::session()?
-                    .serve_at(GNOME_PATH, Gnome(search.clone()))?
-                    .serve_at(KRUNNER_PATH, KRunner(search))?
-                    .build()?;
-                // The window's process and the background one hand over to
-                // each other: the one starting takes the name.
-                use zbus::fdo::RequestNameFlags;
-                connection.request_name_with_flags(
-                    BUS_NAME,
-                    RequestNameFlags::ReplaceExisting | RequestNameFlags::AllowReplacement,
-                )?;
-                Ok(connection)
-            })();
-            match connected {
-                Ok(connection) => {
-                    let _ = SERVING.set(connection);
+        let started = std::thread::Builder::new()
+            .name("desktop-search".into())
+            .spawn(move || {
+                let search = Arc::new(Search { store, open });
+                let connected = (|| -> zbus::Result<zbus::blocking::Connection> {
+                    let connection = zbus::blocking::connection::Builder::session()?
+                        .serve_at(GNOME_PATH, Gnome(search.clone()))?
+                        .serve_at(KRUNNER_PATH, KRunner(search))?
+                        .build()?;
+                    // The window's process and the background one hand over to
+                    // each other: the one starting takes the name.
+                    use zbus::fdo::RequestNameFlags;
+                    connection.request_name_with_flags(
+                        BUS_NAME,
+                        RequestNameFlags::ReplaceExisting | RequestNameFlags::AllowReplacement,
+                    )?;
+                    Ok(connection)
+                })();
+                match connected {
+                    Ok(connection) => {
+                        let _ = SERVING.set(connection);
+                    }
+                    Err(e) => {
+                        eprintln!("Picacho: the desktop's search can't ask Picacho: {e}");
+                        super::set_status(|s| {
+                            s.error =
+                                Some(t!("manage-system-search-no-session-bus", e = e.to_string()))
+                        });
+                    }
                 }
-                Err(e) => {
-                    eprintln!("Picacho: the desktop's search can't ask Picacho: {e}");
-                    super::set_status(|s| s.error = Some(t!("manage-system-search-no-session-bus", e = e.to_string())));
-                }
-            }
-        });
+            });
         if let Err(e) = started {
             eprintln!("Picacho: couldn't start answering the desktop's search: {e}");
         }
@@ -230,7 +307,8 @@ mod tests {
     use crate::manage::model::{Folder, Mail};
 
     fn store() -> (Arc<Store>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("picacho-desktop-search-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("picacho-desktop-search-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(Store::open(&dir).unwrap());
         let mail = |id: &str, folder: Folder, subject: &str| Mail {
             id: id.into(),
@@ -239,7 +317,14 @@ mod tests {
             subject: subject.into(),
             from: "ana@example.org".into(),
             sender: "Ana Núñez".into(),
-            body: Some(if subject == "Lunch" { "See you at noon" } else { "The quarterly invoice is attached" }.into()),
+            body: Some(
+                if subject == "Lunch" {
+                    "See you at noon"
+                } else {
+                    "The quarterly invoice is attached"
+                }
+                .into(),
+            ),
             date: 1_700_000_000,
             ..Mail::default()
         };
@@ -270,28 +355,76 @@ mod tests {
         let name = zbus::names::BusName::try_from(BUS_NAME)?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !dbus.name_has_owner(name.clone())? {
-            assert!(std::time::Instant::now() < deadline, "the name wasn't taken");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the name wasn't taken"
+            );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let reply = client.call_method(Some(BUS_NAME), KRUNNER_PATH, Some("org.kde.krunner1"), "Match", &("invoice",))?;
+        let reply = client.call_method(
+            Some(BUS_NAME),
+            KRUNNER_PATH,
+            Some("org.kde.krunner1"),
+            "Match",
+            &("invoice",),
+        )?;
         assert_eq!(reply.body().signature().to_string(), "a(sssida{sv})");
         let matches: Vec<Match> = reply.body().deserialize()?;
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].1, "Invoice for March");
-        let actions = client.call_method(Some(BUS_NAME), KRUNNER_PATH, Some("org.kde.krunner1"), "Actions", &())?;
+        let actions = client.call_method(
+            Some(BUS_NAME),
+            KRUNNER_PATH,
+            Some("org.kde.krunner1"),
+            "Actions",
+            &(),
+        )?;
         assert_eq!(actions.body().signature().to_string(), "a(sss)");
-        client.call_method(Some(BUS_NAME), KRUNNER_PATH, Some("org.kde.krunner1"), "Run", &(matches[0].0.as_str(), ""))?;
+        client.call_method(
+            Some(BUS_NAME),
+            KRUNNER_PATH,
+            Some("org.kde.krunner1"),
+            "Run",
+            &(matches[0].0.as_str(), ""),
+        )?;
         let gnome = Some("org.gnome.Shell.SearchProvider2");
-        let reply = client.call_method(Some(BUS_NAME), GNOME_PATH, gnome, "GetInitialResultSet", &(vec!["invoice"],))?;
+        let reply = client.call_method(
+            Some(BUS_NAME),
+            GNOME_PATH,
+            gnome,
+            "GetInitialResultSet",
+            &(vec!["invoice"],),
+        )?;
         let ids: Vec<String> = reply.body().deserialize()?;
         assert_eq!(ids, [matches[0].0.clone()]);
-        let reply = client.call_method(Some(BUS_NAME), GNOME_PATH, gnome, "GetSubsearchResultSet", &(ids.clone(), vec!["invoice", "march"]))?;
+        let reply = client.call_method(
+            Some(BUS_NAME),
+            GNOME_PATH,
+            gnome,
+            "GetSubsearchResultSet",
+            &(ids.clone(), vec!["invoice", "march"]),
+        )?;
         assert_eq!(reply.body().deserialize::<Vec<String>>()?, ids);
-        let reply = client.call_method(Some(BUS_NAME), GNOME_PATH, gnome, "GetResultMetas", &(ids.clone(),))?;
+        let reply = client.call_method(
+            Some(BUS_NAME),
+            GNOME_PATH,
+            gnome,
+            "GetResultMetas",
+            &(ids.clone(),),
+        )?;
         assert_eq!(reply.body().signature().to_string(), "aa{sv}");
         let metas: Vec<HashMap<String, OwnedValue>> = reply.body().deserialize()?;
-        assert_eq!(String::try_from(metas[0]["name"].try_clone().unwrap()).unwrap(), "Invoice for March");
-        client.call_method(Some(BUS_NAME), GNOME_PATH, gnome, "ActivateResult", &(ids[0].as_str(), vec!["invoice"], 0u32))?;
+        assert_eq!(
+            String::try_from(metas[0]["name"].try_clone().unwrap()).unwrap(),
+            "Invoice for March"
+        );
+        client.call_method(
+            Some(BUS_NAME),
+            GNOME_PATH,
+            gnome,
+            "ActivateResult",
+            &(ids[0].as_str(), vec!["invoice"], 0u32),
+        )?;
         assert_eq!(*OPENED.lock().unwrap(), [ids[0].clone(), ids[0].clone()]);
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
@@ -308,21 +441,40 @@ mod tests {
         });
         let gnome = Gnome(search.clone());
         let krunner = KRunner(search.clone());
-        assert!(gnome.get_initial_result_set(vec!["invoice".into()]).is_empty(), "off");
+        assert!(
+            gnome
+                .get_initial_result_set(vec!["invoice".into()])
+                .is_empty(),
+            "off"
+        );
         super::super::set_enabled(&store, true).unwrap();
         let found = gnome.get_initial_result_set(vec!["invo".into()]);
-        assert_eq!(found, [link("a", "m1")], "trash stays out; the last word's start is enough");
-        assert!(gnome.get_initial_result_set(vec!["in".into()]).is_empty(), "too short");
+        assert_eq!(
+            found,
+            [link("a", "m1")],
+            "trash stays out; the last word's start is enough"
+        );
+        assert!(
+            gnome.get_initial_result_set(vec!["in".into()]).is_empty(),
+            "too short"
+        );
         let metas = gnome.get_result_metas(found.clone());
         assert_eq!(metas.len(), 1);
         let text = |key: &str| String::try_from(metas[0][key].try_clone().unwrap()).unwrap();
         assert_eq!(text("name"), "Invoice for March");
-        assert!(text("description").starts_with("Ana Núñez"), "{}", text("description"));
+        assert!(
+            text("description").starts_with("Ana Núñez"),
+            "{}",
+            text("description")
+        );
         // Only messages' links are opened, never other `picacho:` links.
         gnome.activate_result(found[0].clone(), vec![], 0);
         gnome.activate_result("picacho://widget/compose".into(), vec![], 0);
         let matches = krunner.find("quarterly invoice".into());
-        assert_eq!(matches.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), [link("a", "m1").as_str()]);
+        assert_eq!(
+            matches.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+            [link("a", "m1").as_str()]
+        );
         assert_eq!(matches[0].1, "Invoice for March");
         krunner.run(matches[0].0.clone(), String::new());
         assert_eq!(*OPENED.lock().unwrap(), [link("a", "m1"), link("a", "m1")]);

@@ -203,20 +203,22 @@ fn explain(e: ProtonError) -> anyhow::Error {
     if matches!(e, ProtonError::HumanVerificationRequired { .. })
         || e.api().is_some_and(|a| a.code == 9001)
     {
-        return anyhow!(
-            t!("sync-proton-proton-wants-to-check-that-its")
-        )
-        .context(AccessFailure::Authentication);
+        return anyhow!(t!("sync-proton-proton-wants-to-check-that-its"))
+            .context(AccessFailure::Authentication);
     }
     if let ProtonError::Network(why) = &e {
-        return anyhow::Error::new(crate::sync::retry::Unreachable(t!("sync-proton-couldnt-reach-proton", why = why)));
+        return anyhow::Error::new(crate::sync::retry::Unreachable(t!(
+            "sync-proton-couldnt-reach-proton",
+            why = why
+        )));
     }
     if let Some(api) = e.api()
         && matches!(api.code, 5003 | 5005 | 2064)
     {
-        return anyhow!(
-            t!("sync-proton-proton-didnt-accept-this-app-proton", message = api.message)
-        );
+        return anyhow!(t!(
+            "sync-proton-proton-didnt-accept-this-app-proton",
+            message = api.message
+        ));
     }
     anyhow::Error::new(e)
 }
@@ -239,8 +241,17 @@ fn explain_sign_in(e: ProtonError, step: &str) -> anyhow::Error {
             status = a.status,
             code = a.code
         ),
-        Some(a) => t!("sync-proton-http-code", step = step, status = a.status, code = a.code),
-        None => t!("sync-proton-proton-refused-this-sign-in-start", step = step, error = e.to_string()),
+        Some(a) => t!(
+            "sync-proton-http-code",
+            step = step,
+            status = a.status,
+            code = a.code
+        ),
+        None => t!(
+            "sync-proton-proton-refused-this-sign-in-start",
+            step = step,
+            error = e.to_string()
+        ),
     })
 }
 
@@ -306,7 +317,9 @@ pub struct SignedIn {
 /// (`display::verify` on desktops, `android::verify`, `ios::verify`), if it
 /// is the one saying it passed: (token, type). `Err` when the page asks to
 /// close.
-pub(crate) fn verification_result(message: &str) -> std::result::Result<Option<(String, String)>, ()> {
+pub(crate) fn verification_result(
+    message: &str,
+) -> std::result::Result<Option<(String, String)>, ()> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
         return Ok(None);
     };
@@ -405,11 +418,10 @@ fn verify_human(methods: &[String], token: &str, cancel: &AtomicBool) -> Result<
     // otherwise end without a word.
     #[cfg(windows)]
     if !crate::display::windows::has_webview2() {
-        bail!(
-            t!("sync-proton-proton-wants-to-check-that-its-2")
-        );
+        bail!(t!("sync-proton-proton-wants-to-check-that-its-2"));
     }
-    let exe = std::env::current_exe().with_context(|| t!("sync-proton-couldnt-find-picacho-to-show-protons"))?;
+    let exe = std::env::current_exe()
+        .with_context(|| t!("sync-proton-couldnt-find-picacho-to-show-protons"))?;
     // The address (with Proton's token in it) goes on the window's standard
     // input: in its arguments, other users of this computer could read it
     // from the process list.
@@ -454,9 +466,7 @@ fn verify_human(methods: &[String], token: &str, cancel: &AtomicBool) -> Result<
     let output = reading.and_then(|r| r.join().ok()).unwrap_or_default();
     match (status.code(), verified(&output)) {
         (Some(0), Some(hv)) => Ok(hv),
-        (Some(64 | 70), _) => bail!(
-            t!("sync-proton-proton-wants-to-check-that-its-3")
-        ),
+        (Some(64 | 70), _) => bail!(t!("sync-proton-proton-wants-to-check-that-its-3")),
         _ => bail!(t!("sync-proton-protons-check-was-closed-before-it")),
     }
 }
@@ -500,7 +510,8 @@ impl Login {
         cancel: &AtomicBool,
         verifying: &dyn Fn(),
     ) -> Result<Self> {
-        let config = pass_config().with_context(|| t!("sync-proton-this-build-has-no-pass-registration"))?;
+        let config =
+            pass_config().with_context(|| t!("sync-proton-this-build-has-no-pass-registration"))?;
         Self::begin_as(config, username, password, cancel, verifying)
     }
     fn begin_as(
@@ -521,9 +532,10 @@ impl Login {
                     Ok(p) => return Ok(Self { pending: Some(p) }),
                     Err(ProtonError::HumanVerificationRequired { methods, token }) => {
                         if checks >= 3 {
-                            bail!(
-                                t!("sync-proton-proton-still-asks-to-check-that", checks = checks)
-                            );
+                            bail!(t!(
+                                "sync-proton-proton-still-asks-to-check-that",
+                                checks = checks
+                            ));
                         }
                         checks += 1;
                         verifying();
@@ -535,9 +547,10 @@ impl Login {
                     Err(e) if e.api().is_some_and(|a| a.code == 8002) => {
                         bail!(t!("sync-proton-proton-didnt-accept-this-email-address"))
                     }
-                    Err(ProtonError::Srp(why)) => bail!(
-                        t!("sync-proton-protons-sign-in-couldnt-be-verified", why = why)
-                    ),
+                    Err(ProtonError::Srp(why)) => bail!(t!(
+                        "sync-proton-protons-sign-in-couldnt-be-verified",
+                        why = why
+                    )),
                     Err(e) => {
                         return Err(explain_sign_in(e, t!("sync-proton-at-the-password")))
                             .with_context(|| t!("sync-proton-couldnt-sign-in-to-proton"));
@@ -547,10 +560,14 @@ impl Login {
         })
     }
     fn pending(&self) -> Result<&auth::PendingLogin> {
-        self.pending.as_ref().with_context(|| t!("sync-proton-this-sign-in-has-ended"))
+        self.pending
+            .as_ref()
+            .with_context(|| t!("sync-proton-this-sign-in-has-ended"))
     }
     fn pending_mut(&mut self) -> Result<&mut auth::PendingLogin> {
-        self.pending.as_mut().with_context(|| t!("sync-proton-this-sign-in-has-ended"))
+        self.pending
+            .as_mut()
+            .with_context(|| t!("sync-proton-this-sign-in-has-ended"))
     }
     /// Whether the sign-in can't go on (Proton or the library ended it);
     /// it has to start again with the password.
@@ -665,7 +682,10 @@ impl Login {
             // The library signed the session out.
             Err(e) => {
                 self.pending = None;
-                return Err(explain_sign_in(e, t!("sync-proton-while-unlocking-the-account")));
+                return Err(explain_sign_in(
+                    e,
+                    t!("sync-proton-while-unlocking-the-account"),
+                ));
             }
         };
         // Signed in: the session is the account's now, not to be signed out.
@@ -698,7 +718,10 @@ impl Login {
     /// nor the mailbox password. The session is kept, not signed out.
     pub fn session_only(&mut self) -> Result<Saved> {
         let pending = self.pending()?;
-        ensure!(!pending.needs_second_factor(), t!("sync-proton-enter-the-code-from-your-authenticator"));
+        ensure!(
+            !pending.needs_second_factor(),
+            t!("sync-proton-enter-the-code-from-your-authenticator")
+        );
         let saved = Saved {
             uid: pending.auth.uid.clone(),
             access_token: pending.auth.access_token.clone(),
@@ -775,6 +798,8 @@ impl StateStore for NoState {
 
 /// Proton lists at most this many messages per request.
 const PAGE: usize = 150;
+/// The most pages a listing asks for (a million messages).
+const MAX_PAGES: usize = 1_000_000 / PAGE;
 
 /// An attachment of a message too large to download whole: its id, name,
 /// size and type.
@@ -815,12 +840,14 @@ impl Session {
     pub fn open(saved: &Saved) -> Result<Self> {
         use crate::manage::status::AccessFailure;
         if saved.uid.is_empty() || saved.refresh_token.is_empty() {
-            return Err(anyhow!(t!("sync-proton-sign-in-to-proton-again")).context(AccessFailure::Authentication));
+            return Err(anyhow!(t!("sync-proton-sign-in-to-proton-again"))
+                .context(AccessFailure::Authentication));
         }
         let salted = base64::engine::general_purpose::STANDARD
             .decode(&saved.key)
             .map_err(|_| {
-                anyhow!(t!("sync-proton-sign-in-to-proton-again")).context(AccessFailure::Authentication)
+                anyhow!(t!("sync-proton-sign-in-to-proton-again"))
+                    .context(AccessFailure::Authentication)
             })?;
         let renewed = Arc::new(Mutex::new(None));
         let ctx = block_on(async {
@@ -834,10 +861,10 @@ impl Session {
                 .await;
             let (user, ring) = match auth::unlock_from_passphrase(&client, &salted).await {
                 Err(ProtonError::KeyUnlock) => {
-                    return Err(anyhow!(
-                        t!("sync-proton-this-accounts-keys-changed-at-proton")
-                    )
-                    .context(AccessFailure::Authentication));
+                    return Err(
+                        anyhow!(t!("sync-proton-this-accounts-keys-changed-at-proton"))
+                            .context(AccessFailure::Authentication),
+                    );
                 }
                 other => other.explained()?,
             };
@@ -964,7 +991,9 @@ impl Session {
     /// Several messages as `literal` gives each, asked for at once rather
     /// than one after another: each its own result, in order.
     pub fn literals(&self, ids: &[String]) -> Vec<Result<Vec<u8>>> {
-        block_on(futures::future::join_all(ids.iter().map(|id| self.literal_async(id))))
+        block_on(futures::future::join_all(
+            ids.iter().map(|id| self.literal_async(id)),
+        ))
     }
     async fn literal_async(&self, id: &str) -> Result<Vec<u8>> {
         {
@@ -976,9 +1005,10 @@ impl Session {
                     explain(e)
                 }
             })?;
-            let ring = self.ctx.keyring(&msg.metadata.address_id).map_err(|_| {
-                anyhow!(t!("sync-proton-the-keys-of-the-address-this"))
-            })?;
+            let ring = self
+                .ctx
+                .keyring(&msg.metadata.address_id)
+                .map_err(|_| anyhow!(t!("sync-proton-the-keys-of-the-address-this")))?;
             let mut packets = Vec::with_capacity(msg.attachments.len());
             for a in &msg.attachments {
                 packets.push(client.get_attachment(&a.id).await.explained()?);
@@ -991,9 +1021,10 @@ impl Session {
     /// when saved (`attachment`).
     pub fn text_only(&self, id: &str) -> Result<(Vec<u8>, Vec<AttachmentInfo>)> {
         let msg = block_on(self.ctx.client.get_message(id)).explained()?;
-        let ring = self.ctx.keyring(&msg.metadata.address_id).map_err(|_| {
-            anyhow!(t!("sync-proton-the-keys-of-the-address-this"))
-        })?;
+        let ring = self
+            .ctx
+            .keyring(&msg.metadata.address_id)
+            .map_err(|_| anyhow!(t!("sync-proton-the-keys-of-the-address-this")))?;
         let attachments = msg
             .attachments
             .iter()
@@ -1143,7 +1174,8 @@ impl Session {
     /// was tens of megabytes at once.
     pub fn unread_ids(&self, label_id: &str) -> Result<Vec<String>> {
         let mut out = Vec::new();
-        for page in 0.. {
+        // A server that answers every page full would be asked for ever.
+        for page in 0..MAX_PAGES {
             let batch = self.list(label_id, page, PAGE)?;
             let last = batch.len() < PAGE;
             out.extend(batch.into_iter().filter(|m| m.unread).map(|m| m.id));
@@ -1156,7 +1188,7 @@ impl Session {
     /// Every message of a mailbox, newest first, up to `most`.
     pub fn list_all(&self, label_id: &str, most: usize) -> Result<Vec<MessageMetadata>> {
         let mut out = Vec::new();
-        for page in 0.. {
+        for page in 0..MAX_PAGES {
             let batch = self.list(label_id, page, PAGE)?;
             let last = batch.len() < PAGE;
             out.extend(batch);
@@ -1360,7 +1392,10 @@ mod tests {
             key: "key-secret".into(),
         };
         let shown = format!("{saved:?}");
-        assert!(shown.contains("uid-1") && !shown.contains("secret"), "{shown}");
+        assert!(
+            shown.contains("uid-1") && !shown.contains("secret"),
+            "{shown}"
+        );
     }
 
     #[test]

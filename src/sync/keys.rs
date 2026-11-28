@@ -2,7 +2,7 @@
 //! publishes (WKD, draft-koch-openpgp-webkey-service), the
 //! keys.openpgp.org keyserver (which only lists addresses their owners
 //! confirmed), and Autocrypt headers in mail they sent (Autocrypt Level 1).
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use sha1::{Digest, Sha1};
 use std::time::Duration;
 
@@ -89,7 +89,10 @@ fn limited(response: reqwest::blocking::Response) -> Result<Vec<u8>> {
     use std::io::Read as _;
     let mut bytes = Vec::new();
     response.take(MAX_KEY_BYTES + 1).read_to_end(&mut bytes)?;
-    anyhow::ensure!(bytes.len() as u64 <= MAX_KEY_BYTES, t!("sync-keys-the-key-found-is-too-large"));
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_KEY_BYTES,
+        t!("sync-keys-the-key-found-is-too-large")
+    );
     Ok(bytes)
 }
 
@@ -100,7 +103,9 @@ pub enum Source {
     /// DNS (OPENPGPKEY, RFC 7929). `dnssec_validated`: the answer was
     /// signed and validated to the root, so the domain itself published
     /// the key; otherwise it is unverified, as a key server's is.
-    Dane { dnssec_validated: bool },
+    Dane {
+        dnssec_validated: bool,
+    },
     KeysOpenpgpOrg,
 }
 
@@ -108,8 +113,12 @@ impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Self::Wkd => t!("sync-keys-the-addresss-own-domain-wkd"),
-            Self::Dane { dnssec_validated: true } => t!("sync-keys-the-addresss-domains-dnssec-signed-dns"),
-            Self::Dane { dnssec_validated: false } => t!("sync-keys-the-addresss-domains-dns-openpgpkey-unverified"),
+            Self::Dane {
+                dnssec_validated: true,
+            } => t!("sync-keys-the-addresss-domains-dnssec-signed-dns"),
+            Self::Dane {
+                dnssec_validated: false,
+            } => t!("sync-keys-the-addresss-domains-dns-openpgpkey-unverified"),
             Self::KeysOpenpgpOrg => "keys.openpgp.org",
         }
     }
@@ -118,7 +127,12 @@ impl Source {
     /// 8162 §9). Every other source is unverified until compared with the
     /// key's owner.
     pub fn domain_vouched(self) -> bool {
-        matches!(self, Self::Dane { dnssec_validated: true })
+        matches!(
+            self,
+            Self::Dane {
+                dnssec_validated: true
+            }
+        )
     }
 }
 
@@ -145,7 +159,8 @@ pub fn lookup(email: &str, tls: native_tls::TlsConnector) -> Result<Option<(Vec<
         // The direct method only where the advanced one isn't set up: a
         // domain with the openpgpkey subdomain (its policy file there)
         // answers for its keys there alone (§3.1).
-        let advanced = format!("https://openpgpkey.{domain}/.well-known/openpgpkey/{domain}/policy");
+        let advanced =
+            format!("https://openpgpkey.{domain}/.well-known/openpgpkey/{domain}/policy");
         let advanced_set_up = get(&client, &advanced).is_some_and(|r| r.status().is_success());
         for (i, url) in urls.into_iter().enumerate() {
             if i == 1 && advanced_set_up {
@@ -205,12 +220,16 @@ pub fn hkp_add_url(server: &str) -> Result<String> {
     } else {
         format!("https://{raw}")
     };
-    let mut url = url::Url::parse(&with_scheme).with_context(|| t!("sync-keys-that-isnt-a-valid-keyserver-address"))?;
+    let mut url = url::Url::parse(&with_scheme)
+        .with_context(|| t!("sync-keys-that-isnt-a-valid-keyserver-address"))?;
     anyhow::ensure!(
         url.scheme() == "https",
         t!("sync-keys-keyservers-must-use-https-or-hkps")
     );
-    anyhow::ensure!(url.host_str().is_some(), t!("sync-keys-keyserver-address-has-no-host"));
+    anyhow::ensure!(
+        url.host_str().is_some(),
+        t!("sync-keys-keyserver-address-has-no-host")
+    );
     url.set_path("/pks/add");
     url.set_query(None);
     url.set_fragment(None);
@@ -223,10 +242,19 @@ pub fn hkp_add_url(server: &str) -> Result<String> {
 /// key and its email addresses immediately without a confirmation email.
 pub fn publish_hkp(server: &str, armored: &str, tls: native_tls::TlsConnector) -> Result<String> {
     let url = hkp_add_url(server)?;
-    let host = url::Url::parse(&url)
-        .ok()
+    let parsed = url::Url::parse(&url).ok();
+    let host = parsed
+        .as_ref()
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_else(|| server.trim().to_owned());
+    // The resolver keeps names on the internet; an address given as such,
+    // or a proxy, it never sees.
+    ensure!(
+        parsed
+            .as_ref()
+            .is_some_and(|u| !super::public_net::reaches_inside(u)),
+        t!("sync-keys-couldnt-be-reached", host = host)
+    );
     let client = http(tls)?;
     let response = client
         .post(&url)
@@ -235,7 +263,11 @@ pub fn publish_hkp(server: &str, armored: &str, tls: native_tls::TlsConnector) -
         .with_context(|| t!("sync-keys-couldnt-be-reached", host = host))?;
     let status = response.status();
     if !status.is_success() {
-        bail!(t!("sync-keys-answered", host = host, status = status.as_u16()));
+        bail!(t!(
+            "sync-keys-answered",
+            host = host,
+            status = status.as_u16()
+        ));
     }
     Ok(host)
 }
@@ -292,7 +324,11 @@ pub struct Published {
 
 /// Uploads a public key (armored) to keys.openpgp.org, and asks it to
 /// confirm `addresses` of it that it doesn't list yet (VKS API v1).
-pub fn publish(armored: &str, addresses: &[String], tls: native_tls::TlsConnector) -> Result<Published> {
+pub fn publish(
+    armored: &str,
+    addresses: &[String],
+    tls: native_tls::TlsConnector,
+) -> Result<Published> {
     let client = http(tls)?;
     let response = client
         .post("https://keys.openpgp.org/vks/v1/upload")
@@ -302,10 +338,18 @@ pub fn publish(armored: &str, addresses: &[String], tls: native_tls::TlsConnecto
     let status = response.status();
     let answer: serde_json::Value = serde_json::from_slice(&limited(response)?).unwrap_or_default();
     if !status.is_success() {
-        let why = answer["error"].as_str().unwrap_or(t!("sync-keys-it-refused-the-key"));
-        bail!(t!("sync-keys-keys-openpgp-org-answered-2", status = status.as_u16(), why = why));
+        let why = answer["error"]
+            .as_str()
+            .unwrap_or(t!("sync-keys-it-refused-the-key"));
+        bail!(t!(
+            "sync-keys-keys-openpgp-org-answered-2",
+            status = status.as_u16(),
+            why = why
+        ));
     }
-    let token = answer["token"].as_str().with_context(|| t!("sync-keys-keys-openpgp-org-didnt-answer-as"))?;
+    let token = answer["token"]
+        .as_str()
+        .with_context(|| t!("sync-keys-keys-openpgp-org-didnt-answer-as"))?;
     let mut out = Published::default();
     let mut ask = Vec::new();
     if let Some(states) = answer["status"].as_object() {
@@ -326,7 +370,10 @@ pub fn publish(armored: &str, addresses: &[String], tls: native_tls::TlsConnecto
             .send()
             .with_context(|| t!("sync-keys-keys-openpgp-org-couldnt-be-reached"))?;
         if !response.status().is_success() {
-            bail!(t!("sync-keys-keys-openpgp-org-couldnt-send-the", status = response.status().as_u16()));
+            bail!(t!(
+                "sync-keys-keys-openpgp-org-couldnt-send-the",
+                status = response.status().as_u16()
+            ));
         }
         out.confirming.extend(ask);
     }
@@ -382,13 +429,16 @@ pub struct AutocryptMessage {
 pub fn autocrypt_message(raw: &[u8], received: i64) -> Option<AutocryptMessage> {
     use mailparse::MailHeaderMap;
     let (headers, _) = mailparse::parse_headers(raw).ok()?;
-    if headers
-        .get_first_value("Content-Type")
-        .is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("multipart/report"))
-    {
+    if headers.get_first_value("Content-Type").is_some_and(|t| {
+        t.trim()
+            .to_ascii_lowercase()
+            .starts_with("multipart/report")
+    }) {
         return None;
     }
-    if headers.get_first_header("List-Id").is_some() || headers.get_first_header("List-Post").is_some() {
+    if headers.get_first_header("List-Id").is_some()
+        || headers.get_first_header("List-Post").is_some()
+    {
         return None;
     }
     let date = headers
@@ -482,15 +532,24 @@ pub fn autocrypt_gossip(decrypted: &[u8], recipients: &[String]) -> Vec<(String,
 /// A key by its fingerprint (HKP, draft-gallagher-openpgp-hkp §3.1.1), from
 /// keys.openpgp.org's HKP interface: for a signature's issuer that isn't
 /// known here yet.
-pub fn lookup_fingerprint(fingerprint: &str, tls: native_tls::TlsConnector) -> Result<Option<Vec<u8>>> {
-    let fp: String = fingerprint.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+pub fn lookup_fingerprint(
+    fingerprint: &str,
+    tls: native_tls::TlsConnector,
+) -> Result<Option<Vec<u8>>> {
+    let fp: String = fingerprint
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
     anyhow::ensure!(
         fp.len() == 40 || fp.len() == 64,
         t!("sync-keys-a-whole-fingerprint-is-needed-to")
     );
     let client = http(tls)?;
     let url = format!("https://keys.openpgp.org/pks/lookup?op=get&options=mr&search=0x{fp}");
-    let response = client.get(&url).send().with_context(|| t!("sync-keys-keys-openpgp-org-couldnt-be-reached"))?;
+    let response = client
+        .get(&url)
+        .send()
+        .with_context(|| t!("sync-keys-keys-openpgp-org-couldnt-be-reached"))?;
     match response.status().as_u16() {
         200 => Ok(Some(limited(response)?)),
         404 => Ok(None),
@@ -524,7 +583,11 @@ pub fn autocrypt_header_with(email: &str, public: &[u8], mutual: bool) -> String
         .map(|c| String::from_utf8_lossy(c).into_owned())
         .collect::<Vec<_>>()
         .join("\r\n ");
-    let prefer = if mutual { " prefer-encrypt=mutual;" } else { "" };
+    let prefer = if mutual {
+        " prefer-encrypt=mutual;"
+    } else {
+        ""
+    };
     format!("addr={email};{prefer} keydata=\r\n {folded}")
 }
 
@@ -559,7 +622,9 @@ mod tests {
         let critical = b"Date: Tue, 1 Oct 2024 10:00:00 +0000\r\nFrom: ana@example.org\r\nAutocrypt: addr=ana@example.org; future=1; keydata=AAEC\r\n\r\n";
         assert_eq!(autocrypt(critical), None);
         let header = autocrypt_header("ana@example.org", &[0, 1, 2, 3]);
-        let back = format!("Date: Tue, 1 Oct 2024 10:00:00 +0000\r\nFrom: ana@example.org\r\nAutocrypt: {header}\r\n\r\n");
+        let back = format!(
+            "Date: Tue, 1 Oct 2024 10:00:00 +0000\r\nFrom: ana@example.org\r\nAutocrypt: {header}\r\n\r\n"
+        );
         assert_eq!(autocrypt(back.as_bytes()).unwrap().1, vec![0, 1, 2, 3]);
     }
 
@@ -576,25 +641,48 @@ mod tests {
         let m = autocrypt_message(message(one).as_bytes(), sent + 60).unwrap();
         assert_eq!((m.from.as_str(), m.date), ("ana@example.org", sent));
         assert_eq!(m.header.unwrap().key, vec![0, 1, 2]);
-        assert_eq!(autocrypt_message(message(one).as_bytes(), sent - 60).unwrap().date, sent - 60);
+        assert_eq!(
+            autocrypt_message(message(one).as_bytes(), sent - 60)
+                .unwrap()
+                .date,
+            sent - 60
+        );
         // Without a header it still counts (for last_seen).
         let none = autocrypt_message(message("").as_bytes(), sent).unwrap();
         assert!(none.header.is_none());
         // Two valid headers: neither counts; an invalid second is skipped.
         let two = format!("{one}Autocrypt: addr=ana@example.org; keydata=AQ==\r\n");
-        assert!(autocrypt_message(message(&two).as_bytes(), sent).unwrap().header.is_none());
+        assert!(
+            autocrypt_message(message(&two).as_bytes(), sent)
+                .unwrap()
+                .header
+                .is_none()
+        );
         let bad = format!("{one}Autocrypt: addr=ana@example.org; future=1; keydata=AQ==\r\n");
-        assert!(autocrypt_message(message(&bad).as_bytes(), sent).unwrap().header.is_some());
+        assert!(
+            autocrypt_message(message(&bad).as_bytes(), sent)
+                .unwrap()
+                .header
+                .is_some()
+        );
         // Ignored altogether: mailing lists, reports, several From
         // addresses, and mail without a Date.
         for ignored in [
             message(&format!("List-Id: <talk.example.org>\r\n{one}")),
             message(&format!("List-Post: <mailto:talk@example.org>\r\n{one}")),
-            message(&format!("Content-Type: multipart/report; report-type=delivery-status\r\n{one}")),
-            format!("From: ana@example.org, bo@example.org\r\nDate: Tue, 1 Oct 2024 10:00:00 +0000\r\n{one}\r\n"),
+            message(&format!(
+                "Content-Type: multipart/report; report-type=delivery-status\r\n{one}"
+            )),
+            format!(
+                "From: ana@example.org, bo@example.org\r\nDate: Tue, 1 Oct 2024 10:00:00 +0000\r\n{one}\r\n"
+            ),
             format!("From: ana@example.org\r\n{one}\r\n"),
         ] {
-            assert_eq!(autocrypt_message(ignored.as_bytes(), sent), None, "{ignored}");
+            assert_eq!(
+                autocrypt_message(ignored.as_bytes(), sent),
+                None,
+                "{ignored}"
+            );
         }
     }
 
@@ -606,13 +694,29 @@ mod tests {
         use super::super::auth::{Validation, dns_keys};
         let key = vec![vec![1u8, 2, 3]];
         let secure = dane_found(dns_keys(key.clone(), Validation::Secure)).unwrap();
-        assert_eq!(secure, (key[0].clone(), Source::Dane { dnssec_validated: true }));
+        assert_eq!(
+            secure,
+            (
+                key[0].clone(),
+                Source::Dane {
+                    dnssec_validated: true
+                }
+            )
+        );
         assert!(secure.1.domain_vouched());
         let insecure = dane_found(dns_keys(key.clone(), Validation::Insecure)).unwrap();
-        assert_eq!(insecure.1, Source::Dane { dnssec_validated: false });
+        assert_eq!(
+            insecure.1,
+            Source::Dane {
+                dnssec_validated: false
+            }
+        );
         assert!(!insecure.1.domain_vouched());
         assert_eq!(dane_found(dns_keys(key, Validation::Bogus)), None);
-        assert_eq!(dane_found(dns_keys(vec![Vec::new()], Validation::Secure)), None);
+        assert_eq!(
+            dane_found(dns_keys(vec![Vec::new()], Validation::Secure)),
+            None
+        );
         assert!(!Source::Wkd.domain_vouched());
         assert!(!Source::KeysOpenpgpOrg.domain_vouched());
     }
@@ -651,9 +755,15 @@ mod tests {
         // Direct method: the domain's folder holds its web root's
         // `.well-known/openpgpkey/hu/<hash>` and `policy`.
         assert_eq!(written, vec![dir.join("example.org")]);
-        let base = dir.join("example.org").join(".well-known").join("openpgpkey");
+        let base = dir
+            .join("example.org")
+            .join(".well-known")
+            .join("openpgpkey");
         let expected_key = base.join("hu").join("iy9q119eutrkn8s1mk4r39qejnbu3n5q");
-        assert_eq!(std::fs::read(&expected_key).unwrap(), vec![0x99, 0x01, 0x02]);
+        assert_eq!(
+            std::fs::read(&expected_key).unwrap(),
+            vec![0x99, 0x01, 0x02]
+        );
         assert!(base.join("policy").is_file());
         assert!(export_wkd(&[("bad".into(), vec![1])], &dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);

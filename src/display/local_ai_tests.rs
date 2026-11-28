@@ -8,7 +8,11 @@ use std::prelude::v1::test;
 
 /// The replies suggested for `m`, the model having read it off the
 /// window's thread as drawing starts it.
-fn replies_for(view: &Entity<MailApp>, m: &Mail, cx: &mut VisualTestContext) -> Rc<local_ai::replies::Suggestions> {
+fn replies_for(
+    view: &Entity<MailApp>,
+    m: &Mail,
+    cx: &mut VisualTestContext,
+) -> Rc<local_ai::replies::Suggestions> {
     view.update(cx, |this, cx| {
         this.smart_replies_for(m, cx);
     });
@@ -18,7 +22,11 @@ fn replies_for(view: &Entity<MailApp>, m: &Mail, cx: &mut VisualTestContext) -> 
 
 /// The parcels the reader finds in `m`, the model (when on) having read it
 /// off the window's thread as drawing starts it.
-fn parcels_for(view: &Entity<MailApp>, m: &Mail, cx: &mut VisualTestContext) -> Rc<Vec<crate::manage::parcels::Parcel>> {
+fn parcels_for(
+    view: &Entity<MailApp>,
+    m: &Mail,
+    cx: &mut VisualTestContext,
+) -> Rc<Vec<crate::manage::parcels::Parcel>> {
     view.update(cx, |this, cx| {
         this.found_parcels_for(m, cx);
     });
@@ -241,7 +249,9 @@ fn the_models_list_shows_progress_and_deleting_asks_which_features_stop(cx: &mut
     // Like the app's other dialogs, its header has a close button.
     act(&view, Action::AskDeleteModel("otp".into()), cx);
     frame(cx);
-    let close = cx.debug_bounds("delete-model-sheet-close").expect("a close button");
+    let close = cx
+        .debug_bounds("delete-model-sheet-close")
+        .expect("a close button");
     cx.simulate_click(close.center(), Modifiers::none());
     view.read_with(cx, |this, _| {
         assert!(this.model_confirm.is_none() && this.modal == Some(Modal::Settings))
@@ -298,7 +308,10 @@ fn finding_tracking_numbers_installs_the_unpublished_model_from_its_training_dir
         // The model reads the message off the window's thread: nothing yet.
         assert!(this.found_parcels(&m).is_empty());
     });
-    let found: Vec<String> = parcels_for(&view, &m, cx).iter().map(|p| p.tracking_number.clone()).collect();
+    let found: Vec<String> = parcels_for(&view, &m, cx)
+        .iter()
+        .map(|p| p.tracking_number.clone())
+        .collect();
     assert_eq!(found, ["986578788855"]);
     assert!(local_ai::PARCEL.is_installed(&store));
     assert_eq!(
@@ -417,10 +430,20 @@ fn suggested_replies_are_worded_in_the_message_language_and_learn(cx: &mut TestA
         Action::DismissSmartReply(first.intent.to_owned()),
         cx,
     );
-    assert!(!replies_for(&view, &meeting, cx).replies.iter().any(|s| s.intent == first.intent));
+    assert!(
+        !replies_for(&view, &meeting, cx)
+            .replies
+            .iter()
+            .any(|s| s.intent == first.intent)
+    );
     act(&view, Action::ForgetReplyHistory, cx);
     view.read_with(cx, |this, _| assert!(this.reply_history.is_empty()));
-    assert!(replies_for(&view, &meeting, cx).replies.iter().any(|s| s.intent == first.intent));
+    assert!(
+        replies_for(&view, &meeting, cx)
+            .replies
+            .iter()
+            .any(|s| s.intent == first.intent)
+    );
     // Off again: the model is deleted and nothing is suggested.
     act(&view, Action::SetSuggestReplies(false), cx);
     view.read_with(cx, |this, _| {
@@ -461,9 +484,22 @@ fn codes_show_only_on_show_code_and_never_in_notifications(cx: &mut TestAppConte
     act(&view, Action::SetLocalAi(true), cx);
     act(&view, Action::SetHideCodes(true), cx);
     let (code, order) = view.read_with(cx, |this, _| {
-        let code = this.messages.iter().find(|m| m.subject.contains("482913")).unwrap().clone();
-        let order = this.messages.iter().find(|m| m.subject.contains("839201")).unwrap().clone();
-        assert_eq!(this.announced_subject(&code), "•••••• is your Acme verification code");
+        let code = this
+            .messages
+            .iter()
+            .find(|m| m.subject.contains("482913"))
+            .unwrap()
+            .clone();
+        let order = this
+            .messages
+            .iter()
+            .find(|m| m.subject.contains("839201"))
+            .unwrap()
+            .clone();
+        assert_eq!(
+            this.announced_subject(&code),
+            "•••••• is your Acme verification code"
+        );
         // Not a code to the model: shown.
         assert_eq!(this.announced_subject(&order), order.subject);
         assert_eq!(this.hide_codes(&order, &order.subject), order.subject);
@@ -484,15 +520,26 @@ fn codes_show_only_on_show_code_and_never_in_notifications(cx: &mut TestAppConte
     });
     view.read_with(cx, |this, _| {
         assert!(!this.announced_subject(&code).contains("482913"));
-        assert!(!this.announced_subject(&order).contains("839201"), "shaped like a code");
+        assert!(
+            !this.announced_subject(&order).contains("839201"),
+            "shaped like a code"
+        );
         assert!(!this.hide_codes(&code, &code.subject).contains("482913"));
         assert!(!this.hide_codes(&order, &order.subject).contains("839201"));
         let full = this.backend.store.message(&code.id).unwrap().unwrap();
-        assert!(!this.hide_codes(&full, full.body.as_deref().unwrap()).contains("482913"));
+        assert!(
+            !this
+                .hide_codes(&full, full.body.as_deref().unwrap())
+                .contains("482913")
+        );
     });
     // Copying waits for the model, which alone can tell which is the code.
     act(&view, Action::CopyCode(code.id.clone()), cx);
-    assert!(cx.read_from_clipboard().and_then(|c| c.text()).is_none_or(|t| t != "839201"));
+    assert!(
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_none_or(|t| t != "839201")
+    );
     act(&view, Action::ShowCodes(code.id.clone(), true), cx);
     view.read_with(cx, |this, _| {
         assert_eq!(this.hide_codes(&code, &code.subject), code.subject);

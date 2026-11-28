@@ -30,7 +30,11 @@ impl Pasted {
         let formatted = html_to_markdown(html)?;
         let same = |a: &str, b: &str| a.split_whitespace().eq(b.split_whitespace());
         let html = fragment(html).to_owned();
-        (!formatted.is_empty() && !same(&formatted, &plain)).then_some(Self { plain, formatted, html })
+        (!formatted.is_empty() && !same(&formatted, &plain)).then_some(Self {
+            plain,
+            formatted,
+            html,
+        })
     }
 }
 

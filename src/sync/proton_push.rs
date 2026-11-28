@@ -25,8 +25,8 @@ use anyhow::{Context, Result, anyhow};
 use protected_email_bridge::{
     api::ApiClient,
     push::{
-        DeviceKeyManager, DeviceRegistrationRecord, EmailAction, Notification, PushEnvelope, Registrar, Sender,
-        SecureStore,
+        DeviceKeyManager, DeviceRegistrationRecord, EmailAction, Notification, PushEnvelope,
+        Registrar, SecureStore, Sender,
         fcm::{FcmAndroidApp, FcmConfig, FcmPushProvider},
         registration::{
             ApiConnectivity, RegistrationObserver, SessionContext, SessionProvider, StoredSession,
@@ -173,7 +173,8 @@ impl SecureStore for Keychain {
             }
             // Kept in the keychain by an earlier version: moved, once. Asked
             // of the keychain only while the setting was never written.
-            let old = off_runtime(|| crate::manage::store::read_secret_text(&entry)).map_err(store_error)?;
+            let old = off_runtime(|| crate::manage::store::read_secret_text(&entry))
+                .map_err(store_error)?;
             store.set_preference_soon(&key, old.as_deref().unwrap_or_default());
             if old.is_some() {
                 let _ = off_runtime(|| crate::manage::store::delete_secret(&entry));
@@ -263,7 +264,9 @@ impl RegistrationObserver for Observer {
         session_uid: Option<&str>,
         error: &protected_email_bridge::Error,
     ) {
-        note(&format!("Proton didn't register this device for pushes: {error}"));
+        note(&format!(
+            "Proton didn't register this device for pushes: {error}"
+        ));
         // Without a session, the step failed before reaching one (reading
         // the sessions, which can't fail here): nothing to attribute.
         if let Some(account) = session_uid.and_then(account_of) {
@@ -297,12 +300,20 @@ fn report(account: &str, result: std::result::Result<(), String>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presentation {
     /// Show (or replace) the notification for (account, `message_id`).
-    ShowEmail { subject: String, sender: Sender, message_id: String },
+    ShowEmail {
+        subject: String,
+        sender: Sender,
+        message_id: String,
+    },
     /// Take away the notification for (account, `message_id`): read elsewhere.
     Dismiss { message_id: String },
     /// A notice from Proton; `url` only where it is HTTPS, else tapping
     /// opens nothing.
-    ShowNotice { content: String, sender: Sender, url: Option<String> },
+    ShowNotice {
+        content: String,
+        sender: Sender,
+        url: Option<String>,
+    },
     /// Nothing to show (an action this app doesn't know).
     Ignore,
 }
@@ -317,13 +328,16 @@ impl Presentation {
                     sender: e.sender.clone(),
                     message_id: e.message_id.clone(),
                 },
-                EmailAction::MessageTouched => Presentation::Dismiss { message_id: e.message_id.clone() },
+                EmailAction::MessageTouched => Presentation::Dismiss {
+                    message_id: e.message_id.clone(),
+                },
                 EmailAction::Other(_) => Presentation::Ignore,
             },
             Notification::OpenUrl(o) => Presentation::ShowNotice {
                 content: o.body.clone(),
                 sender: o.sender.clone(),
-                url: protected_email_bridge::push::payload::is_safe_url(&o.url).then(|| o.url.clone()),
+                url: protected_email_bridge::push::payload::is_safe_url(&o.url)
+                    .then(|| o.url.clone()),
             },
         }
     }
@@ -391,7 +405,11 @@ fn client() -> &'static Client {
 /// afterwards) and registers the sessions `set_sessions` names with Proton.
 /// What arrives goes to `deliver` once `set_ready` is called; each
 /// session's registration is reported to `status`.
-pub fn start(store: Arc<crate::manage::store::Store>, deliver: Deliver, status: Status) -> Result<()> {
+pub fn start(
+    store: Arc<crate::manage::store::Store>,
+    deliver: Deliver,
+    status: Status,
+) -> Result<()> {
     // Where the handled pushes are kept (see `Keychain`); before anything
     // reads them. One store for the process's life.
     let _ = CACHE.set(store);
@@ -407,9 +425,12 @@ pub fn start(store: Arc<crate::manage::store::Store>, deliver: Deliver, status: 
     let _entered = runtime.enter();
     // Made (and kept) before anything registers, so the device key is the
     // keychain's from now on.
-    c.keys
-        .get_or_create()
-        .map_err(|e| anyhow!(t!("sync-proton-push-couldnt-make-the-push-device-key", error = e.to_string())))?;
+    c.keys.get_or_create().map_err(|e| {
+        anyhow!(t!(
+            "sync-proton-push-couldnt-make-the-push-device-key",
+            error = e.to_string()
+        ))
+    })?;
     let (envelopes, received) = mpsc::unbounded_channel();
     let provider = FcmPushProvider::start(
         config,
@@ -426,7 +447,12 @@ pub fn start(store: Arc<crate::manage::store::Store>, deliver: Deliver, status: 
         }),
         envelopes,
     )
-    .map_err(|e| anyhow!(t!("sync-proton-push-couldnt-start-receiving-pushes", error = e.to_string())))?;
+    .map_err(|e| {
+        anyhow!(t!(
+            "sync-proton-push-couldnt-start-receiving-pushes",
+            error = e.to_string()
+        ))
+    })?;
     let registrar = Registrar::new(
         c.sessions.clone(),
         c.keys.clone(),
@@ -561,7 +587,14 @@ mod tests {
         // here don't have: a keychain call would fail).
         Keychain.put(SEEN_ENTRY, "{\"entries\":[]}").unwrap();
         assert_eq!(store.preference(&key).as_deref(), Some("{\"entries\":[]}"));
-        assert_eq!(Keychain.get(SEEN_ENTRY).unwrap().as_deref().map(String::as_str), Some("{\"entries\":[]}"));
+        assert_eq!(
+            Keychain
+                .get(SEEN_ENTRY)
+                .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("{\"entries\":[]}")
+        );
         Keychain.delete(SEEN_ENTRY).unwrap();
         assert!(Keychain.get(SEEN_ENTRY).unwrap().is_none());
         // Through the library, as pushes arrive: each remembered.
@@ -572,9 +605,15 @@ mod tests {
         };
         assert!(!seen.contains(&push));
         seen.insert(&push).unwrap();
-        assert!(SeenNotifications::new(Arc::new(Keychain)).contains(&push), "kept for the next run");
+        assert!(
+            SeenNotifications::new(Arc::new(Keychain)).contains(&push),
+            "kept for the next run"
+        );
         // The device key isn't one of them: it stays in the keychain.
-        assert!(Keychain::preference(protected_email_bridge::push::device_key::DEVICE_KEY_ENTRY).is_none());
+        assert!(
+            Keychain::preference(protected_email_bridge::push::device_key::DEVICE_KEY_ENTRY)
+                .is_none()
+        );
         store.flush();
         drop(store);
         let _ = std::fs::remove_dir_all(path);
@@ -594,7 +633,8 @@ mod tests {
     /// it was; one that names no session isn't attributed.
     #[test]
     fn refused_registrations_are_reported_for_their_account() {
-        let reports: Arc<Mutex<Vec<(String, std::result::Result<(), String>)>>> = Arc::default();
+        type Report = (String, std::result::Result<(), String>);
+        let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
         let heard = reports.clone();
         *client().status.lock().unwrap() = Some(Arc::new(move |account, result| {
             heard.lock().unwrap().push((account.to_owned(), result));

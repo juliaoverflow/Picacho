@@ -246,24 +246,43 @@ fn the_corner_notice_offers_undo(cx: &mut TestAppContext) {
         cx.bind_keys(bindings);
     });
     let (id, account) = view.update(cx, |this, _| {
-        let m = this.visible.first().map(|&i| this.messages[i].clone()).expect("mail");
+        let m = this
+            .visible
+            .first()
+            .map(|&i| this.messages[i].clone())
+            .expect("mail");
         // A local POP3 account: the move and its undo need no server.
-        let a = this.accounts.iter_mut().find(|a| a.id == m.account).unwrap();
+        let a = this
+            .accounts
+            .iter_mut()
+            .find(|a| a.id == m.account)
+            .unwrap();
         a.provider = Provider::Pop3;
         (m.id, a.id.clone())
     });
     let moved = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
-        act(view, Action::Apply(vec![id.clone()], Change::Move(Folder::Trash)), cx);
+        act(
+            view,
+            Action::Apply(vec![id.clone()], Change::Move(Folder::Trash)),
+            cx,
+        );
         frame(cx);
         view.read_with(cx, |this, _| {
-            assert!(!this.messages.iter().any(|m| m.id == id), "moved out of the inbox");
+            assert!(
+                !this.messages.iter().any(|m| m.id == id),
+                "moved out of the inbox"
+            );
         });
     };
     let back = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
         cx.run_until_parked();
         frame(cx);
         view.read_with(cx, |this, _| {
-            let m = this.messages.iter().find(|m| m.id == id).expect("back in the list");
+            let m = this
+                .messages
+                .iter()
+                .find(|m| m.id == id)
+                .expect("back in the list");
             assert_eq!(m.folder, Folder::Inbox);
             assert!(this.undo.is_none());
             let cached = this.backend.store.message(&id).unwrap();
@@ -272,8 +291,13 @@ fn the_corner_notice_offers_undo(cx: &mut TestAppContext) {
     };
     moved(&view, cx);
     let undo = cx.debug_bounds("toast-undo").expect("the notice has Undo");
-    let dismiss = cx.debug_bounds("dismiss").expect("the notice has a close button");
-    assert!(dismiss.left() - undo.right() >= px(12.), "{undo:?} {dismiss:?}");
+    let dismiss = cx
+        .debug_bounds("dismiss")
+        .expect("the notice has a close button");
+    assert!(
+        dismiss.left() - undo.right() >= px(12.),
+        "{undo:?} {dismiss:?}"
+    );
     cx.simulate_click(undo.center(), Modifiers::none());
     back(&view, cx);
     // Cmd/Ctrl+Z, away from any text field.
@@ -287,13 +311,19 @@ fn the_corner_notice_offers_undo(cx: &mut TestAppContext) {
     frame(cx);
     cx.simulate_input("abc");
     frame(cx);
-    view.read_with(cx, |this, cx| assert_eq!(this.search.read(cx).value(), "abc", "typed"));
+    view.read_with(cx, |this, cx| {
+        assert_eq!(this.search.read(cx).value(), "abc", "typed")
+    });
     cx.simulate_keystrokes("secondary-z");
     frame(cx);
     view.read_with(cx, |this, cx| {
         assert!(this.undo.is_some(), "the field took the undo");
         assert!(!this.messages.iter().any(|m| m.id == id));
-        assert_ne!(this.search.read(cx).value(), "abc", "the field undid its typing");
+        assert_ne!(
+            this.search.read(cx).value(),
+            "abc",
+            "the field undid its typing"
+        );
     });
     // Notices with nothing to put back have no Undo.
     view.update(cx, |this, cx| this.notice("Link copied", false, cx));

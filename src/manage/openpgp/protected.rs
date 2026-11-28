@@ -45,7 +45,12 @@ fn fields(head: &str) -> Vec<Field> {
             }
             continue;
         }
-        let name = bare.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+        let name = bare
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         out.push(Field { name, lines: line });
     }
     out
@@ -54,7 +59,10 @@ fn fields(head: &str) -> Vec<Field> {
 /// RFC 9788 §2.2.1: `HP-Outer: <field-name>: <value>`, with the value's
 /// folded lines kept as they were.
 fn hp_outer(field: &Field) -> String {
-    let (name, value) = field.lines.split_once(':').unwrap_or((&field.lines, "\r\n"));
+    let (name, value) = field
+        .lines
+        .split_once(':')
+        .unwrap_or((&field.lines, "\r\n"));
     let value = value.trim_start_matches([' ', '\t']);
     format!("HP-Outer: {}: {value}", name.trim())
 }
@@ -90,7 +98,10 @@ fn mark_content_type(head: &str, params: &str) -> String {
         marked = true;
     }
     if !marked {
-        out.insert_str(0, &format!("Content-Type: text/plain; charset=us-ascii{params}\r\n"));
+        out.insert_str(
+            0,
+            &format!("Content-Type: text/plain; charset=us-ascii{params}\r\n"),
+        );
     }
     out
 }
@@ -188,7 +199,10 @@ fn has_header_protection(head: &str) -> bool {
     let ct = mailparse::parse_content_type(&value.replace("\r\n", ""));
     let hp = ct.params.get("hp").map(|v| v.to_ascii_lowercase());
     matches!(hp.as_deref(), Some("clear" | "cipher"))
-        || ct.params.get("protected-headers").is_some_and(|v| v.eq_ignore_ascii_case("v1"))
+        || ct
+            .params
+            .get("protected-headers")
+            .is_some_and(|v| v.eq_ignore_ascii_case("v1"))
 }
 
 /// RFC 9788 §4.1: whether `payload` (the root of a Cryptographic
@@ -213,7 +227,9 @@ pub(super) fn has_hp_parameter(payload: &[u8]) -> bool {
 /// the protected ones and its body is what is shown (§4.10.2).
 pub(super) fn unwrapped(payload: &[u8]) -> Option<Vec<u8>> {
     let parsed = mailparse::parse_mail(payload).ok()?;
-    if !parsed.ctype.mimetype.eq_ignore_ascii_case("message/rfc822") || parsed.ctype.params.contains_key("hp") {
+    if !parsed.ctype.mimetype.eq_ignore_ascii_case("message/rfc822")
+        || parsed.ctype.params.contains_key("hp")
+    {
         return None;
     }
     let message = parsed.get_body_raw().ok()?;
@@ -221,7 +237,10 @@ pub(super) fn unwrapped(payload: &[u8]) -> Option<Vec<u8>> {
     let kind = wrapped.ctype.mimetype.to_ascii_lowercase();
     let layer = matches!(
         kind.as_str(),
-        "multipart/signed" | "multipart/encrypted" | "application/pkcs7-mime" | "application/x-pkcs7-mime"
+        "multipart/signed"
+            | "multipart/encrypted"
+            | "application/pkcs7-mime"
+            | "application/x-pkcs7-mime"
     );
     (!layer && !wrapped.ctype.params.contains_key("hp")).then_some(message)
 }
@@ -238,7 +257,13 @@ fn protected_from(payload: &[u8]) -> Option<(String, String)> {
         return None;
     }
     let field = fields(head).into_iter().find(|f| f.name == "from")?;
-    let value = field.lines.split_once(':')?.1.replace("\r\n", "").trim().to_owned();
+    let value = field
+        .lines
+        .split_once(':')?
+        .1
+        .replace("\r\n", "")
+        .trim()
+        .to_owned();
     let address = first_address(head, "from")?;
     let decoded = mailparse::parse_header(format!("From: {value}").as_bytes())
         .map_or(value, |(h, _)| h.get_value());
@@ -265,14 +290,21 @@ pub(crate) fn from_mismatch(
         .ok()
         .and_then(|(h, _)| h.get_first_value("From"))
         .unwrap_or_default();
-    Some(super::FromMismatch { outer: outer_from, protected })
+    Some(super::FromMismatch {
+        outer: outer_from,
+        protected,
+    })
 }
 
 /// RFC 9788 §5.2.1 step 2 and RFC 9787 §1.1.2: the User-Facing fields of
 /// `outer` that `compose` obscures or takes off the outside, (name,
 /// decoded value), for a Legacy Display Element. Only an encrypted
 /// message with its subject hidden has any.
-pub(super) fn legacy_display_fields(outer: &[u8], encrypted: bool, hide_subject: bool) -> Vec<(String, String)> {
+pub(super) fn legacy_display_fields(
+    outer: &[u8],
+    encrypted: bool,
+    hide_subject: bool,
+) -> Vec<(String, String)> {
     let Ok((headers, _)) = mailparse::parse_headers(outer) else {
         return Vec::new();
     };
@@ -310,6 +342,45 @@ fn same_address(a: Option<&str>, b: Option<&str>) -> bool {
     }
 }
 
+/// `outer` (header fields, CRLF) followed by the part `payload` without
+/// Header Protection: of the part's own header fields only those that
+/// describe its content (Content-*, and MIME-Version where the outer has
+/// none). Without Header Protection the part's other fields aren't the
+/// message's: put after the outer ones as they were, a From, Reply-To or
+/// To inside a signed or encrypted part would be read as the message's
+/// own, over or beside what the outer header says.
+pub(crate) fn outer_then_content(outer: &[u8], payload: &[u8]) -> Vec<u8> {
+    let payload_text = latin1(payload);
+    // A payload that doesn't begin with a header field (bare text, as an
+    // inline OpenPGP message is) is all body: after a blank line, so no
+    // line of it is read as a header of the message's.
+    let first = payload_text.split(['\r', '\n']).next().unwrap_or_default();
+    let fielded = first.split_once(':').is_some_and(|(name, _)| {
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_graphic() && b != b':')
+    });
+    if !fielded && !payload_text.starts_with(['\r', '\n']) {
+        let mut out = outer.to_vec();
+        out.extend_from_slice(b"\r\n");
+        out.extend_from_slice(payload);
+        return out;
+    }
+    let (head, body_at) = head_of(&payload_text);
+    let outer_mime_version = fields(&latin1(outer))
+        .iter()
+        .any(|f| f.name == "mime-version");
+    let mut out = latin1(outer);
+    for field in fields(head) {
+        if field.name.starts_with("content-")
+            || (field.name == "mime-version" && !outer_mime_version)
+        {
+            out.push_str(&field.lines);
+        }
+    }
+    out.push_str("\r\n");
+    out.push_str(&payload_text[body_at.min(payload_text.len())..]);
+    from_latin1(&out)
+}
+
 /// The message to show for an opened one: `outer` (its outer header
 /// fields, CRLF) and `payload` (the root of its Cryptographic Payload).
 /// RFC 9788 §4 and §4.5: with Header Protection, a field the payload
@@ -322,9 +393,7 @@ pub(super) fn readable(outer: &[u8], payload: &[u8], inferred: bool) -> Vec<u8> 
     let payload_text = latin1(payload);
     let (head, body_at) = head_of(&payload_text);
     if !inferred && !has_header_protection(head) {
-        let mut out = outer.to_vec();
-        out.extend_from_slice(payload);
-        return out;
+        return outer_then_content(outer, payload);
     }
     let mut inner = fields(head);
     // RFC 9788 §4.4.3: a protected From whose address isn't the outer
@@ -332,11 +401,15 @@ pub(super) fn readable(outer: &[u8], payload: &[u8], inferred: bool) -> Vec<u8> 
     // sender's server vouched for.
     let outer_from = first_address(&latin1(outer), "from");
     let inner_from = first_address(head, "from");
-    if outer_from.is_some() && !same_address(outer_from.as_deref(), inner_from.as_deref()) {
+    // Nor is one when the outer has no From to compare with: an empty or
+    // missing outer From must not let the inside name anyone it likes.
+    if !same_address(outer_from.as_deref(), inner_from.as_deref()) {
         inner.retain(|f| f.name != "from");
     }
     let carried = |name: &str| {
-        !name.starts_with("content-") && name != "mime-version" && inner.iter().any(|f| f.name == name)
+        !name.starts_with("content-")
+            && name != "mime-version"
+            && inner.iter().any(|f| f.name == name)
     };
     let mut out: String = fields(&latin1(outer))
         .into_iter()
@@ -365,13 +438,36 @@ mod tests {
 
     fn composed(encrypted: bool, hide: bool) -> (String, String) {
         let (part, outer) = compose(PART.as_bytes(), OUTER.as_bytes(), encrypted, hide);
-        (String::from_utf8(part).unwrap(), String::from_utf8(outer).unwrap())
+        (
+            String::from_utf8(part).unwrap(),
+            String::from_utf8(outer).unwrap(),
+        )
     }
 
     /// The (name, value) pairs of `headers` named `name`, as parsed.
     fn values(raw: &str, name: &str) -> Vec<String> {
         let (headers, _) = mailparse::parse_headers(raw.as_bytes()).unwrap();
         headers.get_all_values(name)
+    }
+
+    /// Without Header Protection, a signed or encrypted part's own From or
+    /// Reply-To isn't read as the message's: only its Content-* fields
+    /// stay; nor does a protected From take an empty outer one's place.
+    #[test]
+    fn unprotected_inner_headers_are_not_the_messages() {
+        let outer = b"Subject: Hi\r\n";
+        let payload = b"From: CEO <ceo@example.com>\r\nReply-To: x@evil.example\r\nContent-Type: text/plain\r\n\r\nPay.\r\n";
+        let shown = String::from_utf8(readable(outer, payload, false)).unwrap();
+        assert_eq!(
+            shown,
+            "Subject: Hi\r\nContent-Type: text/plain\r\n\r\nPay.\r\n"
+        );
+        let protected = b"From: CEO <ceo@example.com>\r\nContent-Type: text/plain; hp=\"clear\"\r\n\r\nPay.\r\n";
+        let shown = String::from_utf8(readable(outer, protected, false)).unwrap();
+        assert!(!shown.contains("ceo@example.com"), "{shown}");
+        // Bare text is all body.
+        let shown = readable(outer, b"Hello, world! From: me\r\n", false);
+        assert_eq!(shown, b"Subject: Hi\r\n\r\nHello, world! From: me\r\n");
     }
 
     /// RFC 9788 §5.2.1 step 4: signed only, the inner set is copied onto
@@ -383,9 +479,22 @@ mod tests {
         assert_eq!(outer, OUTER);
         let parsed = mailparse::parse_mail(part.as_bytes()).unwrap();
         assert_eq!(parsed.ctype.mimetype, "text/plain");
-        assert_eq!(parsed.ctype.params.get("hp").map(String::as_str), Some("clear"));
-        assert_eq!(parsed.ctype.params.get("protected-headers").map(String::as_str), Some("v1"));
-        assert_eq!(parsed.ctype.params.get("charset").map(String::as_str), Some("utf-8"));
+        assert_eq!(
+            parsed.ctype.params.get("hp").map(String::as_str),
+            Some("clear")
+        );
+        assert_eq!(
+            parsed
+                .ctype
+                .params
+                .get("protected-headers")
+                .map(String::as_str),
+            Some("v1")
+        );
+        assert_eq!(
+            parsed.ctype.params.get("charset").map(String::as_str),
+            Some("utf-8")
+        );
         for (name, value) in [
             ("From", "Ana <ana@example.org>"),
             ("To", "Bo <bo@example.se>"),
@@ -401,7 +510,10 @@ mod tests {
         }
         assert!(values(&part, "Bcc").is_empty(), "{part}");
         assert!(values(&part, "HP-Outer").is_empty(), "{part}");
-        assert!(values(&part, "X-Priority").is_empty(), "only the inner set: {part}");
+        assert!(
+            values(&part, "X-Priority").is_empty(),
+            "only the inner set: {part}"
+        );
         assert_eq!(parsed.get_body().unwrap(), "Meet at noon.");
     }
 
@@ -412,7 +524,10 @@ mod tests {
         let (part, outer) = composed(true, false);
         assert_eq!(outer, OUTER);
         let parsed = mailparse::parse_mail(part.as_bytes()).unwrap();
-        assert_eq!(parsed.ctype.params.get("hp").map(String::as_str), Some("cipher"));
+        assert_eq!(
+            parsed.ctype.params.get("hp").map(String::as_str),
+            Some("cipher")
+        );
         assert_eq!(values(&part, "Subject"), ["Pläne für morgen"]);
         assert!(values(&part, "Bcc").is_empty(), "{part}");
         let hp_outer = values(&part, "HP-Outer");
@@ -433,7 +548,12 @@ mod tests {
         );
         assert!(!part.contains("secret@example.com"), "{part}");
         // The folded Subject stays folded, inside and in its HP-Outer.
-        assert!(part.contains("HP-Outer: Subject: =?utf-8?q?Pl=C3=A4ne?=\r\n =?utf-8?q?_f=C3=BCr_morgen?=\r\n"), "{part}");
+        assert!(
+            part.contains(
+                "HP-Outer: Subject: =?utf-8?q?Pl=C3=A4ne?=\r\n =?utf-8?q?_f=C3=BCr_morgen?=\r\n"
+            ),
+            "{part}"
+        );
     }
 
     /// RFC 9788 §3.2.1 and §5.2.1 step 5: with the subject hidden, the
@@ -447,12 +567,28 @@ mod tests {
             assert!(values(&outer, name).is_empty(), "{name} outside: {outer}");
             assert_eq!(values(&part, name).len(), 1, "{name} inside: {part}");
         }
-        assert_eq!(values(&outer, "Bcc"), ["secret@example.com"], "the envelope's business, not ours");
+        assert_eq!(
+            values(&outer, "Bcc"),
+            ["secret@example.com"],
+            "the envelope's business, not ours"
+        );
         assert_eq!(values(&part, "Subject"), ["Pläne für morgen"]);
         let hp_outer = values(&part, "HP-Outer");
-        assert!(hp_outer.contains(&format!("Subject: {HIDDEN_SUBJECT}")), "{hp_outer:?}");
-        assert!(!hp_outer.iter().any(|h| h.starts_with("In-Reply-To") || h.starts_with("References") || h.starts_with("Reply-To") || h.starts_with("Bcc")), "{hp_outer:?}");
-        assert!(hp_outer.contains(&"From: Ana <ana@example.org>".to_owned()), "{hp_outer:?}");
+        assert!(
+            hp_outer.contains(&format!("Subject: {HIDDEN_SUBJECT}")),
+            "{hp_outer:?}"
+        );
+        assert!(
+            !hp_outer.iter().any(|h| h.starts_with("In-Reply-To")
+                || h.starts_with("References")
+                || h.starts_with("Reply-To")
+                || h.starts_with("Bcc")),
+            "{hp_outer:?}"
+        );
+        assert!(
+            hp_outer.contains(&"From: Ana <ana@example.org>".to_owned()),
+            "{hp_outer:?}"
+        );
         // Signed only, hiding asks for nothing: there is no encryption to
         // hide behind (RFC 9788 §5.2.1, the note after the procedure).
         let (_, outer) = composed(false, true);
@@ -464,9 +600,12 @@ mod tests {
         use pgp::composed::SignedPublicKey;
         let key = super::super::test_key(who, "");
         let mut own = super::super::Keyring::default();
-        own.import(&key.to_armored_string(Default::default()).unwrap(), "").unwrap();
+        own.import(&key.to_armored_string(Default::default()).unwrap(), "")
+            .unwrap();
         let mut theirs = super::super::Keyring::default();
-        let public = SignedPublicKey::from(key).to_armored_string(Default::default()).unwrap();
+        let public = SignedPublicKey::from(key)
+            .to_armored_string(Default::default())
+            .unwrap();
         theirs.import(&public, "").unwrap();
         (own, theirs)
     }
@@ -481,7 +620,10 @@ mod tests {
     fn signed_only_mail_signs_its_inner_headers() {
         use super::super::{Protect, Signature, open, protect, signed_parts};
         let (anas, bos) = rings("Ana <ana@example.org>");
-        let how = Protect { sign: true, ..Default::default() };
+        let how = Protect {
+            sign: true,
+            ..Default::default()
+        };
         let sent = protect(MESSAGE.as_bytes(), "ana@example.org", &[], how, &anas).unwrap();
         let text = String::from_utf8(sent.clone()).unwrap();
         let outer = text.split("Content-Type: multipart/signed").next().unwrap();
@@ -492,18 +634,31 @@ mod tests {
         let (signed, _) = signed_parts(&sent).unwrap();
         let signed = String::from_utf8(signed).unwrap();
         let parsed = mailparse::parse_mail(signed.as_bytes()).unwrap();
-        assert_eq!(parsed.ctype.params.get("hp").map(String::as_str), Some("clear"));
+        assert_eq!(
+            parsed.ctype.params.get("hp").map(String::as_str),
+            Some("clear")
+        );
         assert_eq!(values(&signed, "Subject"), ["Plans"]);
         assert_eq!(values(&signed, "From"), ["Ana <ana@example.org>"]);
         assert!(values(&signed, "HP-Outer").is_empty(), "{signed}");
         let (readable, verdict) = open(&sent, &bos).unwrap();
-        assert_eq!(verdict.signature, Signature::Good("Ana <ana@example.org>".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Good("Ana <ana@example.org>".into())
+        );
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
         // Only the inner Subject changed: the outer one is as sent.
         let at = text.find("multipart/signed").unwrap();
-        let forged = format!("{}{}", &text[..at], text[at..].replacen("Subject: Plans", "Subject: Pay now", 1));
+        let forged = format!(
+            "{}{}",
+            &text[..at],
+            text[at..].replacen("Subject: Plans", "Subject: Pay now", 1)
+        );
         assert_ne!(forged, text);
-        assert_eq!(open(forged.as_bytes(), &bos).unwrap().1.signature, Signature::Bad);
+        assert_eq!(
+            open(forged.as_bytes(), &bos).unwrap().1.signature,
+            Signature::Bad
+        );
     }
 
     /// RFC 9788 §5.2.1 step 5: signed and encrypted, the inner headers
@@ -516,13 +671,30 @@ mod tests {
         let (bos_own, bos_public) = rings("Bo <bo@example.se>");
         anas.public.extend(bos_public.public);
         bos.secret.extend(bos_own.secret);
-        let how = Protect { sign: true, encrypt: true, ..Default::default() };
-        let sent = protect(MESSAGE.as_bytes(), "ana@example.org", &["bo@example.se".into()], how, &anas).unwrap();
+        let how = Protect {
+            sign: true,
+            encrypt: true,
+            ..Default::default()
+        };
+        let sent = protect(
+            MESSAGE.as_bytes(),
+            "ana@example.org",
+            &["bo@example.se".into()],
+            how,
+            &anas,
+        )
+        .unwrap();
         let text = String::from_utf8_lossy(&sent);
-        assert!(text.contains("\r\nSubject: Plans\r\n") && !text.contains("Meet at noon"), "{text}");
+        assert!(
+            text.contains("\r\nSubject: Plans\r\n") && !text.contains("Meet at noon"),
+            "{text}"
+        );
         let (readable, verdict) = open(&sent, &bos).unwrap();
         assert!(verdict.decrypted);
-        assert_eq!(verdict.signature, Signature::Good("Ana <ana@example.org>".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Good("Ana <ana@example.org>".into())
+        );
         let readable = String::from_utf8_lossy(&readable);
         assert!(readable.contains("hp=\"cipher\""), "{readable}");
         // RFC 9788 §4.2: HP-Outer is for the reader, not shown; each field
@@ -534,10 +706,18 @@ mod tests {
         let (armored, _) = crate::manage::crypto::encrypted_part(&sent).unwrap();
         let (message, _) = pgp::composed::Message::from_string(&armored).unwrap();
         let key = &bos.secret_keys()[0];
-        let mut opened = message.decrypt(&pgp::types::Password::empty(), key).unwrap();
+        let mut opened = message
+            .decrypt(&pgp::types::Password::empty(), key)
+            .unwrap();
         let payload = String::from_utf8(opened.as_data_vec().unwrap()).unwrap();
-        assert!(payload.contains("HP-Outer: Subject: Plans\r\n"), "{payload}");
-        assert!(payload.contains("HP-Outer: From: Ana <ana@example.org>\r\n"), "{payload}");
+        assert!(
+            payload.contains("HP-Outer: Subject: Plans\r\n"),
+            "{payload}"
+        );
+        assert!(
+            payload.contains("HP-Outer: From: Ana <ana@example.org>\r\n"),
+            "{payload}"
+        );
     }
 
     /// RFC 9788 §5.2.1 step 2 and §4.5.3: with `legacy_display` and the
@@ -548,26 +728,56 @@ mod tests {
     fn legacy_display_elements_are_sent_on_request_and_never_shown() {
         use super::super::{Protect, open, protect};
         let (anas, _) = rings("Ana <ana@example.org>");
-        let how = Protect { encrypt: true, subject: true, legacy_display: true, ..Default::default() };
+        let how = Protect {
+            encrypt: true,
+            subject: true,
+            legacy_display: true,
+            ..Default::default()
+        };
         let sent = protect(MESSAGE.as_bytes(), "ana@example.org", &[], how, &anas).unwrap();
         let (armored, _) = crate::manage::crypto::encrypted_part(&sent).unwrap();
         let (message, _) = pgp::composed::Message::from_string(&armored).unwrap();
         let key = &anas.secret_keys()[0];
-        let payload = message.decrypt(&pgp::types::Password::empty(), key).unwrap().as_data_vec().unwrap();
+        let payload = message
+            .decrypt(&pgp::types::Password::empty(), key)
+            .unwrap()
+            .as_data_vec()
+            .unwrap();
         let parsed = mailparse::parse_mail(&payload).unwrap();
-        assert_eq!(parsed.ctype.params.get("hp-legacy-display").map(String::as_str), Some("1"));
-        assert_eq!(parsed.get_body().unwrap(), "Subject: Plans\r\n\r\nMeet at noon.");
+        assert_eq!(
+            parsed
+                .ctype
+                .params
+                .get("hp-legacy-display")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            parsed.get_body().unwrap(),
+            "Subject: Plans\r\n\r\nMeet at noon."
+        );
         let (readable, _) = open(&sent, &anas).unwrap();
         let parsed = mailparse::parse_mail(&readable).unwrap();
         assert_eq!(parsed.get_body().unwrap(), "Meet at noon.");
-        assert!(parsed.ctype.params.get("hp-legacy-display").is_none());
-        assert_eq!(values(&String::from_utf8_lossy(&readable), "Subject"), ["Plans"]);
+        assert!(!parsed.ctype.params.contains_key("hp-legacy-display"));
+        assert_eq!(
+            values(&String::from_utf8_lossy(&readable), "Subject"),
+            ["Plans"]
+        );
         // Off: the text is as written.
-        let how = Protect { encrypt: true, subject: true, ..Default::default() };
+        let how = Protect {
+            encrypt: true,
+            subject: true,
+            ..Default::default()
+        };
         let sent = protect(MESSAGE.as_bytes(), "ana@example.org", &[], how, &anas).unwrap();
         let (armored, _) = crate::manage::crypto::encrypted_part(&sent).unwrap();
         let (message, _) = pgp::composed::Message::from_string(&armored).unwrap();
-        let payload = message.decrypt(&pgp::types::Password::empty(), key).unwrap().as_data_vec().unwrap();
+        let payload = message
+            .decrypt(&pgp::types::Password::empty(), key)
+            .unwrap()
+            .as_data_vec()
+            .unwrap();
         assert!(!String::from_utf8_lossy(&payload).contains("hp-legacy-display"));
     }
 
@@ -575,7 +785,11 @@ mod tests {
     /// and body, no outer fields).
     fn signed_mime(content: &str, key: &pgp::composed::SignedSecretKey) -> String {
         use pgp::composed::DetachedSignature;
-        let sub = key.secret_subkeys.iter().find(|s| s.signatures.iter().any(|g| g.key_flags().sign())).unwrap();
+        let sub = key
+            .secret_subkeys
+            .iter()
+            .find(|s| s.signatures.iter().any(|g| g.key_flags().sign()))
+            .unwrap();
         let signature = DetachedSignature::sign_binary_data(
             rand08::thread_rng(),
             &sub.key,
@@ -588,7 +802,9 @@ mod tests {
         .unwrap()
         .replace("\r\n", "\n")
         .replace('\n', "\r\n");
-        format!("Content-Type: multipart/signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"; boundary=\"s\"\r\n\r\n--s\r\n{content}\r\n--s\r\nContent-Type: application/pgp-signature\r\n\r\n{signature}\r\n--s--\r\n")
+        format!(
+            "Content-Type: multipart/signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"; boundary=\"s\"\r\n\r\n--s\r\n{content}\r\n--s\r\nContent-Type: application/pgp-signature\r\n\r\n{signature}\r\n--s--\r\n"
+        )
     }
 
     /// `payload` encrypted to `key` as RFC 3156 §4 multipart/encrypted,
@@ -596,15 +812,22 @@ mod tests {
     fn encrypted_mime(outer: &str, payload: &str, key: &pgp::composed::SignedSecretKey) -> String {
         let public = pgp::composed::SignedPublicKey::from(key.clone());
         let sub = super::super::encryption_subkey(&public).unwrap();
-        let mut builder = pgp::composed::MessageBuilder::from_bytes("", payload.as_bytes().to_vec())
-            .seipd_v1(rand08::thread_rng(), pgp::crypto::sym::SymmetricKeyAlgorithm::AES256);
-        builder.encrypt_to_key(rand08::thread_rng(), &sub.key).unwrap();
+        let mut builder =
+            pgp::composed::MessageBuilder::from_bytes("", payload.as_bytes().to_vec()).seipd_v1(
+                rand08::thread_rng(),
+                pgp::crypto::sym::SymmetricKeyAlgorithm::AES256,
+            );
+        builder
+            .encrypt_to_key(rand08::thread_rng(), &sub.key)
+            .unwrap();
         let armored = builder
             .to_armored_string(rand08::thread_rng(), Default::default())
             .unwrap()
             .replace("\r\n", "\n")
             .replace('\n', "\r\n");
-        format!("{outer}MIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"e\"\r\n\r\n--e\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n--e\r\nContent-Type: application/octet-stream\r\n\r\n{armored}\r\n--e--\r\n")
+        format!(
+            "{outer}MIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"e\"\r\n\r\n--e\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n--e\r\nContent-Type: application/octet-stream\r\n\r\n{armored}\r\n--e--\r\n"
+        )
     }
 
     const WRAPPED: &str = "From: Ana <ana@example.org>\r\nTo: Bo <bo@example.se>\r\nSubject: Hidden plans\r\nMessage-ID: <1@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nMeet at noon.\r\n";
@@ -620,19 +843,33 @@ mod tests {
         use super::super::{Signature, open};
         let ana = super::super::test_key("Ana <ana@example.org>", "");
         let mut ring = super::super::Keyring::default();
-        ring.import(&ana.to_armored_string(Default::default()).unwrap(), "").unwrap();
+        ring.import(&ana.to_armored_string(Default::default()).unwrap(), "")
+            .unwrap();
         let payload = format!("Content-Type: message/rfc822\r\n\r\n{WRAPPED}");
         let signed = signed_mime(&payload, &ana);
         for (raw, signature) in [
-            (encrypted_mime(WRAPPED_OUTER, &payload, &ana), Signature::None),
-            (encrypted_mime(WRAPPED_OUTER, &signed, &ana), Signature::Good("Ana <ana@example.org>".into())),
-            (format!("{WRAPPED_OUTER}MIME-Version: 1.0\r\n{signed}"), Signature::Good("Ana <ana@example.org>".into())),
+            (
+                encrypted_mime(WRAPPED_OUTER, &payload, &ana),
+                Signature::None,
+            ),
+            (
+                encrypted_mime(WRAPPED_OUTER, &signed, &ana),
+                Signature::Good("Ana <ana@example.org>".into()),
+            ),
+            (
+                format!("{WRAPPED_OUTER}MIME-Version: 1.0\r\n{signed}"),
+                Signature::Good("Ana <ana@example.org>".into()),
+            ),
         ] {
             let (readable, verdict) = open(raw.as_bytes(), &ring).unwrap();
             let readable = String::from_utf8(readable).unwrap();
             assert_eq!(verdict.signature, signature, "{readable}");
             assert_eq!(values(&readable, "Subject"), ["Hidden plans"], "{readable}");
-            assert_eq!(values(&readable, "From"), ["Ana <ana@example.org>"], "{readable}");
+            assert_eq!(
+                values(&readable, "From"),
+                ["Ana <ana@example.org>"],
+                "{readable}"
+            );
             let parsed = mailparse::parse_mail(readable.as_bytes()).unwrap();
             assert_eq!(parsed.ctype.mimetype, "text/plain", "{readable}");
             assert_eq!(parsed.get_body().unwrap(), "Meet at noon.\r\n");
@@ -643,7 +880,10 @@ mod tests {
         assert!(unwrapped(layer.as_bytes()).is_none());
         let marked = format!("Content-Type: message/rfc822; hp=\"cipher\"\r\n\r\n{WRAPPED}");
         assert!(unwrapped(marked.as_bytes()).is_none());
-        assert_eq!(unwrapped(payload.as_bytes()).as_deref(), Some(WRAPPED.as_bytes()));
+        assert_eq!(
+            unwrapped(payload.as_bytes()).as_deref(),
+            Some(WRAPPED.as_bytes())
+        );
     }
 
     /// RFC 9788 §4.4.2: a protected From for another address than the
@@ -656,44 +896,81 @@ mod tests {
         let ana = test_key("Ana <ana@example.org>", "");
         let boss = test_key("Boss <boss@bank.example>", "");
         let mut ring = Keyring::default();
-        ring.import(&ana.to_armored_string(Default::default()).unwrap(), "").unwrap();
+        ring.import(&ana.to_armored_string(Default::default()).unwrap(), "")
+            .unwrap();
         ring.import(
-            &pgp::composed::SignedPublicKey::from(boss.clone()).to_armored_string(Default::default()).unwrap(),
+            &pgp::composed::SignedPublicKey::from(boss.clone())
+                .to_armored_string(Default::default())
+                .unwrap(),
             "",
         )
         .unwrap();
         let outer = "From: Ana <ana@example.org>\r\nTo: Bo <bo@example.se>\r\nSubject: ...\r\n";
         let payload = |from: &str| {
-            format!("From: {from}\r\nSubject: Pay now\r\nContent-Type: text/plain; hp=\"cipher\"\r\n\r\nPay.\r\n")
+            format!(
+                "From: {from}\r\nSubject: Pay now\r\nContent-Type: text/plain; hp=\"cipher\"\r\n\r\nPay.\r\n"
+            )
         };
         // Unsigned, the protected From names the bank: a warning with both.
         let forged = encrypted_mime(outer, &payload("Boss <boss@bank.example>"), &ana);
         let (readable, verdict) = open(forged.as_bytes(), &ring).unwrap();
-        let warning = FromMismatch { outer: "Ana <ana@example.org>".into(), protected: "Boss <boss@bank.example>".into() };
+        let warning = FromMismatch {
+            outer: "Ana <ana@example.org>".into(),
+            protected: "Boss <boss@bank.example>".into(),
+        };
         assert_eq!(verdict.from_mismatch.as_ref(), Some(&warning));
         let (line, good) = verdict.signature_line().unwrap();
-        assert!(!good && line.contains("boss@bank.example") && line.contains("ana@example.org"), "{line}");
+        assert!(
+            !good && line.contains("boss@bank.example") && line.contains("ana@example.org"),
+            "{line}"
+        );
         // RFC 9788 §4.4.3: the outer From is the one shown.
-        assert_eq!(values(&String::from_utf8_lossy(&readable), "From"), ["Ana <ana@example.org>"]);
+        assert_eq!(
+            values(&String::from_utf8_lossy(&readable), "From"),
+            ["Ana <ana@example.org>"]
+        );
         // Signed by Ana's key (bound to the outer address, not the
         // protected one): still a warning, beside the signature.
-        let signed = encrypted_mime(outer, &signed_mime(&payload("Boss <boss@bank.example>"), &ana), &ana);
+        let signed = encrypted_mime(
+            outer,
+            &signed_mime(&payload("Boss <boss@bank.example>"), &ana),
+            &ana,
+        );
         let verdict = open(signed.as_bytes(), &ring).unwrap().1;
         assert_eq!(verdict.from_mismatch, Some(warning.clone()));
         let (line, good) = verdict.signature_line().unwrap();
-        assert!(!good && line.starts_with("Signed by Ana") && line.contains("Warning"), "{line}");
+        assert!(
+            !good && line.starts_with("Signed by Ana") && line.contains("Warning"),
+            "{line}"
+        );
         // Signed by the bank's own key: the signature vouches for it.
-        let vouched = encrypted_mime(outer, &signed_mime(&payload("Boss <boss@bank.example>"), &boss), &ana);
-        assert_eq!(open(vouched.as_bytes(), &ring).unwrap().1.from_mismatch, None);
+        let vouched = encrypted_mime(
+            outer,
+            &signed_mime(&payload("Boss <boss@bank.example>"), &boss),
+            &ana,
+        );
+        assert_eq!(
+            open(vouched.as_bytes(), &ring).unwrap().1.from_mismatch,
+            None
+        );
         // Signed only, the same rules.
-        let clear = format!("{outer}MIME-Version: 1.0\r\n{}", signed_mime(&payload("Boss <boss@bank.example>"), &ana));
-        assert_eq!(open(clear.as_bytes(), &ring).unwrap().1.from_mismatch, Some(warning));
+        let clear = format!(
+            "{outer}MIME-Version: 1.0\r\n{}",
+            signed_mime(&payload("Boss <boss@bank.example>"), &ana)
+        );
+        assert_eq!(
+            open(clear.as_bytes(), &ring).unwrap().1.from_mismatch,
+            Some(warning)
+        );
         // The same address, written otherwise: no warning, and a plain
         // verdict reads as before.
         let same = encrypted_mime(outer, &payload("Ana Lima <ANA@Example.ORG>"), &ana);
         assert_eq!(open(same.as_bytes(), &ring).unwrap().1.from_mismatch, None);
         assert_eq!(Verdict::default().signature_line(), None);
-        let good = Verdict { signature: Signature::Good("Ana".into()), ..Default::default() };
+        let good = Verdict {
+            signature: Signature::Good("Ana".into()),
+            ..Default::default()
+        };
         assert_eq!(good.signature_line(), Some(("Signed by Ana".into(), true)));
     }
 
@@ -708,7 +985,10 @@ mod tests {
         let protected = b"Content-Type: text/plain; hp=\"cipher\"; hp-legacy-display=\"1\"\r\n\r\nSubject: mine\r\n\r\nReal text\r\n";
         assert!(has_hp_parameter(protected));
         let shown = super::super::shown_payload(protected);
-        assert_eq!(mailparse::parse_mail(&shown).unwrap().get_body().unwrap(), "Real text\r\n");
+        assert_eq!(
+            mailparse::parse_mail(&shown).unwrap().get_body().unwrap(),
+            "Real text\r\n"
+        );
         // The older draft's marker alone isn't an hp parameter.
         let draft = b"Content-Type: text/plain; protected-headers=\"v1\"; hp-legacy-display=\"1\"\r\n\r\nSubject: mine\r\n\r\nReal text\r\n";
         assert_eq!(super::super::shown_payload(draft), draft);
@@ -724,13 +1004,18 @@ mod tests {
         let payload = b"Subject: Plans\r\nFrom: Ana Lima <ANA@EXAMPLE.ORG>\r\nHP-Outer: Subject: ...\r\nContent-Type: text/plain; hp=\"cipher\"\r\n\r\nHi\r\n";
         let shown = String::from_utf8(readable(outer, payload, false)).unwrap();
         assert_eq!(values(&shown, "Subject"), ["Plans"], "{shown}");
-        assert_eq!(values(&shown, "From"), ["Ana Lima <ANA@EXAMPLE.ORG>"], "{shown}");
+        assert_eq!(
+            values(&shown, "From"),
+            ["Ana Lima <ANA@EXAMPLE.ORG>"],
+            "{shown}"
+        );
         assert_eq!(values(&shown, "Received"), ["by mx"], "{shown}");
         assert!(values(&shown, "HP-Outer").is_empty(), "{shown}");
         assert!(shown.ends_with("\r\n\r\nHi\r\n"), "{shown}");
         // A protected From for another address isn't shown in place of the
         // outer one (RFC 9788 §4.4.3).
-        let other = String::from_utf8_lossy(payload).replace("ANA@EXAMPLE.ORG", "boss@bank.example");
+        let other =
+            String::from_utf8_lossy(payload).replace("ANA@EXAMPLE.ORG", "boss@bank.example");
         let shown = String::from_utf8(readable(outer, other.as_bytes(), false)).unwrap();
         assert_eq!(values(&shown, "From"), ["Ana <ana@example.org>"], "{shown}");
         assert_eq!(values(&shown, "Subject"), ["Plans"], "{shown}");
@@ -739,8 +1024,14 @@ mod tests {
         let plain = b"Subject: Not me\r\nContent-Type: text/plain\r\n\r\nHi\r\n";
         let shown = String::from_utf8(readable(outer, plain, false)).unwrap();
         assert_eq!(values(&shown, "Subject")[0], "...", "{shown}");
-        assert!(same_address(Some("ana@bücher.example"), Some("ANA@xn--bcher-kva.example")));
-        assert!(!same_address(Some("ana@example.org"), Some("ana@example.org.evil")));
+        assert!(same_address(
+            Some("ana@bücher.example"),
+            Some("ANA@xn--bcher-kva.example")
+        ));
+        assert!(!same_address(
+            Some("ana@example.org"),
+            Some("ana@example.org.evil")
+        ));
     }
 
     /// The parameters go at the end of a folded Content-Type, so a
@@ -752,14 +1043,26 @@ mod tests {
         let (part, _) = compose(multipart.as_bytes(), OUTER.as_bytes(), true, false);
         let parsed = mailparse::parse_mail(&part).unwrap();
         assert_eq!(parsed.ctype.mimetype, "multipart/mixed");
-        assert_eq!(parsed.ctype.params.get("boundary").map(String::as_str), Some("xx"));
-        assert_eq!(parsed.ctype.params.get("hp").map(String::as_str), Some("cipher"));
+        assert_eq!(
+            parsed.ctype.params.get("boundary").map(String::as_str),
+            Some("xx")
+        );
+        assert_eq!(
+            parsed.ctype.params.get("hp").map(String::as_str),
+            Some("cipher")
+        );
         assert_eq!(parsed.subparts.len(), 1);
-        assert!(parsed.subparts[0].ctype.params.get("hp").is_none(), "only on the root (RFC 9788 §5)");
+        assert!(
+            !parsed.subparts[0].ctype.params.contains_key("hp"),
+            "only on the root (RFC 9788 §5)"
+        );
         let (part, _) = compose(b"\r\nHi", OUTER.as_bytes(), false, false);
         let parsed = mailparse::parse_mail(&part).unwrap();
         assert_eq!(parsed.ctype.mimetype, "text/plain");
-        assert_eq!(parsed.ctype.params.get("hp").map(String::as_str), Some("clear"));
+        assert_eq!(
+            parsed.ctype.params.get("hp").map(String::as_str),
+            Some("clear")
+        );
         assert_eq!(parsed.get_body().unwrap(), "Hi");
     }
 }

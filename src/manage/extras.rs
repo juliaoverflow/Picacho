@@ -94,7 +94,9 @@ impl Backend {
         for to in &to {
             ensure!(
                 !to.contains(|c: char| {
-                    c.is_control() || c.is_whitespace() || matches!(c, '<' | '>' | ',' | ';' | '"' | '(' | ')')
+                    c.is_control()
+                        || c.is_whitespace()
+                        || matches!(c, '<' | '>' | ',' | ';' | '"' | '(' | ')')
                 }) && to.matches('@').count() == 1
                     && !to.starts_with('@')
                     && !to.ends_with('@'),
@@ -416,14 +418,24 @@ impl Backend {
     /// Who may do what in one of the account's server mailboxes (ACL's
     /// GETACL, RFC 4314): identifiers with their rights' letters.
     pub fn mailbox_acl(&self, a: &Account, mailbox: &str) -> Result<Vec<(String, String)>> {
-        self.with_acl(a, mailbox, |c, wire| crate::sync::transport::get_acl(&mut c.session, wire))
+        self.with_acl(a, mailbox, |c, wire| {
+            crate::sync::transport::get_acl(&mut c.session, wire)
+        })
     }
     /// Sets (`Some`, letters or `+`/`-` changes) or removes (`None`) an
     /// identifier's rights in a mailbox (SETACL, DELETEACL). The rights
     /// themselves need `a` there (RFC 4314 §4).
-    pub fn set_mailbox_acl(&self, a: &Account, mailbox: &str, identifier: &str, rights: Option<&str>) -> Result<()> {
+    pub fn set_mailbox_acl(
+        &self,
+        a: &Account,
+        mailbox: &str,
+        identifier: &str,
+        rights: Option<&str>,
+    ) -> Result<()> {
         self.with_acl(a, mailbox, |c, wire| match rights {
-            Some(rights) => crate::sync::transport::set_acl(&mut c.session, wire, identifier, rights),
+            Some(rights) => {
+                crate::sync::transport::set_acl(&mut c.session, wire, identifier, rights)
+            }
             None => crate::sync::transport::delete_acl(&mut c.session, wire, identifier),
         })
     }
@@ -435,7 +447,9 @@ impl Backend {
         mailbox: &str,
         identifier: &str,
     ) -> Result<Option<(String, Vec<String>)>> {
-        self.with_acl(a, mailbox, |c, wire| crate::sync::transport::list_rights(&mut c.session, wire, identifier))
+        self.with_acl(a, mailbox, |c, wire| {
+            crate::sync::transport::list_rights(&mut c.session, wire, identifier)
+        })
     }
     /// Runs an ACL command for `mailbox` (as the cache names it) on an IMAP
     /// account whose server has ACL.

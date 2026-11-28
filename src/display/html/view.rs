@@ -819,7 +819,8 @@ impl Render for HtmlView {
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
                 let delta = e.delta.pixel_delta(w.line_height());
-                if this.worker.is_some() && this.laid_out && this.scrolls_inside(e.position, delta) {
+                if this.worker.is_some() && this.laid_out && this.scrolls_inside(e.position, delta)
+                {
                     let (x, y) = this.local(e.position);
                     this.send(Command::Wheel {
                         x,
@@ -901,14 +902,8 @@ impl Render for HtmlView {
                     move |bounds, w, cx| view.update(cx, |this, _| this.prepare(bounds, w)),
                     move |bounds, tiles, w, _| {
                         for (bounds, image) in tiles {
-                            let _ = w.paint_image(
-                                bounds,
-                                bounds,
-                                Corners::default(),
-                                image,
-                                0,
-                                false,
-                            );
+                            let _ =
+                                w.paint_image(bounds, bounds, Corners::default(), image, 0, false);
                         }
                         let visible = bounds.intersect(&w.content_mask().bounds);
                         let pressed = pressed.clone();

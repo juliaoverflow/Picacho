@@ -5,9 +5,9 @@
 //! total, and searches them by who was paid, order, amount, subject,
 //! sender or what their emails say. Clicking a receipt opens its email;
 //! one taken for a receipt wrongly can be hidden.
+use super::summary::SummaryItem;
 use super::summary::{WIDGET_WIDTH, tag};
 use super::*;
-use super::summary::SummaryItem;
 use crate::manage::receipts::{self, Amount, Kind, LineKind, Listed};
 use chrono::{Datelike, TimeZone};
 
@@ -79,7 +79,11 @@ impl MailApp {
         if !l.receipt.lines.is_empty() {
             let shown = self.summary_expanded.contains(&format!("receipt:{key}"));
             entries.push(entry(
-                if shown { t!("receipts-hide-details") } else { t!("receipts-show-details") },
+                if shown {
+                    t!("receipts-hide-details")
+                } else {
+                    t!("receipts-show-details")
+                },
                 "list",
                 Action::ToggleReceipt(key.to_owned()),
             ));
@@ -92,14 +96,26 @@ impl MailApp {
             ));
         }
         if let Some(total) = &l.receipt.total {
-            entries.push(entry(t!("receipts-copy-amount"), "copy", Action::CopyText(total.show())));
+            entries.push(entry(
+                t!("receipts-copy-amount"),
+                "copy",
+                Action::CopyText(total.show()),
+            ));
         }
         entries.push(Entry::Separator);
         let key = key.to_owned();
         entries.push(if l.hidden {
-            entry(t!("receipts-show-receipt"), "eye", Action::HideReceipt(key, false))
+            entry(
+                t!("receipts-show-receipt"),
+                "eye",
+                Action::HideReceipt(key, false),
+            )
         } else {
-            entry(t!("receipts-hide-receipt"), "eye-off", Action::HideReceipt(key, true))
+            entry(
+                t!("receipts-hide-receipt"),
+                "eye-off",
+                Action::HideReceipt(key, true),
+            )
         });
         self.open_menu_here(entries, w, cx);
     }
@@ -141,7 +157,9 @@ impl MailApp {
         // (see `search_key`), not on every frame.
         let key = self.search_key(
             &q,
-            listed.iter().map(|l| (l.first().mail_id.as_str(), l.emails.len(), l.hidden)),
+            listed
+                .iter()
+                .map(|l| (l.first().mail_id.as_str(), l.emails.len(), l.hidden)),
         );
         let found = self.cached_search("receipts", key, || {
             listed
@@ -153,7 +171,10 @@ impl MailApp {
                 })
                 .collect()
         });
-        found.iter().filter_map(|&(i, e)| Some((*listed.get(i)?, e))).collect()
+        found
+            .iter()
+            .filter_map(|&(i, e)| Some((*listed.get(i)?, e)))
+            .collect()
     }
 
     /// The Receipts page's search button: opens the search field, or
@@ -213,7 +234,11 @@ impl MailApp {
                 .child(if spent.is_empty() {
                     t!("receipts-in-all", count = count)
                 } else {
-                    t!("receipts-this-month-in-all", spent = show_totals(&spent), count = count)
+                    t!(
+                        "receipts-this-month-in-all",
+                        spent = show_totals(&spent),
+                        count = count
+                    )
                 })
         })
     }
@@ -361,18 +386,14 @@ impl MailApp {
                     .flex()
                     .flex_col()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(l.merchant.clone()),
-                            ),
+                        div().flex().items_center().gap_2().child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(l.merchant.clone()),
+                        ),
                     )
                     // The mailbox it came to, under who sent it.
                     .when_some(account, |d, name| {
@@ -515,42 +536,45 @@ impl MailApp {
         let c = self.colors();
         let show_hidden = self.receipts_show_hidden;
         let searched = self.receipt_query(cx).is_some();
-        div().pt_3().child(
-                    div()
-                        .id("summary-receipts-empty")
-                        .debug_selector(|| "summary-receipts-empty".into())
-                        .py_6()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_2()
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(rgb(c.border))
-                        .text_size(px(13.))
-                        .text_color(rgb(c.muted))
-                        .child(icon_el("receipt", 28., c.border))
-                        .child(
-                            if searched && self.listed_receipts(show_hidden).next().is_some() {
-                                t!("receipts-no-receipts-match-your-search")
-                            } else {
-                                self.receipts_empty_text()
-                            },
-                        ),
-        )
-        .into_any_element()
+        div()
+            .pt_3()
+            .child(
+                div()
+                    .id("summary-receipts-empty")
+                    .debug_selector(|| "summary-receipts-empty".into())
+                    .py_6()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(c.border))
+                    .text_size(px(13.))
+                    .text_color(rgb(c.muted))
+                    .child(icon_el("receipt", 28., c.border))
+                    .child(
+                        if searched && self.listed_receipts(show_hidden).next().is_some() {
+                            t!("receipts-no-receipts-match-your-search")
+                        } else {
+                            self.receipts_empty_text()
+                        },
+                    ),
+            )
+            .into_any_element()
     }
 
     /// What the Receipts page says under its receipts.
     fn receipts_footer(&self) -> AnyElement {
         let c = self.colors();
-        div().pt_3().child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(c.muted))
-                    .child(t!("receipts-found-in-emails-on-this-device", shown = fmt_count(self.receipts_scanned), count = self.receipts_scanned)),
-        )
-        .into_any_element()
+        div()
+            .pt_3()
+            .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(t!(
+                "receipts-found-in-emails-on-this-device",
+                shown = fmt_count(self.receipts_scanned),
+                count = self.receipts_scanned
+            )))
+            .into_any_element()
     }
 
     /// The Receipts page's rows: each month's heading, then its receipts.
@@ -583,9 +607,10 @@ impl MailApp {
             .iter()
             .map(|item| match item {
                 ReceiptItem::Month { .. } => (usize::MAX, false),
-                ReceiptItem::Receipt { l, in_email, .. } => {
-                    (super::summary::index_in(&self.receipts, l).unwrap_or(usize::MAX), *in_email)
-                }
+                ReceiptItem::Receipt { l, in_email, .. } => (
+                    super::summary::index_in(&self.receipts, l).unwrap_or(usize::MAX),
+                    *in_email,
+                ),
             })
             .collect();
         *self.summary_rows.borrow_mut() = Rc::new(rows);
@@ -594,7 +619,9 @@ impl MailApp {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             for item in &items {
                 match item {
-                    ReceiptItem::Month { start, list, .. } => (0u8, *start, list.len()).hash(&mut h),
+                    ReceiptItem::Month { start, list, .. } => {
+                        (0u8, *start, list.len()).hash(&mut h)
+                    }
                     ReceiptItem::Receipt { l, in_email, .. } => {
                         (1u8, l.key(), l.emails.len(), l.hidden, in_email).hash(&mut h)
                     }
@@ -603,7 +630,13 @@ impl MailApp {
             let mut open: Vec<&String> = self.summary_expanded.iter().collect();
             open.sort();
             open.hash(&mut h);
-            (self.receipts_search, self.parcel_texts_loading, self.summary_downloads, self.receipts_scanned).hash(&mut h);
+            (
+                self.receipts_search,
+                self.parcel_texts_loading,
+                self.summary_downloads,
+                self.receipts_scanned,
+            )
+                .hash(&mut h);
             (self.dark, self.receipts_show_hidden).hash(&mut h);
             h.finish()
         };
@@ -692,7 +725,9 @@ impl MailApp {
             .when(!spent.is_empty(), |d| {
                 d.child(
                     div()
-                        .id(SharedString::from(format!("summary-receipts-month-total-{m}")))
+                        .id(SharedString::from(format!(
+                            "summary-receipts-month-total-{m}"
+                        )))
                         .debug_selector(move || format!("summary-receipts-month-total-{m}"))
                         .text_size(px(12.))
                         .text_color(rgb(c.muted))
@@ -817,7 +852,11 @@ impl MailApp {
             .when(has_lines, |d| {
                 d.child(self.summary_link(
                     &format!("summary-receipt-details-{i}"),
-                    if expanded { t!("receipts-less") } else { t!("receipts-details") },
+                    if expanded {
+                        t!("receipts-less")
+                    } else {
+                        t!("receipts-details")
+                    },
                     Action::ToggleReceipt(key.clone()),
                     cx,
                 ))
@@ -825,7 +864,11 @@ impl MailApp {
             // Phones have no right click: hiding is a link.
             .child(self.summary_link(
                 &format!("summary-receipt-hide-{i}"),
-                if l.hidden { t!("receipts-show") } else { t!("receipts-hide") },
+                if l.hidden {
+                    t!("receipts-show")
+                } else {
+                    t!("receipts-hide")
+                },
                 Action::HideReceipt(key, !l.hidden),
                 cx,
             ));
@@ -862,7 +905,9 @@ impl MailApp {
                     .items_center()
                     .gap_3()
                     .text_size(px(12.))
-                    .when(minor, |d| d.pt(px(2.)).border_t_1().border_color(rgb(c.border)))
+                    .when(minor, |d| {
+                        d.pt(px(2.)).border_t_1().border_color(rgb(c.border))
+                    })
                     .when(total, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(
                         div()

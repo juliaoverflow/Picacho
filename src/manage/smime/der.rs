@@ -199,7 +199,10 @@ pub(super) fn encode(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
         out.push(len as u8);
     } else {
         let digits = len.to_be_bytes();
-        let first = digits.iter().position(|&d| d != 0).unwrap_or(digits.len() - 1);
+        let first = digits
+            .iter()
+            .position(|&d| d != 0)
+            .unwrap_or(digits.len() - 1);
         let digits = digits.get(first..).unwrap_or_default();
         out.push(0x80 | digits.len() as u8);
         out.extend_from_slice(digits);
@@ -227,10 +230,13 @@ const CONTEXT_0_PRIMITIVE: u8 = 0x80;
 /// RFC 5652 §5.1: id-signedData, 1.2.840.113549.1.7.2.
 pub(super) const SIGNED_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
 /// RFC 3274 §1.1: id-ct-compressedData, 1.2.840.113549.1.9.16.1.9.
-pub(super) const COMPRESSED_DATA: &[u8] =
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x09];
+pub(super) const COMPRESSED_DATA: &[u8] = &[
+    0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x09,
+];
 /// RFC 3274 §1.1: id-alg-zlibCompress, 1.2.840.113549.1.9.16.3.8.
-const ZLIB_COMPRESS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x03, 0x08];
+const ZLIB_COMPRESS: &[u8] = &[
+    0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x03, 0x08,
+];
 
 /// RFC 5652 §3: ContentInfo's contentType and its `[0] EXPLICIT` content.
 pub(super) fn content_info(input: &[u8]) -> Result<(&[u8], Tlv<'_>), Error> {
@@ -341,7 +347,10 @@ impl<'a> SignedData<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SignerId<'a> {
     /// The issuer's Name (its DER) and the serial number's content octets.
-    IssuerAndSerial { issuer: &'a [u8], serial: &'a [u8] },
+    IssuerAndSerial {
+        issuer: &'a [u8],
+        serial: &'a [u8],
+    },
     SubjectKeyId(&'a [u8]),
 }
 
@@ -357,6 +366,15 @@ pub(super) fn signer_id<'a>(signer_info: &Tlv<'a>) -> Result<SignerId<'a>, Error
     let serial = issuer_and_serial.read_tag(INTEGER)?.value;
     issuer_and_serial.finish()?;
     Ok(SignerId::IssuerAndSerial { issuer, serial })
+}
+
+/// A SignerInfo's digestAlgorithm OID, its content octets (RFC 5652 §5.3).
+pub(super) fn signer_digest<'a>(signer_info: &Tlv<'a>) -> Result<&'a [u8], Error> {
+    let mut fields = signer_info.children()?;
+    fields.read_tag(INTEGER)?;
+    fields.read()?; // sid
+    let mut algorithm = fields.read_tag(SEQUENCE)?.children()?;
+    Ok(algorithm.read_tag(OID)?.value)
 }
 
 /// RFC 5280 §4.1: a certificate's issuer (its DER) and serial number's
@@ -435,8 +453,15 @@ mod tests {
         assert_eq!(unsigned_integer(&[0, 0, 5]), [0x02, 0x01, 0x05]);
         assert_eq!(unsigned_integer(&[0x80]), [0x02, 0x02, 0x00, 0x80]);
         assert_eq!(unsigned_integer(&[]), [0x02, 0x01, 0x00]);
-        let set = set_of(&[vec![0x31, 0x00], vec![0x04, 0x01, 0x07], vec![0x02, 0x01, 0x05]]);
-        assert_eq!(set, [0x31, 0x08, 0x02, 0x01, 0x05, 0x04, 0x01, 0x07, 0x31, 0x00]);
+        let set = set_of(&[
+            vec![0x31, 0x00],
+            vec![0x04, 0x01, 0x07],
+            vec![0x02, 0x01, 0x05],
+        ]);
+        assert_eq!(
+            set,
+            [0x31, 0x08, 0x02, 0x01, 0x05, 0x04, 0x01, 0x07, 0x31, 0x00]
+        );
     }
 
     #[test]
@@ -508,10 +533,13 @@ mod tests {
         assert!(single(&whole).is_ok());
         for end in 0..whole.len() {
             let cut = &whole[..end];
-            assert_eq!(single(cut).and_then(|_| Ok(())), Err(Error::Truncated), "{end}");
+            assert_eq!(single(cut).map(|_| ()), Err(Error::Truncated), "{end}");
         }
         // The outer length fits, an inner one runs past its parent.
-        assert_eq!(walk_all(&[0x30, 0x03, 0x02, 0x05, 0x05]), Err(Error::Truncated));
+        assert_eq!(
+            walk_all(&[0x30, 0x03, 0x02, 0x05, 0x05]),
+            Err(Error::Truncated)
+        );
         // A long-form length whose octets are cut off.
         assert_eq!(single(&[0x04, 0x84, 0x01, 0x00]), Err(Error::Truncated));
     }
@@ -521,7 +549,10 @@ mod tests {
         // A length that claims more than the input has, with every size of
         // length field up to four octets, and the largest of all.
         assert_eq!(single(&[0x04, 0x7f, 0x00]), Err(Error::Truncated));
-        assert_eq!(single(&[0x04, 0x84, 0xff, 0xff, 0xff, 0xff, 0x00]), Err(Error::Truncated));
+        assert_eq!(
+            single(&[0x04, 0x84, 0xff, 0xff, 0xff, 0xff, 0x00]),
+            Err(Error::Truncated)
+        );
         // Five or more length octets, and the reserved 0xff.
         assert_eq!(
             single(&[0x04, 0x85, 0x01, 0x00, 0x00, 0x00, 0x00]),
@@ -529,7 +560,10 @@ mod tests {
         );
         assert_eq!(single(&[0x04, 0xff]), Err(Error::BadLength));
         // X.690 §10.1: a leading zero octet, or the long form for a short length.
-        assert_eq!(single(&[0x04, 0x82, 0x00, 0x01, 0x00]), Err(Error::BadLength));
+        assert_eq!(
+            single(&[0x04, 0x82, 0x00, 0x01, 0x00]),
+            Err(Error::BadLength)
+        );
         assert_eq!(single(&[0x04, 0x81, 0x01, 0x00]), Err(Error::BadLength));
     }
 

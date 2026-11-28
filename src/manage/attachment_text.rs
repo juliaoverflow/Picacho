@@ -160,27 +160,47 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String) {
         if too_large(part) {
             continue;
         }
-        let Ok(bytes) = part.get_body_raw() else {
-            continue;
-        };
-        if bytes.len() > MAX_PART {
+        // What it is first, from its type and name: a picture, a video or
+        // an archive has no text read here, and was decoded whole (up to
+        // 25 MB) only to be dropped.
+        let kind = kind(&mime, &name);
+        if matches!(kind, Kind::None) || (matches!(kind, Kind::Email) && depth >= MAX_DEPTH) {
             continue;
         }
-        let mut text = match kind(&mime, &name) {
-            Kind::Text => part
-                .get_body()
-                .ok()
-                .filter(|_| mime.starts_with("text/"))
-                .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned()),
+        // Text decoded once, in its charset; its bytes only where that fails.
+        let decoded_text = match kind {
+            Kind::Text if mime.starts_with("text/") => part.get_body().ok(),
+            Kind::Html => part.get_body().ok(),
+            _ => None,
+        };
+        if let Some(text) = &decoded_text
+            && text.len() > MAX_PART
+        {
+            continue;
+        }
+        let bytes = match decoded_text {
+            Some(_) => Vec::new(),
+            None => {
+                let Ok(bytes) = part.get_body_raw() else {
+                    continue;
+                };
+                if bytes.len() > MAX_PART {
+                    continue;
+                }
+                bytes
+            }
+        };
+        let mut text = match kind {
+            Kind::Text => {
+                decoded_text.unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned())
+            }
             Kind::Html => html_to_text(
-                &part
-                    .get_body()
-                    .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into_owned()),
+                &decoded_text.unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned()),
             ),
-            Kind::Email if depth < MAX_DEPTH => email_text(&bytes, depth),
+            Kind::Email => email_text(&bytes, depth),
             Kind::Pdf => pdf_text(&bytes),
             Kind::Office(entries) => office_text(&bytes, entries),
-            Kind::Email | Kind::None => continue,
+            Kind::None => continue,
         };
         truncate(&mut text, MAX_PART_TEXT);
         push(out, &text);
@@ -199,7 +219,11 @@ enum Kind {
     None,
 }
 
-const WORD: &[&str] = &["word/document.xml", "word/footnotes.xml", "word/endnotes.xml"];
+const WORD: &[&str] = &[
+    "word/document.xml",
+    "word/footnotes.xml",
+    "word/endnotes.xml",
+];
 const EXCEL: &[&str] = &["xl/sharedStrings.xml"];
 const POWERPOINT: &[&str] = &["ppt/slides/slide"];
 const OPEN_DOCUMENT: &[&str] = &["content.xml"];
@@ -220,7 +244,9 @@ fn kind(mime: &str, name: &str) -> Kind {
         (m, _) if m.contains("wordprocessingml") => Kind::Office(WORD),
         (m, _) if m.contains("spreadsheetml") => Kind::Office(EXCEL),
         (m, _) if m.contains("presentationml") => Kind::Office(POWERPOINT),
-        (m, _) if m.starts_with("application/vnd.oasis.opendocument") => Kind::Office(OPEN_DOCUMENT),
+        (m, _) if m.starts_with("application/vnd.oasis.opendocument") => {
+            Kind::Office(OPEN_DOCUMENT)
+        }
         (
             _,
             "txt" | "text" | "csv" | "tsv" | "md" | "markdown" | "log" | "json" | "xml" | "ics"
@@ -228,7 +254,10 @@ fn kind(mime: &str, name: &str) -> Kind {
         ) => Kind::Text,
         (m, _)
             if m.starts_with("text/")
-                || matches!(m, "application/json" | "application/xml" | "application/ics") =>
+                || matches!(
+                    m,
+                    "application/json" | "application/xml" | "application/ics"
+                ) =>
         {
             Kind::Text
         }
@@ -397,7 +426,9 @@ fn xml_text(xml: &str) -> String {
         let closing = tag.starts_with('/');
         match local {
             // Paragraphs, headings, shared strings, rows: a line each.
-            "p" | "h" | "si" | "tr" | "row" | "br" | "line-break" if closing || tag.ends_with('/') => {
+            "p" | "h" | "si" | "tr" | "row" | "br" | "line-break"
+                if closing || tag.ends_with('/') =>
+            {
                 out.push('\n')
             }
             "tab" | "tc" | "table-cell" | "s" if closing || tag.ends_with('/') => out.push(' '),
@@ -481,9 +512,15 @@ fn pdf_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
             continue;
         }
         let flate = find(head, b"/FlateDecode").is_some() || find(head, b"/Fl ").is_some();
-        let other = [&b"/DCTDecode"[..], b"/JPXDecode", b"/LZWDecode", b"/CCITTFax", b"/JBIG2"]
-            .iter()
-            .any(|f| find(head, f).is_some());
+        let other = [
+            &b"/DCTDecode"[..],
+            b"/JPXDecode",
+            b"/LZWDecode",
+            b"/CCITTFax",
+            b"/JBIG2",
+        ]
+        .iter()
+        .any(|f| find(head, f).is_some());
         if other {
             continue;
         }
@@ -523,7 +560,10 @@ impl CMap {
             let mut rest = line;
             while let Some(a) = rest.find('<') {
                 let Some(b) = rest[a..].find('>') else { break };
-                let hex: String = rest[a + 1..a + b].chars().filter(|c| !c.is_whitespace()).collect();
+                let hex: String = rest[a + 1..a + b]
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
                 if let Ok(n) = u32::from_str_radix(hex.get(..hex.len().min(8)).unwrap_or(""), 16) {
                     v.push((n, hex.len() / 2, hex.clone()));
                 }
@@ -562,13 +602,16 @@ impl CMap {
                     self.put(*code, *len, utf16(dst));
                 }
                 ("range", [(lo, len, _), (hi, _, _), (_, _, dst)]) if !line.contains('[') => {
-                    let Ok(first) = u32::from_str_radix(&dst[dst.len().saturating_sub(4)..], 16) else {
+                    let Ok(first) = u32::from_str_radix(&dst[dst.len().saturating_sub(4)..], 16)
+                    else {
                         continue;
                     };
                     let prefix = utf16(&dst[..dst.len().saturating_sub(4)]);
                     let room = MAX_CMAP_ENTRIES.saturating_sub(self.one.len() + self.two.len());
                     for (i, code) in (*lo..=*hi).take(room).enumerate() {
-                        let c = char::from_u32(first + i as u32).map(String::from).unwrap_or_default();
+                        let c = char::from_u32(first + i as u32)
+                            .map(String::from)
+                            .unwrap_or_default();
                         self.put(code, *len, format!("{prefix}{c}"));
                     }
                 }
@@ -666,12 +709,23 @@ fn content_text(s: &[u8], map: &CMap, out: &mut String, limit: usize) {
             }
             b'<' if s.get(i + 1) == Some(&b'<') => i += 2,
             b'<' => {
-                let end = s[i..].iter().position(|&b| b == b'>').map_or(s.len(), |p| i + p);
-                let hex: Vec<u8> = s[i + 1..end].iter().copied().filter(u8::is_ascii_hexdigit).collect();
+                let end = s[i..]
+                    .iter()
+                    .position(|&b| b == b'>')
+                    .map_or(s.len(), |p| i + p);
+                let hex: Vec<u8> = s[i + 1..end]
+                    .iter()
+                    .copied()
+                    .filter(u8::is_ascii_hexdigit)
+                    .collect();
                 let bytes = hex
                     .chunks(2)
                     .filter_map(|h| {
-                        let h = if h.len() == 1 { [h[0], b'0'] } else { [h[0], h[1]] };
+                        let h = if h.len() == 1 {
+                            [h[0], b'0']
+                        } else {
+                            [h[0], h[1]]
+                        };
                         u8::from_str_radix(std::str::from_utf8(&h).ok()?, 16).ok()
                     })
                     .collect();
@@ -696,13 +750,23 @@ fn content_text(s: &[u8], map: &CMap, out: &mut String, limit: usize) {
                             j = next;
                         }
                         b'<' => {
-                            let end = s[j..].iter().position(|&b| b == b'>').map_or(s.len(), |p| j + p);
-                            let hex: Vec<u8> =
-                                s[j + 1..end].iter().copied().filter(u8::is_ascii_hexdigit).collect();
+                            let end = s[j..]
+                                .iter()
+                                .position(|&b| b == b'>')
+                                .map_or(s.len(), |p| j + p);
+                            let hex: Vec<u8> = s[j + 1..end]
+                                .iter()
+                                .copied()
+                                .filter(u8::is_ascii_hexdigit)
+                                .collect();
                             parts.push(
                                 hex.chunks(2)
                                     .filter_map(|h| {
-                                        let h = if h.len() == 1 { [h[0], b'0'] } else { [h[0], h[1]] };
+                                        let h = if h.len() == 1 {
+                                            [h[0], b'0']
+                                        } else {
+                                            [h[0], h[1]]
+                                        };
                                         u8::from_str_radix(std::str::from_utf8(&h).ok()?, 16).ok()
                                     })
                                     .collect(),
@@ -714,7 +778,10 @@ fn content_text(s: &[u8], map: &CMap, out: &mut String, limit: usize) {
                                 .iter()
                                 .position(|b| !matches!(b, b'-' | b'0'..=b'9' | b'.'))
                                 .map_or(s.len(), |p| j + p);
-                            let n: f32 = std::str::from_utf8(&s[j..end]).ok().and_then(|t| t.parse().ok()).unwrap_or(0.);
+                            let n: f32 = std::str::from_utf8(&s[j..end])
+                                .ok()
+                                .and_then(|t| t.parse().ok())
+                                .unwrap_or(0.);
                             // A wide gap is a space between words.
                             if n < -200. {
                                 parts.push(b" ".to_vec());
@@ -730,7 +797,10 @@ fn content_text(s: &[u8], map: &CMap, out: &mut String, limit: usize) {
             }
             b'%' => {
                 // A comment, to the end of the line.
-                i = s[i..].iter().position(|&b| b == b'\n' || b == b'\r').map_or(s.len(), |p| i + p);
+                i = s[i..]
+                    .iter()
+                    .position(|&b| b == b'\n' || b == b'\r')
+                    .map_or(s.len(), |p| i + p);
                 continue;
             }
             b'-' | b'0'..=b'9' | b'.' => {
@@ -738,7 +808,10 @@ fn content_text(s: &[u8], map: &CMap, out: &mut String, limit: usize) {
                     .iter()
                     .position(|b| !matches!(b, b'-' | b'0'..=b'9' | b'.'))
                     .map_or(s.len(), |p| i + p);
-                if let Some(n) = std::str::from_utf8(&s[i..end]).ok().and_then(|t| t.parse().ok()) {
+                if let Some(n) = std::str::from_utf8(&s[i..end])
+                    .ok()
+                    .and_then(|t| t.parse().ok())
+                {
                     // Only the last few are read (Td's).
                     if numbers.len() >= MAX_PENDING {
                         numbers.clear();
@@ -931,10 +1004,24 @@ mod tests {
 
     #[test]
     fn text_and_html_attachments() {
-        let text = extract(&with_attachment("notes.txt", "text/plain", b"Quarterly figures attached"));
-        assert!(text.contains("notes.txt") && text.contains("Quarterly figures"), "{text}");
-        assert!(!text.contains("See attached"), "the message's own text is indexed apart");
-        let html = extract(&with_attachment("page.html", "text/html", b"<p>Hello <b>world</b></p>"));
+        let text = extract(&with_attachment(
+            "notes.txt",
+            "text/plain",
+            b"Quarterly figures attached",
+        ));
+        assert!(
+            text.contains("notes.txt") && text.contains("Quarterly figures"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("See attached"),
+            "the message's own text is indexed apart"
+        );
+        let html = extract(&with_attachment(
+            "page.html",
+            "text/html",
+            b"<p>Hello <b>world</b></p>",
+        ));
         assert!(html.contains("Hello world"), "{html}");
     }
 
@@ -942,23 +1029,51 @@ mod tests {
     fn office_documents() {
         let docx = zip(&[
             ("[Content_Types].xml", "<Types/>"),
-            ("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>Tender &amp; bid</w:t></w:r></w:p><w:p><w:r><w:t>Deadline</w:t></w:r></w:p></w:body></w:document>"),
+            (
+                "word/document.xml",
+                "<w:document><w:body><w:p><w:r><w:t>Tender &amp; bid</w:t></w:r></w:p><w:p><w:r><w:t>Deadline</w:t></w:r></w:p></w:body></w:document>",
+            ),
         ]);
-        let text = extract(&with_attachment("bid.docx", "application/octet-stream", &docx));
+        let text = extract(&with_attachment(
+            "bid.docx",
+            "application/octet-stream",
+            &docx,
+        ));
         assert!(text.contains("Tender & bid\nDeadline"), "{text}");
         let pptx = zip(&[
-            ("ppt/slides/slide10.xml", "<p:sld><a:p><a:t>Ten</a:t></a:p></p:sld>"),
-            ("ppt/slides/slide2.xml", "<p:sld><a:p><a:t>Two</a:t></a:p></p:sld>"),
+            (
+                "ppt/slides/slide10.xml",
+                "<p:sld><a:p><a:t>Ten</a:t></a:p></p:sld>",
+            ),
+            (
+                "ppt/slides/slide2.xml",
+                "<p:sld><a:p><a:t>Two</a:t></a:p></p:sld>",
+            ),
         ]);
-        let text = extract(&with_attachment("deck.pptx", "application/octet-stream", &pptx));
+        let text = extract(&with_attachment(
+            "deck.pptx",
+            "application/octet-stream",
+            &pptx,
+        ));
         assert!(text.find("Two") < text.find("Ten"), "{text}");
-        let odt = zip(&[("content.xml", "<office:text><text:p>Minutes of the meeting</text:p></office:text>")]);
-        assert!(extract(&with_attachment("m.odt", "application/vnd.oasis.opendocument.text", &odt)).contains("Minutes of the meeting"));
+        let odt = zip(&[(
+            "content.xml",
+            "<office:text><text:p>Minutes of the meeting</text:p></office:text>",
+        )]);
+        assert!(
+            extract(&with_attachment(
+                "m.odt",
+                "application/vnd.oasis.opendocument.text",
+                &odt
+            ))
+            .contains("Minutes of the meeting")
+        );
     }
 
     #[test]
     fn pdf_text_is_read() {
-        let content = b"BT /F1 12 Tf 72 712 Td (Invoice number) Tj 0 -14 Td [(Total) -300 (due)] TJ ET";
+        let content =
+            b"BT /F1 12 Tf 72 712 Td (Invoice number) Tj 0 -14 Td [(Total) -300 (due)] TJ ET";
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         z.write_all(content).unwrap();
         let stream = z.finish().unwrap();
@@ -973,7 +1088,12 @@ mod tests {
         let mut map = CMap::default();
         map.read(b"begincmap\n2 beginbfchar\n<0003> <0048>\n<0004> <0069>\nendbfchar\n1 beginbfrange\n<0010> <0012> <0061>\nendbfrange\nendcmap");
         let mut out = String::new();
-        content_text(b"BT <00030004> Tj 10 0 Td [<0010>-400<00110012>] TJ ET", &map, &mut out, MAX_PART_TEXT);
+        content_text(
+            b"BT <00030004> Tj 10 0 Td [<0010>-400<00110012>] TJ ET",
+            &map,
+            &mut out,
+            MAX_PART_TEXT,
+        );
         assert_eq!(out, "Hi a bc");
     }
 
@@ -981,8 +1101,15 @@ mod tests {
     fn attached_emails_and_unreadable_files() {
         let inner = b"From: b@example.com\r\nSubject: Original plan\r\n\r\nMeet at noon.";
         let text = extract(&with_attachment("fwd.eml", "message/rfc822", inner));
-        assert!(text.contains("Original plan") && text.contains("Meet at noon"), "{text}");
-        let image = extract(&with_attachment("photo.jpg", "image/jpeg", &[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(
+            text.contains("Original plan") && text.contains("Meet at noon"),
+            "{text}"
+        );
+        let image = extract(&with_attachment(
+            "photo.jpg",
+            "image/jpeg",
+            &[0xFF, 0xD8, 0xFF, 0xE0],
+        ));
         assert_eq!(image, "photo.jpg");
     }
 
@@ -993,16 +1120,28 @@ mod tests {
         assert!(readable("application/pdf", "a.bin") && readable("", "notes.TXT"));
         assert!(readable("application/octet-stream", "bid.docx"));
         assert!(!readable("image/jpeg", "photo.jpg") && !readable("application/zip", "a.zip"));
-        assert_eq!(part_text(b"Quarterly figures", "text/plain", "n.txt"), "Quarterly figures");
+        assert_eq!(
+            part_text(b"Quarterly figures", "text/plain", "n.txt"),
+            "Quarterly figures"
+        );
         // UTF-16 with its byte order mark.
-        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("Résumé".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("Résumé".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
         assert_eq!(part_text(&utf16, "text/plain", "cv.txt"), "Résumé");
-        assert_eq!(part_text(b"<p>Hello <b>world</b></p>", "text/html", "p.html").trim(), "Hello world");
+        assert_eq!(
+            part_text(b"<p>Hello <b>world</b></p>", "text/html", "p.html").trim(),
+            "Hello world"
+        );
         let docx = zip(&[("word/document.xml", "<w:p><w:t>Tender</w:t></w:p>")]);
         assert!(part_text(&docx, "", "bid.docx").contains("Tender"));
         let eml = b"From: b@example.com\r\nSubject: Original plan\r\n\r\nMeet at noon.";
         let text = part_text(eml, "message/rfc822", "fwd.eml");
-        assert!(text.contains("Original plan") && text.contains("Meet at noon"), "{text}");
+        assert!(
+            text.contains("Original plan") && text.contains("Meet at noon"),
+            "{text}"
+        );
         assert!(part_text(&[0xFF, 0xD8, 0xFF], "image/jpeg", "photo.jpg").is_empty());
     }
 
@@ -1012,9 +1151,16 @@ mod tests {
     fn font_maps_are_bounded() {
         let mut cmap = String::from("begincmap\nbeginbfrange\n");
         for k in 0..64u32 {
-            cmap.push_str(&format!("<{:08x}><{:08x}><0041>\n", k * 65_536, k * 65_536 + 65_535));
+            cmap.push_str(&format!(
+                "<{:08x}><{:08x}><0041>\n",
+                k * 65_536,
+                k * 65_536 + 65_535
+            ));
         }
-        cmap.push_str(&format!("<0000><0010><{}>\nendbfrange\n", "0041".repeat(1000)));
+        cmap.push_str(&format!(
+            "<0000><0010><{}>\nendbfrange\n",
+            "0041".repeat(1000)
+        ));
         let mut map = CMap::default();
         map.read(cmap.as_bytes());
         assert_eq!(map.one.len() + map.two.len(), MAX_CMAP_ENTRIES);
@@ -1074,6 +1220,10 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(zip_entries(&z).len(), count as usize);
         let _ = office_text(&z, POWERPOINT);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }

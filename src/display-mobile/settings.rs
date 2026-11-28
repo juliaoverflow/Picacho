@@ -47,13 +47,7 @@ impl MailApp {
                             cx,
                         )),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(page),
-                )
+                .child(div().flex_1().min_w_0().h_full().child(page))
                 .into_any_element();
         }
         if self.mobile.settings_page {
@@ -447,13 +441,21 @@ impl MailApp {
                 .into_any_element();
         }
         let (id, title, content) = match view {
-            calendar_views::AppView::Calendar => {
-                ("mobile-calendar", t!("mobile-settings-calendar"), self.calendar_page(cx))
-            }
-            calendar_views::AppView::Contacts => {
-                ("mobile-contacts", t!("mobile-settings-contacts"), self.contacts_page(cx))
-            }
-            calendar_views::AppView::Tasks => ("mobile-tasks", t!("calendar-views-tasks"), self.tasks_page(cx)),
+            calendar_views::AppView::Calendar => (
+                "mobile-calendar",
+                t!("mobile-settings-calendar"),
+                self.calendar_page(cx),
+            ),
+            calendar_views::AppView::Contacts => (
+                "mobile-contacts",
+                t!("mobile-settings-contacts"),
+                self.contacts_page(cx),
+            ),
+            calendar_views::AppView::Tasks => (
+                "mobile-tasks",
+                t!("calendar-views-tasks"),
+                self.tasks_page(cx),
+            ),
             calendar_views::AppView::Attachments => unreachable!("drawn above"),
         };
         div()
@@ -532,41 +534,40 @@ impl MailApp {
     /// source and website, and the licence. No keyboard shortcuts on a phone.
     pub(crate) fn mobile_about_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
-        let link = |id: &'static str, icon: &'static str, label: &'static str, url: &'static str| {
-            self.cell(
-                id,
-                icon_el(icon, 22., c.accent).into_any_element(),
-                label,
-                None,
-                false,
-                false,
-                act(Action::OpenLink(url)),
-                cx,
-            )
-            .into_any_element()
-        };
+        let link =
+            |id: &'static str, icon: &'static str, label: &'static str, url: &'static str| {
+                self.cell(
+                    id,
+                    icon_el(icon, 22., c.accent).into_any_element(),
+                    label,
+                    None,
+                    false,
+                    false,
+                    act(Action::OpenLink(url)),
+                    cx,
+                )
+                .into_any_element()
+            };
         div()
             .flex()
             .flex_col()
             .items_center()
             .pt_6()
             .child(self.about_heading())
-            .child(
-                div().mt_8().w_full().child(self.group(vec![
-                    link(
-                        "mobile-about-source",
-                        "github",
-                        t!("mobile-settings-source-code"),
-                        super::super::REPO_URL,
-                    ),
-                    link(
-                        "mobile-about-website",
-                        "globe",
-                        t!("mobile-settings-website"),
-                        super::super::WEBSITE_URL,
-                    ),
-                ])),
-            )
+            .child(div().mt_8().w_full().child(self.group(vec![
+                link(
+                    "mobile-about-source",
+                    "github",
+                    t!("mobile-settings-source-code"),
+                    super::super::REPO_URL,
+                ),
+                link(
+                    "mobile-about-website",
+                    "globe",
+                    t!("mobile-settings-website"),
+                    super::super::WEBSITE_URL,
+                ),
+            ])))
             .child(div().mt_6().px_4().child(self.about_footer()))
             .into_any_element()
     }

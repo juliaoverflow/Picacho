@@ -104,7 +104,13 @@ impl RuleField {
             Self::Size => &[RuleOp::Over, RuleOp::Under],
             Self::Attachment => &[],
             Self::Category => &[RuleOp::Is],
-            _ => &[RuleOp::Contains, RuleOp::Is, RuleOp::StartsWith, RuleOp::EndsWith, RuleOp::Regex],
+            _ => &[
+                RuleOp::Contains,
+                RuleOp::Is,
+                RuleOp::StartsWith,
+                RuleOp::EndsWith,
+                RuleOp::Regex,
+            ],
         }
     }
 }
@@ -160,7 +166,8 @@ pub struct Condition {
 fn regex(pattern: &str) -> Option<std::sync::Arc<regex::Regex>> {
     use std::collections::HashMap;
     use std::sync::{Arc, LazyLock, Mutex};
-    static CACHE: LazyLock<Mutex<HashMap<String, Option<Arc<regex::Regex>>>>> = LazyLock::new(Mutex::default);
+    static CACHE: LazyLock<Mutex<HashMap<String, Option<Arc<regex::Regex>>>>> =
+        LazyLock::new(Mutex::default);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() > 256 {
         cache.clear();
@@ -192,7 +199,11 @@ pub type HeaderLookup<'a> = dyn Fn(&Mail, &str) -> Option<String> + 'a;
 impl Condition {
     /// A condition on `field` that `value` is contained in it.
     pub fn contains(field: RuleField, value: &str) -> Self {
-        Self { field, value: value.into(), ..Self::default() }
+        Self {
+            field,
+            value: value.into(),
+            ..Self::default()
+        }
     }
     fn compare(&self, text: &str) -> bool {
         let needle = self.value.trim();
@@ -240,9 +251,16 @@ impl Condition {
             RuleField::From => self.people(&m.from) || self.people(&m.sender),
             RuleField::To => self.people(&m.to) || self.people(m.cc()),
             RuleField::Subject => self.compare(&m.subject),
-            RuleField::Anywhere => [m.from.as_str(), &m.sender, &m.to, m.cc(), &m.subject, &m.snippet]
-                .iter()
-                .any(|t| self.compare(t)),
+            RuleField::Anywhere => [
+                m.from.as_str(),
+                &m.sender,
+                &m.to,
+                m.cc(),
+                &m.subject,
+                &m.snippet,
+            ]
+            .iter()
+            .any(|t| self.compare(t)),
             RuleField::Body => {
                 self.compare(&m.snippet) || m.body.as_deref().is_some_and(|b| self.compare(b))
             }
@@ -256,7 +274,12 @@ impl Condition {
                 }
             }
             RuleField::Size => {
-                let kb: u64 = self.value.trim().trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace()).parse().unwrap_or(0);
+                let kb: u64 = self
+                    .value
+                    .trim()
+                    .trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace())
+                    .parse()
+                    .unwrap_or(0);
                 let size = u64::from(m.size) / 1024;
                 match self.op {
                     RuleOp::Under => size < kb,
@@ -282,7 +305,9 @@ impl Condition {
             return Some(t!("manage-organize-each-condition-needs-a-value"));
         }
         match self.field {
-            RuleField::Header if self.header.trim().is_empty() || self.header.contains([':', ' ']) => {
+            RuleField::Header
+                if self.header.trim().is_empty() || self.header.contains([':', ' ']) =>
+            {
                 Some(t!("manage-organize-name-the-header"))
             }
             RuleField::Size
@@ -293,8 +318,12 @@ impl Condition {
             {
                 Some(t!("manage-organize-enter-a-size-in-kilobytes"))
             }
-            RuleField::Category if Category::parse(value).is_none() => Some(t!("manage-organize-choose-a-category")),
-            _ if self.op == RuleOp::Regex && regex(value).is_none() => Some(t!("manage-organize-the-pattern-isnt-valid")),
+            RuleField::Category if Category::parse(value).is_none() => {
+                Some(t!("manage-organize-choose-a-category"))
+            }
+            _ if self.op == RuleOp::Regex && regex(value).is_none() => {
+                Some(t!("manage-organize-the-pattern-isnt-valid"))
+            }
             _ => None,
         }
     }
@@ -316,9 +345,19 @@ impl Condition {
             _ => self.value.trim().to_owned(),
         };
         if self.negate {
-            t!("manage-organize-condition-not", field = field, op = self.op.label(), value = value)
+            t!(
+                "manage-organize-condition-not",
+                field = field,
+                op = self.op.label(),
+                value = value
+            )
         } else {
-            t!("manage-organize-condition", field = field, op = self.op.label(), value = value)
+            t!(
+                "manage-organize-condition",
+                field = field,
+                op = self.op.label(),
+                value = value
+            )
         }
     }
     /// Whether it needs the message's inbox category.
@@ -327,7 +366,8 @@ impl Condition {
     }
     /// Whether it may need headers the row doesn't keep.
     fn wants_headers(&self) -> bool {
-        self.field == RuleField::Header && Self::header_value(&Mail::default(), &self.header, &Facts::default()).is_none()
+        self.field == RuleField::Header
+            && Self::header_value(&Mail::default(), &self.header, &Facts::default()).is_none()
     }
 }
 
@@ -375,7 +415,10 @@ impl RuleAction {
         })
     }
     pub fn moves(&self) -> bool {
-        matches!(self, Self::Archive | Self::Spam | Self::Trash | Self::MoveTo(_))
+        matches!(
+            self,
+            Self::Archive | Self::Spam | Self::Trash | Self::MoveTo(_)
+        )
     }
     /// What's wrong with it: a folder or label without a name.
     pub fn problem(&self) -> Option<&'static str> {
@@ -434,7 +477,10 @@ impl From<RuleRepr> for Rule {
         if conditions.is_empty()
             && let Some(contains) = r.contains.filter(|c| !c.trim().is_empty())
         {
-            conditions.push(Condition::contains(r.field.unwrap_or_default(), contains.trim()));
+            conditions.push(Condition::contains(
+                r.field.unwrap_or_default(),
+                contains.trim(),
+            ));
         }
         let mut actions = r.actions;
         if actions.is_empty()
@@ -442,7 +488,15 @@ impl From<RuleRepr> for Rule {
         {
             actions.push(action);
         }
-        Self { name: r.name, conditions, any: r.any, actions, account: r.account, enabled: r.enabled, stop: r.stop }
+        Self {
+            name: r.name,
+            conditions,
+            any: r.any,
+            actions,
+            account: r.account,
+            enabled: r.enabled,
+            stop: r.stop,
+        }
     }
 }
 
@@ -494,7 +548,11 @@ impl Rule {
     }
     /// Its conditions in words, joined by "and" or "or".
     pub fn describe_conditions(&self) -> String {
-        let join = if self.any { t!("manage-organize-or") } else { t!("manage-organize-and") };
+        let join = if self.any {
+            t!("manage-organize-or")
+        } else {
+            t!("manage-organize-and")
+        };
         self.conditions
             .iter()
             .map(Condition::describe)
@@ -503,11 +561,19 @@ impl Rule {
     }
     /// Its actions in words, in order.
     pub fn describe_actions(&self) -> String {
-        self.actions.iter().map(RuleAction::label).collect::<Vec<_>>().join(", ")
+        self.actions
+            .iter()
+            .map(RuleAction::label)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
     /// The whole rule in words.
     pub fn describe(&self) -> String {
-        t!("manage-organize-rule", conditions = self.describe_conditions(), actions = self.describe_actions())
+        t!(
+            "manage-organize-rule",
+            conditions = self.describe_conditions(),
+            actions = self.describe_actions()
+        )
     }
     pub fn wants_category(&self) -> bool {
         self.enabled && self.conditions.iter().any(Condition::wants_category)
@@ -632,7 +698,9 @@ impl Organizing {
                 }
                 moved = true;
             }
-            let Some(change) = action.change() else { continue };
+            let Some(change) = action.change() else {
+                continue;
+            };
             if !changes.contains(&change) {
                 changes.push(change);
             }
@@ -650,7 +718,12 @@ impl Organizing {
     /// `arriving`), gathered into one request per change, marks before
     /// moves (after which messages have new identities). Changes already
     /// made (read mail marked read, mail starred already) are left out.
-    pub fn grouped_changes(&self, mail: &[Mail], arriving: bool, facts: &Facts) -> Vec<(Change, Vec<Mail>)> {
+    pub fn grouped_changes(
+        &self,
+        mail: &[Mail],
+        arriving: bool,
+        facts: &Facts,
+    ) -> Vec<(Change, Vec<Mail>)> {
         let mut groups: Vec<(Change, Vec<Mail>)> = Vec::new();
         for m in mail {
             for change in self.changes(m, arriving, facts) {
@@ -703,6 +776,9 @@ pub struct BackendFacts<'a> {
     backend: &'a Backend,
     sorting: Option<(super::categories::Categorizing, super::categories::Known)>,
     headers: bool,
+    /// The last message's header section, read once for all the rules
+    /// that ask about it.
+    head: std::cell::RefCell<Option<(String, Option<Vec<u8>>)>>,
 }
 impl<'a> BackendFacts<'a> {
     pub fn new(backend: &'a Backend, org: &Organizing, accounts: &[Account]) -> Self {
@@ -712,7 +788,12 @@ impl<'a> BackendFacts<'a> {
                 super::categories::Known::load(backend, accounts),
             )
         });
-        Self { backend, sorting, headers: org.wants_headers() }
+        Self {
+            backend,
+            sorting,
+            headers: org.wants_headers(),
+            head: Default::default(),
+        }
     }
     fn category(&self, m: &Mail) -> Category {
         match &self.sorting {
@@ -729,14 +810,28 @@ impl<'a> BackendFacts<'a> {
         if !self.headers {
             return None;
         }
-        let raw = self.backend.store.raw(&m.id).ok().flatten()?;
-        header_in(&raw, name)
+        let mut head = self.head.borrow_mut();
+        if head.as_ref().is_none_or(|(id, _)| *id != m.id) {
+            // Only the start of the source, where headers are: the whole
+            // (up to hundreds of megabytes) was inflated for each rule.
+            let read = self
+                .backend
+                .store
+                .raw_head(&m.id, 256 * 1024)
+                .ok()
+                .flatten();
+            *head = Some((m.id.clone(), read));
+        }
+        header_in(head.as_ref()?.1.as_deref()?, name)
     }
     /// Runs `f` with these as rules' `Facts`.
     pub fn with<T>(&self, f: impl FnOnce(&Facts) -> T) -> T {
         let category = |m: &Mail| self.category(m);
         let header = |m: &Mail, name: &str| self.header(m, name);
-        f(&Facts { category: Some(&category), header: Some(&header) })
+        f(&Facts {
+            category: Some(&category),
+            header: Some(&header),
+        })
     }
 }
 
@@ -750,7 +845,11 @@ pub fn header_in(raw: &[u8], name: &str) -> Option<String> {
 
 /// Makes `groups` (`Organizing::grouped_changes`) on account `a`'s server
 /// and in the cache. Every group is tried; the first failure is returned.
-pub fn apply_changes(backend: &Backend, a: &Account, groups: Vec<(Change, Vec<Mail>)>) -> anyhow::Result<()> {
+pub fn apply_changes(
+    backend: &Backend,
+    a: &Account,
+    groups: Vec<(Change, Vec<Mail>)>,
+) -> anyhow::Result<()> {
     let mut failed = None;
     for (change, mails) in groups {
         let mails: Vec<Mail> = mails.into_iter().filter(|m| m.account == a.id).collect();
@@ -878,7 +977,11 @@ mod tests {
     fn rules_mark_before_they_move() {
         let o = Organizing {
             rules: vec![
-                Rule::simple(RuleField::Subject, "invoice", RuleAction::MoveTo("Bills".into())),
+                Rule::simple(
+                    RuleField::Subject,
+                    "invoice",
+                    RuleAction::MoveTo("Bills".into()),
+                ),
                 Rule::simple(RuleField::From, "shop", RuleAction::Star),
             ],
             ..Organizing::default()
@@ -924,7 +1027,14 @@ mod tests {
     fn older_rules_read_as_one_condition_and_one_action() {
         let old = r#"{"field":"subject","contains":"Invoice","action":{"move_to":"Bills"},"account":"","enabled":true}"#;
         let rule: Rule = serde_json::from_str(old).unwrap();
-        assert_eq!(rule, Rule::simple(RuleField::Subject, "Invoice", RuleAction::MoveTo("Bills".into())));
+        assert_eq!(
+            rule,
+            Rule::simple(
+                RuleField::Subject,
+                "Invoice",
+                RuleAction::MoveTo("Bills".into())
+            )
+        );
         // Saved again in the newer shape, and read back the same.
         let json = serde_json::to_string(&rule).unwrap();
         assert!(json.contains("conditions") && !json.contains("contains\":\"Invoice"));
@@ -941,30 +1051,66 @@ mod tests {
         big.unread = true;
         let mut rule = Rule {
             conditions: vec![
-                Condition { field: RuleField::From, op: RuleOp::EndsWith, value: "@shop.test".into(), ..Condition::default() },
-                Condition { field: RuleField::Subject, op: RuleOp::Regex, value: r"invoice #\d+".into(), ..Condition::default() },
-                Condition { field: RuleField::Size, op: RuleOp::Over, value: "500".into(), ..Condition::default() },
-                Condition { field: RuleField::Attachment, ..Condition::default() },
+                Condition {
+                    field: RuleField::From,
+                    op: RuleOp::EndsWith,
+                    value: "@shop.test".into(),
+                    ..Condition::default()
+                },
+                Condition {
+                    field: RuleField::Subject,
+                    op: RuleOp::Regex,
+                    value: r"invoice #\d+".into(),
+                    ..Condition::default()
+                },
+                Condition {
+                    field: RuleField::Size,
+                    op: RuleOp::Over,
+                    value: "500".into(),
+                    ..Condition::default()
+                },
+                Condition {
+                    field: RuleField::Attachment,
+                    ..Condition::default()
+                },
             ],
-            actions: vec![RuleAction::Label("Bills".into()), RuleAction::MarkRead, RuleAction::Archive],
+            actions: vec![
+                RuleAction::Label("Bills".into()),
+                RuleAction::MarkRead,
+                RuleAction::Archive,
+            ],
             enabled: true,
             ..Rule::default()
         };
         assert_eq!(rule.problem(), None);
-        let o = Organizing { rules: vec![rule.clone()], ..Organizing::default() };
+        let o = Organizing {
+            rules: vec![rule.clone()],
+            ..Organizing::default()
+        };
         assert_eq!(
             o.arrival_changes(&big),
-            vec![Change::Label("Bills".into(), true), Change::Read(true), Change::Move(Folder::Archive)]
+            vec![
+                Change::Label("Bills".into(), true),
+                Change::Read(true),
+                Change::Move(Folder::Archive)
+            ]
         );
         // All must hold…
-        let small = Mail { size: 10 * 1024, ..big.clone() };
+        let small = Mail {
+            size: 10 * 1024,
+            ..big.clone()
+        };
         assert!(!rule.matches(&small));
         // …or one, with `any`.
         rule.any = true;
         assert!(rule.matches(&small));
         assert!(!rule.matches(&mail("2", "x@other.test", "hello", "")));
         // Negated: without attachments.
-        let none = Condition { field: RuleField::Attachment, negate: true, ..Condition::default() };
+        let none = Condition {
+            field: RuleField::Attachment,
+            negate: true,
+            ..Condition::default()
+        };
         assert!(none.holds(&mail("3", "a@b.test", "s", ""), &Facts::default()));
         assert!(!none.holds(&big, &Facts::default()));
         assert!(rule.describe().contains("Bills"));
@@ -980,23 +1126,59 @@ mod tests {
             value: "campaign".into(),
             ..Condition::default()
         };
-        assert!(!header.holds(&m, &Facts::default()), "not downloaded: no header");
-        let lookup = |_: &Mail, name: &str| (name == "x-mailer").then(|| "Campaign Monitor".to_owned());
-        assert!(header.holds(&m, &Facts { header: Some(&lookup), ..Facts::default() }));
-        let category = Condition { field: RuleField::Category, op: RuleOp::Is, value: "promotions".into(), ..Condition::default() };
+        assert!(
+            !header.holds(&m, &Facts::default()),
+            "not downloaded: no header"
+        );
+        let lookup =
+            |_: &Mail, name: &str| (name == "x-mailer").then(|| "Campaign Monitor".to_owned());
+        assert!(header.holds(
+            &m,
+            &Facts {
+                header: Some(&lookup),
+                ..Facts::default()
+            }
+        ));
+        let category = Condition {
+            field: RuleField::Category,
+            op: RuleOp::Is,
+            value: "promotions".into(),
+            ..Condition::default()
+        };
         assert!(!category.holds(&m, &Facts::default()));
         let promo = |_: &Mail| Category::Promotions;
-        assert!(category.holds(&m, &Facts { category: Some(&promo), ..Facts::default() }));
+        assert!(category.holds(
+            &m,
+            &Facts {
+                category: Some(&promo),
+                ..Facts::default()
+            }
+        ));
         let o = Organizing {
-            rules: vec![Rule { conditions: vec![category], actions: vec![RuleAction::Silence], enabled: true, ..Rule::default() }],
+            rules: vec![Rule {
+                conditions: vec![category],
+                actions: vec![RuleAction::Silence],
+                enabled: true,
+                ..Rule::default()
+            }],
             ..Organizing::default()
         };
         assert!(o.wants_category());
-        let facts = Facts { category: Some(&promo), ..Facts::default() };
+        let facts = Facts {
+            category: Some(&promo),
+            ..Facts::default()
+        };
         assert!(o.silenced_with(&m, &facts));
-        assert!(o.changes(&m, true, &facts).is_empty(), "silence changes nothing on the server");
+        assert!(
+            o.changes(&m, true, &facts).is_empty(),
+            "silence changes nothing on the server"
+        );
         assert_eq!(
-            header_in(b"From: a@b.test\r\nX-Mailer: Campaign\r\n Monitor\r\n\r\nbody", "x-mailer").as_deref(),
+            header_in(
+                b"From: a@b.test\r\nX-Mailer: Campaign\r\n Monitor\r\n\r\nbody",
+                "x-mailer"
+            )
+            .as_deref(),
             Some("Campaign Monitor")
         );
     }
@@ -1006,19 +1188,35 @@ mod tests {
         let m = mail("1", "news@shop.test", "Sale", "");
         let mut o = Organizing {
             rules: vec![
-                Rule { stop: true, ..Rule::simple(RuleField::From, "shop", RuleAction::MoveTo("Shops".into())) },
+                Rule {
+                    stop: true,
+                    ..Rule::simple(RuleField::From, "shop", RuleAction::MoveTo("Shops".into()))
+                },
                 Rule::simple(RuleField::Subject, "sale", RuleAction::Star),
             ],
             ..Organizing::default()
         };
         assert_eq!(o.arrival_changes(&m), vec![Change::MoveTo("Shops".into())]);
         o.rules[0].stop = false;
-        o.rules.push(Rule::simple(RuleField::Anywhere, "sale", RuleAction::Trash));
-        assert_eq!(o.arrival_changes(&m), vec![Change::Star(true), Change::MoveTo("Shops".into())]);
-        let two = Rule { actions: vec![RuleAction::Archive, RuleAction::Trash], ..Rule::simple(RuleField::From, "x", RuleAction::Star) };
+        o.rules
+            .push(Rule::simple(RuleField::Anywhere, "sale", RuleAction::Trash));
+        assert_eq!(
+            o.arrival_changes(&m),
+            vec![Change::Star(true), Change::MoveTo("Shops".into())]
+        );
+        let two = Rule {
+            actions: vec![RuleAction::Archive, RuleAction::Trash],
+            ..Rule::simple(RuleField::From, "x", RuleAction::Star)
+        };
         assert!(two.problem().is_some());
         let bad = Rule::simple(RuleField::Subject, "(", RuleAction::Star);
-        let bad = Rule { conditions: vec![Condition { op: RuleOp::Regex, ..bad.conditions[0].clone() }], ..bad };
+        let bad = Rule {
+            conditions: vec![Condition {
+                op: RuleOp::Regex,
+                ..bad.conditions[0].clone()
+            }],
+            ..bad
+        };
         assert!(bad.problem().is_some());
         assert!(!bad.matches(&m));
     }

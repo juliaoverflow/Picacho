@@ -24,7 +24,9 @@ impl Backend {
     /// many went back.
     pub fn undo_move(&self, a: &Account, moved: &[Moved]) -> Result<usize> {
         ensure!(
-            moved.iter().all(|m| m.before.account == a.id && m.change.moves()),
+            moved
+                .iter()
+                .all(|m| m.before.account == a.id && m.change.moves()),
             t!("manage-undo-only-moves-of-this-accounts-mail")
         );
         if moved.is_empty() {
@@ -36,7 +38,11 @@ impl Backend {
             self.store.commit_changes(&before, false)?;
             return Ok(before.len());
         }
-        if matches!(a.provider, Provider::Proton | Provider::Jmap | Provider::Ews) || a.native_api() {
+        if matches!(
+            a.provider,
+            Provider::Proton | Provider::Jmap | Provider::Ews
+        ) || a.native_api()
+        {
             return self.undo_by_id(a, moved);
         }
         let lock = self.account_lock(&a.id);
@@ -105,7 +111,8 @@ impl Backend {
                     && state.validity == selected.validity
                 {
                     state.exists = state.exists.saturating_sub(uids.len() as u32);
-                    self.store.save_mailbox_state(&a.id, &target, Some(&state))?;
+                    self.store
+                        .save_mailbox_state(&a.id, &target, Some(&state))?;
                 }
                 back += 1;
             }
@@ -127,7 +134,9 @@ impl Backend {
                 // An Exchange item's id changed as it moved.
                 self.ews_current(a, &m.before)
             } else {
-                self.store.message(&m.before.id)?.unwrap_or_else(|| m.before.clone())
+                self.store
+                    .message(&m.before.id)?
+                    .unwrap_or_else(|| m.before.clone())
             };
             if home.moved_already(&now) {
                 continue;

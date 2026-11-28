@@ -12,8 +12,8 @@
 //! takes the newer time. Messages are found again by their Message-ID (or
 //! their ids, which every computer shares): their UIDs change when they
 //! move. One moved out of Snoozed by hand is simply forgotten.
-use super::*;
 use super::shared::{GONE_FOR_MS, Gone, ListKind, Stampable, Stamped, now_ms};
+use super::*;
 
 /// The folder snoozed mail waits in, inside `PARENT`.
 pub const FOLDER: &str = "Snoozed";
@@ -67,7 +67,10 @@ fn snooze_state_key(account: &str) -> String {
     format!("snoozed_synced:{account}")
 }
 fn load_snooze_list(b: &Backend, account: &str) -> Stamped<Snoozed> {
-    let mut list = Stamped { entries: b.snoozed(account), gone: b.snoozed_gone(account) };
+    let mut list = Stamped {
+        entries: b.snoozed(account),
+        gone: b.snoozed_gone(account),
+    };
     list.normalize();
     list
 }
@@ -141,7 +144,8 @@ impl Backend {
         if gone.is_empty() {
             self.store.remove_preference(&key)
         } else {
-            self.store.set_preference(&key, &serde_json::to_string(gone)?)
+            self.store
+                .set_preference(&key, &serde_json::to_string(gone)?)
         }
     }
     /// Shares the snoozed messages with the account's server, merging in
@@ -176,16 +180,23 @@ impl Backend {
         let mut list = list.to_vec();
         for s in &mut list {
             s.changed = match before.iter().find(|b| b.message_id == s.message_id) {
-                Some(b) if b.until == s.until && b.folder == s.folder && b.ids == s.ids => b.changed,
+                Some(b) if b.until == s.until && b.folder == s.folder && b.ids == s.ids => {
+                    b.changed
+                }
                 _ => now,
             };
         }
         let mut gone = self.snoozed_gone(account);
-        gone.retain(|g| g.at > now - GONE_FOR_MS && !list.iter().any(|s| s.message_id == g.message_id));
+        gone.retain(|g| {
+            g.at > now - GONE_FOR_MS && !list.iter().any(|s| s.message_id == g.message_id)
+        });
         for b in &before {
             if !list.iter().any(|s| s.message_id == b.message_id) {
                 gone.retain(|g| g.message_id != b.message_id);
-                gone.push(Gone { message_id: b.message_id.clone(), at: now });
+                gone.push(Gone {
+                    message_id: b.message_id.clone(),
+                    at: now,
+                });
             }
         }
         self.store_snoozed(account, &list, &gone)?;
@@ -201,7 +212,9 @@ impl Backend {
                     at: chrono::Utc::now().timestamp(),
                     remote: !shared.is_empty(),
                 };
-                let _ = self.store.set_preference(&snooze_state_key(account), &serde_json::to_string(&state)?);
+                let _ = self
+                    .store
+                    .set_preference(&snooze_state_key(account), &serde_json::to_string(&state)?);
             }
         }
         Ok(())
@@ -223,7 +236,12 @@ impl Backend {
     /// The account's Snoozed folder, made (and subscribed to) if missing.
     /// Picacho's own folder on an IMAP server: the one there, or (with
     /// `create`) a new one; `None` when there is none and none was made.
-    pub(super) fn picacho_folder(&self, c: &mut Connection, a: &Account, create: bool) -> Result<Option<String>> {
+    pub(super) fn picacho_folder(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        create: bool,
+    ) -> Result<Option<String>> {
         let names = c.names(true)?.to_vec();
         if let Some(found) = top_folder(&names, a, PARENT) {
             return Ok(Some(found));
@@ -296,7 +314,10 @@ impl Backend {
             until > chrono::Utc::now().timestamp(),
             t!("manage-snooze-choose-a-time-in-the-future")
         );
-        ensure!(!mails.is_empty(), t!("manage-snooze-choose-messages-to-snooze"));
+        ensure!(
+            !mails.is_empty(),
+            t!("manage-snooze-choose-messages-to-snooze")
+        );
         ensure!(
             mails.iter().all(|m| m.account == a.id),
             t!("manage-snooze-message-belongs-to-another-account")
@@ -615,7 +636,11 @@ impl Backend {
         for m in current {
             list.retain(|s| s.message_id != m.message_id);
             // Where it is now (an Exchange item's id changes as it moves).
-            let now = if a.ews() { self.ews_current(a, m) } else { m.clone() };
+            let now = if a.ews() {
+                self.ews_current(a, m)
+            } else {
+                m.clone()
+            };
             let id = if a.gmail_api() {
                 super::gmail::gmail_id(a, &now).map(str::to_owned)
             } else if a.ews() {
@@ -640,8 +665,10 @@ impl Backend {
     /// time has come.
     fn wake_due_api(&self, a: &Account) -> Result<Vec<Snoozed>> {
         let now = chrono::Utc::now().timestamp();
-        let (due, waiting): (Vec<Snoozed>, Vec<Snoozed>) =
-            self.snoozed(&a.id).into_iter().partition(|s| s.until <= now);
+        let (due, waiting): (Vec<Snoozed>, Vec<Snoozed>) = self
+            .snoozed(&a.id)
+            .into_iter()
+            .partition(|s| s.until <= now);
         if due.is_empty() {
             return Ok(vec![]);
         }
@@ -681,7 +708,10 @@ impl Backend {
         if a.ews() {
             // Read first: the move gives them new ids.
             self.change_ews(a, &still, &Change::Read(false))?;
-            let still: Vec<Mail> = still.into_iter().map(|m| Mail { unread: true, ..m }).collect();
+            let still: Vec<Mail> = still
+                .into_iter()
+                .map(|m| Mail { unread: true, ..m })
+                .collect();
             self.change_ews(a, &still, &Change::Move(Folder::Inbox))?;
             return Ok(true);
         }
@@ -864,7 +894,11 @@ impl Backend {
         if uids.is_empty() {
             return Ok(false);
         }
-        let set = if saved && ext.moves { "$".to_owned() } else { uid_ranges(&uids) };
+        let set = if saved && ext.moves {
+            "$".to_owned()
+        } else {
+            uid_ranges(&uids)
+        };
         c.require_writable(t!("manage-snooze-move-snoozed-mail-back"))?;
         c.session.uid_store(&set, "-FLAGS.SILENT (\\Seen)")?;
         let inbox = c.mailbox("INBOX")?;
@@ -968,7 +1002,11 @@ mod sharing_tests {
         let dir = std::env::temp_dir().join(format!("picacho-snooze-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(crate::manage::store::Store::open(&dir)?));
         let now = chrono::Utc::now().timestamp();
-        b.save_snoozed(None, "acct", &[snoozed("<a@x>", now + 60), snoozed("<b@x>", now + 60)])?;
+        b.save_snoozed(
+            None,
+            "acct",
+            &[snoozed("<a@x>", now + 60), snoozed("<b@x>", now + 60)],
+        )?;
         let first = b.snoozed("acct");
         assert!(first.iter().all(|s| s.changed > 0));
         // Unchanged: its date stays; snoozed again until later: dated anew.
@@ -981,14 +1019,25 @@ mod sharing_tests {
         assert!(second[1].changed > first[1].changed);
         // Woken: gone, and remembered as such.
         b.save_snoozed(None, "acct", &second[1..])?;
-        let gone: Vec<String> = b.snoozed_gone("acct").into_iter().map(|g| g.message_id).collect();
+        let gone: Vec<String> = b
+            .snoozed_gone("acct")
+            .into_iter()
+            .map(|g| g.message_id)
+            .collect();
         assert_eq!(gone, ["<a@x>"]);
         // Snoozed again: no longer gone.
         b.save_snoozed(None, "acct", &[snoozed("<a@x>", now + 60)])?;
-        let gone: Vec<String> = b.snoozed_gone("acct").into_iter().map(|g| g.message_id).collect();
+        let gone: Vec<String> = b
+            .snoozed_gone("acct")
+            .into_iter()
+            .map(|g| g.message_id)
+            .collect();
         assert_eq!(gone, ["<b@x>"]);
         // A list written by an earlier version (no dates) still reads.
-        b.store.set_preference("snoozed:old", r#"[{"message_id":"<o@x>","subject":"","sender":"","until":1,"folder":"S"}]"#)?;
+        b.store.set_preference(
+            "snoozed:old",
+            r#"[{"message_id":"<o@x>","subject":"","sender":"","until":1,"folder":"S"}]"#,
+        )?;
         assert_eq!(b.snoozed("old")[0].changed, 0);
         drop(b);
         let _ = std::fs::remove_dir_all(dir);

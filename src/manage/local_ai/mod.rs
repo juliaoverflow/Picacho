@@ -301,6 +301,11 @@ impl Model {
     /// keeps it (compiled for Core ML on macOS). `received` counts the bytes
     /// downloaded so far. Blocks; run off the main thread.
     pub fn install(&self, store: &Store, received: &AtomicU64) -> Result<()> {
+        let installed = self.install_now(store, received);
+        changed_on_disk();
+        installed
+    }
+    fn install_now(&self, store: &Store, received: &AtomicU64) -> Result<()> {
         let bytes = match std::env::var("PICACHO_MODELS_URL") {
             Ok(base) => {
                 let url = format!("{}/{}", base.trim_end_matches('/'), self.file);
@@ -342,7 +347,12 @@ impl Model {
     fn read_local(&self, received: &AtomicU64) -> Result<Vec<u8>> {
         let path = local_dir(self).join(self.file);
         let bytes = std::fs::read(&path).with_context(|| {
-            t!("manage-local-ai-the-isnt-published-yet-and-isnt", model = self.label.to_lowercase(), path = path.display(), id = self.id)
+            t!(
+                "manage-local-ai-the-isnt-published-yet-and-isnt",
+                model = self.label.to_lowercase(),
+                path = path.display(),
+                id = self.id
+            )
         })?;
         received.store(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(bytes)
@@ -377,7 +387,10 @@ impl Model {
     /// The installed model, ready to score.
     pub fn load(&self, store: &Store) -> Result<Box<dyn runtime::Scorer>> {
         let path = self.path(store);
-        ensure!(path.exists(), t!("manage-local-ai-isnt-installed", label = self.label));
+        ensure!(
+            path.exists(),
+            t!("manage-local-ai-isnt-installed", label = self.label)
+        );
         #[cfg(target_os = "macos")]
         let scorer: Box<dyn runtime::Scorer> = Box::new(
             coreml::CoreMlModel::load(&path, self.dim)
@@ -386,7 +399,10 @@ impl Model {
         #[cfg(not(target_os = "macos"))]
         let scorer: Box<dyn runtime::Scorer> = {
             let model = runtime::NativeModel::load(&path)?;
-            ensure!(model.threshold.is_finite(), t!("manage-local-ai-the-model-has-no-threshold"));
+            ensure!(
+                model.threshold.is_finite(),
+                t!("manage-local-ai-the-model-has-no-threshold")
+            );
             Box::new(model)
         };
         Ok(scorer)
@@ -395,7 +411,10 @@ impl Model {
     /// The installed labeller (a `Kind::Tagger` model).
     pub fn load_tagger(&self, store: &Store) -> Result<runtime::NativeTagger> {
         let path = self.path(store);
-        ensure!(path.exists(), t!("manage-local-ai-isnt-installed", label = self.label));
+        ensure!(
+            path.exists(),
+            t!("manage-local-ai-isnt-installed", label = self.label)
+        );
         runtime::NativeTagger::load(&path)
     }
 
@@ -406,6 +425,7 @@ impl Model {
 
     /// Deletes the model from this computer.
     pub fn remove(&self, store: &Store) -> Result<()> {
+        changed_on_disk();
         let path = self.path(store);
         if path.is_dir() {
             std::fs::remove_dir_all(&path)
@@ -451,6 +471,7 @@ pub fn when_parser(store: &Store) -> Result<when::Parser> {
 /// (an `otp-v1.bin` once a later one is used), or a download that never
 /// finished.
 pub fn remove_stale(store: &Store) -> Result<()> {
+    changed_on_disk();
     let Ok(entries) = std::fs::read_dir(models_dir(store)) else {
         return Ok(());
     };
@@ -473,12 +494,69 @@ pub fn remove_stale(store: &Store) -> Result<()> {
 
 /// Deletes every installed model.
 pub fn remove_all(store: &Store) -> Result<()> {
+    changed_on_disk();
     let dir = models_dir(store);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)
             .with_context(|| t!("manage-local-ai-couldnt-delete-2", dir = dir.display()))?;
     }
     Ok(())
+}
+
+/// Raised whenever Picacho installs or deletes models (`on_disk`).
+static DISK_CHANGES: AtomicU64 = AtomicU64::new(0);
+fn changed_on_disk() {
+    DISK_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// What's installed, as `on_disk` found it.
+#[derive(Clone, Debug, Default)]
+pub struct OnDisk {
+    /// The space the installed models take, in bytes.
+    pub total: u64,
+    /// The installed models' ids, and the space each takes.
+    pub installed: Vec<(&'static str, u64)>,
+}
+impl OnDisk {
+    pub fn has(&self, model: &Model) -> bool {
+        self.installed.iter().any(|(id, _)| *id == model.id)
+    }
+    /// The space `model` takes, 0 when it isn't installed.
+    pub fn size(&self, model: &Model) -> u64 {
+        self.installed
+            .iter()
+            .find(|(id, _)| *id == model.id)
+            .map_or(0, |(_, size)| *size)
+    }
+}
+
+/// What models are installed, and the space they take, for Settings, which
+/// draws often (each tick of a download's progress): looked for on disk
+/// again only once Picacho installed or deleted one, or a second later
+/// (one placed by hand), not walking the folder on every frame.
+pub fn on_disk(store: &Store) -> OnDisk {
+    type Seen = (PathBuf, u64, std::time::Instant, OnDisk);
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let dir = models_dir(store);
+    let generation = DISK_CHANGES.load(std::sync::atomic::Ordering::Acquire);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((d, g, at, found)) = seen.as_ref()
+        && *d == dir
+        && *g == generation
+        && at.elapsed() < std::time::Duration::from_secs(1)
+    {
+        return found.clone();
+    }
+    let found = OnDisk {
+        total: installed_size(store),
+        installed: MODELS
+            .iter()
+            .filter(|m| m.is_installed(store))
+            .map(|m| (m.id, m.installed_size(store)))
+            .collect(),
+    };
+    *seen = Some((dir, generation, std::time::Instant::now(), found.clone()));
+    found
 }
 
 /// The space the installed models take, in bytes.
@@ -570,7 +648,14 @@ mod tests {
     fn the_published_models_are_the_ones_the_app_expects() {
         // The files on Hugging Face (or just trained) match the sizes and
         // digests here; `test_model` checks both, downloading if needed.
-        for model in [OTP_NATIVE, OTP_COREML, WHEN, PARCEL_NATIVE, PARCEL_COREML, CATEGORIES] {
+        for model in [
+            OTP_NATIVE,
+            OTP_COREML,
+            WHEN,
+            PARCEL_NATIVE,
+            PARCEL_COREML,
+            CATEGORIES,
+        ] {
             let bytes = std::fs::read(test_model(model.file)).unwrap();
             assert_eq!(hex(&Sha256::digest(&bytes)), model.sha256, "{}", model.file);
             assert_eq!(bytes.len() as u64, model.size, "{}", model.file);

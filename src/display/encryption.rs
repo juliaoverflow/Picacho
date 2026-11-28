@@ -36,8 +36,14 @@ impl KeyExpiry {
 /// The signers the message details list one by one: an S/MIME message's,
 /// when it has more than one (RFC 5652 §5.1); with one, the signature
 /// line says it all.
-pub(super) fn listed_signers(verdict: &crate::manage::smime::Verdict) -> Vec<crate::manage::smime::Signer> {
-    if verdict.signers.len() > 1 { verdict.signers.clone() } else { Vec::new() }
+pub(super) fn listed_signers(
+    verdict: &crate::manage::smime::Verdict,
+) -> Vec<crate::manage::smime::Signer> {
+    if verdict.signers.len() > 1 {
+        verdict.signers.clone()
+    } else {
+        Vec::new()
+    }
 }
 
 /// One signer's result, as the message details list it, and whether it is
@@ -46,9 +52,18 @@ fn signer_result_label(result: crate::manage::smime::SignerResult) -> (&'static 
     use crate::manage::smime::SignerResult;
     match result {
         SignerResult::Good => (t!("encryption-good"), true),
-        SignerResult::Untrusted => (t!("encryption-untrusted-no-trusted-authority-vouches-for"), false),
-        SignerResult::Unverified => (t!("encryption-unverified-the-message-doesnt-include-the"), false),
-        SignerResult::Revoked => (t!("encryption-revoked-the-certificate-was-withdrawn"), false),
+        SignerResult::Untrusted => (
+            t!("encryption-untrusted-no-trusted-authority-vouches-for"),
+            false,
+        ),
+        SignerResult::Unverified => (
+            t!("encryption-unverified-the-message-doesnt-include-the"),
+            false,
+        ),
+        SignerResult::Revoked => (
+            t!("encryption-revoked-the-certificate-was-withdrawn"),
+            false,
+        ),
         SignerResult::Bad => (t!("encryption-bad-the-signature-doesnt-match"), false),
     }
 }
@@ -244,11 +259,11 @@ impl MailApp {
                 .flex_col()
                 .gap_2()
                 .max_w(px(420.))
-                .child(
-                    div()
-                        .id("openpgp-passphrase")
-                        .child(field(Input::new(&self.key_passphrase), c, false)),
-                )
+                .child(div().id("openpgp-passphrase").child(field(
+                    Input::new(&self.key_passphrase),
+                    c,
+                    false,
+                )))
                 .child(
                     div()
                         .flex()
@@ -262,14 +277,18 @@ impl MailApp {
                                 .flex_shrink_0()
                                 .child(t!("encryption-new-and-renewed-keys-expire")),
                         )
-                        .child(self.segmented(
-                            "openpgp-expiry",
-                            KeyExpiry::CHOICES
-                                .into_iter()
-                                .map(|e| (e.label(), Action::SetKeyExpiry(e), self.key_expiry == e))
-                                .collect(),
-                            cx,
-                        )),
+                        .child(
+                            self.segmented(
+                                "openpgp-expiry",
+                                KeyExpiry::CHOICES
+                                    .into_iter()
+                                    .map(|e| {
+                                        (e.label(), Action::SetKeyExpiry(e), self.key_expiry == e)
+                                    })
+                                    .collect(),
+                                cx,
+                            ),
+                        ),
                 )
                 .child(self.key_version_choice(cx))
                 .child(
@@ -338,12 +357,11 @@ impl MailApp {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .w(px(260.))
-                                .max_w_full()
-                                .child(field(Input::new(&self.find.hkp_server), c, false)),
-                        )
+                        .child(div().w(px(260.)).max_w_full().child(field(
+                            Input::new(&self.find.hkp_server),
+                            c,
+                            false,
+                        )))
                         .child(self.button(
                             "openpgp-publish-custom-hkp",
                             t!("encryption-publish-on-keyserver"),
@@ -361,16 +379,19 @@ impl MailApp {
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .child(
-                    div()
-                        .w(px(220.))
-                        .max_w_full()
-                        .child(field(Input::new(&self.key_lookup), c, self.key_busy)),
-                )
+                .child(div().w(px(220.)).max_w_full().child(field(
+                    Input::new(&self.key_lookup),
+                    c,
+                    self.key_busy,
+                )))
                 .child(
                     self.button(
                         "openpgp-find",
-                        if self.key_busy { t!("encryption-looking") } else { t!("encryption-find-key") },
+                        if self.key_busy {
+                            t!("encryption-looking")
+                        } else {
+                            t!("encryption-find-key")
+                        },
                         "search",
                         Action::FindKey,
                         false,
@@ -383,16 +404,21 @@ impl MailApp {
             .row(add_keys)
             .when(ring.has_own(), |rows| rows.row(share))
             // Autocrypt 1.1 §2.2: prefer-encrypt per account, off by default.
-            .rows(self.accounts.iter().filter(|a| ring.own_public(&a.email).is_some()).map(|a| {
-                self.switch_setting(
-                    &t!("encryption-ask-for-encrypted-replies", email = a.email),
-                    "",
-                    format!("autocrypt-mutual-{}", a.id),
-                    ring.prefers_mutual(&a.email),
-                    Action::ToggleAutocryptMutual(a.email.clone()),
-                    cx,
-                )
-            }))
+            .rows(
+                self.accounts
+                    .iter()
+                    .filter(|a| ring.own_public(&a.email).is_some())
+                    .map(|a| {
+                        self.switch_setting(
+                            &t!("encryption-ask-for-encrypted-replies", email = a.email),
+                            "",
+                            format!("autocrypt-mutual-{}", a.id),
+                            ring.prefers_mutual(&a.email),
+                            Action::ToggleAutocryptMutual(a.email.clone()),
+                            cx,
+                        )
+                    }),
+            )
             .row(find);
         let smime = Rows::new()
             .row(self.setting_row(
@@ -473,7 +499,11 @@ impl MailApp {
                     .items_center()
                     .gap_1()
                     .min_w_0()
-                    .child(icon_el(if good { "lock" } else { "warning" }, 12., if good { 0x1e8e3e } else { c.danger }))
+                    .child(icon_el(
+                        if good { "lock" } else { "warning" },
+                        12.,
+                        if good { 0x1e8e3e } else { c.danger },
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -481,7 +511,13 @@ impl MailApp {
                             .text_color(rgb(c.text))
                             .child(signer.address.clone()),
                     )
-                    .child(div().min_w_0().truncate().text_color(rgb(c.muted)).child(result))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(c.muted))
+                            .child(result),
+                    )
             }))
             .into_any_element()
     }
@@ -489,7 +525,11 @@ impl MailApp {
     /// Above a certs-only S/MIME message (RFC 8551 §3.6): how many
     /// certificates it carries, that importing them vouches for nothing,
     /// and a button to import them.
-    pub(super) fn carried_certificates_card(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn carried_certificates_card(
+        &self,
+        m: &Mail,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let count = self.backend.smime_verdict(&m.id)?.certificates.len();
         if count == 0 {
             return None;
@@ -510,7 +550,10 @@ impl MailApp {
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
-                .child(div().font_weight(FontWeight::MEDIUM).child(t!("encryption-this-message-carries-certificates", count = count)))
+                .child(div().font_weight(FontWeight::MEDIUM).child(t!(
+                    "encryption-this-message-carries-certificates",
+                    count = count
+                )))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -557,14 +600,21 @@ impl MailApp {
                                 .next_update
                                 .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
                                 .map(|t| t.local(t!("dates-month-day-year")));
-                            let mut facts = vec![t!("encryption-revoked-3", revoked = list.revoked)];
+                            let mut facts =
+                                vec![t!("encryption-revoked-3", revoked = list.revoked)];
                             match (next, stale) {
-                                (Some(d), true) => facts.push(t!("encryption-out-of-date-since-add-a", d = d)),
+                                (Some(d), true) => {
+                                    facts.push(t!("encryption-out-of-date-since-add-a", d = d))
+                                }
                                 (Some(d), false) => facts.push(t!("encryption-next-update", d = d)),
                                 (None, _) => {}
                             }
                             let detail = facts.join(" · ");
-                            let issuer = if list.issuer.is_empty() { t!("encryption-an-unnamed-issuer").to_owned() } else { list.issuer.clone() };
+                            let issuer = if list.issuer.is_empty() {
+                                t!("encryption-an-unnamed-issuer").to_owned()
+                            } else {
+                                list.issuer.clone()
+                            };
                             div()
                                 .id(SharedString::from(format!("smime-crl-{}", list.id)))
                                 .role(Role::ListItem)
@@ -583,7 +633,11 @@ impl MailApp {
                                             div()
                                                 .text_size(px(11.))
                                                 .truncate()
-                                                .text_color(rgb(if stale { c.danger } else { c.muted }))
+                                                .text_color(rgb(if stale {
+                                                    c.danger
+                                                } else {
+                                                    c.muted
+                                                }))
                                                 .child(detail),
                                         ),
                                 )
@@ -641,7 +695,12 @@ impl MailApp {
     /// Above an Autocrypt Setup Message (your key, sent by another of your
     /// mail apps): the setup code to type, and a button to take the key in.
     pub(super) fn setup_message_card(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
-        if !m.subject.trim().eq_ignore_ascii_case("Autocrypt Setup Message") || !m.has_attachments {
+        if !m
+            .subject
+            .trim()
+            .eq_ignore_ascii_case("Autocrypt Setup Message")
+            || !m.has_attachments
+        {
             return None;
         }
         let c = self.colors();
@@ -659,7 +718,11 @@ impl MailApp {
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
-                .child(div().font_weight(FontWeight::MEDIUM).child(t!("encryption-your-encryption-key-from-another-mail")))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(t!("encryption-your-encryption-key-from-another-mail")),
+                )
                 .child(
                     div()
                         .text_size(px(12.))
@@ -670,7 +733,11 @@ impl MailApp {
                     div()
                         .flex()
                         .gap_2()
-                        .child(div().w(px(320.)).child(field(Input::new(&self.key_passphrase), c, false)))
+                        .child(div().w(px(320.)).child(field(
+                            Input::new(&self.key_passphrase),
+                            c,
+                            false,
+                        )))
                         .child(self.button(
                             "autocrypt-setup-import",
                             t!("encryption-import-key"),
@@ -715,7 +782,10 @@ impl MailApp {
                                 for path in &paths {
                                     let text =
                                         std::fs::read_to_string(path).with_context(|| {
-                                            t!("encryption-isnt-an-armored-key-file", path = path.display())
+                                            t!(
+                                                "encryption-isnt-an-armored-key-file",
+                                                path = path.display()
+                                            )
                                         })?;
                                     added += ring.import(&text, &passphrase)?;
                                 }
@@ -723,11 +793,9 @@ impl MailApp {
                                 Ok(added)
                             },
                             |this, result, cx| match result {
-                                Ok(n) => this.notice(
-                                    t!("encryption-imported-keys", n = n),
-                                    false,
-                                    cx,
-                                ),
+                                Ok(n) => {
+                                    this.notice(t!("encryption-imported-keys", n = n), false, cx)
+                                }
                                 Err(e) => this.key_error = Some(format!("{e:#}")),
                             },
                         );
@@ -737,7 +805,8 @@ impl MailApp {
             }
             Action::ImportSetupMessage(id) => {
                 let code = self.key_passphrase.read(cx).value().to_string();
-                self.key_passphrase.update(cx, |i, cx| i.set_text("", w, cx));
+                self.key_passphrase
+                    .update(cx, |i, cx| i.set_text("", w, cx));
                 let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
                     return;
                 };
@@ -753,7 +822,9 @@ impl MailApp {
                         Ok(n)
                     },
                     |this, result, cx| match result {
-                        Ok(_) => this.notice(t!("encryption-your-key-from-the-other-app"), false, cx),
+                        Ok(_) => {
+                            this.notice(t!("encryption-your-key-from-the-other-app"), false, cx)
+                        }
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
                     },
                 );
@@ -780,7 +851,9 @@ impl MailApp {
                         Ok(fp)
                     },
                     |this, result, cx| match result {
-                        Ok(_) => this.notice(t!("encryption-your-new-key-is-ready-save"), false, cx),
+                        Ok(_) => {
+                            this.notice(t!("encryption-your-new-key-is-ready-save"), false, cx)
+                        }
                         Err(e) => this.key_error = Some(format!("{e:#}")),
                     },
                 );
@@ -818,7 +891,11 @@ impl MailApp {
                 {
                     Ok(()) => {
                         self.key_checking = None;
-                        self.notice(t!("encryption-the-fingerprints-match-the-key-is"), false, cx);
+                        self.notice(
+                            t!("encryption-the-fingerprints-match-the-key-is"),
+                            false,
+                            cx,
+                        );
                     }
                     Err(e) => self.key_error = Some(format!("{e:#}")),
                 }
@@ -850,8 +927,7 @@ impl MailApp {
             }
             Action::ExportPublicKeys => {
                 let ring = self.backend.keyring();
-                let picker =
-                    cx.prompt_for_new_path(&self.save_start(), Some("public-key.asc"));
+                let picker = cx.prompt_for_new_path(&self.save_start(), Some("public-key.asc"));
                 cx.spawn(async move |this, cx| {
                     let Ok(Ok(Some(path))) = picker.await else {
                         return;
@@ -874,7 +950,10 @@ impl MailApp {
             Action::SaveRevocationCertificate(fp) => {
                 let ring = self.backend.keyring();
                 // The fingerprint is ASCII hex: its last eight, as a key ID.
-                let short = fp.get(fp.len().saturating_sub(8)..).unwrap_or_default().to_owned();
+                let short = fp
+                    .get(fp.len().saturating_sub(8)..)
+                    .unwrap_or_default()
+                    .to_owned();
                 let picker = cx.prompt_for_new_path(
                     &self.save_start(),
                     Some(&format!("revocation-certificate-{short}.asc")),
@@ -886,10 +965,18 @@ impl MailApp {
                     // RFC 9580 §5.2.3.31: made ahead of time, it gives no
                     // reason ("no reason specified").
                     let result = ring
-                        .revocation_certificate(&fp, crate::manage::openpgp::keys::RevocationReason::Unspecified, "")
+                        .revocation_certificate(
+                            &fp,
+                            crate::manage::openpgp::keys::RevocationReason::Unspecified,
+                            "",
+                        )
                         .and_then(|text| Ok(std::fs::write(&path, text)?));
                     let _ = this.update(cx, |this, cx| match result {
-                        Ok(()) => this.notice(t!("encryption-revocation-certificate-saved-keep-it-somewhere"), false, cx),
+                        Ok(()) => this.notice(
+                            t!("encryption-revocation-certificate-saved-keep-it-somewhere"),
+                            false,
+                            cx,
+                        ),
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
                     });
                 })
@@ -900,8 +987,13 @@ impl MailApp {
                 // A fingerprint (40 or 64 hex digits, spaces allowed): by
                 // HKP, as the key is imported by hand.
                 let hex: String = email.chars().filter(|c| !c.is_whitespace()).collect();
-                let hex = hex.trim_start_matches("0x").trim_start_matches("openpgp4fpr:").to_owned();
-                if (hex.len() == 40 || hex.len() == 64) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                let hex = hex
+                    .trim_start_matches("0x")
+                    .trim_start_matches("openpgp4fpr:")
+                    .to_owned();
+                if (hex.len() == 40 || hex.len() == 64)
+                    && hex.chars().all(|c| c.is_ascii_hexdigit())
+                {
                     self.key_busy = true;
                     self.key_error = None;
                     self.task(
@@ -909,9 +1001,12 @@ impl MailApp {
                         move |b| {
                             let tls = b.tls_connector_pub()?;
                             let data = crate::sync::keys::lookup_fingerprint(&hex, tls)?
-                                .with_context(|| t!("encryption-no-key-with-that-fingerprint-was"))?;
+                                .with_context(|| {
+                                    t!("encryption-no-key-with-that-fingerprint-was")
+                                })?;
                             let mut ring = Keyring::clone(&b.keyring());
-                            let text = String::from_utf8(data).with_context(|| t!("encryption-the-key-found-couldnt-be-read"))?;
+                            let text = String::from_utf8(data)
+                                .with_context(|| t!("encryption-the-key-found-couldnt-be-read"))?;
                             ring.import(&text, "")?;
                             b.set_keyring(ring)?;
                             Ok(t!("encryption-found-the-key-on-keys-openpgp").to_owned())
@@ -937,15 +1032,20 @@ impl MailApp {
                     cx,
                     move |b| {
                         let tls = b.tls_connector_pub()?;
-                        let found = crate::sync::keys::lookup(&email, tls)?
-                            .with_context(|| t!("encryption-no-key-was-found-for", email = email))?;
+                        let found = crate::sync::keys::lookup(&email, tls)?.with_context(|| {
+                            t!("encryption-no-key-was-found-for", email = email)
+                        })?;
                         let mut ring = Keyring::clone(&b.keyring());
                         anyhow::ensure!(
                             ring.add_found_from(&email, &found.0, found.1)?,
                             t!("encryption-you-already-have-a-key-for-2", email = email)
                         );
                         b.set_keyring(ring)?;
-                        Ok(t!("encryption-found-the-key-for-on", email = email, label = found.1.label()))
+                        Ok(t!(
+                            "encryption-found-the-key-for-on",
+                            email = email,
+                            label = found.1.label()
+                        ))
                     },
                     |this, result, cx| {
                         this.key_busy = false;
@@ -1021,8 +1121,10 @@ impl MailApp {
                                 b.smime_verdict(&m.id).unwrap_or_default()
                             }
                         };
-                        let mut certs = crate::manage::smime::Certificates::clone(&b.certificates());
-                        let (imported, skipped) = import_carried_certificates(&mut certs, &verdict.certificates);
+                        let mut certs =
+                            crate::manage::smime::Certificates::clone(&b.certificates());
+                        let (imported, skipped) =
+                            import_carried_certificates(&mut certs, &verdict.certificates);
                         if imported > 0 {
                             b.set_certificates(certs)?;
                         }
@@ -1035,7 +1137,10 @@ impl MailApp {
                                 text = t!(
                                     "encryption-imported-and-left-out",
                                     imported = text,
-                                    left_out = t!("encryption-without-an-email-address-an-authoritys", skipped = skipped)
+                                    left_out = t!(
+                                        "encryption-without-an-email-address-an-authoritys",
+                                        skipped = skipped
+                                    )
                                 );
                             }
                             this.notice(text, imported == 0, cx)
@@ -1063,18 +1168,16 @@ impl MailApp {
                                 let mut added = 0;
                                 for path in &paths {
                                     let data = std::fs::read(path)?;
-                                    added += b
-                                        .add_crl_file(&data)
-                                        .with_context(|| t!("encryption-couldnt-be-added", path = path.display()))?;
+                                    added += b.add_crl_file(&data).with_context(|| {
+                                        t!("encryption-couldnt-be-added", path = path.display())
+                                    })?;
                                 }
                                 Ok(added)
                             },
                             |this, result, cx| match result {
-                                Ok(n) => this.notice(
-                                    t!("encryption-added-revocation", n = n),
-                                    false,
-                                    cx,
-                                ),
+                                Ok(n) => {
+                                    this.notice(t!("encryption-added-revocation", n = n), false, cx)
+                                }
                                 Err(e) => this.key_error = Some(format!("{e:#}")),
                             },
                         );
@@ -1135,11 +1238,16 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if key.secret {
-                t!("encryption-your-fingerprint").to_owned()
-            } else {
-                t!("encryption-check-2", who = who)
-            }))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if key.secret {
+                        t!("encryption-your-fingerprint").to_owned()
+                    } else {
+                        t!("encryption-check-2", who = who)
+                    }),
+            )
             .child(
                 div()
                     .text_size(px(12.))
@@ -1168,7 +1276,10 @@ impl MailApp {
                             .font_family("monospace")
                             .text_size(px(15.))
                             .id("openpgp-fingerprint")
-                            .aria_label(t!("encryption-fingerprint-2", fingerprint = groups.join(" ")))
+                            .aria_label(t!(
+                                "encryption-fingerprint-2",
+                                fingerprint = groups.join(" ")
+                            ))
                             .children(groups.iter().map(|g| div().child(g.clone()))),
                     )
                     .child(
@@ -1180,7 +1291,10 @@ impl MailApp {
                             .id("openpgp-fingerprint-qr")
                             .role(Role::Image)
                             .aria_label(t!("encryption-qr-code-of-this-keys-fingerprint"))
-                            .child(super::proton_login::qr_code(&format!("OPENPGP4FPR:{fp}"), 124.)),
+                            .child(super::proton_login::qr_code(
+                                &format!("OPENPGP4FPR:{fp}"),
+                                124.,
+                            )),
                     ),
             )
             .when(!key.secret && !key.verified, |d| {
@@ -1190,8 +1304,19 @@ impl MailApp {
                         .flex_wrap()
                         .gap_2()
                         .items_center()
-                        .child(div().id("openpgp-check-input").w(px(360.)).child(field(Input::new(&self.key_check_input), c, false)))
-                        .child(self.button("openpgp-match", t!("encryption-compare"), "check", Action::MatchFingerprint(fp.clone()), true, cx))
+                        .child(div().id("openpgp-check-input").w(px(360.)).child(field(
+                            Input::new(&self.key_check_input),
+                            c,
+                            false,
+                        )))
+                        .child(self.button(
+                            "openpgp-match",
+                            t!("encryption-compare"),
+                            "check",
+                            Action::MatchFingerprint(fp.clone()),
+                            true,
+                            cx,
+                        ))
                         .child(self.button(
                             format!("openpgp-verify-{fp}"),
                             t!("encryption-they-match-compared-in-person"),
@@ -1229,7 +1354,12 @@ impl MailApp {
                     div()
                         .id(SharedString::from(format!("smime-cert-{fp}")))
                         .role(Role::ListItem)
-                        .aria_label(t!("encryption-expires-2", who = who, own = if cert.own { "yes" } else { "no" }, expires = expires))
+                        .aria_label(t!(
+                            "encryption-expires-2",
+                            who = who,
+                            own = if cert.own { "yes" } else { "no" },
+                            expires = expires
+                        ))
                         .flex()
                         .items_center()
                         .gap_3()
@@ -1261,17 +1391,22 @@ impl MailApp {
                                         .text_size(px(11.))
                                         .text_color(rgb(c.muted))
                                         .truncate()
-                                        .child(t!("encryption-issued-by-expires", kind = if let Some(token) = &cert.token {
+                                        .child(t!(
+                                            "encryption-issued-by-expires",
+                                            kind = if let Some(token) = &cert.token {
                                                 t!("security-keys-on-key", name = token.clone())
                                             } else if cert.own {
                                                 t!("encryption-your-certificate-2").to_owned()
                                             } else {
                                                 t!("encryption-certificate").to_owned()
-                                            }, issuer = if cert.issuer.is_empty() {
+                                            },
+                                            issuer = if cert.issuer.is_empty() {
                                                 t!("encryption-an-unnamed-issuer-2").to_owned()
                                             } else {
                                                 cert.issuer.clone()
-                                            }, expires = expires)),
+                                            },
+                                            expires = expires
+                                        )),
                                 ),
                         )
                         .child(self.button(
@@ -1307,7 +1442,10 @@ impl MailApp {
     /// older and most mail apps can't use v6 keys yet.
     fn key_version_choice(&self, cx: &Context<Self>) -> Div {
         let c = self.colors();
-        let choices = [(KeyVersion::V4, t!("encryption-standard-v4")), (KeyVersion::V6, t!("encryption-modern-v6"))];
+        let choices = [
+            (KeyVersion::V4, t!("encryption-standard-v4")),
+            (KeyVersion::V6, t!("encryption-modern-v6")),
+        ];
         div()
             .flex()
             .flex_col()
@@ -1324,14 +1462,22 @@ impl MailApp {
                             .flex_shrink_0()
                             .child(t!("encryption-key-type")),
                     )
-                    .child(self.segmented(
-                        "openpgp-key-version",
-                        choices
-                            .into_iter()
-                            .map(|(v, label)| (label.to_owned(), Action::SetKeyVersion(v), self.key_version == v))
-                            .collect(),
-                        cx,
-                    )),
+                    .child(
+                        self.segmented(
+                            "openpgp-key-version",
+                            choices
+                                .into_iter()
+                                .map(|(v, label)| {
+                                    (
+                                        label.to_owned(),
+                                        Action::SetKeyVersion(v),
+                                        self.key_version == v,
+                                    )
+                                })
+                                .collect(),
+                            cx,
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -1358,14 +1504,19 @@ mod tests {
         act(&view, Action::SettingsPage(Page::Encryption), cx);
         frame(cx);
         assert!(view.read_with(cx, |this, _| this.key_expiry == KeyExpiry::Never));
-        assert!(cx.debug_bounds("openpgp-expiry-0").is_some(), "the expiry choice is shown");
+        assert!(
+            cx.debug_bounds("openpgp-expiry-0").is_some(),
+            "the expiry choice is shown"
+        );
         assert!(cx.debug_bounds("openpgp-expiry-3").is_some());
 
         act(&view, Action::SetKeyExpiry(KeyExpiry::Years(2)), cx);
         act(&view, Action::CreateKey, cx);
         cx.run_until_parked();
         let key = view.read_with(cx, |this, _| this.backend.keyring().list());
-        let [key] = key.as_slice() else { panic!("one key: {key:?}") };
+        let [key] = key.as_slice() else {
+            panic!("one key: {key:?}")
+        };
         assert!(key.secret);
         let two_years = KeyExpiry::Years(2).lasts().unwrap().as_secs() as i64;
         let made = key.expires.unwrap();
@@ -1380,7 +1531,12 @@ mod tests {
         // Renewed for five years from now.
         act(&view, Action::SetKeyExpiry(KeyExpiry::Years(5)), cx);
         act(&view, Action::RenewKey(fp.clone()), cx);
-        let (renewed, status) = view.read_with(cx, |this, _| (this.backend.keyring().list()[0].expires, this.status.clone()));
+        let (renewed, status) = view.read_with(cx, |this, _| {
+            (
+                this.backend.keyring().list()[0].expires,
+                this.status.clone(),
+            )
+        });
         let five_years = KeyExpiry::Years(5).lasts().unwrap().as_secs() as i64;
         assert!((renewed.unwrap() - chrono::Utc::now().timestamp() - five_years).abs() <= 5);
         assert!(status.contains("Share your public key again"), "{status}");
@@ -1388,9 +1544,15 @@ mod tests {
         // Never chosen: Remove Expiry clears it.
         act(&view, Action::SetKeyExpiry(KeyExpiry::Never), cx);
         frame(cx);
-        assert!(cx.debug_bounds(renew).is_some(), "Remove Expiry on a key that expires");
+        assert!(
+            cx.debug_bounds(renew).is_some(),
+            "Remove Expiry on a key that expires"
+        );
         act(&view, Action::RenewKey(fp.clone()), cx);
-        assert_eq!(view.read_with(cx, |this, _| this.backend.keyring().list()[0].expires), None);
+        assert_eq!(
+            view.read_with(cx, |this, _| this.backend.keyring().list()[0].expires),
+            None
+        );
         frame(cx);
         assert!(
             cx.debug_bounds(renew).is_none(),
@@ -1408,14 +1570,25 @@ mod tests {
         act(&view, Action::SettingsPage(Page::Encryption), cx);
         frame(cx);
         assert!(view.read_with(cx, |this, _| this.key_version == KeyVersion::V4));
-        assert!(cx.debug_bounds("openpgp-key-version-0").is_some(), "Standard (v4) is shown");
-        assert!(cx.debug_bounds("openpgp-key-version-1").is_some(), "Modern (v6) is shown");
+        assert!(
+            cx.debug_bounds("openpgp-key-version-0").is_some(),
+            "Standard (v4) is shown"
+        );
+        assert!(
+            cx.debug_bounds("openpgp-key-version-1").is_some(),
+            "Modern (v6) is shown"
+        );
         let version_made = |cx: &mut gpui::VisualTestContext| {
             view.read_with(cx, |this, _| {
                 let ring = this.backend.keyring();
                 let keys = ring.secret_keys();
-                let [key] = keys.as_slice() else { panic!("one key: {}", keys.len()) };
-                (key.primary_key.version(), ring.list()[0].fingerprint.clone())
+                let [key] = keys.as_slice() else {
+                    panic!("one key: {}", keys.len())
+                };
+                (
+                    key.primary_key.version(),
+                    ring.list()[0].fingerprint.clone(),
+                )
             })
         };
 
@@ -1443,7 +1616,9 @@ mod tests {
         act(&view, Action::Settings, cx);
         act(&view, Action::SettingsPage(Page::Encryption), cx);
         act(&view, Action::CreateKey, cx);
-        let fp = view.read_with(cx, |this, _| this.backend.keyring().list()[0].fingerprint.clone());
+        let fp = view.read_with(cx, |this, _| {
+            this.backend.keyring().list()[0].fingerprint.clone()
+        });
         let button: &'static str = format!("openpgp-revocation-{fp}").leak();
         frame(cx);
         assert!(cx.debug_bounds(button).is_some(), "offered on your key");
@@ -1465,7 +1640,9 @@ mod tests {
         cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
         cx.run_until_parked();
         let keys = view.read_with(cx, |this, _| this.backend.keyring().list());
-        let [key] = keys.as_slice() else { panic!("one key: {keys:?}") };
+        let [key] = keys.as_slice() else {
+            panic!("one key: {keys:?}")
+        };
         assert!(key.secret && key.revoked, "{key:?}");
         frame(cx);
         assert!(cx.debug_bounds(button).is_none(), "nothing more to revoke");
@@ -1503,15 +1680,31 @@ mod tests {
         let (view, cx, store) = two_accounts(cx);
         open_with_source(&view, &store, &smime_fixture("two-signers.eml"), cx);
         let details = view.read_with(cx, |this, _| {
-            this.details.as_ref().and_then(|d| d.result.clone()).unwrap().unwrap().details.clone()
+            this.details
+                .as_ref()
+                .and_then(|d| d.result.clone())
+                .unwrap()
+                .unwrap()
+                .details
+                .clone()
         });
-        let mut listed: Vec<_> = details.signers.iter().map(|s| (s.address.as_str(), s.result)).collect();
+        let mut listed: Vec<_> = details
+            .signers
+            .iter()
+            .map(|s| (s.address.as_str(), s.result))
+            .collect();
         listed.sort_by_key(|s| s.0);
         // The fixtures' authority isn't one the system trusts.
         use crate::manage::smime::SignerResult::Untrusted;
-        assert_eq!(listed, [("ana@example.org", Untrusted), ("bo@example.se", Untrusted)]);
+        assert_eq!(
+            listed,
+            [("ana@example.org", Untrusted), ("bo@example.se", Untrusted)]
+        );
         assert!(details.signature.is_some());
-        assert!(cx.debug_bounds("smime-signers").is_some(), "listed under the signature");
+        assert!(
+            cx.debug_bounds("smime-signers").is_some(),
+            "listed under the signature"
+        );
     }
 
     /// RFC 8551 §3.6: a certs-only message shows how many certificates it
@@ -1521,14 +1714,23 @@ mod tests {
     fn certs_only_messages_offer_their_certificates(cx: &mut gpui::TestAppContext) {
         let (view, cx, store) = two_accounts(cx);
         let id = open_with_source(&view, &store, &smime_fixture("certs-only.eml"), cx);
-        assert!(cx.debug_bounds("smime-carried-certificates").is_some(), "the note is shown");
+        assert!(
+            cx.debug_bounds("smime-carried-certificates").is_some(),
+            "the note is shown"
+        );
         assert!(view.read_with(cx, |this, _| this.backend.certificates().list().is_empty()));
         act(&view, Action::ImportCarriedCertificates(id), cx);
-        let (listed, status) =
-            view.read_with(cx, |this, _| (this.backend.certificates().list(), this.status.clone()));
-        let [ana] = listed.as_slice() else { panic!("one certificate: {listed:?}") };
+        let (listed, status) = view.read_with(cx, |this, _| {
+            (this.backend.certificates().list(), this.status.clone())
+        });
+        let [ana] = listed.as_slice() else {
+            panic!("one certificate: {listed:?}")
+        };
         assert!(!ana.own && ana.emails == ["ana@example.org"]);
-        assert!(status.starts_with("Imported 1 certificate; 1 certificate"), "{status}");
+        assert!(
+            status.starts_with("Imported 1 certificate; 1 certificate"),
+            "{status}"
+        );
     }
 
     /// Settings → Encryption → S/MIME: revocation lists are added from
@@ -1541,16 +1743,26 @@ mod tests {
         frame(cx);
         assert!(cx.debug_bounds("smime-crl-add").is_some());
         act(&view, Action::AddCrls, cx);
-        let file = std::path::PathBuf::from(format!("{}/tests/fixtures/smime/crl-bo-revoked.pem", env!("CARGO_MANIFEST_DIR")));
+        let file = std::path::PathBuf::from(format!(
+            "{}/tests/fixtures/smime/crl-bo-revoked.pem",
+            env!("CARGO_MANIFEST_DIR")
+        ));
         cx.simulate_path_prompt_response(move |_| Some(vec![file]));
         cx.run_until_parked();
-        let (lists, files) = view.read_with(cx, |this, _| (this.backend.crl_list(), this.backend.crl_files()));
-        let [list] = lists.as_slice() else { panic!("one list: {lists:?}") };
+        let (lists, files) = view.read_with(cx, |this, _| {
+            (this.backend.crl_list(), this.backend.crl_files())
+        });
+        let [list] = lists.as_slice() else {
+            panic!("one list: {lists:?}")
+        };
         assert_eq!((list.issuer.as_str(), list.revoked), ("Picacho Test CA", 1));
         assert_eq!(files.len(), 1);
         let remove: &'static str = format!("smime-crl-remove-{}", list.id).leak();
         frame(cx);
-        assert!(cx.debug_bounds(remove).is_some(), "listed with a Remove button");
+        assert!(
+            cx.debug_bounds(remove).is_some(),
+            "listed with a Remove button"
+        );
         act(&view, Action::RemoveCrl(list.id.clone()), cx);
         assert!(view.read_with(cx, |this, _| this.backend.crl_files().is_empty()));
         frame(cx);
@@ -1571,15 +1783,31 @@ mod tests {
     #[test]
     fn signers_are_listed_only_when_there_are_several() {
         use crate::manage::smime::{Signer, SignerResult, Verdict};
-        let signer = |address: &str, result| Signer { address: address.into(), result };
-        let mut verdict = Verdict { signers: vec![signer("ana@example.org", SignerResult::Good)], ..Verdict::default() };
+        let signer = |address: &str, result| Signer {
+            address: address.into(),
+            result,
+        };
+        let mut verdict = Verdict {
+            signers: vec![signer("ana@example.org", SignerResult::Good)],
+            ..Verdict::default()
+        };
         assert!(listed_signers(&verdict).is_empty());
-        verdict.signers.push(signer("bo@example.se", SignerResult::Revoked));
+        verdict
+            .signers
+            .push(signer("bo@example.se", SignerResult::Revoked));
         assert_eq!(listed_signers(&verdict), verdict.signers);
         assert_eq!(signer_result_label(SignerResult::Good), ("Good", true));
-        for result in [SignerResult::Untrusted, SignerResult::Unverified, SignerResult::Revoked, SignerResult::Bad] {
+        for result in [
+            SignerResult::Untrusted,
+            SignerResult::Unverified,
+            SignerResult::Revoked,
+            SignerResult::Bad,
+        ] {
             let (label, good) = signer_result_label(result);
-            assert!(!good && label.starts_with(&format!("{result:?}")), "{label}");
+            assert!(
+                !good && label.starts_with(&format!("{result:?}")),
+                "{label}"
+            );
         }
     }
 

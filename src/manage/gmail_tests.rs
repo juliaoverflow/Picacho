@@ -29,7 +29,8 @@ fn setup(port: u16) -> Result<(Backend, Account, std::path::PathBuf)> {
 #[test]
 fn gmail_api_accounts_read_change_and_send_without_imap() -> Result<()> {
     let mut fake = Fake::new();
-    fake.labels.push(("Label_1".into(), "Receipts".into(), false));
+    fake.labels
+        .push(("Label_1".into(), "Receipts".into(), false));
     let lunch = fake.add("Lunch", &["INBOX", "UNREAD", "Label_1"], 5);
     let plans = fake.add("Plans", &["INBOX", "STARRED"], 10);
     let receipt = fake.add("Receipt", &["Label_1"], 20);
@@ -40,19 +41,41 @@ fn gmail_api_accounts_read_change_and_send_without_imap() -> Result<()> {
 
     // Inbox: its two messages, from their headers; the label is a folder.
     let inbox = b.sync(&a, Folder::Inbox, 50)?;
-    assert_eq!(inbox.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["Lunch", "Plans"]);
+    assert_eq!(
+        inbox.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(),
+        ["Lunch", "Plans"]
+    );
     let first = &inbox[0];
-    assert_eq!((first.folder, first.unread, first.starred), (Folder::Inbox, true, false));
+    assert_eq!(
+        (first.folder, first.unread, first.starred),
+        (Folder::Inbox, true, false)
+    );
     assert_eq!(first.sender, "Ana Lima");
     assert_eq!(first.labels(), ["Receipts"]);
     assert!(first.thread_id().starts_with("gmail:"));
     assert!(inbox[1].starred);
-    assert_eq!(b.store.folders(&a.id).iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Receipts"]);
+    assert_eq!(
+        b.store
+            .folders(&a.id)
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Receipts"]
+    );
     // Archived mail with a label is under it; without, in Archive.
     let filed = b.sync(&a, Mailbox::Remote("Receipts".into()), 50)?;
-    assert_eq!(filed.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["Receipt"]);
+    assert_eq!(
+        filed.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(),
+        ["Receipt"]
+    );
     let archive = b.sync(&a, Folder::Archive, 50)?;
-    assert_eq!(archive.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["Old news"]);
+    assert_eq!(
+        archive
+            .iter()
+            .map(|m| m.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["Old news"]
+    );
 
     // Read, starred and archived here: Gmail relabels them.
     b.change_many(&a, &inbox[..1], Change::Read(true))?;
@@ -60,33 +83,61 @@ fn gmail_api_accounts_read_change_and_send_without_imap() -> Result<()> {
     {
         let f = fake.lock().unwrap();
         let labels = &f.message(&lunch).unwrap().labels;
-        assert!(!labels.contains(&"UNREAD".into()) && labels.contains(&"STARRED".into()), "{labels:?}");
+        assert!(
+            !labels.contains(&"UNREAD".into()) && labels.contains(&"STARRED".into()),
+            "{labels:?}"
+        );
     }
     let current = b.store.message(&inbox[1].id)?.unwrap();
     b.change_many(&a, &[current], Change::Move(Folder::Archive))?;
-    assert!(!fake.lock().unwrap().message(&plans).unwrap().labels.contains(&"INBOX".into()));
-    assert_eq!(b.store.message(&inbox[1].id)?.unwrap().folder, Folder::Archive);
+    assert!(
+        !fake
+            .lock()
+            .unwrap()
+            .message(&plans)
+            .unwrap()
+            .labels
+            .contains(&"INBOX".into())
+    );
+    assert_eq!(
+        b.store.message(&inbox[1].id)?.unwrap().folder,
+        Folder::Archive
+    );
     // Into a label of yours: out of where it was.
     let r = b.store.message(&gmail::row_id(&a, &receipt))?.unwrap();
     b.create_remote_folder(&a, None, "Taxes")?;
     b.change_many(&a, &[r], Change::MoveTo("Taxes".into()))?;
     {
         let f = fake.lock().unwrap();
-        let taxes = f.labels.iter().find(|(_, n, _)| n == "Taxes").unwrap().0.clone();
+        let taxes = f
+            .labels
+            .iter()
+            .find(|(_, n, _)| n == "Taxes")
+            .unwrap()
+            .0
+            .clone();
         assert_eq!(f.message(&receipt).unwrap().labels, [taxes]);
     }
 
     // Changed elsewhere: the history says so, and only those are read.
     {
         let mut f = fake.lock().unwrap();
-        f.messages.iter_mut().find(|m| m.id == lunch).unwrap().labels.push("UNREAD".into());
+        f.messages
+            .iter_mut()
+            .find(|m| m.id == lunch)
+            .unwrap()
+            .labels
+            .push("UNREAD".into());
         f.changed(&lunch, false);
         f.messages.retain(|m| m.id != old);
         f.changed(&old, true);
     }
     b.sync(&a, Folder::Inbox, 50)?;
     assert!(b.store.message(&gmail::row_id(&a, &lunch))?.unwrap().unread);
-    assert!(b.store.message(&gmail::row_id(&a, &old))?.is_none(), "deleted elsewhere");
+    assert!(
+        b.store.message(&gmail::row_id(&a, &old))?.is_none(),
+        "deleted elsewhere"
+    );
 
     // Opened: its source, from Gmail.
     let row = b.store.message(&gmail::row_id(&a, &lunch))?.unwrap();
@@ -107,7 +158,10 @@ fn gmail_api_accounts_read_change_and_send_without_imap() -> Result<()> {
     {
         let f = fake.lock().unwrap();
         let sent = String::from_utf8_lossy(&f.sent[0]).into_owned();
-        assert!(sent.contains("To: bo@example.se") && sent.contains("Bcc: cy@example.net"), "{sent}");
+        assert!(
+            sent.contains("To: bo@example.se") && sent.contains("Bcc: cy@example.net"),
+            "{sent}"
+        );
         assert!(sent.contains("Subject: Hello"));
     }
 
@@ -127,7 +181,10 @@ fn gmail_api_accounts_read_change_and_send_without_imap() -> Result<()> {
     assert!(draft.remote.is_some());
     b.discard_draft("d2")?;
     b.sync_drafts(&a)?;
-    assert!(fake.lock().unwrap().drafts.is_empty(), "discarded here, gone there");
+    assert!(
+        fake.lock().unwrap().drafts.is_empty(),
+        "discarded here, gone there"
+    );
 
     // Search: Gmail's own.
     let found = b.search_server(&a, &Folder::Inbox.into(), "Lunch", 10)?;
@@ -142,8 +199,19 @@ fn gmail_api_accounts_read_change_and_send_without_imap() -> Result<()> {
     // Server filters: Gmail's own, and the away reply.
     use crate::sync::sieve::{Act, Field, Filters, Rule, Vacation};
     let wanted = Filters {
-        rules: vec![Rule { field: Field::From, value: "shop@example.com".into(), act: Act::Folder("Taxes".into()), ..Default::default() }],
-        vacation: Vacation { on: true, subject: "Away".into(), body: "Back soon".into(), days: 1, ..Default::default() },
+        rules: vec![Rule {
+            field: Field::From,
+            value: "shop@example.com".into(),
+            act: Act::Folder("Taxes".into()),
+            ..Default::default()
+        }],
+        vacation: Vacation {
+            on: true,
+            subject: "Away".into(),
+            body: "Back soon".into(),
+            days: 1,
+            ..Default::default()
+        },
         include: None,
     };
     let saved = b.save_filters(&a, &wanted)?;
@@ -177,7 +245,9 @@ fn new_gmail_mail_is_noticed_without_push() -> Result<()> {
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(heard.try_recv().is_err(), "nothing changed yet");
     fake.lock().unwrap().add("Fresh", &["INBOX", "UNREAD"], 0);
-    let m = heard.recv_timeout(std::time::Duration::from_secs(5)).expect("noticed");
+    let m = heard
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("noticed");
     assert_eq!(m, Mailbox::Standard(Folder::Inbox));
     b.stop_watching(&a.id);
     drop(b);
@@ -198,12 +268,20 @@ fn switching_forgets_mail_and_keeps_drafts() -> Result<()> {
         id: "d".into(),
         account: a.id.clone(),
         subject: "Mine".into(),
-        remote: Some(RemoteDraft { mailbox: "Drafts".into(), validity: 1, uid: 9 }),
+        remote: Some(RemoteDraft {
+            mailbox: "Drafts".into(),
+            validity: 1,
+            uid: 9,
+        }),
         uploaded: "x".into(),
         ..Default::default()
     })?;
     b.store.forget_mail(&a.id)?;
-    assert_eq!(b.store.count_messages(&a.id, Mailbox::Standard(Folder::Inbox))?, 0);
+    assert_eq!(
+        b.store
+            .count_messages(&a.id, Mailbox::Standard(Folder::Inbox))?,
+        0
+    );
     let d = b.store.draft("d")?.unwrap();
     assert!(d.remote.is_none() && d.uploaded.is_empty());
     assert!(b.store.accounts()?.iter().any(|x| x.id == a.id));
@@ -275,7 +353,13 @@ fn gmail_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     let (server, fake) = serve(fake);
     let (b, a, path) = setup(server.port)?;
     let inbox = b.sync(&a, Folder::Inbox, 50)?;
-    assert_eq!(inbox.iter().map(|m| (m.subject.as_str(), m.automatic())).collect::<Vec<_>>(), [("Away", true)]);
+    assert_eq!(
+        inbox
+            .iter()
+            .map(|m| (m.subject.as_str(), m.automatic()))
+            .collect::<Vec<_>>(),
+        [("Away", true)]
+    );
     b.sync(&a, Folder::Sent, 50)?;
     let now = chrono::Utc::now().timestamp();
     let waiting = |id: &str, subject: &str, due: i64| FollowUp {
@@ -286,7 +370,10 @@ fn gmail_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
         due,
         ..Default::default()
     };
-    b.note_follow_up(&a.id, waiting(&format!("<{sent}@example.org>"), "Question", now - 60))?;
+    b.note_follow_up(
+        &a.id,
+        waiting(&format!("<{sent}@example.org>"), "Question", now - 60),
+    )?;
     b.note_follow_up(&a.id, waiting("<later@example.com>", "Later", now + 86400))?;
     let check = b.check_follow_ups_online(&a, true)?;
     assert!(check.due.is_empty(), "{check:?}");
@@ -294,14 +381,31 @@ fn gmail_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     assert_eq!(check.replied[0].1, "Ana Lima");
     {
         let f = fake.lock().unwrap();
-        let label = f.labels.iter().find(|(_, name, _)| name == "Picacho").map(|(id, _, _)| id.clone()).expect("a Picacho label");
-        let notes: Vec<_> = f.messages.iter().filter(|m| m.labels.contains(&label)).collect();
+        let label = f
+            .labels
+            .iter()
+            .find(|(_, name, _)| name == "Picacho")
+            .map(|(id, _, _)| id.clone())
+            .expect("a Picacho label");
+        let notes: Vec<_> = f
+            .messages
+            .iter()
+            .filter(|m| m.labels.contains(&label))
+            .collect();
         assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].labels, std::slice::from_ref(&label), "out of the inbox");
+        assert_eq!(
+            notes[0].labels,
+            std::slice::from_ref(&label),
+            "out of the inbox"
+        );
     }
     let (b2, a2, path2) = setup(server.port)?;
     assert!(b2.sync_follow_ups(&a2, true)?);
-    let ids: Vec<String> = b2.follow_ups(&a2.id).into_iter().map(|f| f.message_id).collect();
+    let ids: Vec<String> = b2
+        .follow_ups(&a2.id)
+        .into_iter()
+        .map(|f| f.message_id)
+        .collect();
     assert_eq!(ids, ["<later@example.com>"]);
     drop((b, b2));
     let _ = std::fs::remove_dir_all(path);

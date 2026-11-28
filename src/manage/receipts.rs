@@ -791,7 +791,9 @@ fn lines_in(text: &str, total: Option<&Amount>) -> Vec<Line> {
     let mut best: Option<(usize, usize, usize)> = None;
     for (j, &end) in ends.iter().enumerate() {
         let start = if j == 0 { 0 } else { ends[j - 1] + 1 };
-        let listed = (start..end).filter(|&i| kinds[i] != LineKind::Total).count();
+        let listed = (start..end)
+            .filter(|&i| kinds[i] != LineKind::Total)
+            .count();
         if best.is_none_or(|(_, _, most)| listed > most) {
             best = Some((start, end, listed));
         }
@@ -942,7 +944,12 @@ fn clean_label(label: &str) -> String {
 
 /// Words that make a label each kind of line, strongest first.
 static LINE_KINDS: LazyLock<Vec<(LineKind, Regex)>> = LazyLock::new(|| {
-    let kind = |k, words: &str| (k, Regex::new(&format!(r"(?i)\b(?:{words})")).expect("pattern"));
+    let kind = |k, words: &str| {
+        (
+            k,
+            Regex::new(&format!(r"(?i)\b(?:{words})")).expect("pattern"),
+        )
+    };
     vec![
         kind(
             LineKind::Subtotal,
@@ -956,7 +963,10 @@ static LINE_KINDS: LazyLock<Vec<(LineKind, Regex)>> = LazyLock::new(|| {
             LineKind::Tax,
             r"tax(?:es)?\b|vat\b|gst\b|hst\b|pst\b|qst\b|mwst|ust\b|iva\b|tva\b|btw\b|steuer|impuesto|taxe|imposta",
         ),
-        kind(LineKind::Tip, r"tip\b|tips\b|gratuity|trinkgeld|propina|pourboire|mancia"),
+        kind(
+            LineKind::Tip,
+            r"tip\b|tips\b|gratuity|trinkgeld|propina|pourboire|mancia",
+        ),
         kind(
             LineKind::Shipping,
             r"shipping|delivery|postage|handling|freight|versand|env[ií]o|livraison|spedizione|verzending|porto\b",
@@ -972,9 +982,7 @@ static LINE_KINDS: LazyLock<Vec<(LineKind, Regex)>> = LazyLock::new(|| {
 fn line_kind(label: &str) -> LineKind {
     // "Order total (incl. VAT)" is a total, not a tax.
     let label = label.split(['(', '[']).next().unwrap_or(label);
-    let label = FILLER_IN
-        .find(label)
-        .map_or(label, |m| &label[..m.start()]);
+    let label = FILLER_IN.find(label).map_or(label, |m| &label[..m.start()]);
     if let Some((kind, _)) = LINE_KINDS.iter().find(|(_, re)| re.is_match(label)) {
         return *kind;
     }
@@ -986,7 +994,11 @@ fn line_kind(label: &str) -> LineKind {
             !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
         })
     });
-    if total { LineKind::Total } else { LineKind::Item }
+    if total {
+        LineKind::Total
+    } else {
+        LineKind::Item
+    }
 }
 
 /// Words in a label saying what its amount includes.
@@ -1165,8 +1177,8 @@ fn markup_lines(order: &Value, total: Option<&Amount>) -> Vec<Line> {
                 .get("itemOffered")
                 .and_then(name_of)
                 .or_else(|| offer.get("name").and_then(text_of))?;
-            let amount = price_of(offer)
-                .or_else(|| offer.get("priceSpecification").and_then(price_of))?;
+            let amount =
+                price_of(offer).or_else(|| offer.get("priceSpecification").and_then(price_of))?;
             let quantity = offer
                 .get("eligibleQuantity")
                 .and_then(|q| q.get("value").and_then(text_of).or_else(|| text_of(q)))
@@ -1195,10 +1207,10 @@ fn markup_lines(order: &Value, total: Option<&Amount>) -> Vec<Line> {
             .and_then(text_of)
             .map_or_else(|| currency.clone(), |c| c.to_uppercase());
         lines.push(Line {
-            label: order
-                .get("discountCode")
-                .and_then(text_of)
-                .map_or_else(|| "Discount".to_owned(), |code| format!("Discount ({code})")),
+            label: order.get("discountCode").and_then(text_of).map_or_else(
+                || "Discount".to_owned(),
+                |code| format!("Discount ({code})"),
+            ),
             amount: Amount {
                 cents: -cents.abs(),
                 currency,
@@ -1294,8 +1306,13 @@ fn markup_cents(raw: &str) -> Option<i64> {
     let cents = match raw.split_once('.') {
         Some((w, f)) => {
             let f = format!("{f:0<2}");
-            let w = if w.is_empty() { 0 } else { w.parse::<i64>().ok()? };
-            w.checked_mul(100)?.checked_add(f.get(..2)?.parse::<i64>().ok()?)?
+            let w = if w.is_empty() {
+                0
+            } else {
+                w.parse::<i64>().ok()?
+            };
+            w.checked_mul(100)?
+                .checked_add(f.get(..2)?.parse::<i64>().ok()?)?
         }
         None => raw.parse::<i64>().ok()?.checked_mul(100)?,
     };
@@ -1544,9 +1561,19 @@ mod tests {
             ]
         );
         // A total alone lists nothing.
-        assert!(text("Payment received", "Amount paid: USD 12.5").unwrap().lines.is_empty());
+        assert!(
+            text("Payment received", "Amount paid: USD 12.5")
+                .unwrap()
+                .lines
+                .is_empty()
+        );
         // Nor does a list that doesn't end in the total.
-        assert!(text("Your receipt", "Latte: $4.50\nCookie: $2.00").unwrap().lines.is_empty());
+        assert!(
+            text("Your receipt", "Latte: $4.50\nCookie: $2.00")
+                .unwrap()
+                .lines
+                .is_empty()
+        );
         // "Total (incl. VAT)" is the total, not a tax; tip and fees.
         let r = text(
             "Your receipt from Example Eats",
@@ -1643,10 +1670,7 @@ mod tests {
             payee("Your receipt from X #1000-2000-3000").as_deref(),
             Some("X")
         );
-        assert_eq!(
-            payee("Your Example Order Receipt from Mar 3, 2025"),
-            None
-        );
+        assert_eq!(payee("Your Example Order Receipt from Mar 3, 2025"), None);
         let r = text("Your refund from Example Commerce Inc. is on the way", "").unwrap();
         assert_eq!(r.kind, Kind::Refund);
     }

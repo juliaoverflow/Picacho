@@ -32,9 +32,9 @@
 //! given another Message-ID by the service. If the one it was sent with
 //! never shows up in Sent, the copy in Sent sent at the same moment with
 //! the same subject is taken to be it, and its Message-ID is waited on.
-use super::*;
-use super::shared::{GONE_FOR_MS, ListKind, Stampable, Stamped, now_ms};
 pub use super::shared::Gone;
+use super::shared::{GONE_FOR_MS, ListKind, Stampable, Stamped, now_ms};
+use super::*;
 
 /// A sent message waited on for a reply.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -72,7 +72,8 @@ const HOLD_FOR: i64 = 30 * 60;
 /// asked again (meanwhile reminders keep waiting, up to `HOLD_FOR`).
 const ASK_AGAIN: i64 = 120;
 /// When each account's server last couldn't be asked about replies.
-static UNASKED: std::sync::LazyLock<Mutex<HashMap<String, i64>>> = std::sync::LazyLock::new(Default::default);
+static UNASKED: std::sync::LazyLock<Mutex<HashMap<String, i64>>> =
+    std::sync::LazyLock::new(Default::default);
 
 impl Stampable for FollowUp {
     fn key(&self) -> &str {
@@ -126,8 +127,14 @@ pub fn wait_choices() -> Vec<(String, i64)> {
     const DAY: i64 = 86400;
     vec![
         (t!("manage-follow-up-in-a-day").to_owned(), DAY),
-        (t!("manage-follow-up-in-days", count = 2).to_owned(), 2 * DAY),
-        (t!("manage-follow-up-in-days", count = 3).to_owned(), 3 * DAY),
+        (
+            t!("manage-follow-up-in-days", count = 2).to_owned(),
+            2 * DAY,
+        ),
+        (
+            t!("manage-follow-up-in-days", count = 3).to_owned(),
+            3 * DAY,
+        ),
         (t!("manage-follow-up-in-a-week").to_owned(), 7 * DAY),
         (t!("manage-follow-up-in-two-weeks").to_owned(), 14 * DAY),
     ]
@@ -171,8 +178,15 @@ fn referenced(references: &str) -> impl Iterator<Item = &str> {
 
 /// `<id>`, however it was written.
 fn bracketed(message_id: &str) -> String {
-    let id = message_id.trim().trim_start_matches('<').trim_end_matches('>');
-    if id.is_empty() { String::new() } else { format!("<{id}>") }
+    let id = message_id
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>');
+    if id.is_empty() {
+        String::new()
+    } else {
+        format!("<{id}>")
+    }
 }
 
 /// A server conversation id that is the same in every mailbox of the
@@ -296,16 +310,25 @@ impl Backend {
         if gone.is_empty() {
             self.store.remove_preference(&key)
         } else {
-            self.store.set_preference(&key, &serde_json::to_string(gone)?)
+            self.store
+                .set_preference(&key, &serde_json::to_string(gone)?)
         }
     }
     /// Stops waiting on these (by Message-ID), noting when.
-    fn forget_follow_ups(&self, account: &str, list: &mut Vec<FollowUp>, ids: &[String]) -> Result<()> {
+    fn forget_follow_ups(
+        &self,
+        account: &str,
+        list: &mut Vec<FollowUp>,
+        ids: &[String],
+    ) -> Result<()> {
         list.retain(|f| !ids.contains(&f.message_id));
         let now = now_ms();
         let mut gone = self.follow_ups_gone(account);
         gone.retain(|g| !ids.contains(&g.message_id) && g.at > now - GONE_FOR_MS);
-        gone.extend(ids.iter().map(|id| Gone { message_id: id.clone(), at: now }));
+        gone.extend(ids.iter().map(|id| Gone {
+            message_id: id.clone(),
+            at: now,
+        }));
         self.save_follow_ups(account, list)?;
         self.save_follow_ups_gone(account, &gone)
     }
@@ -324,7 +347,8 @@ impl Backend {
         if list.is_empty() {
             self.store.remove_preference(&key)
         } else {
-            self.store.set_preference(&key, &serde_json::to_string(list)?)
+            self.store
+                .set_preference(&key, &serde_json::to_string(list)?)
         }
     }
     /// Starts waiting on `f` (or waits on it until a new time): it replaces
@@ -368,7 +392,10 @@ impl Backend {
             changed: 0,
         };
         if let Some(reply) = self.reply_to(a, &f)? {
-            bail!(t!("manage-follow-up-already-replied", sender = reply.sender));
+            bail!(t!(
+                "manage-follow-up-already-replied",
+                sender = reply.sender
+            ));
         }
         self.note_follow_up(&a.id, f.clone())?;
         Ok(f)
@@ -411,7 +438,12 @@ impl Backend {
     }
     /// `check_follow_ups`, leaving the reminders of `hold` (Message-IDs)
     /// for later.
-    fn check_follow_ups_holding(&self, a: &Account, replies: bool, hold: &HashSet<String>) -> Result<FollowUpCheck> {
+    fn check_follow_ups_holding(
+        &self,
+        a: &Account,
+        replies: bool,
+        hold: &HashSet<String>,
+    ) -> Result<FollowUpCheck> {
         let _held = FOLLOW_UPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut list = self.follow_ups(&a.id);
         let mut check = FollowUpCheck::default();
@@ -433,7 +465,11 @@ impl Backend {
             let mut answered = Vec::new();
             for f in &list {
                 if let Some(reply) = self.reply_to(a, f)? {
-                    let who = if reply.sender.trim().is_empty() { reply.from } else { reply.sender };
+                    let who = if reply.sender.trim().is_empty() {
+                        reply.from
+                    } else {
+                        reply.sender
+                    };
                     answered.push(f.message_id.clone());
                     check.replied.push((f.clone(), who));
                 }
@@ -442,7 +478,10 @@ impl Backend {
                 self.forget_follow_ups(&a.id, &mut list, &answered)?;
             }
         }
-        for f in list.iter_mut().filter(|f| !f.reminded && f.overdue(now) && !hold.contains(&f.message_id)) {
+        for f in list
+            .iter_mut()
+            .filter(|f| !f.reminded && f.overdue(now) && !hold.contains(&f.message_id))
+        {
             f.reminded = true;
             f.changed = now_ms();
             check.due.push(f.clone());
@@ -474,10 +513,10 @@ impl Backend {
         // Asked lately in vain (busy, away): not again yet; still held.
         let failed_lately = Self::shares_follow_ups(a)
             && UNASKED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&a.id)
-            .is_some_and(|at| now - at < ASK_AGAIN);
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&a.id)
+                .is_some_and(|at| now - at < ASK_AGAIN);
         let asked = if due.is_empty() {
             Ok(Some(Vec::new()))
         } else if failed_lately {
@@ -513,7 +552,11 @@ impl Backend {
                 Ok(Some(_)) => {}
                 // Not asked: wait for the server a while.
                 Ok(None) | Err(_) => {
-                    hold.extend(due.iter().filter(|f| now - f.due < HOLD_FOR).map(|f| f.message_id.clone()));
+                    hold.extend(
+                        due.iter()
+                            .filter(|f| now - f.due < HOLD_FOR)
+                            .map(|f| f.message_id.clone()),
+                    );
                 }
             }
         }
@@ -560,7 +603,11 @@ impl Backend {
     /// conversation is read from All Mail. Returns (Message-ID, who
     /// answered) for each that was; `None` when the server couldn't be
     /// asked now (the account busy).
-    fn replies_on_server(&self, a: &Account, waiting: &[FollowUp]) -> Result<Option<Vec<(String, String)>>> {
+    fn replies_on_server(
+        &self,
+        a: &Account,
+        waiting: &[FollowUp],
+    ) -> Result<Option<Vec<(String, String)>>> {
         if !Self::shares_follow_ups(a) || waiting.is_empty() {
             return Ok(Some(vec![]));
         }
@@ -579,7 +626,10 @@ impl Backend {
         let own = own_addresses(a);
         let mut found = Vec::new();
         for f in waiting {
-            let thread = self.store.thread_of(&a.id, &f.message_id)?.unwrap_or_default();
+            let thread = self
+                .store
+                .thread_of(&a.id, &f.message_id)?
+                .unwrap_or_default();
             let (thread, candidates) = if a.provider == Provider::Jmap {
                 (thread, self.jmap_replies(a, &f.message_id)?)
             } else if a.provider == Provider::Proton {
@@ -608,7 +658,11 @@ impl Backend {
                 (thread.clone(), candidates)
             };
             if let Some(reply) = candidates.iter().find(|m| answers(f, &thread, &own, m)) {
-                let who = if reply.sender.trim().is_empty() { reply.from.clone() } else { reply.sender.clone() };
+                let who = if reply.sender.trim().is_empty() {
+                    reply.from.clone()
+                } else {
+                    reply.sender.clone()
+                };
                 found.push((f.message_id.clone(), who));
             }
         }
@@ -689,7 +743,11 @@ impl Backend {
             .follow_ups(account)
             .into_iter()
             .map(|x| x.message_id)
-            .chain(self.follow_ups_gone(account).into_iter().map(|g| g.message_id))
+            .chain(
+                self.follow_ups_gone(account)
+                    .into_iter()
+                    .map(|g| g.message_id),
+            )
             .collect();
         let near: Vec<Mail> = self
             .store
@@ -719,7 +777,9 @@ fn answerer(header: &[u8], own: &HashSet<String>) -> Option<String> {
     if crate::sync::mime::machine_sent(&value) {
         return None;
     }
-    let from = mailparse::addrparse(&value("From")).ok()?.extract_single_info()?;
+    let from = mailparse::addrparse(&value("From"))
+        .ok()?
+        .extract_single_info()?;
     let m = Mail {
         from: from.addr.clone(),
         subject: value("Subject"),
@@ -728,9 +788,12 @@ fn answerer(header: &[u8], own: &HashSet<String>) -> Option<String> {
     if own.contains(&from.addr.to_lowercase()) || automatic(&m) {
         return None;
     }
-    Some(from.display_name.filter(|n| !n.trim().is_empty()).unwrap_or(from.addr))
+    Some(
+        from.display_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(from.addr),
+    )
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -822,7 +885,13 @@ mod tests {
     fn a_reply_cancels_the_reminder_and_one_due_is_told_once() -> Result<()> {
         let (b, a, dir) = backend();
         let now = chrono::Utc::now().timestamp();
-        b.store.save_messages(&[mail("s", Folder::Sent, "me@example.com", "<sent@me>", now - 7200)])?;
+        b.store.save_messages(&[mail(
+            "s",
+            Folder::Sent,
+            "me@example.com",
+            "<sent@me>",
+            now - 7200,
+        )])?;
         // Due an hour ago, nobody answered: told of once, and waits on.
         b.note_follow_up(&a.id, waiting(now - 3600, now - 7200))?;
         let check = b.check_follow_ups(&a, true)?;
@@ -855,7 +924,10 @@ mod tests {
         let sent = mail("s", Folder::Sent, "me@example.com", "<sent@me>", now - 60);
         assert!(b.wait_for_reply(&a, &sent, now - 1).is_err());
         let f = b.wait_for_reply(&a, &sent, now + 86400)?;
-        assert_eq!((f.sent, f.due, f.to.as_str()), (now - 60, now + 86400, "ana@example.org"));
+        assert_eq!(
+            (f.sent, f.due, f.to.as_str()),
+            (now - 60, now + 86400, "ana@example.org")
+        );
         // A new time replaces the old one.
         b.wait_for_reply(&a, &sent, now + 2 * 86400)?;
         assert_eq!(b.follow_ups(&a.id).len(), 1);
@@ -877,7 +949,12 @@ mod tests {
         let now = tz.with_ymd_and_hms(2025, 11, 19, 10, 20, 0).unwrap();
         let choices = remind_choices(now);
         assert_eq!(choices.len(), 4);
-        assert_eq!(choices[0].1, tz.with_ymd_and_hms(2025, 11, 20, 8, 0, 0).unwrap().timestamp());
+        assert_eq!(
+            choices[0].1,
+            tz.with_ymd_and_hms(2025, 11, 20, 8, 0, 0)
+                .unwrap()
+                .timestamp()
+        );
         assert!(choices.windows(2).all(|w| w[0].1 < w[1].1));
         assert!(wait_choices().windows(2).all(|w| w[0].1 < w[1].1));
     }
@@ -909,7 +986,10 @@ mod tests {
         b.store.save_messages(&[
             mail("s", Folder::Sent, "me@example.com", "<svc@api>", sent + 2),
             // Another message sent then, under another subject.
-            Mail { subject: "Other".into(), ..mail("o", Folder::Sent, "me@example.com", "<o@api>", sent) },
+            Mail {
+                subject: "Other".into(),
+                ..mail("o", Folder::Sent, "me@example.com", "<o@api>", sent)
+            },
         ])?;
         b.check_follow_ups(&a, true)?;
         assert_eq!(b.follow_ups(&a.id)[0].message_id, "<svc@api>");
@@ -953,19 +1033,39 @@ mod tests {
         let wait = |state: &SyncState| b.list_sync_wait(&a.id, &FOLLOW_UP_LIST, state);
         let idle = SyncState::default();
         // Nothing here or there: once a day.
-        let shared = SyncState { shared: b.local_follow_ups(&a.id).fingerprint(), ..idle };
+        let shared = SyncState {
+            shared: b.local_follow_ups(&a.id).fingerprint(),
+            ..idle
+        };
         assert_eq!(wait(&shared), DISCOVER_EVERY);
         // The server holds a list another computer may change.
-        assert_eq!(wait(&SyncState { remote: true, ..shared }), SYNC_EVERY);
+        assert_eq!(
+            wait(&SyncState {
+                remote: true,
+                ..shared
+            }),
+            SYNC_EVERY
+        );
         // Changed here: soon.
         let now = chrono::Utc::now().timestamp();
         b.note_follow_up(&a.id, waiting(now + 86400, now))?;
         assert_eq!(wait(&shared), RETRY_SHARING);
-        let shared = SyncState { shared: b.local_follow_ups(&a.id).fingerprint(), ..idle };
+        let shared = SyncState {
+            shared: b.local_follow_ups(&a.id).fingerprint(),
+            ..idle
+        };
         assert_eq!(wait(&shared), SYNC_EVERY);
         // Without a Picacho folder known, nothing to read: no network.
         assert!(!b.has_picacho_folder(&a.id));
-        b.store.save_folders(&a.id, &[RemoteFolder { name: "INBOX.Picacho".into(), label: "Picacho".into(), depth: 0, nestable: true }])?;
+        b.store.save_folders(
+            &a.id,
+            &[RemoteFolder {
+                name: "INBOX.Picacho".into(),
+                label: "Picacho".into(),
+                depth: 0,
+                nestable: true,
+            }],
+        )?;
         assert!(b.has_picacho_folder(&a.id));
         drop(b);
         let _ = std::fs::remove_dir_all(dir);
@@ -977,9 +1077,16 @@ mod tests {
         let (b, a, dir) = backend();
         let now = chrono::Utc::now().timestamp();
         let sent = now - 3600;
-        b.store.save_messages(&[mail("s", Folder::Sent, "me@example.com", "<done@me>", sent)])?;
+        b.store
+            .save_messages(&[mail("s", Folder::Sent, "me@example.com", "<done@me>", sent)])?;
         // Waited on, then answered (or stopped).
-        b.note_follow_up(&a.id, FollowUp { message_id: "<done@me>".into(), ..waiting(now + 86400, sent) })?;
+        b.note_follow_up(
+            &a.id,
+            FollowUp {
+                message_id: "<done@me>".into(),
+                ..waiting(now + 86400, sent)
+            },
+        )?;
         b.stop_waiting(&a.id, &["<done@me>".into()])?;
         // Another wait, with the same subject and time, under an id never seen.
         b.note_follow_up(&a.id, waiting(now + 86400, sent))?;
@@ -1001,28 +1108,65 @@ mod tests {
         let mut flagged = reply.clone();
         flagged.set_automatic(true);
         assert!(!answers(&f, "", &own, &flagged));
-        for subject in ["Abwesenheitsnotiz: Plans", "Réponse automatique : Plans", "Respuesta automática: Plans"] {
-            let away = Mail { subject: subject.into(), ..reply.clone() };
+        for subject in [
+            "Abwesenheitsnotiz: Plans",
+            "Réponse automatique : Plans",
+            "Respuesta automática: Plans",
+        ] {
+            let away = Mail {
+                subject: subject.into(),
+                ..reply.clone()
+            };
             assert!(!answers(&f, "", &own, &away), "{subject}");
         }
         // Headers as a mail server writes them.
         let header = |h: &'static [(&'static str, &'static str)]| {
             move |name: &str| {
-                h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map_or(String::new(), |(_, v)| (*v).to_owned())
+                h.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map_or(String::new(), |(_, v)| (*v).to_owned())
             }
         };
-        assert!(crate::sync::mime::machine_sent(&header(&[("Auto-Submitted", "auto-replied")])));
-        assert!(crate::sync::mime::machine_sent(&header(&[("X-Autoreply", "yes")])));
-        assert!(crate::sync::mime::machine_sent(&header(&[("Precedence", "auto_reply")])));
-        assert!(!crate::sync::mime::machine_sent(&header(&[("Auto-Submitted", "no")])));
-        assert!(!crate::sync::mime::machine_sent(&header(&[("Precedence", "bulk")])));
+        assert!(crate::sync::mime::machine_sent(&header(&[(
+            "Auto-Submitted",
+            "auto-replied"
+        )])));
+        assert!(crate::sync::mime::machine_sent(&header(&[(
+            "X-Autoreply",
+            "yes"
+        )])));
+        assert!(crate::sync::mime::machine_sent(&header(&[(
+            "Precedence",
+            "auto_reply"
+        )])));
+        assert!(!crate::sync::mime::machine_sent(&header(&[(
+            "Auto-Submitted",
+            "no"
+        )])));
+        assert!(!crate::sync::mime::machine_sent(&header(&[(
+            "Precedence",
+            "bulk"
+        )])));
         // What a server's search found.
         assert_eq!(
-            answerer(b"From: Ana Lima <ana@example.org>\r\nSubject: Re: Plans\r\n\r\n", &own).as_deref(),
+            answerer(
+                b"From: Ana Lima <ana@example.org>\r\nSubject: Re: Plans\r\n\r\n",
+                &own
+            )
+            .as_deref(),
             Some("Ana Lima")
         );
-        assert_eq!(answerer(b"From: ME@example.com\r\nSubject: Re: Plans\r\n\r\n", &own), None);
-        assert_eq!(answerer(b"From: ana@example.org\r\nAuto-Submitted: auto-replied\r\n\r\n", &own), None);
+        assert_eq!(
+            answerer(b"From: ME@example.com\r\nSubject: Re: Plans\r\n\r\n", &own),
+            None
+        );
+        assert_eq!(
+            answerer(
+                b"From: ana@example.org\r\nAuto-Submitted: auto-replied\r\n\r\n",
+                &own
+            ),
+            None
+        );
     }
 
     #[test]

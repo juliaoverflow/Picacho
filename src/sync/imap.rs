@@ -32,7 +32,12 @@ pub(crate) fn tcp(host: &str, port: u16) -> Result<Wire> {
             Err(e) => last = Some(e),
         }
     }
-    Err(super::retry::Unreachable(t!("sync-imap-could-not-connect-to", host = host, port = port, error = last.map(|e| e.to_string()).unwrap_or_default()))
+    Err(super::retry::Unreachable(t!(
+        "sync-imap-could-not-connect-to",
+        host = host,
+        port = port,
+        error = last.map(|e| e.to_string()).unwrap_or_default()
+    ))
     .into())
 }
 pub(crate) fn imap_login(
@@ -125,10 +130,12 @@ pub(crate) fn imap_login_interruptible(
         // plaintext upgrade here so bounded I/O also covers STARTTLS sessions.
         starttls(&mut socket)?;
     }
-    let mut stream = ImapStream::new(
-        tls.connect(&a.incoming_host, socket)
-            .map_err(|e| anyhow::anyhow!(t!("sync-imap-imap-tls-handshake-failed", error = e.to_string())))?,
-    );
+    let mut stream = ImapStream::new(tls.connect(&a.incoming_host, socket).map_err(|e| {
+        anyhow::anyhow!(t!(
+            "sync-imap-imap-tls-handshake-failed",
+            error = e.to_string()
+        ))
+    })?);
     let compressing = stream.compression_switch();
     let interrupter = stream.interrupter()?;
     let tap = stream.tap();
@@ -156,11 +163,16 @@ pub(crate) fn imap_login_interruptible(
         // Kerberos only: never a password, and never another mechanism.
         // Bound to the TLS channel (GS2-KRB5-PLUS) where there is one, as
         // SMTP and ManageSieve do.
-        match Mechanism::choose_bound(&sasl::KERBEROS_ORDER, offered.iter().map(String::as_str), !binding.is_empty()) {
+        match Mechanism::choose_bound(
+            &sasl::KERBEROS_ORDER,
+            offered.iter().map(String::as_str),
+            !binding.is_empty(),
+        ) {
             Some(mechanism) => authenticate(client, mechanism, credentials(a.login(), "")),
-            None => bail!(
-                t!("sync-imap-doesnt-offer-kerberos-sign-in-auth", host = a.incoming_host)
-            ),
+            None => bail!(t!(
+                "sync-imap-doesnt-offer-kerberos-sign-in-auth",
+                host = a.incoming_host
+            )),
         }
     } else if a.oauth {
         // XOAUTH2 when the server lists neither: Gmail and Outlook take it.
@@ -185,9 +197,10 @@ pub(crate) fn imap_login_interruptible(
             offered.iter().map(String::as_str),
         ) {
             Some(mechanism) => authenticate(client, mechanism, credentials(a.login(), &s.password)),
-            None => bail!(
-                t!("sync-imap-offers-no-sign-in-method-picacho", host = a.incoming_host)
-            ),
+            None => bail!(t!(
+                "sync-imap-offers-no-sign-in-method-picacho",
+                host = a.incoming_host
+            )),
         }
     };
     let mut session = session.map_err(|e| {
@@ -285,7 +298,10 @@ fn authenticate(
             let reason = auth.exchange.borrow().refusal().map(str::to_owned);
             let e = anyhow::Error::new(e);
             return Err(match reason {
-                Some(reason) => e.context(t!("sync-imap-the-server-refused-the-token", reason = reason)),
+                Some(reason) => e.context(t!(
+                    "sync-imap-the-server-refused-the-token",
+                    reason = reason
+                )),
                 None => e,
             });
         }
@@ -327,7 +343,10 @@ fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool) -> Result<Vec<
     loop {
         let reply = read_line(stream)?;
         if let Some(rest) = reply.strip_prefix("p0 ") {
-            ensure!(rest.starts_with("OK"), t!("sync-imap-the-imap-server-refused-capability"));
+            ensure!(
+                rest.starts_with("OK"),
+                t!("sync-imap-the-imap-server-refused-capability")
+            );
             return Ok(caps);
         }
         if let Some(listed) = reply.strip_prefix("* CAPABILITY ") {
@@ -340,9 +359,15 @@ fn read_line(stream: &mut impl std::io::Read) -> Result<String> {
     let mut bytes = Vec::new();
     let mut byte = [0u8; 1];
     while !bytes.ends_with(b"\r\n") {
-        ensure!(bytes.len() <= 8192, t!("sync-imap-the-imap-servers-reply-is-too"));
+        ensure!(
+            bytes.len() <= 8192,
+            t!("sync-imap-the-imap-servers-reply-is-too")
+        );
         let n = stream.read(&mut byte)?;
-        ensure!(n == 1, t!("sync-imap-the-imap-server-closed-the-connection"));
+        ensure!(
+            n == 1,
+            t!("sync-imap-the-imap-server-closed-the-connection")
+        );
         bytes.push(byte[0]);
     }
     Ok(String::from_utf8_lossy(&bytes).trim_end().to_owned())
@@ -458,7 +483,11 @@ pub(crate) fn list_full(
     if options.list_status {
         returns.push(format!(
             "STATUS (UIDVALIDITY UIDNEXT MESSAGES{})",
-            if options.condstore { " HIGHESTMODSEQ" } else { "" }
+            if options.condstore {
+                " HIGHESTMODSEQ"
+            } else {
+                ""
+            }
         ));
     }
     let returns = returns.join(" ");
@@ -756,7 +785,10 @@ fn top_prefix(names: &[Name]) -> String {
 /// misread (wildcards, the hierarchy delimiter), and encoded for IMAP.
 fn leaf_name(leaf: &str, delimiter: Option<&str>) -> Result<String> {
     let leaf = leaf.trim();
-    ensure!(!leaf.is_empty(), t!("sync-imap-enter-a-name-for-the-folder"));
+    ensure!(
+        !leaf.is_empty(),
+        t!("sync-imap-enter-a-name-for-the-folder")
+    );
     ensure!(
         !leaf.chars().any(char::is_control),
         t!("sync-imap-folder-names-cant-contain-line-breaks")
@@ -766,10 +798,16 @@ fn leaf_name(leaf: &str, delimiter: Option<&str>) -> Result<String> {
         t!("sync-imap-folder-names-cant-contain-or")
     );
     if let Some(d) = delimiter {
-        ensure!(!leaf.contains(d), t!("sync-imap-folder-names-cant-contain", delimiter = d));
+        ensure!(
+            !leaf.contains(d),
+            t!("sync-imap-folder-names-cant-contain", delimiter = d)
+        );
     }
     let encoded = encode_name(leaf);
-    ensure!(encoded.len() <= 200, t!("sync-imap-that-folder-name-is-too-long"));
+    ensure!(
+        encoded.len() <= 200,
+        t!("sync-imap-that-folder-name-is-too-long")
+    );
     Ok(encoded)
 }
 /// Whether `prefix` puts folders at the top of the folder list: nothing,
@@ -804,7 +842,10 @@ fn check_new_name(
     ensure!(
         !names.iter().any(|n| n.name == name
             || (n.name.eq_ignore_ascii_case("INBOX") && name.eq_ignore_ascii_case("INBOX"))),
-        t!("sync-imap-theres-already-a-folder-named-there", label = label)
+        t!(
+            "sync-imap-theres-already-a-folder-named-there",
+            label = label
+        )
     );
     Ok(name)
 }
@@ -822,17 +863,24 @@ pub(crate) fn new_folder_name(
         None => namespace.map_or_else(|| top_prefix(names), str::to_owned),
         Some(parent) => {
             let Some(folder) = names.iter().find(|n| n.name == parent) else {
-                bail!(t!("sync-imap-is-no-longer-on-the-server-2", folder = decode_name(parent)));
+                bail!(t!(
+                    "sync-imap-is-no-longer-on-the-server-2",
+                    folder = decode_name(parent)
+                ));
             };
             ensure!(
                 custom_folders(names).iter().any(|f| f.name == parent)
                     && !(provider == Provider::Gmail && parent.starts_with("[Gmail]")),
-                t!("sync-imap-folders-cant-be-made-inside", folder = decode_name(parent))
+                t!(
+                    "sync-imap-folders-cant-be-made-inside",
+                    folder = decode_name(parent)
+                )
             );
             let Some(d) = folder.delimiter().filter(|_| folder.nestable()) else {
-                bail!(
-                    t!("sync-imap-the-server-doesnt-allow-folders-inside", folder = decode_name(parent))
-                );
+                bail!(t!(
+                    "sync-imap-the-server-doesnt-allow-folders-inside",
+                    folder = decode_name(parent)
+                ));
             };
             format!("{parent}{d}")
         }
@@ -841,7 +889,10 @@ pub(crate) fn new_folder_name(
     // folders already in the prefix's namespace (RFC 2342 §5: each
     // namespace has its own), else the server's.
     let delimiter = match parent {
-        Some(parent) => names.iter().find(|n| n.name == parent).and_then(Name::delimiter),
+        Some(parent) => names
+            .iter()
+            .find(|n| n.name == parent)
+            .and_then(Name::delimiter),
         None if !prefix.is_empty() => names
             .iter()
             .filter(|n| n.name.starts_with(prefix.as_str()))
@@ -863,12 +914,18 @@ pub(crate) fn renamed_folder_name(
     namespace: Option<&str>,
 ) -> Result<String> {
     let Some(folder) = names.iter().find(|n| n.name == name) else {
-        bail!(t!("sync-imap-is-no-longer-on-the-server-2", folder = decode_name(name)));
+        bail!(t!(
+            "sync-imap-is-no-longer-on-the-server-2",
+            folder = decode_name(name)
+        ));
     };
     ensure!(
         custom_folders(names).iter().any(|f| f.name == name)
             && !(provider == Provider::Gmail && name.starts_with("[Gmail]")),
-        t!("sync-imap-is-one-of-the-mailboxs-standard-2", folder = decode_name(name))
+        t!(
+            "sync-imap-is-one-of-the-mailboxs-standard-2",
+            folder = decode_name(name)
+        )
     );
     let delimiter = folder.delimiter().or_else(|| hierarchy(names));
     let prefix = delimiter
@@ -978,7 +1035,10 @@ pub(crate) fn encode_name(name: &str) -> String {
 }
 pub(crate) fn resolve_in(names: &[Name], provider: Provider, folder: Folder) -> Result<String> {
     // All Mail is every mailbox at once, not a server folder.
-    ensure!(folder != Folder::All, t!("sync-imap-all-mail-is-not-a-folder"));
+    ensure!(
+        folder != Folder::All,
+        t!("sync-imap-all-mail-is-not-a-folder")
+    );
     if folder == Folder::Inbox {
         return Ok("INBOX".into());
     }
@@ -1022,7 +1082,10 @@ pub(crate) fn resolve_in(names: &[Name], provider: Provider, folder: Folder) -> 
             return Ok(n.name.clone());
         }
     }
-    bail!(t!("sync-imap-the-server-has-no-folder", label = folder.label()))
+    bail!(t!(
+        "sync-imap-the-server-has-no-folder",
+        label = folder.label()
+    ))
 }
 
 fn starttls(socket: &mut Wire) -> Result<()> {
@@ -1072,8 +1135,7 @@ fn starttls(socket: &mut Wire) -> Result<()> {
 /// and Disposition-Notification-To says the sender asks for a read receipt.
 /// Auto-Submitted, X-Autoreply, X-Autorespond and Precedence tell automatic
 /// answers from people's (a follow-up reminder waits on a person's).
-pub(crate) const LIST_HEADERS: &str =
-    "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE)]";
+pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE)]";
 
 /// Extensions beyond IMAP4rev1 that the app uses where a server has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1230,7 +1292,9 @@ pub(crate) fn status_append_limit(heard: &[u8]) -> Option<Option<u64>> {
 /// Whether the IMAP parser keeps GENURLAUTH replies (imap-proto 0007).
 pub(crate) fn reads_urlauth() -> bool {
     matches!(
-        imap_proto::parse_response(b"* GENURLAUTH \"imap://a@b/c;urlauth=submit+a:internal:0\"\r\n"),
+        imap_proto::parse_response(
+            b"* GENURLAUTH \"imap://a@b/c;urlauth=submit+a:internal:0\"\r\n"
+        ),
         Ok((_, imap_proto::Response::Other(_)))
     )
 }
@@ -1281,8 +1345,7 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         metadata_server: caps.has_str("METADATA") || caps.has_str("METADATA-SERVER"),
         list_extended: rev2 || caps.has_str("LIST-EXTENDED"),
         utf8_only: caps.has_str("UTF8=ONLY"),
-        literal_minus: !caps.has_str("LITERAL+")
-            && (rev2 || caps.has_str("LITERAL-")),
+        literal_minus: !caps.has_str("LITERAL+") && (rev2 || caps.has_str("LITERAL-")),
         objectid: caps.has_str("OBJECTID"),
         preview: caps.has_str("PREVIEW"),
         savedate: caps.has_str("SAVEDATE"),
@@ -1364,7 +1427,9 @@ pub(crate) fn other_lines<'a>(data: &'a [u8], name: &str) -> Result<Vec<&'a str>
 }
 /// The reply's name in a `* NO [PICACHO-UNREADABLE name] …` line.
 fn unreadable_reply(information: &str) -> Option<&str> {
-    let rest = information.strip_prefix('[')?.strip_prefix(super::stream::UNREADABLE)?;
+    let rest = information
+        .strip_prefix('[')?
+        .strip_prefix(super::stream::UNREADABLE)?;
     rest.strip_prefix(' ')?.split(']').next()
 }
 /// Words, quoted strings, NIL and parentheses in an extension's reply.
@@ -1559,7 +1624,10 @@ fn parse_namespaces(line: &str) -> Namespaces {
 pub(crate) fn namespaces(session: &mut ImapSession) -> Result<Namespaces> {
     let data = session.run_command_and_read_response("NAMESPACE")?;
     let lines = other_lines(&data, "NAMESPACE")?;
-    Ok(lines.first().map(|line| parse_namespaces(line)).unwrap_or_default())
+    Ok(lines
+        .first()
+        .map(|line| parse_namespaces(line))
+        .unwrap_or_default())
 }
 /// How much of a mailbox's storage is used and allowed, in KiB.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1579,8 +1647,14 @@ impl Quota {
     /// How full it is, 0 to 1 and more: the fuller of storage and messages.
     pub fn share(&self) -> f64 {
         let storage = self.used_kib as f64 / self.limit_kib.max(1) as f64;
-        let messages = self.messages.map_or(0., |(used, limit)| used as f64 / limit.max(1) as f64);
-        if self.limit_kib == 0 { messages } else { storage.max(messages) }
+        let messages = self
+            .messages
+            .map_or(0., |(used, limit)| used as f64 / limit.max(1) as f64);
+        if self.limit_kib == 0 {
+            messages
+        } else {
+            storage.max(messages)
+        }
     }
 }
 /// A QUOTA reply's resources (RFC 9208 §5): `"" (STORAGE 10 512 MESSAGE
@@ -1632,7 +1706,9 @@ pub(crate) fn quota_of(session: &mut ImapSession, mailboxes: &[String]) -> Resul
         }
     }
     found.dedup();
-    Ok(found.into_iter().max_by(|a, b| a.share().total_cmp(&b.share())))
+    Ok(found
+        .into_iter()
+        .max_by(|a, b| a.share().total_cmp(&b.share())))
 }
 fn quotas_in(data: &[u8]) -> Result<Vec<Quota>> {
     Ok(other_lines(data, "QUOTA")?
@@ -1680,7 +1756,7 @@ pub(crate) fn get_acl(session: &mut ImapSession, mailbox: &str) -> Result<Vec<(S
     let data = session.run_command_and_read_response(format!("GETACL {}", quote(mailbox)?))?;
     Ok(other_lines(&data, "ACL")?
         .into_iter()
-        .flat_map(|line| acl_entries(line))
+        .flat_map(acl_entries)
         .collect())
 }
 /// `"INBOX" Fred rwipslxetad "-Bob" lr`: the mailbox, then pairs.
@@ -1704,7 +1780,12 @@ fn acl_entries(line: &str) -> Vec<(String, String)> {
 }
 /// Gives `identifier` `rights` in a mailbox (SETACL, RFC 4314 §3.1):
 /// letters to set, or with a leading `+` or `-`, to add or take away.
-pub(crate) fn set_acl(session: &mut ImapSession, mailbox: &str, identifier: &str, rights: &str) -> Result<()> {
+pub(crate) fn set_acl(
+    session: &mut ImapSession,
+    mailbox: &str,
+    identifier: &str,
+    rights: &str,
+) -> Result<()> {
     ensure!(
         rights
             .trim_start_matches(['+', '-'])
@@ -1723,19 +1804,29 @@ pub(crate) fn set_acl(session: &mut ImapSession, mailbox: &str, identifier: &str
 /// Takes `identifier`'s entry out of a mailbox's ACL (DELETEACL, RFC 4314
 /// §3.2).
 pub(crate) fn delete_acl(session: &mut ImapSession, mailbox: &str, identifier: &str) -> Result<()> {
-    session.run_command_and_check_ok(format!("DELETEACL {} {}", quote(mailbox)?, quote(identifier)?))?;
+    session.run_command_and_check_ok(format!(
+        "DELETEACL {} {}",
+        quote(mailbox)?,
+        quote(identifier)?
+    ))?;
     Ok(())
 }
 /// The rights `identifier` may be given in a mailbox (LISTRIGHTS, RFC
 /// 4314 §3.4): those it always has, then the groups of letters that can
 /// be granted (each group only together).
-pub(crate) fn list_rights(session: &mut ImapSession, mailbox: &str, identifier: &str) -> Result<Option<(String, Vec<String>)>> {
+pub(crate) fn list_rights(
+    session: &mut ImapSession,
+    mailbox: &str,
+    identifier: &str,
+) -> Result<Option<(String, Vec<String>)>> {
     let data = session.run_command_and_read_response(format!(
         "LISTRIGHTS {} {}",
         quote(mailbox)?,
         quote(identifier)?
     ))?;
-    Ok(other_lines(&data, "LISTRIGHTS")?.first().and_then(|line| listed_rights(line)))
+    Ok(other_lines(&data, "LISTRIGHTS")?
+        .first()
+        .and_then(|line| listed_rights(line)))
 }
 /// `"~/Mail/saved" smith la r swicdkxte`: mailbox, identifier, required
 /// rights, then each optional group.
@@ -1796,19 +1887,28 @@ pub(crate) fn label_keyword(k: &str) -> bool {
 /// special characters.
 pub(crate) fn keyword(label: &str) -> Result<String> {
     let label = label.trim();
-    ensure!(!label.is_empty(), t!("sync-imap-enter-a-name-for-the-label"));
+    ensure!(
+        !label.is_empty(),
+        t!("sync-imap-enter-a-name-for-the-label")
+    );
     ensure!(
         label.bytes().all(|b| b > b' '
             && b < 0x7f
-            && !matches!(b, b'(' | b')' | b'{' | b'}' | b'%' | b'*' | b'"' | b'\\' | b']')),
-        t!("sync-imap-labels-on-this-server-cant-contain", suggestion = label
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || "-_.$".contains(c) {
-                c
-            } else {
-                '_'
-            })
-            .collect::<String>())
+            && !matches!(
+                b,
+                b'(' | b')' | b'{' | b'}' | b'%' | b'*' | b'"' | b'\\' | b']'
+            )),
+        t!(
+            "sync-imap-labels-on-this-server-cant-contain",
+            suggestion = label
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || "-_.$".contains(c) {
+                    c
+                } else {
+                    '_'
+                })
+                .collect::<String>()
+        )
     );
     ensure!(
         !SYSTEM_KEYWORDS
@@ -1822,10 +1922,16 @@ pub(crate) fn keyword(label: &str) -> Result<String> {
 /// see `encode_name`), quoted.
 pub(crate) fn gmail_label(label: &str) -> Result<String> {
     let label = label.trim();
-    ensure!(!label.is_empty(), t!("sync-imap-enter-a-name-for-the-label"));
+    ensure!(
+        !label.is_empty(),
+        t!("sync-imap-enter-a-name-for-the-label")
+    );
     ensure!(
         !label.starts_with('\\'),
-        t!("sync-imap-is-one-of-gmails-own-labels", label = decode_name(label))
+        t!(
+            "sync-imap-is-one-of-gmails-own-labels",
+            label = decode_name(label)
+        )
     );
     quote(label)
 }
@@ -1894,16 +2000,14 @@ pub(crate) fn selected_from(data: &[u8], name: &str, condstore: bool) -> Result<
                 information,
                 ..
             } => match code {
-                ResponseCode::Alert => {
-                    selected.alerts.extend(information.map(|t| t.trim().to_owned()))
-                }
+                ResponseCode::Alert => selected
+                    .alerts
+                    .extend(information.map(|t| t.trim().to_owned())),
                 ResponseCode::ReadOnly => selected.read_only = true,
                 ResponseCode::UidValidity(v) => validity = Some(v),
                 ResponseCode::UidNext(n) => selected.uid_next = Some(n),
                 // 0 is no mod-sequence (RFC 7162 §3.1.2.1).
-                ResponseCode::HighestModSeq(m) if condstore && m > 0 => {
-                    selected.modseq = Some(m)
-                }
+                ResponseCode::HighestModSeq(m) if condstore && m > 0 => selected.modseq = Some(m),
                 ResponseCode::PermanentFlags(flags) => {
                     selected.keywords = flags.contains(&"\\*");
                 }
@@ -1936,7 +2040,9 @@ pub(crate) fn mailbox_id(data: &[u8]) -> Option<String> {
         let id = &rest[..rest.find(')')?];
         (!id.is_empty()
             && id.len() <= 255
-            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
         .then(|| id.to_owned())
     })
 }
@@ -1946,12 +2052,15 @@ pub(crate) fn mailbox_id(data: &[u8]) -> Option<String> {
 /// `tag OK [READ-ONLY]`). The last line is the tagged one.
 pub(crate) fn opened_read_only(heard: &[u8]) -> bool {
     let text = String::from_utf8_lossy(heard);
-    text.lines().rev().find(|l| !l.trim().is_empty()).is_some_and(|tagged| {
-        !tagged.starts_with("* ")
-            && tagged
-                .split_once(' ')
-                .is_some_and(|(_, rest)| rest.to_ascii_uppercase().starts_with("OK [READ-ONLY]"))
-    })
+    text.lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|tagged| {
+            !tagged.starts_with("* ")
+                && tagged.split_once(' ').is_some_and(|(_, rest)| {
+                    rest.to_ascii_uppercase().starts_with("OK [READ-ONLY]")
+                })
+        })
 }
 
 /// One message from a UID FETCH, with only the attributes that were asked for.
@@ -2189,7 +2298,9 @@ pub(crate) fn response_code_meaning(error: &anyhow::Error) -> Option<&'static st
 /// Whether a refusal says the mailbox or account is full ([OVERQUOTA],
 /// RFC 9208 §4.3): no waiting helps; the person must make room.
 pub(crate) fn over_quota(error: &anyhow::Error) -> bool {
-    format!("{error:#}").to_ascii_lowercase().contains("[overquota]")
+    format!("{error:#}")
+        .to_ascii_lowercase()
+        .contains("[overquota]")
 }
 /// Servers say this when an account is over its bandwidth or connection
 /// limits; Gmail uses several of these. Retrying immediately makes it worse.
@@ -2262,9 +2373,7 @@ mod extension_tests {
         assert_eq!(listed, ["[Gmail] Receipts", "Receipts"]);
         assert!(deletable(&names, Provider::Imap, "Receipts").is_ok());
         assert!(deletable(&names, Provider::Imap, "Projects/2024").is_ok());
-        let refused = |n: &str, provider| {
-            deletable(&names, provider, n).unwrap_err().to_string()
-        };
+        let refused = |n: &str, provider| deletable(&names, provider, n).unwrap_err().to_string();
         assert!(refused("INBOX", Provider::Imap).contains("standard"));
         assert!(refused("Sent", Provider::Imap).contains("standard"));
         assert!(refused("Projects", Provider::Imap).contains("folders inside"));
@@ -2388,14 +2497,31 @@ mod extension_tests {
     #[test]
     fn extension_replies_are_read() {
         let personal = |line: &str| parse_namespaces(line).default_prefix();
-        assert_eq!(personal(r#"(("INBOX." ".")) NIL NIL"#).as_deref(), Some("INBOX."));
-        assert_eq!(personal(r#"(("" "/")) (("Other Users/" "/")) NIL"#).as_deref(), Some(""));
+        assert_eq!(
+            personal(r#"(("INBOX." ".")) NIL NIL"#).as_deref(),
+            Some("INBOX.")
+        );
+        assert_eq!(
+            personal(r#"(("" "/")) (("Other Users/" "/")) NIL"#).as_deref(),
+            Some("")
+        );
         assert_eq!(personal("NIL NIL NIL"), None);
         // RFC 2342 §5.4: several personal namespaces, each its delimiter.
-        let several = parse_namespaces(r##"(("" "/")("#mh/" "/" "X-PARAM" ("FLAG1" "FLAG2"))("#news." ".")) (("~" "/")) (("#shared/" "/")("#public/" NIL))"##);
+        let several = parse_namespaces(
+            r##"(("" "/")("#mh/" "/" "X-PARAM" ("FLAG1" "FLAG2"))("#news." ".")) (("~" "/")) (("#shared/" "/")("#public/" NIL))"##,
+        );
         assert_eq!(several.default_prefix().as_deref(), Some(""));
-        assert_eq!(several.listed_apart(), ["#mh/", "#news.", "~", "#shared/", "#public/"]);
-        assert_eq!(several.personal[2], Namespace { prefix: "#news.".into(), delimiter: Some(".".into()) });
+        assert_eq!(
+            several.listed_apart(),
+            ["#mh/", "#news.", "~", "#shared/", "#public/"]
+        );
+        assert_eq!(
+            several.personal[2],
+            Namespace {
+                prefix: "#news.".into(),
+                delimiter: Some(".".into())
+            }
+        );
         assert_eq!(several.shared[1].delimiter, None);
         assert_eq!(
             copy_uids(b"* OK [COPYUID 38505 304,319:320 3956:3958] Done\r\n"),
@@ -2407,10 +2533,17 @@ mod extension_tests {
             Some((38505, 3955))
         );
         assert_eq!(
-            parse_namespaces(r#"(("" "/")) (("Other Users/" "/")) (("Shared/" "/") ("Public/" "/"))"#).listed_apart(),
+            parse_namespaces(
+                r#"(("" "/")) (("Other Users/" "/")) (("Shared/" "/") ("Public/" "/"))"#
+            )
+            .listed_apart(),
             ["Other Users/", "Shared/", "Public/"]
         );
-        assert!(parse_namespaces(r#"(("INBOX." ".")) NIL NIL"#).listed_apart().is_empty());
+        assert!(
+            parse_namespaces(r#"(("INBOX." ".")) NIL NIL"#)
+                .listed_apart()
+                .is_empty()
+        );
         assert_eq!(
             storage_quota(r#""" (MESSAGE 4 1000 STORAGE 10 512)"#),
             Some(Quota {
@@ -2422,14 +2555,25 @@ mod extension_tests {
         );
         // RFC 9208: a limit on messages alone, and deleted mail's storage.
         let messages_only = storage_quota(r#""" (MESSAGE 990 1000)"#).unwrap();
-        assert_eq!((messages_only.limit_kib, messages_only.messages), (0, Some((990, 1000))));
+        assert_eq!(
+            (messages_only.limit_kib, messages_only.messages),
+            (0, Some((990, 1000)))
+        );
         assert!(messages_only.share() > 0.98);
-        let deleted = storage_quota(r#""" (STORAGE 100 1000 DELETED-STORAGE 40 1000 MAILBOX 3 10)"#).unwrap();
+        let deleted =
+            storage_quota(r#""" (STORAGE 100 1000 DELETED-STORAGE 40 1000 MAILBOX 3 10)"#).unwrap();
         assert_eq!(deleted.deleted_kib, Some((40, 1000)));
         assert_eq!(storage_quota(r#""" (MAILBOX 3 10)"#), None);
         // Saved quotas from before read as they were.
         let old: Quota = serde_json::from_str(r#"{"used_kib":1,"limit_kib":2}"#).unwrap();
-        assert_eq!(old, Quota { used_kib: 1, limit_kib: 2, ..Quota::default() });
+        assert_eq!(
+            old,
+            Quota {
+                used_kib: 1,
+                limit_kib: 2,
+                ..Quota::default()
+            }
+        );
         // RFC 4314 rights, and RFC 2086's older letters.
         assert_eq!(lacks_rights("lrswipkxte", "kxte"), None);
         assert_eq!(lacks_rights("lrswi", "te"), Some('t'));
@@ -2437,13 +2581,22 @@ mod extension_tests {
         // RFC 4314 §3.6–3.7: GETACL's and LISTRIGHTS' replies.
         assert_eq!(
             acl_entries(r#""INBOX" Fred rwipslxetad "-Bob Smith" lr"#),
-            [("Fred".to_owned(), "rwipslxetad".to_owned()), ("-Bob Smith".to_owned(), "lr".to_owned())]
+            [
+                ("Fred".to_owned(), "rwipslxetad".to_owned()),
+                ("-Bob Smith".to_owned(), "lr".to_owned())
+            ]
         );
         assert_eq!(
             listed_rights(r#""~/Mail/saved" smith la r swicdkxte"#),
-            Some(("la".to_owned(), vec!["r".to_owned(), "swicdkxte".to_owned()]))
+            Some((
+                "la".to_owned(),
+                vec!["r".to_owned(), "swicdkxte".to_owned()]
+            ))
         );
-        assert_eq!(listed_rights(r#"INBOX anyone "" l r"#), Some((String::new(), vec!["l".to_owned(), "r".to_owned()])));
+        assert_eq!(
+            listed_rights(r#"INBOX anyone "" l r"#),
+            Some((String::new(), vec!["l".to_owned(), "r".to_owned()]))
+        );
         // Untagged extension data reaches the client as text.
         let data = b"* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n* MYRIGHTS \"INBOX\" lrswi\r\n";
         assert_eq!(other_lines(data, "MYRIGHTS").unwrap(), [r#""INBOX" lrswi"#]);
@@ -2470,7 +2623,9 @@ mod extension_tests {
         assert_eq!(keyword(" Work ").unwrap(), "Work");
         assert!(keyword("two words").is_err());
         // Each character the message names is refused.
-        for refused in ["a(b", "a)b", "a{b", "a}b", "a%b", "a*b", "a\"b", "a\\b", "a]b", "café"] {
+        for refused in [
+            "a(b", "a)b", "a{b", "a}b", "a%b", "a*b", "a\"b", "a\\b", "a]b", "café",
+        ] {
             assert!(keyword(refused).is_err(), "{refused}");
         }
         assert!(keyword("$MDNSent").is_err());
@@ -2480,28 +2635,44 @@ mod extension_tests {
     #[test]
     fn initial_responses_go_with_sasl_ir_or_rev2() {
         let caps = |list: &str| list.split(' ').map(str::to_owned).collect::<Vec<_>>();
-        assert!(initial_response_allowed(&caps("IMAP4REV1 SASL-IR AUTH=PLAIN")));
+        assert!(initial_response_allowed(&caps(
+            "IMAP4REV1 SASL-IR AUTH=PLAIN"
+        )));
         assert!(initial_response_allowed(&caps("IMAP4REV2 AUTH=PLAIN")));
         assert!(!initial_response_allowed(&caps("IMAP4REV1 AUTH=PLAIN")));
     }
     #[test]
     fn mailbox_append_limits_are_read() {
-        assert_eq!(status_append_limit(b"* STATUS \"Sent\" (APPENDLIMIT 1048576)\r\na1 OK\r\n"), Some(Some(1048576)));
-        assert_eq!(status_append_limit(b"* STATUS Archive (MESSAGES 2 APPENDLIMIT NIL)\r\n"), Some(None));
-        assert_eq!(status_append_limit(b"* STATUS INBOX (MESSAGES 2)\r\n"), None);
+        assert_eq!(
+            status_append_limit(b"* STATUS \"Sent\" (APPENDLIMIT 1048576)\r\na1 OK\r\n"),
+            Some(Some(1048576))
+        );
+        assert_eq!(
+            status_append_limit(b"* STATUS Archive (MESSAGES 2 APPENDLIMIT NIL)\r\n"),
+            Some(None)
+        );
+        assert_eq!(
+            status_append_limit(b"* STATUS INBOX (MESSAGES 2)\r\n"),
+            None
+        );
     }
     #[test]
     fn read_only_selects_are_recognized() {
-        assert!(opened_read_only(b"* 1 EXISTS\r\na3 OK [READ-ONLY] EXAMINE done\r\n"));
+        assert!(opened_read_only(
+            b"* 1 EXISTS\r\na3 OK [READ-ONLY] EXAMINE done\r\n"
+        ));
         // RFC 8474 §4.1.
         assert_eq!(
-            mailbox_id(b"* 2 EXISTS\r\n* OK [MAILBOXID (F2212ea87-6097_x)] Ok\r\na1 OK done\r\n").as_deref(),
+            mailbox_id(b"* 2 EXISTS\r\n* OK [MAILBOXID (F2212ea87-6097_x)] Ok\r\na1 OK done\r\n")
+                .as_deref(),
             Some("F2212ea87-6097_x")
         );
         assert_eq!(mailbox_id(b"* OK [UIDVALIDITY 3] Ok\r\n"), None);
         assert_eq!(mailbox_id(b"* OK [MAILBOXID (bad id!)] Ok\r\n"), None);
         assert!(opened_read_only(b"a3 ok [read-only] done\r\n"));
-        assert!(!opened_read_only(b"* OK [READ-ONLY] old\r\na3 OK [READ-WRITE] done\r\n"));
+        assert!(!opened_read_only(
+            b"* OK [READ-ONLY] old\r\na3 OK [READ-WRITE] done\r\n"
+        ));
         assert!(!opened_read_only(b""));
     }
     #[test]
@@ -2528,7 +2699,13 @@ mod token_tests {
     fn tokens_read_literals() {
         assert_eq!(
             tokens("(\"a\" {5}\r\nb c d NIL)"),
-            vec![Token::Open, Token::Text("a".into()), Token::Text("b c d".into()), Token::Nil, Token::Close]
+            vec![
+                Token::Open,
+                Token::Text("a".into()),
+                Token::Text("b c d".into()),
+                Token::Nil,
+                Token::Close
+            ]
         );
         assert_eq!(tokens("{x}"), vec![Token::Text("{x}".into())]);
     }
@@ -2538,7 +2715,10 @@ mod token_tests {
     fn unreadable_replies_are_errors() {
         let data = b"* NO [PICACHO-UNREADABLE NAMESPACE] The server's NAMESPACE reply has a string with a line break.\r\n* MYRIGHTS INBOX lr\r\n";
         let e = other_lines(data, "NAMESPACE").unwrap_err();
-        assert!(e.to_string().starts_with("The server's NAMESPACE reply"), "{e}");
+        assert!(
+            e.to_string().starts_with("The server's NAMESPACE reply"),
+            "{e}"
+        );
         assert_eq!(other_lines(data, "MYRIGHTS").unwrap(), ["INBOX lr"]);
     }
 }
@@ -2562,17 +2742,27 @@ mod scram_tests {
         OkOnly,
     }
     /// A loopback IMAP server speaking SCRAM-SHA-256 as `server` does.
-    fn imap_server(mut server: ScramServer, sasl_ir: bool, ending: Ending) -> (u16, Vec<u8>, std::thread::JoinHandle<Vec<String>>) {
+    fn imap_server(
+        mut server: ScramServer,
+        sasl_ir: bool,
+        ending: Ending,
+    ) -> (u16, Vec<u8>, std::thread::JoinHandle<Vec<String>>) {
         let (cert, acceptor) = crate::manage::backend::protocol_tests_tls().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let handle = std::thread::spawn(move || {
             let mut seen = Vec::new();
             let (socket, _) = listener.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
             let mut r = BufReader::new(acceptor.accept(socket).unwrap());
             let ir = if sasl_ir { " SASL-IR" } else { "" };
-            write!(r.get_mut(), "* OK [CAPABILITY IMAP4rev1{ir} AUTH=SCRAM-SHA-256 LOGINDISABLED] ready\r\n").unwrap();
+            write!(
+                r.get_mut(),
+                "* OK [CAPABILITY IMAP4rev1{ir} AUTH=SCRAM-SHA-256 LOGINDISABLED] ready\r\n"
+            )
+            .unwrap();
             let read = |r: &mut BufReader<_>| {
                 let mut line = String::new();
                 // A client that hung up reads as an empty line.
@@ -2603,7 +2793,10 @@ mod scram_tests {
                 Ending::Challenge => {
                     write!(r.get_mut(), "+ {}\r\n", STANDARD.encode(last)).unwrap();
                     let empty = read(&mut r);
-                    assert_eq!(empty, "", "the server-final challenge is answered with nothing");
+                    assert_eq!(
+                        empty, "",
+                        "the server-final challenge is answered with nothing"
+                    );
                     write!(r.get_mut(), "{tag} OK signed in\r\n").unwrap();
                 }
                 Ending::OkOnly => {
@@ -2650,7 +2843,8 @@ mod scram_tests {
     #[test]
     fn scram_server_signature_is_checked_over_imap() {
         for sasl_ir in [true, false] {
-            let (port, cert, server) = imap_server(ScramServer::new("pencil"), sasl_ir, Ending::Challenge);
+            let (port, cert, server) =
+                imap_server(ScramServer::new("pencil"), sasl_ir, Ending::Challenge);
             let mut session = sign_in(port, &cert, "pencil").unwrap_or_else(|e| panic!("{e:#}"));
             session.logout().unwrap();
             let seen = server.join().unwrap();
@@ -2665,15 +2859,29 @@ mod scram_tests {
             let mut forged = ScramServer::new("pencil");
             forged.forged = Some("guess".into());
             let (port, cert, server) = imap_server(forged, sasl_ir, Ending::Challenge);
-            let Err(error) = sign_in(port, &cert, "pencil") else { panic!("signed in") };
-            assert!(format!("{error:#}").contains("SCRAM signature mismatch"), "{error:#}");
-            assert!(error.downcast_ref::<crate::manage::status::AccessFailure>().is_some());
+            let Err(error) = sign_in(port, &cert, "pencil") else {
+                panic!("signed in")
+            };
+            assert!(
+                format!("{error:#}").contains("SCRAM signature mismatch"),
+                "{error:#}"
+            );
+            assert!(
+                error
+                    .downcast_ref::<crate::manage::status::AccessFailure>()
+                    .is_some()
+            );
             server.join().unwrap();
         }
         // A server that says OK without ever signing isn't trusted either.
         let (port, cert, server) = imap_server(ScramServer::new("pencil"), true, Ending::OkOnly);
-        let Err(error) = sign_in(port, &cert, "pencil") else { panic!("signed in") };
-        assert!(format!("{error:#}").contains("no SCRAM signature"), "{error:#}");
+        let Err(error) = sign_in(port, &cert, "pencil") else {
+            panic!("signed in")
+        };
+        assert!(
+            format!("{error:#}").contains("no SCRAM signature"),
+            "{error:#}"
+        );
         server.join().unwrap();
         // A wrong password is the server's refusal.
         let (port, cert, server) = imap_server(ScramServer::new("pencil"), true, Ending::Challenge);

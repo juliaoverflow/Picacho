@@ -39,7 +39,10 @@ impl Backend {
             t!("manage-remote-search-drafts-are-searched-on-this-computer")
         );
         let query = query.trim();
-        ensure!(!query.is_empty(), t!("manage-remote-search-type-something-to-search-for"));
+        ensure!(
+            !query.is_empty(),
+            t!("manage-remote-search-type-something-to-search-for")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         if a.provider == Provider::Proton {
@@ -126,11 +129,16 @@ impl Backend {
                 // A reply without a mailbox is no match there (RFC 7377
                 // §2 lets the server leave those out); only a refusal is
                 // searched again.
-                let (found, searched) =
-                    match crate::sync::transport::multisearch(&mut c.session, literals.as_ref(), &wire, &criteria, utf8) {
-                        Ok(found) => (found, std::mem::take(&mut remotes)),
-                        Err(_) => (Vec::new(), Vec::new()),
-                    };
+                let (found, searched) = match crate::sync::transport::multisearch(
+                    &mut c.session,
+                    literals.as_ref(),
+                    &wire,
+                    &criteria,
+                    utf8,
+                ) {
+                    Ok(found) => (found, std::mem::take(&mut remotes)),
+                    Err(_) => (Vec::new(), Vec::new()),
+                };
                 for f in found {
                     let Some((remote, folder)) = searched
                         .iter()
@@ -173,8 +181,15 @@ impl Backend {
                     }
                     Err(e) => return Err(e),
                 };
-                let (uids, total) =
-                    newest_search(&mut c.session, literals.as_ref(), &ext, &selected, &criteria, utf8, limit)?;
+                let (uids, total) = newest_search(
+                    &mut c.session,
+                    literals.as_ref(),
+                    &ext,
+                    &selected,
+                    &criteria,
+                    utf8,
+                    limit,
+                )?;
                 out.total += total;
                 let newest = &uids[..];
                 let prefix = format!("{}:{remote}:{}:", a.id, selected.validity);

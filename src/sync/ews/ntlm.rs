@@ -36,32 +36,81 @@ pub fn md4(input: &[u8]) -> [u8; 16] {
         message.push(0);
     }
     message.extend_from_slice(&bits.to_le_bytes());
-    let (mut a, mut b, mut c, mut d) = (0x6745_2301u32, 0xefcd_ab89u32, 0x98ba_dcfeu32, 0x1032_5476u32);
+    let (mut a, mut b, mut c, mut d) = (
+        0x6745_2301u32,
+        0xefcd_ab89u32,
+        0x98ba_dcfeu32,
+        0x1032_5476u32,
+    );
     for block in message.chunks(64) {
-        let x: Vec<u32> = block.chunks(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+        let x: Vec<u32> = block
+            .chunks(4)
+            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+            .collect();
         let (aa, bb, cc, dd) = (a, b, c, d);
         let f = |x: u32, y: u32, z: u32| (x & y) | (!x & z);
         let g = |x: u32, y: u32, z: u32| (x & y) | (x & z) | (y & z);
         let h = |x: u32, y: u32, z: u32| x ^ y ^ z;
         for &i in &[0usize, 4, 8, 12] {
             a = a.wrapping_add(f(b, c, d)).wrapping_add(x[i]).rotate_left(3);
-            d = d.wrapping_add(f(a, b, c)).wrapping_add(x[i + 1]).rotate_left(7);
-            c = c.wrapping_add(f(d, a, b)).wrapping_add(x[i + 2]).rotate_left(11);
-            b = b.wrapping_add(f(c, d, a)).wrapping_add(x[i + 3]).rotate_left(19);
+            d = d
+                .wrapping_add(f(a, b, c))
+                .wrapping_add(x[i + 1])
+                .rotate_left(7);
+            c = c
+                .wrapping_add(f(d, a, b))
+                .wrapping_add(x[i + 2])
+                .rotate_left(11);
+            b = b
+                .wrapping_add(f(c, d, a))
+                .wrapping_add(x[i + 3])
+                .rotate_left(19);
         }
         for &i in &[0usize, 1, 2, 3] {
             let k = 0x5a82_7999;
-            a = a.wrapping_add(g(b, c, d)).wrapping_add(x[i]).wrapping_add(k).rotate_left(3);
-            d = d.wrapping_add(g(a, b, c)).wrapping_add(x[i + 4]).wrapping_add(k).rotate_left(5);
-            c = c.wrapping_add(g(d, a, b)).wrapping_add(x[i + 8]).wrapping_add(k).rotate_left(9);
-            b = b.wrapping_add(g(c, d, a)).wrapping_add(x[i + 12]).wrapping_add(k).rotate_left(13);
+            a = a
+                .wrapping_add(g(b, c, d))
+                .wrapping_add(x[i])
+                .wrapping_add(k)
+                .rotate_left(3);
+            d = d
+                .wrapping_add(g(a, b, c))
+                .wrapping_add(x[i + 4])
+                .wrapping_add(k)
+                .rotate_left(5);
+            c = c
+                .wrapping_add(g(d, a, b))
+                .wrapping_add(x[i + 8])
+                .wrapping_add(k)
+                .rotate_left(9);
+            b = b
+                .wrapping_add(g(c, d, a))
+                .wrapping_add(x[i + 12])
+                .wrapping_add(k)
+                .rotate_left(13);
         }
         for &i in &[0usize, 2, 1, 3] {
             let k = 0x6ed9_eba1;
-            a = a.wrapping_add(h(b, c, d)).wrapping_add(x[i]).wrapping_add(k).rotate_left(3);
-            d = d.wrapping_add(h(a, b, c)).wrapping_add(x[i + 8]).wrapping_add(k).rotate_left(9);
-            c = c.wrapping_add(h(d, a, b)).wrapping_add(x[i + 4]).wrapping_add(k).rotate_left(11);
-            b = b.wrapping_add(h(c, d, a)).wrapping_add(x[i + 12]).wrapping_add(k).rotate_left(15);
+            a = a
+                .wrapping_add(h(b, c, d))
+                .wrapping_add(x[i])
+                .wrapping_add(k)
+                .rotate_left(3);
+            d = d
+                .wrapping_add(h(a, b, c))
+                .wrapping_add(x[i + 8])
+                .wrapping_add(k)
+                .rotate_left(9);
+            c = c
+                .wrapping_add(h(d, a, b))
+                .wrapping_add(x[i + 4])
+                .wrapping_add(k)
+                .rotate_left(11);
+            b = b
+                .wrapping_add(h(c, d, a))
+                .wrapping_add(x[i + 12])
+                .wrapping_add(k)
+                .rotate_left(15);
         }
         a = a.wrapping_add(aa);
         b = b.wrapping_add(bb);
@@ -100,12 +149,20 @@ impl Identity {
             Some((d, u)) => (d.to_owned(), u.to_owned()),
             None => (String::new(), login.to_owned()),
         };
-        Self { user, domain, password: password.to_owned() }
+        Self {
+            user,
+            domain,
+            password: password.to_owned(),
+        }
     }
 }
 impl std::fmt::Debug for Identity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Identity {{ user: {:?}, domain: {:?} }}", self.user, self.domain)
+        write!(
+            f,
+            "Identity {{ user: {:?}, domain: {:?} }}",
+            self.user, self.domain
+        )
     }
 }
 
@@ -126,8 +183,14 @@ pub struct Challenge {
     pub target_info: Vec<u8>,
 }
 pub fn parse_challenge(m: &[u8]) -> Result<Challenge> {
-    ensure!(m.len() >= 32 && &m[..8] == SIGNATURE, "the server's NTLM challenge isn't one");
-    ensure!(u32::from_le_bytes(m[8..12].try_into()?) == 2, "the server's NTLM message isn't a challenge");
+    ensure!(
+        m.len() >= 32 && &m[..8] == SIGNATURE,
+        "the server's NTLM challenge isn't one"
+    );
+    ensure!(
+        u32::from_le_bytes(m[8..12].try_into()?) == 2,
+        "the server's NTLM message isn't a challenge"
+    );
     let flags = u32::from_le_bytes(m[20..24].try_into()?);
     let mut server_challenge = [0u8; 8];
     server_challenge.copy_from_slice(&m[24..32]);
@@ -141,7 +204,11 @@ pub fn parse_challenge(m: &[u8]) -> Result<Challenge> {
     if flags & NEGOTIATE_UNICODE == 0 {
         bail!("the server's NTLM doesn't take Unicode names");
     }
-    Ok(Challenge { flags, server_challenge, target_info })
+    Ok(Challenge {
+        flags,
+        server_challenge,
+        target_info,
+    })
 }
 
 /// The time in `target_info` (MsvAvTimestamp), if the server gave one.
@@ -162,7 +229,12 @@ fn timestamp_in(target_info: &[u8]) -> Option<[u8; 8]> {
 
 /// The NTLMv2 answer (§3.3.2) for `challenge`: its NT response, at
 /// `time` (Windows FILETIME) with `client_challenge`.
-pub fn ntlmv2_response(id: &Identity, challenge: &Challenge, time: [u8; 8], client_challenge: [u8; 8]) -> Vec<u8> {
+pub fn ntlmv2_response(
+    id: &Identity,
+    challenge: &Challenge,
+    time: [u8; 8],
+    client_challenge: [u8; 8],
+) -> Vec<u8> {
     let nt_hash = md4(&utf16(&id.password));
     let user_domain = [utf16(&id.user.to_uppercase()), utf16(&id.domain)].concat();
     let key = hmac_md5(&nt_hash, &[&user_domain]);
@@ -195,7 +267,11 @@ pub fn channel_bindings_hash(application_data: &[u8]) -> [u8; 16] {
 /// where known, and the service the answer is for (MsvAvTargetName,
 /// `HTTP/host`), so the answer can't be relayed to another server or over
 /// another TLS connection.
-pub fn bound_target_info(target_info: &[u8], bindings: Option<&[u8]>, spn: Option<&str>) -> Vec<u8> {
+pub fn bound_target_info(
+    target_info: &[u8],
+    bindings: Option<&[u8]>,
+    spn: Option<&str>,
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(target_info.len() + 64);
     let mut at = 0;
     while at + 4 <= target_info.len() {
@@ -228,7 +304,12 @@ pub fn bound_target_info(target_info: &[u8], bindings: Option<&[u8]>, spn: Optio
 /// The AUTHENTICATE message (§2.2.1.3) answering `challenge`, bound to the
 /// TLS channel (`bindings`, its application data) and to the service
 /// (`spn`, `HTTP/host`) where given.
-pub fn authenticate(id: &Identity, challenge: &Challenge, bindings: Option<&[u8]>, spn: Option<&str>) -> Vec<u8> {
+pub fn authenticate(
+    id: &Identity,
+    challenge: &Challenge,
+    bindings: Option<&[u8]>,
+    spn: Option<&str>,
+) -> Vec<u8> {
     let time = timestamp_in(&challenge.target_info).unwrap_or_else(|| {
         // Windows time: 100 ns since 1601.
         let now = std::time::SystemTime::now()
@@ -281,16 +362,28 @@ mod tests {
         let hex = |b: [u8; 16]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         assert_eq!(hex(md4(b"")), "31d6cfe0d16ae931b73c59d7e0c089c0");
         assert_eq!(hex(md4(b"abc")), "a448017aaf21d8525fc10ae87aa6729d");
-        assert_eq!(hex(md4(b"12345678901234567890123456789012345678901234567890123456789012345678901234567890")), "e33b4ddc9c38f2199c3e7b164fcc0536");
+        assert_eq!(
+            hex(md4(
+                b"12345678901234567890123456789012345678901234567890123456789012345678901234567890"
+            )),
+            "e33b4ddc9c38f2199c3e7b164fcc0536"
+        );
     }
 
     /// MS-NLMP §4.2.4.2.2: the NTLMv2 response for its sample user.
     #[test]
     fn ntlmv2_matches_ms_nlmp() {
-        let id = Identity { user: "User".into(), domain: "Domain".into(), password: "Password".into() };
+        let id = Identity {
+            user: "User".into(),
+            domain: "Domain".into(),
+            password: "Password".into(),
+        };
         assert_eq!(
             md4(&utf16("Password")),
-            [0xa4, 0xf4, 0x9c, 0x40, 0x65, 0x10, 0xbd, 0xca, 0xb6, 0x82, 0x4e, 0xe7, 0xc3, 0x0f, 0xd8, 0x52]
+            [
+                0xa4, 0xf4, 0x9c, 0x40, 0x65, 0x10, 0xbd, 0xca, 0xb6, 0x82, 0x4e, 0xe7, 0xc3, 0x0f,
+                0xd8, 0x52
+            ]
         );
         // §4.2.4.1.1 target info: NetBIOS domain "Domain", server "Server".
         let mut target_info = Vec::new();
@@ -310,7 +403,10 @@ mod tests {
         // §4.2.4.2.2 NTProofStr.
         assert_eq!(
             &response[..16],
-            &[0x68, 0xcd, 0x0a, 0xb8, 0x51, 0xe5, 0x1c, 0x96, 0xaa, 0xbc, 0x92, 0x7b, 0xeb, 0xef, 0x6a, 0x1c]
+            &[
+                0x68, 0xcd, 0x0a, 0xb8, 0x51, 0xe5, 0x1c, 0x96, 0xaa, 0xbc, 0x92, 0x7b, 0xeb, 0xef,
+                0x6a, 0x1c
+            ]
         );
     }
 
@@ -331,7 +427,10 @@ mod tests {
         c.extend_from_slice(&info);
         let challenge = parse_challenge(&c)?;
         assert_eq!(challenge.server_challenge, [9; 8]);
-        assert_eq!(timestamp_in(&challenge.target_info), Some([1, 2, 3, 4, 5, 6, 7, 8]));
+        assert_eq!(
+            timestamp_in(&challenge.target_info),
+            Some([1, 2, 3, 4, 5, 6, 7, 8])
+        );
         let m = authenticate(&Identity::new("CORP\\ana", "pw"), &challenge, None, None);
         assert_eq!(u32::from_le_bytes(m[8..12].try_into()?), 3);
         let user_len = u16::from_le_bytes(m[36..38].try_into()?) as usize;
@@ -345,10 +444,17 @@ mod tests {
     fn answers_are_bound_to_the_channel_and_service() {
         // The server's pairs are kept and ours come before the end.
         let server = [7u8, 0, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0];
-        let bound = bound_target_info(&server, Some(b"tls-server-end-point:abc"), Some("HTTP/mail.corp.example"));
+        let bound = bound_target_info(
+            &server,
+            Some(b"tls-server-end-point:abc"),
+            Some("HTTP/mail.corp.example"),
+        );
         assert_eq!(&bound[..12], &server[..12]);
         assert_eq!(&bound[12..16], &[0x0A, 0, 16, 0]);
-        assert_eq!(&bound[16..32], &channel_bindings_hash(b"tls-server-end-point:abc"));
+        assert_eq!(
+            &bound[16..32],
+            &channel_bindings_hash(b"tls-server-end-point:abc")
+        );
         let spn = utf16("HTTP/mail.corp.example");
         assert_eq!(&bound[32..36], &[0x09, 0, spn.len() as u8, 0]);
         assert_eq!(&bound[36..36 + spn.len()], spn.as_slice());

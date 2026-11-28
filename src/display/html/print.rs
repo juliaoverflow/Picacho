@@ -11,9 +11,12 @@ use super::{
     pdf_scene::{PdfScene, Resources},
 };
 use crate::manage::model::Mail;
-use anyrender::recording::RenderCommand;
-#[cfg_attr(any(target_os = "android", target_os = "ios", windows), allow(unused_imports))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", windows),
+    allow(unused_imports)
+)]
 use anyhow::{Context as _, Result};
+use anyrender::recording::RenderCommand;
 use krilla::{
     Document,
     geom::{PathBuilder, Transform},
@@ -170,7 +173,13 @@ const PAPER_RANGE: std::ops::RangeInclusive<f32> = 144.0..=14_400.0;
 
 /// `message_pdf` on paper of `paper` (width, height) in PDF points, as a
 /// printer has it: this locale's paper when that size can't be laid out on.
-pub fn message_pdf_on(m: &Mail, from: &str, date: &str, remote: bool, paper: (f32, f32)) -> Result<Vec<u8>> {
+pub fn message_pdf_on(
+    m: &Mail,
+    from: &str,
+    date: &str,
+    remote: bool,
+    paper: (f32, f32),
+) -> Result<Vec<u8>> {
     let (page_w, page_h) = if PAPER_RANGE.contains(&paper.0) && PAPER_RANGE.contains(&paper.1) {
         paper
     } else {
@@ -276,10 +285,8 @@ pub fn message_pdf_on(m: &Mail, from: &str, date: &str, remote: bool, paper: (f3
             let clip_h = (slice_h * body_scale).min(avail_pt_h);
             if let Some(clip) = clip_rect(MARGIN, MARGIN + body_top_offset, print_w, clip_h) {
                 surface.push_clip_path(&clip, &FillRule::NonZero);
-                surface.push_transform(&Transform::from_translate(
-                    MARGIN,
-                    MARGIN + body_top_offset,
-                ));
+                surface
+                    .push_transform(&Transform::from_translate(MARGIN, MARGIN + body_top_offset));
                 surface.push_transform(&Transform::from_scale(body_scale, body_scale));
                 let mut scene = PdfScene::new(&mut surface, &mut resources);
                 body_doc.paint_into(
@@ -309,14 +316,20 @@ pub fn message_pdf_on(m: &Mail, from: &str, date: &str, remote: bool, paper: (f3
 
 /// How long a PDF written for printing is kept: long enough for a print
 /// dialog or viewer to read it, then it is removed with the next print.
-#[cfg_attr(any(target_os = "android", target_os = "ios", windows), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", windows),
+    allow(dead_code)
+)]
 const PRINT_FILES_KEPT: Duration = Duration::from_secs(60 * 60);
 
 /// Writes `pdf_bytes` to a private file under the user's temporary folder for
 /// handing to a system print API, first removing ones older than
 /// `PRINT_FILES_KEPT` (they hold the text of mail). Windows prints from
 /// memory, and writes none.
-#[cfg_attr(any(target_os = "android", target_os = "ios", windows), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", windows),
+    allow(dead_code)
+)]
 fn temp_pdf(title: &str, pdf_bytes: &[u8]) -> Result<std::path::PathBuf> {
     let user: String = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -339,7 +352,8 @@ fn temp_pdf(title: &str, pdf_bytes: &[u8]) -> Result<std::path::PathBuf> {
         // could have made it first, open to them. Then a fresh folder of a
         // name nobody could know ahead is used (made new, or not at all).
         if !private_dir(&parent) || !private_dir(&dir) {
-            dir = std::env::temp_dir().join(format!("picacho-{user}-{}", uuid::Uuid::new_v4().simple()));
+            dir = std::env::temp_dir()
+                .join(format!("picacho-{user}-{}", uuid::Uuid::new_v4().simple()));
             std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         }
     }
@@ -384,12 +398,16 @@ fn private_dir(dir: &std::path::Path) -> bool {
     }
     // SAFETY: geteuid takes nothing and can't fail.
     let me = unsafe { geteuid() };
-    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() == me && m.mode() & 0o077 == 0)
+    std::fs::symlink_metadata(dir)
+        .is_ok_and(|m| m.is_dir() && m.uid() == me && m.mode() & 0o077 == 0)
 }
 
 /// How a message was handed over for printing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(any(target_os = "android", target_os = "ios", windows), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", windows),
+    allow(dead_code)
+)]
 pub enum Printed {
     /// The system's print dialog was shown (and printed, or was cancelled).
     Dialog,
@@ -435,9 +453,9 @@ pub fn print_pdf(pdf_bytes: &[u8], title: &str) -> Result<Printed> {
 /// opening the PDF in Preview if PDFKit isn't available.
 #[cfg(target_os = "macos")]
 pub fn print_pdf_macos(pdf_bytes: &[u8], title: &str) -> Result<()> {
-    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::rc::{Allocated, Retained, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{msg_send, MainThreadMarker};
+    use objc2::{MainThreadMarker, msg_send};
     use objc2_app_kit::{NSPrintInfo, NSPrintOperation};
     use objc2_foundation::NSData;
 
@@ -445,14 +463,17 @@ pub fn print_pdf_macos(pdf_bytes: &[u8], title: &str) -> Result<()> {
         let mtm = MainThreadMarker::new()?;
         // PDFKit.framework loaded (once, and kept loaded) so `PDFDocument`
         // is registered.
-        static PDFKIT: std::sync::OnceLock<Option<libloading::Library>> = std::sync::OnceLock::new();
+        static PDFKIT: std::sync::OnceLock<Option<libloading::Library>> =
+            std::sync::OnceLock::new();
         PDFKIT.get_or_init(|| unsafe {
             libloading::Library::new("/System/Library/Frameworks/PDFKit.framework/PDFKit").ok()
         });
         let cls = AnyClass::get(c"PDFDocument")?;
         let data = NSData::with_bytes(pdf_bytes);
         let doc: Option<Retained<AnyObject>> = unsafe {
-            let alloc: *mut AnyObject = msg_send![cls, alloc];
+            // objc2 0.6 returns `Retained` from `init…` only when it is sent
+            // to an `Allocated`, which hands the allocation over to it.
+            let alloc: Allocated<AnyObject> = msg_send![cls, alloc];
             msg_send![alloc, initWithData: &*data]
         };
         let doc = doc?;
@@ -487,7 +508,10 @@ pub fn print_pdf_macos(pdf_bytes: &[u8], title: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
 async fn linux_portal_print(path: &std::path::Path, title: &str) -> Result<()> {
     use ashpd::desktop::print::{PreparePrintOptions, PrintOptions, PrintProxy};
     use std::os::fd::AsFd as _;
@@ -519,9 +543,7 @@ async fn linux_portal_print(path: &std::path::Path, title: &str) -> Result<()> {
             None,
             title,
             &file.as_fd(),
-            PrintOptions::default()
-                .set_token(pre.token)
-                .set_modal(true),
+            PrintOptions::default().set_token(pre.token).set_modal(true),
         )
         .await?
         .response()
@@ -543,7 +565,10 @@ mod tests {
     #[test]
     fn print_folders_must_be_private() {
         use std::os::unix::fs::PermissionsExt as _;
-        let base = std::env::temp_dir().join(format!("picacho-print-test-{}", uuid::Uuid::new_v4().simple()));
+        let base = std::env::temp_dir().join(format!(
+            "picacho-print-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
         std::fs::create_dir(&base).unwrap();
         std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(private_dir(&base));
@@ -615,15 +640,30 @@ mod tests {
             let at = text.find("/MediaBox").expect("a MediaBox");
             let rest = &text[at + "/MediaBox".len()..];
             let inside = &rest[rest.find('[').unwrap() + 1..rest.find(']').unwrap()];
-            inside.split_whitespace().map(|n| n.parse().unwrap()).collect()
+            inside
+                .split_whitespace()
+                .map(|n| n.parse().unwrap())
+                .collect()
         };
-        let pdf = message_pdf_on(&m, "ana@example.org", "Nov 24, 2026", false, (841.89, 595.28))?;
+        let pdf = message_pdf_on(
+            &m,
+            "ana@example.org",
+            "Nov 24, 2026",
+            false,
+            (841.89, 595.28),
+        )?;
         let b = media_box(&pdf);
-        assert!((b[2] - b[0] - 841.89).abs() < 0.5 && (b[3] - b[1] - 595.28).abs() < 0.5, "{b:?}");
+        assert!(
+            (b[2] - b[0] - 841.89).abs() < 0.5 && (b[3] - b[1] - 595.28).abs() < 0.5,
+            "{b:?}"
+        );
         let pdf = message_pdf_on(&m, "ana@example.org", "Nov 24, 2026", false, (0., f32::NAN))?;
         let b = media_box(&pdf);
         let (w, h) = page_size();
-        assert!((b[2] - b[0] - w).abs() < 0.5 && (b[3] - b[1] - h).abs() < 0.5, "{b:?}");
+        assert!(
+            (b[2] - b[0] - w).abs() < 0.5 && (b[3] - b[1] - h).abs() < 0.5,
+            "{b:?}"
+        );
         Ok(())
     }
 
@@ -631,7 +671,9 @@ mod tests {
     fn long_message_paginates_across_multiple_pages() -> Result<()> {
         let mut body = String::new();
         for i in 1..=140 {
-            body.push_str(&format!("Line {i}: The quick brown fox jumps over the lazy dog.\n"));
+            body.push_str(&format!(
+                "Line {i}: The quick brown fox jumps over the lazy dog.\n"
+            ));
         }
         let m = Mail {
             subject: "Long report".into(),

@@ -53,7 +53,14 @@ fn issuer(crl: &X509Crl) -> String {
     use openssl::nid::Nid;
     [Nid::COMMONNAME, Nid::ORGANIZATIONNAME]
         .into_iter()
-        .find_map(|nid| crl.issuer_name().entries_by_nid(nid).next()?.data().to_string().ok())
+        .find_map(|nid| {
+            crl.issuer_name()
+                .entries_by_nid(nid)
+                .next()?
+                .data()
+                .to_string()
+                .ok()
+        })
         .unwrap_or_default()
 }
 
@@ -98,8 +105,12 @@ impl Backend {
     /// Adds the revocation lists in a file (PEM or DER). Returns how many
     /// it held; one already added counts but is kept once.
     pub fn add_crl_file(&self, data: &[u8]) -> Result<usize> {
-        let crls = parse(data).with_context(|| t!("manage-crl-files-that-isnt-a-certificate-revocation-list"))?;
-        ensure!(!crls.is_empty(), t!("manage-crl-files-that-isnt-a-certificate-revocation-list"));
+        let crls = parse(data)
+            .with_context(|| t!("manage-crl-files-that-isnt-a-certificate-revocation-list"))?;
+        ensure!(
+            !crls.is_empty(),
+            t!("manage-crl-files-that-isnt-a-certificate-revocation-list")
+        );
         let folder = self.crl_folder();
         std::fs::create_dir_all(&folder)?;
         for crl in &crls {
@@ -128,36 +139,81 @@ impl Backend {
         if verdict.checked.is_empty() {
             return None;
         }
-        let carried: Vec<openssl::x509::X509> =
-            verdict.carried.iter().filter_map(|d| openssl::x509::X509::from_der(d).ok()).collect();
+        let carried: Vec<openssl::x509::X509> = verdict
+            .carried
+            .iter()
+            .filter_map(|d| openssl::x509::X509::from_der(d).ok())
+            .collect();
         let known = self.certificates().known();
-        let cache = CrlCache { folder: self.store.path.join("crls-fetched") };
+        let cache = CrlCache {
+            folder: self.store.path.join("crls-fetched"),
+        };
         let now = chrono::Utc::now().timestamp();
         let (mut revoked, mut unknown) = (Vec::new(), Vec::new());
         for der in &verdict.checked {
-            let Ok(cert) = openssl::x509::X509::from_der(der) else { continue };
-            let who = crate::manage::smime::emails(&cert).into_iter().next().unwrap_or_default();
+            let Ok(cert) = openssl::x509::X509::from_der(der) else {
+                continue;
+            };
+            let who = crate::manage::smime::emails(&cert)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
             let issuer = issuer_of(&cert, &known, &carried);
             let Some(issuer) = issuer else {
-                unknown.push(t!("manage-crl-files-its-issuers-certificate-isnt-here", who = who));
+                unknown.push(t!(
+                    "manage-crl-files-its-issuers-certificate-isnt-here",
+                    who = who
+                ));
                 continue;
             };
             match status(&cert, issuer, &cache, Some(fetcher), now) {
                 Status::Good => {}
-                Status::Revoked => revoked.push(who),
+                Status::Revoked => {
+                    revoked.push(who);
+                    continue;
+                }
                 Status::Unknown(why) => unknown.push(format!("{who}: {why}")),
+            }
+            // The authorities above it, as far as their issuers are here (a
+            // root, which no list revokes, often isn't): a revoked
+            // intermediate vouches for no one.
+            let mut authority = issuer;
+            for _ in 0..8 {
+                let Some(above) = issuer_of(authority, &known, &carried) else {
+                    break;
+                };
+                if let Status::Revoked = status(authority, above, &cache, Some(fetcher), now) {
+                    revoked.push(who.clone());
+                    break;
+                }
+                authority = above;
             }
         }
         if let Some(first) = revoked.first() {
             if let Some(v) = self.smime_verdicts.lock().unwrap().get_mut(id) {
                 v.signature = crate::manage::smime::Signature::Revoked(first.clone());
             }
-            return Some((t!("manage-crl-files-revoked-s-certificate-has-been-revoked", who = revoked.join(", ")), false));
+            return Some((
+                t!(
+                    "manage-crl-files-revoked-s-certificate-has-been-revoked",
+                    who = revoked.join(", ")
+                ),
+                false,
+            ));
         }
         if !unknown.is_empty() {
-            return Some((t!("manage-crl-files-revocation-couldnt-be-checked", reasons = unknown.join("; ")), false));
+            return Some((
+                t!(
+                    "manage-crl-files-revocation-couldnt-be-checked",
+                    reasons = unknown.join("; ")
+                ),
+                false,
+            ));
         }
-        Some((t!("manage-crl-files-not-revoked-checked-with-the-certificates").into(), true))
+        Some((
+            t!("manage-crl-files-not-revoked-checked-with-the-certificates").into(),
+            true,
+        ))
     }
     /// Removes the list with this id (see `CrlInfo::id`).
     pub fn remove_crl_file(&self, id: &str) -> Result<()> {
@@ -189,7 +245,9 @@ fn issuer_of<'a>(
     known.iter().chain(carried.iter()).find(|i| {
         i.issued(cert) == openssl::x509::X509VerifyResult::OK
             && i.to_der().ok() != der
-            && i.public_key().ok().is_some_and(|key| cert.verify(&key).unwrap_or(false))
+            && i.public_key()
+                .ok()
+                .is_some_and(|key| cert.verify(&key).unwrap_or(false))
     })
 }
 
@@ -201,7 +259,10 @@ mod tests {
     fn certificate(
         name: &str,
         key: &openssl::pkey::PKey<openssl::pkey::Private>,
-        issuer: Option<(&openssl::x509::X509, &openssl::pkey::PKey<openssl::pkey::Private>)>,
+        issuer: Option<(
+            &openssl::x509::X509,
+            &openssl::pkey::PKey<openssl::pkey::Private>,
+        )>,
         ca: bool,
     ) -> openssl::x509::X509 {
         use openssl::x509::{X509NameBuilder, extension::BasicConstraints, extension::KeyUsage};
@@ -211,16 +272,22 @@ mod tests {
         let mut b = openssl::x509::X509::builder().unwrap();
         b.set_version(2).unwrap();
         b.set_subject_name(&n).unwrap();
-        b.set_issuer_name(issuer.map_or(&*n, |(c, _)| c.subject_name())).unwrap();
+        b.set_issuer_name(issuer.map_or(&*n, |(c, _)| c.subject_name()))
+            .unwrap();
         b.set_pubkey(key).unwrap();
-        b.set_not_before(&openssl::asn1::Asn1Time::days_from_now(0).unwrap()).unwrap();
-        b.set_not_after(&openssl::asn1::Asn1Time::days_from_now(30).unwrap()).unwrap();
+        b.set_not_before(&openssl::asn1::Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        b.set_not_after(&openssl::asn1::Asn1Time::days_from_now(30).unwrap())
+            .unwrap();
         if ca {
-            b.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
-            b.append_extension(KeyUsage::new().key_cert_sign().crl_sign().build().unwrap()).unwrap();
+            b.append_extension(BasicConstraints::new().critical().ca().build().unwrap())
+                .unwrap();
+            b.append_extension(KeyUsage::new().key_cert_sign().crl_sign().build().unwrap())
+                .unwrap();
         }
         let signer = issuer.map_or(key, |(_, k)| k);
-        b.sign(signer, openssl::hash::MessageDigest::sha256()).unwrap();
+        b.sign(signer, openssl::hash::MessageDigest::sha256())
+            .unwrap();
         b.build()
     }
 
@@ -228,13 +295,16 @@ mod tests {
     /// taken for it: its key didn't sign the certificate.
     #[test]
     fn issuers_are_those_whose_key_signed() {
-        let key = || openssl::pkey::PKey::from_ec_key(
-            openssl::ec::EcKey::generate(
-                &openssl::ec::EcGroup::from_curve_name(openssl::nid::Nid::X9_62_PRIME256V1).unwrap(),
+        let key = || {
+            openssl::pkey::PKey::from_ec_key(
+                openssl::ec::EcKey::generate(
+                    &openssl::ec::EcGroup::from_curve_name(openssl::nid::Nid::X9_62_PRIME256V1)
+                        .unwrap(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .unwrap();
+            .unwrap()
+        };
         let (ca_key, fake_key, signer_key) = (key(), key(), key());
         let ca = certificate("Real CA", &ca_key, None, true);
         let fake = certificate("Real CA", &fake_key, None, true);
@@ -281,9 +351,16 @@ mod tests {
         let mut listed = b.crl_list();
         listed.sort_by_key(|l| l.revoked);
         assert_eq!(listed.iter().map(|l| l.revoked).collect::<Vec<_>>(), [0, 1]);
-        assert!(listed.iter().all(|l| l.issuer == "Picacho Test CA" && l.next_update.is_some()));
+        assert!(
+            listed
+                .iter()
+                .all(|l| l.issuer == "Picacho Test CA" && l.next_update.is_some())
+        );
 
-        assert!(b.add_crl_file(&fixture("ana.pem")).is_err(), "a certificate isn't a list");
+        assert!(
+            b.add_crl_file(&fixture("ana.pem")).is_err(),
+            "a certificate isn't a list"
+        );
         assert!(b.add_crl_file(b"nothing").is_err());
         assert!(b.remove_crl_file("../secret").is_err());
         b.remove_crl_file(&listed[1].id).unwrap();
@@ -321,15 +398,33 @@ mod tests {
     #[test]
     fn revocation_is_checked_per_signer_and_unknown_is_never_revoked() {
         let (b, path) = backend();
-        b.open_smime(Some("m"), &fixture("two-signers.eml")).unwrap();
+        b.open_smime(Some("m"), &fixture("two-signers.eml"))
+            .unwrap();
         let before = b.smime_verdict("m").unwrap();
-        assert_eq!(before.checked.len(), 2, "both signers' certificates are kept for it");
+        assert_eq!(
+            before.checked.len(),
+            2,
+            "both signers' certificates are kept for it"
+        );
         let fetcher = crate::manage::smime::revocation::FakeFetcher::default();
         let (line, good) = b.check_revocation("m", &fetcher).unwrap();
-        assert!(!good && line.starts_with("Revocation couldn't be checked"), "{line}");
-        assert!(line.contains("ana@example.org") && line.contains("bo@example.se"), "{line}");
-        assert_eq!(b.smime_verdict("m").unwrap(), before, "unknown changes nothing");
-        assert!(fetcher.asked.lock().unwrap().is_empty(), "nothing named, nothing asked");
+        assert!(
+            !good && line.starts_with("Revocation couldn't be checked"),
+            "{line}"
+        );
+        assert!(
+            line.contains("ana@example.org") && line.contains("bo@example.se"),
+            "{line}"
+        );
+        assert_eq!(
+            b.smime_verdict("m").unwrap(),
+            before,
+            "unknown changes nothing"
+        );
+        assert!(
+            fetcher.asked.lock().unwrap().is_empty(),
+            "nothing named, nothing asked"
+        );
         assert!(b.check_revocation("other", &fetcher).is_none());
         std::fs::remove_dir_all(path).unwrap();
     }

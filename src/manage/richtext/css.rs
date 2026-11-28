@@ -19,14 +19,24 @@ impl Color {
         if self.a == 255 {
             format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
         } else {
-            format!("rgba({},{},{},{:.2})", self.r, self.g, self.b, self.a as f32 / 255.)
+            format!(
+                "rgba({},{},{},{:.2})",
+                self.r,
+                self.g,
+                self.b,
+                self.a as f32 / 255.
+            )
         }
     }
     /// Relative luminance, 0 (black) to 1 (white).
     pub fn luminance(self) -> f32 {
         let f = |c: u8| {
             let c = c as f32 / 255.;
-            if c <= 0.039_28 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            if c <= 0.039_28 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
         };
         0.2126 * f(self.r) + 0.7152 * f(self.g) + 0.0722 * f(self.b)
     }
@@ -36,7 +46,11 @@ impl Color {
 /// one of the common names. `None` for anything else (`inherit`,
 /// `currentColor`, system colors).
 pub fn color(value: &str) -> Option<Color> {
-    let v = value.trim().trim_end_matches("!important").trim().to_ascii_lowercase();
+    let v = value
+        .trim()
+        .trim_end_matches("!important")
+        .trim()
+        .to_ascii_lowercase();
     if let Some(hex) = v.strip_prefix('#') {
         let digit = |i: usize| u8::from_str_radix(hex.get(i..i + 1)?, 16).ok();
         let pair = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
@@ -116,7 +130,14 @@ pub fn color(value: &str) -> Option<Color> {
         "darkgreen" => (0, 100, 0),
         "brown" => (165, 42, 42),
         "pink" => (255, 192, 203),
-        "transparent" => return Some(Color { r: 0, g: 0, b: 0, a: 0 }),
+        "transparent" => {
+            return Some(Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 0,
+            });
+        }
         _ => return None,
     };
     Some(Color::rgb(named.0, named.1, named.2))
@@ -125,8 +146,17 @@ pub fn color(value: &str) -> Option<Color> {
 /// A font size in pixels, `inherited` being the size it is relative to
 /// (em, %, and the keywords `smaller`/`larger`).
 pub fn font_size(value: &str, inherited: f32) -> Option<f32> {
-    let v = value.trim().trim_end_matches("!important").trim().to_ascii_lowercase();
-    let number = |s: &str| s.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.);
+    let v = value
+        .trim()
+        .trim_end_matches("!important")
+        .trim()
+        .to_ascii_lowercase();
+    let number = |s: &str| {
+        s.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && *n >= 0.)
+    };
     let px = if let Some(n) = v.strip_suffix("px") {
         number(n)?
     } else if let Some(n) = v.strip_suffix("pt") {
@@ -220,14 +250,62 @@ pub fn style_attr(declarations: &[(String, String)]) -> String {
         .join(";")
 }
 
+/// CSS text as it is read, for looking into: comments taken out, escapes
+/// (`\75 rl(`, `\:`) decoded, then without whitespace or control
+/// characters, lowercase. Written another way, `url(` or `expression(` is
+/// still what CSS reads.
+pub fn normalized(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let chars: Vec<char> = value.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            // To the comment's end, or the text's.
+            i += 2;
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == '\\' {
+            i += 1;
+            let hex: String = chars[i..]
+                .iter()
+                .take(6)
+                .take_while(|c| c.is_ascii_hexdigit())
+                .collect();
+            if !hex.is_empty() {
+                i += hex.len();
+                // One whitespace after a hex escape belongs to it.
+                if chars.get(i).is_some_and(|c| c.is_whitespace()) {
+                    i += 1;
+                }
+                if let Some(decoded) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    out.push(decoded);
+                }
+            } else if let Some(&next) = chars.get(i) {
+                if next != '\n' {
+                    out.push(next);
+                }
+                i += 1;
+            }
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
 /// A value that must not reach a sent message or a draft: script URLs and
 /// old browsers' CSS expressions.
 pub fn unsafe_value(value: &str) -> bool {
-    let v: String = value
-        .chars()
-        .filter(|c| !c.is_whitespace() && !c.is_control())
-        .collect::<String>()
-        .to_ascii_lowercase();
+    let v = normalized(value);
     v.contains("javascript:")
         || v.contains("vbscript:")
         || v.contains("expression(")
@@ -237,7 +315,12 @@ pub fn unsafe_value(value: &str) -> bool {
 
 /// The first family of a `font-family` value, without quotes.
 pub fn first_family(value: &str) -> Option<String> {
-    let first = value.split(',').next()?.trim().trim_matches(['"', '\'']).trim();
+    let first = value
+        .split(',')
+        .next()?
+        .trim()
+        .trim_matches(['"', '\''])
+        .trim();
     (!first.is_empty()).then(|| first.to_owned())
 }
 

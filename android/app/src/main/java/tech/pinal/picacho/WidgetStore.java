@@ -785,13 +785,20 @@ public final class WidgetStore {
                 || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
             return null;
         }
-        String uri = intent.getStringExtra(EXTRA_WIDGET);
+        String uri;
+        String given;
+        try {
+            uri = intent.getStringExtra(EXTRA_WIDGET);
+            given = intent.getStringExtra(EXTRA_KEY);
+        } catch (RuntimeException e) {
+            // A malformed extra from elsewhere.
+            return null;
+        }
         // Only a widget view: Native.launch also takes other requests (such
         // as a notification's target), which the widget key mustn't reach.
         if (uri == null || !uri.startsWith(WIDGET_URI_PREFIX) || uri.length() > 4096) {
             return null;
         }
-        String given = intent.getStringExtra(EXTRA_KEY);
         if (given == null
                 || !MessageDigest.isEqual(
                         given.getBytes(StandardCharsets.UTF_8),

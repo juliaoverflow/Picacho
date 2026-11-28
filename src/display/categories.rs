@@ -206,7 +206,8 @@ impl MailApp {
             return None;
         }
         let sorter = Arc::make_mut(&mut self.sorting.sorter);
-        let wanted = sorter.look_quickly_at_most(self.messages.iter().filter(|m| !m.pending), QUICK_AT_MOST);
+        let wanted =
+            sorter.look_quickly_at_most(self.messages.iter().filter(|m| !m.pending), QUICK_AT_MOST);
         self.sorting.wanted |= !wanted.is_empty();
         sorter.forget_unlisted(&self.messages);
         if tabs {
@@ -216,7 +217,11 @@ impl MailApp {
             let mut unread = [0; Category::ALL.len()];
             let mut all = 0;
             for m in self.messages.iter().filter(|m| {
-                m.unread && !m.pending && !extras.contains(&m.id) && self.scope.admits(m) && !self.screened(m)
+                m.unread
+                    && !m.pending
+                    && !extras.contains(&m.id)
+                    && self.scope.admits(m)
+                    && !self.screened(m)
             }) {
                 unread[sorter.tab_known(m) as usize] += 1;
                 all += 1;
@@ -312,7 +317,10 @@ impl MailApp {
     pub(super) fn load_looks(&mut self, cx: &mut Context<Self>) {
         let store = self.backend.store.clone();
         cx.spawn(async move |this, cx| {
-            let looks = cx.background_executor().spawn(async move { store.looks() }).await;
+            let looks = cx
+                .background_executor()
+                .spawn(async move { store.looks() })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.sorting.looks_loaded = true;
                 match looks {
@@ -863,7 +871,7 @@ impl MailApp {
             return;
         }
         let _ = local_ai::remove_stale(&self.backend.store);
-        if local_ai::CATEGORIES.is_installed(&self.backend.store) {
+        if local_ai::on_disk(&self.backend.store).has(&local_ai::CATEGORIES) {
             self.load_sort_ai(cx);
         } else {
             self.install_sort_ai(cx);

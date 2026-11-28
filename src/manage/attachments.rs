@@ -62,22 +62,31 @@ impl Kind {
             .map(|(_, e)| e.to_ascii_lowercase())
             .unwrap_or_default();
         let by_ext = match ext.as_str() {
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff" | "heic" | "heif"
-            | "avif" | "tga" | "qoi" | "hdr" | "pbm" | "pgm" | "ppm" | "pnm" => Some(Self::Image),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff"
+            | "heic" | "heif" | "avif" | "tga" | "qoi" | "hdr" | "pbm" | "pgm" | "ppm" | "pnm" => {
+                Some(Self::Image)
+            }
             "pdf" => Some(Self::Pdf),
-            "doc" | "docx" | "docm" | "dotx" | "odt" | "ott" | "rtf" | "txt" | "text" | "md" | "markdown"
-            | "pages" | "html" | "htm" => Some(Self::Document),
+            "doc" | "docx" | "docm" | "dotx" | "odt" | "ott" | "rtf" | "txt" | "text" | "md"
+            | "markdown" | "pages" | "html" | "htm" => Some(Self::Document),
             "xls" | "xlsx" | "xlsm" | "ods" | "csv" | "tsv" | "numbers" => Some(Self::Spreadsheet),
             "ppt" | "pptx" | "pptm" | "odp" | "key" => Some(Self::Presentation),
-            "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" => Some(Self::Archive),
-            "mp3" | "m4a" | "wav" | "ogg" | "oga" | "opus" | "flac" | "aac" | "amr" => Some(Self::Audio),
+            "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" => {
+                Some(Self::Archive)
+            }
+            "mp3" | "m4a" | "wav" | "ogg" | "oga" | "opus" | "flac" | "aac" | "amr" => {
+                Some(Self::Audio)
+            }
             "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "3gp" => Some(Self::Video),
             "ics" | "ical" | "vcs" | "vcf" | "vcard" => Some(Self::Calendar),
             "eml" | "msg" => Some(Self::Email),
             _ => None,
         };
         // A generic type says nothing; the name does.
-        if matches!(mime.as_str(), "" | "application/octet-stream" | "application/x-download" | "binary/octet-stream") {
+        if matches!(
+            mime.as_str(),
+            "" | "application/octet-stream" | "application/x-download" | "binary/octet-stream"
+        ) {
             return by_ext.unwrap_or(Self::Other);
         }
         let by_mime = match mime.as_str() {
@@ -86,17 +95,24 @@ impl Kind {
             m if m.starts_with("video/") => Some(Self::Video),
             "application/pdf" => Some(Self::Pdf),
             "message/rfc822" | "message/global" | "application/vnd.ms-outlook" => Some(Self::Email),
-            "text/calendar" | "application/ics" | "text/vcard" | "text/x-vcard" | "text/directory" => {
-                Some(Self::Calendar)
+            "text/calendar" | "application/ics" | "text/vcard" | "text/x-vcard"
+            | "text/directory" => Some(Self::Calendar),
+            "text/csv" | "text/tab-separated-values" | "application/vnd.ms-excel" => {
+                Some(Self::Spreadsheet)
             }
-            "text/csv" | "text/tab-separated-values" | "application/vnd.ms-excel" => Some(Self::Spreadsheet),
             "application/vnd.ms-powerpoint" => Some(Self::Presentation),
             "application/msword" | "application/rtf" | "text/rtf" => Some(Self::Document),
             m if m.contains("spreadsheet") => Some(Self::Spreadsheet),
             m if m.contains("presentation") => Some(Self::Presentation),
-            m if m.contains("wordprocessing") || m.contains("opendocument.text") => Some(Self::Document),
-            m if m.contains("zip") || m.contains("compressed") || m.contains("x-tar") || m.contains("x-7z")
-                || m.contains("x-rar") || m.contains("gzip") =>
+            m if m.contains("wordprocessing") || m.contains("opendocument.text") => {
+                Some(Self::Document)
+            }
+            m if m.contains("zip")
+                || m.contains("compressed")
+                || m.contains("x-tar")
+                || m.contains("x-7z")
+                || m.contains("x-rar")
+                || m.contains("gzip") =>
             {
                 Some(Self::Archive)
             }
@@ -311,8 +327,16 @@ pub fn counterpart(m: &Mail, own: &HashSet<String>) -> Option<(String, String)> 
         };
         infos.into_iter().find_map(|info| {
             let email = info.addr.trim().to_lowercase();
-            (!email.is_empty() && !own.contains(&email))
-                .then(|| (info.display_name.clone().unwrap_or_default().trim().to_owned(), email))
+            (!email.is_empty() && !own.contains(&email)).then(|| {
+                (
+                    info.display_name
+                        .clone()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned(),
+                    email,
+                )
+            })
         })
     })
 }
@@ -320,9 +344,12 @@ pub fn counterpart(m: &Mail, own: &HashSet<String>) -> Option<(String, String)> 
 /// The address book's card for `address` (lowercase): a person's, not a
 /// group's.
 pub fn card_for<'a>(cards: &'a [Card], address: &str) -> Option<&'a Card> {
-    cards
-        .iter()
-        .find(|c| !c.group && c.emails.iter().any(|e| e.trim().eq_ignore_ascii_case(address)))
+    cards.iter().find(|c| {
+        !c.group
+            && c.emails
+                .iter()
+                .any(|e| e.trim().eq_ignore_ascii_case(address))
+    })
 }
 
 /// The events of `agenda` (soonest first) that `address` (lowercase)
@@ -332,8 +359,12 @@ pub fn events_with(agenda: Vec<Event>, address: &str, limit: usize) -> Vec<Event
         .into_iter()
         .filter(|e| !e.cancelled && !e.task)
         .filter(|e| {
-            e.organizer.as_ref().is_some_and(|o| o.email.eq_ignore_ascii_case(address))
-                || e.attendees.iter().any(|a| a.email.eq_ignore_ascii_case(address))
+            e.organizer
+                .as_ref()
+                .is_some_and(|o| o.email.eq_ignore_ascii_case(address))
+                || e.attendees
+                    .iter()
+                    .any(|a| a.email.eq_ignore_ascii_case(address))
         })
         .take(limit)
         .collect()
@@ -365,13 +396,25 @@ pub const PANEL_EVENT_DAYS: i64 = 120;
 impl Person {
     /// The panel's lists from `mail` with them (newest first), but the
     /// message `open`.
-    pub fn from_mail(address: String, name: String, card: Option<Card>, mail: Vec<Mail>, open: &str, events: Vec<Event>) -> Self {
+    pub fn from_mail(
+        address: String,
+        name: String,
+        card: Option<Card>,
+        mail: Vec<Mail>,
+        open: &str,
+        events: Vec<Event>,
+    ) -> Self {
         let others: Vec<Mail> = mail.into_iter().filter(|m| m.id != open).collect();
         let recent = others.iter().take(PANEL_RECENT).cloned().collect();
-        let attachments = items(others.into_iter().filter(|m| !m.attachments().is_empty()).collect())
-            .into_iter()
-            .take(PANEL_ATTACHMENTS)
-            .collect();
+        let attachments = items(
+            others
+                .into_iter()
+                .filter(|m| !m.attachments().is_empty())
+                .collect(),
+        )
+        .into_iter()
+        .take(PANEL_ATTACHMENTS)
+        .collect();
         let name = card
             .as_ref()
             .map(|c| c.name.trim().to_owned())
@@ -448,7 +491,10 @@ impl Backend {
             let name = item.attachment().name.clone();
             let m = ready
                 .entry(item.mail.id.clone())
-                .or_insert_with(|| self.attachments_ready(account, &item.mail).map_err(|e| format!("{e:#}")))
+                .or_insert_with(|| {
+                    self.attachments_ready(account, &item.mail)
+                        .map_err(|e| format!("{e:#}"))
+                })
                 .clone();
             let result = m.map_err(anyhow::Error::msg).and_then(|m| {
                 let part = same_part(&m, item.attachment())?;
@@ -519,7 +565,10 @@ mod tests {
         assert_eq!(kind("scan", "application/pdf"), Kind::Pdf);
         assert_eq!(kind("scan.pdf", "application/octet-stream"), Kind::Pdf);
         assert_eq!(
-            kind("q3.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            kind(
+                "q3.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
             Kind::Spreadsheet
         );
         assert_eq!(kind("deck.pptx", ""), Kind::Presentation);
@@ -534,39 +583,106 @@ mod tests {
     #[test]
     fn filters_by_kind_words_content_and_person() {
         let all = items(vec![
-            mail("1", "a", "ana@example.com", 30, vec![
-                attachment("Invoice-0042.pdf", "application/pdf", 10, 1),
-                attachment("logo.png", "image/png", 5, 2),
-            ]),
-            mail("2", "a", "bo@example.com", 20, vec![attachment("minutes.docx", "", 20, 1)]),
+            mail(
+                "1",
+                "a",
+                "ana@example.com",
+                30,
+                vec![
+                    attachment("Invoice-0042.pdf", "application/pdf", 10, 1),
+                    attachment("logo.png", "image/png", 5, 2),
+                ],
+            ),
+            mail(
+                "2",
+                "a",
+                "bo@example.com",
+                20,
+                vec![attachment("minutes.docx", "", 20, 1)],
+            ),
         ]);
-        let keys = |f: &Filter| all.iter().filter(|i| f.keeps(i)).map(|i| i.attachment().name.clone()).collect::<Vec<_>>();
+        let keys = |f: &Filter| {
+            all.iter()
+                .filter(|i| f.keeps(i))
+                .map(|i| i.attachment().name.clone())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(keys(&Filter::default()).len(), 3);
-        assert_eq!(keys(&Filter { kind: Some(Kind::Image), ..Filter::default() }), ["logo.png"]);
-        assert_eq!(keys(&Filter { words: words("invoice"), ..Filter::default() }), ["Invoice-0042.pdf"]);
+        assert_eq!(
+            keys(&Filter {
+                kind: Some(Kind::Image),
+                ..Filter::default()
+            }),
+            ["logo.png"]
+        );
+        assert_eq!(
+            keys(&Filter {
+                words: words("invoice"),
+                ..Filter::default()
+            }),
+            ["Invoice-0042.pdf"]
+        );
         // By sender, or by subject: every attachment of the message.
-        assert_eq!(keys(&Filter { words: words("bo"), ..Filter::default() }), ["minutes.docx"]);
+        assert_eq!(
+            keys(&Filter {
+                words: words("bo"),
+                ..Filter::default()
+            }),
+            ["minutes.docx"]
+        );
         // What attachments say: only those whose text is read.
         let content = Some(Arc::new(HashSet::from(["1".to_string()])));
         assert_eq!(
-            keys(&Filter { words: words("tender"), content, ..Filter::default() }),
+            keys(&Filter {
+                words: words("tender"),
+                content,
+                ..Filter::default()
+            }),
             ["Invoice-0042.pdf"]
         );
         assert_eq!(
-            keys(&Filter { person: Some("ana@example.com".into()), ..Filter::default() }),
+            keys(&Filter {
+                person: Some("ana@example.com".into()),
+                ..Filter::default()
+            }),
             ["Invoice-0042.pdf", "logo.png"]
         );
-        assert_eq!(words(r#"Q3 "Board Pack" draft"#), ["q3", "board pack", "draft"]);
+        assert_eq!(
+            words(r#"Q3 "Board Pack" draft"#),
+            ["q3", "board pack", "draft"]
+        );
     }
 
     #[test]
     fn sorts_and_names_saved_files_apart() {
         let mut all = items(vec![
-            mail("1", "a", "ana@example.com", 10, vec![attachment("b.pdf", "", 5, 1)]),
-            mail("2", "a", "ana@example.com", 30, vec![attachment("A.pdf", "", 1, 1)]),
-            mail("3", "a", "ana@example.com", 20, vec![attachment("c.pdf", "", 9, 1)]),
+            mail(
+                "1",
+                "a",
+                "ana@example.com",
+                10,
+                vec![attachment("b.pdf", "", 5, 1)],
+            ),
+            mail(
+                "2",
+                "a",
+                "ana@example.com",
+                30,
+                vec![attachment("A.pdf", "", 1, 1)],
+            ),
+            mail(
+                "3",
+                "a",
+                "ana@example.com",
+                20,
+                vec![attachment("c.pdf", "", 9, 1)],
+            ),
         ]);
-        let names = |all: &[Item]| all.iter().map(|i| i.attachment().name.clone()).collect::<Vec<_>>();
+        let names = |all: &[Item]| {
+            all.iter()
+                .map(|i| i.attachment().name.clone())
+                .collect::<Vec<_>>()
+        };
         sort(&mut all, Sort::Newest);
         assert_eq!(names(&all), ["A.pdf", "c.pdf", "b.pdf"]);
         sort(&mut all, Sort::Largest);
@@ -579,9 +695,30 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("picacho-names-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("report.pdf"), b"there already").unwrap();
-        let paths = file_names(["report.pdf", "Report.pdf", "../notes", ".hidden.txt", "notes"], &dir);
-        let names: Vec<String> = paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, ["report (2).pdf", "Report (3).pdf", "notes", "hidden.txt", "notes (2)"]);
+        let paths = file_names(
+            [
+                "report.pdf",
+                "Report.pdf",
+                "../notes",
+                ".hidden.txt",
+                "notes",
+            ],
+            &dir,
+        );
+        let names: Vec<String> = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "report (2).pdf",
+                "Report (3).pdf",
+                "notes",
+                "hidden.txt",
+                "notes (2)"
+            ]
+        );
         assert!(paths.iter().all(|p| p.parent() == Some(dir.as_path())));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -590,10 +727,16 @@ mod tests {
     fn the_other_person_of_a_message() {
         let own = HashSet::from(["me@example.com".to_string()]);
         let received = mail("1", "a", "Ana@Example.com", 1, vec![]);
-        assert_eq!(counterpart(&received, &own), Some(("Ana".into(), "ana@example.com".into())));
+        assert_eq!(
+            counterpart(&received, &own),
+            Some(("Ana".into(), "ana@example.com".into()))
+        );
         let mut sent = mail("2", "a", "me@example.com", 1, vec![]);
         sent.to = "Me <me@example.com>, \"Bo Diaz\" <Bo@example.com>".into();
-        assert_eq!(counterpart(&sent, &own), Some(("Bo Diaz".into(), "bo@example.com".into())));
+        assert_eq!(
+            counterpart(&sent, &own),
+            Some(("Bo Diaz".into(), "bo@example.com".into()))
+        );
         sent.to = "me@example.com".into();
         assert_eq!(counterpart(&sent, &own), None);
     }
@@ -601,39 +744,89 @@ mod tests {
     #[test]
     fn cards_and_events_with_a_person() {
         let cards = vec![
-            Card { uid: "g".into(), name: "Team".into(), emails: vec!["ana@example.com".into()], group: true, ..Card::default() },
-            Card { uid: "1".into(), name: "Ana Silva".into(), emails: vec!["Ana@Example.com".into()], ..Card::default() },
+            Card {
+                uid: "g".into(),
+                name: "Team".into(),
+                emails: vec!["ana@example.com".into()],
+                group: true,
+                ..Card::default()
+            },
+            Card {
+                uid: "1".into(),
+                name: "Ana Silva".into(),
+                emails: vec!["Ana@Example.com".into()],
+                ..Card::default()
+            },
         ];
-        assert_eq!(card_for(&cards, "ana@example.com").map(|c| c.uid.as_str()), Some("1"));
+        assert_eq!(
+            card_for(&cards, "ana@example.com").map(|c| c.uid.as_str()),
+            Some("1")
+        );
         assert!(card_for(&cards, "bo@example.com").is_none());
         let event = |uid: &str, who: &str, cancelled: bool| Event {
             uid: uid.into(),
             summary: uid.into(),
-            attendees: vec![crate::sync::ical::Attendee { email: who.into(), ..Default::default() }],
+            attendees: vec![crate::sync::ical::Attendee {
+                email: who.into(),
+                ..Default::default()
+            }],
             cancelled,
             ..Event::default()
         };
         let found = events_with(
-            vec![event("a", "ANA@example.com", false), event("b", "bo@example.com", false), event("c", "ana@example.com", true)],
+            vec![
+                event("a", "ANA@example.com", false),
+                event("b", "bo@example.com", false),
+                event("c", "ana@example.com", true),
+            ],
             "ana@example.com",
             5,
         );
-        assert_eq!(found.iter().map(|e| e.uid.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(
+            found.iter().map(|e| e.uid.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
         let person = Person::from_mail(
             "ana@example.com".into(),
             "Ana".into(),
             card_for(&cards, "ana@example.com").cloned(),
             vec![
-                mail("open", "a", "ana@example.com", 3, vec![attachment("x.pdf", "", 1, 1)]),
+                mail(
+                    "open",
+                    "a",
+                    "ana@example.com",
+                    3,
+                    vec![attachment("x.pdf", "", 1, 1)],
+                ),
                 mail("2", "a", "ana@example.com", 2, vec![]),
-                mail("3", "a", "ana@example.com", 1, vec![attachment("y.pdf", "", 1, 1)]),
+                mail(
+                    "3",
+                    "a",
+                    "ana@example.com",
+                    1,
+                    vec![attachment("y.pdf", "", 1, 1)],
+                ),
             ],
             "open",
             found,
         );
         assert_eq!(person.name, "Ana Silva");
-        assert_eq!(person.recent.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["2", "3"]);
-        assert_eq!(person.attachments.iter().map(|i| i.attachment().name.as_str()).collect::<Vec<_>>(), ["y.pdf"]);
+        assert_eq!(
+            person
+                .recent
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["2", "3"]
+        );
+        assert_eq!(
+            person
+                .attachments
+                .iter()
+                .map(|i| i.attachment().name.as_str())
+                .collect::<Vec<_>>(),
+            ["y.pdf"]
+        );
     }
 
     /// The store lists mail with attachments by mailbox, account or every
@@ -673,32 +866,65 @@ mod tests {
         let accounts = ["a".to_string(), "b".to_string()];
         let (all, unlisted) = store.attachment_mail(&accounts, None, 100)?;
         // Of the two copies, the label's is kept over the archive's.
-        assert_eq!(all.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["b:1", "a:2b", "a:1"]);
+        assert_eq!(
+            all.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["b:1", "a:2b", "a:1"]
+        );
         assert_eq!(unlisted, 1);
         let (inbox, _) = store.attachment_mail(&accounts[..1], Some(&Folder::Inbox.into()), 100)?;
-        assert_eq!(inbox.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a:1"]);
+        assert_eq!(
+            inbox.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["a:1"]
+        );
         let (trash, _) = store.attachment_mail(&accounts[..1], Some(&Folder::Trash.into()), 100)?;
-        assert_eq!(trash.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a:3"]);
-        let (work, _) = store.attachment_mail(&accounts[..1], Some(&Mailbox::Remote("Work".into())), 100)?;
-        assert_eq!(work.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a:2b"]);
+        assert_eq!(
+            trash.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["a:3"]
+        );
+        let (work, _) =
+            store.attachment_mail(&accounts[..1], Some(&Mailbox::Remote("Work".into())), 100)?;
+        assert_eq!(
+            work.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["a:2b"]
+        );
         let (limited, _) = store.attachment_mail(&accounts, None, 2)?;
         assert_eq!(limited.len(), 2);
 
         // Mail with Ana: from her, and to her; not Diana's, nor Trash's.
         let with = store.mail_with("Ana@example.com", &accounts, 10)?;
-        assert_eq!(with.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["b:2", "a:2b", "a:1"]);
-        assert!(store.mail_with("ana@example.com", &accounts[..1], 10)?.iter().all(|m| m.account == "a"));
+        assert_eq!(
+            with.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["b:2", "a:2b", "a:1"]
+        );
+        assert!(
+            store
+                .mail_with("ana@example.com", &accounts[..1], 10)?
+                .iter()
+                .all(|m| m.account == "a")
+        );
         assert!(store.mail_with("", &accounts, 10)?.is_empty());
 
         // What attachments say, once their message is downloaded.
         let raw = "From: ana@example.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n--b\r\nContent-Type: text/csv; name=\"q3.csv\"\r\nContent-Disposition: attachment; filename=\"q3.csv\"\r\n\r\nregion,revenue\r\nPatagonia,1200\r\n--b--\r\n";
         store.save_raw("a:1", raw.as_bytes())?;
-        while store.index_attachments(10)? > 0 {}
+        let mut at = String::new();
+        while store.index_attachments(&mut at, 10)? > 0 {}
         let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-        assert_eq!(store.attachment_text_matches(&words(&["patag"]), 10)?, HashSet::from(["a:1".to_string()]));
-        assert!(store.attachment_text_matches(&words(&["patagonia", "nowhere"]), 10)?.is_empty());
+        assert_eq!(
+            store.attachment_text_matches(&words(&["patag"]), 10)?,
+            HashSet::from(["a:1".to_string()])
+        );
+        assert!(
+            store
+                .attachment_text_matches(&words(&["patagonia", "nowhere"]), 10)?
+                .is_empty()
+        );
         // Words of the message's own text aren't the attachments'.
-        assert!(store.attachment_text_matches(&words(&["see"]), 10)?.is_empty());
+        assert!(
+            store
+                .attachment_text_matches(&words(&["see"]), 10)?
+                .is_empty()
+        );
         assert!(store.attachment_text_matches(&[], 10)?.is_empty());
         drop(store);
         std::fs::remove_dir_all(p)?;

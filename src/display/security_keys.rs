@@ -62,7 +62,13 @@ impl MailApp {
             .child(field(Input::new(&self.hw_pin), c, busy));
         let cards = match &self.hw.cards {
             None => None,
-            Some(Err(e)) => Some(div().text_size(px(12.)).text_color(rgb(c.danger)).child(e.clone()).into_any_element()),
+            Some(Err(e)) => Some(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(c.danger))
+                    .child(e.clone())
+                    .into_any_element(),
+            ),
             Some(Ok(found)) if found.is_empty() => Some(
                 div()
                     .text_size(px(12.))
@@ -89,13 +95,16 @@ impl MailApp {
                                     .text_size(px(12.))
                                     .child(card.name.clone())
                                     .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(rgb(c.muted))
-                                            .child(match card.tries {
-                                                Some(tries) => t!("security-keys-card-facts", ident = card.ident.clone(), tries = tries),
+                                        div().text_size(px(11.)).text_color(rgb(c.muted)).child(
+                                            match card.tries {
+                                                Some(tries) => t!(
+                                                    "security-keys-card-facts",
+                                                    ident = card.ident.clone(),
+                                                    tries = tries
+                                                ),
                                                 None => card.ident.clone(),
-                                            }),
+                                            },
+                                        ),
                                     ),
                             )
                             .child(self.button(
@@ -120,7 +129,11 @@ impl MailApp {
                 .child(
                     self.button(
                         "security-keys-find",
-                        if busy { t!("security-keys-looking") } else { t!("security-keys-find-cards") },
+                        if busy {
+                            t!("security-keys-looking")
+                        } else {
+                            t!("security-keys-find-cards")
+                        },
                         "search",
                         Action::SecurityKey(SecurityKeyAction::FindCards),
                         false,
@@ -160,7 +173,11 @@ impl MailApp {
                 )),
         );
         let rows = Rows::new()
-            .row(self.setting(t!("security-keys-pin"), t!("security-keys-pin-caption"), pin))
+            .row(self.setting(
+                t!("security-keys-pin"),
+                t!("security-keys-pin-caption"),
+                pin,
+            ))
             .row(openpgp)
             .row(pkcs11);
         div()
@@ -197,7 +214,11 @@ impl MailApp {
             Kind::OpenPgpCard => t!("security-keys-kind-openpgp"),
             Kind::Pkcs11 => t!("security-keys-kind-smime"),
         };
-        let state = if k.unlocked { t!("security-keys-unlocked") } else { t!("security-keys-locked") };
+        let state = if k.unlocked {
+            t!("security-keys-unlocked")
+        } else {
+            t!("security-keys-locked")
+        };
         let id = k.id.clone();
         div()
             .id(SharedString::from(format!("security-key-{id}")))
@@ -211,7 +232,11 @@ impl MailApp {
             .py_3()
             .border_b_1()
             .border_color(rgb(c.border))
-            .child(icon_el("lock", 16., if k.unlocked { c.accent } else { c.muted }))
+            .child(icon_el(
+                "lock",
+                16.,
+                if k.unlocked { c.accent } else { c.muted },
+            ))
             .child(
                 div()
                     .flex_1()
@@ -219,13 +244,26 @@ impl MailApp {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).truncate().child(k.name.clone()))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(k.name.clone()),
+                    )
                     .child(
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(c.muted))
                             .truncate()
-                            .child([kind.to_owned(), state.to_owned(), k.addresses.join(", ")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")),
+                            .child(
+                                [kind.to_owned(), state.to_owned(), k.addresses.join(", ")]
+                                    .iter()
+                                    .filter(|s| !s.is_empty())
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .join(" · "),
+                            ),
                     ),
             )
             .child(if k.unlocked {
@@ -297,7 +335,11 @@ impl MailApp {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(200.)).max_w_full().child(field(Input::new(&self.hw_pin), c, self.hw.busy)))
+                        .child(div().w(px(200.)).max_w_full().child(field(
+                            Input::new(&self.hw_pin),
+                            c,
+                            self.hw.busy,
+                        )))
                         .children(locked.into_iter().map(|k| {
                             self.button(
                                 format!("security-key-reader-unlock-{}", k.id),
@@ -310,7 +352,14 @@ impl MailApp {
                         })),
                 )
                 .when_some(self.hw.error.clone(), |d, e| {
-                    d.child(div().id("security-key-reader-error").role(Role::Alert).text_size(px(12.)).text_color(rgb(c.danger)).child(e))
+                    d.child(
+                        div()
+                            .id("security-key-reader-error")
+                            .role(Role::Alert)
+                            .text_size(px(12.))
+                            .text_color(rgb(c.danger))
+                            .child(e),
+                    )
                 })
                 .into_any_element(),
         )
@@ -336,7 +385,12 @@ impl MailApp {
         );
     }
 
-    pub(super) fn security_key_action(&mut self, action: SecurityKeyAction, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn security_key_action(
+        &mut self,
+        action: SecurityKeyAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.hw.error = None;
         match action {
             SecurityKeyAction::FindCards => {
@@ -397,7 +451,11 @@ impl MailApp {
                     move |this, result, cx| {
                         this.hw.busy = false;
                         match result {
-                            Ok(added) => this.notice(t!("security-keys-certificates-added", count = added.len()), false, cx),
+                            Ok(added) => this.notice(
+                                t!("security-keys-certificates-added", count = added.len()),
+                                false,
+                                cx,
+                            ),
                             Err(e) => this.hw.error = Some(format!("{e:#}")),
                         }
                         cx.notify();
@@ -454,11 +512,23 @@ mod tests {
         act(&view, Action::Settings, cx);
         act(&view, Action::SettingsPage(Page::Encryption), cx);
         frame(cx);
-        assert!(cx.debug_bounds("security-key-pin").is_some(), "the PIN field is shown");
+        assert!(
+            cx.debug_bounds("security-key-pin").is_some(),
+            "the PIN field is shown"
+        );
         // Unlocking without a PIN says so, and asks nothing of a key.
-        act(&view, Action::SecurityKey(SecurityKeyAction::Unlock("openpgp-card:0006:00000001".into())), cx);
+        act(
+            &view,
+            Action::SecurityKey(SecurityKeyAction::Unlock(
+                "openpgp-card:0006:00000001".into(),
+            )),
+            cx,
+        );
         view.read_with(cx, |app, _| {
-            assert_eq!(app.hw.error.as_deref(), Some(t!("security-keys-enter-the-pin")));
+            assert_eq!(
+                app.hw.error.as_deref(),
+                Some(t!("security-keys-enter-the-pin"))
+            );
         });
     }
 }

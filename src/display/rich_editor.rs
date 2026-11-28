@@ -301,7 +301,10 @@ impl RichEditor {
                 k == kind && now.duration_since(at) < Duration::from_secs(2) && pos == self.sel.head
             });
         if !coalesce {
-            self.undo.push(Snapshot { doc: self.doc.clone(), sel: self.sel });
+            self.undo.push(Snapshot {
+                doc: self.doc.clone(),
+                sel: self.sel,
+            });
             if self.undo.len() > 200 {
                 self.undo.remove(0);
             }
@@ -337,11 +340,17 @@ impl RichEditor {
         // From or into a table's cell (tables wholly selected go whole).
         let in_cell = |bi: usize| rt::table::cell_index(&self.doc.block(bi).path).is_some();
         let crosses = (in_cell(start.block) || in_cell(end.block))
-            && (start.block..end.block).any(|i| !rt::table::same_cell(&self.doc.block(i).path, &self.doc.block(i + 1).path));
+            && (start.block..end.block).any(|i| {
+                !rt::table::same_cell(&self.doc.block(i).path, &self.doc.block(i + 1).path)
+            });
         if crosses {
             for bi in (start.block..=end.block).rev() {
                 let from = if bi == start.block { start.offset } else { 0 };
-                let to = if bi == end.block { end.offset } else { self.doc.block(bi).len() };
+                let to = if bi == end.block {
+                    end.offset
+                } else {
+                    self.doc.block(bi).len()
+                };
                 self.doc.delete(Pos::new(bi, from), Pos::new(bi, to));
             }
             self.sel = Selection::caret(start);
@@ -363,14 +372,27 @@ impl RichEditor {
             let b = self.doc.block(p.block);
             b.style_at(p.offset + 1).link != style.link || p.offset >= b.len()
         };
-        if after_link { Rc::new(style.continued()) } else { style }
+        if after_link {
+            Rc::new(style.continued())
+        } else {
+            style
+        }
     }
     /// Types `text` over the selection; `\n` starts new lines.
-    pub(super) fn insert_text(&mut self, text: &str, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn insert_text(
+        &mut self,
+        text: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self.disabled {
             return;
         }
-        let kind = if text.contains('\n') { EditKind::Other } else { EditKind::Typing };
+        let kind = if text.contains('\n') {
+            EditKind::Other
+        } else {
+            EditKind::Typing
+        };
         self.begin(kind);
         let style = self.typing_style();
         let mut at = self.delete_selection();
@@ -389,7 +411,12 @@ impl RichEditor {
         }
     }
     /// Puts `fragment` (pasted formatting) over the selection.
-    pub(super) fn insert_doc(&mut self, fragment: &Doc, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn insert_doc(
+        &mut self,
+        fragment: &Doc,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self.disabled || fragment.blocks.is_empty() {
             return;
         }
@@ -402,7 +429,12 @@ impl RichEditor {
     }
     /// Puts pictures (attachments, by file name) at the caret, each on its
     /// own line.
-    pub(super) fn insert_pictures(&mut self, paths: &[PathBuf], window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn insert_pictures(
+        &mut self,
+        paths: &[PathBuf],
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         let names: Vec<String> = paths
             .iter()
             .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -419,12 +451,25 @@ impl RichEditor {
         let style = self.typing_style();
         let mut at = self.delete_selection();
         for name in names {
-            let alt = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem).to_owned();
+            let alt = name
+                .rsplit_once('.')
+                .map_or(name.as_str(), |(stem, _)| stem)
+                .to_owned();
             // A picture in a line of text starts a line of its own.
             if at.offset > 0 {
                 at = self.doc.split(at);
             }
-            at = self.doc.insert_image(at, rt::Image { src: format!("file:{name}"), alt, width: None, height: None, attrs: vec![] }, style.clone());
+            at = self.doc.insert_image(
+                at,
+                rt::Image {
+                    src: format!("file:{name}"),
+                    alt,
+                    width: None,
+                    height: None,
+                    attrs: vec![],
+                },
+                style.clone(),
+            );
             if at.offset < self.doc.block(at.block).len() {
                 at = self.doc.split(at);
             }
@@ -434,7 +479,12 @@ impl RichEditor {
     }
     /// Writes `fragment` at the very start (a suggested reply, a template),
     /// above what is there, and puts the caret after it.
-    pub(super) fn insert_at_start(&mut self, fragment: &Doc, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn insert_at_start(
+        &mut self,
+        fragment: &Doc,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.begin(EditKind::Other);
         let first_empty = self.doc.blocks.len() == 1 && self.doc.block(0).is_empty();
         let mut frag = fragment.clone();
@@ -450,12 +500,21 @@ impl RichEditor {
         for (i, b) in frag.blocks.into_iter().enumerate() {
             self.doc.blocks.insert(i, b);
         }
-        let last = fragment.blocks.len().saturating_sub(1).min(added.saturating_sub(1));
+        let last = fragment
+            .blocks
+            .len()
+            .saturating_sub(1)
+            .min(added.saturating_sub(1));
         self.sel = Selection::caret(Pos::new(last, self.doc.block(last).len()));
         self.finish(EditKind::Other, window, cx);
     }
     /// Replaces blocks `range` with `with` (a signature swapped).
-    pub(super) fn replace_blocks(&mut self, range: std::ops::Range<usize>, with: Vec<Rc<rt::Block>>, cx: &mut Context<Self>) {
+    pub(super) fn replace_blocks(
+        &mut self,
+        range: std::ops::Range<usize>,
+        with: Vec<Rc<rt::Block>>,
+        cx: &mut Context<Self>,
+    ) {
         self.begin(EditKind::Other);
         let n = with.len();
         let start = range.start;
@@ -474,7 +533,13 @@ impl RichEditor {
         self.begin(EditKind::Other);
         self.doc.blocks.truncate(from);
         // The blank lines before it go too.
-        while self.doc.blocks.len() > 1 && self.doc.blocks.last().is_some_and(|b| b.text().trim().is_empty()) {
+        while self.doc.blocks.len() > 1
+            && self
+                .doc
+                .blocks
+                .last()
+                .is_some_and(|b| b.text().trim().is_empty())
+        {
             self.doc.blocks.pop();
         }
         self.doc.ensure_block();
@@ -484,7 +549,10 @@ impl RichEditor {
 
     pub(super) fn undo(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         if let Some(s) = self.undo.pop() {
-            self.redo.push(Snapshot { doc: self.doc.clone(), sel: self.sel });
+            self.redo.push(Snapshot {
+                doc: self.doc.clone(),
+                sel: self.sel,
+            });
             self.doc = s.doc;
             self.sel = s.sel;
             self.after_history(window, cx);
@@ -492,7 +560,10 @@ impl RichEditor {
     }
     fn redo(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         if let Some(s) = self.redo.pop() {
-            self.undo.push(Snapshot { doc: self.doc.clone(), sel: self.sel });
+            self.undo.push(Snapshot {
+                doc: self.doc.clone(),
+                sel: self.sel,
+            });
             self.doc = s.doc;
             self.sel = s.sel;
             self.after_history(window, cx);
@@ -524,7 +595,12 @@ impl RichEditor {
     }
     /// Turns `mark` on for the selection, or off where all of it has it;
     /// with nothing selected, for what is typed next.
-    pub(super) fn toggle_mark(&mut self, mark: Mark, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn toggle_mark(
+        &mut self,
+        mark: Mark,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         let infos = self.doc.infos(16.);
         if self.sel.is_empty() {
             let mut style = (*self.typing_style()).clone();
@@ -536,22 +612,42 @@ impl RichEditor {
             return;
         }
         let styles = self.doc.styles_in(self.sel.start(), self.sel.end());
-        let all = !styles.is_empty() && styles.iter().all(|(b, s)| self.has_mark(s, &infos[*b], mark));
+        let all = !styles.is_empty()
+            && styles
+                .iter()
+                .all(|(b, s)| self.has_mark(s, &infos[*b], mark));
         self.begin(EditKind::Other);
         let (start, end) = (self.sel.start(), self.sel.end());
         // Bold and italic are relative to the block (a heading is bold):
         // block by block.
-        for (bi, info) in infos.iter().enumerate().take(end.block + 1).skip(start.block) {
+        for (bi, info) in infos
+            .iter()
+            .enumerate()
+            .take(end.block + 1)
+            .skip(start.block)
+        {
             let from = if bi == start.block { start.offset } else { 0 };
-            let to = if bi == end.block { end.offset } else { self.doc.block(bi).len() };
+            let to = if bi == end.block {
+                end.offset
+            } else {
+                self.doc.block(bi).len()
+            };
             let info = info.clone();
-            self.doc.restyle(Pos::new(bi, from), Pos::new(bi, to), &|s| set_mark(s, mark, !all, &info));
+            self.doc
+                .restyle(Pos::new(bi, from), Pos::new(bi, to), &|s| {
+                    set_mark(s, mark, !all, &info)
+                });
         }
         self.finish(EditKind::Other, window, cx);
     }
     /// Links the selection to `url`, or unlinks it (`None`); with nothing
     /// selected, writes the address itself as a link.
-    pub(super) fn set_link(&mut self, url: Option<String>, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn set_link(
+        &mut self,
+        url: Option<String>,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         let url = url.map(|u| u.trim().to_owned()).filter(|u| !u.is_empty());
         if self.sel.is_empty() {
             // On a link: the whole link changes.
@@ -563,15 +659,22 @@ impl RichEditor {
             }
             let Some(url) = url else { return };
             self.begin(EditKind::Other);
-            let style = Rc::new(rt::Style { link: Some(url.clone()), ..(*self.typing_style()).clone() });
+            let style = Rc::new(rt::Style {
+                link: Some(url.clone()),
+                ..(*self.typing_style()).clone()
+            });
             let at = self.doc.insert_text(self.sel.head, &url, style);
             self.sel = Selection::caret(at);
-            self.pending = Some(Rc::new(rt::Style { link: None, ..(*self.typing_style()).clone() }));
+            self.pending = Some(Rc::new(rt::Style {
+                link: None,
+                ..(*self.typing_style()).clone()
+            }));
             self.finish(EditKind::Other, window, cx);
             return;
         }
         self.begin(EditKind::Other);
-        self.doc.restyle(self.sel.start(), self.sel.end(), &|s| s.link = url.clone());
+        self.doc
+            .restyle(self.sel.start(), self.sel.end(), &|s| s.link = url.clone());
         self.finish(EditKind::Other, window, cx);
     }
     /// The link at the caret, if any: its whole extent.
@@ -606,7 +709,13 @@ impl RichEditor {
     pub(super) fn link(&self) -> Option<String> {
         let p = self.sel.start();
         let b = self.doc.block(p.block);
-        b.style_at(if self.sel.is_empty() { p.offset } else { p.offset + 1 }).link.clone()
+        b.style_at(if self.sel.is_empty() {
+            p.offset
+        } else {
+            p.offset + 1
+        })
+        .link
+        .clone()
     }
     pub(super) fn selected_text(&self) -> String {
         self.doc.text_between(self.sel.start(), self.sel.end())
@@ -614,10 +723,19 @@ impl RichEditor {
     fn selected_blocks(&self) -> std::ops::RangeInclusive<usize> {
         let (s, e) = (self.sel.start(), self.sel.end());
         // A selection ending at a line's start leaves that line out.
-        let last = if e.offset == 0 && e.block > s.block { e.block - 1 } else { e.block };
+        let last = if e.offset == 0 && e.block > s.block {
+            e.block - 1
+        } else {
+            e.block
+        };
         s.block..=last
     }
-    pub(super) fn toggle_list(&mut self, kind: ListKind, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn toggle_list(
+        &mut self,
+        kind: ListKind,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.begin(EditKind::Other);
         self.doc.toggle_list(self.selected_blocks(), kind);
         self.finish(EditKind::Other, window, cx);
@@ -632,7 +750,12 @@ impl RichEditor {
         self.doc.toggle_heading(self.selected_blocks(), 2);
         self.finish(EditKind::Other, window, cx);
     }
-    pub(super) fn set_align(&mut self, align: rt::Align, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn set_align(
+        &mut self,
+        align: rt::Align,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.begin(EditKind::Other);
         self.doc.set_align(self.selected_blocks(), align);
         self.finish(EditKind::Other, window, cx);
@@ -645,7 +768,9 @@ impl RichEditor {
             return;
         }
         self.begin(EditKind::Other);
-        self.doc.restyle(self.sel.start(), self.sel.end(), &|s| *s = rt::Style::default());
+        self.doc.restyle(self.sel.start(), self.sel.end(), &|s| {
+            *s = rt::Style::default()
+        });
         self.finish(EditKind::Other, window, cx);
     }
 
@@ -661,7 +786,8 @@ impl RichEditor {
         let info = &infos[self.sel.start().block.min(infos.len() - 1)];
         let in_list = |tag: &str| {
             blocks.clone().all(|i| {
-                rt::innermost_list(&self.doc.block(i).path).is_some_and(|k| self.doc.block(i).path[k].is(tag))
+                rt::innermost_list(&self.doc.block(i).path)
+                    .is_some_and(|k| self.doc.block(i).path[k].is(tag))
             })
         };
         Active {
@@ -697,7 +823,10 @@ impl RichEditor {
             return Pos::new(p.block - 1, self.doc.block(p.block - 1).len());
         }
         let text = self.block_text(p.block);
-        let at = text[..p.offset].grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+        let at = text[..p.offset]
+            .grapheme_indices(true)
+            .next_back()
+            .map_or(0, |(i, _)| i);
         Pos::new(p.block, at)
     }
     fn next_pos(&self, p: Pos) -> Pos {
@@ -708,7 +837,10 @@ impl RichEditor {
             }
             return Pos::new(p.block + 1, 0);
         }
-        let at = text[p.offset..].graphemes(true).next().map_or(text.len(), |g| p.offset + g.len());
+        let at = text[p.offset..]
+            .graphemes(true)
+            .next()
+            .map_or(text.len(), |g| p.offset + g.len());
         Pos::new(p.block, at)
     }
     fn prev_word(&self, p: Pos) -> Pos {
@@ -737,7 +869,9 @@ impl RichEditor {
     fn word_at(&self, p: Pos) -> (Pos, Pos) {
         let text = self.block_text(p.block);
         for (i, w) in text.split_word_bound_indices() {
-            if p.offset >= i && p.offset < i + w.len() || p.offset == text.len() && i + w.len() == text.len() {
+            if p.offset >= i && p.offset < i + w.len()
+                || p.offset == text.len() && i + w.len() == text.len()
+            {
                 return (Pos::new(p.block, i), Pos::new(p.block, i + w.len()));
             }
         }
@@ -761,7 +895,11 @@ impl RichEditor {
     fn horizontal(&mut self, forward: bool, select: bool, word: bool, cx: &mut Context<Self>) {
         self.goal_x = None;
         if !select && !self.sel.is_empty() {
-            let p = if forward { self.sel.end() } else { self.sel.start() };
+            let p = if forward {
+                self.sel.end()
+            } else {
+                self.sel.start()
+            };
             return self.move_to(p, false, cx);
         }
         let h = self.sel.head;
@@ -774,11 +912,23 @@ impl RichEditor {
         self.move_to(p, select, cx);
     }
     fn vertical(&mut self, down: bool, select: bool, page: bool, cx: &mut Context<Self>) {
-        let Some(layout) = self.layout.clone() else { return };
-        let Some(caret) = layout.caret(&self.doc, self.sel.head) else { return };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        let Some(caret) = layout.caret(&self.doc, self.sel.head) else {
+            return;
+        };
         let x = *self.goal_x.get_or_insert(caret.origin.x);
-        let step = if page { self.scroll.bounds().size.height.max(px(100.)) - px(20.) } else { px(1.) };
-        let mut y = if down { caret.bottom() + step } else { caret.top() - step };
+        let step = if page {
+            self.scroll.bounds().size.height.max(px(100.)) - px(20.)
+        } else {
+            px(1.)
+        };
+        let mut y = if down {
+            caret.bottom() + step
+        } else {
+            caret.top() - step
+        };
         let mut x = x;
         // From a block's first or last row, the nearest row of the block
         // below or above (past the space between paragraphs, in the next
@@ -786,8 +936,16 @@ impl RichEditor {
         let bi = self.sel.head.block;
         if !page && let Some(b) = layout.blocks.get(bi) {
             let leaving = if down { y >= b.bottom } else { y < b.top };
-            if leaving && let Some(n) = layout.neighbour(bi, x, down).and_then(|n| layout.blocks.get(n)) {
-                y = if down { n.top + px(1.) } else { n.bottom - px(1.) };
+            if leaving
+                && let Some(n) = layout
+                    .neighbour(bi, x, down)
+                    .and_then(|n| layout.blocks.get(n))
+            {
+                y = if down {
+                    n.top + px(1.)
+                } else {
+                    n.bottom - px(1.)
+                };
                 x = x.clamp(n.left, n.right);
             }
         }
@@ -808,7 +966,16 @@ impl RichEditor {
             .layout
             .as_ref()
             .and_then(|l| l.row_edge(&self.doc, h, end))
-            .unwrap_or_else(|| Pos::new(h.block, if end { self.doc.block(h.block).len() } else { 0 }));
+            .unwrap_or_else(|| {
+                Pos::new(
+                    h.block,
+                    if end {
+                        self.doc.block(h.block).len()
+                    } else {
+                        0
+                    },
+                )
+            });
         self.goal_x = None;
         self.move_to(p, select, cx);
     }
@@ -830,7 +997,10 @@ impl RichEditor {
                     self.doc.outdent_item(h.block);
                     return self.finish(EditKind::Other, Some(window), cx);
                 }
-                if path.last().is_some_and(|e| e.is("blockquote") || e.heading_level().is_some()) {
+                if path
+                    .last()
+                    .is_some_and(|e| e.is("blockquote") || e.heading_level().is_some())
+                {
                     self.begin(EditKind::Other);
                     if path.last().is_some_and(|e| e.is("blockquote")) {
                         self.doc.toggle_quote(h.block..=h.block);
@@ -868,7 +1038,12 @@ impl RichEditor {
                 return;
             }
             // A cell's end: the cell after isn't joined to it.
-            if target.block != h.block && !rt::table::same_cell(&self.doc.block(h.block).path, &self.doc.block(target.block).path) {
+            if target.block != h.block
+                && !rt::table::same_cell(
+                    &self.doc.block(h.block).path,
+                    &self.doc.block(target.block).path,
+                )
+            {
                 return;
             }
             self.sel.anchor = target;
@@ -883,7 +1058,10 @@ impl RichEditor {
             cx.propagate();
             return;
         }
-        if self.slash_open() && !self.slash_entries().is_empty() && self.choose_slash(None, Some(window), cx) {
+        if self.slash_open()
+            && !self.slash_entries().is_empty()
+            && self.choose_slash(None, Some(window), cx)
+        {
             return;
         }
         if !action.shift && self.enter_rules(window, cx) {
@@ -941,24 +1119,40 @@ impl RichEditor {
     /// in it (`data:`), as no other app can read its files.
     fn shared_fragment(&self, mut fragment: Doc) -> Doc {
         for i in 0..fragment.blocks.len() {
-            if !fragment.blocks[i].runs.iter().any(|r| r.image.as_ref().is_some_and(|i| i.file_name().is_some())) {
+            if !fragment.blocks[i]
+                .runs
+                .iter()
+                .any(|r| r.image.as_ref().is_some_and(|i| i.file_name().is_some()))
+            {
                 continue;
             }
             let files = self.files.clone();
             let b = fragment.block_mut(i);
             b.runs.retain_mut(|run| {
                 let Some(image) = &run.image else { return true };
-                let Some(name) = image.file_name() else { return true };
-                let path = files.iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name));
-                let data = path.filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() < 8 * 1024 * 1024)).and_then(|p| {
-                    let bytes = crate::manage::sealed_files::read(p).ok()?;
-                    let mime = mime_guess::from_path(p).first_or_octet_stream();
-                    use base64::Engine as _;
-                    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
-                });
+                let Some(name) = image.file_name() else {
+                    return true;
+                };
+                let path = files
+                    .iter()
+                    .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name));
+                let data = path
+                    .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() < 8 * 1024 * 1024))
+                    .and_then(|p| {
+                        let bytes = crate::manage::sealed_files::read(p).ok()?;
+                        let mime = mime_guess::from_path(p).first_or_octet_stream();
+                        use base64::Engine as _;
+                        Some(format!(
+                            "data:{mime};base64,{}",
+                            base64::engine::general_purpose::STANDARD.encode(bytes)
+                        ))
+                    });
                 match data {
                     Some(src) => {
-                        run.image = Some(Rc::new(rt::Image { src, ..(**image).clone() }));
+                        run.image = Some(Rc::new(rt::Image {
+                            src,
+                            ..(**image).clone()
+                        }));
                         true
                     }
                     None => false,
@@ -977,14 +1171,21 @@ impl RichEditor {
         })
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) else { return };
+        let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) else {
+            return;
+        };
         match Self::copied_fragment(&text) {
             Some(fragment) => self.insert_doc(&fragment, Some(window), cx),
             None => self.insert_plain(&text, Some(window), cx),
         }
     }
     /// Plain text pasted: each line its own line.
-    pub(super) fn insert_plain(&mut self, text: &str, window: Option<&Window>, cx: &mut Context<Self>) {
+    pub(super) fn insert_plain(
+        &mut self,
+        text: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         self.insert_text(&text, window, cx);
     }
@@ -994,9 +1195,16 @@ impl RichEditor {
     /// Whether the press now is a finger's.
     fn touching(&self, cx: &App) -> bool {
         gpui_base::GlobalState::is_touch_press(cx)
-            || self.last_touch.is_some_and(|t| t.elapsed() < Duration::from_millis(800))
+            || self
+                .last_touch
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(800))
     }
-    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if window.default_prevented() {
             return;
         }
@@ -1007,16 +1215,30 @@ impl RichEditor {
         }
         gpui_base::GlobalState::suppress_text_selection(cx);
         let had_menu = self.menu.take().is_some();
-        let Some(layout) = self.layout.clone() else { return };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
         let local = layout.local(event.position);
         // The selected picture's grip resizes it.
         if let Some(at) = self.selected_picture()
             && let Some(r) = layout.image_bounds(at)
         {
-            let grip = Bounds::new(r.bottom_right() - point(px(GRIP), px(GRIP)), size(px(GRIP * 2.), px(GRIP * 2.)));
+            let grip = Bounds::new(
+                r.bottom_right() - point(px(GRIP), px(GRIP)),
+                size(px(GRIP * 2.), px(GRIP * 2.)),
+            );
             if grip.contains(&local) {
-                let image = self.doc.block(at.block).images().find(|(o, _)| *o == at.offset).map(|(_, i)| i.clone());
-                let max = self.layout.as_ref().and_then(|l| l.blocks.get(at.block)).map_or(2000., |b| f32::from(b.right - b.left));
+                let image = self
+                    .doc
+                    .block(at.block)
+                    .images()
+                    .find(|(o, _)| *o == at.offset)
+                    .map(|(_, i)| i.clone());
+                let max = self
+                    .layout
+                    .as_ref()
+                    .and_then(|l| l.blocks.get(at.block))
+                    .map_or(2000., |b| f32::from(b.right - b.left));
                 let w = f32::from(r.size.width);
                 self.resize = Some(Resize {
                     at,
@@ -1031,14 +1253,21 @@ impl RichEditor {
             }
         }
         // A table column's edge is dragged to resize its columns.
-        if !touch && !self.disabled && event.click_count == 1 && self.start_column_drag(local, event.position) {
+        if !touch
+            && !self.disabled
+            && event.click_count == 1
+            && self.start_column_drag(local, event.position)
+        {
             cx.notify();
             return;
         }
         let p = layout.hit(&self.doc, local);
         // A click on a picture selects it.
         if let Some((image, _)) = layout.image_at(local) {
-            self.sel = Selection { anchor: image, head: Pos::new(image.block, image.offset + rt::OBJECT.len_utf8()) };
+            self.sel = Selection {
+                anchor: image,
+                head: Pos::new(image.block, image.offset + rt::OBJECT.len_utf8()),
+            };
             self.pending = None;
             self.touch_range = None;
             cx.notify();
@@ -1064,7 +1293,10 @@ impl RichEditor {
             }
             n if n >= 3 => {
                 let len = self.doc.block(p.block).len();
-                self.sel = Selection { anchor: Pos::new(p.block, 0), head: Pos::new(p.block, len) };
+                self.sel = Selection {
+                    anchor: Pos::new(p.block, 0),
+                    head: Pos::new(p.block, len),
+                };
                 cx.notify();
             }
             _ => {
@@ -1075,9 +1307,16 @@ impl RichEditor {
         self.goal_x = None;
     }
     /// A right click: the edit menu, with spellings for a misspelled word.
-    fn on_right_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_right_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
-        let Some(layout) = self.layout.clone() else { return };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
         let p = layout.hit(&self.doc, layout.local(event.position));
         if self.sel.is_empty() || p < self.sel.start() || p > self.sel.end() {
             self.move_to(p, false, cx);
@@ -1093,21 +1332,37 @@ impl RichEditor {
         if self.spellcheck && self.sel.is_empty() {
             let h = self.sel.head;
             let text = self.block_text(h.block);
-            if let Some(r) = crate::manage::spelling::words(&text).into_iter().find(|r| h.offset >= r.start && h.offset <= r.end) {
+            if let Some(r) = crate::manage::spelling::words(&text)
+                .into_iter()
+                .find(|r| h.offset >= r.start && h.offset <= r.end)
+            {
                 let w = &text[r.clone()];
                 if spelling.misspelled(w) {
                     suggestions = spelling.suggest(w);
-                    word = Some((Pos::new(h.block, r.start), Pos::new(h.block, r.end), w.to_owned()));
+                    word = Some((
+                        Pos::new(h.block, r.start),
+                        Pos::new(h.block, r.end),
+                        w.to_owned(),
+                    ));
                 }
             }
         }
-        self.menu = Some(Menu { at, word, suggestions });
+        self.menu = Some(Menu {
+            at,
+            word,
+            suggestions,
+        });
         cx.notify();
     }
     fn dragging(&self) -> bool {
         self.selecting || self.resize.is_some() || self.column_drag.is_some()
     }
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Moves without the button held aren't a drag (a window refresh's).
         if event.pressed_button != Some(MouseButton::Left) {
             return;
@@ -1128,7 +1383,9 @@ impl RichEditor {
         if !self.selecting {
             return;
         }
-        let Some(layout) = self.layout.clone() else { return };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
         let p = layout.hit(&self.doc, layout.local(event.position));
         if p != self.sel.head {
             self.sel.head = p;
@@ -1136,7 +1393,9 @@ impl RichEditor {
         }
         self.drag_point = Some(event.position);
         let view = self.scroll.bounds();
-        if (event.position.y < view.top() || event.position.y > view.bottom()) && !self.autoscrolling {
+        if (event.position.y < view.top() || event.position.y > view.bottom())
+            && !self.autoscrolling
+        {
             self.autoscroll(window, cx);
         }
     }
@@ -1146,10 +1405,14 @@ impl RichEditor {
         self.autoscrolling = true;
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(16)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
                 let go_on = this
                     .update(cx, |this, cx| {
-                        let Some(at) = this.drag_point.filter(|_| this.selecting) else { return false };
+                        let Some(at) = this.drag_point.filter(|_| this.selecting) else {
+                            return false;
+                        };
                         let view = this.scroll.bounds();
                         let over = if at.y < view.top() {
                             at.y - view.top()
@@ -1191,7 +1454,10 @@ impl RichEditor {
             if (r.width - r.start_width).abs() >= 1. {
                 self.begin(EditKind::Other);
                 self.doc.set_image_size(r.at, r.width, r.width * r.aspect);
-                self.sel = Selection { anchor: r.at, head: Pos::new(r.at.block, r.at.offset + rt::OBJECT.len_utf8()) };
+                self.sel = Selection {
+                    anchor: r.at,
+                    head: Pos::new(r.at.block, r.at.offset + rt::OBJECT.len_utf8()),
+                };
                 self.finish(EditKind::Other, Some(window), cx);
             }
             self.transient += 1;
@@ -1204,8 +1470,10 @@ impl RichEditor {
     /// The picture alone selected, which gets a grip.
     fn selected_picture(&self) -> Option<Pos> {
         let (s, e) = (self.sel.start(), self.sel.end());
-        (s.block == e.block && e.offset == s.offset + rt::OBJECT.len_utf8() && self.doc.block(s.block).images().any(|(o, _)| o == s.offset))
-            .then_some(s)
+        (s.block == e.block
+            && e.offset == s.offset + rt::OBJECT.len_utf8()
+            && self.doc.block(s.block).images().any(|(o, _)| o == s.offset))
+        .then_some(s)
     }
     /// Whether the selection shows a touch selection's handles.
     fn touch_handles(&self) -> bool {
@@ -1214,7 +1482,9 @@ impl RichEditor {
     /// A long press: the word under the finger (or the caret, between
     /// words), then what the finger sweeps over; let go, the menu.
     fn long_press(&mut self, event: &LongPressEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(layout) = self.layout.clone() else { return };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
         match event.phase {
             TouchPhase::Started => {
                 if self.disabled {
@@ -1227,7 +1497,11 @@ impl RichEditor {
                 let (s, e) = self.word_at(p);
                 let text = self.block_text(p.block);
                 let word = s != e && !text[s.offset..e.offset].trim().is_empty();
-                self.sel = if word { Selection { anchor: s, head: e } } else { Selection::caret(p) };
+                self.sel = if word {
+                    Selection { anchor: s, head: e }
+                } else {
+                    Selection::caret(p)
+                };
                 self.touch_range = Some(self.sel);
                 self.selecting = word;
                 cx.notify();
@@ -1236,8 +1510,15 @@ impl RichEditor {
                 let p = layout.hit(&self.doc, layout.local(event.position));
                 if self.selecting {
                     let anchor = self.touch_range.map_or(self.sel.anchor, |r| r.start());
-                    let end = if p >= anchor { self.word_at(p).1 } else { self.word_at(p).0 };
-                    self.sel = Selection { anchor, head: end.max(p.min(end)) };
+                    let end = if p >= anchor {
+                        self.word_at(p).1
+                    } else {
+                        self.word_at(p).0
+                    };
+                    self.sel = Selection {
+                        anchor,
+                        head: end.max(p.min(end)),
+                    };
                 } else {
                     self.sel = Selection::caret(p);
                 }
@@ -1247,7 +1528,9 @@ impl RichEditor {
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 self.selecting = false;
-                let at = layout.caret(&self.doc, self.sel.start()).map_or(event.position, |c| layout.origin.get() + c.origin);
+                let at = layout
+                    .caret(&self.doc, self.sel.start())
+                    .map_or(event.position, |c| layout.origin.get() + c.origin);
                 self.open_menu(at, cx);
             }
         }
@@ -1255,16 +1538,25 @@ impl RichEditor {
     /// A finger on one of the selection's handles drags that end; whether
     /// this touch is the editor's (not a scroll).
     fn touch_drag(&mut self, event: &TouchDragEvent, cx: &mut Context<Self>) -> bool {
-        let Some(layout) = self.layout.clone() else { return false };
+        let Some(layout) = self.layout.clone() else {
+            return false;
+        };
         match event.phase {
             TouchPhase::Started => {
                 if !self.touch_handles() {
                     return false;
                 }
                 let o = layout.origin.get();
-                for (edge, at) in [(gpui_base::SelectionEdge::Start, self.sel.start()), (gpui_base::SelectionEdge::End, self.sel.end())] {
+                for (edge, at) in [
+                    (gpui_base::SelectionEdge::Start, self.sel.start()),
+                    (gpui_base::SelectionEdge::End, self.sel.end()),
+                ] {
                     if let Some(c) = layout.caret(&self.doc, at)
-                        && gpui_base::TouchHandle::hit_bounds(edge, Bounds::new(o + c.origin, c.size)).contains(&event.start_position)
+                        && gpui_base::TouchHandle::hit_bounds(
+                            edge,
+                            Bounds::new(o + c.origin, c.size),
+                        )
+                        .contains(&event.start_position)
                     {
                         self.handle_drag = Some(edge);
                         self.menu = None;
@@ -1275,14 +1567,22 @@ impl RichEditor {
                 false
             }
             TouchPhase::Moved => {
-                let Some(edge) = self.handle_drag else { return false };
+                let Some(edge) = self.handle_drag else {
+                    return false;
+                };
                 // The finger is below the handle's knob; aim at the text above.
                 let at = event.position - point(px(0.), px(16.));
                 let p = layout.hit(&self.doc, layout.local(at));
                 let (s, e) = (self.sel.start(), self.sel.end());
                 self.sel = match edge {
-                    gpui_base::SelectionEdge::Start => Selection { anchor: e, head: p.min(e) },
-                    gpui_base::SelectionEdge::End => Selection { anchor: s, head: p.max(s) },
+                    gpui_base::SelectionEdge::Start => Selection {
+                        anchor: e,
+                        head: p.min(e),
+                    },
+                    gpui_base::SelectionEdge::End => Selection {
+                        anchor: s,
+                        head: p.max(s),
+                    },
                 };
                 if self.sel.is_empty() {
                     self.sel = Selection { anchor: s, head: e };
@@ -1296,7 +1596,9 @@ impl RichEditor {
                 if self.handle_drag.take().is_none() {
                     return false;
                 }
-                let at = layout.caret(&self.doc, self.sel.start()).map_or(event.position, |c| layout.origin.get() + c.origin);
+                let at = layout
+                    .caret(&self.doc, self.sel.start())
+                    .map_or(event.position, |c| layout.origin.get() + c.origin);
                 self.open_menu(at, cx);
                 true
             }
@@ -1318,7 +1620,14 @@ impl RichEditor {
 
     // The menu.
 
-    fn replace_word(&mut self, start: Pos, end: Pos, with: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn replace_word(
+        &mut self,
+        start: Pos,
+        end: Pos,
+        with: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.menu = None;
         self.begin(EditKind::Other);
         let style = self.doc.block(start.block).style_at(start.offset + 1);
@@ -1375,7 +1684,12 @@ impl RichEditor {
         if let Some((start, end, word)) = menu.word.clone() {
             if menu.suggestions.is_empty() {
                 list = list.child(
-                    div().px_3().py_1().text_size(px(12.)).text_color(rgb(look.muted)).child(t!("composer-no-spelling-suggestions")),
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_size(px(12.))
+                        .text_color(rgb(look.muted))
+                        .child(t!("composer-no-spelling-suggestions")),
                 );
             }
             for (i, s) in menu.suggestions.iter().enumerate() {
@@ -1383,57 +1697,96 @@ impl RichEditor {
                 list = list.child(
                     item(format!("spelling-{i}").into(), s.clone().into())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .on_click(cx.listener(move |this, _, w, cx| this.replace_word(start, end, &with, w, cx))),
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.replace_word(start, end, &with, w, cx)
+                        })),
                 );
             }
             let learn = word.clone();
             list = list
-                .child(item("spelling-learn".into(), t!("composer-learn-spelling").into()).on_click(cx.listener(move |this, _, _, cx| {
-                    crate::manage::spelling::spelling().learn(&learn);
-                    this.spelling_changed(cx);
-                })))
-                .child(item("spelling-ignore".into(), t!("composer-ignore-spelling").into()).on_click(cx.listener(move |this, _, _, cx| {
-                    crate::manage::spelling::spelling().ignore(&word);
-                    this.spelling_changed(cx);
-                })))
+                .child(
+                    item(
+                        "spelling-learn".into(),
+                        t!("composer-learn-spelling").into(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::manage::spelling::spelling().learn(&learn);
+                        this.spelling_changed(cx);
+                    })),
+                )
+                .child(
+                    item(
+                        "spelling-ignore".into(),
+                        t!("composer-ignore-spelling").into(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::manage::spelling::spelling().ignore(&word);
+                        this.spelling_changed(cx);
+                    })),
+                )
                 .child(div().h(px(1.)).my_1().bg(rgb(look.border)));
         }
         let has_selection = !self.sel.is_empty();
         if has_selection && !self.disabled {
-            list = list.child(item("menu-cut".into(), t!("composer-cut").into()).on_click(cx.listener(|this, _, w, cx| {
-                this.menu = None;
-                this.cut(w, cx);
-            })));
+            list = list.child(item("menu-cut".into(), t!("composer-cut").into()).on_click(
+                cx.listener(|this, _, w, cx| {
+                    this.menu = None;
+                    this.cut(w, cx);
+                }),
+            ));
         }
         if has_selection {
-            list = list.child(item("menu-copy".into(), t!("composer-copy").into()).on_click(cx.listener(|this, _, _, cx| {
-                this.menu = None;
-                this.copy(cx);
-                cx.notify();
-            })));
+            list = list.child(
+                item("menu-copy".into(), t!("composer-copy").into()).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.menu = None;
+                        this.copy(cx);
+                        cx.notify();
+                    },
+                )),
+            );
         }
         if !self.disabled {
-            list = list.child(item("menu-paste".into(), t!("composer-paste").into()).on_click(cx.listener(|this, _, w, cx| {
-                this.menu = None;
-                // As ⌘V would: the composer's paste first (pictures, formatting).
-                w.dispatch_action(Box::new(ia::Paste), cx);
-                cx.notify();
-            })));
+            list = list.child(
+                item("menu-paste".into(), t!("composer-paste").into()).on_click(cx.listener(
+                    |this, _, w, cx| {
+                        this.menu = None;
+                        // As ⌘V would: the composer's paste first (pictures, formatting).
+                        w.dispatch_action(Box::new(ia::Paste), cx);
+                        cx.notify();
+                    },
+                )),
+            );
         }
-        list = list.child(item("menu-select-all".into(), t!("composer-select-all").into()).on_click(cx.listener(|this, _, _, cx| {
-            this.menu = None;
-            this.sel = Selection { anchor: Pos::default(), head: this.doc.end() };
-            this.touch_range = Some(this.sel);
-            cx.notify();
-        })));
+        list = list.child(
+            item("menu-select-all".into(), t!("composer-select-all").into()).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.menu = None;
+                    this.sel = Selection {
+                        anchor: Pos::default(),
+                        head: this.doc.end(),
+                    };
+                    this.touch_range = Some(this.sel);
+                    cx.notify();
+                },
+            )),
+        );
         // Above the selection for a finger, which would cover it; at the
         // pointer for a mouse.
-        let at = if touch { menu.at - point(px(0.), px(if touch { 8. } else { 0. })) } else { menu.at };
+        let at = if touch {
+            menu.at - point(px(0.), px(if touch { 8. } else { 0. }))
+        } else {
+            menu.at
+        };
         Some(
             deferred(
                 anchored()
                     .position(at)
-                    .anchor(if touch { Anchor::BottomLeft } else { Anchor::TopLeft })
+                    .anchor(if touch {
+                        Anchor::BottomLeft
+                    } else {
+                        Anchor::TopLeft
+                    })
                     .snap_to_window_with_margin(px(8.))
                     .child(list),
             )
@@ -1461,7 +1814,10 @@ impl RichEditor {
                 .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name))
                 .map(|p| p.to_string_lossy().into_owned());
         }
-        image.src.starts_with("data:image/").then(|| image.src.clone())
+        image
+            .src
+            .starts_with("data:image/")
+            .then(|| image.src.clone())
     }
     fn load_picture(&mut self, key: String, cx: &mut Context<Self>) {
         if self.pictures.contains_key(&key) {
@@ -1470,7 +1826,9 @@ impl RichEditor {
         let size = if key.starts_with("data:") {
             None
         } else {
-            image::image_dimensions(&key).ok().map(|(w, h)| (w as f32, h as f32))
+            image::image_dimensions(&key)
+                .ok()
+                .map(|(w, h)| (w as f32, h as f32))
         };
         self.pictures.insert(key.clone(), Picture::Loading(size));
         let source = key.clone();
@@ -1528,7 +1886,12 @@ impl RichEditor {
     }
     /// Somewhere near byte `offset` of the plain text (where a suggested
     /// reply written at the start ends).
-    pub(super) fn put_caret_near(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn put_caret_near(
+        &mut self,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let infos = self.doc.infos(16.);
         let mut left = offset;
         let mut target = self.doc.end();
@@ -1555,13 +1918,23 @@ impl RichEditor {
     pub(super) fn block_rects(&self) -> Vec<Bounds<Pixels>> {
         let Some(l) = &self.layout else { return vec![] };
         let o = l.origin.get();
-        l.blocks.iter().map(|b| Bounds::from_corners(o + point(b.left, b.top), o + point(b.right, b.bottom))).collect()
+        l.blocks
+            .iter()
+            .map(|b| Bounds::from_corners(o + point(b.left, b.top), o + point(b.right, b.bottom)))
+            .collect()
     }
     /// Each picture's box, in the window (tests).
     pub(super) fn picture_rects(&self) -> Vec<Bounds<Pixels>> {
         let Some(l) = &self.layout else { return vec![] };
         let o = l.origin.get();
-        l.blocks.iter().flat_map(|b| b.images().map(|i| Bounds::new(o + i.bounds.origin, i.bounds.size)).collect::<Vec<_>>()).collect()
+        l.blocks
+            .iter()
+            .flat_map(|b| {
+                b.images()
+                    .map(|i| Bounds::new(o + i.bounds.origin, i.bounds.size))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
     /// Where the caret at `p` is drawn, in the window (tests).
     pub(super) fn caret_rect(&self, p: Pos) -> Option<Bounds<Pixels>> {
@@ -1593,7 +1966,9 @@ fn set_mark(s: &mut rt::Style, mark: Mark, on: bool, info: &rt::Info) {
 /// text to GPUI's clipboard.
 #[cfg(not(any(target_os = "android", target_os = "ios", test)))]
 fn write_clipboard_html(html: &str, text: &str) -> bool {
-    arboard::Clipboard::new().and_then(|mut c| c.set_html(html, Some(text))).is_ok()
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.set_html(html, Some(text)))
+        .is_ok()
 }
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 fn write_clipboard_html(_: &str, _: &str) -> bool {
@@ -1609,7 +1984,9 @@ fn decode_picture(source: &str) -> Option<(RenderImage, (f32, f32))> {
             return None;
         }
         use base64::Engine as _;
-        base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()?
+        base64::engine::general_purpose::STANDARD
+            .decode(payload.trim())
+            .ok()?
     } else {
         // A draft's picture, sealed while the database is encrypted.
         crate::manage::sealed_files::read(std::path::Path::new(source)).ok()?
@@ -1656,11 +2033,23 @@ impl EntityInputHandler for RichEditor {
         }
         Some(out)
     }
-    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
         let (a, h) = (self.utf16_of(self.sel.anchor), self.utf16_of(self.sel.head));
-        Some(UTF16Selection { range: a.min(h)..a.max(h), reversed: h < a })
+        Some(UTF16Selection {
+            range: a.min(h)..a.max(h),
+            reversed: h < a,
+        })
     }
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
         self.marked.map(|(s, e)| self.utf16_of(s)..self.utf16_of(e))
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -1678,14 +2067,24 @@ impl EntityInputHandler for RichEditor {
             return;
         }
         if let Some(r) = range {
-            self.sel = Selection { anchor: self.pos_of_utf16(r.start), head: self.pos_of_utf16(r.end) };
+            self.sel = Selection {
+                anchor: self.pos_of_utf16(r.start),
+                head: self.pos_of_utf16(r.end),
+            };
         } else if let Some((s, e)) = self.marked {
             self.sel = Selection { anchor: s, head: e };
         }
         self.marked = None;
         // A phone's keyboard sends its return key as a new line.
         if text == "\n" {
-            return self.enter(&ia::Enter { secondary: false, shift: false }, window, cx);
+            return self.enter(
+                &ia::Enter {
+                    secondary: false,
+                    shift: false,
+                },
+                window,
+                cx,
+            );
         }
         self.insert_text(text, Some(window), cx);
     }
@@ -1701,7 +2100,10 @@ impl EntityInputHandler for RichEditor {
             return;
         }
         if let Some(r) = range {
-            self.sel = Selection { anchor: self.pos_of_utf16(r.start), head: self.pos_of_utf16(r.end) };
+            self.sel = Selection {
+                anchor: self.pos_of_utf16(r.start),
+                head: self.pos_of_utf16(r.end),
+            };
         } else if let Some((s, e)) = self.marked {
             self.sel = Selection { anchor: s, head: e };
         }
@@ -1736,13 +2138,26 @@ impl EntityInputHandler for RichEditor {
         let caret = layout.caret(&self.doc, p)?;
         Some(Bounds::new(layout.origin.get() + caret.origin, caret.size))
     }
-    fn character_index_for_point(&mut self, point: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
         let layout = self.layout.as_ref()?;
         let p = layout.hit(&self.doc, layout.local(point));
         Some(self.utf16_of(p))
     }
-    fn set_selected_text_range(&mut self, range: std::ops::Range<usize>, _: &mut Window, cx: &mut Context<Self>) {
-        self.sel = Selection { anchor: self.pos_of_utf16(range.start), head: self.pos_of_utf16(range.end) };
+    fn set_selected_text_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sel = Selection {
+            anchor: self.pos_of_utf16(range.start),
+            head: self.pos_of_utf16(range.end),
+        };
         self.pending = None;
         cx.notify();
     }
@@ -1752,7 +2167,11 @@ impl EntityInputHandler for RichEditor {
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
         !self.disabled
     }
-    fn text_input_configuration(&mut self, _: &mut Window, _: &mut Context<Self>) -> TextInputConfiguration {
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> TextInputConfiguration {
         TextInputConfiguration {
             autocorrect: true,
             autocapitalize: Autocapitalize::Sentences,
@@ -1779,7 +2198,12 @@ impl RichEditor {
             .filter_map(|r| r.image.as_ref())
             .filter_map(|image| self.picture_key(image))
             .collect();
-        let gone: Vec<String> = self.pictures.keys().filter(|k| !shown.contains(*k)).cloned().collect();
+        let gone: Vec<String> = self
+            .pictures
+            .keys()
+            .filter(|k| !shown.contains(*k))
+            .cloned()
+            .collect();
         for key in gone {
             if let Some(Picture::Ready(image, _)) = self.pictures.remove(&key) {
                 crate::display::textures::retire_rendered(image);
@@ -1825,7 +2249,11 @@ impl Render for RichEditor {
             }))
             .on_action(cx.listener(|t, _: &ia::DeleteToBeginningOfLine, w, cx| {
                 let h = t.sel.head;
-                let to = t.layout.as_ref().and_then(|l| l.row_edge(&t.doc, h, false)).unwrap_or(Pos::new(h.block, 0));
+                let to = t
+                    .layout
+                    .as_ref()
+                    .and_then(|l| l.row_edge(&t.doc, h, false))
+                    .unwrap_or(Pos::new(h.block, 0));
                 t.delete_back(Some(to), w, cx)
             }))
             .on_action(cx.listener(|t, _: &ia::DeleteToEndOfLine, w, cx| {
@@ -1838,14 +2266,26 @@ impl Render for RichEditor {
                 t.delete_forward(Some(to), w, cx)
             }))
             .on_action(cx.listener(|t, a: &ia::Enter, w, cx| t.enter(a, w, cx)))
-            .on_action(cx.listener(|t, _: &ia::MoveLeft, _, cx| t.horizontal(false, false, false, cx)))
-            .on_action(cx.listener(|t, _: &ia::MoveRight, _, cx| t.horizontal(true, false, false, cx)))
+            .on_action(
+                cx.listener(|t, _: &ia::MoveLeft, _, cx| t.horizontal(false, false, false, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &ia::MoveRight, _, cx| t.horizontal(true, false, false, cx)),
+            )
             .on_action(cx.listener(|t, _: &SelectLeft, _, cx| t.horizontal(false, true, false, cx)))
             .on_action(cx.listener(|t, _: &SelectRight, _, cx| t.horizontal(true, true, false, cx)))
-            .on_action(cx.listener(|t, _: &ia::MoveToPreviousWord, _, cx| t.horizontal(false, false, true, cx)))
-            .on_action(cx.listener(|t, _: &ia::MoveToNextWord, _, cx| t.horizontal(true, false, true, cx)))
-            .on_action(cx.listener(|t, _: &ia::SelectToPreviousWordStart, _, cx| t.horizontal(false, true, true, cx)))
-            .on_action(cx.listener(|t, _: &ia::SelectToNextWordEnd, _, cx| t.horizontal(true, true, true, cx)))
+            .on_action(cx.listener(|t, _: &ia::MoveToPreviousWord, _, cx| {
+                t.horizontal(false, false, true, cx)
+            }))
+            .on_action(
+                cx.listener(|t, _: &ia::MoveToNextWord, _, cx| t.horizontal(true, false, true, cx)),
+            )
+            .on_action(cx.listener(|t, _: &ia::SelectToPreviousWordStart, _, cx| {
+                t.horizontal(false, true, true, cx)
+            }))
+            .on_action(cx.listener(|t, _: &ia::SelectToNextWordEnd, _, cx| {
+                t.horizontal(true, true, true, cx)
+            }))
             .on_action(cx.listener(|t, _: &ia::MoveUp, _, cx| {
                 if !t.slash_move(-1, cx) {
                     t.vertical(false, false, false, cx)
@@ -1863,26 +2303,45 @@ impl Render for RichEditor {
             }))
             .on_action(cx.listener(|t, _: &SelectUp, _, cx| t.vertical(false, true, false, cx)))
             .on_action(cx.listener(|t, _: &SelectDown, _, cx| t.vertical(true, true, false, cx)))
-            .on_action(cx.listener(|t, _: &ia::MovePageUp, _, cx| t.vertical(false, false, true, cx)))
-            .on_action(cx.listener(|t, _: &ia::MovePageDown, _, cx| t.vertical(true, false, true, cx)))
+            .on_action(
+                cx.listener(|t, _: &ia::MovePageUp, _, cx| t.vertical(false, false, true, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &ia::MovePageDown, _, cx| t.vertical(true, false, true, cx)),
+            )
             .on_action(cx.listener(|t, _: &ia::MoveHome, _, cx| t.line_edge(false, false, cx)))
             .on_action(cx.listener(|t, _: &ia::MoveEnd, _, cx| t.line_edge(true, false, cx)))
-            .on_action(cx.listener(|t, _: &ia::MoveToStartOfLine, _, cx| t.line_edge(false, false, cx)))
-            .on_action(cx.listener(|t, _: &ia::MoveToEndOfLine, _, cx| t.line_edge(true, false, cx)))
-            .on_action(cx.listener(|t, _: &ia::SelectToStartOfLine, _, cx| t.line_edge(false, true, cx)))
-            .on_action(cx.listener(|t, _: &ia::SelectToEndOfLine, _, cx| t.line_edge(true, true, cx)))
-            .on_action(cx.listener(|t, _: &ia::MoveToStart, _, cx| t.move_to(Pos::default(), false, cx)))
+            .on_action(
+                cx.listener(|t, _: &ia::MoveToStartOfLine, _, cx| t.line_edge(false, false, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &ia::MoveToEndOfLine, _, cx| t.line_edge(true, false, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &ia::SelectToStartOfLine, _, cx| t.line_edge(false, true, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &ia::SelectToEndOfLine, _, cx| t.line_edge(true, true, cx)),
+            )
+            .on_action(
+                cx.listener(|t, _: &ia::MoveToStart, _, cx| t.move_to(Pos::default(), false, cx)),
+            )
             .on_action(cx.listener(|t, _: &ia::MoveToEnd, _, cx| {
                 let end = t.doc.end();
                 t.move_to(end, false, cx)
             }))
-            .on_action(cx.listener(|t, _: &ia::SelectToStart, _, cx| t.move_to(Pos::default(), true, cx)))
+            .on_action(
+                cx.listener(|t, _: &ia::SelectToStart, _, cx| t.move_to(Pos::default(), true, cx)),
+            )
             .on_action(cx.listener(|t, _: &ia::SelectToEnd, _, cx| {
                 let end = t.doc.end();
                 t.move_to(end, true, cx)
             }))
             .on_action(cx.listener(|t, _: &ia::SelectAll, _, cx| {
-                t.sel = Selection { anchor: Pos::default(), head: t.doc.end() };
+                t.sel = Selection {
+                    anchor: Pos::default(),
+                    head: t.doc.end(),
+                };
                 cx.notify();
             }))
             .on_action(cx.listener(|t, _: &ia::IndentInline, w, cx| {
@@ -1926,18 +2385,16 @@ impl Render for RichEditor {
             .on_action(cx.listener(|t, _: &ia::Paste, w, cx| t.paste(w, cx)))
             .on_action(cx.listener(|t, _: &ia::Undo, w, cx| t.undo(Some(w), cx)))
             .on_action(cx.listener(|t, _: &ia::Redo, w, cx| t.redo(Some(w), cx)))
-            .on_action(cx.listener(|_, _: &ia::ShowCharacterPalette, w, _| w.show_character_palette()))
+            .on_action(
+                cx.listener(|_, _: &ia::ShowCharacterPalette, w, _| w.show_character_palette()),
+            )
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .child(
-                div()
-                    .px_2()
-                    .py_2()
-                    .w_full()
-                    .child(RichText { editor: cx.entity() }),
-            )
+            .child(div().px_2().py_2().w_full().child(RichText {
+                editor: cx.entity(),
+            }))
             .children(self.menu_view(cx))
             .children(self.slash_view(cx))
     }
@@ -2043,19 +2500,33 @@ impl LineBox {
         self.line_height * self.rows_count() as f32
     }
     fn x_of(&self, local: usize) -> (usize, Pixels) {
-        let Some(shaped) = &self.shaped else { return (0, self.left) };
-        let row = self.rows.iter().rposition(|r| local >= r.start).unwrap_or(0);
+        let Some(shaped) = &self.shaped else {
+            return (0, self.left);
+        };
+        let row = self
+            .rows
+            .iter()
+            .rposition(|r| local >= r.start)
+            .unwrap_or(0);
         let r = &self.rows[row];
-        (row, self.left + r.shift + shaped.unwrapped_layout.x_for_index(local) - r.x0)
+        (
+            row,
+            self.left + r.shift + shaped.unwrapped_layout.x_for_index(local) - r.x0,
+        )
     }
     fn index_at(&self, p: Point<Pixels>) -> usize {
         let Some(shaped) = &self.shaped else { return 0 };
-        let row = (((p.y - self.top) / self.line_height).floor().max(0.) as usize).min(self.rows.len().saturating_sub(1));
+        let row = (((p.y - self.top) / self.line_height).floor().max(0.) as usize)
+            .min(self.rows.len().saturating_sub(1));
         let r = &self.rows[row];
         let x = p.x - self.left - r.shift + r.x0;
         let i = shaped.unwrapped_layout.closest_index_for_x(x);
         // The start of the next row is that row's, not this one's end.
-        let end = if row + 1 < self.rows.len() { r.end.saturating_sub(1).max(r.start) } else { r.end };
+        let end = if row + 1 < self.rows.len() {
+            r.end.saturating_sub(1).max(r.start)
+        } else {
+            r.end
+        };
         i.clamp(r.start, end)
     }
 }
@@ -2097,7 +2568,9 @@ impl FlowText {
         self.x + self.line.x_for_index(local) - self.line.x_for_index(self.start)
     }
     fn index_at(&self, x: Pixels) -> usize {
-        let i = self.line.closest_index_for_x(x - self.x + self.line.x_for_index(self.start));
+        let i = self
+            .line
+            .closest_index_for_x(x - self.x + self.line.x_for_index(self.start));
         i.clamp(self.start, self.end)
     }
     fn width(&self) -> Pixels {
@@ -2131,20 +2604,32 @@ impl FlowRow {
     fn caret(&self, offset: usize) -> Option<Bounds<Pixels>> {
         let mut found = None;
         if self.items.is_empty() && offset == self.start {
-            found = Some(Bounds::new(point(self.left, self.top + self.height - self.line_height), size(px(1.5), self.line_height)));
+            found = Some(Bounds::new(
+                point(self.left, self.top + self.height - self.line_height),
+                size(px(1.5), self.line_height),
+            ));
         }
         for item in &self.items {
             match item {
                 FlowItem::Text(t) => {
                     if offset >= t.base + t.start && offset <= t.base + t.end {
-                        found = Some(Bounds::new(point(t.x_of(offset - t.base), t.top), size(px(1.5), t.height)));
+                        found = Some(Bounds::new(
+                            point(t.x_of(offset - t.base), t.top),
+                            size(px(1.5), t.height),
+                        ));
                     }
                 }
                 FlowItem::Image(i) => {
                     if offset == i.offset {
-                        found = Some(Bounds::new(point(i.bounds.left() - px(2.), i.bounds.top()), size(px(1.5), i.bounds.size.height)));
+                        found = Some(Bounds::new(
+                            point(i.bounds.left() - px(2.), i.bounds.top()),
+                            size(px(1.5), i.bounds.size.height),
+                        ));
                     } else if offset == i.offset + rt::OBJECT.len_utf8() {
-                        found = Some(Bounds::new(point(i.bounds.right() + px(1.), i.bounds.top()), size(px(1.5), i.bounds.size.height)));
+                        found = Some(Bounds::new(
+                            point(i.bounds.right() + px(1.), i.bounds.top()),
+                            size(px(1.5), i.bounds.size.height),
+                        ));
                     }
                 }
             }
@@ -2152,7 +2637,9 @@ impl FlowRow {
         found
     }
     fn index_at(&self, x: Pixels) -> usize {
-        let Some(first) = self.items.first() else { return self.start };
+        let Some(first) = self.items.first() else {
+            return self.start;
+        };
         if x <= first.left() {
             return first.range().0;
         }
@@ -2161,7 +2648,11 @@ impl FlowRow {
                 return match item {
                     FlowItem::Text(t) => t.base + t.index_at(x),
                     FlowItem::Image(i) => {
-                        if x < i.bounds.center().x { i.offset } else { i.offset + rt::OBJECT.len_utf8() }
+                        if x < i.bounds.center().x {
+                            i.offset
+                        } else {
+                            i.offset + rt::OBJECT.len_utf8()
+                        }
                     }
                 };
             }
@@ -2170,7 +2661,11 @@ impl FlowRow {
         let mut best = self.items.last().map_or(self.start, |i| i.range().1);
         for pair in self.items.windows(2) {
             if x > pair[0].right() && x < pair[1].left() {
-                best = if x - pair[0].right() < pair[1].left() - x { pair[0].range().1 } else { pair[1].range().0 };
+                best = if x - pair[0].right() < pair[1].left() - x {
+                    pair[0].range().1
+                } else {
+                    pair[1].range().0
+                };
             }
         }
         best
@@ -2183,10 +2678,15 @@ impl BlockBox {
     }
     fn images(&self) -> impl Iterator<Item = &ImageBox> {
         self.pieces.iter().flat_map(|p| match p {
-            Piece::Flow(f) => f.rows.iter().flat_map(|r| r.items.iter()).filter_map(|i| match i {
-                FlowItem::Image(i) => Some(i),
-                _ => None,
-            }).collect::<Vec<_>>(),
+            Piece::Flow(f) => f
+                .rows
+                .iter()
+                .flat_map(|r| r.items.iter())
+                .filter_map(|i| match i {
+                    FlowItem::Image(i) => Some(i),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
             Piece::Line(_) => vec![],
         })
     }
@@ -2214,7 +2714,11 @@ impl Layout {
             return None;
         }
         let inside = |b: &BlockBox| p.y >= b.top && p.y < b.bottom;
-        if let Some(i) = self.blocks.iter().position(|b| inside(b) && b.contains_x(p.x)) {
+        if let Some(i) = self
+            .blocks
+            .iter()
+            .position(|b| inside(b) && b.contains_x(p.x))
+        {
             return Some(i);
         }
         let distance = |b: &BlockBox| {
@@ -2224,28 +2728,45 @@ impl Layout {
         };
         // At the height of some blocks (beside them, a table's cells): the
         // nearest of those; else the nearest at all, the later in a gap.
-        let row: Vec<usize> = (0..self.blocks.len()).filter(|&i| inside(&self.blocks[i])).collect();
-        let candidates: Vec<usize> = if row.is_empty() { (0..self.blocks.len()).collect() } else { row };
-        candidates
-            .into_iter()
-            .min_by(|&a, &b| {
-                let (da, db) = (distance(&self.blocks[a]), distance(&self.blocks[b]));
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal).then(b.cmp(&a))
-            })
+        let row: Vec<usize> = (0..self.blocks.len())
+            .filter(|&i| inside(&self.blocks[i]))
+            .collect();
+        let candidates: Vec<usize> = if row.is_empty() {
+            (0..self.blocks.len()).collect()
+        } else {
+            row
+        };
+        candidates.into_iter().min_by(|&a, &b| {
+            let (da, db) = (distance(&self.blocks[a]), distance(&self.blocks[b]));
+            da.partial_cmp(&db)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(b.cmp(&a))
+        })
     }
     /// The position nearest `p`.
     fn hit(&self, doc: &Doc, p: Point<Pixels>) -> Pos {
-        let Some(bi) = self.block_at(p) else { return Pos::default() };
+        let Some(bi) = self.block_at(p) else {
+            return Pos::default();
+        };
         let b = &self.blocks[bi];
-        let offset = match b.pieces.iter().position(|piece| match piece {
-            Piece::Line(l) => p.y < l.top + l.height(),
-            Piece::Flow(f) => f.rows.last().is_some_and(|r| p.y < r.top + r.height),
-        }).or(b.pieces.len().checked_sub(1)) {
+        let offset = match b
+            .pieces
+            .iter()
+            .position(|piece| match piece {
+                Piece::Line(l) => p.y < l.top + l.height(),
+                Piece::Flow(f) => f.rows.last().is_some_and(|r| p.y < r.top + r.height),
+            })
+            .or(b.pieces.len().checked_sub(1))
+        {
             None => 0,
             Some(i) => match &b.pieces[i] {
                 Piece::Line(l) => l.start + l.index_at(p),
                 Piece::Flow(f) => {
-                    let row = f.rows.iter().position(|r| p.y < r.top + r.height).unwrap_or(f.rows.len().saturating_sub(1));
+                    let row = f
+                        .rows
+                        .iter()
+                        .position(|r| p.y < r.top + r.height)
+                        .unwrap_or(f.rows.len().saturating_sub(1));
                     f.rows.get(row).map_or(0, |r| r.index_at(p.x))
                 }
             },
@@ -2266,7 +2787,11 @@ impl Layout {
         None
     }
     fn image_bounds(&self, at: Pos) -> Option<Bounds<Pixels>> {
-        self.blocks.get(at.block)?.images().find(|i| i.offset == at.offset).map(|i| i.bounds)
+        self.blocks
+            .get(at.block)?
+            .images()
+            .find(|i| i.offset == at.offset)
+            .map(|i| i.bounds)
     }
     /// The caret's box at `p`.
     fn caret(&self, _doc: &Doc, p: Pos) -> Option<Bounds<Pixels>> {
@@ -2277,9 +2802,15 @@ impl Layout {
                 Piece::Line(l) => {
                     if p.offset >= l.start && p.offset <= l.start + l.len {
                         let (row, x) = l.x_of(p.offset - l.start);
-                        return Some(Bounds::new(point(x, l.top + l.line_height * row as f32), size(px(1.5), l.line_height)));
+                        return Some(Bounds::new(
+                            point(x, l.top + l.line_height * row as f32),
+                            size(px(1.5), l.line_height),
+                        ));
                     }
-                    last = Some(Bounds::new(point(l.left, l.top), size(px(1.5), l.line_height)));
+                    last = Some(Bounds::new(
+                        point(l.left, l.top),
+                        size(px(1.5), l.line_height),
+                    ));
                 }
                 Piece::Flow(f) => {
                     let found = f.rows.iter().filter_map(|r| r.caret(p.offset)).next_back();
@@ -2289,21 +2820,30 @@ impl Layout {
                 }
             }
         }
-        last.or(Some(Bounds::new(point(b.left, b.top), size(px(1.5), (b.bottom - b.top).max(px(12.))))))
+        last.or(Some(Bounds::new(
+            point(b.left, b.top),
+            size(px(1.5), (b.bottom - b.top).max(px(12.))),
+        )))
     }
     /// The start or end of the visual row `p` is on.
     fn row_edge(&self, doc: &Doc, p: Pos, end: bool) -> Option<Pos> {
         let b = self.blocks.get(p.block)?;
         let text = doc.block(p.block).text();
         let before_space = |at: usize| {
-            text[..at.min(text.len())].char_indices().next_back().map_or(at, |(i, c)| if c == ' ' { i } else { at })
+            text[..at.min(text.len())]
+                .char_indices()
+                .next_back()
+                .map_or(at, |(i, c)| if c == ' ' { i } else { at })
         };
         for piece in &b.pieces {
             match piece {
                 Piece::Line(l) if p.offset >= l.start && p.offset <= l.start + l.len => {
                     let local = p.offset - l.start;
                     if l.rows.is_empty() {
-                        return Some(Pos::new(p.block, if end { l.start + l.len } else { l.start }));
+                        return Some(Pos::new(
+                            p.block,
+                            if end { l.start + l.len } else { l.start },
+                        ));
                     }
                     let row = l.rows.iter().rposition(|r| local >= r.start).unwrap_or(0);
                     let r = &l.rows[row];
@@ -2318,7 +2858,9 @@ impl Layout {
                     return Some(Pos::new(p.block, at));
                 }
                 Piece::Flow(f) => {
-                    let Some(ri) = f.rows.iter().rposition(|r| r.caret(p.offset).is_some()) else { continue };
+                    let Some(ri) = f.rows.iter().rposition(|r| r.caret(p.offset).is_some()) else {
+                        continue;
+                    };
                     let r = &f.rows[ri];
                     let (first, last) = match (r.items.first(), r.items.last()) {
                         (Some(a), Some(z)) => (a.range().0, z.range().1),
@@ -2343,14 +2885,37 @@ impl Layout {
         let b = self.blocks.get(bi)?;
         let found = if down {
             (0..self.blocks.len())
-                .filter(|&i| i != bi && self.blocks[i].top >= b.bottom - px(0.5) && self.blocks[i].contains_x(x))
-                .min_by(|&a, &c| self.blocks[a].top.partial_cmp(&self.blocks[c].top).unwrap_or(std::cmp::Ordering::Equal))
+                .filter(|&i| {
+                    i != bi
+                        && self.blocks[i].top >= b.bottom - px(0.5)
+                        && self.blocks[i].contains_x(x)
+                })
+                .min_by(|&a, &c| {
+                    self.blocks[a]
+                        .top
+                        .partial_cmp(&self.blocks[c].top)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
         } else {
             (0..self.blocks.len())
-                .filter(|&i| i != bi && self.blocks[i].bottom <= b.top + px(0.5) && self.blocks[i].contains_x(x))
-                .max_by(|&a, &c| self.blocks[a].bottom.partial_cmp(&self.blocks[c].bottom).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&c)))
+                .filter(|&i| {
+                    i != bi
+                        && self.blocks[i].bottom <= b.top + px(0.5)
+                        && self.blocks[i].contains_x(x)
+                })
+                .max_by(|&a, &c| {
+                    self.blocks[a]
+                        .bottom
+                        .partial_cmp(&self.blocks[c].bottom)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then(a.cmp(&c))
+                })
         };
-        found.or(if down { (bi + 1 < self.blocks.len()).then_some(bi + 1) } else { bi.checked_sub(1) })
+        found.or(if down {
+            (bi + 1 < self.blocks.len()).then_some(bi + 1)
+        } else {
+            bi.checked_sub(1)
+        })
     }
 }
 
@@ -2363,7 +2928,13 @@ struct BlockLook<'a> {
 }
 
 fn hsla_of(c: rt::Color) -> Hsla {
-    Rgba { r: c.r as f32 / 255., g: c.g as f32 / 255., b: c.b as f32 / 255., a: c.a as f32 / 255. }.into()
+    Rgba {
+        r: c.r as f32 / 255.,
+        g: c.g as f32 / 255.,
+        b: c.b as f32 / 255.,
+        a: c.a as f32 / 255.,
+    }
+    .into()
 }
 
 /// A color another app chose, kept readable on what it is drawn on.
@@ -2401,14 +2972,26 @@ impl BlockLook<'_> {
                 .unwrap_or_else(|| self.family.clone())
         };
         let mut f = font(family);
-        f.weight = if bold { FontWeight::BOLD } else { FontWeight::NORMAL };
-        f.style = if italic { FontStyle::Italic } else { FontStyle::Normal };
+        f.weight = if bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        };
+        f.style = if italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        };
         let surface = rgb_of(self.look.surface);
         let background = s.background.filter(|b| b.a > 0);
         let on = background.map_or(surface, |b| if b.a < 128 { surface } else { b });
         let text: Hsla = rgb(self.look.text).into();
         let color = if s.link.is_some() {
-            readable(s.color.or(Some(rgb_of(self.look.accent))), on, rgb(self.look.accent).into())
+            readable(
+                s.color.or(Some(rgb_of(self.look.accent))),
+                on,
+                rgb(self.look.accent).into(),
+            )
         } else {
             readable(s.color.or(info.color), on, text)
         };
@@ -2425,7 +3008,11 @@ impl BlockLook<'_> {
             })
         };
         let underline = if misspelled {
-            Some(UnderlineStyle { color: Some(rgb(self.look.danger).into()), thickness: px(1.), wavy: true })
+            Some(UnderlineStyle {
+                color: Some(rgb(self.look.danger).into()),
+                thickness: px(1.),
+                wavy: true,
+            })
         } else {
             (s.underline || s.link.is_some() || info.underline || marked).then(|| UnderlineStyle {
                 color: Some(color),
@@ -2439,7 +3026,10 @@ impl BlockLook<'_> {
             color,
             background_color: background,
             underline,
-            strikethrough: s.strike.then(|| StrikethroughStyle { color: Some(color), thickness: px(1.) }),
+            strikethrough: s.strike.then(|| StrikethroughStyle {
+                color: Some(color),
+                thickness: px(1.),
+            }),
         }
     }
 }
@@ -2447,7 +3037,15 @@ impl BlockLook<'_> {
 fn is_generic(family: &str) -> bool {
     matches!(
         family.to_ascii_lowercase().as_str(),
-        "sans-serif" | "serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "inherit" | "initial" | "cursive" | "fantasy"
+        "sans-serif"
+            | "serif"
+            | "system-ui"
+            | "-apple-system"
+            | "blinkmacsystemfont"
+            | "inherit"
+            | "initial"
+            | "cursive"
+            | "fantasy"
     )
 }
 
@@ -2480,13 +3078,22 @@ struct Builder<'a> {
 }
 
 /// Lays the editor's document out at `width`.
-fn lay_out(e: &RichEditor, width: Pixels, family: SharedString, typing: Option<(usize, usize)>, window: &mut Window, wanted: &mut Vec<String>) -> Layout {
+fn lay_out(
+    e: &RichEditor,
+    width: Pixels,
+    family: SharedString,
+    typing: Option<(usize, usize)>,
+    window: &mut Window,
+    wanted: &mut Vec<String>,
+) -> Layout {
     let mut b = Builder {
         e,
         infos: e.doc.infos(e.look.size),
         family,
         mono: mono_family().into(),
-        boxes: (0..e.doc.blocks.len()).map(|_| BlockBox::default()).collect(),
+        boxes: (0..e.doc.blocks.len())
+            .map(|_| BlockBox::default())
+            .collect(),
         cells: Vec::new(),
         tables: Vec::new(),
         wanted: Vec::new(),
@@ -2508,8 +3115,17 @@ fn lay_out(e: &RichEditor, width: Pixels, family: SharedString, typing: Option<(
 fn layout_key(e: &RichEditor, typing: Option<(usize, usize)>) -> LayoutKey {
     LayoutKey {
         revision: e.revision,
-        pictures: e.pictures.iter().filter(|(_, p)| !matches!(p, Picture::Loading(None))).count(),
-        look: (e.look.text, e.look.accent, e.look.dark, e.look.size.to_bits()),
+        pictures: e
+            .pictures
+            .iter()
+            .filter(|(_, p)| !matches!(p, Picture::Loading(None)))
+            .count(),
+        look: (
+            e.look.text,
+            e.look.accent,
+            e.look.dark,
+            e.look.size.to_bits(),
+        ),
         transient: e.transient,
         typing,
     }
@@ -2517,13 +3133,24 @@ fn layout_key(e: &RichEditor, typing: Option<(usize, usize)>) -> LayoutKey {
 
 /// How a cell spans columns.
 fn colspan(e: &rt::Element) -> usize {
-    e.attr("colspan").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 20)
+    e.attr("colspan")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 20)
 }
 
 impl Builder<'_> {
     /// Lays blocks `range` out from `y`, in `left..left + width`, `depth`
     /// being where their paths start mattering (inside a cell); where they end.
-    fn range(&mut self, range: std::ops::Range<usize>, depth: usize, left: Pixels, width: Pixels, mut y: Pixels, window: &mut Window) -> Pixels {
+    fn range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        depth: usize,
+        left: Pixels,
+        width: Pixels,
+        mut y: Pixels,
+        window: &mut Window,
+    ) -> Pixels {
         let blocks = &self.e.doc.blocks;
         let mut i = range.start;
         while i < range.end {
@@ -2531,7 +3158,8 @@ impl Builder<'_> {
             if let Some(k) = (depth..path.len()).find(|&k| path[k].is("table")) {
                 let table = path[k].clone();
                 let mut j = i;
-                while j < range.end && blocks[j].path.get(k).is_some_and(|e| Rc::ptr_eq(e, &table)) {
+                while j < range.end && blocks[j].path.get(k).is_some_and(|e| Rc::ptr_eq(e, &table))
+                {
                     j += 1;
                 }
                 y = self.table(i..j, k, left, width, y, window);
@@ -2548,7 +3176,15 @@ impl Builder<'_> {
     /// A table: its rows one below another, each row's cells beside each
     /// other in its columns (as wide as the table says, else equal; spans
     /// kept), each as tall as the row's tallest.
-    fn table(&mut self, range: std::ops::Range<usize>, k: usize, left: Pixels, width: Pixels, y: Pixels, window: &mut Window) -> Pixels {
+    fn table(
+        &mut self,
+        range: std::ops::Range<usize>,
+        k: usize,
+        left: Pixels,
+        width: Pixels,
+        y: Pixels,
+        window: &mut Window,
+    ) -> Pixels {
         struct Cell {
             range: std::ops::Range<usize>,
             depth: usize,
@@ -2565,9 +3201,16 @@ impl Builder<'_> {
         for i in range.clone() {
             let path = &blocks[i].path;
             let r = (k + 1..path.len()).find(|&r| path[r].is("tr"));
-            let c = r.and_then(|r| (r + 1..path.len()).find(|&c| matches!(path[c].tag.as_str(), "td" | "th")));
+            let c = r.and_then(|r| {
+                (r + 1..path.len()).find(|&c| matches!(path[c].tag.as_str(), "td" | "th"))
+            });
             let (row_key, cell_key, depth, span) = match (r, c) {
-                (Some(r), Some(c)) => (Some(path[r].clone()), Some(path[c].clone()), c + 1, colspan(&path[c])),
+                (Some(r), Some(c)) => (
+                    Some(path[r].clone()),
+                    Some(path[c].clone()),
+                    c + 1,
+                    colspan(&path[c]),
+                ),
                 // A caption, or what isn't in a cell: across the table.
                 _ => (None, None, k + 1, usize::MAX),
             };
@@ -2576,30 +3219,54 @@ impl Builder<'_> {
                 _ => false,
             });
             if !same_row {
-                rows.push(Row { key: row_key, cells: Vec::new() });
+                rows.push(Row {
+                    key: row_key,
+                    cells: Vec::new(),
+                });
             }
             let row = rows.last_mut().expect("a row");
-            let same_cell = row.cells.last().is_some_and(|cell| match (&cell.key, &cell_key) {
-                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            });
+            let same_cell = row
+                .cells
+                .last()
+                .is_some_and(|cell| match (&cell.key, &cell_key) {
+                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                });
             if same_cell {
                 row.cells.last_mut().expect("a cell").range.end = i + 1;
             } else {
-                row.cells.push(Cell { range: i..i + 1, depth, span, key: cell_key });
+                row.cells.push(Cell {
+                    range: i..i + 1,
+                    depth,
+                    span,
+                    key: cell_key,
+                });
             }
         }
         let columns = rows
             .iter()
-            .map(|r| r.cells.iter().map(|c| if c.span == usize::MAX { 1 } else { c.span }).sum::<usize>())
+            .map(|r| {
+                r.cells
+                    .iter()
+                    .map(|c| if c.span == usize::MAX { 1 } else { c.span })
+                    .sum::<usize>()
+            })
             .max()
             .unwrap_or(1)
             .max(1);
         // Its columns' widths: as dragged, or as its cells say.
         let mut widths: Vec<Option<rt::table::Width>> = match self.e.dragged_percents(range.start) {
-            Some(p) => p.iter().map(|w| Some(rt::table::Width::Percent(*w))).collect(),
-            None => self.e.doc.table_with(range.start, k).map(|t| t.widths()).unwrap_or_default(),
+            Some(p) => p
+                .iter()
+                .map(|w| Some(rt::table::Width::Percent(*w)))
+                .collect(),
+            None => self
+                .e
+                .doc
+                .table_with(range.start, k)
+                .map(|t| t.widths())
+                .unwrap_or_default(),
         };
         widths.resize(columns, None);
         let sizes = rt::table::column_widths(&widths, f32::from(width));
@@ -2619,27 +3286,49 @@ impl Builder<'_> {
             let mut col = 0;
             let mut rects = Vec::new();
             for cell in row.cells {
-                let span = if cell.span == usize::MAX { columns } else { cell.span.min(columns - col.min(columns - 1)) };
+                let span = if cell.span == usize::MAX {
+                    columns
+                } else {
+                    cell.span.min(columns - col.min(columns - 1))
+                };
                 let x = col_x[col.min(columns)];
                 let w = col_x[(col + span).min(columns)] - x;
                 let inner = (w - pad * 2.).max(px(16.));
-                let end = self.range(cell.range, cell.depth, x + pad, inner, top + pad, window) + pad;
+                let end =
+                    self.range(cell.range, cell.depth, x + pad, inner, top + pad, window) + pad;
                 bottom = bottom.max(end);
                 rects.push((x, w));
                 col = (col + span).min(columns);
             }
             for (x, w) in rects {
-                self.cells.push(Bounds::new(point(x, top), size(w, bottom - top)));
+                self.cells
+                    .push(Bounds::new(point(x, top), size(w, bottom - top)));
             }
             y = bottom;
         }
-        self.tables.push(TableBox { first: range.start, top: table_top, bottom: y, width, edges: col_x[1..columns].to_vec() });
+        self.tables.push(TableBox {
+            first: range.start,
+            top: table_top,
+            bottom: y,
+            width,
+            edges: col_x[1..columns].to_vec(),
+        });
         y + px(6.)
     }
 
     /// One block at `y`; where it ends (with the space after it).
     #[allow(clippy::too_many_arguments)]
-    fn block(&mut self, bi: usize, depth: usize, left: Pixels, width: Pixels, mut y: Pixels, first: bool, last: bool, window: &mut Window) -> Pixels {
+    fn block(
+        &mut self,
+        bi: usize,
+        depth: usize,
+        left: Pixels,
+        width: Pixels,
+        mut y: Pixels,
+        first: bool,
+        last: bool,
+        window: &mut Window,
+    ) -> Pixels {
         let e = self.e;
         let look = e.look;
         let b = &e.doc.blocks[bi];
@@ -2652,15 +3341,25 @@ impl Builder<'_> {
         // Only what is inside the cell indents within it.
         let inner = &b.path[depth.min(b.path.len())..];
         let quotes = inner.iter().filter(|e| e.is("blockquote")).count();
-        let lists = inner.iter().filter(|e| matches!(e.tag.as_str(), "ul" | "ol" | "dir" | "menu")).count();
+        let lists = inner
+            .iter()
+            .filter(|e| matches!(e.tag.as_str(), "ul" | "ol" | "dir" | "menu"))
+            .count();
         let quote_indent = px(14.) * quotes as f32;
-        let left_in = left + quote_indent + px(24.) * lists as f32 + if info.pre { px(8.) } else { px(0.) };
-        let avail = (width - (left_in - left) - if info.pre { px(8.) } else { px(0.) }).max(px(24.));
+        let left_in =
+            left + quote_indent + px(24.) * lists as f32 + if info.pre { px(8.) } else { px(0.) };
+        let avail =
+            (width - (left_in - left) - if info.pre { px(8.) } else { px(0.) }).max(px(24.));
         let top = y;
         if info.pre {
             y += px(6.);
         }
-        let blook = BlockLook { info: &info, look, family: self.family.clone(), mono: self.mono.clone() };
+        let blook = BlockLook {
+            info: &info,
+            look,
+            family: self.family.clone(),
+            mono: self.mono.clone(),
+        };
         let align = match info.align {
             rt::Align::Center => TextAlign::Center,
             rt::Align::Right => TextAlign::Right,
@@ -2669,7 +3368,10 @@ impl Builder<'_> {
         // Where each run's text is cut: the input method's text, and the
         // words spelled wrong.
         let text = b.text();
-        let marked = e.marked.filter(|(s, _)| s.block == bi).map(|(s, z)| s.offset..z.offset);
+        let marked = e
+            .marked
+            .filter(|(s, _)| s.block == bi)
+            .map(|(s, z)| s.offset..z.offset);
         let misspelled = self.misspelled(bi, &text);
         let pieces_of = |offset: usize, run: &rt::Run| -> Vec<(std::ops::Range<usize>, TextRun)> {
             let end = offset + run.text.len();
@@ -2685,9 +3387,14 @@ impl Builder<'_> {
             cuts.dedup();
             cuts.windows(2)
                 .map(|w| {
-                    let in_marked = marked.as_ref().is_some_and(|m| w[0] >= m.start && w[0] < m.end);
+                    let in_marked = marked
+                        .as_ref()
+                        .is_some_and(|m| w[0] >= m.start && w[0] < m.end);
                     let wrong = misspelled.iter().any(|m| w[0] >= m.start && w[0] < m.end);
-                    (w[0]..w[1], blook.run(&run.style, w[1] - w[0], in_marked, wrong))
+                    (
+                        w[0]..w[1],
+                        blook.run(&run.style, w[1] - w[0], in_marked, wrong),
+                    )
                 })
                 .collect()
         };
@@ -2696,13 +3403,37 @@ impl Builder<'_> {
         if info.rule {
             rule = Some(Bounds::new(point(left_in, y + px(8.)), size(avail, px(1.))));
             y += px(17.);
-        } else if b.runs.iter().any(|r| r.image.is_some() || (r.style.size.is_some() && !info.pre)) {
+        } else if b
+            .runs
+            .iter()
+            .any(|r| r.image.is_some() || (r.style.size.is_some() && !info.pre))
+        {
             // Pictures, or text of other sizes: flowed piece by piece.
-            let (flow, height) = self.flow(bi, &pieces_of, font_px, line_height, left_in, avail, align, y, window);
+            let (flow, height) = self.flow(
+                bi,
+                &pieces_of,
+                font_px,
+                line_height,
+                left_in,
+                avail,
+                align,
+                y,
+                window,
+            );
             y += height;
             pieces.push(Piece::Flow(flow));
         } else if b.runs.is_empty() {
-            pieces.push(Piece::Line(LineBox { start: 0, len: 0, top: y, left: left_in, width: avail, line_height, shaped: None, rows: vec![], align }));
+            pieces.push(Piece::Line(LineBox {
+                start: 0,
+                len: 0,
+                top: y,
+                left: left_in,
+                width: avail,
+                line_height,
+                shaped: None,
+                rows: vec![],
+                align,
+            }));
             y += line_height;
         } else {
             let mut at = 0;
@@ -2711,12 +3442,25 @@ impl Builder<'_> {
                 runs.extend(pieces_of(at, run).into_iter().map(|(_, r)| r));
                 at += run.text.len();
             }
-            let shaped = window.text_system().shape_text(text.clone().into(), font_px, &runs, Some(avail), None).unwrap_or_default();
+            let shaped = window
+                .text_system()
+                .shape_text(text.clone().into(), font_px, &runs, Some(avail), None)
+                .unwrap_or_default();
             let mut line_start = 0;
             for line in shaped {
                 let len = line.len();
                 let rows = rows_of(&line, avail, align);
-                let lb = LineBox { start: line_start, len, top: y, left: left_in, width: avail, line_height, shaped: Some(line), rows, align };
+                let lb = LineBox {
+                    start: line_start,
+                    len,
+                    top: y,
+                    left: left_in,
+                    width: avail,
+                    line_height,
+                    shaped: Some(line),
+                    rows,
+                    align,
+                };
                 y += lb.height();
                 line_start += len + 1;
                 pieces.push(Piece::Line(lb));
@@ -2732,17 +3476,36 @@ impl Builder<'_> {
                 Marker::Number(n) => format!("{n}.").into(),
             };
             let run = blook.run(&rt::Style::default(), label.len(), false, false);
-            let shaped = window.text_system().shape_line(label, font_px, &[run], None);
+            let shaped = window
+                .text_system()
+                .shape_line(label, font_px, &[run], None);
             let x = left_in - px(6.) - shaped.width;
             (shaped, point(x, top), line_height)
         });
-        let bars = (0..quotes).map(|q| left + px(14.) * q as f32 + px(2.)).collect();
-        let shade = info.pre.then(|| Bounds::new(point(left_in - px(8.), top), size(avail + px(16.), bottom - top)));
+        let bars = (0..quotes)
+            .map(|q| left + px(14.) * q as f32 + px(2.))
+            .collect();
+        let shade = info.pre.then(|| {
+            Bounds::new(
+                point(left_in - px(8.), top),
+                size(avail + px(16.), bottom - top),
+            )
+        });
         // Space after paragraphs (not after the last line).
         if info.spaced && !last {
             y += (font_px * 0.6).round();
         }
-        self.boxes[bi] = BlockBox { top, bottom, left, right: left + width, pieces, marker, bars, rule, shade };
+        self.boxes[bi] = BlockBox {
+            top,
+            bottom,
+            left,
+            right: left + width,
+            pieces,
+            marker,
+            bars,
+            rule,
+            shade,
+        };
         y
     }
 
@@ -2789,7 +3552,14 @@ impl Builder<'_> {
             /// A shaped line, from `start` to `end`; `fit` is where its
             /// width counts to (before trailing spaces). `height` is its
             /// line's (text of its own size).
-            Word { line: Rc<ShapedLine>, base: usize, start: usize, end: usize, fit: usize, height: Pixels },
+            Word {
+                line: Rc<ShapedLine>,
+                base: usize,
+                start: usize,
+                end: usize,
+                fit: usize,
+                height: Pixels,
+            },
             Image(ImageBox),
             Break(usize),
         }
@@ -2806,8 +3576,12 @@ impl Builder<'_> {
             Some(z) if !pre => px((z * base_size / 16.).clamp(8., 64.)),
             _ => font_px,
         };
-        let flush_segment = |segment: &mut Vec<(std::ops::Range<usize>, TextRun, Pixels)>, toks: &mut Vec<Tok>, window: &mut Window| {
-            let (Some(first), Some(last)) = (segment.first(), segment.last()) else { return };
+        let flush_segment = |segment: &mut Vec<(std::ops::Range<usize>, TextRun, Pixels)>,
+                             toks: &mut Vec<Tok>,
+                             window: &mut Window| {
+            let (Some(first), Some(last)) = (segment.first(), segment.last()) else {
+                return;
+            };
             let (start, end) = (first.0.start, last.0.end);
             // Each line of it (between `\n`s) shaped on its own.
             let mut line_start = start;
@@ -2844,12 +3618,20 @@ impl Builder<'_> {
                         .iter()
                         .filter_map(|(r, run, _)| {
                             let (a, z) = (r.start.max(ls), r.end.min(le));
-                            (a < z).then(|| TextRun { len: z - a, ..run.clone() })
+                            (a < z).then(|| TextRun {
+                                len: z - a,
+                                ..run.clone()
+                            })
                         })
                         .collect();
                     let s: SharedString = text[ls..le].to_owned().into();
                     let height = (size * 1.45).round();
-                    let line = Rc::new(window.text_system().shape_line(s.clone(), size, &runs, None));
+                    let line = Rc::new(window.text_system().shape_line(
+                        s.clone(),
+                        size,
+                        &runs,
+                        None,
+                    ));
                     // Words with the spaces after them; ideographs one by one.
                     let mut ws = 0;
                     let chars: Vec<(usize, char)> = s.char_indices().collect();
@@ -2860,12 +3642,21 @@ impl Builder<'_> {
                         let next = chars.get(k + 1).map(|&(_, n)| n);
                         let boundary = match next {
                             None => true,
-                            Some(n) => (c.is_whitespace() && !n.is_whitespace()) || wide || is_wide(n),
+                            Some(n) => {
+                                (c.is_whitespace() && !n.is_whitespace()) || wide || is_wide(n)
+                            }
                         };
                         if boundary {
                             let end = i + c.len_utf8();
                             let fit = s[ws..end].trim_end().len() + ws;
-                            toks.push(Tok::Word { line: line.clone(), base: ls, start: ws, end, fit, height });
+                            toks.push(Tok::Word {
+                                line: line.clone(),
+                                base: ls,
+                                start: ws,
+                                end,
+                                fit,
+                                height,
+                            });
                             ws = end;
                         }
                         k += 1;
@@ -2879,7 +3670,12 @@ impl Builder<'_> {
             if let Some(image) = &run.image {
                 flush_segment(&mut segment, &mut toks, window);
                 let (w, h, picture) = self.picture_size(bi, at, image, avail);
-                toks.push(Tok::Image(ImageBox { offset: at, bounds: Bounds::new(Point::default(), size(w, h)), picture, alt: image.alt.clone().into() }));
+                toks.push(Tok::Image(ImageBox {
+                    offset: at,
+                    bounds: Bounds::new(Point::default(), size(w, h)),
+                    picture,
+                    alt: image.alt.clone().into(),
+                }));
             } else {
                 let size = size_of(run);
                 segment.extend(pieces_of(at, run).into_iter().map(|(r, t)| (r, t, size)));
@@ -2896,8 +3692,20 @@ impl Builder<'_> {
             /// The width without trailing spaces.
             used: Pixels,
         }
-        let mut rows: Vec<RowBuild> = vec![RowBuild { start: 0, items: vec![], x: px(0.), used: px(0.) }];
-        let new_row = |rows: &mut Vec<RowBuild>, start: usize| rows.push(RowBuild { start, items: vec![], x: px(0.), used: px(0.) });
+        let mut rows: Vec<RowBuild> = vec![RowBuild {
+            start: 0,
+            items: vec![],
+            x: px(0.),
+            used: px(0.),
+        }];
+        let new_row = |rows: &mut Vec<RowBuild>, start: usize| {
+            rows.push(RowBuild {
+                start,
+                items: vec![],
+                x: px(0.),
+                used: px(0.),
+            })
+        };
         for tok in toks {
             match tok {
                 Tok::Break(start) => new_row(&mut rows, start),
@@ -2913,7 +3721,14 @@ impl Builder<'_> {
                     row.used = row.x;
                     row.items.push(FlowItem::Image(image));
                 }
-                Tok::Word { line, base, mut start, end, fit, height: word_height } => {
+                Tok::Word {
+                    line,
+                    base,
+                    mut start,
+                    end,
+                    fit,
+                    height: word_height,
+                } => {
                     loop {
                         let width_to = |i: usize| line.x_for_index(i) - line.x_for_index(start);
                         let row = rows.last().expect("a row");
@@ -2927,10 +3742,14 @@ impl Builder<'_> {
                             let target = line.x_for_index(start) + avail;
                             let mut i = line.closest_index_for_x(target).clamp(start, end);
                             while i > start && line.x_for_index(i) > target {
-                                i = line.text[..i].char_indices().next_back().map_or(start, |(j, _)| j);
+                                i = line.text[..i]
+                                    .char_indices()
+                                    .next_back()
+                                    .map_or(start, |(j, _)| j);
                             }
                             if i <= start {
-                                i = start + line.text[start..].chars().next().map_or(1, char::len_utf8);
+                                i = start
+                                    + line.text[start..].chars().next().map_or(1, char::len_utf8);
                             }
                             stop = i.min(end);
                         }
@@ -2942,10 +3761,19 @@ impl Builder<'_> {
                                 t.end = stop;
                             }
                         } else {
-                            row.items.push(FlowItem::Text(FlowText { line: line.clone(), base, start, end: stop, x, top: px(0.), height: word_height }));
+                            row.items.push(FlowItem::Text(FlowText {
+                                line: line.clone(),
+                                base,
+                                start,
+                                end: stop,
+                                x,
+                                top: px(0.),
+                                height: word_height,
+                            }));
                         }
                         row.x = x + (line.x_for_index(stop) - line.x_for_index(start));
-                        row.used = x + (line.x_for_index(fit.clamp(start, stop)) - line.x_for_index(start));
+                        row.used = x
+                            + (line.x_for_index(fit.clamp(start, stop)) - line.x_for_index(start));
                         if stop >= end {
                             break;
                         }
@@ -2995,7 +3823,14 @@ impl Builder<'_> {
                     }
                 }
             }
-            out.push(FlowRow { top: y, height, start: row.start, left: left + shift, line_height, items });
+            out.push(FlowRow {
+                top: y,
+                height,
+                start: row.start,
+                left: left + shift,
+                line_height,
+                items,
+            });
             y += height;
         }
         (FlowBox { rows: out }, y - top)
@@ -3004,7 +3839,13 @@ impl Builder<'_> {
     /// A picture's size on screen (its attributes, else its own size, at
     /// most the text's width; the size it is being dragged to), and its
     /// pixels once decoded.
-    fn picture_size(&mut self, bi: usize, offset: usize, image: &rt::Image, avail: Pixels) -> (Pixels, Pixels, Option<Arc<RenderImage>>) {
+    fn picture_size(
+        &mut self,
+        bi: usize,
+        offset: usize,
+        image: &rt::Image,
+        avail: Pixels,
+    ) -> (Pixels, Pixels, Option<Arc<RenderImage>>) {
         let e = self.e;
         let key = e.picture_key(image);
         let (picture, natural) = match key.as_ref().and_then(|k| e.pictures.get(k)) {
@@ -3052,7 +3893,11 @@ fn rows_of(line: &WrappedLine, width: Pixels, align: TextAlign) -> Vec<RowBox> {
     let layout = &line.unwrapped_layout;
     let mut starts = vec![0usize];
     for b in line.wrap_boundaries.iter() {
-        if let Some(g) = layout.runs.get(b.run_ix).and_then(|r| r.glyphs.get(b.glyph_ix)) {
+        if let Some(g) = layout
+            .runs
+            .get(b.run_ix)
+            .and_then(|r| r.glyphs.get(b.glyph_ix))
+        {
             starts.push(g.index);
         }
     }
@@ -3069,7 +3914,12 @@ fn rows_of(line: &WrappedLine, width: Pixels, align: TextAlign) -> Vec<RowBox> {
                 TextAlign::Right => (width - row_width).max(px(0.)),
                 _ => px(0.),
             };
-            RowBox { start, end, x0, shift }
+            RowBox {
+                start,
+                end,
+                x0,
+                shift,
+            }
         })
         .collect()
 }
@@ -3162,10 +4012,21 @@ impl Element for RichText {
         }
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         // A selected picture's grip shows the resize pointer.
-        let grip = self.editor.read(cx).selected_picture().and_then(|at| layout.image_bounds(at)).map(|r| {
-            let corner = bounds.origin + r.bottom_right();
-            window.insert_hitbox(Bounds::new(corner - point(px(GRIP), px(GRIP)), size(px(GRIP * 2.), px(GRIP * 2.))), HitboxBehavior::Normal)
-        });
+        let grip = self
+            .editor
+            .read(cx)
+            .selected_picture()
+            .and_then(|at| layout.image_bounds(at))
+            .map(|r| {
+                let corner = bounds.origin + r.bottom_right();
+                window.insert_hitbox(
+                    Bounds::new(
+                        corner - point(px(GRIP), px(GRIP)),
+                        size(px(GRIP * 2.), px(GRIP * 2.)),
+                    ),
+                    HitboxBehavior::Normal,
+                )
+            });
         // Tables' column edges show the resize pointer.
         let edges = if self.editor.read(cx).disabled {
             vec![]
@@ -3173,8 +4034,17 @@ impl Element for RichText {
             layout
                 .tables
                 .iter()
-                .flat_map(|t| t.edges.iter().map(move |x| Bounds::new(point(*x - px(3.), t.top), size(px(6.), t.bottom - t.top))))
-                .map(|r| window.insert_hitbox(Bounds::new(bounds.origin + r.origin, r.size), HitboxBehavior::Normal))
+                .flat_map(|t| {
+                    t.edges.iter().map(move |x| {
+                        Bounds::new(point(*x - px(3.), t.top), size(px(6.), t.bottom - t.top))
+                    })
+                })
+                .map(|r| {
+                    window.insert_hitbox(
+                        Bounds::new(bounds.origin + r.origin, r.size),
+                        HitboxBehavior::Normal,
+                    )
+                })
                 .collect()
         };
         Some((layout, hitbox, grip, edges))
@@ -3189,7 +4059,9 @@ impl Element for RichText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some((layout, hitbox, grip_hitbox, edge_hitboxes)) = state.clone() else { return };
+        let Some((layout, hitbox, grip_hitbox, edge_hitboxes)) = state.clone() else {
+            return;
+        };
         for h in &edge_hitboxes {
             window.set_cursor_style(CursorStyle::ResizeLeftRight, h);
         }
@@ -3207,7 +4079,11 @@ impl Element for RichText {
                 e.selected_picture(),
             )
         };
-        window.handle_input(&focus, ElementInputHandler::new(bounds, self.editor.clone()), cx);
+        window.handle_input(
+            &focus,
+            ElementInputHandler::new(bounds, self.editor.clone()),
+            cx,
+        );
         self.listen_for_touch(&hitbox, window);
         let o = bounds.origin;
         let focused = focus.is_focused(window);
@@ -3238,14 +4114,20 @@ impl Element for RichText {
                 continue;
             }
             if let Some(shade) = b.shade {
-                window.paint_quad(fill(Bounds::new(o + shade.origin, shade.size), rgb(look.soft)).corner_radii(px(6.)));
+                window.paint_quad(
+                    fill(Bounds::new(o + shade.origin, shade.size), rgb(look.soft))
+                        .corner_radii(px(6.)),
+                );
             }
             for x in &b.bars {
                 let bar = Bounds::new(point(o.x + *x, o.y + b.top), size(px(3.), b.bottom - b.top));
                 window.paint_quad(fill(bar, rgb(look.border)).corner_radii(px(1.5)));
             }
             if let Some(rule) = b.rule {
-                window.paint_quad(fill(Bounds::new(o + rule.origin, rule.size), rgb(look.border)));
+                window.paint_quad(fill(
+                    Bounds::new(o + rule.origin, rule.size),
+                    rgb(look.border),
+                ));
             }
             // Find's matches, under the text.
             for (hs, he) in highlights.iter().filter(|(hs, _)| hs.block == bi) {
@@ -3264,42 +4146,90 @@ impl Element for RichText {
                         if let Some(shaped) = &l.shaped {
                             let origin = point(o.x + l.left, o.y + l.top);
                             let area = Bounds::new(origin, size(l.width, l.height()));
-                            let _ = shaped.paint_background(origin, l.line_height, l.align, Some(area), window, cx);
-                            let _ = shaped.paint(origin, l.line_height, l.align, Some(area), window, cx);
+                            let _ = shaped.paint_background(
+                                origin,
+                                l.line_height,
+                                l.align,
+                                Some(area),
+                                window,
+                                cx,
+                            );
+                            let _ = shaped.paint(
+                                origin,
+                                l.line_height,
+                                l.align,
+                                Some(area),
+                                window,
+                                cx,
+                            );
                         }
                     }
                     Piece::Flow(f) => {
                         for (ri, row) in f.rows.iter().enumerate() {
-                            if o.y + row.top > view.bottom() || o.y + row.top + row.height < view.top() {
+                            if o.y + row.top > view.bottom()
+                                || o.y + row.top + row.height < view.top()
+                            {
                                 continue;
                             }
                             if selected {
                                 let last_row = ri + 1 == f.rows.len();
                                 for item in &row.items {
                                     if let FlowItem::Text(t) = item {
-                                        let (a, z) = ((from.max(t.base + t.start)), to.min(t.base + t.end));
-                                        if a < z || (a == z && through && last_row && to == usize::MAX) {
+                                        let (a, z) =
+                                            ((from.max(t.base + t.start)), to.min(t.base + t.end));
+                                        if a < z
+                                            || (a == z && through && last_row && to == usize::MAX)
+                                        {
                                             let x1 = t.x_of(a - t.base);
                                             let x2 = t.x_of(z - t.base);
-                                            let r = Bounds::from_corners(point(o.x + x1, o.y + t.top), point(o.x + x2, o.y + t.top + t.height));
+                                            let r = Bounds::from_corners(
+                                                point(o.x + x1, o.y + t.top),
+                                                point(o.x + x2, o.y + t.top + t.height),
+                                            );
                                             window.paint_quad(fill(r, selection));
                                         }
                                     }
                                 }
                                 if row.items.is_empty() && from <= row.start && to > row.start {
-                                    let r = Bounds::new(point(o.x + row.left, o.y + row.top), size(px(6.), row.height));
+                                    let r = Bounds::new(
+                                        point(o.x + row.left, o.y + row.top),
+                                        size(px(6.), row.height),
+                                    );
                                     window.paint_quad(fill(r, selection));
                                 }
                             }
                             for item in &row.items {
                                 match item {
                                     FlowItem::Text(t) => {
-                                        let clip = Bounds::new(point(o.x + t.x, o.y + t.top - px(2.)), size(t.width() + px(1.), t.height + px(4.)));
-                                        let origin = point(o.x + t.x - t.line.x_for_index(t.start), o.y + t.top);
-                                        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                                            let _ = t.line.paint_background(origin, t.height, TextAlign::Left, None, window, cx);
-                                            let _ = t.line.paint(origin, t.height, TextAlign::Left, None, window, cx);
-                                        });
+                                        let clip = Bounds::new(
+                                            point(o.x + t.x, o.y + t.top - px(2.)),
+                                            size(t.width() + px(1.), t.height + px(4.)),
+                                        );
+                                        let origin = point(
+                                            o.x + t.x - t.line.x_for_index(t.start),
+                                            o.y + t.top,
+                                        );
+                                        window.with_content_mask(
+                                            Some(ContentMask { bounds: clip }),
+                                            |window| {
+                                                let _ = t.line.paint_background(
+                                                    origin,
+                                                    t.height,
+                                                    TextAlign::Left,
+                                                    None,
+                                                    window,
+                                                    cx,
+                                                );
+                                                let _ = t.line.paint(
+                                                    origin,
+                                                    t.height,
+                                                    TextAlign::Left,
+                                                    None,
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        );
                                     }
                                     FlowItem::Image(i) => {
                                         let p = Pos::new(bi, i.offset);
@@ -3307,7 +4237,9 @@ impl Element for RichText {
                                         // A selected picture is tinted.
                                         if !sel.is_empty() && sel.start() <= p && sel.end() > p {
                                             let r = Bounds::new(o + i.bounds.origin, i.bounds.size);
-                                            window.paint_quad(fill(r, selection).corner_radii(px(4.)));
+                                            window.paint_quad(
+                                                fill(r, selection).corner_radii(px(4.)),
+                                            );
                                         }
                                     }
                                 }
@@ -3329,18 +4261,34 @@ impl Element for RichText {
                 underline: None,
                 strikethrough: None,
             };
-            let line = window.text_system().shape_line(placeholder, px(look.size), &[run], None);
-            let left = layout.blocks.first().and_then(|b| b.pieces.first()).map_or(px(0.), |p| match p {
-                Piece::Line(l) => l.left,
-                Piece::Flow(_) => px(0.),
-            });
-            let _ = line.paint(point(o.x + left, o.y), (px(look.size) * 1.45).round(), TextAlign::Left, None, window, cx);
+            let line = window
+                .text_system()
+                .shape_line(placeholder, px(look.size), &[run], None);
+            let left = layout
+                .blocks
+                .first()
+                .and_then(|b| b.pieces.first())
+                .map_or(px(0.), |p| match p {
+                    Piece::Line(l) => l.left,
+                    Piece::Flow(_) => px(0.),
+                });
+            let _ = line.paint(
+                point(o.x + left, o.y),
+                (px(look.size) * 1.45).round(),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         }
         if focused
             && sel.is_empty()
             && let Some(caret) = layout.caret(&doc, sel.head)
         {
-            window.paint_quad(fill(Bounds::new(o + caret.origin, caret.size), rgb(look.accent)));
+            window.paint_quad(fill(
+                Bounds::new(o + caret.origin, caret.size),
+                rgb(look.accent),
+            ));
         }
         // A selected picture's grip, to resize it.
         if let Some(at) = resizable
@@ -3355,8 +4303,16 @@ impl Element for RichText {
                 border_color: rgb(look.accent).into(),
                 border_style: BorderStyle::default(),
             });
-            let grip = Bounds::new(r.bottom_right() - point(px(GRIP / 2.), px(GRIP / 2.)), size(px(GRIP), px(GRIP)));
-            window.paint_quad(fill(grip, rgb(look.accent)).corner_radii(px(2.)).border_widths(px(1.5)).border_color(rgb(look.surface)));
+            let grip = Bounds::new(
+                r.bottom_right() - point(px(GRIP / 2.), px(GRIP / 2.)),
+                size(px(GRIP), px(GRIP)),
+            );
+            window.paint_quad(
+                fill(grip, rgb(look.accent))
+                    .corner_radii(px(2.))
+                    .border_widths(px(1.5))
+                    .border_color(rgb(look.surface)),
+            );
             if let Some(h) = &grip_hitbox {
                 window.set_cursor_style(CursorStyle::ResizeUpLeftDownRight, h);
             }
@@ -3364,13 +4320,22 @@ impl Element for RichText {
         // A touch selection's handles.
         if handles {
             let color: Hsla = rgb(look.accent).into();
-            for (edge, at) in [(gpui_base::SelectionEdge::Start, sel.start()), (gpui_base::SelectionEdge::End, sel.end())] {
+            for (edge, at) in [
+                (gpui_base::SelectionEdge::Start, sel.start()),
+                (gpui_base::SelectionEdge::End, sel.end()),
+            ] {
                 if let Some(caret) = layout.caret(&doc, at) {
-                    gpui_base::TouchHandle::paint(edge, Bounds::new(o + caret.origin, caret.size), color, window);
+                    gpui_base::TouchHandle::paint(
+                        edge,
+                        Bounds::new(o + caret.origin, caret.size),
+                        color,
+                        window,
+                    );
                 }
             }
         }
-        self.editor.update(cx, |e, _| e.layout = Some(layout.clone()));
+        self.editor
+            .update(cx, |e, _| e.layout = Some(layout.clone()));
     }
 }
 
@@ -3432,7 +4397,14 @@ fn find_color(look: Look) -> Hsla {
 }
 
 /// Paints `from..to` of block `b` (in one block) in `color`.
-fn paint_span(b: &BlockBox, from: usize, to: usize, o: Point<Pixels>, color: Hsla, window: &mut Window) {
+fn paint_span(
+    b: &BlockBox,
+    from: usize,
+    to: usize,
+    o: Point<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+) {
     for piece in &b.pieces {
         match piece {
             Piece::Line(l) => paint_line_selection(l, from, to, false, o, color, window),
@@ -3456,7 +4428,15 @@ fn paint_span(b: &BlockBox, from: usize, to: usize, o: Point<Pixels>, color: Hsl
     }
 }
 
-fn paint_line_selection(l: &LineBox, from: usize, to: usize, through: bool, o: Point<Pixels>, color: Hsla, window: &mut Window) {
+fn paint_line_selection(
+    l: &LineBox,
+    from: usize,
+    to: usize,
+    through: bool,
+    o: Point<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+) {
     let (ls, le) = (l.start, l.start + l.len);
     let (a, z) = (from.max(ls), to.min(le));
     let through = to > le && through;
@@ -3464,7 +4444,10 @@ fn paint_line_selection(l: &LineBox, from: usize, to: usize, through: bool, o: P
         return;
     }
     if l.rows.is_empty() {
-        let r = Bounds::new(point(o.x + l.left, o.y + l.top), size(px(6.), l.line_height));
+        let r = Bounds::new(
+            point(o.x + l.left, o.y + l.top),
+            size(px(6.), l.line_height),
+        );
         window.paint_quad(fill(r, color));
         return;
     }
@@ -3475,13 +4458,25 @@ fn paint_line_selection(l: &LineBox, from: usize, to: usize, through: bool, o: P
         }
         let (_, x1) = l.x_of(ra);
         let x2 = if rz == row.end && ri + 1 < l.rows.len() {
-            l.left + row.shift + l.shaped.as_ref().map_or(px(0.), |s| s.unwrapped_layout.x_for_index(row.end)) - row.x0
+            l.left
+                + row.shift
+                + l.shaped
+                    .as_ref()
+                    .map_or(px(0.), |s| s.unwrapped_layout.x_for_index(row.end))
+                - row.x0
         } else {
             l.x_of(rz).1
         };
-        let extra = if through && ri + 1 == l.rows.len() { px(6.) } else { px(0.) };
+        let extra = if through && ri + 1 == l.rows.len() {
+            px(6.)
+        } else {
+            px(0.)
+        };
         let top = o.y + l.top + l.line_height * ri as f32;
-        let r = Bounds::from_corners(point(o.x + x1, top), point(o.x + x2 + extra, top + l.line_height));
+        let r = Bounds::from_corners(
+            point(o.x + x1, top),
+            point(o.x + x2 + extra, top + l.line_height),
+        );
         window.paint_quad(fill(r, color));
     }
 }
@@ -3493,7 +4488,12 @@ fn paint_picture(i: &ImageBox, o: Point<Pixels>, look: Look, window: &mut Window
             let _ = window.paint_image(r, r, Corners::all(px(4.)), picture.clone(), 0, false);
         }
         None => {
-            window.paint_quad(fill(r, rgb(look.soft)).corner_radii(px(4.)).border_widths(px(1.)).border_color(rgb(look.border)));
+            window.paint_quad(
+                fill(r, rgb(look.soft))
+                    .corner_radii(px(4.))
+                    .border_widths(px(1.))
+                    .border_color(rgb(look.border)),
+            );
             if !i.alt.is_empty() {
                 let run = TextRun {
                     len: i.alt.len(),
@@ -3503,7 +4503,9 @@ fn paint_picture(i: &ImageBox, o: Point<Pixels>, look: Look, window: &mut Window
                     underline: None,
                     strikethrough: None,
                 };
-                let line = window.text_system().shape_line(i.alt.clone(), px(12.), &[run], None);
+                let line = window
+                    .text_system()
+                    .shape_line(i.alt.clone(), px(12.), &[run], None);
                 let at = point(r.left() + px(8.), r.top() + px(6.));
                 window.with_content_mask(Some(ContentMask { bounds: r }), |window| {
                     let _ = line.paint(at, px(16.), TextAlign::Left, None, window, cx);
@@ -3515,7 +4517,13 @@ fn paint_picture(i: &ImageBox, o: Point<Pixels>, look: Look, window: &mut Window
 
 /// The editor's layout at `width`, laid out again only when the document,
 /// its pictures, its look or the width changed.
-fn cached_layout(editor: &Entity<RichEditor>, width: Pixels, family: SharedString, window: &mut Window, cx: &mut App) -> Rc<Layout> {
+fn cached_layout(
+    editor: &Entity<RichEditor>,
+    width: Pixels,
+    family: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> Rc<Layout> {
     let e = editor.read(cx);
     let typing = e.typing_word();
     if let Some(l) = &e.layout

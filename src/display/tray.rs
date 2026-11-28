@@ -60,7 +60,11 @@ impl Status {
         if self.workspace.is_empty() {
             unread
         } else {
-            t!("tray-in-workspace", unread = unread, name = self.workspace.clone())
+            t!(
+                "tray-in-workspace",
+                unread = unread,
+                name = self.workspace.clone()
+            )
         }
     }
 }
@@ -70,7 +74,11 @@ static STATUS: std::sync::Mutex<Option<Status>> = std::sync::Mutex::new(None);
 /// What the tray shows now (Linux's; the others show no counts).
 #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 fn status() -> Status {
-    STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+    STATUS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default()
 }
 
 /// Shows `snapshot`'s counts and workspaces in the tray.
@@ -112,9 +120,9 @@ fn icon_rgba(size: u32) -> Option<Vec<u8>> {
     Some(image.into_rgba8().into_raw())
 }
 
-pub(super) use platform::{Tray, create, relabel};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(super) use platform::create_patient;
+pub(super) use platform::{Tray, create, relabel};
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod platform {
@@ -275,29 +283,31 @@ mod platform {
                     MenuItem::Separator,
                 ]
             };
-            workspaces.into_iter().chain([
-                StandardItem {
-                    label: t!("tray-open-picacho").into(),
-                    activate: Box::new(|this: &mut Self| this.open(TrayCommand::Open)),
-                    ..Default::default()
-                }
-                .into(),
-                StandardItem {
-                    label: t!("tray-desktop-widget").into(),
-                    activate: Box::new(|this: &mut Self| this.open(TrayCommand::Widget)),
-                    ..Default::default()
-                }
-                .into(),
-                MenuItem::Separator,
-                StandardItem {
-                    label: t!("tray-quit-picacho").into(),
-                    icon_name: "application-exit".into(),
-                    activate: Box::new(|this: &mut Self| this.send(TrayCommand::Quit)),
-                    ..Default::default()
-                }
-                .into(),
-            ])
-            .collect()
+            workspaces
+                .into_iter()
+                .chain([
+                    StandardItem {
+                        label: t!("tray-open-picacho").into(),
+                        activate: Box::new(|this: &mut Self| this.open(TrayCommand::Open)),
+                        ..Default::default()
+                    }
+                    .into(),
+                    StandardItem {
+                        label: t!("tray-desktop-widget").into(),
+                        activate: Box::new(|this: &mut Self| this.open(TrayCommand::Widget)),
+                        ..Default::default()
+                    }
+                    .into(),
+                    MenuItem::Separator,
+                    StandardItem {
+                        label: t!("tray-quit-picacho").into(),
+                        icon_name: "application-exit".into(),
+                        activate: Box::new(|this: &mut Self| this.send(TrayCommand::Quit)),
+                        ..Default::default()
+                    }
+                    .into(),
+                ])
+                .collect()
         }
     }
 
@@ -386,10 +396,12 @@ mod platform {
         _icon: TrayIcon,
     }
 
+    /// A menu item and the function giving its words.
+    type Labeled = (MenuItem, fn() -> &'static str);
     thread_local! {
         /// The menu's items and their words, for `relabel` (on the main
         /// thread, where the menu lives).
-        static ITEMS: std::cell::RefCell<Vec<(MenuItem, fn() -> &'static str)>> =
+        static ITEMS: std::cell::RefCell<Vec<Labeled>> =
             const { std::cell::RefCell::new(Vec::new()) };
     }
 
@@ -489,6 +501,9 @@ mod tests {
         }];
         let status = Status::of(&snap);
         assert_eq!(status.description(), "3 unread messages in Office");
-        assert_eq!(status.workspaces, [("w".to_owned(), "Office".to_owned(), true)]);
+        assert_eq!(
+            status.workspaces,
+            [("w".to_owned(), "Office".to_owned(), true)]
+        );
     }
 }

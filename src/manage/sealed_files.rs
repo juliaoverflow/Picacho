@@ -106,7 +106,13 @@ fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
     let nonce: [u8; NONCE] = rand::random();
     let cipher = Aes256Gcm::new_from_slice(key).expect("32-byte key");
     let sealed = cipher
-        .encrypt(&Nonce::try_from(&nonce[..]).expect("12 bytes"), Payload { msg: plain, aad: MAGIC })
+        .encrypt(
+            &Nonce::try_from(&nonce[..]).expect("12 bytes"),
+            Payload {
+                msg: plain,
+                aad: MAGIC,
+            },
+        )
         .map_err(|_| anyhow::anyhow!(t!("manage-sealed-files-couldnt-encrypt-a-file")))?;
     let mut out = Vec::with_capacity(MAGIC.len() + NONCE + sealed.len());
     out.extend_from_slice(MAGIC);
@@ -116,11 +122,20 @@ fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn open(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>> {
-    ensure!(data.len() >= MAGIC.len() + NONCE + TAG, t!("manage-sealed-files-an-encrypted-file-is-damaged"));
+    ensure!(
+        data.len() >= MAGIC.len() + NONCE + TAG,
+        t!("manage-sealed-files-an-encrypted-file-is-damaged")
+    );
     let (nonce, sealed) = data[MAGIC.len()..].split_at(NONCE);
     let cipher = Aes256Gcm::new_from_slice(key).expect("32-byte key");
     cipher
-        .decrypt(&Nonce::try_from(nonce).expect("12 bytes"), Payload { msg: sealed, aad: MAGIC })
+        .decrypt(
+            &Nonce::try_from(nonce).expect("12 bytes"),
+            Payload {
+                msg: sealed,
+                aad: MAGIC,
+            },
+        )
         .map_err(|_| anyhow::anyhow!(t!("manage-sealed-files-an-encrypted-file-is-damaged")))
 }
 
@@ -147,7 +162,8 @@ pub fn read(path: &Path) -> Result<Vec<u8>> {
         return Ok(data);
     }
     with_keys(path, |keys| {
-        let keys = keys.with_context(|| t!("manage-sealed-files-this-file-is-encrypted-with-a-key"))?;
+        let keys =
+            keys.with_context(|| t!("manage-sealed-files-this-file-is-encrypted-with-a-key"))?;
         let mut tried = false;
         for key in keys.current.iter().chain(&keys.retained) {
             tried = true;
@@ -168,8 +184,15 @@ pub fn len(path: &Path) -> std::io::Result<u64> {
     use std::io::Read as _;
     let size = std::fs::metadata(path)?.len();
     let mut head = [0u8; MAGIC.len()];
-    let sealed = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && is_sealed(&head);
-    Ok(if sealed { size.saturating_sub((MAGIC.len() + NONCE + TAG) as u64) } else { size })
+    let sealed = std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && is_sealed(&head);
+    Ok(if sealed {
+        size.saturating_sub((MAGIC.len() + NONCE + TAG) as u64)
+    } else {
+        size
+    })
 }
 
 /// The current file key of the store in `root` (its database's, while it
@@ -192,7 +215,10 @@ const PARTIAL_INFO: &str = "picacho partial downloads v1";
 pub(crate) fn is_sealed_partial(path: &Path) -> bool {
     use std::io::Read as _;
     let mut head = [0u8; PARTIAL_MAGIC.len()];
-    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == PARTIAL_MAGIC
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && &head == PARTIAL_MAGIC
 }
 
 /// A download kept in pieces while the database is encrypted, so it can
@@ -220,7 +246,12 @@ impl SealedPartial {
     /// Opens the download kept at `path` for message `id`, sealed with
     /// keys from `file_key`, or starts one. Pieces are at most `max_piece`
     /// bytes.
-    pub(crate) fn open(path: &Path, file_key: &[u8; 32], id: &str, max_piece: usize) -> Result<Self> {
+    pub(crate) fn open(
+        path: &Path,
+        file_key: &[u8; 32],
+        id: &str,
+        max_piece: usize,
+    ) -> Result<Self> {
         use std::io::{Read as _, Seek as _, Write as _};
         let mut options = std::fs::OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -243,12 +274,24 @@ impl SealedPartial {
         ikm.extend_from_slice(file_key);
         ikm.extend_from_slice(&salt);
         let key = crate::manage::crypto::hkdf(&ikm, PARTIAL_INFO);
-        let id = sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(id.as_bytes())).into();
-        let mut partial = Self { file, key, salt, id, records: 0, len: 0 };
+        let id = sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(
+            id.as_bytes(),
+        ))
+        .into();
+        let mut partial = Self {
+            file,
+            key,
+            salt,
+            id,
+            records: 0,
+            len: 0,
+        };
         // Every record that checks out, then cut off whatever follows.
         let mut end = PARTIAL_HEADER;
         if kept {
-            partial.file.seek(std::io::SeekFrom::Start(PARTIAL_HEADER))?;
+            partial
+                .file
+                .seek(std::io::SeekFrom::Start(PARTIAL_HEADER))?;
             let mut reader = std::io::BufReader::new(&partial.file);
             while let Some(piece) = partial.next_record(&mut reader, max_piece) {
                 end += (4 + NONCE + piece.len() + TAG) as u64;
@@ -286,7 +329,10 @@ impl SealedPartial {
         cipher
             .decrypt(
                 &Nonce::try_from(&nonce[..]).expect("12 bytes"),
-                Payload { msg: &sealed, aad: &self.aad(self.records, self.len) },
+                Payload {
+                    msg: &sealed,
+                    aad: &self.aad(self.records, self.len),
+                },
             )
             .ok()
     }
@@ -305,7 +351,10 @@ impl SealedPartial {
         let sealed = cipher
             .encrypt(
                 &Nonce::try_from(&nonce[..]).expect("12 bytes"),
-                Payload { msg: piece, aad: &self.aad(self.records, self.len) },
+                Payload {
+                    msg: piece,
+                    aad: &self.aad(self.records, self.len),
+                },
             )
             .map_err(|_| anyhow::anyhow!(t!("manage-sealed-files-couldnt-encrypt-a-file")))?;
         let size = u32::try_from(sealed.len()).context("piece too large")?;
@@ -337,7 +386,10 @@ impl SealedPartial {
             self.len += piece.len() as u64;
             whole.extend_from_slice(&piece);
         }
-        ensure!(self.len == len, t!("manage-sealed-files-an-encrypted-file-is-damaged"));
+        ensure!(
+            self.len == len,
+            t!("manage-sealed-files-an-encrypted-file-is-damaged")
+        );
         Ok(whole)
     }
 }
@@ -432,7 +484,11 @@ pub(crate) fn begin(root: &Path, keys: &dyn KeyStore, old: Option<&DatabaseKey>)
 /// the old keys forgotten and the journal removed; otherwise an error says
 /// how many files are left, and the next call tries again. Nothing to do
 /// when no migration is pending.
-pub(crate) fn resume(root: &Path, keys: &dyn KeyStore, current: Option<&DatabaseKey>) -> Result<()> {
+pub(crate) fn resume(
+    root: &Path,
+    keys: &dyn KeyStore,
+    current: Option<&DatabaseKey>,
+) -> Result<()> {
     let Some(names) = read_journal(root)? else {
         return Ok(());
     };
@@ -454,7 +510,10 @@ pub(crate) fn resume(root: &Path, keys: &dyn KeyStore, current: Option<&Database
         failed += 1;
     }
     if failed > 0 {
-        bail!(t!("manage-sealed-files-some-files-couldnt-follow", count = failed));
+        bail!(t!(
+            "manage-sealed-files-some-files-couldnt-follow",
+            count = failed
+        ));
     }
     // Every file is as the database is: the old keys open nothing now.
     let mut kept = Vec::new();
@@ -498,7 +557,9 @@ pub(crate) fn discard_plain_partials(root: &Path) -> std::io::Result<()> {
 /// Removes what a conversion cut short left in `scratch` a while ago (not
 /// what another process is writing now).
 fn remove_stale(scratch: &Path) {
-    let Ok(entries) = std::fs::read_dir(scratch) else { return };
+    let Ok(entries) = std::fs::read_dir(scratch) else {
+        return;
+    };
     for entry in entries.flatten() {
         let old = entry
             .metadata()
@@ -544,7 +605,12 @@ fn migrate(dir: &Path, scratch: &Path, open_with: &[&[u8; 32]], to: Option<&[u8;
 /// with any of `open_with` where it is sealed otherwise. The new contents
 /// go to a file of their own in `scratch` (made anew, never one that was
 /// there), on disk and read back as wanted before replacing the original.
-fn convert(path: &Path, scratch: &Path, open_with: &[&[u8; 32]], to: Option<&[u8; 32]>) -> Result<()> {
+fn convert(
+    path: &Path,
+    scratch: &Path,
+    open_with: &[&[u8; 32]],
+    to: Option<&[u8; 32]>,
+) -> Result<()> {
     use std::io::Write as _;
     let data = std::fs::read(path)?;
     let plain = if is_sealed(&data) {
@@ -588,7 +654,10 @@ fn convert(path: &Path, scratch: &Path, open_with: &[&[u8; 32]], to: Option<&[u8
             Some(key) => open(key, &back).is_ok_and(|p| p == plain),
             None => back == plain,
         };
-        ensure!(as_wanted, t!("manage-sealed-files-an-encrypted-file-is-damaged"));
+        ensure!(
+            as_wanted,
+            t!("manage-sealed-files-an-encrypted-file-is-damaged")
+        );
         std::fs::rename(&tmp, path)?;
         if let Some(parent) = path.parent() {
             sync_dir(parent);
@@ -629,7 +698,8 @@ mod tests {
         assert_eq!(read(&file)?, b"The notes");
         assert_eq!(len(&file)?, 9);
         // A file in another directory isn't this store's.
-        let elsewhere = std::env::temp_dir().join(format!("picacho-plain-{}.txt", uuid::Uuid::new_v4()));
+        let elsewhere =
+            std::env::temp_dir().join(format!("picacho-plain-{}.txt", uuid::Uuid::new_v4()));
         write(&elsewhere, b"x")?;
         assert_eq!(std::fs::read(&elsewhere)?, b"x");
         std::fs::remove_file(&elsewhere)?;
@@ -697,7 +767,10 @@ mod tests {
         std::fs::remove_file(dir.join("c.txt"))?;
         resume(&root, &keys, None)?;
         assert!(!pending(&root));
-        assert!(keys.load(&names[0])?.is_none(), "forgotten once every file is open");
+        assert!(
+            keys.load(&names[0])?.is_none(),
+            "forgotten once every file is open"
+        );
         // A folder that can't be listed isn't taken for an empty one.
         #[cfg(unix)]
         {
@@ -737,7 +810,10 @@ mod tests {
         drop(p);
         let on_disk = std::fs::read(&path)?;
         assert!(is_sealed_partial(&path));
-        assert!(!on_disk.windows(6).any(|w| w == b"secret"), "nothing in the clear");
+        assert!(
+            !on_disk.windows(6).any(|w| w == b"secret"),
+            "nothing in the clear"
+        );
         // Resumed: both pieces, and more after them.
         let mut p = SealedPartial::open(&path, &key, "m1", 16)?;
         assert_eq!(p.len(), 32);
@@ -758,10 +834,17 @@ mod tests {
         // Another message's id, or another key: nothing of it is used.
         assert_eq!(SealedPartial::open(&path, &key, "m2", 16)?.len(), 0);
         let mut p = SealedPartial::open(&path, &key, "m1", 16)?;
-        assert_eq!(p.len(), 0, "cut back when another message's download was opened");
+        assert_eq!(
+            p.len(),
+            0,
+            "cut back when another message's download was opened"
+        );
         p.append(b"again")?;
         drop(p);
-        assert_eq!(SealedPartial::open(&path, &DatabaseKey::random().file_key(), "m1", 16)?.len(), 0);
+        assert_eq!(
+            SealedPartial::open(&path, &DatabaseKey::random().file_key(), "m1", 16)?.len(),
+            0
+        );
         // A plain file isn't one: started over; discarding plain ones keeps it.
         std::fs::write(&path, b"Subject: plain")?;
         assert!(!is_sealed_partial(&path));
@@ -792,8 +875,14 @@ mod tests {
         set_key(&root, Some(key.file_key()));
         resume(&root, &keys, Some(&key))?;
         assert_eq!(read(&dir.join("report.pdf"))?, b"the report");
-        assert_eq!(read(&dir.join("report.pdf.resealing"))?, b"a file of its own");
-        let mut names: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.file_name()).collect();
+        assert_eq!(
+            read(&dir.join("report.pdf.resealing"))?,
+            b"a file of its own"
+        );
+        let mut names: Vec<_> = std::fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
         names.sort();
         assert_eq!(names, ["report.pdf", "report.pdf.resealing"]);
         assert!(!root.join(SCRATCH).exists());

@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use openssl::x509::X509;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock, Mutex};
+use zeroize::Zeroizing;
 
 /// An identity whose key is on a token.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,13 +37,20 @@ impl TokenIdentity {
         format!("pkcs11:{}#{}", self.module, self.serial)
     }
     pub fn certificate(&self) -> Option<X509> {
-        X509::stack_from_pem(self.chain.as_bytes()).ok()?.into_iter().next()
+        X509::stack_from_pem(self.chain.as_bytes())
+            .ok()?
+            .into_iter()
+            .next()
     }
     pub fn others(&self) -> Vec<X509> {
-        X509::stack_from_pem(self.chain.as_bytes()).map(|c| c.into_iter().skip(1).collect()).unwrap_or_default()
+        X509::stack_from_pem(self.chain.as_bytes())
+            .map(|c| c.into_iter().skip(1).collect())
+            .unwrap_or_default()
     }
     pub fn addresses(&self) -> Vec<String> {
-        self.certificate().map(|c| super::emails(&c)).unwrap_or_default()
+        self.certificate()
+            .map(|c| super::emails(&c))
+            .unwrap_or_default()
     }
 }
 
@@ -128,10 +136,19 @@ fn module(path: &str) -> Result<Arc<cryptoki::context::Pkcs11>> {
     if let Some(m) = modules.get(path) {
         return Ok(m.clone());
     }
-    ensure!(std::path::Path::new(path).is_file(), t!("security-keys-no-module-there", path = path.to_owned()));
-    let pkcs11 = Pkcs11::new(path).map_err(|e| anyhow::anyhow!(t!("security-keys-module-wont-load", error = e.to_string())))?;
+    ensure!(
+        std::path::Path::new(path).is_file(),
+        t!("security-keys-no-module-there", path = path.to_owned())
+    );
+    let pkcs11 = Pkcs11::new(path).map_err(|e| {
+        anyhow::anyhow!(t!("security-keys-module-wont-load", error = e.to_string()))
+    })?;
     match pkcs11.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK)) {
-        Ok(()) | Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::CryptokiAlreadyInitialized, _)) => {}
+        Ok(())
+        | Err(cryptoki::error::Error::Pkcs11(
+            cryptoki::error::RvError::CryptokiAlreadyInitialized,
+            _,
+        )) => {}
         Err(e) => bail!(t!("security-keys-module-wont-load", error = e.to_string())),
     }
     let pkcs11 = Arc::new(pkcs11);
@@ -143,7 +160,9 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len() / 2).filter_map(|i| u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok()).collect()
+    (0..text.len() / 2)
+        .filter_map(|i| u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok())
+        .collect()
 }
 
 /// A session with the token `serial` behind `module`, signed in with `pin`.
@@ -154,11 +173,23 @@ fn session(module_path: &str, serial: &str, pin: &str) -> Result<cryptoki::sessi
         .get_slots_with_token()
         .map_err(|e| anyhow::anyhow!("{e}"))?
         .into_iter()
-        .find(|s| pkcs11.get_token_info(*s).is_ok_and(|i| i.serial_number().trim() == serial))
+        .find(|s| {
+            pkcs11
+                .get_token_info(*s)
+                .is_ok_and(|i| i.serial_number().trim() == serial)
+        })
         .with_context(|| t!("security-keys-insert-the-token"))?;
-    let session = pkcs11.open_ro_session(slot).map_err(|e| anyhow::anyhow!("{e}"))?;
-    match session.login(UserType::User, Some(&cryptoki::types::AuthPin::new(pin.to_owned().into()))) {
-        Ok(()) | Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::UserAlreadyLoggedIn, _)) => Ok(session),
+    let session = pkcs11
+        .open_ro_session(slot)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    match session.login(
+        UserType::User,
+        Some(&cryptoki::types::AuthPin::new(pin.to_owned().into())),
+    ) {
+        Ok(())
+        | Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::UserAlreadyLoggedIn, _)) => {
+            Ok(session)
+        }
         Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::PinIncorrect, _)) => {
             bail!(t!("security-keys-the-token-refused-the-pin"))
         }
@@ -176,20 +207,31 @@ pub fn discover(module_path: &str, pin: &str) -> Result<Vec<TokenIdentity>> {
     use cryptoki::object::{Attribute, AttributeType, CertificateType, ObjectClass};
     ensure!(!pin.trim().is_empty(), t!("security-keys-enter-the-pin"));
     let pkcs11 = module(module_path)?;
-    let slots = pkcs11.get_slots_with_token().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let slots = pkcs11
+        .get_slots_with_token()
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     ensure!(!slots.is_empty(), t!("security-keys-insert-the-token"));
     let mut out = Vec::new();
     for slot in slots {
-        let Ok(info) = pkcs11.get_token_info(slot) else { continue };
+        let Ok(info) = pkcs11.get_token_info(slot) else {
+            continue;
+        };
         let serial = info.serial_number().trim().to_owned();
         let label = info.label().trim().to_owned();
         let session = session(module_path, &serial, pin)?;
         let certificates = session
-            .find_objects(&[Attribute::Class(ObjectClass::CERTIFICATE), Attribute::CertificateType(CertificateType::X_509)])
+            .find_objects(&[
+                Attribute::Class(ObjectClass::CERTIFICATE),
+                Attribute::CertificateType(CertificateType::X_509),
+            ])
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut all: Vec<(Vec<u8>, X509)> = Vec::new();
         for handle in certificates {
-            let Ok(attributes) = session.get_attributes(handle, &[AttributeType::Id, AttributeType::Value]) else { continue };
+            let Ok(attributes) =
+                session.get_attributes(handle, &[AttributeType::Id, AttributeType::Value])
+            else {
+                continue;
+            };
             let (mut id, mut value) = (Vec::new(), Vec::new());
             for a in attributes {
                 match a {
@@ -207,7 +249,10 @@ pub fn discover(module_path: &str, pin: &str) -> Result<Vec<TokenIdentity>> {
                 continue;
             }
             let keys = session
-                .find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY), Attribute::Id(id.clone())])
+                .find_objects(&[
+                    Attribute::Class(ObjectClass::PRIVATE_KEY),
+                    Attribute::Id(id.clone()),
+                ])
                 .unwrap_or_default();
             if keys.is_empty() {
                 continue;
@@ -215,20 +260,29 @@ pub fn discover(module_path: &str, pin: &str) -> Result<Vec<TokenIdentity>> {
             // The token's other certificates that issued this one.
             let mut chain = String::from_utf8(cert.to_pem()?)?;
             for (_, other) in &all {
-                if other.subject_name().to_der().ok() == cert.issuer_name().to_der().ok() && other.to_der().ok() != cert.to_der().ok() {
+                if other.subject_name().to_der().ok() == cert.issuer_name().to_der().ok()
+                    && other.to_der().ok() != cert.to_der().ok()
+                {
                     chain.push_str(&String::from_utf8(other.to_pem()?)?);
                 }
             }
             out.push(TokenIdentity {
                 module: module_path.to_owned(),
                 serial: serial.clone(),
-                label: if label.is_empty() { serial.clone() } else { label.clone() },
+                label: if label.is_empty() {
+                    serial.clone()
+                } else {
+                    label.clone()
+                },
                 key_id: hex(id),
                 chain,
             });
         }
     }
-    ensure!(!out.is_empty(), t!("security-keys-no-identity-on-the-token"));
+    ensure!(
+        !out.is_empty(),
+        t!("security-keys-no-identity-on-the-token")
+    );
     for identity in &out {
         crate::manage::hardware::remember_pin(&identity.pin_id(), pin);
     }
@@ -255,9 +309,11 @@ pub(super) struct TokenKey<'a> {
 impl<'a> TokenKey<'a> {
     /// The key of `identity`, or `PinNeeded` when its PIN isn't kept.
     pub fn open(identity: &'a TokenIdentity) -> Result<Self> {
-        let pin = crate::manage::hardware::pin(&identity.pin_id()).ok_or_else(|| crate::manage::hardware::PinNeeded {
-            key: identity.pin_id(),
-            name: identity.label.clone(),
+        let pin = crate::manage::hardware::pin(&identity.pin_id()).ok_or_else(|| {
+            crate::manage::hardware::PinNeeded {
+                key: identity.pin_id(),
+                name: identity.label.clone(),
+            }
         })?;
         let rsa = identity
             .certificate()
@@ -265,11 +321,17 @@ impl<'a> TokenKey<'a> {
             .is_some_and(|k| k.rsa().is_ok());
         Ok(Self { identity, pin, rsa })
     }
-    fn with_key<T>(&self, work: impl FnOnce(&cryptoki::session::Session, cryptoki::object::ObjectHandle) -> Result<T>) -> Result<T> {
+    fn with_key<T>(
+        &self,
+        work: impl FnOnce(&cryptoki::session::Session, cryptoki::object::ObjectHandle) -> Result<T>,
+    ) -> Result<T> {
         use cryptoki::object::{Attribute, ObjectClass};
         let session = session(&self.identity.module, &self.identity.serial, &self.pin)?;
         let key = session
-            .find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY), Attribute::Id(unhex(&self.identity.key_id))])
+            .find_objects(&[
+                Attribute::Class(ObjectClass::PRIVATE_KEY),
+                Attribute::Id(unhex(&self.identity.key_id)),
+            ])
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .into_iter()
             .next()
@@ -281,15 +343,24 @@ impl PrivateOps for TokenKey<'_> {
     fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
         use cryptoki::mechanism::Mechanism;
         if self.rsa {
-            return self.with_key(|s, key| s.sign(&Mechanism::Sha256RsaPkcs, key, data).map_err(|e| anyhow::anyhow!("{e}")));
+            return self.with_key(|s, key| {
+                s.sign(&Mechanism::Sha256RsaPkcs, key, data)
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+            });
         }
         // CKM_ECDSA signs a digest, and answers r and s side by side.
         let digest = openssl::hash::hash(openssl::hash::MessageDigest::sha256(), data)?;
-        let raw = self.with_key(|s, key| s.sign(&Mechanism::Ecdsa, key, &digest).map_err(|e| anyhow::anyhow!("{e}")))?;
+        let raw = self.with_key(|s, key| {
+            s.sign(&Mechanism::Ecdsa, key, &digest)
+                .map_err(|e| anyhow::anyhow!("{e}"))
+        })?;
         ecdsa_der(&raw)
     }
     fn rsa_decrypt(&self, encrypted: &[u8], oaep: Option<Hash>) -> Result<Vec<u8>> {
-        use cryptoki::mechanism::{Mechanism, MechanismType, rsa::{PkcsMgfType, PkcsOaepParams, PkcsOaepSource}};
+        use cryptoki::mechanism::{
+            Mechanism, MechanismType,
+            rsa::{PkcsMgfType, PkcsOaepParams, PkcsOaepSource},
+        };
         self.with_key(|s, key| {
             let mechanism = match oaep {
                 None => Mechanism::RsaPkcs,
@@ -303,11 +374,15 @@ impl PrivateOps for TokenKey<'_> {
                     Mechanism::RsaPkcsOaep(PkcsOaepParams::new(alg, mgf, PkcsOaepSource::empty()))
                 }
             };
-            s.decrypt(&mechanism, key, encrypted).map_err(|e| anyhow::anyhow!("{e}"))
+            s.decrypt(&mechanism, key, encrypted)
+                .map_err(|e| anyhow::anyhow!("{e}"))
         })
     }
     fn ecdh(&self, point: &[u8]) -> Result<Vec<u8>> {
-        use cryptoki::mechanism::{Mechanism, elliptic_curve::{EcKdf, Ecdh1DeriveParams}};
+        use cryptoki::mechanism::{
+            Mechanism,
+            elliptic_curve::{EcKdf, Ecdh1DeriveParams},
+        };
         use cryptoki::object::{Attribute, AttributeType, KeyType, ObjectClass};
         let size = self
             .identity
@@ -333,8 +408,21 @@ impl PrivateOps for TokenKey<'_> {
                     ],
                 )
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            let value = s.get_attributes(secret, &[AttributeType::Value]).map_err(|e| anyhow::anyhow!("{e}"))?;
-            let _ = s.destroy_object(secret);
+            // Destroyed however reading it goes: a session object left
+            // behind holds the shared secret until the session closes.
+            struct Destroy<'s>(
+                &'s cryptoki::session::Session,
+                cryptoki::object::ObjectHandle,
+            );
+            impl Drop for Destroy<'_> {
+                fn drop(&mut self) {
+                    let _ = self.0.destroy_object(self.1);
+                }
+            }
+            let _destroy = Destroy(s, secret);
+            let value = s
+                .get_attributes(secret, &[AttributeType::Value])
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             value
                 .into_iter()
                 .find_map(|a| match a {
@@ -349,18 +437,28 @@ impl PrivateOps for TokenKey<'_> {
 /// An ECDSA signature as r‖s (PKCS#11, the same length each) written as
 /// RFC 3279's ECDSA-Sig-Value.
 fn ecdsa_der(raw: &[u8]) -> Result<Vec<u8>> {
-    ensure!(!raw.is_empty() && raw.len().is_multiple_of(2), "an ECDSA signature of odd length");
+    ensure!(
+        !raw.is_empty() && raw.len().is_multiple_of(2),
+        "an ECDSA signature of odd length"
+    );
     let (r, s) = raw.split_at(raw.len() / 2);
-    Ok(der::encode(der::SEQUENCE, &[&der::unsigned_integer(r), &der::unsigned_integer(s)]))
+    Ok(der::encode(
+        der::SEQUENCE,
+        &[&der::unsigned_integer(r), &der::unsigned_integer(s)],
+    ))
 }
 
 // --- CMS: decrypting -----------------------------------------------------------
 
 /// An OBJECT IDENTIFIER's content octets as dotted text.
+/// An arc too large for 64 bits makes it "invalid", which matches nothing.
 fn dotted(content: &[u8]) -> String {
     let mut parts: Vec<u64> = Vec::new();
     let mut value = 0u64;
     for (i, &b) in content.iter().enumerate() {
+        if value >> 57 != 0 {
+            return "invalid".into();
+        }
         value = (value << 7) | u64::from(b & 0x7f);
         if b & 0x80 == 0 {
             if parts.is_empty() && i < 9 {
@@ -373,7 +471,11 @@ fn dotted(content: &[u8]) -> String {
             value = 0;
         }
     }
-    parts.iter().map(u64::to_string).collect::<Vec<_>>().join(".")
+    parts
+        .iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 const ENVELOPED_DATA: &str = "1.2.840.113549.1.7.3";
@@ -397,6 +499,7 @@ pub(super) fn decrypt(der_input: &[u8], cert: &X509, ops: &dyn PrivateOps) -> Re
     let encrypted = fields.read_tag(der::SEQUENCE).map_err(bad)?;
     let cert_der = cert.to_der()?;
     let key = content_key(&recipients, &cert_der, cert, ops)?;
+    let key: &[u8] = &key;
     // EncryptedContentInfo: contentType, contentEncryptionAlgorithm and
     // the [0] IMPLICIT encryptedContent.
     let mut info = encrypted.children().map_err(bad)?;
@@ -421,20 +524,37 @@ pub(super) fn decrypt(der_input: &[u8], cert: &X509, ops: &dyn PrivateOps) -> Re
         // authAttrs [1] (their DER as a SET is the additional data), then the tag.
         let attributes = fields.optional(0xa1).map_err(bad)?;
         let mac = fields.read_tag(der::OCTET_STRING).map_err(bad)?.value;
-        let aad = attributes.map(|a| der::encode(der::SET, &[a.value])).unwrap_or_default();
+        let aad = attributes
+            .map(|a| der::encode(der::SET, &[a.value]))
+            .unwrap_or_default();
         let params = params.context("GCM without its parameters")?;
         let mut gcm = params.children().map_err(bad)?;
         let nonce = gcm.read_tag(der::OCTET_STRING).map_err(bad)?.value;
+        // RFC 5084 §3.2: aes-ICVlen, 12 when left out. OpenSSL compares
+        // only as many tag bytes as it is given, so a tag shorter than
+        // that (one byte: forged one try in 256) must not get there.
+        let icv_len = match gcm.read().ok() {
+            None => 12,
+            Some(t) if t.tag == der::INTEGER && t.value.len() == 1 => usize::from(t.value[0]),
+            Some(_) => bail!("invalid GCM ICV length"),
+        };
+        ensure!(
+            (12..=16).contains(&icv_len) && mac.len() == icv_len,
+            "invalid GCM tag length"
+        );
+        ensure!((7..=16).contains(&nonce.len()), "invalid GCM nonce length");
         let cipher = match cipher_oid.as_str() {
             "2.16.840.1.101.3.4.1.6" => openssl::symm::Cipher::aes_128_gcm(),
             "2.16.840.1.101.3.4.1.26" => openssl::symm::Cipher::aes_192_gcm(),
             "2.16.840.1.101.3.4.1.46" => openssl::symm::Cipher::aes_256_gcm(),
             other => bail!("unknown authenticated cipher {other}"),
         };
-        return openssl::symm::decrypt_aead(cipher, &key, Some(nonce), &aad, &ciphertext, mac)
+        return openssl::symm::decrypt_aead(cipher, key, Some(nonce), &aad, &ciphertext, mac)
             .map_err(|_| anyhow::anyhow!("the message was changed, or isn't for this key"));
     }
-    let iv = params.filter(|p| p.tag == der::OCTET_STRING).map(|p| p.value.to_vec());
+    let iv = params
+        .filter(|p| p.tag == der::OCTET_STRING)
+        .map(|p| p.value.to_vec());
     let cipher = match cipher_oid.as_str() {
         "2.16.840.1.101.3.4.1.2" => openssl::symm::Cipher::aes_128_cbc(),
         "2.16.840.1.101.3.4.1.22" => openssl::symm::Cipher::aes_192_cbc(),
@@ -442,7 +562,8 @@ pub(super) fn decrypt(der_input: &[u8], cert: &X509, ops: &dyn PrivateOps) -> Re
         "1.2.840.113549.3.7" => openssl::symm::Cipher::des_ede3_cbc(),
         other => bail!("unknown cipher {other}"),
     };
-    openssl::symm::decrypt(cipher, &key, iv.as_deref(), &ciphertext).map_err(|_| anyhow::anyhow!("the content couldn't be decrypted"))
+    openssl::symm::decrypt(cipher, key, iv.as_deref(), &ciphertext)
+        .map_err(|_| anyhow::anyhow!("the content couldn't be decrypted"))
 }
 
 /// Whether a recipient identifier names `cert`: its issuer and serial, or
@@ -450,19 +571,30 @@ pub(super) fn decrypt(der_input: &[u8], cert: &X509, ops: &dyn PrivateOps) -> Re
 fn names(rid: &der::Tlv<'_>, cert_der: &[u8], cert: &X509) -> bool {
     match rid.tag {
         der::SEQUENCE => {
-            let Ok((issuer, serial)) = der::issuer_and_serial(cert_der) else { return false };
-            let Ok(mut fields) = rid.children() else { return false };
+            let Ok((issuer, serial)) = der::issuer_and_serial(cert_der) else {
+                return false;
+            };
+            let Ok(mut fields) = rid.children() else {
+                return false;
+            };
             let given_issuer = fields.read_tag(der::SEQUENCE).map(|t| t.raw);
             let given_serial = fields.read_tag(der::INTEGER).map(|t| t.value);
             given_issuer == Ok(issuer) && given_serial == Ok(serial)
         }
-        0x80 => cert.subject_key_id().is_some_and(|id| id.as_slice() == rid.value),
+        0x80 => cert
+            .subject_key_id()
+            .is_some_and(|id| id.as_slice() == rid.value),
         _ => false,
     }
 }
 
 /// The content-encryption key, from the recipient info for `cert`.
-fn content_key(recipients: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dyn PrivateOps) -> Result<Vec<u8>> {
+fn content_key(
+    recipients: &der::Tlv<'_>,
+    cert_der: &[u8],
+    cert: &X509,
+    ops: &dyn PrivateOps,
+) -> Result<Zeroizing<Vec<u8>>> {
     let bad = |e: der::Error| anyhow::anyhow!("{e}");
     let mut all = recipients.children().map_err(bad)?;
     while !all.is_empty() {
@@ -476,7 +608,11 @@ fn content_key(recipients: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dy
                 if !names(&rid, cert_der, cert) {
                     continue;
                 }
-                let mut algorithm = f.read_tag(der::SEQUENCE).map_err(bad)?.children().map_err(bad)?;
+                let mut algorithm = f
+                    .read_tag(der::SEQUENCE)
+                    .map_err(bad)?
+                    .children()
+                    .map_err(bad)?;
                 let oid = dotted(algorithm.read_tag(der::OID).map_err(bad)?.value);
                 let oaep = match oid.as_str() {
                     "1.2.840.113549.1.1.1" => None,
@@ -484,7 +620,7 @@ fn content_key(recipients: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dy
                     other => bail!("unknown key transport {other}"),
                 };
                 let encrypted = f.read_tag(der::OCTET_STRING).map_err(bad)?.value;
-                return ops.rsa_decrypt(encrypted, oaep);
+                return ops.rsa_decrypt(encrypted, oaep).map(Zeroizing::new);
             }
             // KeyAgreeRecipientInfo [1] (RFC 5652 §6.2.2, RFC 5753).
             0xa1 => {
@@ -501,9 +637,15 @@ fn content_key(recipients: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dy
 /// RSAES-OAEP-params' hash (RFC 4055 §4.1: SHA-1 when left out). The MGF
 /// is taken to use the same hash, as everyone writes it.
 fn oaep_hash(params: Option<der::Tlv<'_>>) -> Hash {
-    let Some(params) = params.filter(|p| p.tag == der::SEQUENCE) else { return Hash::Sha1 };
-    let Ok(mut fields) = params.children() else { return Hash::Sha1 };
-    let Ok(Some(explicit)) = fields.optional(der::CONTEXT_0) else { return Hash::Sha1 };
+    let Some(params) = params.filter(|p| p.tag == der::SEQUENCE) else {
+        return Hash::Sha1;
+    };
+    let Ok(mut fields) = params.children() else {
+        return Hash::Sha1;
+    };
+    let Ok(Some(explicit)) = fields.optional(der::CONTEXT_0) else {
+        return Hash::Sha1;
+    };
     let oid = explicit
         .children()
         .and_then(|mut c| c.read_tag(der::SEQUENCE))
@@ -526,7 +668,12 @@ fn hash_of(oid: &str) -> Option<Hash> {
 
 /// RFC 5753 §3.1.2: the content key of a KeyAgreeRecipientInfo for `cert`,
 /// if it has one for it.
-fn agreed_key(info: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dyn PrivateOps) -> Result<Option<Vec<u8>>> {
+fn agreed_key(
+    info: &der::Tlv<'_>,
+    cert_der: &[u8],
+    cert: &X509,
+    ops: &dyn PrivateOps,
+) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let bad = |e: der::Error| anyhow::anyhow!("{e}");
     let mut f = info.children().map_err(bad)?;
     f.read_tag(der::INTEGER).map_err(bad)?;
@@ -538,8 +685,18 @@ fn agreed_key(info: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dyn Priva
     p.read_tag(der::SEQUENCE).map_err(bad)?;
     let bits = p.read_tag(0x03).map_err(bad)?.value;
     let point = bits.get(1..).context("an empty public key")?;
-    let ukm = f.optional(der::CONTEXT_0 + 1).map_err(bad)?.and_then(|u| u.children().ok()?.read_tag(der::OCTET_STRING).ok().map(|o| o.value));
-    let mut algorithm = f.read_tag(der::SEQUENCE).map_err(bad)?.children().map_err(bad)?;
+    let ukm = f.optional(der::CONTEXT_0 + 1).map_err(bad)?.and_then(|u| {
+        u.children()
+            .ok()?
+            .read_tag(der::OCTET_STRING)
+            .ok()
+            .map(|o| o.value)
+    });
+    let mut algorithm = f
+        .read_tag(der::SEQUENCE)
+        .map_err(bad)?
+        .children()
+        .map_err(bad)?;
     let scheme = dotted(algorithm.read_tag(der::OID).map_err(bad)?.value);
     let hash = match scheme.as_str() {
         "1.3.133.16.840.63.0.2" => Hash::Sha1,
@@ -549,23 +706,38 @@ fn agreed_key(info: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dyn Priva
         other => bail!("unknown key agreement {other}"),
     };
     let wrap = algorithm.read_tag(der::SEQUENCE).map_err(bad)?;
-    let wrap_oid = wrap.children().map_err(bad)?.read_tag(der::OID).map_err(bad)?;
+    let wrap_oid = wrap
+        .children()
+        .map_err(bad)?
+        .read_tag(der::OID)
+        .map_err(bad)?;
     let key_bits: u32 = match dotted(wrap_oid.value).as_str() {
         "2.16.840.1.101.3.4.1.5" => 128,
         "2.16.840.1.101.3.4.1.25" => 192,
         "2.16.840.1.101.3.4.1.45" => 256,
         other => bail!("unknown key wrap {other}"),
     };
-    let mut keys = f.read_tag(der::SEQUENCE).map_err(bad)?.children().map_err(bad)?;
+    let mut keys = f
+        .read_tag(der::SEQUENCE)
+        .map_err(bad)?
+        .children()
+        .map_err(bad)?;
     while !keys.is_empty() {
-        let mut key = keys.read_tag(der::SEQUENCE).map_err(bad)?.children().map_err(bad)?;
+        let mut key = keys
+            .read_tag(der::SEQUENCE)
+            .map_err(bad)?
+            .children()
+            .map_err(bad)?;
         let rid = key.read().map_err(bad)?;
         // RecipientKeyIdentifier [0] holds the subject key identifier.
         let named = match rid.tag {
             0xa0 => rid
                 .children()
                 .and_then(|mut c| c.read_tag(der::OCTET_STRING))
-                .is_ok_and(|id| cert.subject_key_id().is_some_and(|k| k.as_slice() == id.value)),
+                .is_ok_and(|id| {
+                    cert.subject_key_id()
+                        .is_some_and(|k| k.as_slice() == id.value)
+                }),
             _ => names(&rid, cert_der, cert),
         };
         if !named {
@@ -578,16 +750,27 @@ fn agreed_key(info: &der::Tlv<'_>, cert_der: &[u8], cert: &X509, ops: &dyn Priva
         let key_info = der::encode(der::SEQUENCE, &[&der::oid(wrap_oid.value)]);
         let mut shared = vec![key_info];
         if let Some(ukm) = ukm {
-            shared.push(der::encode(der::CONTEXT_0, &[&der::encode(der::OCTET_STRING, &[ukm])]));
+            shared.push(der::encode(
+                der::CONTEXT_0,
+                &[&der::encode(der::OCTET_STRING, &[ukm])],
+            ));
         }
-        shared.push(der::encode(0xa2, &[&der::encode(der::OCTET_STRING, &[&key_bits.to_be_bytes()])]));
+        shared.push(der::encode(
+            0xa2,
+            &[&der::encode(der::OCTET_STRING, &[&key_bits.to_be_bytes()])],
+        ));
         let parts: Vec<&[u8]> = shared.iter().map(Vec::as_slice).collect();
         let shared_info = der::encode(der::SEQUENCE, &parts);
         let kek = zeroize::Zeroizing::new(x963_kdf(hash, &z, &shared_info, key_bits as usize / 8)?);
-        let aes = openssl::aes::AesKey::new_decrypt(&kek).map_err(|_| anyhow::anyhow!("a bad key-encryption key"))?;
-        ensure!(wrapped.len() >= 24 && wrapped.len() % 8 == 0, "a wrapped key of the wrong length");
-        let mut out = vec![0u8; wrapped.len() - 8];
-        openssl::aes::unwrap_key(&aes, None, &mut out, wrapped).map_err(|_| anyhow::anyhow!("the key couldn't be unwrapped"))?;
+        let aes = openssl::aes::AesKey::new_decrypt(&kek)
+            .map_err(|_| anyhow::anyhow!("a bad key-encryption key"))?;
+        ensure!(
+            wrapped.len() >= 24 && wrapped.len() % 8 == 0,
+            "a wrapped key of the wrong length"
+        );
+        let mut out = Zeroizing::new(vec![0u8; wrapped.len() - 8]);
+        openssl::aes::unwrap_key(&aes, None, &mut out, wrapped)
+            .map_err(|_| anyhow::anyhow!("the key couldn't be unwrapped"))?;
         return Ok(Some(out));
     }
     Ok(None)
@@ -619,7 +802,8 @@ pub(super) mod tests {
     pub struct Software(pub PKey<Private>);
     impl PrivateOps for Software {
         fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
-            let mut signer = openssl::sign::Signer::new(openssl::hash::MessageDigest::sha256(), &self.0)?;
+            let mut signer =
+                openssl::sign::Signer::new(openssl::hash::MessageDigest::sha256(), &self.0)?;
             Ok(signer.sign_oneshot_to_vec(data)?)
         }
         fn rsa_decrypt(&self, encrypted: &[u8], oaep: Option<Hash>) -> Result<Vec<u8>> {
@@ -650,28 +834,45 @@ pub(super) mod tests {
 
     /// A self-signed certificate for `email` with `key`.
     pub fn certificate(email: &str, key: &PKey<Private>) -> X509 {
-        use openssl::{asn1::Asn1Time, bn::BigNum, hash::MessageDigest, x509::{X509NameBuilder, extension::{SubjectAlternativeName, SubjectKeyIdentifier}}};
+        use openssl::{
+            asn1::Asn1Time,
+            bn::BigNum,
+            hash::MessageDigest,
+            x509::{
+                X509NameBuilder,
+                extension::{SubjectAlternativeName, SubjectKeyIdentifier},
+            },
+        };
         let mut name = X509NameBuilder::new().unwrap();
         name.append_entry_by_text("CN", email).unwrap();
         let name = name.build();
         let mut b = X509::builder().unwrap();
         b.set_version(2).unwrap();
-        b.set_serial_number(&BigNum::from_u32(7).unwrap().to_asn1_integer().unwrap()).unwrap();
+        b.set_serial_number(&BigNum::from_u32(7).unwrap().to_asn1_integer().unwrap())
+            .unwrap();
         b.set_subject_name(&name).unwrap();
         b.set_issuer_name(&name).unwrap();
         b.set_pubkey(key).unwrap();
-        b.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
-        b.set_not_after(&Asn1Time::days_from_now(30).unwrap()).unwrap();
-        let san = SubjectAlternativeName::new().email(email).build(&b.x509v3_context(None, None)).unwrap();
+        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        b.set_not_after(&Asn1Time::days_from_now(30).unwrap())
+            .unwrap();
+        let san = SubjectAlternativeName::new()
+            .email(email)
+            .build(&b.x509v3_context(None, None))
+            .unwrap();
         b.append_extension(san).unwrap();
-        let ski = SubjectKeyIdentifier::new().build(&b.x509v3_context(None, None)).unwrap();
+        let ski = SubjectKeyIdentifier::new()
+            .build(&b.x509v3_context(None, None))
+            .unwrap();
         b.append_extension(ski).unwrap();
         b.sign(key, MessageDigest::sha256()).unwrap();
         b.build()
     }
 
     pub fn ec_key() -> PKey<Private> {
-        let group = openssl::ec::EcGroup::from_curve_name(openssl::nid::Nid::X9_62_PRIME256V1).unwrap();
+        let group =
+            openssl::ec::EcGroup::from_curve_name(openssl::nid::Nid::X9_62_PRIME256V1).unwrap();
         PKey::from_ec_key(openssl::ec::EcKey::generate(&group).unwrap()).unwrap()
     }
     pub fn rsa_key() -> PKey<Private> {
@@ -681,10 +882,15 @@ pub(super) mod tests {
     fn encrypted_to(cert: &X509, cipher: openssl::symm::Cipher, content: &[u8]) -> Vec<u8> {
         let mut stack = openssl::stack::Stack::new().unwrap();
         stack.push(cert.clone()).unwrap();
-        openssl::cms::CmsContentInfo::encrypt(&stack, content, cipher, openssl::cms::CMSOptions::BINARY)
-            .unwrap()
-            .to_der()
-            .unwrap()
+        openssl::cms::CmsContentInfo::encrypt(
+            &stack,
+            content,
+            cipher,
+            openssl::cms::CMSOptions::BINARY,
+        )
+        .unwrap()
+        .to_der()
+        .unwrap()
     }
 
     #[test]
@@ -692,7 +898,11 @@ pub(super) mod tests {
         let content = b"Content-Type: text/plain\r\n\r\nHello from the token.\r\n";
         for key in [rsa_key(), ec_key()] {
             let cert = certificate("ana@example.org", &key);
-            for cipher in [openssl::symm::Cipher::aes_256_cbc(), openssl::symm::Cipher::aes_128_cbc(), openssl::symm::Cipher::aes_256_gcm()] {
+            for cipher in [
+                openssl::symm::Cipher::aes_256_cbc(),
+                openssl::symm::Cipher::aes_128_cbc(),
+                openssl::symm::Cipher::aes_256_gcm(),
+            ] {
                 let der = encrypted_to(&cert, cipher, content);
                 let opened = decrypt(&der, &cert, &Software(key.clone())).unwrap();
                 assert_eq!(opened, content);
@@ -705,28 +915,85 @@ pub(super) mod tests {
         }
     }
 
+    /// AES-GCM with its tag cut short (OpenSSL checks only the bytes it is
+    /// given: one byte is forged one try in 256) is refused, as is one
+    /// longer than its stated length; the whole tag opens.
+    #[test]
+    fn gcm_tags_cut_short_are_refused() {
+        let content = b"Content-Type: text/plain\r\n\r\nPay Bo.\r\n";
+        let key = rsa_key();
+        let cert = certificate("ana@example.org", &key);
+        let der = encrypted_to(&cert, openssl::symm::Cipher::aes_256_gcm(), content);
+        // The same AuthEnvelopedData with its mac replaced.
+        let with_mac = |mac: &dyn Fn(&[u8]) -> Vec<u8>| -> Vec<u8> {
+            let (oid, body) = der::content_info(&der).unwrap();
+            let mut fields = body.children().unwrap();
+            let mut parts: Vec<Vec<u8>> = Vec::new();
+            while !fields.is_empty() {
+                let t = fields.read().unwrap();
+                parts.push(if t.tag == der::OCTET_STRING {
+                    der::encode(der::OCTET_STRING, &[&mac(t.value)])
+                } else {
+                    t.raw.to_vec()
+                });
+            }
+            let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+            let inner = der::encode(der::SEQUENCE, &refs);
+            der::encode(
+                der::SEQUENCE,
+                &[&der::oid(oid), &der::encode(der::CONTEXT_0, &[&inner])],
+            )
+        };
+        assert_eq!(
+            decrypt(&with_mac(&|m| m.to_vec()), &cert, &Software(key.clone())).unwrap(),
+            content
+        );
+        for cut in [1, 4, 11] {
+            let short = with_mac(&|m| m[..cut].to_vec());
+            assert!(
+                decrypt(&short, &cert, &Software(key.clone())).is_err(),
+                "{cut} bytes"
+            );
+        }
+    }
+
     #[test]
     fn mail_signed_on_a_token_checks_out() {
         for key in [rsa_key(), ec_key()] {
             let cert = certificate("ana@example.org", &key);
             let content = b"Content-Type: text/plain; charset=utf-8\r\n\r\nSigned on the key.\r\n";
-            let signature = super::super::signed_data(&cert, &[], content, chrono::Utc::now(), |attributes| {
-                Software(key.clone()).sign(attributes)
-            })
-            .unwrap();
+            let signature =
+                super::super::signed_data(&cert, &[], content, chrono::Utc::now(), |attributes| {
+                    Software(key.clone()).sign(attributes)
+                })
+                .unwrap();
             let mut raw = b"From: ana@example.org\r\nTo: bo@example.org\r\nSubject: Hi\r\nMIME-Version: 1.0\r\n".to_vec();
             raw.extend_from_slice(&super::super::multipart_signed(content, &signature));
-            let (_, verdict, _) = super::super::open(&raw, &super::super::Certificates::default()).unwrap();
+            let (_, verdict, _) =
+                super::super::open(&raw, &super::super::Certificates::default()).unwrap();
             // Self-signed: matches, though no authority vouches for it.
-            assert_eq!(verdict.signature, super::super::Signature::Untrusted("ana@example.org".into()), "{verdict:?}");
+            assert_eq!(
+                verdict.signature,
+                super::super::Signature::Untrusted("ana@example.org".into()),
+                "{verdict:?}"
+            );
         }
     }
 
     #[test]
     fn oids_read_as_dotted_text() {
-        assert_eq!(dotted(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x03]), ENVELOPED_DATA);
-        assert_eq!(dotted(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2e]), "2.16.840.1.101.3.4.1.46");
-        assert_eq!(dotted(&[0x2b, 0x81, 0x04, 0x01, 0x0b, 0x01]), "1.3.132.1.11.1");
+        assert_eq!(
+            dotted(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x03]),
+            ENVELOPED_DATA
+        );
+        assert_eq!(
+            dotted(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2e]),
+            "2.16.840.1.101.3.4.1.46"
+        );
+        assert_eq!(
+            dotted(&[0x2b, 0x81, 0x04, 0x01, 0x0b, 0x01]),
+            "1.3.132.1.11.1"
+        );
     }
 
     #[test]
@@ -752,7 +1019,9 @@ pub(super) mod tests {
         };
         assert_eq!(identity.addresses(), ["ana@example.org"]);
         assert_eq!(identity.pin_id(), "pkcs11:/usr/lib/opensc-pkcs11.so#1234");
-        assert!(matches!(TokenKey::open(&identity), Err(e) if e.downcast_ref::<crate::manage::hardware::PinNeeded>().is_some()));
+        assert!(
+            matches!(TokenKey::open(&identity), Err(e) if e.downcast_ref::<crate::manage::hardware::PinNeeded>().is_some())
+        );
         assert_eq!(unhex("0aff"), [0x0a, 0xff]);
         assert!(discover("/nonexistent/pkcs11.so", "1234").is_err());
     }

@@ -26,7 +26,13 @@ finish-args:
   # that renders untrusted mail: revisit when Flatpak can grant hidraw
   # alone, or a portal offers security keys.
   - --device=all
-  # Credentials live in the Secret Service (GNOME Keyring, KWallet).
+  # Credentials live in a keyring file in the sandbox, encrypted with a key
+  # from the Secret portal (manage/portal_keyring.rs), which needs no
+  # permission here. TRANSITION ONLY: earlier builds kept them in the host's
+  # Secret Service, and each is moved across the first time it is read, so
+  # this release may still talk to it. Remove this line in the release after
+  # it (accounts not opened by then must be signed in to again); until
+  # then, desktops without a Secret portal also keep using the host's.
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
   # The tray icon while Picacho runs in the background (StatusNotifierItem).

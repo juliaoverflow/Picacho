@@ -87,7 +87,10 @@ fn mark_id(n: usize) -> String {
 
 /// Whether `tag` (a lowercase name) holds text that isn't shown.
 fn hidden_tag(tag: &str) -> bool {
-    matches!(tag, "script" | "style" | "title" | "head" | "template" | "noscript")
+    matches!(
+        tag,
+        "script" | "style" | "title" | "head" | "template" | "noscript"
+    )
 }
 
 /// Positions of `query` (lowercase) in `text`, ignoring case where that
@@ -97,7 +100,11 @@ fn find_in(text: &str, query: &str) -> Vec<usize> {
         return Vec::new();
     }
     let lower = text.to_lowercase();
-    let hay = if lower.len() == text.len() { lower.as_str() } else { text };
+    let hay = if lower.len() == text.len() {
+        lower.as_str()
+    } else {
+        text
+    };
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(i) = hay[from..].find(query) {
@@ -281,7 +288,13 @@ fn animation_frames(bytes: &[u8], fmt: image::ImageFormat) -> Option<u64> {
         }
         image::ImageFormat::Gif => {
             let byte = |at: usize| bytes.get(at).copied();
-            let table = |flags: u8| if flags & 0x80 != 0 { 3usize << ((flags & 7) + 1) } else { 0 };
+            let table = |flags: u8| {
+                if flags & 0x80 != 0 {
+                    3usize << ((flags & 7) + 1)
+                } else {
+                    0
+                }
+            };
             // Sub-blocks from `at`, to just past their terminator.
             let skip_blocks = |mut at: usize| -> Option<usize> {
                 loop {
@@ -353,15 +366,17 @@ pub(super) fn is_image(a: &Attachment) -> bool {
             | "image/qoi"
             | "image/vnd.radiance"
     ) || [
-        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".tif", ".tiff",
-        ".tga", ".pbm", ".pgm", ".ppm", ".pnm", ".pam", ".qoi", ".hdr",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".tif", ".tiff", ".tga",
+        ".pbm", ".pgm", ".ppm", ".pnm", ".pam", ".qoi", ".hdr",
     ]
     .iter()
     .any(|e| name.ends_with(e));
     #[cfg(target_os = "macos")]
     {
         base || matches!(mime.as_str(), "image/heic" | "image/heif" | "image/avif")
-            || [".heic", ".heif", ".avif"].iter().any(|e| name.ends_with(e))
+            || [".heic", ".heif", ".avif"]
+                .iter()
+                .any(|e| name.ends_with(e))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -375,7 +390,11 @@ pub(super) fn is_image(a: &Attachment) -> bool {
 /// SVG is rasterized offline with `resvg` (no external fetches); BMP, ICO,
 /// TIFF, TGA, PNM, QOI and HDR are decoded with strict dimension/memory
 /// limits and encoded as PNG.
-pub(super) fn decode_image_preview(bytes: Vec<u8>, mime: &str, name: &str) -> anyhow::Result<(ImageFormat, Vec<u8>)> {
+pub(super) fn decode_image_preview(
+    bytes: Vec<u8>,
+    mime: &str,
+    name: &str,
+) -> anyhow::Result<(ImageFormat, Vec<u8>)> {
     if is_svg(mime, name, Some(&bytes)) {
         // An SVG from mail loads nothing it names: no file (usvg's default
         // reads any path an `<image>` names, even with no resources folder)
@@ -394,7 +413,17 @@ pub(super) fn decode_image_preview(bytes: Vec<u8>, mime: &str, name: &str) -> an
             resources_dir: None,
             fontdb,
             image_href_resolver: resvg::usvg::ImageHrefResolver {
-                resolve_data: resvg::usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_data: {
+                    // Each picture inside checked as usvg reaches it, nested
+                    // SVGs' too (`svg_guard::data_allowed`).
+                    let default = resvg::usvg::ImageHrefResolver::default_data_resolver();
+                    Box::new(move |mime, data, opts| {
+                        if !crate::display::html::svg_guard::data_allowed(&data) {
+                            return None;
+                        }
+                        default(mime, data, opts)
+                    })
+                },
                 resolve_string: Box::new(|_, _| None),
             },
             ..Default::default()
@@ -407,8 +436,9 @@ pub(super) fn decode_image_preview(bytes: Vec<u8>, mime: &str, name: &str) -> an
                 error = "it is too large, or holds pictures too large to show"
             ))
         })?;
-        let tree = resvg::usvg::Tree::from_data(&bytes, &opt)
-            .map_err(|e| anyhow::anyhow!(t!("tools-couldnt-read-svg-image", error = e.to_string())))?;
+        let tree = resvg::usvg::Tree::from_data(&bytes, &opt).map_err(|e| {
+            anyhow::anyhow!(t!("tools-couldnt-read-svg-image", error = e.to_string()))
+        })?;
         let size = tree.size();
         let (w, h) = (size.width().max(1.), size.height().max(1.));
         let scale = (MAX_SVG_DIM / w.max(h)).clamp(0.01, 2.);
@@ -418,9 +448,12 @@ pub(super) fn decode_image_preview(bytes: Vec<u8>, mime: &str, name: &str) -> an
             .ok_or_else(|| anyhow::anyhow!(t!("tools-svg-image-size-is-invalid")))?;
         let tx = resvg::tiny_skia::Transform::from_scale(pw as f32 / w, ph as f32 / h);
         resvg::render(&tree, tx, &mut pixmap.as_mut());
-        let png = pixmap
-            .encode_png()
-            .map_err(|e| anyhow::anyhow!(t!("tools-couldnt-encode-svg-preview", error = e.to_string())))?;
+        let png = pixmap.encode_png().map_err(|e| {
+            anyhow::anyhow!(t!(
+                "tools-couldnt-encode-svg-preview",
+                error = e.to_string()
+            ))
+        })?;
         return Ok((ImageFormat::Png, png));
     }
 
@@ -446,8 +479,7 @@ pub(super) fn decode_image_preview(bytes: Vec<u8>, mime: &str, name: &str) -> an
     // using format detection from content, falling back to extension/MIME.
     let limits = preview_limits();
 
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()?;
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
     let mut reader = if reader.format().is_some() {
         reader
     } else if let Some(fmt) = image::ImageFormat::from_path(name)
@@ -480,7 +512,10 @@ pub(super) fn decode_image_preview(bytes: Vec<u8>, mime: &str, name: &str) -> an
             if let Ok(png) = convert_with_sips(&bytes, name) {
                 return Ok((ImageFormat::Png, png));
             }
-            Err(anyhow::anyhow!(t!("tools-cant-preview-this-image", error = err.to_string())))
+            Err(anyhow::anyhow!(t!(
+                "tools-cant-preview-this-image",
+                error = err.to_string()
+            )))
         }
     }
 }
@@ -529,7 +564,11 @@ impl MailApp {
     /// has none). Scrolls to the current match when asked.
     pub(super) fn find_marked(&self, shown: &str, plain: bool, cx: &App) -> Option<String> {
         let q = self.find_query(cx)?;
-        let html = if plain { plain_as_html(shown) } else { shown.to_owned() };
+        let html = if plain {
+            plain_as_html(shown)
+        } else {
+            shown.to_owned()
+        };
         let (marked, n) = mark_html(&html, &escape_html(&q), self.find.current);
         self.find.count.set(n);
         Some(marked)
@@ -554,7 +593,11 @@ impl MailApp {
         } else if count == 0 {
             t!("tools-no-matches").into()
         } else {
-            t!("tools-of", current = self.find.current.min(count - 1) + 1, count = count)
+            t!(
+                "tools-of",
+                current = self.find.current.min(count - 1) + 1,
+                count = count
+            )
         };
         div()
             .id("find-bar")
@@ -569,12 +612,21 @@ impl MailApp {
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
             .child(icon_el("search", 14., c.muted))
-            .child(div().flex_1().min_w_0().child(field(Input::new(&self.find.input), c, false)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(field(Input::new(&self.find.input), c, false)),
+            )
             .child(
                 div()
                     .min_w(px(72.))
                     .text_size(px(12.))
-                    .text_color(rgb(if has_query && count == 0 { c.danger } else { c.muted }))
+                    .text_color(rgb(if has_query && count == 0 {
+                        c.danger
+                    } else {
+                        c.muted
+                    }))
                     .child(status),
             )
             .child(self.button(
@@ -635,7 +687,12 @@ impl MailApp {
         );
     }
 
-    pub(super) fn tool_action(&mut self, action: ToolAction, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tool_action(
+        &mut self,
+        action: ToolAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match action {
             ToolAction::Print(id) => {
                 // Windows' print dialog belongs to the window Print came from.
@@ -665,7 +722,11 @@ impl MailApp {
                 let date = date_full(m.date).to_string();
                 let name = safe_file_name(&format!(
                     "{}.pdf",
-                    if m.subject.is_empty() { t!("tools-message") } else { &m.subject }
+                    if m.subject.is_empty() {
+                        t!("tools-message")
+                    } else {
+                        &m.subject
+                    }
                 ));
                 let start = this.save_start();
                 let picker = cx.prompt_for_new_path(&start, Some(&name));
@@ -676,13 +737,19 @@ impl MailApp {
                             this.task(
                                 cx,
                                 move |_| {
-                                    let pdf = crate::display::html::print::message_pdf(&m, &from, &date, remote)?;
+                                    let pdf = crate::display::html::print::message_pdf(
+                                        &m, &from, &date, remote,
+                                    )?;
                                     std::fs::write(&path, pdf)?;
                                     Ok(())
                                 },
                                 |this, result: anyhow::Result<()>, cx| match result {
                                     Ok(()) => this.notice(t!("tools-saved-as-pdf"), false, cx),
-                                    Err(e) => this.notice(t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)), true, cx),
+                                    Err(e) => this.notice(
+                                        t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)),
+                                        true,
+                                        cx,
+                                    ),
                                 },
                             );
                         });
@@ -694,9 +761,15 @@ impl MailApp {
             | ToolAction::QuickLook(i)
             | ToolAction::RevealAttachment(i) => {
                 let how = action.clone();
-                let Some(m) = self.selected_mail() else { return };
-                let Some(a) = m.attachments().get(i).cloned() else { return };
-                let Some(account) = self.account_of(&m) else { return };
+                let Some(m) = self.selected_mail() else {
+                    return;
+                };
+                let Some(a) = m.attachments().get(i).cloned() else {
+                    return;
+                };
+                let Some(account) = self.account_of(&m) else {
+                    return;
+                };
                 self.task(
                     cx,
                     move |b| b.attachment_file(&account, &m, a.part, &a.name),
@@ -707,9 +780,9 @@ impl MailApp {
                             // A program or script from an email isn't run
                             // with one click: it's shown in its folder,
                             // where opening it is a choice of its own.
-                            _ if path
-                                .file_name()
-                                .is_some_and(|n| crate::manage::backend::opened::runs_code(&n.to_string_lossy())) =>
+                            _ if path.file_name().is_some_and(|n| {
+                                crate::manage::backend::opened::runs_code(&n.to_string_lossy())
+                            }) =>
                             {
                                 cx.reveal_path(&path);
                                 this.notice(t!("tools-programs-arent-opened"), true, cx);
@@ -721,9 +794,15 @@ impl MailApp {
                 );
             }
             ToolAction::OpenWith(i) => {
-                let Some(m) = self.selected_mail() else { return };
-                let Some(a) = m.attachments().get(i).cloned() else { return };
-                let Some(account) = self.account_of(&m) else { return };
+                let Some(m) = self.selected_mail() else {
+                    return;
+                };
+                let Some(a) = m.attachments().get(i).cloned() else {
+                    return;
+                };
+                let Some(account) = self.account_of(&m) else {
+                    return;
+                };
                 let mime = if !a.mime.is_empty() && a.mime != "application/octet-stream" {
                     a.mime.clone()
                 } else {
@@ -743,7 +822,14 @@ impl MailApp {
                             open_with_windows(&path);
                             Ok((path, None))
                         }
-                        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+                        #[cfg(all(
+                            unix,
+                            not(any(
+                                target_os = "macos",
+                                target_os = "android",
+                                target_os = "ios"
+                            ))
+                        ))]
                         {
                             if futures::executor::block_on(
                                 crate::display::open_with::portal_open_with(path.clone()),
@@ -779,17 +865,27 @@ impl MailApp {
                                     entry(
                                         label,
                                         "external",
-                                        Action::Tools(ToolAction::OpenAttachmentIn(path.clone(), app)),
+                                        Action::Tools(ToolAction::OpenAttachmentIn(
+                                            path.clone(),
+                                            app,
+                                        )),
                                     )
                                 })
                                 .collect();
                             entries.push(Entry::Separator);
                             entries.push(entry(
-                                if cfg!(target_os = "macos") { t!("tools-show-in-finder") } else { t!("tools-show-in-folder") },
+                                if cfg!(target_os = "macos") {
+                                    t!("tools-show-in-finder")
+                                } else {
+                                    t!("tools-show-in-folder")
+                                },
                                 "download",
                                 Action::Tools(ToolAction::RevealAttachment(i)),
                             ));
-                            let pos = this.find.menu_pos.unwrap_or_else(|| point(px(360.), px(260.)));
+                            let pos = this
+                                .find
+                                .menu_pos
+                                .unwrap_or_else(|| point(px(360.), px(260.)));
                             this.open_menu(pos, entries, cx);
                         }
                         Ok((_, None)) => {}
@@ -799,19 +895,33 @@ impl MailApp {
             }
             ToolAction::OpenAttachmentIn(path, app) => {
                 if let Err(e) = crate::display::open_with::open_in(&app, &path) {
-                    self.notice(t!("tools-couldnt-open-in", name = app.name, e = format!("{:#}", e)), true, cx);
+                    self.notice(
+                        t!(
+                            "tools-couldnt-open-in",
+                            name = app.name,
+                            e = format!("{:#}", e)
+                        ),
+                        true,
+                        cx,
+                    );
                 }
             }
             ToolAction::PreviewImage(i) => {
-                let Some(m) = self.selected_mail() else { return };
+                let Some(m) = self.selected_mail() else {
+                    return;
+                };
                 let key = (m.id.clone(), i);
                 if let Some(image) = self.image_previews.remove(&key) {
                     crate::display::textures::retire_image(image);
                     cx.notify();
                     return;
                 }
-                let Some(a) = m.attachments().get(i).cloned() else { return };
-                let Some(account) = self.account_of(&m) else { return };
+                let Some(a) = m.attachments().get(i).cloned() else {
+                    return;
+                };
+                let Some(account) = self.account_of(&m) else {
+                    return;
+                };
                 // Told before anything downloads.
                 if a.size > MAX_PREVIEW_FILE {
                     self.notice(t!("tools-this-picture-is-too-large-to-preview"), true, cx);
@@ -822,13 +932,18 @@ impl MailApp {
                     move |b| {
                         let bytes = b.attachment(&account, &m, a.part)?;
                         // Its listed size may be an estimate.
-                        anyhow::ensure!(bytes.len() <= MAX_PREVIEW_FILE, t!("tools-this-picture-is-too-large-to-preview"));
+                        anyhow::ensure!(
+                            bytes.len() <= MAX_PREVIEW_FILE,
+                            t!("tools-this-picture-is-too-large-to-preview")
+                        );
                         decode_image_preview(bytes, &a.mime, &a.name)
                     },
                     move |this, result: anyhow::Result<(ImageFormat, Vec<u8>)>, cx| match result {
                         Ok((format, bytes)) => {
-                            this.image_previews
-                                .insert(key.clone(), Arc::new(gpui::Image::from_bytes(format, bytes)));
+                            this.image_previews.insert(
+                                key.clone(),
+                                Arc::new(gpui::Image::from_bytes(format, bytes)),
+                            );
                             cx.notify();
                         }
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
@@ -864,7 +979,8 @@ impl MailApp {
                 w.focus(&self.focus, cx);
             }
             ToolAction::PublishKeys => {
-                let addresses: Vec<String> = self.accounts.iter().map(|a| a.email.clone()).collect();
+                let addresses: Vec<String> =
+                    self.accounts.iter().map(|a| a.email.clone()).collect();
                 self.notice(t!("tools-publishing-your-public-key-on-keys"), false, cx);
                 self.task(
                     cx,
@@ -875,7 +991,11 @@ impl MailApp {
                         let mut done = crate::sync::keys::Published::default();
                         for key in keys {
                             let armored = key.to_armored_string(Default::default())?;
-                            let one = crate::sync::keys::publish(&armored, &addresses, b.tls_connector_pub()?)?;
+                            let one = crate::sync::keys::publish(
+                                &armored,
+                                &addresses,
+                                b.tls_connector_pub()?,
+                            )?;
                             done.listed.extend(one.listed);
                             done.confirming.extend(one.confirming);
                         }
@@ -883,12 +1003,18 @@ impl MailApp {
                     },
                     |this, result: anyhow::Result<crate::sync::keys::Published>, cx| match result {
                         Ok(p) if !p.confirming.is_empty() => this.notice(
-                            t!("tools-keys-openpgp-org-emailed-a-link", addresses = p.confirming.join(", ")),
+                            t!(
+                                "tools-keys-openpgp-org-emailed-a-link",
+                                addresses = p.confirming.join(", ")
+                            ),
                             false,
                             cx,
                         ),
                         Ok(p) if !p.listed.is_empty() => this.notice(
-                            t!("tools-your-key-is-listed-on-keys", addresses = p.listed.join(", ")),
+                            t!(
+                                "tools-your-key-is-listed-on-keys",
+                                addresses = p.listed.join(", ")
+                            ),
                             false,
                             cx,
                         ),
@@ -956,13 +1082,19 @@ impl MailApp {
                                             .details
                                             .users
                                             .iter()
-                                            .filter_map(|u| extract_uid_email(&String::from_utf8_lossy(u.id.id())))
+                                            .filter_map(|u| {
+                                                extract_uid_email(&String::from_utf8_lossy(
+                                                    u.id.id(),
+                                                ))
+                                            })
                                             .collect();
                                         for email in emails {
                                             let mut only = public.clone();
                                             only.details.users.retain(|u| {
-                                                extract_uid_email(&String::from_utf8_lossy(u.id.id()))
-                                                    .is_some_and(|e| e.eq_ignore_ascii_case(&email))
+                                                extract_uid_email(&String::from_utf8_lossy(
+                                                    u.id.id(),
+                                                ))
+                                                .is_some_and(|e| e.eq_ignore_ascii_case(&email))
                                             });
                                             pairs.push((email, only.to_bytes()?));
                                         }
@@ -970,14 +1102,23 @@ impl MailApp {
                                     let domains = crate::sync::keys::export_wkd(&pairs, &dir)?;
                                     Ok((pairs.len(), domains))
                                 },
-                                move |this, result: anyhow::Result<(usize, Vec<std::path::PathBuf>)>, cx| match result {
+                                move |this,
+                                      result: anyhow::Result<(usize, Vec<std::path::PathBuf>)>,
+                                      cx| match result {
                                     Ok((n, domains)) => {
                                         let names: Vec<String> = domains
                                             .iter()
-                                            .filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+                                            .filter_map(|d| {
+                                                d.file_name()
+                                                    .map(|n| n.to_string_lossy().into_owned())
+                                            })
                                             .collect();
                                         this.notice(
-                                            t!("tools-exported-wkd-files-for-address-put", n = n, domains = names.join(", ")),
+                                            t!(
+                                                "tools-exported-wkd-files-for-address-put",
+                                                n = n,
+                                                domains = names.join(", ")
+                                            ),
                                             false,
                                             cx,
                                         );
@@ -1030,20 +1171,22 @@ impl MailApp {
     }
 
     fn publish_keys_hkp(&mut self, server: String, cx: &mut Context<Self>) {
-        self.notice(t!("tools-publishing-your-public-key-on", server = server), false, cx);
+        self.notice(
+            t!("tools-publishing-your-public-key-on", server = server),
+            false,
+            cx,
+        );
         self.task(
             cx,
             move |b| {
                 let ring = b.keyring();
                 let keys = ring.own_public_keys();
-                anyhow::ensure!(
-                    !keys.is_empty(),
-                    t!("tools-you-have-no-openpgp-key-of")
-                );
+                anyhow::ensure!(!keys.is_empty(), t!("tools-you-have-no-openpgp-key-of"));
                 let mut host = server.clone();
                 for key in keys {
                     let armored = key.to_armored_string(Default::default())?;
-                    host = crate::sync::keys::publish_hkp(&server, &armored, b.tls_connector_pub()?)?;
+                    host =
+                        crate::sync::keys::publish_hkp(&server, &armored, b.tls_connector_pub()?)?;
                 }
                 Ok(host)
             },
@@ -1062,7 +1205,14 @@ impl MailApp {
     /// macOS (on this thread), the desktop portal's on Linux (or the PDF
     /// viewer, without one).
     #[cfg(not(windows))]
-    fn print_as_pdf(&mut self, m: Mail, from: String, date: String, remote: bool, cx: &mut Context<Self>) {
+    fn print_as_pdf(
+        &mut self,
+        m: Mail,
+        from: String,
+        date: String,
+        remote: bool,
+        cx: &mut Context<Self>,
+    ) {
         let title = m.subject.clone();
         #[cfg(target_os = "macos")]
         let title_mac = title.clone();
@@ -1080,22 +1230,35 @@ impl MailApp {
                     Ok((Vec::new(), Some(how)))
                 }
             },
-            move |this, result: anyhow::Result<(Vec<u8>, Option<crate::display::html::print::Printed>)>, cx| {
+            move |this,
+                  result: anyhow::Result<(
+                Vec<u8>,
+                Option<crate::display::html::print::Printed>,
+            )>,
+                  cx| {
                 use crate::display::html::print::Printed;
                 match result {
                     #[cfg(target_os = "macos")]
                     Ok((pdf, None)) => {
-                        if let Err(e) = crate::display::html::print::print_pdf_macos(&pdf, &title_mac) {
-                            this.notice(t!("tools-couldnt-print-the-message", e = format!("{:#}", e)), true, cx);
+                        if let Err(e) =
+                            crate::display::html::print::print_pdf_macos(&pdf, &title_mac)
+                        {
+                            this.notice(
+                                t!("tools-couldnt-print-the-message", e = format!("{:#}", e)),
+                                true,
+                                cx,
+                            );
                         }
                     }
-                    Ok((_, Some(Printed::Viewer))) => this.notice(
-                        t!("tools-opened-the-message-as-a-pdf"),
-                        false,
+                    Ok((_, Some(Printed::Viewer))) => {
+                        this.notice(t!("tools-opened-the-message-as-a-pdf"), false, cx)
+                    }
+                    Ok(_) => {}
+                    Err(e) => this.notice(
+                        t!("tools-couldnt-print-the-message", e = format!("{:#}", e)),
+                        true,
                         cx,
                     ),
-                    Ok(_) => {}
-                    Err(e) => this.notice(t!("tools-couldnt-print-the-message", e = format!("{:#}", e)), true, cx),
                 }
             },
         );
@@ -1124,31 +1287,48 @@ impl MailApp {
             Done(anyhow::Result<Option<String>>),
         }
         let Some(owner) = owner else {
-            self.notice(t!("tools-couldnt-print-the-message", e = t!("tools-no-window-to-print-from")), true, cx);
+            self.notice(
+                t!(
+                    "tools-couldnt-print-the-message",
+                    e = t!("tools-no-window-to-print-from")
+                ),
+                true,
+                cx,
+            );
             return;
         };
         let (events, mut received) = futures::channel::mpsc::unbounded::<Event>();
         let title = m.subject.clone();
-        let started = std::thread::Builder::new().name("print".into()).spawn(move || {
-            let progress = events.clone();
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::display::html::print_windows::print_message(
-                    owner,
-                    &title,
-                    |paper| match paper {
-                        Some(paper) => print::message_pdf_on(&m, &from, &date, remote, paper),
-                        None => print::message_pdf(&m, &from, &date, remote),
-                    },
-                    move || {
-                        let _ = progress.unbounded_send(Event::Preparing);
-                    },
-                )
-            }))
-            .unwrap_or_else(|_| Err(anyhow::anyhow!(t!("ui-something-went-wrong-while-doing-this"))));
-            let _ = events.unbounded_send(Event::Done(result));
-        });
+        let started = std::thread::Builder::new()
+            .name("print".into())
+            .spawn(move || {
+                let progress = events.clone();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::display::html::print_windows::print_message(
+                        owner,
+                        &title,
+                        |paper| match paper {
+                            Some(paper) => print::message_pdf_on(&m, &from, &date, remote, paper),
+                            None => print::message_pdf(&m, &from, &date, remote),
+                        },
+                        move || {
+                            let _ = progress.unbounded_send(Event::Preparing);
+                        },
+                    )
+                }))
+                .unwrap_or_else(|_| {
+                    Err(anyhow::anyhow!(t!(
+                        "ui-something-went-wrong-while-doing-this"
+                    )))
+                });
+                let _ = events.unbounded_send(Event::Done(result));
+            });
         if let Err(e) = started {
-            self.notice(t!("tools-couldnt-print-the-message", e = e.to_string()), true, cx);
+            self.notice(
+                t!("tools-couldnt-print-the-message", e = e.to_string()),
+                true,
+                cx,
+            );
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -1156,13 +1336,17 @@ impl MailApp {
                 let done = matches!(event, Event::Done(_));
                 let _ = this.update(cx, |this, cx| match event {
                     Event::Preparing => this.notice(t!("tools-preparing-to-print"), false, cx),
-                    Event::Done(Ok(Some(printer))) => {
-                        this.notice(t!("tools-sent-to-the-printer", printer = printer), false, cx)
-                    }
+                    Event::Done(Ok(Some(printer))) => this.notice(
+                        t!("tools-sent-to-the-printer", printer = printer),
+                        false,
+                        cx,
+                    ),
                     Event::Done(Ok(None)) => {}
-                    Event::Done(Err(e)) => {
-                        this.notice(t!("tools-couldnt-print-the-message", e = format!("{:#}", e)), true, cx)
-                    }
+                    Event::Done(Err(e)) => this.notice(
+                        t!("tools-couldnt-print-the-message", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    ),
                 });
                 if done {
                     break;
@@ -1189,7 +1373,8 @@ impl MailApp {
         for request in requests {
             if let Some(action) = crate::manage::widgets::WidgetAction::parse(&request) {
                 self.open_widget_action(action, w, cx);
-            } else if let Some(target) = request.strip_prefix(crate::display::launch::NOTIFICATION) {
+            } else if let Some(target) = request.strip_prefix(crate::display::launch::NOTIFICATION)
+            {
                 // A notification tapped (or Reply pressed) while Picacho ran
                 // in the background, which started this window for it.
                 if let Ok(target) = serde_json::from_str(target) {
@@ -1202,8 +1387,9 @@ impl MailApp {
             } else if let Some(path) = request.strip_prefix("file:") {
                 // A Windows Search result: the file Picacho wrote for a
                 // message opens that message, where it is now.
-                let action = crate::manage::system_search::link_for_file(std::path::Path::new(path))
-                    .and_then(|link| crate::manage::widgets::WidgetAction::parse(&link));
+                let action =
+                    crate::manage::system_search::link_for_file(std::path::Path::new(path))
+                        .and_then(|link| crate::manage::widgets::WidgetAction::parse(&link));
                 match action {
                     Some(action) => self.open_widget_action(action, w, cx),
                     None => self.open_eml_file(std::path::Path::new(path), w, cx),
@@ -1275,7 +1461,8 @@ impl MailApp {
                     .filter(|m| m.account == account)
                     .map(|m| m.mailbox())
                 else {
-                    let account = Some(account).filter(|a| self.accounts.iter().any(|x| &x.id == a));
+                    let account =
+                        Some(account).filter(|a| self.accounts.iter().any(|x| &x.id == a));
                     self.open_widget_action(WidgetAction::Inbox { account }, w, cx);
                     return;
                 };
@@ -1374,7 +1561,9 @@ impl MailApp {
             return;
         }
         if action == "reply" {
-            let Some(id) = target.message.clone() else { return };
+            let Some(id) = target.message.clone() else {
+                return;
+            };
             let store = &self.backend.store;
             let found = store
                 .message(&id)
@@ -1396,7 +1585,9 @@ impl MailApp {
         let listed: Vec<String> = self
             .messages
             .iter()
-            .filter(|x| ids.contains(&x.id) || (!x.message_id.is_empty() && ids.contains(&x.message_id)))
+            .filter(|x| {
+                ids.contains(&x.id) || (!x.message_id.is_empty() && ids.contains(&x.message_id))
+            })
             .map(|x| x.id.clone())
             .collect();
         if !listed.is_empty() && listed.len() == ids.len() {
@@ -1417,7 +1608,12 @@ impl MailApp {
     }
 
     /// The buttons beside an attachment in the reader.
-    pub(super) fn attachment_buttons(&self, i: usize, a: &Attachment, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn attachment_buttons(
+        &self,
+        i: usize,
+        a: &Attachment,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut buttons = Vec::new();
         let m_id = self.selected.clone().unwrap_or_default();
         if is_image(a) {
@@ -1425,7 +1621,11 @@ impl MailApp {
             buttons.push(
                 self.button(
                     format!("attachment-image-{i}"),
-                    if shown { t!("tools-hide") } else { t!("tools-preview") },
+                    if shown {
+                        t!("tools-hide")
+                    } else {
+                        t!("tools-preview")
+                    },
                     "image",
                     Action::Tools(ToolAction::PreviewImage(i)),
                     false,
@@ -1446,16 +1646,34 @@ impl MailApp {
             .into_any_element(),
         );
         let more: Vec<Entry> = [
-            cfg!(target_os = "macos")
-                .then(|| entry(t!("tools-quick-look"), "preview", Action::Tools(ToolAction::QuickLook(i)))),
-            cfg!(not(any(target_os = "android", target_os = "ios")))
-                .then(|| entry(t!("tools-open-with"), "external", Action::Tools(ToolAction::OpenWith(i)))),
+            cfg!(target_os = "macos").then(|| {
+                entry(
+                    t!("tools-quick-look"),
+                    "preview",
+                    Action::Tools(ToolAction::QuickLook(i)),
+                )
+            }),
+            cfg!(not(any(target_os = "android", target_os = "ios"))).then(|| {
+                entry(
+                    t!("tools-open-with"),
+                    "external",
+                    Action::Tools(ToolAction::OpenWith(i)),
+                )
+            }),
             Some(entry(
-                if cfg!(target_os = "macos") { t!("tools-show-in-finder") } else { t!("tools-show-in-folder") },
+                if cfg!(target_os = "macos") {
+                    t!("tools-show-in-finder")
+                } else {
+                    t!("tools-show-in-folder")
+                },
                 "download",
                 Action::Tools(ToolAction::RevealAttachment(i)),
             )),
-            Some(entry(t!("tools-save"), "download", Action::SaveAttachment(i))),
+            Some(entry(
+                t!("tools-save"),
+                "download",
+                Action::SaveAttachment(i),
+            )),
         ]
         .into_iter()
         .flatten()
@@ -1496,7 +1714,12 @@ impl MailApp {
                 .max_h(px(480.))
                 .flex()
                 .justify_center()
-                .child(img(image).max_w_full().max_h(px(480.)).object_fit(ObjectFit::Contain))
+                .child(
+                    img(image)
+                        .max_w_full()
+                        .max_h(px(480.))
+                        .object_fit(ObjectFit::Contain),
+                )
                 .into_any_element(),
         )
     }
@@ -1518,7 +1741,10 @@ pub(super) fn is_default_mail_app() -> Option<bool> {
     {
         Some(crate::display::windows::is_default_mail_app())
     }
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+    ))]
     {
         let out = std::process::Command::new("xdg-settings")
             .args(["get", "default-url-scheme-handler", "mailto"])
@@ -1533,7 +1759,10 @@ pub(super) fn is_default_mail_app() -> Option<bool> {
                     .filter(|o| o.status.success())
             })?;
         let text = String::from_utf8_lossy(&out.stdout);
-        Some(text.trim().eq_ignore_ascii_case("tech.pinal.picacho.desktop"))
+        Some(
+            text.trim()
+                .eq_ignore_ascii_case("tech.pinal.picacho.desktop"),
+        )
     }
     #[cfg(target_os = "macos")]
     {
@@ -1564,7 +1793,10 @@ fn set_default_mail_app() -> anyhow::Result<(String, Option<bool>)> {
             Some(crate::display::windows::is_default_mail_app()),
         ))
     }
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+    ))]
     {
         crate::display::desktop::register_sync();
         let desktop = format!("{}.desktop", crate::display::desktop::APP_ID);
@@ -1582,10 +1814,7 @@ fn set_default_mail_app() -> anyhow::Result<(String, Option<bool>)> {
             .status();
         let ok = mime.as_ref().is_ok_and(|s| s.success())
             || settings.as_ref().is_ok_and(|s| s.success());
-        anyhow::ensure!(
-            ok,
-            t!("tools-could-not-set-default-email-app")
-        );
+        anyhow::ensure!(ok, t!("tools-could-not-set-default-email-app"));
         Ok((
             t!("tools-picacho-is-now-your-default-email").into(),
             Some(true),
@@ -1637,7 +1866,10 @@ fn open_with_windows(path: &std::path::Path) {
 #[cfg(windows)]
 fn print_owner(w: &Window) -> Option<isize> {
     use raw_window_handle::RawWindowHandle;
-    match raw_window_handle::HasWindowHandle::window_handle(w).ok()?.as_raw() {
+    match raw_window_handle::HasWindowHandle::window_handle(w)
+        .ok()?
+        .as_raw()
+    {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
         _ => None,
     }
@@ -1657,7 +1889,10 @@ mod tests {
         assert!(marked.contains("class=\"cat\""));
         assert!(marked.contains("id=\"picacho-find-0\""));
         assert!(marked.contains(">Cat</mark>"));
-        assert!(marked.contains("#ff9632!important;color:#000!important;border-radius:2px\">cat</mark>"));
+        assert!(
+            marked
+                .contains("#ff9632!important;color:#000!important;border-radius:2px\">cat</mark>")
+        );
     }
 
     #[test]
@@ -1683,7 +1918,10 @@ mod tests {
         );
         let (_, out) = decode_image_preview(svg.into_bytes(), "image/svg+xml", "x.svg").unwrap();
         let shown = image::load_from_memory(&out).unwrap().to_rgba8();
-        assert!(shown.pixels().all(|p| p[3] == 0), "the file's pixels must not be drawn");
+        assert!(
+            shown.pixels().all(|p| p[3] == 0),
+            "the file's pixels must not be drawn"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1701,7 +1939,11 @@ mod tests {
             (image::ImageFormat::Bmp, "image/bmp", "pic.bmp"),
             (image::ImageFormat::Tiff, "image/tiff", "scan.tiff"),
             (image::ImageFormat::Qoi, "image/qoi", "shot.qoi"),
-            (image::ImageFormat::Pnm, "image/x-portable-pixmap", "img.ppm"),
+            (
+                image::ImageFormat::Pnm,
+                "image/x-portable-pixmap",
+                "img.ppm",
+            ),
             (image::ImageFormat::Ico, "image/x-icon", "fav.ico"),
             (image::ImageFormat::Tga, "image/x-tga", "tex.tga"),
         ] {

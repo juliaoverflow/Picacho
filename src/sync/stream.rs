@@ -232,7 +232,10 @@ impl Framer {
         match (&mut self.held, literal) {
             (Some((_, pieces)), Some((at, n))) => {
                 pieces.push(Piece::Text(line[..at].to_vec()));
-                pieces.push(Piece::Literal(line[at..].to_vec(), Vec::with_capacity(n.min(4096))));
+                pieces.push(Piece::Literal(
+                    line[at..].to_vec(),
+                    Vec::with_capacity(n.min(4096)),
+                ));
                 self.literal_left = n;
             }
             (Some(_), None) => {
@@ -268,16 +271,20 @@ fn rewritten_name(line: &[u8]) -> Option<String> {
 /// with what looks like one.
 fn status_line(line: &[u8]) -> bool {
     let rest = &line[2..];
-    ["OK", "NO", "BAD", "BYE", "PREAUTH", "CAPABILITY"].iter().any(|w| {
-        rest.len() >= w.len()
-            && rest[..w.len()].eq_ignore_ascii_case(w.as_bytes())
-            && matches!(rest.get(w.len()), None | Some(b' ' | b'\r' | b'\n'))
-    })
+    ["OK", "NO", "BAD", "BYE", "PREAUTH", "CAPABILITY"]
+        .iter()
+        .any(|w| {
+            rest.len() >= w.len()
+                && rest[..w.len()].eq_ignore_ascii_case(w.as_bytes())
+                && matches!(rest.get(w.len()), None | Some(b' ' | b'\r' | b'\n'))
+        })
 }
 /// Where the literal announced at the end of `line` begins (its `{` or
 /// `~{`) and how many bytes it has.
 fn announced_literal(line: &[u8]) -> Option<(usize, usize)> {
-    let body = line.strip_suffix(b"\r\n").or_else(|| line.strip_suffix(b"\n"))?;
+    let body = line
+        .strip_suffix(b"\r\n")
+        .or_else(|| line.strip_suffix(b"\n"))?;
     let body = body.strip_suffix(b"}")?;
     let open = body.iter().rposition(|b| *b == b'{')?;
     let digits = &body[open + 1..];
@@ -286,7 +293,11 @@ fn announced_literal(line: &[u8]) -> Option<(usize, usize)> {
         return None;
     }
     let n = std::str::from_utf8(digits).ok()?.parse().ok()?;
-    let start = if open > 0 && body[open - 1] == b'~' { open - 1 } else { open };
+    let start = if open > 0 && body[open - 1] == b'~' {
+        open - 1
+    } else {
+        open
+    };
     Some((start, n))
 }
 /// Whether a literal's bytes can be a quoted string: no line breaks or
@@ -364,7 +375,11 @@ impl Literals {
                 }
                 Part::Literal(bytes) | Part::Literal8(bytes) => {
                     // literal8 (RFC 3516 §4.1, RFC 6855 §4): `~{n}`.
-                    let tilde = if matches!(part, Part::Literal8(_)) { "~" } else { "" };
+                    let tilde = if matches!(part, Part::Literal8(_)) {
+                        "~"
+                    } else {
+                        ""
+                    };
                     let size = format!("{tilde}{{{}}}", bytes.len());
                     if first {
                         line.push_str(&size);
@@ -447,15 +462,20 @@ impl ImapStream {
                         // Its own literal, if it ends with one, is read
                         // whole before the next line.
                         if let Some(n) = trailing_literal(&line) {
-                            for _ in 0..n {
-                                let mut byte = [0u8];
-                                if self.read(&mut byte)? == 0 {
+                            // A piece at a time, not a read (and a lock) per byte.
+                            let mut left = n;
+                            let mut piece = [0u8; 8192];
+                            while left > 0 {
+                                let want = piece.len().min(left);
+                                let got = self.read(&mut piece[..want])?;
+                                if got == 0 {
                                     return Err(io::Error::new(
                                         io::ErrorKind::UnexpectedEof,
                                         t!("sync-stream-the-server-closed-the-connection-during"),
                                     ));
                                 }
-                                held.push(byte[0]);
+                                held.extend_from_slice(&piece[..got]);
+                                left -= got;
                             }
                         }
                         continue;
@@ -498,7 +518,9 @@ impl ImapStream {
 }
 /// `{n}` (or `{n+}`) ending a line: a literal of `n` bytes follows.
 fn trailing_literal(line: &[u8]) -> Option<usize> {
-    let line = line.strip_suffix(b"\r\n").or_else(|| line.strip_suffix(b"\n"))?;
+    let line = line
+        .strip_suffix(b"\r\n")
+        .or_else(|| line.strip_suffix(b"\n"))?;
     let line = line.strip_suffix(b"}")?;
     let open = line.iter().rposition(|b| *b == b'{')?;
     let digits = &line[open + 1..];
@@ -506,7 +528,9 @@ fn trailing_literal(line: &[u8]) -> Option<usize> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 fn invalid(e: impl std::fmt::Display) -> io::Error {
     io::Error::new(
@@ -555,13 +579,20 @@ impl Read for ImapStream {
         // (inside a message) only extends the time by one more budget,
         // still bounded by the byte limit.
         if read > 0 {
-            let mut seen = std::mem::take(&mut self.tail);
-            seen.extend_from_slice(&buf[..read]);
-            if contains(&seen, b"[INPROGRESS") {
+            const MARK: &[u8] = b"[INPROGRESS";
+            // One split between reads: the last read's end and this one's
+            // start; then this read itself, where it lies (not copied).
+            let mut seam = std::mem::take(&mut self.tail);
+            seam.extend_from_slice(&buf[..read.min(MARK.len() - 1)]);
+            if contains(&seam, MARK) || contains(&buf[..read], MARK) {
                 self.tls.get_mut().progressed();
             }
-            let keep = seen.len().min(b"[INPROGRESS".len() - 1);
-            self.tail = seen[seen.len() - keep..].to_vec();
+            let keep = seam.len().min(MARK.len() - 1);
+            self.tail = if read >= MARK.len() - 1 {
+                buf[read - (MARK.len() - 1)..read].to_vec()
+            } else {
+                seam[seam.len() - keep..].to_vec()
+            };
         }
         Ok(read)
     }
@@ -633,7 +664,12 @@ impl Write for ImapStream {
     fn flush(&mut self) -> io::Result<()> {
         self.tls.flush()?;
         // A command's line went: its literals follow as the server asks.
-        if !self.literals.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        if !self
+            .literals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
             self.send_literals()?;
         }
         Ok(())
@@ -726,9 +762,15 @@ mod tests {
         );
         // A literal that can't be a quoted string stands for the reply as
         // a refusal, before the command's own tagged reply.
-        let broken = framed(b"* NAMESPACE (({7}\r\nIN\r\nBOX \"/\")) NIL NIL\r\na1 OK done\r\n", 3);
+        let broken = framed(
+            b"* NAMESPACE (({7}\r\nIN\r\nBOX \"/\")) NIL NIL\r\na1 OK done\r\n",
+            3,
+        );
         let text = String::from_utf8(broken).unwrap();
-        assert!(text.starts_with("* NO [PICACHO-UNREADABLE NAMESPACE] "), "{text}");
+        assert!(
+            text.starts_with("* NO [PICACHO-UNREADABLE NAMESPACE] "),
+            "{text}"
+        );
         assert!(text.ends_with("\r\na1 OK done\r\n"), "{text}");
         assert_eq!(text.matches("\r\n").count(), 2, "{text}");
         let bytes = framed(b"* ID ({2}\r\n\xff\xfe NIL)\r\n", 1);
@@ -750,7 +792,8 @@ mod tests {
         }
         // A METADATA value with a line break stays a literal its own
         // parser reads; its quotable ones become quoted strings.
-        let metadata = b"* METADATA \"\" (/shared/comment {7}\r\nA\r\nnote /shared/admin {4}\r\nroot)\r\n";
+        let metadata =
+            b"* METADATA \"\" (/shared/comment {7}\r\nA\r\nnote /shared/admin {4}\r\nroot)\r\n";
         let once = framed(metadata, 2);
         assert_eq!(
             once,

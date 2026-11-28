@@ -370,7 +370,9 @@ fn generation_of(learned: &Learned) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     super::CATEGORIES.installed.hash(&mut h);
-    serde_json::to_string(learned).unwrap_or_default().hash(&mut h);
+    serde_json::to_string(learned)
+        .unwrap_or_default()
+        .hash(&mut h);
     h.finish().max(1)
 }
 
@@ -736,7 +738,10 @@ mod tests {
         // launch to the next (kept looks stay good), another once learning
         // changes, and back once it's forgotten.
         assert_eq!(forgot.generation, ai.generation);
-        assert_eq!(generation_of(&serde_json::from_str(&json).unwrap()), taught.generation);
+        assert_eq!(
+            generation_of(&serde_json::from_str(&json).unwrap()),
+            taught.generation
+        );
         assert!(
             (forgot.probabilities(&webinar(9))[Category::Updates as usize] - before).abs() < 1e-6
         );

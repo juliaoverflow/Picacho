@@ -72,13 +72,21 @@ impl Backend {
     /// The server calendars would use with `a` as their provider: where it
     /// is and how to sign in.
     fn mail_caldav(&self, a: &Account) -> Result<caldav::Server> {
-        let kind = MailProvider::of(a).with_context(|| t!("manage-dav-accounts-this-accounts-provider-doesnt-offer-calendars"))?;
+        let kind = MailProvider::of(a).with_context(|| {
+            t!("manage-dav-accounts-this-accounts-provider-doesnt-offer-calendars")
+        })?;
         Ok(match kind {
             MailProvider::Jmap => bail!("JMAP calendars are set up with connect_jmap_calendar."),
-            MailProvider::Graph => bail!("Exchange calendars are set up with connect_graph_calendar."),
+            MailProvider::Graph => {
+                bail!("Exchange calendars are set up with connect_graph_calendar.")
+            }
             MailProvider::Ews => bail!("Exchange calendars are set up with connect_ews_calendar."),
-            MailProvider::Google => bail!("Google calendars are set up with connect_google_calendar."),
-            MailProvider::Proton => bail!("Proton calendars are set up with connect_proton_calendar."),
+            MailProvider::Google => {
+                bail!("Google calendars are set up with connect_google_calendar.")
+            }
+            MailProvider::Proton => {
+                bail!("Proton calendars are set up with connect_proton_calendar.")
+            }
             MailProvider::Dav => caldav::Server {
                 url: mail_domain(a)?,
                 user: a.login().to_owned(),
@@ -90,13 +98,21 @@ impl Backend {
 
     /// As `mail_caldav`, for contacts.
     fn mail_carddav(&self, a: &Account) -> Result<carddav::Server> {
-        let kind = MailProvider::of(a).with_context(|| t!("manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts"))?;
+        let kind = MailProvider::of(a).with_context(|| {
+            t!("manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts")
+        })?;
         Ok(match kind {
             MailProvider::Jmap => bail!("JMAP contacts are set up with connect_jmap_contacts."),
-            MailProvider::Graph => bail!("Exchange contacts are set up with connect_graph_contacts."),
+            MailProvider::Graph => {
+                bail!("Exchange contacts are set up with connect_graph_contacts.")
+            }
             MailProvider::Ews => bail!("Exchange contacts are set up with connect_ews_contacts."),
-            MailProvider::Google => bail!("Google contacts are set up with connect_google_contacts."),
-            MailProvider::Proton => bail!("Proton contacts are set up with connect_proton_contacts."),
+            MailProvider::Google => {
+                bail!("Google contacts are set up with connect_google_contacts.")
+            }
+            MailProvider::Proton => {
+                bail!("Proton contacts are set up with connect_proton_contacts.")
+            }
             MailProvider::Dav => carddav::Server {
                 url: mail_domain(a)?,
                 user: a.login().to_owned(),
@@ -109,7 +125,12 @@ impl Backend {
     /// Google: asks, in the browser, for calendar or contacts access on top
     /// of mail, and keeps the token that covers both. Where it was already
     /// given, nothing is asked.
-    pub(super) fn grant_google(&self, a: &Account, scope: &str, cancel: Arc<AtomicBool>) -> Result<()> {
+    pub(super) fn grant_google(
+        &self,
+        a: &Account,
+        scope: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<()> {
         if self.granted(a, scope) {
             return Ok(());
         }
@@ -136,7 +157,11 @@ impl Backend {
     /// Uses mail account `a` as the calendar provider (see the module
     /// comment), signed in as it is. `cancel` stops Google's browser step.
     /// Within a calendar source (`add_calendar_source`), it is that one's.
-    pub fn use_mail_account_for_calendar(&self, a: &Account, cancel: Arc<AtomicBool>) -> Result<usize> {
+    pub fn use_mail_account_for_calendar(
+        &self,
+        a: &Account,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<usize> {
         match MailProvider::of(a) {
             Some(MailProvider::Jmap) => self.connect_jmap_calendar(a),
             Some(MailProvider::Graph) => self.connect_graph_calendar(a),
@@ -155,7 +180,11 @@ impl Backend {
     }
 
     /// As `use_mail_account_for_calendar`, for contacts.
-    pub fn use_mail_account_for_contacts(&self, a: &Account, cancel: Arc<AtomicBool>) -> Result<usize> {
+    pub fn use_mail_account_for_contacts(
+        &self,
+        a: &Account,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<usize> {
         match MailProvider::of(a) {
             Some(MailProvider::Jmap) => self.connect_jmap_contacts(a),
             Some(MailProvider::Graph) => self.connect_graph_contacts(a),
@@ -176,12 +205,14 @@ impl Backend {
     /// The mail account the first calendar source signs in with, if it
     /// shares one's.
     pub fn calendar_mail_account(&self) -> Option<String> {
-        self.primary_calendar_server().and_then(|s| s.account().map(str::to_owned))
+        self.primary_calendar_server()
+            .and_then(|s| s.account().map(str::to_owned))
     }
     /// The mail account the first contacts source signs in with, if it
     /// shares one's.
     pub fn contacts_mail_account(&self) -> Option<String> {
-        self.primary_contacts_server().and_then(|s| s.account().map(str::to_owned))
+        self.primary_contacts_server()
+            .and_then(|s| s.account().map(str::to_owned))
     }
 }
 
@@ -215,17 +246,32 @@ mod tests {
     /// What each kind of mail account can provide.
     #[test]
     fn mail_accounts_offer_what_their_provider_serves() {
-        assert_eq!(MailProvider::of(&account(Provider::Jmap)), Some(MailProvider::Jmap));
-        let gmail = Account { oauth: true, ..account(Provider::Gmail) };
+        assert_eq!(
+            MailProvider::of(&account(Provider::Jmap)),
+            Some(MailProvider::Jmap)
+        );
+        let gmail = Account {
+            oauth: true,
+            ..account(Provider::Gmail)
+        };
         assert_eq!(MailProvider::of(&gmail), Some(MailProvider::Google));
-        assert_eq!(MailProvider::of(&account(Provider::Imap)), Some(MailProvider::Dav));
+        assert_eq!(
+            MailProvider::of(&account(Provider::Imap)),
+            Some(MailProvider::Dav)
+        );
         // Proton without Bridge: Proton Calendar and Contacts. Outlook over
         // IMAP has neither (Microsoft Graph has both).
         assert_eq!(MailProvider::of(&account(Provider::Outlook)), None);
-        assert_eq!(MailProvider::of(&account(Provider::Proton)), Some(MailProvider::Proton));
+        assert_eq!(
+            MailProvider::of(&account(Provider::Proton)),
+            Some(MailProvider::Proton)
+        );
         // An organization's sign-in or a Kerberos ticket has no password
         // a DAV server would take.
-        let kerberos = Account { kerberos: true, ..account(Provider::Imap) };
+        let kerberos = Account {
+            kerberos: true,
+            ..account(Provider::Imap)
+        };
         assert_eq!(MailProvider::of(&kerberos), None);
     }
 
@@ -234,14 +280,26 @@ mod tests {
     /// have APIs of their own (`connect_google_calendar`…), not DAV.
     #[test]
     fn servers_from_mail_accounts_name_them_and_how_to_sign_in() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-dav-accounts-{}", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("picacho-dav-accounts-{}", uuid::Uuid::new_v4()));
         let b = Backend::new(Arc::new(Store::open(&path)?));
-        let gmail = Account { oauth: true, id: "g".into(), ..account(Provider::Gmail) };
+        let gmail = Account {
+            oauth: true,
+            id: "g".into(),
+            ..account(Provider::Gmail)
+        };
         assert!(b.mail_caldav(&gmail).is_err() && b.mail_carddav(&gmail).is_err());
         assert!(b.mail_caldav(&account(Provider::Proton)).is_err());
-        let imap = Account { id: "i".into(), username: "ana".into(), ..account(Provider::Imap) };
+        let imap = Account {
+            id: "i".into(),
+            username: "ana".into(),
+            ..account(Provider::Imap)
+        };
         let cal = b.mail_caldav(&imap)?;
-        assert_eq!((cal.url.as_str(), cal.user.as_str(), cal.bearer), ("example.org", "ana", false));
+        assert_eq!(
+            (cal.url.as_str(), cal.user.as_str(), cal.bearer),
+            ("example.org", "ana", false)
+        );
         assert!(b.mail_caldav(&account(Provider::Outlook)).is_err());
         std::fs::remove_dir_all(path)?;
         Ok(())
@@ -253,19 +311,38 @@ mod tests {
     /// own server setting stays apart from the account's mail.
     #[test]
     fn shared_sign_ins_follow_the_mail_account() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("picacho-dav-accounts-{}", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("picacho-dav-accounts-{}", uuid::Uuid::new_v4()));
         let mut b = Backend::new(Arc::new(Store::open(&path)?));
-        let imap = Account { id: "i".into(), ..account(Provider::Imap) };
+        let imap = Account {
+            id: "i".into(),
+            ..account(Provider::Imap)
+        };
         b.store.save_account(&imap)?;
-        b.test_secret = Some(Secret { password: "mail-password".into(), ..Default::default() });
+        b.test_secret = Some(Secret {
+            password: "mail-password".into(),
+            ..Default::default()
+        });
         assert_eq!(b.mail_account_secret("i")?, "mail-password");
-        let server = caldav::Server { mail_account: "i".into(), ..b.mail_caldav(&imap)? };
-        b.store.set_preference("calendar_server", &serde_json::to_string(&server)?)?;
+        let server = caldav::Server {
+            mail_account: "i".into(),
+            ..b.mail_caldav(&imap)?
+        };
+        b.store
+            .set_preference("calendar_server", &serde_json::to_string(&server)?)?;
         assert_eq!(b.calendar_mail_account().as_deref(), Some("i"));
         // A token is what an OAuth account's calendars sign in with.
-        let gmail = Account { id: "g".into(), oauth: true, ..account(Provider::Gmail) };
+        let gmail = Account {
+            id: "g".into(),
+            oauth: true,
+            ..account(Provider::Gmail)
+        };
         b.store.save_account(&gmail)?;
-        b.test_secret = Some(Secret { access_token: "token".into(), password: "x".into(), ..Default::default() });
+        b.test_secret = Some(Secret {
+            access_token: "token".into(),
+            password: "x".into(),
+            ..Default::default()
+        });
         assert_eq!(b.mail_account_secret("g")?, "token");
         let err = b.mail_account_secret("gone").unwrap_err();
         assert!(format!("{err:#}").contains("Choose another"), "{err:#}");

@@ -393,7 +393,11 @@ fn pasting_rich_text_offers_the_other_formatting(cx: &mut TestAppContext) {
     };
     let text = |cx: &mut VisualTestContext| {
         composer.read_with(cx, |c, cx| {
-            if c.draft.formatted { c.rich.read(cx).plain() } else { c.body.read(cx).value().to_string() }
+            if c.draft.formatted {
+                c.rich.read(cx).plain()
+            } else {
+                c.body.read(cx).value().to_string()
+            }
         })
     };
     let html = |cx: &mut VisualTestContext| composer.read_with(cx, |c, cx| c.rich.read(cx).html());
@@ -440,7 +444,11 @@ fn pasting_rich_text_offers_the_other_formatting(cx: &mut TestAppContext) {
     composer.update_in(cx, |c, w, cx| c.swap_paste(w, cx));
     cx.run_until_parked();
     assert!(!formatted(cx));
-    assert!(text(cx).starts_with("bold") && !text(cx).contains("**"), "{}", text(cx));
+    assert!(
+        text(cx).starts_with("bold") && !text(cx).contains("**"),
+        "{}",
+        text(cx)
+    );
     assert_eq!(label(cx), Some("Paste with formatting"));
 }
 
@@ -476,14 +484,23 @@ fn formatted_drafts_are_edited_as_they_look(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("rich-editor").is_some());
     let d = composer.update(cx, |c, cx| c.snapshot(cx));
     assert!(d.formatted);
-    assert_eq!(d.html, "<div>Hello <b>world</b></div><ul><li>first</li></ul>", "{}", d.html);
+    assert_eq!(
+        d.html, "<div>Hello <b>world</b></div><ul><li>first</li></ul>",
+        "{}",
+        d.html
+    );
     assert_eq!(d.body, "Hello world\n- first");
     // Undone, the list goes.
-    composer.update_in(cx, |c, w, cx| c.rich.update(cx, |r, cx| r.undo(Some(w), cx)));
+    composer.update_in(cx, |c, w, cx| {
+        c.rich.update(cx, |r, cx| r.undo(Some(w), cx))
+    });
     let d = composer.update(cx, |c, cx| c.snapshot(cx));
     assert_eq!(d.html, "<div>Hello <b>world</b></div><div>first</div>");
     composer.update_in(cx, |c, w, cx| c.set_formatted(false, w, cx));
-    assert_eq!(composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string()), "Hello world\nfirst");
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string()),
+        "Hello world\nfirst"
+    );
     composer.update_in(cx, |c, w, cx| c.set_formatted(true, w, cx));
     let d = composer.update(cx, |c, cx| c.snapshot(cx));
     assert_eq!(d.html, "<div>Hello <b>world</b></div><div>first</div>");
@@ -506,20 +523,36 @@ fn delivery_report_and_time_limit_options_are_in_settings(cx: &mut TestAppContex
     let work = view.read_with(cx, |this, _| this.accounts[0].id.clone());
     act(&view, Action::AccountSettings(work.clone()), cx);
     frame(cx);
-    let selector = |name: &str| -> &'static str { Box::leak(format!("{name}-{work}").into_boxed_str()) };
+    let selector =
+        |name: &str| -> &'static str { Box::leak(format!("{name}-{work}").into_boxed_str()) };
     assert!(cx.debug_bounds(selector("dsn-failure")).is_none());
     assert!(cx.debug_bounds(selector("deliver-by-trace")).is_none());
     act(&view, Action::ToggleDeliveryReceipts(work.clone()), cx);
     act(&view, Action::SetDeliverWithin(work.clone(), 4), cx);
     frame(cx);
-    for name in ["dsn-success", "dsn-failure", "dsn-delay", "dsn-full", "deliver-by-trace"] {
+    for name in [
+        "dsn-success",
+        "dsn-failure",
+        "dsn-delay",
+        "dsn-full",
+        "deliver-by-trace",
+    ] {
         assert!(cx.debug_bounds(selector(name)).is_some(), "{name}");
     }
     act(&view, Action::SetDsn(work.clone(), DsnChange::Success), cx);
-    act(&view, Action::SetDsn(work.clone(), DsnChange::ReturnFull), cx);
+    act(
+        &view,
+        Action::SetDsn(work.clone(), DsnChange::ReturnFull),
+        cx,
+    );
     act(&view, Action::SetDeliverLateNotify(work.clone(), true), cx);
     act(&view, Action::ToggleDeliverByTrace(work.clone()), cx);
-    let saved = store.accounts().unwrap().into_iter().find(|a| a.id == work).unwrap();
+    let saved = store
+        .accounts()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == work)
+        .unwrap();
     assert!(!saved.dsn.success && saved.dsn.failure && saved.dsn.delay && saved.dsn.return_full);
     assert!(saved.deliver_late_notify && saved.deliver_by_trace);
 }
@@ -565,13 +598,18 @@ fn the_formatted_editor_takes_typing_and_keys(cx: &mut TestAppContext) {
     frame(cx);
     assert_eq!(html(cx), "<div>Hello<b>world</b></div>");
     // A list: Enter on an empty item ends it.
-    composer.update_in(cx, |c, w, cx| c.prefix_lines(super::composer::Lines::Bullets, w, cx));
+    composer.update_in(cx, |c, w, cx| {
+        c.prefix_lines(super::composer::Lines::Bullets, w, cx)
+    });
     cx.simulate_keystrokes("end enter");
     cx.simulate_input("two");
     cx.simulate_keystrokes("enter enter");
     cx.simulate_input("after");
     frame(cx);
-    assert_eq!(html(cx), "<ul><li>Hello<b>world</b></li><li><b>two</b></li></ul><div><b>after</b></div>");
+    assert_eq!(
+        html(cx),
+        "<ul><li>Hello<b>world</b></li><li><b>two</b></li></ul><div><b>after</b></div>"
+    );
     // The input method's view of the text: blocks a line apart.
     let text = composer.update_in(cx, |c, w, cx| {
         c.rich.update(cx, |r, cx| {
@@ -583,12 +621,19 @@ fn the_formatted_editor_takes_typing_and_keys(cx: &mut TestAppContext) {
     // Up and down go from line to line, across lists and paragraphs.
     composer.update_in(cx, |c, w, cx| {
         c.rich.update(cx, |r, cx| {
-            r.set_doc(crate::manage::richtext::html::parse("<p>one</p><p>two</p><ul><li>three</li></ul>", false), cx);
+            r.set_doc(
+                crate::manage::richtext::html::parse(
+                    "<p>one</p><p>two</p><ul><li>three</li></ul>",
+                    false,
+                ),
+                cx,
+            );
             r.focus(w, cx);
         })
     });
     frame(cx);
-    let head = |cx: &mut VisualTestContext| composer.read_with(cx, |c, cx| c.rich.read(cx).sel.head.block);
+    let head =
+        |cx: &mut VisualTestContext| composer.read_with(cx, |c, cx| c.rich.read(cx).sel.head.block);
     cx.simulate_keystrokes("down");
     assert_eq!(head(cx), 1);
     cx.simulate_keystrokes("down");
@@ -621,7 +666,10 @@ fn pasted_pictures_are_placed_in_formatted_drafts(cx: &mut TestAppContext) {
         c.place_pictures(std::slice::from_ref(&picture), w, cx);
     });
     let html = composer.read_with(cx, |c, cx| c.rich.read(cx).html());
-    assert_eq!(html, "<div><img src=\"file:Pasted image (2).png\" alt=\"Pasted image (2)\"></div>");
+    assert_eq!(
+        html,
+        "<div><img src=\"file:Pasted image (2).png\" alt=\"Pasted image (2)\"></div>"
+    );
 }
 
 /// An encrypted message whose subject was hidden (RFC 9788 §5.2.1): its
@@ -630,7 +678,11 @@ const SEALED: &[u8] = b"From: Ana <ana@example.org>\r\nTo: qa@example.com\r\nSub
 
 /// A message `SEALED` stands for, read as decrypted: its real subject and
 /// text, as the reader keeps them.
-fn sealed_message(view: &Entity<MailApp>, store: &crate::manage::store::Store, cx: &mut VisualTestContext) -> String {
+fn sealed_message(
+    view: &Entity<MailApp>,
+    store: &crate::manage::store::Store,
+    cx: &mut VisualTestContext,
+) -> String {
     view.update(cx, |this, _| {
         let m = &mut this.messages[2];
         m.message_id = "<sealed@example.org>".into();
@@ -666,14 +718,20 @@ fn replies_to_encrypted_mail_start_encrypted_with_the_subject_hidden(cx: &mut Te
     act(&view, Action::Forward, cx);
     view.read_with(cx, |this, cx| {
         let draft = &this.composers.last().unwrap().read(cx).draft;
-        assert!(draft.encrypt && draft.encrypt_subject && draft.forwarding, "{draft:?}");
+        assert!(
+            draft.encrypt && draft.encrypt_subject && draft.forwarding,
+            "{draft:?}"
+        );
     });
     let plain = view.read_with(cx, |this, _| this.messages[3].id.clone());
     act(&view, Action::Select(plain), cx);
     act(&view, Action::Reply(false), cx);
     view.read_with(cx, |this, cx| {
         let draft = &this.composers.last().unwrap().read(cx).draft;
-        assert!(!draft.encrypt && !draft.encrypt_subject, "unchanged: {draft:?}");
+        assert!(
+            !draft.encrypt && !draft.encrypt_subject,
+            "unchanged: {draft:?}"
+        );
     });
 }
 
@@ -698,7 +756,11 @@ fn unencrypted_replies_to_encrypted_mail_leave_out_its_text_and_subject(cx: &mut
     composer.read_with(cx, |c, _| {
         assert_eq!(c.draft.subject, "...");
         assert!(c.draft.body.starts_with("Sounds good."), "{}", c.draft.body);
-        assert!(!c.draft.body.contains("Meet at noon") && !c.draft.body.contains("> "), "{}", c.draft.body);
+        assert!(
+            !c.draft.body.contains("Meet at noon") && !c.draft.body.contains("> "),
+            "{}",
+            c.draft.body
+        );
         assert!(!c.draft.encrypt);
     });
     // Kept encrypted, nothing is asked or changed.
@@ -710,7 +772,10 @@ fn unencrypted_replies_to_encrypted_mail_leave_out_its_text_and_subject(cx: &mut
 }
 
 /// A formatted composer showing `html`, its editor focused.
-fn rich_composer<'a>(html: &str, cx: &'a mut TestAppContext) -> (Entity<Composer>, &'a mut VisualTestContext) {
+fn rich_composer<'a>(
+    html: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Composer>, &'a mut VisualTestContext) {
     let (view, cx, _) = two_accounts(cx);
     cx.update(|_, cx| {
         let bindings = app_bindings(cx);
@@ -738,13 +803,19 @@ fn rich_html(composer: &Entity<Composer>, cx: &mut VisualTestContext) -> String 
 /// moves down into the next row's cell below.
 #[gpui::test]
 fn tables_are_laid_out_as_tables(cx: &mut TestAppContext) {
-    let (composer, cx) = rich_composer("<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table><p>after</p>", cx);
+    let (composer, cx) = rich_composer(
+        "<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table><p>after</p>",
+        cx,
+    );
     let rects = composer.read_with(cx, |c, cx| c.rich.read(cx).block_rects());
     assert_eq!(rects.len(), 5);
     let (a, b, c, d, after) = (rects[0], rects[1], rects[2], rects[3], rects[4]);
     assert!(b.left() > a.right() - px(1.), "B beside A: {a:?} {b:?}");
     assert_eq!(a.top(), b.top());
-    assert!(c.top() >= a.bottom() && (c.left() - a.left()).abs() < px(1.), "C below A: {a:?} {c:?}");
+    assert!(
+        c.top() >= a.bottom() && (c.left() - a.left()).abs() < px(1.),
+        "C below A: {a:?} {c:?}"
+    );
     assert!(d.left() > c.right() - px(1.) && d.top() == c.top());
     assert!(after.top() >= d.bottom());
     // Down from B goes to D, the cell below it.
@@ -758,22 +829,36 @@ fn tables_are_laid_out_as_tables(cx: &mut TestAppContext) {
     });
     frame(cx);
     cx.simulate_keystrokes("down");
-    assert_eq!(composer.read_with(cx, |c, cx| c.rich.read(cx).sel.head.block), 3);
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.rich.read(cx).sel.head.block),
+        3
+    );
 }
 
 /// A small picture sits in the line of text, between the words around it;
 /// selected, its grip resizes it, keeping its shape, as one undoable step.
 #[gpui::test]
 fn pictures_flow_with_the_text_and_resize_by_their_grip(cx: &mut TestAppContext) {
-    let (composer, cx) = rich_composer("<div>before <img src=\"https://e.com/x.png\" alt=\"x\" width=\"40\" height=\"20\"> after</div>", cx);
+    let (composer, cx) = rich_composer(
+        "<div>before <img src=\"https://e.com/x.png\" alt=\"x\" width=\"40\" height=\"20\"> after</div>",
+        cx,
+    );
     let caret = |at: usize, cx: &mut VisualTestContext| {
-        composer.read_with(cx, |c, cx| c.rich.read(cx).caret_rect(crate::manage::richtext::Pos::new(0, at)).unwrap())
+        composer.read_with(cx, |c, cx| {
+            c.rich
+                .read(cx)
+                .caret_rect(crate::manage::richtext::Pos::new(0, at))
+                .unwrap()
+        })
     };
     let picture = composer.read_with(cx, |c, cx| c.rich.read(cx).picture_rects())[0];
     assert_eq!(picture.size, size(px(40.), px(20.)));
     let text_end = composer.read_with(cx, |c, cx| c.rich.read(cx).doc.block(0).len());
     let (start, end) = (caret(0, cx), caret(text_end, cx));
-    assert!(picture.left() > start.left() && picture.right() < end.right(), "in the line: {picture:?}");
+    assert!(
+        picture.left() > start.left() && picture.right() < end.right(),
+        "in the line: {picture:?}"
+    );
     assert!((start.bottom() - end.bottom()).abs() < px(1.), "one line");
     // A click selects it; its grip, dragged, makes it bigger.
     cx.simulate_click(picture.center(), Modifiers::none());
@@ -781,15 +866,25 @@ fn pictures_flow_with_the_text_and_resize_by_their_grip(cx: &mut TestAppContext)
     assert!(composer.read_with(cx, |c, cx| !c.rich.read(cx).sel.is_empty()));
     let grip = picture.bottom_right();
     cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(grip + point(px(40.), px(0.)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        grip + point(px(40.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
     frame(cx);
     let live = composer.read_with(cx, |c, cx| c.rich.read(cx).picture_rects())[0];
     assert_eq!(live.size.width, px(80.));
-    cx.simulate_mouse_up(grip + point(px(40.), px(0.)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(
+        grip + point(px(40.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
     frame(cx);
     let html = rich_html(&composer, cx);
     assert!(html.contains("width=\"80\" height=\"40\""), "{html}");
-    composer.update_in(cx, |c, w, cx| c.rich.update(cx, |r, cx| r.undo(Some(w), cx)));
+    composer.update_in(cx, |c, w, cx| {
+        c.rich.update(cx, |r, cx| r.undo(Some(w), cx))
+    });
     assert!(rich_html(&composer, cx).contains("width=\"40\" height=\"20\""));
 }
 
@@ -798,7 +893,12 @@ fn pictures_flow_with_the_text_and_resize_by_their_grip(cx: &mut TestAppContext)
 #[gpui::test]
 fn misspelled_words_offer_spellings(cx: &mut TestAppContext) {
     let (composer, cx) = rich_composer("<div>Say helo now</div>", cx);
-    let at = composer.read_with(cx, |c, cx| c.rich.read(cx).caret_rect(crate::manage::richtext::Pos::new(0, 6)).unwrap());
+    let at = composer.read_with(cx, |c, cx| {
+        c.rich
+            .read(cx)
+            .caret_rect(crate::manage::richtext::Pos::new(0, 6))
+            .unwrap()
+    });
     cx.simulate_mouse_down(at.center(), MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at.center(), MouseButton::Right, Modifiers::none());
     frame(cx);
@@ -821,9 +921,20 @@ fn misspelled_words_offer_spellings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_press_selects_a_word(cx: &mut TestAppContext) {
     let (composer, cx) = rich_composer("<div>one two three</div>", cx);
-    let at = composer.read_with(cx, |c, cx| c.rich.read(cx).caret_rect(crate::manage::richtext::Pos::new(0, 5)).unwrap()).center();
+    let at = composer
+        .read_with(cx, |c, cx| {
+            c.rich
+                .read(cx)
+                .caret_rect(crate::manage::richtext::Pos::new(0, 5))
+                .unwrap()
+        })
+        .center();
     for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
-        cx.simulate_event(gpui::LongPressEvent { phase, start_position: at, position: at });
+        cx.simulate_event(gpui::LongPressEvent {
+            phase,
+            start_position: at,
+            position: at,
+        });
     }
     frame(cx);
     composer.read_with(cx, |c, cx| {
@@ -835,15 +946,31 @@ fn a_long_press_selects_a_word(cx: &mut TestAppContext) {
     // The end's handle, dragged, takes the selection on to "three".
     let (end_caret, three) = composer.read_with(cx, |c, cx| {
         let r = c.rich.read(cx);
-        (r.caret_rect(r.sel.end()).unwrap(), r.caret_rect(crate::manage::richtext::Pos::new(0, 13)).unwrap())
+        (
+            r.caret_rect(r.sel.end()).unwrap(),
+            r.caret_rect(crate::manage::richtext::Pos::new(0, 13))
+                .unwrap(),
+        )
     });
-    let grab = gpui_base::TouchHandle::hit_bounds(gpui_base::SelectionEdge::End, end_caret).center();
+    let grab =
+        gpui_base::TouchHandle::hit_bounds(gpui_base::SelectionEdge::End, end_caret).center();
     let to = point(three.center().x, grab.y);
-    for (phase, position) in [(gpui::TouchPhase::Started, grab), (gpui::TouchPhase::Moved, to), (gpui::TouchPhase::Ended, to)] {
-        cx.simulate_event(gpui::TouchDragEvent { phase, start_position: grab, position });
+    for (phase, position) in [
+        (gpui::TouchPhase::Started, grab),
+        (gpui::TouchPhase::Moved, to),
+        (gpui::TouchPhase::Ended, to),
+    ] {
+        cx.simulate_event(gpui::TouchDragEvent {
+            phase,
+            start_position: grab,
+            position,
+        });
     }
     frame(cx);
-    assert_eq!(composer.read_with(cx, |c, cx| c.rich.read(cx).selected_text()), "two three");
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.rich.read(cx).selected_text()),
+        "two three"
+    );
 }
 
 /// Dragging a selection past the bottom scrolls on, the selection
@@ -887,7 +1014,10 @@ fn copies_for_other_apps_carry_their_pictures(cx: &mut TestAppContext) {
             r.shared_html()
         })
     });
-    assert!(shared.contains("src=\"data:image/png;base64,iVBORy1kb3Q=\""), "{shared}");
+    assert!(
+        shared.contains("src=\"data:image/png;base64,iVBORy1kb3Q=\""),
+        "{shared}"
+    );
     assert!(!shared.contains("file:"), "{shared}");
     std::fs::remove_dir_all(dir).unwrap();
 }

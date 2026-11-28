@@ -32,7 +32,8 @@ impl Rows {
         self
     }
     pub(super) fn rows<E: IntoElement>(mut self, rows: impl IntoIterator<Item = E>) -> Self {
-        self.0.extend(rows.into_iter().map(IntoElement::into_any_element));
+        self.0
+            .extend(rows.into_iter().map(IntoElement::into_any_element));
         self
     }
 }
@@ -48,68 +49,75 @@ impl MailApp {
     ) -> Div {
         let c = self.colors();
         let phone = self.mobile.on;
-        let track = div()
-            .id(SharedString::from(format!("{id}-track")))
-            .role(Role::RadioGroup)
-            .w_full()
-            .min_w_0()
-            .p(px(3.))
-            .flex()
-            // A phone keeps the choices on one line, scrolling sideways
-            // when they don't fit, rather than dropping some to a new line.
-            .when(!phone, |d| d.flex_wrap())
-            .when(phone, |d| d.overflow_x_scroll())
-            .gap(px(3.))
-            .rounded(px(10.))
-            .bg(rgb(c.bg))
-            .border_1()
-            .border_color(rgb(c.border))
-            .children(
-                options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (label, action, active))| {
-                        let selector = format!("{id}-{i}");
-                        div()
-                            .id(SharedString::from(selector.clone()))
-                            .debug_selector(move || selector)
-                            .role(Role::RadioButton)
-                            .aria_label(label.clone())
-                            .aria_selected(active)
-                            .aria_toggled(if active { Toggled::True } else { Toggled::False })
-                            .aria_position_in_set(i + 1)
-                            .focusable()
-                            .tab_stop(true)
-                            .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
-                            .flex_1()
-                            .when(!phone, |d| d.min_w(px(76.)).h(px(28.)).text_size(px(12.)))
-                            // Each choice keeps its whole label; they share
-                            // what room is left.
-                            .when(phone, |d| {
-                                d.flex_shrink_0().h(px(36.)).px_3().text_size(px(14.)).whitespace_nowrap()
-                            })
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .when(active, |d| {
-                                d.bg(rgb(c.raised)).text_color(rgb(c.text)).shadow_sm()
-                            })
-                            .when(!active, |d| {
-                                d.text_color(rgb(c.muted))
-                                    .hover(move |s| s.text_color(rgb(c.text)))
-                            })
-                            .child(label)
-                            .on_click(
-                                cx.listener(move |this, _, w, cx| {
+        let track =
+            div()
+                .id(SharedString::from(format!("{id}-track")))
+                .role(Role::RadioGroup)
+                .w_full()
+                .min_w_0()
+                .p(px(3.))
+                .flex()
+                // A phone keeps the choices on one line, scrolling sideways
+                // when they don't fit, rather than dropping some to a new line.
+                .when(!phone, |d| d.flex_wrap())
+                .when(phone, |d| d.overflow_x_scroll())
+                .gap(px(3.))
+                .rounded(px(10.))
+                .bg(rgb(c.bg))
+                .border_1()
+                .border_color(rgb(c.border))
+                .children(
+                    options
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (label, action, active))| {
+                            let selector = format!("{id}-{i}");
+                            div()
+                                .id(SharedString::from(selector.clone()))
+                                .debug_selector(move || selector)
+                                .role(Role::RadioButton)
+                                .aria_label(label.clone())
+                                .aria_selected(active)
+                                .aria_toggled(if active {
+                                    Toggled::True
+                                } else {
+                                    Toggled::False
+                                })
+                                .aria_position_in_set(i + 1)
+                                .focusable()
+                                .tab_stop(true)
+                                .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                                .flex_1()
+                                .when(!phone, |d| d.min_w(px(76.)).h(px(28.)).text_size(px(12.)))
+                                // Each choice keeps its whole label; they share
+                                // what room is left.
+                                .when(phone, |d| {
+                                    d.flex_shrink_0()
+                                        .h(px(36.))
+                                        .px_3()
+                                        .text_size(px(14.))
+                                        .whitespace_nowrap()
+                                })
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(7.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .when(active, |d| {
+                                    d.bg(rgb(c.raised)).text_color(rgb(c.text)).shadow_sm()
+                                })
+                                .when(!active, |d| {
+                                    d.text_color(rgb(c.muted))
+                                        .hover(move |s| s.text_color(rgb(c.text)))
+                                })
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, w, cx| {
                                     this.handle(action.clone(), w, cx)
-                                }),
-                            )
-                    }),
-            );
+                                }))
+                        }),
+                );
         div().w_full().min_w_0().child(track)
     }
     pub(super) fn switch(
@@ -185,11 +193,7 @@ impl MailApp {
             .items_center()
             .gap_x_4()
             .gap_y_2()
-            .child(
-                self.setting_label(title, caption)
-                    .flex_1()
-                    .min_w(px(180.)),
-            )
+            .child(self.setting_label(title, caption).flex_1().min_w(px(180.)))
             .child(div().flex_shrink_0().max_w_full().child(control))
     }
     /// A titled card of settings, a line between one and the next. Empty
@@ -251,7 +255,9 @@ impl MailApp {
                 let selector = id.clone();
                 self.switch(id, on, action, cx)
                     .aria_label(title.to_owned())
-                    .when(!caption.is_empty(), |s| s.aria_description(caption.to_owned()))
+                    .when(!caption.is_empty(), |s| {
+                        s.aria_description(caption.to_owned())
+                    })
                     .debug_selector(move || selector)
             })
     }
@@ -261,9 +267,15 @@ impl MailApp {
         let size = |kib: u64| {
             let bytes = kib as f64 * 1024.0;
             if bytes >= 1024.0 * 1024.0 * 1024.0 {
-                t!("settings-gb", size = format!("{:.1}", bytes / (1024.0 * 1024.0 * 1024.0)))
+                t!(
+                    "settings-gb",
+                    size = format!("{:.1}", bytes / (1024.0 * 1024.0 * 1024.0))
+                )
             } else {
-                t!("settings-mb", size = format!("{:.0}", bytes / (1024.0 * 1024.0)))
+                t!(
+                    "settings-mb",
+                    size = format!("{:.0}", bytes / (1024.0 * 1024.0))
+                )
             }
         };
         let (text, share) = match self.quotas.get(&a.id) {
@@ -278,7 +290,12 @@ impl MailApp {
             Some(Some(q)) => {
                 let share = (q.used_kib as f64 / q.limit_kib as f64).clamp(0., 1.);
                 (
-                    t!("settings-of-used", used = size(q.used_kib), limit = size(q.limit_kib), percent = format!("{:.0}", share * 100.)),
+                    t!(
+                        "settings-of-used",
+                        used = size(q.used_kib),
+                        limit = size(q.limit_kib),
+                        percent = format!("{:.0}", share * 100.)
+                    ),
                     Some(share),
                 )
             }
@@ -537,7 +554,11 @@ impl MailApp {
         let page = if let Some(sub) = sub {
             (sub, &self.fwd_reverse_scroll, "reverse-page")
         } else {
-            (self.settings_body(cx), &self.settings_scroll, "settings-page")
+            (
+                self.settings_body(cx),
+                &self.settings_scroll,
+                "settings-page",
+            )
         };
         let (page, scroll, page_id) = page;
         div()
@@ -644,7 +665,13 @@ impl MailApp {
                     super::motion::Contrast::Standard,
                 ]
                 .into_iter()
-                .map(|c| (c.label().to_owned(), Action::SetContrast(c), self.contrast == c))
+                .map(|c| {
+                    (
+                        c.label().to_owned(),
+                        Action::SetContrast(c),
+                        self.contrast == c,
+                    )
+                })
                 .collect(),
                 cx,
             )
@@ -708,15 +735,19 @@ impl MailApp {
             )
             .debug_selector(|| "all-mail".into());
         self.settings_column()
-            .child(self.settings_group(
-                t!("settings-appearance"),
-                Rows::new()
-                    .row(self.setting_row(t!("settings-theme"), "", appearance.max_w(px(320.))))
-                    .row(self.setting(t!("settings-theme-color"), "", swatches))
-                    .row(self.setting_row(t!("settings-reduce-motion"), "", motion))
-                    .row(self.setting_row(t!("settings-contrast-in-emails"), "", contrast)),
-            ))
-            .when_some(language, |d, rows| d.child(self.settings_group(t!("settings-language"), rows)))
+            .child(
+                self.settings_group(
+                    t!("settings-appearance"),
+                    Rows::new()
+                        .row(self.setting_row(t!("settings-theme"), "", appearance.max_w(px(320.))))
+                        .row(self.setting(t!("settings-theme-color"), "", swatches))
+                        .row(self.setting_row(t!("settings-reduce-motion"), "", motion))
+                        .row(self.setting_row(t!("settings-contrast-in-emails"), "", contrast)),
+                ),
+            )
+            .when_some(language, |d, rows| {
+                d.child(self.settings_group(t!("settings-language"), rows))
+            })
             .child(self.settings_group(
                 t!("settings-mailboxes"),
                 Rows::new().row(self.toggle_row(
@@ -980,16 +1011,19 @@ impl MailApp {
         // through one, remote content isn't fetched unless the proxy refuses
         // the local network itself (`public_net::proxy_filters_egress`).
         let fixed = crate::sync::public_net::proxy_filters_egress_fixed();
-        let proxy = (crate::sync::public_net::proxy_configured() || self.proxy_blocks_local || fixed).then(|| {
-            self.switch(
-                "proxy-blocks-local".into(),
-                self.proxy_blocks_local || fixed,
-                Action::SetProxyBlocksLocalNetwork(!self.proxy_blocks_local),
-                cx,
-            )
-            .when(fixed, |d| d.opacity(0.6))
-            .debug_selector(|| "proxy-blocks-local".into())
-        });
+        let proxy = (crate::sync::public_net::proxy_configured()
+            || self.proxy_blocks_local
+            || fixed)
+            .then(|| {
+                self.switch(
+                    "proxy-blocks-local".into(),
+                    self.proxy_blocks_local || fixed,
+                    Action::SetProxyBlocksLocalNetwork(!self.proxy_blocks_local),
+                    cx,
+                )
+                .when(fixed, |d| d.opacity(0.6))
+                .debug_selector(|| "proxy-blocks-local".into())
+            });
         let mut rows = Rows::new()
             .row(self.toggle_row(t!("settings-render-html"), "", html))
             .row(self.setting_row(t!("settings-email-colors"), "", theme))
@@ -1013,10 +1047,10 @@ impl MailApp {
             .child(self.settings_group(
                 t!("settings-reading"),
                 rows.row(self.toggle_row(
-                        t!("settings-remove-tracking-from-links"),
-                        t!("settings-take-campaign-and-click-identifiers-such"),
-                        clean,
-                    )),
+                    t!("settings-remove-tracking-from-links"),
+                    t!("settings-take-campaign-and-click-identifiers-such"),
+                    clean,
+                )),
             ))
             // Phones warn before opening a link; desktops show its address
             // on hover instead.
@@ -1040,32 +1074,36 @@ impl MailApp {
         Rows::new()
             .row(self.toggle_row(t!("settings-warn-before-opening-links"), "", warn))
             .when(self.links.warn, |d| {
-                d.row(self.setting(
-                    t!("settings-trusted-sites"),
-                    if trusted.is_empty() {
-                        t!("settings-links-to-sites-you-trust-open")
-                    } else {
-                        ""
-                    },
-                    div().flex().flex_col().gap_2().children(trusted.iter().enumerate().map(
-                        |(i, site)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(icon_el("shield", 16., c.muted))
-                                .child(div().flex_1().min_w_0().truncate().child(site.clone()))
-                                .child(self.button(
-                                    format!("untrust-site-{i}"),
-                                    t!("settings-remove"),
-                                    "",
-                                    Action::UntrustSite(site.clone()),
-                                    false,
-                                    cx,
-                                ))
+                d.row(
+                    self.setting(
+                        t!("settings-trusted-sites"),
+                        if trusted.is_empty() {
+                            t!("settings-links-to-sites-you-trust-open")
+                        } else {
+                            ""
                         },
-                    )),
-                ))
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(trusted.iter().enumerate().map(|(i, site)| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(icon_el("shield", 16., c.muted))
+                                    .child(div().flex_1().min_w_0().truncate().child(site.clone()))
+                                    .child(self.button(
+                                        format!("untrust-site-{i}"),
+                                        t!("settings-remove"),
+                                        "",
+                                        Action::UntrustSite(site.clone()),
+                                        false,
+                                        cx,
+                                    ))
+                            })),
+                    ),
+                )
             })
     }
     pub(super) fn composing_page(&self, cx: &Context<Self>) -> AnyElement {
@@ -1157,7 +1195,13 @@ impl MailApp {
                 "image-size",
                 crate::manage::composing::ImageSize::ALL
                     .into_iter()
-                    .map(|size| (size.label().to_owned(), set(&|o| o.image_size = size), o.image_size == size))
+                    .map(|size| {
+                        (
+                            size.label().to_owned(),
+                            set(&|o| o.image_size = size),
+                            o.image_size == size,
+                        )
+                    })
                     .collect(),
                 cx,
             )
@@ -1170,94 +1214,107 @@ impl MailApp {
         };
         let row = |title: &str, control: Stateful<Div>| self.toggle_row(title, "", control);
         self.settings_column()
-            .child(self.settings_group(
-                t!("settings-composing"),
-                Rows::new()
-                    .row(self.setting_row(t!("settings-replies"), "", replies))
-                    .row(self.setting_row(t!("settings-new-messages-open"), "", open_in))
-                    .row(self.setting_row(t!("settings-message-format"), "", format))
-                    .row(row(
-                        t!("settings-reply-to-everyone-by-default"),
-                        toggle("default-reply-all", o.default_reply_all, &|o| {
-                            o.default_reply_all = !o.default_reply_all
-                        }),
-                    ))
-                    .row(row(
-                        t!("settings-include-the-original-message"),
-                        toggle("quote-original", o.quote_original, &|o| {
-                            o.quote_original = !o.quote_original
-                        }),
-                    ))
-                    .row(row(
-                        t!("settings-paste-with-formatting"),
-                        toggle("paste-formatted", o.paste_formatted, &|o| {
-                            o.paste_formatted = !o.paste_formatted
-                        }),
-                    ))
-                    .row(row(
-                        t!("settings-check-spelling"),
-                        toggle("spellcheck", o.spellcheck, &|o| o.spellcheck = !o.spellcheck),
-                    ))
-                    .row(self.toggle_row(
-                        t!("settings-markdown-shortcuts"),
-                        t!("settings-markdown-shortcuts-caption"),
-                        toggle("markdown-shortcuts", o.markdown_shortcuts, &|o| {
-                            o.markdown_shortcuts = !o.markdown_shortcuts
-                        }),
-                    )),
-            ))
-            .child(self.settings_group(
-                t!("settings-sending"),
-                Rows::new()
-                    .row(self.setting_row(t!("settings-undo-send"), "", undo))
-                    .row(row(
-                        t!("settings-attachment-reminder"),
-                        toggle("attachment-reminder", o.attachment_reminder, &|o| {
-                            o.attachment_reminder = !o.attachment_reminder
-                        }),
-                    ))
-                    .row(row(
-                        t!("settings-missing-subject-warning"),
-                        toggle("empty-subject", o.warn_empty_subject, &|o| {
-                            o.warn_empty_subject = !o.warn_empty_subject
-                        }),
-                    ))
-                    .row(self.setting_row(t!("settings-send-pictures-at"), t!("settings-send-pictures-at-caption"), pictures)),
-            ))
+            .child(
+                self.settings_group(
+                    t!("settings-composing"),
+                    Rows::new()
+                        .row(self.setting_row(t!("settings-replies"), "", replies))
+                        .row(self.setting_row(t!("settings-new-messages-open"), "", open_in))
+                        .row(self.setting_row(t!("settings-message-format"), "", format))
+                        .row(row(
+                            t!("settings-reply-to-everyone-by-default"),
+                            toggle("default-reply-all", o.default_reply_all, &|o| {
+                                o.default_reply_all = !o.default_reply_all
+                            }),
+                        ))
+                        .row(row(
+                            t!("settings-include-the-original-message"),
+                            toggle("quote-original", o.quote_original, &|o| {
+                                o.quote_original = !o.quote_original
+                            }),
+                        ))
+                        .row(row(
+                            t!("settings-paste-with-formatting"),
+                            toggle("paste-formatted", o.paste_formatted, &|o| {
+                                o.paste_formatted = !o.paste_formatted
+                            }),
+                        ))
+                        .row(row(
+                            t!("settings-check-spelling"),
+                            toggle("spellcheck", o.spellcheck, &|o| {
+                                o.spellcheck = !o.spellcheck
+                            }),
+                        ))
+                        .row(self.toggle_row(
+                            t!("settings-markdown-shortcuts"),
+                            t!("settings-markdown-shortcuts-caption"),
+                            toggle("markdown-shortcuts", o.markdown_shortcuts, &|o| {
+                                o.markdown_shortcuts = !o.markdown_shortcuts
+                            }),
+                        )),
+                ),
+            )
+            .child(
+                self.settings_group(
+                    t!("settings-sending"),
+                    Rows::new()
+                        .row(self.setting_row(t!("settings-undo-send"), "", undo))
+                        .row(row(
+                            t!("settings-attachment-reminder"),
+                            toggle("attachment-reminder", o.attachment_reminder, &|o| {
+                                o.attachment_reminder = !o.attachment_reminder
+                            }),
+                        ))
+                        .row(row(
+                            t!("settings-missing-subject-warning"),
+                            toggle("empty-subject", o.warn_empty_subject, &|o| {
+                                o.warn_empty_subject = !o.warn_empty_subject
+                            }),
+                        ))
+                        .row(self.setting_row(
+                            t!("settings-send-pictures-at"),
+                            t!("settings-send-pictures-at-caption"),
+                            pictures,
+                        )),
+                ),
+            )
             .child(self.settings_group(t!("settings-large-attachments"), self.cloud_settings(cx)))
-            .child(self.settings_group(
-                t!("settings-signature"),
-                Rows::new()
-                    .row(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(self.signature_chooser(cx))
-                            .child(
-                                div()
-                                    .id("signature")
-                                    .debug_selector(|| "signature".into())
-                                    .h(px(110.))
-                                    .child(
-                                        textarea_field(Textarea::new(&self.signature_input), c, false)
+            .child(
+                self.settings_group(
+                    t!("settings-signature"),
+                    Rows::new()
+                        .row(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(self.signature_chooser(cx))
+                                .child(
+                                    div()
+                                        .id("signature")
+                                        .debug_selector(|| "signature".into())
+                                        .h(px(110.))
+                                        .child(
+                                            textarea_field(
+                                                Textarea::new(&self.signature_input),
+                                                c,
+                                                false,
+                                            )
                                             .h_full(),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(c.muted))
-                                    .child(t!("settings-markdown-bold-links-https-pictures-https")),
-                            ),
-                    )
-                    .row(row(
-                        t!("settings-sign-replies-and-forwards"),
-                        toggle("signature-replies", o.signature_on_replies, &|o| {
-                            o.signature_on_replies = !o.signature_on_replies
-                        }),
-                    )),
-            ))
+                                        ),
+                                )
+                                .child(div().text_size(px(12.)).text_color(rgb(c.muted)).child(
+                                    t!("settings-markdown-bold-links-https-pictures-https"),
+                                )),
+                        )
+                        .row(row(
+                            t!("settings-sign-replies-and-forwards"),
+                            toggle("signature-replies", o.signature_on_replies, &|o| {
+                                o.signature_on_replies = !o.signature_on_replies
+                            }),
+                        )),
+                ),
+            )
             .child(self.settings_group(t!("templates-templates"), self.templates_settings(cx)))
             .child(self.settings_group(t!("templates-snippets"), self.snippets_settings(cx)))
             .into_any_element()
@@ -1282,7 +1339,8 @@ impl MailApp {
                 .max_w_full()
                 .child(field(Input::new(input), c, false))
         };
-        let choices = |id: String, options: Vec<(String, Action, bool)>| self.segmented(&id, options, cx);
+        let choices =
+            |id: String, options: Vec<(String, Action, bool)>| self.segmented(&id, options, cx);
 
         // Its picture, name and address, with the picture changed from here.
         let header = div()
@@ -1329,7 +1387,11 @@ impl MailApp {
                             .child(if a.gmail_api() {
                                 format!("{} · {} · Gmail API · {auth}", a.email, a.service_label())
                             } else if a.graph() {
-                                format!("{} · {} · Microsoft Graph · {auth}", a.email, a.service_label())
+                                format!(
+                                    "{} · {} · Microsoft Graph · {auth}",
+                                    a.email,
+                                    a.service_label()
+                                )
                             } else {
                                 format!("{} · {} · {auth}", a.email, a.service_label())
                             }),
@@ -1365,26 +1427,40 @@ impl MailApp {
             })
             // Gmail and Outlook: their own API instead of IMAP, switched
             // with a sign-in in the browser.
-            .when(matches!(a.provider, Provider::Gmail | Provider::Outlook) && a.oauth && a.sso.is_none(), |rows| {
-                let (title, about) = if a.provider == Provider::Gmail {
-                    (t!("ui-use-the-gmail-api"), t!("settings-switching-signs-in-again"))
-                } else {
-                    (t!("ui-use-microsoft-graph"), t!("settings-switching-signs-in-again"))
-                };
-                rows.row(self.switch_setting(
-                    title,
-                    about,
-                    format!("api-{}", a.id),
-                    a.api,
-                    Action::ToggleApi(a.id.clone()),
-                    cx,
-                ))
-            })
+            .when(
+                matches!(a.provider, Provider::Gmail | Provider::Outlook)
+                    && a.oauth
+                    && a.sso.is_none(),
+                |rows| {
+                    let (title, about) = if a.provider == Provider::Gmail {
+                        (
+                            t!("ui-use-the-gmail-api"),
+                            t!("settings-switching-signs-in-again"),
+                        )
+                    } else {
+                        (
+                            t!("ui-use-microsoft-graph"),
+                            t!("settings-switching-signs-in-again"),
+                        )
+                    };
+                    rows.row(self.switch_setting(
+                        title,
+                        about,
+                        format!("api-{}", a.id),
+                        a.api,
+                        Action::ToggleApi(a.id.clone()),
+                        cx,
+                    ))
+                },
+            )
             .when_some(a.sso.as_ref(), |rows, sso| {
                 rows.row(
                     self.setting_label(
                         t!("settings-single-sign-on"),
-                        &t!("settings-signed-in-through-in-the-browser", issuer = sso.issuer),
+                        &t!(
+                            "settings-signed-in-through-in-the-browser",
+                            issuer = sso.issuer
+                        ),
                     )
                     .id(SharedString::from(format!("sso-{}", a.id)))
                     .debug_selector(|| "account-sso".into()),
@@ -1444,138 +1520,168 @@ impl MailApp {
                     },
                 ))
             })
-            .when(a.provider == Provider::Jmap && a.credentials_of.is_empty(), |rows| {
-                rows.row(self.jmap_shared_setting(a, cx))
-            });
+            .when(
+                a.provider == Provider::Jmap && a.credentials_of.is_empty(),
+                |rows| rows.row(self.jmap_shared_setting(a, cx)),
+            );
 
         // How much mail it keeps, and how often it checks.
         let mut sync_rows = Rows::new();
         if a.provider == Provider::Pop3 {
             sync_rows = sync_rows
-                .row(self.setting(
-                    t!("settings-remove-from-the-server"),
-                    "",
-                    choices(
-                        format!("pop-delete-{}", a.id),
-                        [
-                            (None, t!("settings-never")),
-                            (Some(0), t!("settings-after-download")),
-                            (Some(7), t!("settings-after-1-week")),
-                            (Some(30), t!("settings-after-1-month")),
-                        ]
-                        .into_iter()
-                        .map(|(days, label)| {
-                            (
-                                label.to_owned(),
-                                set(SyncSettings { pop_delete_after_days: days, ..sync }),
-                                sync.pop_delete_after_days == days,
-                            )
-                        })
-                        .collect(),
+                .row(
+                    self.setting(
+                        t!("settings-remove-from-the-server"),
+                        "",
+                        choices(
+                            format!("pop-delete-{}", a.id),
+                            [
+                                (None, t!("settings-never")),
+                                (Some(0), t!("settings-after-download")),
+                                (Some(7), t!("settings-after-1-week")),
+                                (Some(30), t!("settings-after-1-month")),
+                            ]
+                            .into_iter()
+                            .map(|(days, label)| {
+                                (
+                                    label.to_owned(),
+                                    set(SyncSettings {
+                                        pop_delete_after_days: days,
+                                        ..sync
+                                    }),
+                                    sync.pop_delete_after_days == days,
+                                )
+                            })
+                            .collect(),
+                        ),
                     ),
-                ))
+                )
                 .row(self.switch_setting(
                     t!("settings-delete-on-the-server-too"),
                     "",
                     format!("pop-delete-local-{}", a.id),
                     sync.pop_delete_with_local,
-                    set(SyncSettings { pop_delete_with_local: !sync.pop_delete_with_local, ..sync }),
+                    set(SyncSettings {
+                        pop_delete_with_local: !sync.pop_delete_with_local,
+                        ..sync
+                    }),
                     cx,
                 ));
         } else {
             sync_rows = sync_rows
-                .row(self.setting(
-                    t!("settings-keep-mail-from"),
-                    "",
-                    choices(
-                        format!("days-{}", a.id),
-                        [
-                            (14, t!("settings-2-weeks")),
-                            (30, t!("settings-1-month")),
-                            (90, t!("settings-3-months")),
-                            (365, t!("settings-1-year")),
-                            (0, t!("settings-all")),
-                        ]
-                        .into_iter()
-                        .map(|(days, label)| {
-                            (label.to_owned(), set(SyncSettings { days, ..sync }), sync.days == days)
-                        })
-                        .collect(),
+                .row(
+                    self.setting(
+                        t!("settings-keep-mail-from"),
+                        "",
+                        choices(
+                            format!("days-{}", a.id),
+                            [
+                                (14, t!("settings-2-weeks")),
+                                (30, t!("settings-1-month")),
+                                (90, t!("settings-3-months")),
+                                (365, t!("settings-1-year")),
+                                (0, t!("settings-all")),
+                            ]
+                            .into_iter()
+                            .map(|(days, label)| {
+                                (
+                                    label.to_owned(),
+                                    set(SyncSettings { days, ..sync }),
+                                    sync.days == days,
+                                )
+                            })
+                            .collect(),
+                        ),
                     ),
-                ))
-                .row(self.setting(
-                    t!("settings-download-for-offline-reading"),
-                    "",
-                    choices(
-                        format!("offline-{}", a.id),
-                        [
-                            (30, t!("settings-1-month")),
-                            (365, t!("settings-1-year")),
-                            (0, t!("settings-all")),
-                            (OFFLINE_WHEN_OPENED, t!("settings-when-opened")),
-                        ]
-                        .into_iter()
-                        .map(|(days, label)| {
-                            (
-                                label.to_owned(),
-                                set(SyncSettings { offline_days: days, ..sync }),
-                                sync.offline_days == days,
-                            )
-                        })
-                        .collect(),
+                )
+                .row(
+                    self.setting(
+                        t!("settings-download-for-offline-reading"),
+                        "",
+                        choices(
+                            format!("offline-{}", a.id),
+                            [
+                                (30, t!("settings-1-month")),
+                                (365, t!("settings-1-year")),
+                                (0, t!("settings-all")),
+                                (OFFLINE_WHEN_OPENED, t!("settings-when-opened")),
+                            ]
+                            .into_iter()
+                            .map(|(days, label)| {
+                                (
+                                    label.to_owned(),
+                                    set(SyncSettings {
+                                        offline_days: days,
+                                        ..sync
+                                    }),
+                                    sync.offline_days == days,
+                                )
+                            })
+                            .collect(),
+                        ),
                     ),
-                ));
+                );
         }
         sync_rows = sync_rows
-            .row(self.setting(
-                t!("settings-check-for-new-mail"),
-                "",
-                choices(
-                    format!("refresh-{}", a.id),
-                    [
-                        (1, t!("settings-1-min")),
-                        (5, t!("settings-5-min")),
-                        (15, t!("settings-15-min")),
-                        (30, t!("settings-30-min")),
-                        (60, t!("settings-1-hour")),
-                        (0, t!("settings-manually")),
-                    ]
-                    .into_iter()
-                    .map(|(minutes, label)| {
-                        (
-                            label.to_owned(),
-                            set(SyncSettings { refresh_minutes: minutes, ..sync }),
-                            sync.refresh_minutes == minutes,
-                        )
-                    })
-                    .collect(),
-                ),
-            ))
-            .when(a.provider == Provider::Proton, |rows| {
-                rows.row(self.setting(
-                    t!("settings-check-proton-for-changes"),
+            .row(
+                self.setting(
+                    t!("settings-check-for-new-mail"),
                     "",
                     choices(
-                        format!("proton-events-{}", a.id),
+                        format!("refresh-{}", a.id),
                         [
-                            (15, t!("settings-15-sec")),
-                            (30, t!("settings-30-sec")),
-                            (60, t!("settings-1-min")),
-                            (300, t!("settings-5-min")),
-                            (900, t!("settings-15-min")),
-                            (0, t!("settings-off")),
+                            (1, t!("settings-1-min")),
+                            (5, t!("settings-5-min")),
+                            (15, t!("settings-15-min")),
+                            (30, t!("settings-30-min")),
+                            (60, t!("settings-1-hour")),
+                            (0, t!("settings-manually")),
                         ]
                         .into_iter()
-                        .map(|(seconds, label)| {
+                        .map(|(minutes, label)| {
                             (
                                 label.to_owned(),
-                                set(SyncSettings { proton_events_seconds: seconds, ..sync }),
-                                sync.proton_events_seconds == seconds,
+                                set(SyncSettings {
+                                    refresh_minutes: minutes,
+                                    ..sync
+                                }),
+                                sync.refresh_minutes == minutes,
                             )
                         })
                         .collect(),
                     ),
-                ))
+                ),
+            )
+            .when(a.provider == Provider::Proton, |rows| {
+                rows.row(
+                    self.setting(
+                        t!("settings-check-proton-for-changes"),
+                        "",
+                        choices(
+                            format!("proton-events-{}", a.id),
+                            [
+                                (15, t!("settings-15-sec")),
+                                (30, t!("settings-30-sec")),
+                                (60, t!("settings-1-min")),
+                                (300, t!("settings-5-min")),
+                                (900, t!("settings-15-min")),
+                                (0, t!("settings-off")),
+                            ]
+                            .into_iter()
+                            .map(|(seconds, label)| {
+                                (
+                                    label.to_owned(),
+                                    set(SyncSettings {
+                                        proton_events_seconds: seconds,
+                                        ..sync
+                                    }),
+                                    sync.proton_events_seconds == seconds,
+                                )
+                            })
+                            .collect(),
+                        ),
+                    ),
+                )
             })
             .row(self.toggle_row(
                 t!("settings-notifications"),
@@ -1605,7 +1711,10 @@ impl MailApp {
                     "",
                     format!("subscribed-only-{}", a.id),
                     sync.subscribed_only,
-                    set(SyncSettings { subscribed_only: !sync.subscribed_only, ..sync }),
+                    set(SyncSettings {
+                        subscribed_only: !sync.subscribed_only,
+                        ..sync
+                    }),
                     cx,
                 ))
             });
@@ -1707,60 +1816,67 @@ impl MailApp {
             // A JMAP server takes it as its submissions' BY parameter
             // (RFC 8621 §7); Proton has no such option.
             .when(a.provider != Provider::Proton, |rows| {
-                rows.row(self.setting_row(
-                    t!("settings-give-up-on-delivery-after"),
-                    "",
-                    choices(
-                        format!("deliver-within-{}", a.id),
-                        [
-                            (0, t!("settings-days-as-usual")),
-                            (4, t!("settings-4-hours")),
-                            (24, t!("settings-1-day")),
-                        ]
-                        .into_iter()
-                        .map(|(hours, label)| {
-                            (
-                                label.to_owned(),
-                                Action::SetDeliverWithin(a.id.clone(), hours),
-                                a.deliver_within_hours == hours,
-                            )
-                        })
-                        .collect(),
+                rows.row(
+                    self.setting_row(
+                        t!("settings-give-up-on-delivery-after"),
+                        "",
+                        choices(
+                            format!("deliver-within-{}", a.id),
+                            [
+                                (0, t!("settings-days-as-usual")),
+                                (4, t!("settings-4-hours")),
+                                (24, t!("settings-1-day")),
+                            ]
+                            .into_iter()
+                            .map(|(hours, label)| {
+                                (
+                                    label.to_owned(),
+                                    Action::SetDeliverWithin(a.id.clone(), hours),
+                                    a.deliver_within_hours == hours,
+                                )
+                            })
+                            .collect(),
+                        ),
                     ),
-                ))
+                )
             })
             // RFC 2852 §4: what a late message does, and a trace of its
             // way; only with a time limit.
-            .when(a.provider != Provider::Proton && a.deliver_within_hours > 0, |rows| {
-                rows.row(self.setting_row(
-                    t!("settings-if-its-late"),
-                    "",
-                    choices(
-                        format!("deliver-late-{}", a.id),
-                        [
-                            (false, t!("settings-return-it")),
-                            (true, t!("settings-deliver-and-tell-me")),
-                        ]
-                        .into_iter()
-                        .map(|(notify, label)| {
-                            (
-                                label.to_owned(),
-                                Action::SetDeliverLateNotify(a.id.clone(), notify),
-                                a.deliver_late_notify == notify,
-                            )
-                        })
-                        .collect(),
-                    ),
-                ))
-                .row(self.switch_setting(
-                    t!("settings-trace-its-delivery"),
-                    "",
-                    format!("deliver-by-trace-{}", a.id),
-                    a.deliver_by_trace,
-                    Action::ToggleDeliverByTrace(a.id.clone()),
-                    cx,
-                ))
-            })
+            .when(
+                a.provider != Provider::Proton && a.deliver_within_hours > 0,
+                |rows| {
+                    rows.row(
+                        self.setting_row(
+                            t!("settings-if-its-late"),
+                            "",
+                            choices(
+                                format!("deliver-late-{}", a.id),
+                                [
+                                    (false, t!("settings-return-it")),
+                                    (true, t!("settings-deliver-and-tell-me")),
+                                ]
+                                .into_iter()
+                                .map(|(notify, label)| {
+                                    (
+                                        label.to_owned(),
+                                        Action::SetDeliverLateNotify(a.id.clone(), notify),
+                                        a.deliver_late_notify == notify,
+                                    )
+                                })
+                                .collect(),
+                            ),
+                        ),
+                    )
+                    .row(self.switch_setting(
+                        t!("settings-trace-its-delivery"),
+                        "",
+                        format!("deliver-by-trace-{}", a.id),
+                        a.deliver_by_trace,
+                        Action::ToggleDeliverByTrace(a.id.clone()),
+                        cx,
+                    ))
+                },
+            )
             .when(a.provider != Provider::Proton && !a.gmail_api(), |rows| {
                 rows.row(self.switch_setting(
                     t!("settings-let-the-server-send-scheduled-messages"),
@@ -1784,23 +1900,26 @@ impl MailApp {
                     .children(self.offline_note(a)),
             )
         });
-        let filters = Rows::new()
-            .when(Backend::may_filter(a), |rows| rows.row(self.filters_setting(a, cx)));
-        let remove = Rows::new().row(self.setting_row(
-            t!("settings-remove-account"),
-            t!("settings-removing-this-account-deletes-its-mail"),
-            self.button(
-                format!("remove-{}", a.id),
+        let filters = Rows::new().when(Backend::may_filter(a), |rows| {
+            rows.row(self.filters_setting(a, cx))
+        });
+        let remove = Rows::new().row(
+            self.setting_row(
                 t!("settings-remove-account"),
-                "trash",
-                Action::ConfirmRemove(a.id.clone()),
-                false,
-                cx,
-            )
-            .border_1()
-            .border_color(rgb(c.border))
-            .text_color(rgb(c.danger)),
-        ));
+                t!("settings-removing-this-account-deletes-its-mail"),
+                self.button(
+                    format!("remove-{}", a.id),
+                    t!("settings-remove-account"),
+                    "trash",
+                    Action::ConfirmRemove(a.id.clone()),
+                    false,
+                    cx,
+                )
+                .border_1()
+                .border_color(rgb(c.border))
+                .text_color(rgb(c.danger)),
+            ),
+        );
 
         self.settings_column()
             .child(header)
@@ -1893,11 +2012,7 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.setting_row(
-                t!("settings-shared-with-you"),
-                "",
-                find,
-            ))
+            .child(self.setting_row(t!("settings-shared-with-you"), "", find))
             .child(list)
     }
     /// Proton's push notifications for a Proton Direct account: offered
@@ -1921,7 +2036,13 @@ impl MailApp {
             "",
             format!("proton-push-{}", a.id),
             sync.proton_push,
-            Action::SetSync(a.id.clone(), SyncSettings { proton_push: !sync.proton_push, ..sync }),
+            Action::SetSync(
+                a.id.clone(),
+                SyncSettings {
+                    proton_push: !sync.proton_push,
+                    ..sync
+                },
+            ),
             cx,
         )
     }
@@ -2241,7 +2362,10 @@ impl MailApp {
                     window::detached_options(t!("settings-settings").into(), bounds),
                     move |window, cx| {
                         let view = cx.new(|cx| SettingsWindow::new(app, colors, cx));
-                        { let focus = view.read(cx).focus.clone(); focus.focus(window, cx); }
+                        {
+                            let focus = view.read(cx).focus.clone();
+                            focus.focus(window, cx);
+                        }
                         cx.new(|cx| Root::new(view, window, cx))
                     },
                 );

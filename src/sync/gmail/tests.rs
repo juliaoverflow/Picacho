@@ -37,8 +37,23 @@ pub(crate) struct Fake {
 
 impl Fake {
     pub fn new() -> Self {
-        let mut f = Fake { history_id: 100, history_floor: 0, next: 1, ..Default::default() };
-        for id in ["INBOX", "SENT", "DRAFT", "SPAM", "TRASH", "STARRED", "UNREAD", "IMPORTANT", "CATEGORY_SOCIAL"] {
+        let mut f = Fake {
+            history_id: 100,
+            history_floor: 0,
+            next: 1,
+            ..Default::default()
+        };
+        for id in [
+            "INBOX",
+            "SENT",
+            "DRAFT",
+            "SPAM",
+            "TRASH",
+            "STARRED",
+            "UNREAD",
+            "IMPORTANT",
+            "CATEGORY_SOCIAL",
+        ] {
             f.labels.push((id.into(), id.into(), true));
         }
         f.vacation = json!({"enableAutoReply": false});
@@ -56,7 +71,9 @@ impl Fake {
     pub fn add(&mut self, subject: &str, labels: &[&str], minutes_ago: i64) -> String {
         let id = self.id("m");
         let now = chrono::Utc::now().timestamp();
-        let date = chrono::DateTime::from_timestamp(now - minutes_ago * 60, 0).unwrap().to_rfc2822();
+        let date = chrono::DateTime::from_timestamp(now - minutes_ago * 60, 0)
+            .unwrap()
+            .to_rfc2822();
         let raw = format!(
             "From: Ana Lima <ana@example.org>\r\nTo: qa@example.com\r\nSubject: {subject}\r\nDate: {date}\r\nMessage-ID: <{id}@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nAbout {subject}.\r\n"
         );
@@ -109,7 +126,9 @@ impl Fake {
             } else if word.starts_with("newer_than:") {
                 true
             } else {
-                String::from_utf8_lossy(&m.raw).to_lowercase().contains(&word.to_lowercase())
+                String::from_utf8_lossy(&m.raw)
+                    .to_lowercase()
+                    .contains(&word.to_lowercase())
             }
         })
     }
@@ -118,7 +137,11 @@ impl Fake {
         let headers: Vec<Value> = parsed
             .headers
             .iter()
-            .filter(|h| LIST_HEADERS.iter().any(|w| w.eq_ignore_ascii_case(&h.get_key())))
+            .filter(|h| {
+                LIST_HEADERS
+                    .iter()
+                    .any(|w| w.eq_ignore_ascii_case(&h.get_key()))
+            })
             .map(|h| json!({"name": h.get_key(), "value": h.get_value()}))
             .collect();
         json!({
@@ -131,11 +154,23 @@ impl Fake {
 
     pub fn respond(&mut self, r: &Request) -> Answer {
         let (path, query) = r.path.split_once('?').unwrap_or((&r.path, ""));
-        let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
-        let param = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        let param = |name: &str| {
+            params
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
         let base = "/gmail/v1/users/me";
         let ok = |v: Value| answer(200, v);
-        let missing = || answer(404, json!({"error": {"code": 404, "message": "Requested entity was not found."}}));
+        let missing = || {
+            answer(
+                404,
+                json!({"error": {"code": 404, "message": "Requested entity was not found."}}),
+            )
+        };
         match (r.method.as_str(), path) {
             ("GET", p) if p == format!("{base}/profile") => ok(json!({
                 "emailAddress": "qa@example.com", "messagesTotal": self.messages.len(),
@@ -149,7 +184,10 @@ impl Fake {
             ("POST", p) if p == format!("{base}/labels") => {
                 let name = r.json()["name"].as_str().unwrap().to_owned();
                 if self.labels.iter().any(|(_, n, _)| *n == name) {
-                    return answer(409, json!({"error": {"message": "Label name exists or conflicts"}}));
+                    return answer(
+                        409,
+                        json!({"error": {"message": "Label name exists or conflicts"}}),
+                    );
                 }
                 let id = format!("Label_{}", self.next);
                 self.next += 1;
@@ -158,7 +196,9 @@ impl Fake {
             }
             (method, p) if p.starts_with(&format!("{base}/labels/")) => {
                 let id = &p[base.len() + 8..];
-                let Some(i) = self.labels.iter().position(|(l, _, _)| l == id) else { return missing() };
+                let Some(i) = self.labels.iter().position(|(l, _, _)| l == id) else {
+                    return missing();
+                };
                 match method {
                     "GET" => ok(json!({
                         "id": id,
@@ -181,10 +221,15 @@ impl Fake {
             ("GET", p) if p == format!("{base}/messages") => {
                 let label = param("labelIds");
                 let q = param("q").unwrap_or_default();
-                let max: usize = param("maxResults").and_then(|m| m.parse().ok()).unwrap_or(100);
+                let max: usize = param("maxResults")
+                    .and_then(|m| m.parse().ok())
+                    .unwrap_or(100);
                 let from: usize = param("pageToken").and_then(|m| m.parse().ok()).unwrap_or(0);
-                let mut found: Vec<&FakeMessage> =
-                    self.messages.iter().filter(|m| self.matches(m, label.as_deref(), &q)).collect();
+                let mut found: Vec<&FakeMessage> = self
+                    .messages
+                    .iter()
+                    .filter(|m| self.matches(m, label.as_deref(), &q))
+                    .collect();
                 found.sort_by_key(|m| std::cmp::Reverse(m.internal));
                 let page: Vec<Value> = found
                     .iter()
@@ -204,7 +249,11 @@ impl Fake {
             ("POST", "/batch/gmail/v1") => {
                 self.batches += 1;
                 let body = String::from_utf8_lossy(&r.body).into_owned();
-                assert!(r.content_type.starts_with("multipart/mixed; boundary="), "{}", r.content_type);
+                assert!(
+                    r.content_type.starts_with("multipart/mixed; boundary="),
+                    "{}",
+                    r.content_type
+                );
                 let mut out = String::new();
                 let mut id = String::new();
                 for line in body.lines() {
@@ -224,12 +273,21 @@ impl Fake {
                     }
                 }
                 out.push_str("--batch_resp--\r\n");
-                (200, "multipart/mixed; boundary=batch_resp".into(), out.into_bytes())
+                (
+                    200,
+                    "multipart/mixed; boundary=batch_resp".into(),
+                    out.into_bytes(),
+                )
             }
             ("POST", p) if p == format!("{base}/messages/batchModify") => {
                 let v = r.json();
                 let list = |k: &str| -> Vec<String> {
-                    v[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+                    v[k].as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
                 };
                 let (add, remove) = (list("addLabelIds"), list("removeLabelIds"));
                 for id in list("ids") {
@@ -275,7 +333,13 @@ impl Fake {
                 self.messages.push(FakeMessage {
                     id: id.clone(),
                     thread: id.clone(),
-                    labels: v["labelIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                    labels: v["labelIds"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
                     raw,
                     internal: chrono::Utc::now().timestamp() * 1000,
                 });
@@ -284,13 +348,24 @@ impl Fake {
             }
             ("GET", p) if p.starts_with(&format!("{base}/threads/")) => {
                 let id = &p[base.len() + 9..];
-                let messages: Vec<Value> = self.messages.iter().filter(|m| m.thread == id).map(|m| json!({"id": m.id})).collect();
-                if messages.is_empty() { missing() } else { ok(json!({"id": id, "messages": messages})) }
+                let messages: Vec<Value> = self
+                    .messages
+                    .iter()
+                    .filter(|m| m.thread == id)
+                    .map(|m| json!({"id": m.id}))
+                    .collect();
+                if messages.is_empty() {
+                    missing()
+                } else {
+                    ok(json!({"id": id, "messages": messages}))
+                }
             }
             ("GET", p) if p.starts_with(&format!("{base}/messages/")) => {
                 let id = &p[base.len() + 10..];
                 match self.message(id) {
-                    Some(m) if param("format").as_deref() == Some("raw") => ok(json!({"id": id, "raw": b64url(&m.raw)})),
+                    Some(m) if param("format").as_deref() == Some("raw") => {
+                        ok(json!({"id": id, "raw": b64url(&m.raw)}))
+                    }
                     Some(m) => ok(self.metadata(m)),
                     None => missing(),
                 }
@@ -333,10 +408,14 @@ impl Fake {
             }
             (method, p) if p.starts_with(&format!("{base}/drafts/")) => {
                 let id = p[base.len() + 8..].to_owned();
-                let Some(i) = self.drafts.iter().position(|(d, _)| *d == id) else { return missing() };
+                let Some(i) = self.drafts.iter().position(|(d, _)| *d == id) else {
+                    return missing();
+                };
                 let mid = self.drafts[i].1.clone();
                 match method {
-                    "GET" => ok(json!({"id": id, "message": {"id": mid, "raw": b64url(&self.message(&mid).unwrap().raw)}})),
+                    "GET" => ok(
+                        json!({"id": id, "message": {"id": mid, "raw": b64url(&self.message(&mid).unwrap().raw)}}),
+                    ),
                     "DELETE" => {
                         self.drafts.remove(i);
                         self.messages.retain(|m| m.id != mid);
@@ -345,7 +424,9 @@ impl Fake {
                     _ => missing(),
                 }
             }
-            ("GET", p) if p == format!("{base}/settings/filters") => ok(json!({"filter": self.filters})),
+            ("GET", p) if p == format!("{base}/settings/filters") => {
+                ok(json!({"filter": self.filters}))
+            }
             ("POST", p) if p == format!("{base}/settings/filters") => {
                 let mut f = r.json();
                 let id = self.id("f");
@@ -363,7 +444,10 @@ impl Fake {
                 self.vacation = r.json();
                 ok(self.vacation.clone())
             }
-            _ => answer(400, json!({"error": {"code": 400, "message": format!("unknown {} {}", r.method, r.path)}})),
+            _ => answer(
+                400,
+                json!({"error": {"code": 400, "message": format!("unknown {} {}", r.method, r.path)}}),
+            ),
         }
     }
 }
@@ -401,18 +485,33 @@ fn messages_are_listed_read_in_batches_and_relabeled() -> Result<()> {
     assert_eq!(lunch.snippet, "About & more");
     assert!(lunch.received > 0);
     let block = String::from_utf8(lunch.header_block()).unwrap();
-    assert!(block.contains("Subject: Lunch\r\n") && block.ends_with("\r\n\r\n"), "{block}");
+    assert!(
+        block.contains("Subject: Lunch\r\n") && block.ends_with("\r\n\r\n"),
+        "{block}"
+    );
     // Relabeled, and the history says so.
     let since = s.profile()?.history_id;
     s.modify(std::slice::from_ref(&first), &[], &[label::UNREAD])?;
     let h = s.history(&since)?.unwrap();
     assert_eq!(h.changed, std::slice::from_ref(&first));
-    assert!(!fake.lock().unwrap().message(&first).unwrap().labels.contains(&"UNREAD".into()));
+    assert!(
+        !fake
+            .lock()
+            .unwrap()
+            .message(&first)
+            .unwrap()
+            .labels
+            .contains(&"UNREAD".into())
+    );
     // Too old: the mailbox must be read again.
     fake.lock().unwrap().history_floor = 1_000;
     assert!(s.history(&since)?.is_none());
     // The source, from base64url.
-    assert!(String::from_utf8(s.raw(&second)?).unwrap().contains("Subject: Plans"));
+    assert!(
+        String::from_utf8(s.raw(&second)?)
+            .unwrap()
+            .contains("Subject: Plans")
+    );
     Ok(())
 }
 
@@ -422,7 +521,10 @@ fn batch_answers_are_taken_apart() -> Result<()> {
     let parts = batch_parts("multipart/mixed; boundary=b1", body)?;
     assert_eq!(parts[0].0, "response-item1");
     assert_eq!(parts[0].1, 404);
-    assert_eq!((parts[1].1, parts[1].2.as_slice()), (200, &b"{\"id\":\"a\"}"[..]));
+    assert_eq!(
+        (parts[1].1, parts[1].2.as_slice()),
+        (200, &b"{\"id\":\"a\"}"[..])
+    );
     assert!(batch_parts("multipart/mixed", body).is_err());
     Ok(())
 }

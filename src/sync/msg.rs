@@ -46,10 +46,16 @@ pub fn to_eml_within(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
 }
 
 fn to_eml_depth(bytes: &[u8], depth: usize, limit: usize) -> Result<Vec<u8>> {
-    ensure!(depth <= MAX_DEPTH, t!("sync-msg-embedded-msg-files-are-nested-too"));
+    ensure!(
+        depth <= MAX_DEPTH,
+        t!("sync-msg-embedded-msg-files-are-nested-too")
+    );
     let cf = CompoundFile::parse(bytes)?;
     let msg = parse_storage(&cf, 0, depth)?;
-    ensure!(eml_size_at_most(&msg) <= limit, t!("sync-msg-this-msg-file-is-too-large"));
+    ensure!(
+        eml_size_at_most(&msg) <= limit,
+        t!("sync-msg-this-msg-file-is-too-large")
+    );
     Ok(build_eml(&msg))
 }
 
@@ -58,12 +64,24 @@ fn to_eml_depth(bytes: &[u8], depth: usize, limit: usize) -> Result<Vec<u8>> {
 /// headers and each part's own.
 fn eml_size_at_most(msg: &ParsedMsg) -> usize {
     let base64 = |n: usize| n.div_ceil(3).saturating_mul(4).saturating_mul(78) / 76 + 4;
-    let headers = [&msg.subject, &msg.from, &msg.to, &msg.cc, &msg.bcc, &msg.message_id, &msg.in_reply_to, &msg.references]
-        .iter()
-        .map(|h| base64(h.len()) * 2)
-        .sum::<usize>();
+    let headers = [
+        &msg.subject,
+        &msg.from,
+        &msg.to,
+        &msg.cc,
+        &msg.bcc,
+        &msg.message_id,
+        &msg.in_reply_to,
+        &msg.references,
+    ]
+    .iter()
+    .map(|h| base64(h.len()) * 2)
+    .sum::<usize>();
     msg.attachments.iter().fold(
-        base64(msg.plain.len()).saturating_add(base64(msg.html.len())).saturating_add(headers).saturating_add(4096),
+        base64(msg.plain.len())
+            .saturating_add(base64(msg.html.len()))
+            .saturating_add(headers)
+            .saturating_add(4096),
         |sum, a| {
             sum.saturating_add(base64(a.data.len()))
                 .saturating_add(base64(a.name.len()) * 2 + a.mime.len() + a.content_id.len() + 512)
@@ -189,7 +207,10 @@ impl<'a> CompoundFile<'a> {
             && difat_sector != FREESECT
             && difat_hops < num_difat.min(4096)
         {
-            ensure!(seen_difat.insert(difat_sector), t!("sync-msg-this-msg-file-couldnt-be-read"));
+            ensure!(
+                seen_difat.insert(difat_sector),
+                t!("sync-msg-this-msg-file-couldnt-be-read")
+            );
             let slice = sector_slice(raw, sector_size, difat_sector)?;
             for i in 0..entries_per_sector.saturating_sub(1) {
                 let s = u32_le(slice, i * 4)?;
@@ -260,22 +281,20 @@ impl<'a> CompoundFile<'a> {
 
         // Read MiniStream (stored as the Root Entry's stream).
         let root = &entries[0];
-        let mini_stream = if root.start_sector != ENDOFCHAIN
-            && root.start_sector != FREESECT
-            && root.size > 0
-        {
-            let mut ms = read_fat_chain(
-                raw,
-                sector_size,
-                &fat,
-                root.start_sector,
-                (root.size as usize).min(MAX_STREAM_BYTES),
-            )?;
-            ms.truncate((root.size as usize).min(ms.len()));
-            ms
-        } else {
-            Vec::new()
-        };
+        let mini_stream =
+            if root.start_sector != ENDOFCHAIN && root.start_sector != FREESECT && root.size > 0 {
+                let mut ms = read_fat_chain(
+                    raw,
+                    sector_size,
+                    &fat,
+                    root.start_sector,
+                    (root.size as usize).min(MAX_STREAM_BYTES),
+                )?;
+                ms.truncate((root.size as usize).min(ms.len()));
+                ms
+            } else {
+                Vec::new()
+            };
 
         Ok(Self {
             raw,
@@ -287,7 +306,9 @@ impl<'a> CompoundFile<'a> {
             mini_stream,
             entries,
             budget: std::cell::Cell::new(
-                raw.len().saturating_mul(READ_BUDGET_FACTOR).saturating_add(1 << 20),
+                raw.len()
+                    .saturating_mul(READ_BUDGET_FACTOR)
+                    .saturating_add(1 << 20),
             ),
             parsed: Default::default(),
         })
@@ -321,7 +342,10 @@ impl<'a> CompoundFile<'a> {
     }
 
     fn read_stream(&self, idx: usize) -> Result<Vec<u8>> {
-        let e = self.entries.get(idx).with_context(|| t!("sync-msg-missing-msg-stream"))?;
+        let e = self
+            .entries
+            .get(idx)
+            .with_context(|| t!("sync-msg-missing-msg-stream"))?;
         let size = (e.size as usize).min(MAX_STREAM_BYTES);
         if size == 0 || e.start_sector == ENDOFCHAIN || e.start_sector == FREESECT {
             return Ok(Vec::new());
@@ -349,10 +373,17 @@ fn sector_slice(raw: &[u8], sector_size: usize, sector: u32) -> Result<&[u8]> {
     // Sector 0 starts immediately after the 512-byte header (or 1 sector for v4).
     let header_len = sector_size.max(512);
     let offset = header_len
-        .checked_add((sector as usize).checked_mul(sector_size).with_context(|| t!("sync-msg-sector-overflow"))?)
+        .checked_add(
+            (sector as usize)
+                .checked_mul(sector_size)
+                .with_context(|| t!("sync-msg-sector-overflow"))?,
+        )
         .with_context(|| t!("sync-msg-sector-overflow"))?;
-    let end = offset.checked_add(sector_size).with_context(|| t!("sync-msg-sector-overflow"))?;
-    raw.get(offset..end).with_context(|| t!("sync-msg-truncated-msg-sector"))
+    let end = offset
+        .checked_add(sector_size)
+        .with_context(|| t!("sync-msg-sector-overflow"))?;
+    raw.get(offset..end)
+        .with_context(|| t!("sync-msg-truncated-msg-sector"))
 }
 
 fn read_fat_chain(
@@ -479,7 +510,10 @@ fn filetime_to_rfc2822(ft: u64) -> Option<String> {
     Some(dt.to_rfc2822())
 }
 
-fn read_props(cf: &CompoundFile<'_>, storage_idx: usize) -> (HashMap<u16, String>, HashMap<u16, Vec<u8>>) {
+fn read_props(
+    cf: &CompoundFile<'_>,
+    storage_idx: usize,
+) -> (HashMap<u16, String>, HashMap<u16, Vec<u8>>) {
     let mut strings = HashMap::new();
     let mut binaries = HashMap::new();
     for child in cf.children(storage_idx) {
@@ -558,7 +592,14 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
     recip_storages.truncate(MAX_PARTS);
     attach_storages.truncate(MAX_PARTS);
 
-    let get_str = |tag: u16| strings.get(&tag).map(String::as_str).unwrap_or("").trim().to_owned();
+    let get_str = |tag: u16| {
+        strings
+            .get(&tag)
+            .map(String::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
 
     // Parse transport headers if present (often carries original Date, Message-ID, References, From).
     let mut hdr_from = String::new();
@@ -615,7 +656,9 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
         let mut rfixed = HashMap::new();
         for c in cf.children(ridx) {
             if cf.entries[c].obj_type == 2
-                && cf.entries[c].name.eq_ignore_ascii_case("__properties_version1.0")
+                && cf.entries[c]
+                    .name
+                    .eq_ignore_ascii_case("__properties_version1.0")
                 && let Ok(b) = cf.read_stream(c)
             {
                 rfixed = parse_fixed_props(&b, 8);
@@ -775,7 +818,10 @@ fn decompress_rtf(data: &[u8]) -> Result<String> {
     ensure!(data.len() >= 16, t!("sync-msg-truncated-compressed-rtf"));
     let raw_size = u32_le(data, 4)? as usize;
     let magic = &data[8..12];
-    ensure!(raw_size <= MAX_STREAM_BYTES, t!("sync-msg-compressed-rtf-too-large"));
+    ensure!(
+        raw_size <= MAX_STREAM_BYTES,
+        t!("sync-msg-compressed-rtf-too-large")
+    );
     if magic == b"MELA" {
         let end = (16 + raw_size).min(data.len());
         return Ok(decode_ansi(&data[16..end]));
@@ -1376,10 +1422,22 @@ mod tests {
     #[test]
     fn outlook_msg_converts_headers_html_inline_image_and_attachment() -> Result<()> {
         let mut b = CfbfBuilder::new();
-        b.add_stream(0, "__substg1.0_0037001F", CfbfBuilder::utf16("Quarterly résumé"));
+        b.add_stream(
+            0,
+            "__substg1.0_0037001F",
+            CfbfBuilder::utf16("Quarterly résumé"),
+        );
         b.add_stream(0, "__substg1.0_0C1A001F", CfbfBuilder::utf16("Ana López"));
-        b.add_stream(0, "__substg1.0_5D01001F", CfbfBuilder::utf16("ana@example.org"));
-        b.add_stream(0, "__substg1.0_1000001F", CfbfBuilder::utf16("Plain body text."));
+        b.add_stream(
+            0,
+            "__substg1.0_5D01001F",
+            CfbfBuilder::utf16("ana@example.org"),
+        );
+        b.add_stream(
+            0,
+            "__substg1.0_1000001F",
+            CfbfBuilder::utf16("Plain body text."),
+        );
         // Large (>4096 bytes) HTML stream to exercise regular FAT sectors alongside MiniStream.
         let padding = "<!-- pad -->".repeat(400);
         let html = format!("<p>Hello <b>world</b> <img src=\"cid:logo@msg\"></p>{padding}");
@@ -1388,7 +1446,11 @@ mod tests {
         // Recipient (To)
         let r = b.add_storage(0, "__recip_version1.0_#00000000");
         b.add_stream(r, "__substg1.0_3001001F", CfbfBuilder::utf16("Bo"));
-        b.add_stream(r, "__substg1.0_39FE001F", CfbfBuilder::utf16("bo@example.org"));
+        b.add_stream(
+            r,
+            "__substg1.0_39FE001F",
+            CfbfBuilder::utf16("bo@example.org"),
+        );
         let mut rprops = vec![0u8; 24]; // 8-byte header + 16-byte PR_RECIPIENT_TYPE = 1 (To)
         rprops[8..10].copy_from_slice(&0x0003u16.to_le_bytes());
         rprops[10..12].copy_from_slice(&0x0C15u16.to_le_bytes());
@@ -1430,8 +1492,20 @@ mod tests {
         assert_eq!(parsed.subject, "Quarterly résumé");
         assert_eq!(parsed.from, "ana@example.org");
         assert!(parsed.to.contains("bo@example.org"));
-        assert!(parsed.body.as_deref().unwrap_or("").contains("Plain body text."));
-        assert!(parsed.html.as_deref().unwrap_or("").contains("<b>world</b>"));
+        assert!(
+            parsed
+                .body
+                .as_deref()
+                .unwrap_or("")
+                .contains("Plain body text.")
+        );
+        assert!(
+            parsed
+                .html
+                .as_deref()
+                .unwrap_or("")
+                .contains("<b>world</b>")
+        );
         assert_eq!(parsed.attachments().len(), 1);
         assert_eq!(parsed.attachments()[0].name, "report.txt");
         assert!(parsed.inline.get("cid:logo@msg").is_some());
@@ -1450,7 +1524,10 @@ mod tests {
     fn crafted_names_and_rtf_with_non_ascii_text_do_not_panic() {
         assert_eq!(parse_prop_name("__substg1.0_ab€cdefg"), None);
         assert_eq!(parse_prop_name("__substg1.0_0037"), None);
-        assert_eq!(parse_prop_name("__substg1.0_0037001F"), Some((0x0037, 0x001F)));
+        assert_eq!(
+            parse_prop_name("__substg1.0_0037001F"),
+            Some((0x0037, 0x001F))
+        );
         for rtf in [
             "{\\rtf1 \\'€ caf\\'e9 naïve \\'a€}",
             "{\\rtf1\\fromhtml1 {\\*\\htmltag <p>}ünï\\'€{\\*\\htmltag </p>}}",

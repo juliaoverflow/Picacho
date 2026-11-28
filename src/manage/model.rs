@@ -165,12 +165,8 @@ impl Service {
             return None;
         }
         match self {
-            Self::Gmail => Some(
-                t!("manage-model-this-copy-of-picacho-was-built"),
-            ),
-            Self::Outlook => Some(
-                t!("manage-model-this-copy-of-picacho-was-built-2"),
-            ),
+            Self::Gmail => Some(t!("manage-model-this-copy-of-picacho-was-built")),
+            Self::Outlook => Some(t!("manage-model-this-copy-of-picacho-was-built-2")),
             _ => None,
         }
     }
@@ -632,11 +628,16 @@ impl Account {
     /// scopes the account names, or, for Exchange Server signed in through
     /// Microsoft Entra (hybrid modern authentication), EWS on its server.
     pub fn sso_scope(&self) -> String {
-        let Some(sso) = &self.sso else { return String::new() };
+        let Some(sso) = &self.sso else {
+            return String::new();
+        };
         if !sso.scope.trim().is_empty() || !self.ews() {
             return sso.scope.trim().to_owned();
         }
-        let host = url::Url::parse(&self.ews_endpoint()).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+        let host = url::Url::parse(&self.ews_endpoint())
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
         format!("https://{host}/EWS.AccessAsUser.All")
     }
     /// Exchange Web Services: where its requests go.
@@ -644,7 +645,11 @@ impl Account {
         if !self.ews_url.trim().is_empty() {
             return self.ews_url.trim().to_owned();
         }
-        let scheme = if cfg!(test) && self.incoming_host == "127.0.0.1" { "http" } else { "https" };
+        let scheme = if cfg!(test) && self.incoming_host == "127.0.0.1" {
+            "http"
+        } else {
+            "https"
+        };
         match self.incoming_port {
             443 | 0 => format!("{scheme}://{}/EWS/Exchange.asmx", self.incoming_host),
             port => format!("{scheme}://{}:{port}/EWS/Exchange.asmx", self.incoming_host),
@@ -696,7 +701,8 @@ impl Account {
             t!("manage-model-enter-a-valid-email-address")
         );
         // JMAP and Exchange send through the server they read from.
-        let smtp = (!matches!(self.provider, Provider::Jmap | Provider::Ews)).then_some(&self.smtp_host);
+        let smtp =
+            (!matches!(self.provider, Provider::Jmap | Provider::Ews)).then_some(&self.smtp_host);
         for host in std::iter::once(&self.incoming_host).chain(smtp) {
             anyhow::ensure!(
                 !host.is_empty() && !host.contains(['\r', '\n', ' ', '/', ':']),
@@ -714,7 +720,10 @@ impl Account {
                 || !self.client_id.is_empty()
                 || self.provider == Provider::Jmap
                 || self.sso.is_some(),
-            t!("manage-model-browser-sign-in-isnt-set-up", label = self.provider.label())
+            t!(
+                "manage-model-browser-sign-in-isnt-set-up",
+                label = self.provider.label()
+            )
         );
         anyhow::ensure!(
             !self.oauth
@@ -723,28 +732,48 @@ impl Account {
                     Provider::Gmail | Provider::Outlook | Provider::Jmap
                 )
                 || self.service == Service::Pinal
-                || (self.sso.is_some() && matches!(self.provider, Provider::Imap | Provider::Pop3 | Provider::Ews)),
+                || (self.sso.is_some()
+                    && matches!(
+                        self.provider,
+                        Provider::Imap | Provider::Pop3 | Provider::Ews
+                    )),
             t!("manage-model-oauth-is-available-for-pinal-mail")
         );
         anyhow::ensure!(
-            !self.api || (matches!(self.provider, Provider::Gmail | Provider::Outlook) && self.oauth && self.sso.is_none()),
+            !self.api
+                || (matches!(self.provider, Provider::Gmail | Provider::Outlook)
+                    && self.oauth
+                    && self.sso.is_none()),
             t!("manage-model-the-gmail-api-and-microsoft-graph")
         );
         if let Some(sso) = &self.sso {
-            anyhow::ensure!(self.oauth, t!("manage-model-single-sign-on-needs-browser-sign"));
             anyhow::ensure!(
-                matches!(self.provider, Provider::Imap | Provider::Pop3 | Provider::Ews),
+                self.oauth,
+                t!("manage-model-single-sign-on-needs-browser-sign")
+            );
+            anyhow::ensure!(
+                matches!(
+                    self.provider,
+                    Provider::Imap | Provider::Pop3 | Provider::Ews
+                ),
                 t!("manage-model-single-sign-on-is-for-imap")
             );
             // Exchange's token is for its own server, which has to be known
             // before signing in (Autodiscover needs the sign-in).
             anyhow::ensure!(
-                !self.ews() || !self.incoming_host.trim().is_empty() || !self.ews_url.trim().is_empty() || !sso.scope.trim().is_empty(),
+                !self.ews()
+                    || !self.incoming_host.trim().is_empty()
+                    || !self.ews_url.trim().is_empty()
+                    || !sso.scope.trim().is_empty(),
                 t!("manage-model-enter-the-exchange-server-to-sign-in")
             );
-            anyhow::ensure!(!self.kerberos, t!("manage-model-choose-kerberos-or-single-sign-on"));
-            let issuer = url::Url::parse(sso.issuer.trim())
-                .map_err(|_| anyhow::anyhow!(t!("manage-model-enter-the-sign-in-services-address")))?;
+            anyhow::ensure!(
+                !self.kerberos,
+                t!("manage-model-choose-kerberos-or-single-sign-on")
+            );
+            let issuer = url::Url::parse(sso.issuer.trim()).map_err(|_| {
+                anyhow::anyhow!(t!("manage-model-enter-the-sign-in-services-address"))
+            })?;
             anyhow::ensure!(
                 issuer.scheme() == "https" && issuer.host_str().is_some(),
                 t!("manage-model-the-sign-in-services-address-must")
@@ -757,7 +786,11 @@ impl Account {
         // STARTTLS is an upgrade of IMAP or POP3; other protocols start
         // with TLS (JMAP is HTTPS).
         anyhow::ensure!(
-            !self.incoming_starttls || !matches!(self.provider, Provider::Proton | Provider::Jmap | Provider::Ews),
+            !self.incoming_starttls
+                || !matches!(
+                    self.provider,
+                    Provider::Proton | Provider::Jmap | Provider::Ews
+                ),
             t!("manage-model-starttls-is-only-used-for-imap")
         );
         anyhow::ensure!(
@@ -766,12 +799,16 @@ impl Account {
         );
         anyhow::ensure!(
             self.ews_url.is_empty()
-                || url::Url::parse(self.ews_url.trim()).is_ok_and(|u| u.scheme() == "https" || cfg!(test)),
+                || url::Url::parse(self.ews_url.trim())
+                    .is_ok_and(|u| u.scheme() == "https" || cfg!(test)),
             t!("manage-model-the-exchange-address-must-start-with")
         );
         anyhow::ensure!(
             !self.kerberos
-                || (matches!(self.provider, Provider::Imap | Provider::Pop3 | Provider::Ews) && !self.oauth),
+                || (matches!(
+                    self.provider,
+                    Provider::Imap | Provider::Pop3 | Provider::Ews
+                ) && !self.oauth),
             t!("manage-model-kerberos-sign-in-is-for-imap")
         );
         anyhow::ensure!(
@@ -1440,13 +1477,20 @@ impl InlineParts {
         if self.parts.is_empty() {
             return None;
         }
-        self.parts.get(&format!("loc:{}", url.trim()).to_lowercase()).cloned()
+        self.parts
+            .get(&format!("loc:{}", url.trim()).to_lowercase())
+            .cloned()
     }
     /// The part a `cid:` URL names, if the message has it. The URL's id
     /// may be percent-encoded (RFC 2392).
     pub fn get(&self, url: &str) -> Option<std::sync::Arc<Vec<u8>>> {
-        let id = url.get(..4)?.eq_ignore_ascii_case("cid:").then(|| &url[4..])?;
-        self.parts.get(&percent_decoded(id).trim().to_lowercase()).cloned()
+        let id = url
+            .get(..4)?
+            .eq_ignore_ascii_case("cid:")
+            .then(|| &url[4..])?;
+        self.parts
+            .get(&percent_decoded(id).trim().to_lowercase())
+            .cloned()
     }
 }
 /// `%XX` escapes decoded; anything else, including a malformed escape, kept.
@@ -1456,7 +1500,11 @@ fn percent_decoded(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         let hex = |b: u8| (b as char).to_digit(16);
-        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+        match (
+            bytes[i],
+            bytes.get(i + 1).copied().and_then(hex),
+            bytes.get(i + 2).copied().and_then(hex),
+        ) {
             (b'%', Some(hi), Some(lo)) => {
                 out.push((hi * 16 + lo) as u8);
                 i += 3;
@@ -1926,43 +1974,43 @@ pub fn demo_mail() -> Vec<Mail> {
         .enumerate()
         .map(|(i, (name, from, subject, body, unread))| {
             let mut m = Mail {
-            id: format!("demo-{i}"),
-            account: "demo".into(),
-            folder: Folder::Inbox,
-            remote_folder: "INBOX".into(),
-            uid: i as u32,
-            from: (*from).into(),
-            sender: (*name).into(),
-            to: "you@example.com".into(),
-            subject: (*subject).into(),
-            snippet: body
-                .lines()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" "),
-            date: chrono::Utc::now().timestamp() - i as i64 * 3900,
-            unread: *unread,
-            starred: i == 0 || i == 4,
-            size: body.len() as u32,
-            body: Some((*body).into()),
-            html: None,
-            message_id: format!("<demo-{i}@picacho.example>"),
-            has_attachments: i == 2,
-            gmail_id: 0,
-            list_unsubscribe: if *from == "hello@thebrowser.com" {
-                "<mailto:unsubscribe@thebrowser.com?subject=unsubscribe>".into()
-            } else {
-                String::new()
-            },
-            one_click: false,
-            pending: false,
-            reply_to: String::new(),
-            inline: Default::default(),
-            answered: i == 2,
-            forwarded: false,
-            mdn_sent: false,
-            partial: false,
-            extra: None,
+                id: format!("demo-{i}"),
+                account: "demo".into(),
+                folder: Folder::Inbox,
+                remote_folder: "INBOX".into(),
+                uid: i as u32,
+                from: (*from).into(),
+                sender: (*name).into(),
+                to: "you@example.com".into(),
+                subject: (*subject).into(),
+                snippet: body
+                    .lines()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                date: chrono::Utc::now().timestamp() - i as i64 * 3900,
+                unread: *unread,
+                starred: i == 0 || i == 4,
+                size: body.len() as u32,
+                body: Some((*body).into()),
+                html: None,
+                message_id: format!("<demo-{i}@picacho.example>"),
+                has_attachments: i == 2,
+                gmail_id: 0,
+                list_unsubscribe: if *from == "hello@thebrowser.com" {
+                    "<mailto:unsubscribe@thebrowser.com?subject=unsubscribe>".into()
+                } else {
+                    String::new()
+                },
+                one_click: false,
+                pending: false,
+                reply_to: String::new(),
+                inline: Default::default(),
+                answered: i == 2,
+                forwarded: false,
+                mdn_sent: false,
+                partial: false,
+                extra: None,
             };
             // One sample message copies others, to show Cc and Reply All.
             if i == 2 {
@@ -1979,15 +2027,31 @@ mod tests {
     #[test]
     fn exchange_servers_are_addresses_or_names() {
         let mut a = Service::Exchange.account("qa@corp.example").unwrap();
-        assert_eq!((a.provider, a.incoming_host.as_str(), a.incoming_port), (Provider::Ews, "mail.corp.example", 443));
+        assert_eq!(
+            (a.provider, a.incoming_host.as_str(), a.incoming_port),
+            (Provider::Ews, "mail.corp.example", 443)
+        );
         a.set_ews_server("https://owa.corp.example:8443/EWS/Exchange.asmx");
         assert_eq!(a.ews_url, "https://owa.corp.example:8443/EWS/Exchange.asmx");
-        assert_eq!((a.incoming_host.as_str(), a.incoming_port, a.smtp_host.as_str()), ("owa.corp.example", 8443, "owa.corp.example"));
-        assert_eq!(a.ews_endpoint(), "https://owa.corp.example:8443/EWS/Exchange.asmx");
+        assert_eq!(
+            (
+                a.incoming_host.as_str(),
+                a.incoming_port,
+                a.smtp_host.as_str()
+            ),
+            ("owa.corp.example", 8443, "owa.corp.example")
+        );
+        assert_eq!(
+            a.ews_endpoint(),
+            "https://owa.corp.example:8443/EWS/Exchange.asmx"
+        );
         a.set_ews_server("exchange.corp.example/");
         assert!(a.ews_url.is_empty());
         a.incoming_port = 443;
-        assert_eq!(a.ews_endpoint(), "https://exchange.corp.example/EWS/Exchange.asmx");
+        assert_eq!(
+            a.ews_endpoint(),
+            "https://exchange.corp.example/EWS/Exchange.asmx"
+        );
         a.email = "qa@corp.example".into();
         assert!(a.validate().is_ok());
         a.ews_url = "http://plain.example/EWS/Exchange.asmx".into();
@@ -2000,7 +2064,14 @@ mod tests {
     fn tokens_are_offered_instead_of_the_browser_where_taken() {
         assert_eq!(Service::Fastmail.token_offer(true), Some("API token"));
         assert_eq!(Service::Gmail.token_offer(true), Some("app password"));
-        for none in [Service::Outlook, Service::Pinal, Service::ICloud, Service::Zoho, Service::Proton, Service::Other] {
+        for none in [
+            Service::Outlook,
+            Service::Pinal,
+            Service::ICloud,
+            Service::Zoho,
+            Service::Proton,
+            Service::Other,
+        ] {
             assert_eq!(none.token_offer(true), None, "{none:?}");
         }
         // Without browser sign-in in this build, the token is the only way,
@@ -2042,17 +2113,29 @@ mod tests {
         let mut a = Service::Exchange.account("ana@corp.example").unwrap();
         a.oauth = true;
         a.client_id = "app".into();
-        a.sso = Some(Sso { issuer: "https://login.microsoftonline.com/tenant/v2.0".into(), scope: String::new() });
+        a.sso = Some(Sso {
+            issuer: "https://login.microsoftonline.com/tenant/v2.0".into(),
+            scope: String::new(),
+        });
         // The token is for the server (guessed as mail.domain), which must
         // be known first.
-        assert_eq!(a.sso_scope(), "https://mail.corp.example/EWS.AccessAsUser.All");
+        assert_eq!(
+            a.sso_scope(),
+            "https://mail.corp.example/EWS.AccessAsUser.All"
+        );
         a.incoming_host.clear();
         assert!(a.validate().is_err());
         a.set_ews_server("mail.corp.example");
         assert!(a.validate().is_ok());
-        assert_eq!(a.sso_scope(), "https://mail.corp.example/EWS.AccessAsUser.All");
+        assert_eq!(
+            a.sso_scope(),
+            "https://mail.corp.example/EWS.AccessAsUser.All"
+        );
         a.set_ews_server("https://webmail.corp.example/EWS/Exchange.asmx");
-        assert_eq!(a.sso_scope(), "https://webmail.corp.example/EWS.AccessAsUser.All");
+        assert_eq!(
+            a.sso_scope(),
+            "https://webmail.corp.example/EWS.AccessAsUser.All"
+        );
         // A scope the account names is used as given.
         a.sso.as_mut().unwrap().scope = "https://other.example/EWS.AccessAsUser.All".into();
         assert_eq!(a.sso_scope(), "https://other.example/EWS.AccessAsUser.All");
@@ -2072,7 +2155,11 @@ mod tests {
         imap.ews_basic = true;
         assert!(imap.validate().is_err());
         // Saved accounts from before read without it, and it stays off.
-        let old: Account = serde_json::from_str(&serde_json::to_string(&Service::Exchange.account("ana@corp.example").unwrap()).unwrap()).unwrap();
+        let old: Account = serde_json::from_str(
+            &serde_json::to_string(&Service::Exchange.account("ana@corp.example").unwrap())
+                .unwrap(),
+        )
+        .unwrap();
         assert!(!old.ews_basic);
         assert!(!serde_json::to_string(&old).unwrap().contains("ews_basic"));
     }
@@ -2146,9 +2233,10 @@ mod tests {
     /// pace they had: about every 30 seconds.
     #[test]
     fn sync_settings_saved_before_the_proton_pace_ask_every_30_seconds() {
-        let old: SyncSettings =
-            serde_json::from_str(r#"{"days":0,"refresh_minutes":5,"notify":true,"offline_days":30}"#)
-                .unwrap();
+        let old: SyncSettings = serde_json::from_str(
+            r#"{"days":0,"refresh_minutes":5,"notify":true,"offline_days":30}"#,
+        )
+        .unwrap();
         assert_eq!(old.proton_events_seconds, 30);
         assert_eq!(old, SyncSettings::default());
     }
@@ -2158,8 +2246,14 @@ mod tests {
         let mut parts = InlineParts::default();
         assert!(parts.insert(" <Scan 1@USPS.com> ", vec![1, 2, 3]));
         // Brackets, case and percent-encoding don't matter (RFC 2392).
-        assert_eq!(parts.get("cid:scan%201@usps.com").as_deref(), Some(&vec![1, 2, 3]));
-        assert_eq!(parts.get("CID:Scan 1@USPS.com").as_deref(), Some(&vec![1, 2, 3]));
+        assert_eq!(
+            parts.get("cid:scan%201@usps.com").as_deref(),
+            Some(&vec![1, 2, 3])
+        );
+        assert_eq!(
+            parts.get("CID:Scan 1@USPS.com").as_deref(),
+            Some(&vec![1, 2, 3])
+        );
         assert!(parts.get("cid:other@usps.com").is_none());
         assert!(parts.get("https://usps.com/scan 1").is_none());
         assert!(!parts.insert("<>", vec![1]), "an empty id names nothing");

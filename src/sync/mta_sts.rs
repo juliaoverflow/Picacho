@@ -69,7 +69,10 @@ pub(crate) fn parse(text: &str) -> Result<Policy> {
             "max_age" => max_age.is_some(),
             _ => false,
         };
-        ensure!(!repeated, t!("sync-mta-sts-the-policy-gives-twice", key = key));
+        ensure!(
+            !repeated,
+            t!("sync-mta-sts-the-policy-gives-twice", key = key)
+        );
         match key {
             "version" => version = Some(value.to_owned()),
             "mode" => {
@@ -77,15 +80,27 @@ pub(crate) fn parse(text: &str) -> Result<Policy> {
                     "enforce" => Mode::Enforce,
                     "testing" => Mode::Testing,
                     "none" => Mode::None,
-                    other => bail!(t!("sync-mta-sts-unknown-policy-mode", mode = format!("{:?}", other))),
+                    other => bail!(t!(
+                        "sync-mta-sts-unknown-policy-mode",
+                        mode = format!("{:?}", other)
+                    )),
                 })
             }
             "mx" => mx.push(value.to_ascii_lowercase()),
-            "max_age" => max_age = Some(value.parse::<u64>().with_context(|| t!("sync-mta-sts-max-age-isnt-a-number"))?),
+            "max_age" => {
+                max_age = Some(
+                    value
+                        .parse::<u64>()
+                        .with_context(|| t!("sync-mta-sts-max-age-isnt-a-number"))?,
+                )
+            }
             _ => {}
         }
     }
-    ensure!(version.as_deref() == Some("STSv1"), t!("sync-mta-sts-not-an-stsv1-policy"));
+    ensure!(
+        version.as_deref() == Some("STSv1"),
+        t!("sync-mta-sts-not-an-stsv1-policy")
+    );
     let mode = mode.with_context(|| t!("sync-mta-sts-the-policy-has-no-mode"))?;
     ensure!(
         mode == Mode::None || !mx.is_empty(),
@@ -93,7 +108,10 @@ pub(crate) fn parse(text: &str) -> Result<Policy> {
     );
     let max_age = max_age.with_context(|| t!("sync-mta-sts-the-policy-has-no-max-age"))?;
     // At most a year (RFC 8461 §3.2: max_age is up to 31557600).
-    ensure!(max_age <= 31_557_600, t!("sync-mta-sts-the-policys-max-age-is-too"));
+    ensure!(
+        max_age <= 31_557_600,
+        t!("sync-mta-sts-the-policys-max-age-is-too")
+    );
     Ok(Policy { mode, mx, max_age })
 }
 
@@ -102,12 +120,14 @@ impl Policy {
     /// by a `*.` pattern covering one label (RFC 8461 §4.1).
     pub(crate) fn covers(&self, host: &str) -> bool {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        self.mx.iter().any(|pattern| match pattern.strip_prefix("*.") {
-            Some(suffix) => host
-                .split_once('.')
-                .is_some_and(|(label, rest)| !label.is_empty() && rest == suffix),
-            None => *pattern == host,
-        })
+        self.mx
+            .iter()
+            .any(|pattern| match pattern.strip_prefix("*.") {
+                Some(suffix) => host
+                    .split_once('.')
+                    .is_some_and(|(label, rest)| !label.is_empty() && rest == suffix),
+                None => *pattern == host,
+            })
     }
 }
 
@@ -126,7 +146,10 @@ fn fetch(domain: &str) -> Result<Policy> {
     // path, port or another host into the URL.
     ensure!(
         is_domain(domain),
-        t!("sync-mta-sts-isnt-a-domain-name-that-can", domain = format!("{:?}", domain))
+        t!(
+            "sync-mta-sts-isnt-a-domain-name-that-can",
+            domain = format!("{:?}", domain)
+        )
     );
     // One client for every fetch, reaching servers on the internet only:
     // the domain is a recipient's, anyone's to choose, and its name could
@@ -147,7 +170,8 @@ fn fetch(domain: &str) -> Result<Policy> {
         }
     };
     let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
-    let parsed = url::Url::parse(&url).with_context(|| t!("sync-mta-sts-couldnt-fetch", url = url))?;
+    let parsed =
+        url::Url::parse(&url).with_context(|| t!("sync-mta-sts-couldnt-fetch", url = url))?;
     ensure!(
         !super::public_net::reaches_inside(&parsed),
         t!("sync-mta-sts-couldnt-fetch", url = url)
@@ -159,7 +183,11 @@ fn fetch(domain: &str) -> Result<Policy> {
     // 200 only (RFC 8461 §3.3): other successes aren't a policy.
     ensure!(
         response.status() == reqwest::StatusCode::OK,
-        t!("sync-mta-sts-answered", url = url, status = response.status())
+        t!(
+            "sync-mta-sts-answered",
+            url = url,
+            status = response.status()
+        )
     );
     let kind = response
         .headers()
@@ -169,13 +197,19 @@ fn fetch(domain: &str) -> Result<Policy> {
         .to_ascii_lowercase();
     // `text/plain`, perhaps with parameters, not `text/plain-something`.
     let media = kind.split(';').next().unwrap_or_default().trim();
-    ensure!(media == "text/plain", t!("sync-mta-sts-isnt-plain-text", url = url));
+    ensure!(
+        media == "text/plain",
+        t!("sync-mta-sts-isnt-plain-text", url = url)
+    );
     let mut text = String::new();
     response
         .take(POLICY_LIMIT + 1)
         .read_to_string(&mut text)
         .with_context(|| t!("sync-mta-sts-couldnt-read", url = url))?;
-    ensure!(text.len() as u64 <= POLICY_LIMIT, t!("sync-mta-sts-is-too-large", url = url));
+    ensure!(
+        text.len() as u64 <= POLICY_LIMIT,
+        t!("sync-mta-sts-is-too-large", url = url)
+    );
     parse(&text)
 }
 
@@ -247,7 +281,12 @@ pub(crate) fn protection(domain: &str) -> Protection {
     // Internationalized names are looked up in their ASCII (punycode) form.
     let domain = match url::Host::parse(&domain) {
         Ok(url::Host::Domain(ascii)) if is_domain(&ascii) => ascii,
-        _ => return Protection::Unknown(t!("sync-mta-sts-isnt-a-domain-name", domain = format!("{:?}", domain))),
+        _ => {
+            return Protection::Unknown(t!(
+                "sync-mta-sts-isnt-a-domain-name",
+                domain = format!("{:?}", domain)
+            ));
+        }
     };
     let mut doubt = None;
     match policy(&domain) {

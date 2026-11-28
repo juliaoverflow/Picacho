@@ -64,10 +64,7 @@ pub fn offer_activation(token: String) {
 
 /// The activation token the latest launch passed on, once.
 pub fn take_activation() -> Option<String> {
-    ACTIVATION
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
+    ACTIVATION.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// The outcome of [`claim`].
@@ -149,7 +146,10 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
         // Where a link leads: the folder itself is what must be private.
         let meta = std::fs::metadata(dir)?;
         if !meta.is_dir() || meta.uid() != current_uid() {
@@ -185,7 +185,11 @@ fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
     {
         #[cfg(target_os = "linux")]
         {
-            let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+            let mut cred = libc::ucred {
+                pid: 0,
+                uid: 0,
+                gid: 0,
+            };
             let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
             // SAFETY: `cred` and `len` are valid for writes of their sizes.
             let r = unsafe {

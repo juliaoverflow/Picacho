@@ -18,11 +18,22 @@ use pgp::types::Password;
 /// Signs and/or encrypts a finished plain-text message as inline PGP:
 /// `protect` with `how.inline`. Encrypted, the signature (with
 /// `how.sign`) goes inside the encryption, as `gpg --sign --encrypt` does.
-pub(super) fn protect(raw: &[u8], from: &str, to: &[String], how: Protect, ring: &Keyring) -> Result<Vec<u8>> {
+pub(super) fn protect(
+    raw: &[u8],
+    from: &str,
+    to: &[String],
+    how: Protect,
+    ring: &Keyring,
+) -> Result<Vec<u8>> {
     let own = ring.signer(from);
     match (how.sign, own.as_ref()) {
-        (true, Some(own)) => own.with(|signer| protect_with(raw, to, how, ring, Some(own), Some(signer))),
-        (true, None) => anyhow::bail!(t!("manage-openpgp-theres-no-openpgp-key-of-yours", from = from)),
+        (true, Some(own)) => {
+            own.with(|signer| protect_with(raw, to, how, ring, Some(own), Some(signer)))
+        }
+        (true, None) => anyhow::bail!(t!(
+            "manage-openpgp-theres-no-openpgp-key-of-yours",
+            from = from
+        )),
         (false, own) => protect_with(raw, to, how, ring, own, None),
     }
 }
@@ -39,14 +50,22 @@ fn protect_with(
     let (part, mut out) = split_body(raw);
     let parsed = mailparse::parse_mail(&part)?;
     let (text, attachments) = contents(&parsed)?;
-    let keys = if how.encrypt { recipient_keys(to, own.and_then(Signer::public), ring)? } else { Vec::new() };
+    let keys = if how.encrypt {
+        recipient_keys(to, own.and_then(Signer::public), ring)?
+    } else {
+        Vec::new()
+    };
     let armored = match signer {
         _ if how.encrypt => String::from_utf8(encrypt(text.into_bytes(), &keys, signer, true)?)?,
         Some(key) => CleartextSignedMessage::sign(
             rand08::thread_rng(),
             // RFC 9580 §7.2: trailing spaces aren't signed, and are left
             // out when checked; rPGP signs the text as given.
-            &text.split('\n').map(|l| l.trim_end_matches([' ', '\t'])).collect::<Vec<_>>().join("\n"),
+            &text
+                .split('\n')
+                .map(|l| l.trim_end_matches([' ', '\t']))
+                .collect::<Vec<_>>()
+                .join("\n"),
             &Box::new(key),
             &Password::empty(),
         )?
@@ -70,7 +89,11 @@ fn protect_with(
         let bytes = attachment.get_body_raw()?;
         if how.encrypt {
             let sealed = encrypt(bytes, &keys, signer, false)?;
-            parts.push(Attachment::new(format!("{name}.pgp")).body(sealed, octets.clone()).formatted());
+            parts.push(
+                Attachment::new(format!("{name}.pgp"))
+                    .body(sealed, octets.clone())
+                    .formatted(),
+            );
         } else if let Some(key) = signer {
             use pgp::ser::Serialize as _;
             // The file as it was, and its signature beside it.
@@ -83,8 +106,13 @@ fn protect_with(
                 &bytes[..],
             )?
             .to_bytes()?;
-            let kind = ContentType::parse("application/pgp-signature").expect("a valid content type");
-            parts.push(Attachment::new(format!("{name}.sig")).body(signature, kind).formatted());
+            let kind =
+                ContentType::parse("application/pgp-signature").expect("a valid content type");
+            parts.push(
+                Attachment::new(format!("{name}.sig"))
+                    .body(signature, kind)
+                    .formatted(),
+            );
         }
     }
     out.extend_from_slice(&mixed(parts));
@@ -114,7 +142,10 @@ fn contents<'a, 'm>(part: &'a ParsedMail<'m>) -> Result<(String, Vec<&'a ParsedM
     let (text, attachments) = match only_text(part) {
         Some(text) => (text, Vec::new()),
         None => {
-            ensure!(part.ctype.mimetype.eq_ignore_ascii_case("multipart/mixed"), plain_only());
+            ensure!(
+                part.ctype.mimetype.eq_ignore_ascii_case("multipart/mixed"),
+                plain_only()
+            );
             let (first, rest) = part.subparts.split_first().with_context(plain_only)?;
             let text = only_text(first).with_context(plain_only)?;
             ensure!(rest.iter().all(|p| p.subparts.is_empty()), plain_only());
@@ -122,7 +153,12 @@ fn contents<'a, 'm>(part: &'a ParsedMail<'m>) -> Result<(String, Vec<&'a ParsedM
         }
     };
     let mut body = text.get_body()?;
-    let param = |name: &str, value: &str| text.ctype.params.get(name).is_some_and(|v| v.eq_ignore_ascii_case(value));
+    let param = |name: &str, value: &str| {
+        text.ctype
+            .params
+            .get(name)
+            .is_some_and(|v| v.eq_ignore_ascii_case(value))
+    };
     if param("format", "flowed") {
         body = crate::sync::mime::unflow(&body, param("delsp", "yes"));
     }
@@ -136,8 +172,12 @@ fn only_text<'a, 'm>(part: &'a ParsedMail<'m>) -> Option<&'a ParsedMail<'m>> {
     if plain(part) {
         return Some(part);
     }
-    let alternative = part.ctype.mimetype.eq_ignore_ascii_case("multipart/alternative");
-    (alternative && !part.subparts.is_empty() && part.subparts.iter().all(plain)).then(|| &part.subparts[0])
+    let alternative = part
+        .ctype
+        .mimetype
+        .eq_ignore_ascii_case("multipart/alternative");
+    (alternative && !part.subparts.is_empty() && part.subparts.iter().all(plain))
+        .then(|| &part.subparts[0])
 }
 
 fn file_name(part: &ParsedMail) -> Option<String> {
@@ -183,7 +223,8 @@ pub(super) fn attachments(
         .into_iter()
         .filter(|leaf| !std::ptr::eq(*leaf, text))
         .filter(|leaf| {
-            leaf.get_content_disposition().disposition == DispositionType::Attachment || file_name(leaf).is_some()
+            leaf.get_content_disposition().disposition == DispositionType::Attachment
+                || file_name(leaf).is_some()
         })
         .collect();
     let mut covered = vec![false; files.len()];
@@ -195,11 +236,17 @@ pub(super) fn attachments(
             continue;
         }
         parts.push(leaf.raw_bytes.to_vec());
-        let Some(name) = file_name(leaf) else { continue };
-        let Ok(body) = leaf.get_body_raw() else { continue };
+        let Some(name) = file_name(leaf) else {
+            continue;
+        };
+        let Ok(body) = leaf.get_body_raw() else {
+            continue;
+        };
         for ext in [".sig", ".asc"] {
             let sig_name = format!("{name}{ext}");
-            let found = files.iter().position(|f| file_name(f).is_some_and(|n| n.eq_ignore_ascii_case(&sig_name)));
+            let found = files
+                .iter()
+                .position(|f| file_name(f).is_some_and(|n| n.eq_ignore_ascii_case(&sig_name)));
             if let Some(j) = found
                 && j != i
                 && files[j].get_body_raw().is_ok_and(|sig| signed(&body, &sig))
@@ -222,8 +269,13 @@ pub(super) fn attachments(
 /// The detached signature in `bytes`, binary or armored.
 pub(super) fn detached(bytes: &[u8]) -> Option<pgp::packet::Signature> {
     use pgp::composed::Deserializable as _;
-    let signature = if bytes.trim_ascii_start().starts_with(b"-----BEGIN PGP SIGNATURE-----") {
-        DetachedSignature::from_string(std::str::from_utf8(bytes).ok()?).ok()?.0
+    let signature = if bytes
+        .trim_ascii_start()
+        .starts_with(b"-----BEGIN PGP SIGNATURE-----")
+    {
+        DetachedSignature::from_string(std::str::from_utf8(bytes).ok()?)
+            .ok()?
+            .0
     } else {
         DetachedSignature::from_bytes(bytes).ok()?
     };
@@ -248,10 +300,17 @@ fn opened(
     let lower = name.to_ascii_lowercase();
     let stem = [".pgp", ".gpg", ".asc"]
         .iter()
-        .find_map(|e| lower.ends_with(e).then(|| name[..name.len() - e.len()].to_owned()))
+        .find_map(|e| {
+            lower
+                .ends_with(e)
+                .then(|| name[..name.len() - e.len()].to_owned())
+        })
         .filter(|s| !s.is_empty())?;
     let bytes = leaf.get_body_raw().ok()?;
-    let message = if bytes.trim_ascii_start().starts_with(b"-----BEGIN PGP MESSAGE-----") {
+    let message = if bytes
+        .trim_ascii_start()
+        .starts_with(b"-----BEGIN PGP MESSAGE-----")
+    {
         Message::from_armor(&bytes[..]).ok()?.0
     } else if lower.ends_with(".asc") {
         // An armored key or signature, not an encrypted file.
@@ -264,7 +323,10 @@ fn opened(
         use std::io::Read as _;
         let limit = crate::manage::store::MAX_SOURCE;
         let mut inner = Vec::new();
-        (&mut message).take(limit + 1).read_to_end(&mut inner).ok()?;
+        (&mut message)
+            .take(limit + 1)
+            .read_to_end(&mut inner)
+            .ok()?;
         if inner.len() as u64 > limit {
             return None;
         }

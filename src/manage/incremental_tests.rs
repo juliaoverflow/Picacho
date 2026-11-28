@@ -531,7 +531,11 @@ fn qresync_names_the_known_uids_and_applies_what_changed() -> Result<()> {
         assert!(!uids.contains(&2), "{uids:?}");
         assert!(!synced.iter().find(|m| m.uid == 3).unwrap().unread);
         let log = commands(&world);
-        assert_eq!(log.first().map(String::as_str), Some("SELECT \"INBOX\" (QRESYNC (5 10 1:3,7))"), "{log:?}");
+        assert_eq!(
+            log.first().map(String::as_str),
+            Some("SELECT \"INBOX\" (QRESYNC (5 10 1:3,7))"),
+            "{log:?}"
+        );
         assert!(!log.iter().any(|c| c.starts_with("UID SEARCH")), "{log:?}");
         Ok(())
     })();

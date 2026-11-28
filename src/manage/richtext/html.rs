@@ -14,11 +14,50 @@ use std::rc::Rc;
 fn is_block_tag(tag: &str) -> bool {
     matches!(
         tag,
-        "address" | "article" | "aside" | "blockquote" | "center" | "dd" | "details" | "dialog"
-            | "dir" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "footer"
-            | "form" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup" | "li"
-            | "main" | "menu" | "nav" | "ol" | "p" | "pre" | "section" | "summary" | "table"
-            | "tbody" | "thead" | "tfoot" | "tr" | "td" | "th" | "caption" | "ul" | "legend"
+        "address"
+            | "article"
+            | "aside"
+            | "blockquote"
+            | "center"
+            | "dd"
+            | "details"
+            | "dialog"
+            | "dir"
+            | "div"
+            | "dl"
+            | "dt"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "hgroup"
+            | "li"
+            | "main"
+            | "menu"
+            | "nav"
+            | "ol"
+            | "p"
+            | "pre"
+            | "section"
+            | "summary"
+            | "table"
+            | "tbody"
+            | "thead"
+            | "tfoot"
+            | "tr"
+            | "td"
+            | "th"
+            | "caption"
+            | "ul"
+            | "legend"
     )
 }
 
@@ -26,21 +65,58 @@ fn is_block_tag(tag: &str) -> bool {
 fn is_dropped(tag: &str) -> bool {
     matches!(
         tag,
-        "script" | "noscript" | "template" | "iframe" | "frame" | "frameset" | "object"
-            | "embed" | "applet" | "param" | "input" | "button" | "select" | "option"
-            | "optgroup" | "textarea" | "datalist" | "output" | "meta" | "link" | "base"
-            | "title" | "head" | "svg" | "math" | "canvas" | "video" | "audio" | "source"
-            | "track" | "map" | "area" | "colgroup" | "col" | "portal" | "dialog"
+        "script"
+            | "noscript"
+            | "template"
+            | "iframe"
+            | "frame"
+            | "frameset"
+            | "object"
+            | "embed"
+            | "applet"
+            | "param"
+            | "input"
+            | "button"
+            | "select"
+            | "option"
+            | "optgroup"
+            | "textarea"
+            | "datalist"
+            | "output"
+            | "meta"
+            | "link"
+            | "base"
+            | "title"
+            | "head"
+            | "svg"
+            | "math"
+            | "canvas"
+            | "video"
+            | "audio"
+            | "source"
+            | "track"
+            | "map"
+            | "area"
+            | "colgroup"
+            | "col"
+            | "portal"
+            | "dialog"
     )
 }
 
 /// Whether `url` may be a link's address.
 fn safe_href(url: &str) -> bool {
-    let u: String = url.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect();
+    let u: String = url
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
     let lower = u.to_ascii_lowercase();
     match lower.split_once(':') {
         Some((scheme, _)) if !scheme.contains(['/', '?', '#']) => {
-            matches!(scheme, "http" | "https" | "mailto" | "tel" | "sms" | "cid" | "ftp")
+            matches!(
+                scheme,
+                "http" | "https" | "mailto" | "tel" | "sms" | "cid" | "ftp"
+            )
         }
         _ => true,
     }
@@ -51,8 +127,14 @@ fn safe_href(url: &str) -> bool {
 fn safe_src(url: &str, files: bool) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     if let Some(name) = lower.strip_prefix("file:") {
-        // A name among the draft's attachments, never a path.
-        return files && !name.is_empty() && !name.contains(['/', '\\']);
+        // A name among the draft's attachments, never a path: nor `.`,
+        // `..`, or a Windows drive (`file:C:x`).
+        return files
+            && !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.contains(['/', '\\', ':'])
+            && !name.chars().any(char::is_control);
     }
     lower.starts_with("http://")
         || lower.starts_with("https://")
@@ -65,12 +147,7 @@ fn safe_src(url: &str, files: bool) -> bool {
 /// (`cid:`). Pasted from a web page, such a style would fetch from the
 /// page's server as the draft is shown, and from every recipient's app.
 fn loads_remote(css: &str) -> bool {
-    let v: String = css
-        .chars()
-        .filter(|c| !c.is_whitespace() && !c.is_control())
-        .collect::<String>()
-        .to_ascii_lowercase()
-        .replace("\\", "");
+    let v = css::normalized(css);
     if v.contains("@import") || v.contains("image-set(") {
         return true;
     }
@@ -82,7 +159,12 @@ fn loads_remote(css: &str) -> bool {
 
 /// An element's attributes without handlers and unsafe values; `local`
 /// (pasted HTML) without anything loaded from elsewhere either.
-fn clean_attrs(tag: &str, attrs: &[html5ever::Attribute], files: bool, local: bool) -> Vec<(String, String)> {
+fn clean_attrs(
+    tag: &str,
+    attrs: &[html5ever::Attribute],
+    files: bool,
+    local: bool,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for a in attrs {
         let name = a.name.local.to_string().to_ascii_lowercase();
@@ -90,14 +172,21 @@ fn clean_attrs(tag: &str, attrs: &[html5ever::Attribute], files: bool, local: bo
         if name.starts_with("on")
             || name.starts_with("xmlns")
             || name.contains(':')
-            || matches!(name.as_str(), "contenteditable" | "srcset" | "formaction" | "action" | "ping" | "autofocus")
+            || matches!(
+                name.as_str(),
+                "contenteditable" | "srcset" | "formaction" | "action" | "ping" | "autofocus"
+            )
         {
             continue;
         }
         match name.as_str() {
             "href" if !safe_href(&value) => continue,
             "src" if tag != "img" || !safe_src(&value, files) => continue,
-            "background" | "lowsrc" | "dynsrc" if local || css::unsafe_value(&value) || !safe_src(&value, false) => continue,
+            "background" | "lowsrc" | "dynsrc"
+                if local || css::unsafe_value(&value) || !safe_src(&value, false) =>
+            {
+                continue;
+            }
             "style" => {
                 let kept: Vec<(String, String)> = css::declarations(&value)
                     .into_iter()
@@ -114,6 +203,102 @@ fn clean_attrs(tag: &str, attrs: &[html5ever::Attribute], files: bool, local: bo
         }
         out.push((name, value));
     }
+    out
+}
+
+/// HTML from elsewhere (a signature synced from a provider) as it may be
+/// sent: parsed as a browser would, then written back with only what
+/// reading keeps (`is_dropped`, `clean_attrs`): no scripts, frames, forms,
+/// SVG or MathML, event handlers, or script addresses, however written.
+/// Style sheets are dropped too.
+pub fn sanitize_fragment(html: &str) -> String {
+    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    let mut out = String::with_capacity(html.len());
+    fn escape(text: &str, attribute: bool, out: &mut String) {
+        for c in text.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '"' if attribute => out.push_str("&quot;"),
+                '\u{a0}' => out.push_str("&nbsp;"),
+                c => out.push(c),
+            }
+        }
+    }
+    fn write(node: &Handle, out: &mut String, depth: usize) {
+        if depth > 200 {
+            return;
+        }
+        match &node.data {
+            NodeData::Text { contents } => escape(&contents.borrow(), false, out),
+            NodeData::Element { name, attrs, .. } => {
+                let tag = name.local.to_string().to_ascii_lowercase();
+                // Only HTML's own elements: SVG and MathML inside are dropped.
+                if is_dropped(&tag) || tag == "style" || name.ns != html5ever::ns!(html) {
+                    return;
+                }
+                // The document's own wrappers, and names HTML wouldn't read
+                // back as one tag (`<scr<script>` makes one named
+                // "scr<script"): only what's in them.
+                let plain = |n: &str| {
+                    n.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && n.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                };
+                let wrapper = matches!(tag.as_str(), "html" | "body") || !plain(&tag);
+                if !wrapper {
+                    out.push('<');
+                    out.push_str(&tag);
+                    for (n, v) in clean_attrs(&tag, &attrs.borrow(), false, false)
+                        .into_iter()
+                        .filter(|(n, _)| plain(n))
+                    {
+                        out.push(' ');
+                        out.push_str(&n);
+                        out.push_str("=\"");
+                        escape(&v, true, out);
+                        out.push('"');
+                    }
+                    out.push('>');
+                }
+                let void = matches!(
+                    tag.as_str(),
+                    "area"
+                        | "base"
+                        | "br"
+                        | "col"
+                        | "embed"
+                        | "hr"
+                        | "img"
+                        | "input"
+                        | "link"
+                        | "meta"
+                        | "source"
+                        | "track"
+                        | "wbr"
+                );
+                if void {
+                    return;
+                }
+                for child in node.children.borrow().iter() {
+                    write(child, out, depth + 1);
+                }
+                if !wrapper {
+                    out.push_str("</");
+                    out.push_str(&tag);
+                    out.push('>');
+                }
+            }
+            NodeData::Document => {
+                for child in node.children.borrow().iter() {
+                    write(child, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    write(&dom.document, &mut out, 0);
     out
 }
 
@@ -136,7 +321,8 @@ const SOFT: char = '\u{1}';
 impl Builder {
     fn block_for(&mut self, path: &[El]) -> &mut (Block, bool) {
         let same = self.current.as_ref().is_some_and(|(b, _)| {
-            b.path.len() == path.len().max(1) && b.path.iter().zip(path).all(|(a, b)| Rc::ptr_eq(a, b))
+            b.path.len() == path.len().max(1)
+                && b.path.iter().zip(path).all(|(a, b)| Rc::ptr_eq(a, b))
         });
         if !same {
             self.flush();
@@ -250,10 +436,15 @@ impl Builder {
     /// A block of its own with nothing in it (a rule, an empty cell).
     fn empty_block(&mut self, path: &[El]) {
         self.flush();
-        self.blocks.push(Rc::new(Block { path: path.to_vec(), runs: vec![] }));
+        self.blocks.push(Rc::new(Block {
+            path: path.to_vec(),
+            runs: vec![],
+        }));
     }
     fn produced_for(&self, element: &El, since: usize) -> bool {
-        self.blocks[since..].iter().any(|b| b.path.iter().any(|e| Rc::ptr_eq(e, element)))
+        self.blocks[since..]
+            .iter()
+            .any(|b| b.path.iter().any(|e| Rc::ptr_eq(e, element)))
     }
 }
 
@@ -284,7 +475,14 @@ fn flat_text(node: &Handle) -> String {
 
 const MAX_DEPTH: usize = 160;
 
-fn walk(node: &Handle, b: &mut Builder, path: &mut Vec<El>, style: &Rc<Style>, pre: bool, depth: usize) {
+fn walk(
+    node: &Handle,
+    b: &mut Builder,
+    path: &mut Vec<El>,
+    style: &Rc<Style>,
+    pre: bool,
+    depth: usize,
+) {
     if depth > MAX_DEPTH {
         b.text(path, &flat_text(node), style, pre);
         return;
@@ -303,7 +501,10 @@ fn walk(node: &Handle, b: &mut Builder, path: &mut Vec<El>, style: &Rc<Style>, p
             let tag = name.local.to_string().to_ascii_lowercase();
             if tag == "style" {
                 let css = flat_text(node);
-                if !css.trim().is_empty() && !css::unsafe_value(&css) && !(b.local && loads_remote(&css)) {
+                if !css.trim().is_empty()
+                    && !css::unsafe_value(&css)
+                    && !(b.local && loads_remote(&css))
+                {
                     b.sheets.push(css.replace("</", "<\\/"));
                 }
                 return;
@@ -329,7 +530,11 @@ fn walk(node: &Handle, b: &mut Builder, path: &mut Vec<El>, style: &Rc<Style>, p
                 "br" => b.line_break(path, style),
                 "wbr" => {}
                 "img" => {
-                    let Some(src) = attrs.iter().find(|(n, _)| n == "src").map(|(_, v)| v.clone()) else {
+                    let Some(src) = attrs
+                        .iter()
+                        .find(|(n, _)| n == "src")
+                        .map(|(_, v)| v.clone())
+                    else {
                         return;
                     };
                     b.image(path, image_from(&src, &attrs), style);
@@ -342,7 +547,9 @@ fn walk(node: &Handle, b: &mut Builder, path: &mut Vec<El>, style: &Rc<Style>, p
                 t if is_block_tag(t) => {
                     // Picacho's own wrapper around a sent message is left out.
                     let ours = t == "div"
-                        && attrs.iter().any(|(n, v)| n == "class" && v.split_whitespace().any(|c| c == "picacho-body"));
+                        && attrs.iter().any(|(n, v)| {
+                            n == "class" && v.split_whitespace().any(|c| c == "picacho-body")
+                        });
                     if ours && path.is_empty() {
                         for child in children().iter() {
                             walk(child, b, path, style, pre, depth + 1);
@@ -351,7 +558,10 @@ fn walk(node: &Handle, b: &mut Builder, path: &mut Vec<El>, style: &Rc<Style>, p
                         return;
                     }
                     b.flush();
-                    let element = Rc::new(Element { tag: tag.clone(), attrs });
+                    let element = Rc::new(Element {
+                        tag: tag.clone(),
+                        attrs,
+                    });
                     let since = b.blocks.len();
                     path.push(element.clone());
                     let pre = pre || tag == "pre";
@@ -360,7 +570,9 @@ fn walk(node: &Handle, b: &mut Builder, path: &mut Vec<El>, style: &Rc<Style>, p
                     }
                     b.flush();
                     // Cells and items stay, even empty: a table keeps its shape.
-                    if matches!(tag.as_str(), "td" | "th" | "li") && !b.produced_for(&element, since) {
+                    if matches!(tag.as_str(), "td" | "th" | "li")
+                        && !b.produced_for(&element, since)
+                    {
                         b.empty_block(path);
                     }
                     path.pop();
@@ -380,14 +592,31 @@ fn walk(node: &Handle, b: &mut Builder, path: &mut Vec<El>, style: &Rc<Style>, p
 /// A picture from an `<img>`'s cleaned attributes.
 fn image_from(src: &str, attrs: &[(String, String)]) -> Image {
     let get = |n: &str| attrs.iter().find(|(a, _)| a == n).map(|(_, v)| v.as_str());
-    let number = |v: &str| v.trim().trim_end_matches("px").trim().parse::<f32>().ok().filter(|n| *n > 0. && n.is_finite());
+    let number = |v: &str| {
+        v.trim()
+            .trim_end_matches("px")
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|n| *n > 0. && n.is_finite())
+    };
     let style = get("style").map(css::declarations).unwrap_or_default();
-    let from_style = |n: &str| style.iter().find(|(a, _)| a == n).and_then(|(_, v)| v.trim().strip_suffix("px")).and_then(number);
+    let from_style = |n: &str| {
+        style
+            .iter()
+            .find(|(a, _)| a == n)
+            .and_then(|(_, v)| v.trim().strip_suffix("px"))
+            .and_then(number)
+    };
     Image {
         src: src.to_owned(),
         alt: get("alt").unwrap_or("").to_owned(),
-        width: get("width").and_then(number).or_else(|| from_style("width")),
-        height: get("height").and_then(number).or_else(|| from_style("height")),
+        width: get("width")
+            .and_then(number)
+            .or_else(|| from_style("width")),
+        height: get("height")
+            .and_then(number)
+            .or_else(|| from_style("height")),
         attrs: attrs
             .iter()
             .filter(|(n, _)| !matches!(n.as_str(), "src" | "alt" | "width" | "height"))
@@ -442,13 +671,20 @@ fn inline_style(tag: &str, attrs: &[(String, String)], parent: &Style) -> Style 
                                 s.underline = false;
                                 s.strike = false;
                             }
-                            l.split_whitespace().all(|w| matches!(w, "underline" | "line-through" | "none"))
+                            l.split_whitespace()
+                                .all(|w| matches!(w, "underline" | "line-through" | "none"))
                         }
                         "color" => css::color(&v).map(|c| s.color = Some(c)).is_some(),
-                        "background-color" | "background" => css::color(&v).map(|c| s.background = Some(c)).is_some(),
-                        "font-family" => css::first_family(&v).map(|f| s.family = Some(f)).is_some()
-                            && !v.contains(','),
-                        "font-size" => css::font_size(&v, inherited).map(|z| s.size = Some(z)).is_some(),
+                        "background-color" | "background" => {
+                            css::color(&v).map(|c| s.background = Some(c)).is_some()
+                        }
+                        "font-family" => {
+                            css::first_family(&v).map(|f| s.family = Some(f)).is_some()
+                                && !v.contains(',')
+                        }
+                        "font-size" => css::font_size(&v, inherited)
+                            .map(|z| s.size = Some(z))
+                            .is_some(),
                         "vertical-align" => match v.trim() {
                             "super" => {
                                 s.sup = true;
@@ -478,7 +714,10 @@ fn inline_style(tag: &str, attrs: &[(String, String)], parent: &Style) -> Style 
     // tags read above), so it is written back.
     if !known_tag || !rest.is_empty() {
         let wrapper_tag = if known_tag || tag == "a" { "span" } else { tag };
-        s.wrappers.push(Rc::new(Element { tag: wrapper_tag.to_owned(), attrs: rest }));
+        s.wrappers.push(Rc::new(Element {
+            tag: wrapper_tag.to_owned(),
+            attrs: rest,
+        }));
     }
     s
 }
@@ -500,7 +739,14 @@ pub fn parse_pasted(html: &str) -> Doc {
 
 fn parse_with(html: &str, files: bool, local: bool) -> Doc {
     let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
-    let mut b = Builder { blocks: vec![], current: None, sheets: vec![], root: None, files, local };
+    let mut b = Builder {
+        blocks: vec![],
+        current: None,
+        sheets: vec![],
+        root: None,
+        files,
+        local,
+    };
     // The head's style sheets.
     let mut stack = vec![dom.document.clone()];
     let mut body = None;
@@ -510,7 +756,10 @@ fn parse_with(html: &str, files: bool, local: bool) -> Doc {
                 for child in n.children.borrow().iter() {
                     if tag_of(child).as_deref() == Some("style") {
                         let css = flat_text(child);
-                        if !css.trim().is_empty() && !css::unsafe_value(&css) && !(local && loads_remote(&css)) {
+                        if !css.trim().is_empty()
+                            && !css::unsafe_value(&css)
+                            && !(local && loads_remote(&css))
+                        {
                             b.sheets.push(css.replace("</", "<\\/"));
                         }
                     }
@@ -547,18 +796,26 @@ fn parse_with(html: &str, files: bool, local: bool) -> Doc {
             _ => false,
         });
         // Margins and backgrounds belong to the window, not the text.
-        style.retain(|(n, _)| !n.starts_with("margin") && !n.starts_with("padding") && !n.starts_with("background"));
+        style.retain(|(n, _)| {
+            !n.starts_with("margin") && !n.starts_with("padding") && !n.starts_with("background")
+        });
         if !style.is_empty() {
             kept.push(("style".into(), css::style_attr(&style)));
         }
         if !kept.is_empty() {
-            path.push(Rc::new(Element { tag: "div".into(), attrs: kept }));
+            path.push(Rc::new(Element {
+                tag: "div".into(),
+                attrs: kept,
+            }));
         }
     }
     walk(&body, &mut b, &mut path, &Style::plain(), false, 0);
     b.flush();
     // An empty line is still somewhere to write.
-    let mut doc = Doc { blocks: b.blocks, sheets: b.sheets };
+    let mut doc = Doc {
+        blocks: b.blocks,
+        sheets: b.sheets,
+    };
     if doc.blocks.is_empty() {
         path.push(Element::new("div"));
         doc.blocks.push(Rc::new(Block { path, runs: vec![] }));
@@ -601,7 +858,13 @@ fn is_void(tag: &str) -> bool {
 
 /// A block's text as HTML: spaces that would collapse kept as `&nbsp;`,
 /// line breaks as `<br>` (outside `<pre>`).
-fn write_text(text: &str, pre: bool, prev: &mut char, next_of: impl Fn(usize) -> Option<char>, out: &mut String) {
+fn write_text(
+    text: &str,
+    pre: bool,
+    prev: &mut char,
+    next_of: impl Fn(usize) -> Option<char>,
+    out: &mut String,
+) {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (k, &(i, ch)) in chars.iter().enumerate() {
         if pre {
@@ -614,7 +877,10 @@ fn write_text(text: &str, pre: bool, prev: &mut char, next_of: impl Fn(usize) ->
             *prev = ch;
             continue;
         }
-        let next = chars.get(k + 1).map(|(_, c)| *c).or_else(|| next_of(i + ch.len_utf8()));
+        let next = chars
+            .get(k + 1)
+            .map(|(_, c)| *c)
+            .or_else(|| next_of(i + ch.len_utf8()));
         match ch {
             '\n' => out.push_str("<br>"),
             '\t' => out.push_str("&nbsp;&nbsp;&nbsp;&nbsp;"),
@@ -653,7 +919,11 @@ fn run_tags(s: &Style) -> (String, String) {
         css.push(("background-color".into(), c.to_css()));
     }
     if let Some(f) = &s.family {
-        let quoted = if f.contains(' ') { format!("'{}'", f.replace('\'', "")) } else { f.clone() };
+        let quoted = if f.contains(' ') {
+            format!("'{}'", f.replace('\'', ""))
+        } else {
+            f.clone()
+        };
         css.push(("font-family".into(), quoted));
     }
     if let Some(z) = s.size {
@@ -787,7 +1057,10 @@ pub fn to_html(doc: &Doc) -> String {
 /// A document from Markdown, as Picacho wrote formatted mail before (and
 /// writes templates and signatures): `file:` pictures kept.
 pub fn from_markdown(markdown: &str, signature_html: &str) -> Doc {
-    parse(&crate::sync::smtp::markdown_fragment(markdown, signature_html), true)
+    parse(
+        &crate::sync::smtp::markdown_fragment(markdown, signature_html),
+        true,
+    )
 }
 
 /// Shorthand: a document's HTML after `change` (pictures' addresses
@@ -804,7 +1077,10 @@ pub fn rewrite_images(html: &str, change: &dyn Fn(&Image) -> Option<Image>) -> S
         for run in b.runs.drain(..) {
             match &run.image {
                 Some(image) => match change(image) {
-                    Some(new) => runs.push(Run { image: Some(Rc::new(new)), ..run }),
+                    Some(new) => runs.push(Run {
+                        image: Some(Rc::new(new)),
+                        ..run
+                    }),
                     // Gone: its description stays, as text.
                     None if !image.alt.trim().is_empty() => {
                         runs.push(Run::text(image.alt.trim().to_owned(), run.style.clone()))

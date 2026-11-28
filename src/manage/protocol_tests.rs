@@ -398,7 +398,13 @@ fn smtp_starttls_auth_delivery_and_attachment() -> Result<()> {
     result?;
     let parsed = parse_message(&raw, &a, "sent", Folder::Sent, "Sent", 1)?;
     assert_eq!(parsed.subject, d.subject);
-    assert!(parsed.body.as_deref().unwrap().contains("verified STARTTLS"));
+    assert!(
+        parsed
+            .body
+            .as_deref()
+            .unwrap()
+            .contains("verified STARTTLS")
+    );
     assert_eq!(parsed.attachments()[0].name, "hello.txt");
     assert_eq!(parsed.attachments()[0].size, 21);
     assert!(b.store.drafts(&a.id)?.is_empty());
@@ -415,7 +421,9 @@ fn smtp_sink() -> Result<(Vec<u8>, u16, std::thread::JoinHandle<Vec<u8>>)> {
     let port = listener.local_addr()?.port();
     let server = std::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
-        socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         let mut r = BufReader::new(acceptor.accept(socket).unwrap());
         r.get_mut().write_all(b"220 localhost ESMTP\r\n").unwrap();
         let mut delivered = Vec::new();
@@ -473,7 +481,10 @@ fn openpgp_mail_is_sent_encrypted_and_reads_back() -> Result<()> {
     let them = test_key("Rae <rae@example.com>", "");
     let mut ring = Keyring::default();
     ring.import(&me.to_armored_string(Default::default())?, "")?;
-    ring.import(&SignedPublicKey::from(them.clone()).to_armored_string(Default::default())?, "")?;
+    ring.import(
+        &SignedPublicKey::from(them.clone()).to_armored_string(Default::default())?,
+        "",
+    )?;
     b.set_keyring(ring)?;
     let d = Draft {
         id: "pgp-test".into(),
@@ -491,23 +502,40 @@ fn openpgp_mail_is_sent_encrypted_and_reads_back() -> Result<()> {
     let raw = server.join().unwrap();
     result?;
     let text = String::from_utf8_lossy(&raw);
-    assert!(text.contains("Subject: ...") && !text.contains("Sealed") && text.contains("multipart/encrypted"));
+    assert!(
+        text.contains("Subject: ...")
+            && !text.contains("Sealed")
+            && text.contains("multipart/encrypted")
+    );
     assert!(!text.contains("Only Rae reads this"));
     // Rae's keys open it, and find it signed by QA.
     let mut raes = Keyring::default();
     raes.import(&them.to_armored_string(Default::default())?, "")?;
-    raes.import(&SignedPublicKey::from(me).to_armored_string(Default::default())?, "")?;
+    raes.import(
+        &SignedPublicKey::from(me).to_armored_string(Default::default())?,
+        "",
+    )?;
     let (opened, verdict) = crate::manage::openpgp::open(&raw, &raes).unwrap();
     assert!(verdict.decrypted);
-    assert_eq!(verdict.signature, crate::manage::openpgp::Signature::Good("QA <qa@example.com>".into()));
+    assert_eq!(
+        verdict.signature,
+        crate::manage::openpgp::Signature::Good("QA <qa@example.com>".into())
+    );
     assert!(String::from_utf8_lossy(&opened).contains("Only Rae reads this."));
     // The copy in Sent stays encrypted on disk and opens in the reader.
     let sent = b.store.messages(&a.id, Folder::Sent, 10)?;
     assert_eq!(sent.len(), 1);
     assert!(!String::from_utf8_lossy(&b.store.raw(&sent[0].id)?.unwrap()).contains("Only Rae"));
     let read = b.read(&a, &sent[0])?;
-    assert!(read.body.unwrap_or_default().contains("Only Rae reads this."));
-    assert!(b.store.message(&sent[0].id)?.unwrap().body.is_none(), "kept out of the cache");
+    assert!(
+        read.body
+            .unwrap_or_default()
+            .contains("Only Rae reads this.")
+    );
+    assert!(
+        b.store.message(&sent[0].id)?.unwrap().body.is_none(),
+        "kept out of the cache"
+    );
     // The hidden subject too: the cache keeps the envelope's, which is
     // what snoozing would tell the server; lists get the real one back
     // while the message is in memory.
@@ -531,9 +559,13 @@ fn smtp_tls_from_the_start_on_any_port_and_relays_without_auth() -> Result<()> {
     let port = listener.local_addr()?.port();
     let server = std::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
-        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let mut r = BufReader::new(tls_acceptor.accept(socket).unwrap());
-        r.get_mut().write_all(b"220 localhost ESMTP fixture\r\n").unwrap();
+        r.get_mut()
+            .write_all(b"220 localhost ESMTP fixture\r\n")
+            .unwrap();
         let mut commands = Vec::new();
         let mut line = String::new();
         loop {
@@ -584,7 +616,9 @@ fn smtp_tls_from_the_start_on_any_port_and_relays_without_auth() -> Result<()> {
     result?;
     assert!(commands[0].starts_with("EHLO"), "{commands:?}");
     assert!(
-        !commands.iter().any(|c| c.starts_with("AUTH") || c == "STARTTLS"),
+        !commands
+            .iter()
+            .any(|c| c.starts_with("AUTH") || c == "STARTTLS"),
         "{commands:?}"
     );
     assert!(commands.iter().any(|c| c == "DATA"));
@@ -989,7 +1023,9 @@ fn imap_folder_delete_follows_the_servers_rights() -> Result<()> {
                 } else if upper.starts_with("DELETE") {
                     if !allowed {
                         r.get_mut()
-                            .write_all(format!("{tag} NO [NOPERM] Permission denied\r\n").as_bytes())
+                            .write_all(
+                                format!("{tag} NO [NOPERM] Permission denied\r\n").as_bytes(),
+                            )
                             .unwrap();
                         continue;
                     }
@@ -1021,11 +1057,17 @@ fn imap_folder_delete_follows_the_servers_rights() -> Result<()> {
     };
     b.store.save_messages(std::slice::from_ref(&cached))?;
     let refused = b.delete_remote_folder(&a, "Receipts").unwrap_err();
-    assert!(format!("{refused:#}").contains("didn't allow"), "{refused:#}");
+    assert!(
+        format!("{refused:#}").contains("didn't allow"),
+        "{refused:#}"
+    );
     assert!(b.store.message(&cached.id)?.is_some());
     let left = b.delete_remote_folder(&a, "Receipts")?;
     assert!(left.is_empty(), "{left:?}");
-    assert!(b.store.message(&cached.id)?.is_none(), "its cached mail is forgotten");
+    assert!(
+        b.store.message(&cached.id)?.is_none(),
+        "its cached mail is forgotten"
+    );
     // Standard folders are never sent to the server to delete.
     let standard = b.delete_remote_folder(&a, "Trash").unwrap_err();
     assert!(format!("{standard:#}").contains("standard"), "{standard:#}");
@@ -1067,7 +1109,10 @@ fn imap_folder_create_and_rename() -> Result<()> {
                 let upper = command.to_ascii_uppercase();
                 let mut out = String::new();
                 let unquote = |s: &str| s.trim_matches('"').to_owned();
-                if upper.starts_with("LOGIN") || upper.starts_with("SUBSCRIBE") || upper.starts_with("UNSUBSCRIBE") {
+                if upper.starts_with("LOGIN")
+                    || upper.starts_with("SUBSCRIBE")
+                    || upper.starts_with("UNSUBSCRIBE")
+                {
                 } else if upper == "CAPABILITY" {
                     out.push_str("* CAPABILITY IMAP4rev1\r\n");
                 } else if upper.starts_with("LIST") {
@@ -1081,7 +1126,9 @@ fn imap_folder_create_and_rename() -> Result<()> {
                     let name = unquote(&command[7..]);
                     if name.contains("Forbidden") {
                         r.get_mut()
-                            .write_all(format!("{tag} NO [NOPERM] Permission denied\r\n").as_bytes())
+                            .write_all(
+                                format!("{tag} NO [NOPERM] Permission denied\r\n").as_bytes(),
+                            )
                             .unwrap();
                         continue;
                     }
@@ -1116,15 +1163,24 @@ fn imap_folder_create_and_rename() -> Result<()> {
     let (b, mut a, path) = backend(&cert)?;
     a.incoming_port = port;
     let made = b.create_remote_folder(&a, None, "Café")?;
-    assert!(made.folders.iter().any(|f| f.name == "Caf&AOk-" && f.label == "Café"));
+    assert!(
+        made.folders
+            .iter()
+            .any(|f| f.name == "Caf&AOk-" && f.label == "Café")
+    );
     let inside = b.create_remote_folder(&a, Some("Projects"), "2025")?;
     assert!(inside.folders.iter().any(|f| f.name == "Projects/2025"));
     assert_eq!(b.store.folders(&a.id), inside.folders);
     // Names the server would misread, or that are taken, never reach it.
-    let taken = b.create_remote_folder(&a, Some("Projects"), "2024").unwrap_err();
+    let taken = b
+        .create_remote_folder(&a, Some("Projects"), "2024")
+        .unwrap_err();
     assert!(format!("{taken:#}").contains("already"), "{taken:#}");
     let refused = b.create_remote_folder(&a, None, "Forbidden").unwrap_err();
-    assert!(format!("{refused:#}").contains("didn't allow"), "{refused:#}");
+    assert!(
+        format!("{refused:#}").contains("didn't allow"),
+        "{refused:#}"
+    );
     let cached = Mail {
         id: format!("{}:Projects/2024:1:1", a.id),
         account: a.id.clone(),
@@ -1134,14 +1190,22 @@ fn imap_folder_create_and_rename() -> Result<()> {
         ..Mail::default()
     };
     b.store.save_messages(std::slice::from_ref(&cached))?;
-    b.store.save_raw(&cached.id, b"From: a@example.com\r\n\r\nKept.\r\n")?;
+    b.store
+        .save_raw(&cached.id, b"From: a@example.com\r\n\r\nKept.\r\n")?;
     let renamed = b.rename_remote_folder(&a, "Projects", "Work")?;
     assert_eq!(renamed.moved[0], ("Projects".into(), "Work".into()));
-    assert!(renamed.moved.contains(&("Projects/2024".into(), "Work/2024".into())));
+    assert!(
+        renamed
+            .moved
+            .contains(&("Projects/2024".into(), "Work/2024".into()))
+    );
     assert!(renamed.folders.iter().any(|f| f.name == "Work/2025"));
     // RFC 3501 §6.3.5: its UIDs survive, so its cache follows it, the
     // folder inside it included, source and all.
-    assert!(b.store.message(&cached.id)?.is_none(), "not under the old name");
+    assert!(
+        b.store.message(&cached.id)?.is_none(),
+        "not under the old name"
+    );
     let kept = format!("{}:Work/2024:1:1", a.id);
     let moved = b.store.message(&kept)?.expect("kept under the new name");
     assert_eq!(moved.remote_folder, "Work/2024");
@@ -1283,7 +1347,9 @@ fn folders_renamed_elsewhere_keep_their_cache_by_mailboxid() -> Result<()> {
     let server = std::thread::spawn(move || {
         let mut commands = Vec::new();
         let (socket, _) = listener.accept().unwrap();
-        socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         let mut r = BufReader::new(acceptor.accept(socket).unwrap());
         r.get_mut().write_all(b"* OK local IMAP ready\r\n").unwrap();
         let mut selected = String::new();
@@ -1315,12 +1381,19 @@ fn folders_renamed_elsewhere_keep_their_cache_by_mailboxid() -> Result<()> {
                 // Flags only, never a body: everything is cached already.
                 assert!(!upper.contains("BODY"), "{command}");
                 if selected == "New" {
-                    out.push_str("* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n* 2 FETCH (UID 2 FLAGS ())\r\n");
+                    out.push_str(
+                        "* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n* 2 FETCH (UID 2 FLAGS ())\r\n",
+                    );
                 }
             } else if upper.starts_with("LOGOUT") {
-                r.get_mut().write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes()).unwrap();
+                r.get_mut()
+                    .write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes())
+                    .unwrap();
                 break;
-            } else if upper.starts_with("NOOP") || upper.starts_with("ENABLE") || upper.starts_with("ID") {
+            } else if upper.starts_with("NOOP")
+                || upper.starts_with("ENABLE")
+                || upper.starts_with("ID")
+            {
             } else {
                 // Other reads (headers of a new folder) are answered empty.
             }
@@ -1342,7 +1415,8 @@ fn folders_renamed_elsewhere_keep_their_cache_by_mailboxid() -> Result<()> {
         ..Mail::default()
     };
     b.store.save_messages(&[mail(1), mail(2)])?;
-    b.store.save_raw(&mail(1).id, b"From: a@example.com\r\n\r\nKept.\r\n")?;
+    b.store
+        .save_raw(&mail(1).id, b"From: a@example.com\r\n\r\nKept.\r\n")?;
     b.store.save_mailbox_state(
         &a.id,
         "Old",
@@ -1357,14 +1431,22 @@ fn folders_renamed_elsewhere_keep_their_cache_by_mailboxid() -> Result<()> {
     )?;
     b.sync(&a, Mailbox::Remote("New".into()), 50)?;
     let kept = format!("{}:New:42:1", a.id);
-    assert!(b.store.message(&kept)?.is_some(), "the cache follows the rename");
+    assert!(
+        b.store.message(&kept)?.is_some(),
+        "the cache follows the rename"
+    );
     assert!(b.store.raw(&kept)?.is_some(), "its source too");
     assert!(b.store.message(&mail(1).id)?.is_none());
-    assert_eq!(b.store.mailbox_state(&a.id, "New")?.unwrap().mailbox_id, "F1");
+    assert_eq!(
+        b.store.mailbox_state(&a.id, "New")?.unwrap().mailbox_id,
+        "F1"
+    );
     b.disconnect(&a.id);
     let commands = server.join().unwrap();
     assert!(
-        !commands.iter().any(|c| c.to_ascii_uppercase().contains("BODY")),
+        !commands
+            .iter()
+            .any(|c| c.to_ascii_uppercase().contains("BODY")),
         "nothing downloaded again: {commands:?}"
     );
     drop(b);
@@ -1462,12 +1544,18 @@ fn undoing_a_move_puts_mail_back_where_it_was() -> Result<()> {
             message_id: String::new(),
             ..before.clone()
         };
-        let moved = [before, anonymous]
-            .map(|before| Moved { before, change: Change::Move(Folder::Archive) });
+        let moved = [before, anonymous].map(|before| Moved {
+            before,
+            change: Change::Move(Folder::Archive),
+        });
         assert_eq!(b.undo_move(&a, &moved)?, 1);
         b.disconnect(&a.id);
         let heard = server.join().unwrap();
-        let archive = if gmail { "\"[Gmail]/All Mail\"" } else { "\"Archive\"" };
+        let archive = if gmail {
+            "\"[Gmail]/All Mail\""
+        } else {
+            "\"Archive\""
+        };
         assert_eq!(
             heard,
             [
@@ -1524,12 +1612,20 @@ fn slow_smtp(
     let port = listener.local_addr()?.port();
     let server = std::thread::spawn(move || {
         let (socket, _) = listener.accept().ok()?;
-        socket.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .ok()?;
         let mut plain = BufReader::new(socket);
-        plain.get_mut().write_all(b"220 localhost ESMTP fixture\r\n").ok()?;
+        plain
+            .get_mut()
+            .write_all(b"220 localhost ESMTP fixture\r\n")
+            .ok()?;
         let mut line = String::new();
         plain.read_line(&mut line).ok()?;
-        plain.get_mut().write_all(b"250-localhost\r\n250 STARTTLS\r\n").ok()?;
+        plain
+            .get_mut()
+            .write_all(b"250-localhost\r\n250 STARTTLS\r\n")
+            .ok()?;
         line.clear();
         plain.read_line(&mut line).ok()?;
         plain.get_mut().write_all(b"220 Begin TLS\r\n").ok()?;
@@ -1592,12 +1688,20 @@ fn mail_sent_with_a_reminder_is_waited_on() -> Result<()> {
     };
     let before = chrono::Utc::now().timestamp();
     b.send(&a, &d)?;
-    let delivered = String::from_utf8_lossy(&server.join().unwrap().expect("delivered")).into_owned();
+    let delivered =
+        String::from_utf8_lossy(&server.join().unwrap().expect("delivered")).into_owned();
     let waiting = b.follow_ups(&a.id);
     assert_eq!(waiting.len(), 1);
     let f = &waiting[0];
-    assert!(delivered.contains(&f.message_id), "{} not in what was sent", f.message_id);
-    assert_eq!((f.subject.as_str(), f.to.as_str()), ("Any news?", "Recipient <recipient@example.com>"));
+    assert!(
+        delivered.contains(&f.message_id),
+        "{} not in what was sent",
+        f.message_id
+    );
+    assert_eq!(
+        (f.subject.as_str(), f.to.as_str()),
+        ("Any news?", "Recipient <recipient@example.com>")
+    );
     assert!(f.due >= before + 3 * 86400 && f.due <= chrono::Utc::now().timestamp() + 3 * 86400);
     assert!(!f.reminded);
     Ok(())
@@ -1638,7 +1742,10 @@ fn the_background_monitor_sends_scheduled_mail_once() -> Result<()> {
     // While the monitor sends it, the window can't send it too.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !b.sending_scheduled(&d.id) {
-        assert!(std::time::Instant::now() < deadline, "the monitor didn't send it");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the monitor didn't send it"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(b.send_scheduled(&a, &d.id)?.is_none());
@@ -1653,7 +1760,10 @@ fn the_background_monitor_sends_scheduled_mail_once() -> Result<()> {
     drop(monitor);
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while Arc::strong_count(&b) > 1 {
-        assert!(std::time::Instant::now() < deadline, "the monitor kept running");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the monitor kept running"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     drop(b);
@@ -1667,7 +1777,9 @@ fn the_background_monitor_sends_scheduled_mail_once() -> Result<()> {
 fn the_background_monitor_waits_before_waking_snoozes_again() -> Result<()> {
     let (cert, _) = tls_fixture()?;
     // A port nothing listens on.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port();
     let (b, mut a, path) = backend(&cert)?;
     a.incoming_port = port;
     b.store.save_account(&a)?;
@@ -1718,12 +1830,22 @@ fn smime_mail_is_sent_encrypted_and_reads_back() -> Result<()> {
     let mut theirs = Certificates::default();
     theirs.import_identity(&test_identity("rae@example.com", ""), "")?;
     // Rae's certificate, as one of Rae's signed messages would give it.
-    let signed = crate::manage::smime::protect_with(&theirs, b"From: rae@example.com\r\nSubject: hi\r\nContent-Type: text/plain\r\n\r\nhi\r\n", "rae@example.com", &[], true, false)?;
+    let signed = crate::manage::smime::protect_with(
+        &theirs,
+        b"From: rae@example.com\r\nSubject: hi\r\nContent-Type: text/plain\r\n\r\nhi\r\n",
+        "rae@example.com",
+        &[],
+        true,
+        false,
+    )?;
     b.set_certificates(mine.clone())?;
     let rae_signed = parse_message(&signed, &a, "rae-1", Folder::Inbox, "INBOX", 1)?;
     b.store.save_download(&rae_signed, &signed)?;
     b.read(&a, &rae_signed)?;
-    assert!(b.certificates().has_cert("rae@example.com"), "the signer's certificate is kept");
+    assert!(
+        b.certificates().has_cert("rae@example.com"),
+        "the signer's certificate is kept"
+    );
     assert!(!b.smime_verdict("rae-1").unwrap().decrypted);
     let d = Draft {
         id: "smime-test".into(),
@@ -1743,14 +1865,24 @@ fn smime_mail_is_sent_encrypted_and_reads_back() -> Result<()> {
     let text = String::from_utf8_lossy(&raw);
     // RFC 8551 §2.7.1: Rae's signed mail listed AES-256 GCM first, which
     // reading it kept, so Rae's copy is AuthEnvelopedData (RFC 5083).
-    assert!(text.contains("smime-type=authEnveloped-data") && !text.contains("Only Rae"), "{text}");
+    assert!(
+        text.contains("smime-type=authEnveloped-data") && !text.contains("Only Rae"),
+        "{text}"
+    );
     let (opened, verdict, _) = crate::manage::smime::open(&raw, &theirs).unwrap();
     assert!(verdict.decrypted && verdict.signature != crate::manage::smime::Signature::Bad);
     assert!(String::from_utf8_lossy(&opened).contains("Only Rae reads this."));
     let sent = b.store.messages(&a.id, Folder::Sent, 10)?;
     let read = b.read(&a, &sent[0])?;
-    assert!(read.body.unwrap_or_default().contains("Only Rae reads this."));
-    assert!(b.store.message(&sent[0].id)?.unwrap().body.is_none(), "kept out of the cache");
+    assert!(
+        read.body
+            .unwrap_or_default()
+            .contains("Only Rae reads this.")
+    );
+    assert!(
+        b.store.message(&sent[0].id)?.unwrap().body.is_none(),
+        "kept out of the cache"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -1762,14 +1894,19 @@ fn caldav_task_reminders_are_shown() -> Result<()> {
     let (cert, _acceptor) = tls_fixture()?;
     let (b, _a, path) = backend(&cert)?;
     let now = chrono::Utc::now().timestamp();
-    let due = chrono::DateTime::from_timestamp(now + 1800, 0).unwrap().format("%Y%m%dT%H%M%SZ");
-    let text = format!("BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t\r\nSUMMARY:Taxes\r\nDUE:{due}\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT1H\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n");
+    let due = chrono::DateTime::from_timestamp(now + 1800, 0)
+        .unwrap()
+        .format("%Y%m%dT%H%M%SZ");
+    let text = format!(
+        "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t\r\nSUMMARY:Taxes\r\nDUE:{due}\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT1H\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+    );
     let task = crate::sync::caldav::Stored {
         event: crate::sync::ical::parse_tasks(&text).pop().unwrap(),
         href: "https://dav.example/cal/t.ics".into(),
         ..Default::default()
     };
-    b.store.set_preference("calendar_tasks", &serde_json::to_string(&[task])?)?;
+    b.store
+        .set_preference("calendar_tasks", &serde_json::to_string(&[task])?)?;
     let reminders = b.due_reminders(now);
     assert_eq!(reminders.len(), 1, "{reminders:?}");
     assert_eq!(reminders[0].0.summary, "Taxes");
@@ -1791,7 +1928,11 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
     let ana = test_key("Ana <ana@example.org>", "");
     let bo = test_key("Bo <bo@example.se>", "");
     let cy = test_key("Cy <cy@example.net>", "");
-    let public = |k: &pgp::composed::SignedSecretKey| SignedPublicKey::from(k.clone()).to_armored_string(Default::default()).unwrap();
+    let public = |k: &pgp::composed::SignedSecretKey| {
+        SignedPublicKey::from(k.clone())
+            .to_armored_string(Default::default())
+            .unwrap()
+    };
     // Bo reads; Bo knows Ana, but not Cy.
     let (b, mut a, path) = backend(b"")?;
     a.email = "bo@example.se".into();
@@ -1800,11 +1941,17 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
     bos.import(&public(&ana), "")?;
     b.set_keyring(bos)?;
     let mail = |id: &str| {
-        let mut m = Mail { id: id.into(), account: a.id.clone(), to: "Bo <bo@example.se>".into(), ..Default::default() };
+        let mut m = Mail {
+            id: id.into(),
+            account: a.id.clone(),
+            to: "Bo <bo@example.se>".into(),
+            ..Default::default()
+        };
         m.set_cc("cy@example.net".to_owned());
         m
     };
-    let cy_data = base64::engine::general_purpose::STANDARD.encode(SignedPublicKey::from(cy.clone()).to_bytes()?);
+    let cy_data = base64::engine::general_purpose::STANDARD
+        .encode(SignedPublicKey::from(cy.clone()).to_bytes()?);
     let gossip = format!("Autocrypt-Gossip: addr=cy@example.net; keydata={cy_data}\r\n");
     let knows_cy = |b: &Backend| b.keyring().key_for("cy@example.net").is_some();
 
@@ -1830,7 +1977,17 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
     anas.import(&public(&cy), "")?;
     let source = b"From: Ana <ana@example.org>\r\nTo: Bo <bo@example.se>\r\nCc: cy@example.net\r\nSubject: Plans\r\nMessage-ID: <1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nMeet at noon.\r\n";
     let to = ["bo@example.se".to_owned(), "cy@example.net".to_owned()];
-    let sealed = protect(source, "ana@example.org", &to, Protect { sign: true, encrypt: true, ..Default::default() }, &anas)?;
+    let sealed = protect(
+        source,
+        "ana@example.org",
+        &to,
+        Protect {
+            sign: true,
+            encrypt: true,
+            ..Default::default()
+        },
+        &anas,
+    )?;
     b.parse_read(&a, &mail("sealed"), &sealed)?;
     assert!(b.verdict("sealed").is_some_and(|v| v.decrypted));
     assert!(knows_cy(&b));

@@ -12,8 +12,8 @@ use pgp::composed::{Deserializable, Message, PlainSessionKey, SignedPublicKey};
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::packet::PublicKey;
 use pgp::types::{
-    DecryptionKey, EskType, Fingerprint, KeyDetails, KeyId, KeyVersion, Password, PublicParams, SignatureBytes,
-    SigningKey, Timestamp,
+    DecryptionKey, EskType, Fingerprint, KeyDetails, KeyId, KeyVersion, Password, PublicParams,
+    SignatureBytes, SigningKey, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,14 +40,22 @@ impl CardKey {
     }
     /// The certificate's fingerprint.
     pub fn fingerprint(&self) -> String {
-        self.certificate().map(|k| fingerprint(&k)).unwrap_or_default()
+        self.certificate()
+            .map(|k| fingerprint(&k))
+            .unwrap_or_default()
     }
     pub fn addresses(&self) -> Vec<String> {
         self.certificate()
             .map(|k| {
                 users(&k)
                     .iter()
-                    .filter_map(|u| crate::sync::smtp::recipients(u).ok()?.into_iter().next().map(|(_, a)| a.to_lowercase()))
+                    .filter_map(|u| {
+                        crate::sync::smtp::recipients(u)
+                            .ok()?
+                            .into_iter()
+                            .next()
+                            .map(|(_, a)| a.to_lowercase())
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -57,7 +65,9 @@ impl CardKey {
     }
     /// The legacy key id of its decryption key, as PKESKs name it.
     fn decryption_id(&self) -> Option<String> {
-        self.decryption.as_ref().map(|fp| fp[fp.len().saturating_sub(16)..].to_owned())
+        self.decryption
+            .as_ref()
+            .map(|fp| fp[fp.len().saturating_sub(16)..].to_owned())
     }
 }
 
@@ -86,21 +96,37 @@ pub fn connected() -> Result<Vec<CardInfo>> {
     for backend in backends {
         // Cards without the OpenPGP application (a bank card, a PIV-only
         // token) are left out.
-        let Ok(mut card) = Card::new(backend) else { continue };
-        let Ok(mut tx) = card.transaction() else { continue };
-        let Ok(aid) = tx.application_identifier() else { continue };
+        let Ok(mut card) = Card::new(backend) else {
+            continue;
+        };
+        let Ok(mut tx) = card.transaction() else {
+            continue;
+        };
+        let Ok(aid) = tx.application_identifier() else {
+            continue;
+        };
         let ident = aid.ident();
         let fps = tx.fingerprints().ok();
         let holder = tx.cardholder_name().unwrap_or_default();
         let name = if holder.trim().is_empty() {
             format!("{} {}", aid.manufacturer_name(), ident)
         } else {
-            holder.replace("<<", " ").replace('<', " ").trim().to_owned()
+            holder
+                .replace("<<", " ")
+                .replace('<', " ")
+                .trim()
+                .to_owned()
         };
         out.push(CardInfo {
             name,
-            signing: fps.as_ref().and_then(|f| f.signature()).map(|f| f.to_hex().to_ascii_uppercase()),
-            decryption: fps.as_ref().and_then(|f| f.decryption()).map(|f| f.to_hex().to_ascii_uppercase()),
+            signing: fps
+                .as_ref()
+                .and_then(|f| f.signature())
+                .map(|f| f.to_hex().to_ascii_uppercase()),
+            decryption: fps
+                .as_ref()
+                .and_then(|f| f.decryption())
+                .map(|f| f.to_hex().to_ascii_uppercase()),
             url: tx.url().unwrap_or_default(),
             tries: tx.pw_status_bytes().ok().map(|s| s.err_count_pw1()),
             ident,
@@ -135,7 +161,9 @@ pub fn certificate_for(card: &CardInfo, candidates: &[Vec<u8>]) -> Option<Signed
             };
             parsed
         })
-        .find(|k| k.verify_bindings().is_ok() && key_fingerprints(k).iter().any(|f| wanted.contains(&f)))
+        .find(|k| {
+            k.verify_bindings().is_ok() && key_fingerprints(k).iter().any(|f| wanted.contains(&f))
+        })
 }
 fn ensure_some(ok: bool) -> Option<()> {
     ok.then_some(())
@@ -146,7 +174,10 @@ pub fn card_key(card: &CardInfo, certificate: &SignedPublicKey) -> Result<CardKe
     let fps = key_fingerprints(certificate);
     let signing = card.signing.clone().filter(|f| fps.contains(f));
     let decryption = card.decryption.clone().filter(|f| fps.contains(f));
-    ensure!(signing.is_some() || decryption.is_some(), t!("security-keys-the-certificate-isnt-the-cards"));
+    ensure!(
+        signing.is_some() || decryption.is_some(),
+        t!("security-keys-the-certificate-isnt-the-cards")
+    );
     Ok(CardKey {
         ident: card.ident.clone(),
         public: certificate.to_armored_string(pgp::composed::ArmorOptions::default())?,
@@ -159,8 +190,12 @@ pub fn card_key(card: &CardInfo, certificate: &SignedPublicKey) -> Result<CardKe
 /// Opens the card `ident`, among those connected.
 fn open(ident: &str) -> Result<Card<Open>> {
     let backends = crate::sync::pcsc::cards().map_err(|e| anyhow::anyhow!("{e}"))?;
-    Card::open_by_ident(backends.into_iter().map(Ok), ident)
-        .map_err(|_| anyhow::anyhow!(t!("security-keys-insert-the-card", ident = ident.to_owned())))
+    Card::open_by_ident(backends.into_iter().map(Ok), ident).map_err(|_| {
+        anyhow::anyhow!(t!(
+            "security-keys-insert-the-card",
+            ident = ident.to_owned()
+        ))
+    })
 }
 
 /// Checks a card's PIN (PW1, as for decrypting) and keeps it. A wrong PIN
@@ -181,16 +216,24 @@ pub fn unlock(ident: &str, pin: &str) -> Result<()> {
 /// The PIN kept for a card, or the error the reader turns into Unlock.
 fn kept_pin(key: &CardKey) -> Result<zeroize::Zeroizing<String>> {
     crate::manage::hardware::pin(&pin_id(&key.ident)).ok_or_else(|| {
-        crate::manage::hardware::PinNeeded { key: pin_id(&key.ident), name: key.name.clone() }.into()
+        crate::manage::hardware::PinNeeded {
+            key: pin_id(&key.ident),
+            name: key.name.clone(),
+        }
+        .into()
     })
 }
 
 /// The card's slot's public key, as rPGP models it (a primary key packet).
 fn slot_key(card: &mut Card<Open>, kind: KeyType, expected: &str) -> Result<PublicKey> {
     let mut tx = card.transaction().map_err(|e| anyhow::anyhow!("{e}"))?;
-    let slot = CardSlot::init_from_card(&mut tx, kind, &|| {}).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let slot =
+        CardSlot::init_from_card(&mut tx, kind, &|| {}).map_err(|e| anyhow::anyhow!("{e}"))?;
     let key = slot.public_key().clone();
-    ensure!(hex(&key.fingerprint()) == expected, t!("security-keys-the-card-holds-another-key"));
+    ensure!(
+        hex(&key.fingerprint()) == expected,
+        t!("security-keys-the-card-holds-another-key")
+    );
     Ok(key)
 }
 
@@ -209,11 +252,18 @@ impl std::fmt::Debug for CardSigner {
 impl CardSigner {
     /// The signer of `key`'s card, with its kept PIN.
     pub fn open(key: &CardKey) -> Result<Self> {
-        let expected = key.signing.as_deref().with_context(|| t!("security-keys-the-card-doesnt-sign"))?;
+        let expected = key
+            .signing
+            .as_deref()
+            .with_context(|| t!("security-keys-the-card-doesnt-sign"))?;
         let pin = kept_pin(key)?;
         let mut card = open(&key.ident)?;
         let public = slot_key(&mut card, KeyType::Signing, expected)?;
-        Ok(Self { card: std::sync::Mutex::new(card), public, pin })
+        Ok(Self {
+            card: std::sync::Mutex::new(card),
+            public,
+            pin,
+        })
     }
 }
 impl KeyDetails for CardSigner {
@@ -240,14 +290,23 @@ impl KeyDetails for CardSigner {
     }
 }
 impl SigningKey for CardSigner {
-    fn sign(&self, key_pw: &Password, hash: HashAlgorithm, data: &[u8]) -> pgp::errors::Result<SignatureBytes> {
-        let message = |e: String| pgp::errors::Error::Message { message: e, backtrace: None };
+    fn sign(
+        &self,
+        key_pw: &Password,
+        hash: HashAlgorithm,
+        data: &[u8],
+    ) -> pgp::errors::Result<SignatureBytes> {
+        let message = |e: String| pgp::errors::Error::Message {
+            message: e,
+            backtrace: None,
+        };
         let mut card = self.card.lock().unwrap_or_else(|e| e.into_inner());
         let mut tx = card.transaction().map_err(|e| message(e.to_string()))?;
         tx.verify_user_signing_pin(self.pin.to_string().into())
             .map_err(|_| message(t!("security-keys-the-card-refused-the-pin").into()))?;
-        let slot = CardSlot::with_public_key(&mut tx, KeyType::Signing, self.public.clone(), &|| {})
-            .map_err(|e| message(e.to_string()))?;
+        let slot =
+            CardSlot::with_public_key(&mut tx, KeyType::Signing, self.public.clone(), &|| {})
+                .map_err(|e| message(e.to_string()))?;
         slot.sign(key_pw, hash, data)
     }
     fn hash_alg(&self) -> HashAlgorithm {
@@ -267,7 +326,9 @@ pub(super) fn session_keys(message: &Message<'_>, keys: &[CardKey]) -> Vec<Plain
     };
     let mut out = Vec::new();
     for key in keys {
-        let Some(id) = key.decryption_id() else { continue };
+        let Some(id) = key.decryption_id() else {
+            continue;
+        };
         let addressed: Vec<_> = esk
             .iter()
             .filter_map(|e| match e {
@@ -285,7 +346,9 @@ pub(super) fn session_keys(message: &Message<'_>, keys: &[CardKey]) -> Vec<Plain
             continue;
         }
         let Ok(pin) = kept_pin(key) else { continue };
-        let Ok(found) = decrypt_with_card(key, &pin, &addressed) else { continue };
+        let Ok(found) = decrypt_with_card(key, &pin, &addressed) else {
+            continue;
+        };
         out.extend(found);
     }
     out
@@ -305,7 +368,8 @@ fn decrypt_with_card(
         crate::manage::hardware::forget_pin(&pin_id(&key.ident));
         bail!(t!("security-keys-the-card-refused-the-pin"));
     }
-    let slot = CardSlot::with_public_key(&mut tx, KeyType::Decryption, public, &|| {}).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let slot = CardSlot::with_public_key(&mut tx, KeyType::Decryption, public, &|| {})
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     for pkesk in addressed {
         let Ok(values) = pkesk.values() else { continue };
         if let Ok(Ok(session)) = slot.decrypt(&Password::empty(), values, EskType::V3_4) {
@@ -333,15 +397,24 @@ mod tests {
         };
         let other = SignedPublicKey::from(super::super::test_key("Bo <bo@example.org>", ""));
         let candidates = vec![
-            other.to_armored_string(Default::default()).unwrap().into_bytes(),
-            public.to_armored_string(Default::default()).unwrap().into_bytes(),
+            other
+                .to_armored_string(Default::default())
+                .unwrap()
+                .into_bytes(),
+            public
+                .to_armored_string(Default::default())
+                .unwrap()
+                .into_bytes(),
         ];
         let found = certificate_for(&card, &candidates).unwrap();
         assert_eq!(fingerprint(&found), fingerprint(&public));
         let key = card_key(&card, &found).unwrap();
         assert!(key.is_for("ana@example.org"));
         assert_eq!(key.addresses(), ["ana@example.org"]);
-        assert_eq!(key.decryption_id().map(|id| id.len()), key.decryption.as_ref().map(|_| 16));
+        assert_eq!(
+            key.decryption_id().map(|id| id.len()),
+            key.decryption.as_ref().map(|_| 16)
+        );
         // Another person's certificate isn't the card's.
         assert!(card_key(&card, &other).is_err());
         assert_eq!(pin_id("0006:1234abcd"), "openpgp-card:0006:1234ABCD");
@@ -361,9 +434,16 @@ mod tests {
             ..CardKey::default()
         };
         let sub = super::super::encryption_subkey(&public).unwrap();
-        let mut builder = MessageBuilder::from_bytes("", b"hello".to_vec()).seipd_v1(rand08::thread_rng(), pgp::crypto::sym::SymmetricKeyAlgorithm::AES128);
-        builder.encrypt_to_key(rand08::thread_rng(), &sub.key).unwrap();
-        let armored = builder.to_armored_string(rand08::thread_rng(), Default::default()).unwrap();
+        let mut builder = MessageBuilder::from_bytes("", b"hello".to_vec()).seipd_v1(
+            rand08::thread_rng(),
+            pgp::crypto::sym::SymmetricKeyAlgorithm::AES128,
+        );
+        builder
+            .encrypt_to_key(rand08::thread_rng(), &sub.key)
+            .unwrap();
+        let armored = builder
+            .to_armored_string(rand08::thread_rng(), Default::default())
+            .unwrap();
         let (message, _) = Message::from_string(&armored).unwrap();
         // Locked: nothing, and no card is looked for.
         assert!(session_keys(&message, std::slice::from_ref(&key)).is_empty());

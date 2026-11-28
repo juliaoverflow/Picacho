@@ -39,7 +39,10 @@ pub(super) fn row_id(a: &Account, id: &str) -> String {
     format!("{}:graph:{id}", a.id)
 }
 fn ids(a: &Account, mails: &[Mail]) -> Vec<String> {
-    mails.iter().filter_map(|m| graph_id(a, m).map(str::to_owned)).collect()
+    mails
+        .iter()
+        .filter_map(|m| graph_id(a, m).map(str::to_owned))
+        .collect()
 }
 
 /// The standard mailbox a well-known folder is.
@@ -93,7 +96,9 @@ pub(super) enum Listing {
 }
 pub(super) fn listing(folders: &[MailFolder], mailbox: &Mailbox) -> Result<Listing> {
     Ok(match mailbox {
-        Mailbox::Standard(Folder::Starred) => Listing::Everywhere(Some("flag/flagStatus eq 'flagged'")),
+        Mailbox::Standard(Folder::Starred) => {
+            Listing::Everywhere(Some("flag/flagStatus eq 'flagged'"))
+        }
         Mailbox::Standard(Folder::All) => Listing::Everywhere(None),
         Mailbox::Standard(folder) => Listing::Folder(
             well_known_of(*folder)
@@ -115,7 +120,11 @@ pub(super) fn remote_folders(folders: &[MailFolder]) -> Vec<RemoteFolder> {
     // Inside a hidden one (Sync Issues' folders) is hidden too.
     let hidden: Vec<&str> = folders
         .iter()
-        .filter(|f| f.well_known.as_deref().is_some_and(|w| well_known::HIDDEN.contains(&w)))
+        .filter(|f| {
+            f.well_known
+                .as_deref()
+                .is_some_and(|w| well_known::HIDDEN.contains(&w))
+        })
         .map(|f| f.path.as_str())
         .collect();
     own(folders)
@@ -141,14 +150,25 @@ impl Backend {
         }
         let secret = self.credentials(a)?;
         let session = Arc::new(self.open_graph(a, &secret)?);
-        self.graph.lock().unwrap().insert(a.id.clone(), (session.clone(), secret.expires_at));
+        self.graph
+            .lock()
+            .unwrap()
+            .insert(a.id.clone(), (session.clone(), secret.expires_at));
         Ok(session)
     }
     fn open_graph(&self, a: &Account, secret: &Secret) -> Result<Session> {
-        Session::open(&gmail::api_base(a, graph::BASE), &secret.access_token, self.tls_connector()?)
+        Session::open(
+            &gmail::api_base(a, graph::BASE),
+            &secret.access_token,
+            self.tls_connector()?,
+        )
     }
     /// Runs `work` with the account's session; a refused sign-in drops it.
-    pub(super) fn with_graph<T>(&self, a: &Account, work: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
+    pub(super) fn with_graph<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&Session) -> Result<T>,
+    ) -> Result<T> {
         let session = self.graph_session(a)?;
         let result = work(&session);
         if let Err(e) = &result {
@@ -165,8 +185,17 @@ impl Backend {
         s.reload_folders()?;
         Ok(())
     }
-    pub(super) fn graph_folders(&self, a: &Account, s: &Session, reload: bool) -> Result<Vec<MailFolder>> {
-        let folders = if reload { s.reload_folders()? } else { s.folders()? };
+    pub(super) fn graph_folders(
+        &self,
+        a: &Account,
+        s: &Session,
+        reload: bool,
+    ) -> Result<Vec<MailFolder>> {
+        let folders = if reload {
+            s.reload_folders()?
+        } else {
+            s.folders()?
+        };
         if reload {
             let _ = self.store.save_folders(&a.id, &remote_folders(&folders));
         }
@@ -175,7 +204,13 @@ impl Backend {
 
     /// A row for a listed message: the cached one with its flags, folder
     /// and labels brought up to date, or a new one from the listing.
-    pub(super) fn graph_mail(&self, a: &Account, folders: &[MailFolder], m: &Message, pre: Option<&Prefetched>) -> Result<Mail> {
+    pub(super) fn graph_mail(
+        &self,
+        a: &Account,
+        folders: &[MailFolder],
+        m: &Message,
+        pre: Option<&Prefetched>,
+    ) -> Result<Mail> {
         let id = row_id(a, &m.id);
         let (folder, remote) = location(m, folders);
         let mut mail = match Prefetched::cached(pre, &self.store, &id)? {
@@ -187,11 +222,21 @@ impl Backend {
                 sender: m
                     .from
                     .as_ref()
-                    .map(|f| if f.name.trim().is_empty() { f.email.clone() } else { f.name.trim().to_owned() })
+                    .map(|f| {
+                        if f.name.trim().is_empty() {
+                            f.email.clone()
+                        } else {
+                            f.name.trim().to_owned()
+                        }
+                    })
                     .unwrap_or_default(),
                 to: shown(&m.to),
                 reply_to: shown(&m.reply_to),
-                subject: if m.subject.is_empty() { "(No subject)".into() } else { m.subject.clone() },
+                subject: if m.subject.is_empty() {
+                    "(No subject)".into()
+                } else {
+                    m.subject.clone()
+                },
                 snippet: m.preview.clone(),
                 date: m.received,
                 message_id: m.message_id.clone(),
@@ -244,7 +289,10 @@ impl Backend {
                     Some(next) => next.to_owned(),
                     None => {
                         // Sorted by arrival, the filter must start with it.
-                        let mut f = format!("receivedDateTime ge {}", graph::graph_time(since.unwrap_or(0)));
+                        let mut f = format!(
+                            "receivedDateTime ge {}",
+                            graph::graph_time(since.unwrap_or(0))
+                        );
                         if let Some(filter) = filter {
                             f.push_str(&format!(" and {filter}"));
                         }
@@ -257,7 +305,10 @@ impl Backend {
                     }
                 };
                 let v = s.rest.get(&path)?;
-                let messages = v["value"].as_array().map(|l| l.iter().map(Message::from_json).collect()).unwrap_or_default();
+                let messages = v["value"]
+                    .as_array()
+                    .map(|l| l.iter().map(Message::from_json).collect())
+                    .unwrap_or_default();
                 Ok((messages, v["@odata.nextLink"].as_str().map(str::to_owned)))
             }
         }
@@ -266,7 +317,12 @@ impl Backend {
     /// Brings a mailbox up to date: lists its newest `limit` messages, and
     /// asks again about cached ones that weren't listed (moved elsewhere,
     /// or deleted).
-    pub(super) fn sync_graph(&self, a: &Account, mailbox: &Mailbox, limit: usize) -> Result<Vec<Mail>> {
+    pub(super) fn sync_graph(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        limit: usize,
+    ) -> Result<Vec<Mail>> {
         if mailbox.folder() == Folder::Drafts {
             return Ok(vec![]);
         }
@@ -274,12 +330,19 @@ impl Backend {
         self.with_graph(a, |s| {
             let folders = self.graph_folders(a, s, true)?;
             let listing = listing(&folders, mailbox)?;
-            let since = (a.sync.days > 0).then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
+            let since = (a.sync.days > 0)
+                .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
             let mut listed: Vec<Message> = Vec::new();
             let mut next: Option<String> = None;
             let mut complete = false;
             while listed.len() < limit {
-                let (page, more) = self.graph_page(s, &listing, since, next.as_deref(), (limit - listed.len()).min(PAGE))?;
+                let (page, more) = self.graph_page(
+                    s,
+                    &listing,
+                    since,
+                    next.as_deref(),
+                    (limit - listed.len()).min(PAGE),
+                )?;
                 listed.extend(page);
                 match more {
                     Some(more) => next = Some(more),
@@ -291,15 +354,27 @@ impl Backend {
             }
             listed.truncate(limit);
             let mut rows = Vec::with_capacity(listed.len());
-            let pre = Prefetched::new(&self.store, listed.iter().map(|m| row_id(a, &m.id)).collect())?;
+            let pre = Prefetched::new(
+                &self.store,
+                listed.iter().map(|m| row_id(a, &m.id)).collect(),
+            )?;
             for m in &listed {
                 rows.push(self.graph_mail(a, &folders, m, Some(&pre))?);
             }
-            let oldest = listed.iter().map(|m| m.received).filter(|&t| t > 0).min().unwrap_or(i64::MIN);
+            let oldest = listed
+                .iter()
+                .map(|m| m.received)
+                .filter(|&t| t > 0)
+                .min()
+                .unwrap_or(i64::MIN);
             let listed_ids: HashSet<&str> = rows.iter().map(|m| m.id.as_str()).collect();
             let unlisted: Vec<Mail> = self
                 .store
-                .summaries(&a.id, mailbox.clone())?
+                .cached_since(
+                    &a.id,
+                    mailbox.clone(),
+                    if complete { i64::MIN } else { oldest },
+                )?
                 .into_iter()
                 .filter(|m| graph_id(a, m).is_some() && !listed_ids.contains(m.id.as_str()))
                 .filter(|m| complete || m.date >= oldest)
@@ -307,15 +382,25 @@ impl Backend {
             if !unlisted.is_empty() {
                 let current = s.messages(&ids(a, &unlisted))?;
                 let still: HashSet<String> = current.iter().map(|m| row_id(a, &m.id)).collect();
-                let pre = Prefetched::new(&self.store, current.iter().map(|m| row_id(a, &m.id)).collect())?;
+                let pre = Prefetched::new(
+                    &self.store,
+                    current.iter().map(|m| row_id(a, &m.id)).collect(),
+                )?;
                 for m in &current {
                     rows.push(self.graph_mail(a, &folders, m, Some(&pre))?);
                 }
-                let gone: Vec<String> = unlisted.iter().map(|m| m.id.clone()).filter(|id| !still.contains(id)).collect();
+                let gone: Vec<String> = unlisted
+                    .iter()
+                    .map(|m| m.id.clone())
+                    .filter(|id| !still.contains(id))
+                    .collect();
                 if !gone.is_empty() {
                     self.store.delete_ids(&a.id, &gone)?;
                     let gone: HashSet<&String> = gone.iter().collect();
-                    self.readable.lock().unwrap().retain(|id, _| !gone.contains(id));
+                    self.readable
+                        .lock()
+                        .unwrap()
+                        .retain(|id, _| !gone.contains(id));
                 }
             }
             self.store.save_messages(&rows)?;
@@ -325,7 +410,12 @@ impl Backend {
 
     /// Lists `batch` more of a mailbox's messages beyond those cached,
     /// newest first.
-    pub(super) fn catalog_graph(&self, a: &Account, mailbox: &Mailbox, batch: usize) -> Result<Catalog> {
+    pub(super) fn catalog_graph(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        batch: usize,
+    ) -> Result<Catalog> {
         self.with_graph(a, |s| {
             let folders = self.graph_folders(a, s, false)?;
             let listing = listing(&folders, mailbox)?;
@@ -335,9 +425,14 @@ impl Backend {
             };
             let cached = self.store.count_messages(&a.id, mailbox.clone())?;
             if total.is_some_and(|t| cached >= t) {
-                return Ok(Catalog { cataloged: cached, total: cached, ..Default::default() });
+                return Ok(Catalog {
+                    cataloged: cached,
+                    total: cached,
+                    ..Default::default()
+                });
             }
-            let since = (a.sync.days > 0).then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
+            let since = (a.sync.days > 0)
+                .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
             let mut added = Vec::new();
             let mut next: Option<String> = None;
             let mut ended = false;
@@ -382,15 +477,24 @@ impl Backend {
 
     /// One message's source, as Microsoft has it, not yet kept.
     fn fetch_graph_raw(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
-        let id = graph_id(a, m).with_context(|| t!("manage-gmail-this-message-isnt-from-this-gmail"))?;
+        let id =
+            graph_id(a, m).with_context(|| t!("manage-gmail-this-message-isnt-from-this-gmail"))?;
         let raw = self.with_graph(a, |s| s.raw(id))?;
-        ensure!(raw.len() <= large::MAX_DOWNLOAD, t!("manage-proton-message-exceeds-the-download-limit"));
+        ensure!(
+            raw.len() <= large::MAX_DOWNLOAD,
+            t!("manage-proton-message-exceeds-the-download-limit")
+        );
         self.note_traffic(a, raw.len());
         Ok(raw)
     }
 
     /// Background downloads: up to `max` messages only listed so far.
-    pub(super) fn download_batch_graph(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
+    pub(super) fn download_batch_graph(
+        &self,
+        a: &Account,
+        max: usize,
+        since: i64,
+    ) -> Result<usize> {
         let mut stored = 0;
         for m in self.store.missing(&a.id, MAX_MESSAGE, max.min(20), since)? {
             if stored > 0 && self.someone_waiting(&a.id) {
@@ -412,17 +516,29 @@ impl Backend {
     }
 
     /// Makes a change at Microsoft.
-    pub(super) fn change_graph(&self, a: &Account, current: &[Mail], change: &Change) -> Result<()> {
+    pub(super) fn change_graph(
+        &self,
+        a: &Account,
+        current: &[Mail],
+        change: &Change,
+    ) -> Result<()> {
         let all = ids(a, current);
         if all.is_empty() {
             return Ok(());
         }
         self.with_graph(a, |s| match change {
             Change::Read(read) => s.update(&all, &json!({"isRead": read})),
-            Change::Star(star) => s.update(&all, &json!({"flag": {"flagStatus": if *star { "flagged" } else { "notFlagged" }}})),
+            Change::Star(star) => s.update(
+                &all,
+                &json!({"flag": {"flagStatus": if *star { "flagged" } else { "notFlagged" }}}),
+            ),
             Change::Move(folder) => {
-                let target = well_known_of(*folder)
-                    .with_context(|| t!("manage-gmail-gmail-doesnt-move-mail-to", label = folder.label()))?;
+                let target = well_known_of(*folder).with_context(|| {
+                    t!(
+                        "manage-gmail-gmail-doesnt-move-mail-to",
+                        label = folder.label()
+                    )
+                })?;
                 s.move_to(&all, target)
             }
             Change::MoveTo(name) => {
@@ -440,8 +556,12 @@ impl Backend {
                     .iter()
                     .filter_map(|m| {
                         let id = graph_id(a, m)?.to_owned();
-                        let mut labels: Vec<String> =
-                            m.labels().iter().filter(|l| !l.eq_ignore_ascii_case(name)).cloned().collect();
+                        let mut labels: Vec<String> = m
+                            .labels()
+                            .iter()
+                            .filter(|l| !l.eq_ignore_ascii_case(name))
+                            .cloned()
+                            .collect();
                         if *on {
                             labels.push(name.clone());
                         }
@@ -472,7 +592,8 @@ impl Backend {
     /// Deletes everything in Deleted Items or Junk for good.
     pub(super) fn empty_graph(&self, a: &Account, folder: Folder) -> Result<usize> {
         let mailbox = Mailbox::Standard(folder);
-        let target = well_known_of(folder).with_context(|| t!("manage-proton-choose-one-of-the-accounts-folders"))?;
+        let target = well_known_of(folder)
+            .with_context(|| t!("manage-proton-choose-one-of-the-accounts-folders"))?;
         let count = self.with_graph(a, |s| {
             let mut count = 0;
             for _ in 0..100 {
@@ -491,7 +612,13 @@ impl Backend {
     }
 
     /// Server search: Microsoft's own, within the folder.
-    pub(super) fn search_graph(&self, a: &Account, mailbox: &Mailbox, query: &str, limit: usize) -> Result<ServerResults> {
+    pub(super) fn search_graph(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        query: &str,
+        limit: usize,
+    ) -> Result<ServerResults> {
         self.with_graph(a, |s| {
             let folders = s.folders()?;
             let folder = match listing(&folders, mailbox)? {
@@ -500,8 +627,14 @@ impl Backend {
                 Listing::Everywhere(_) => "msgfolderroot".to_owned(),
             };
             let found = s.search(&folder, query.trim(), SEARCH_MOST)?;
-            let mut out = ServerResults { total: found.len(), ..Default::default() };
-            let pre = Prefetched::new(&self.store, found.iter().take(limit).map(|m| row_id(a, &m.id)).collect())?;
+            let mut out = ServerResults {
+                total: found.len(),
+                ..Default::default()
+            };
+            let pre = Prefetched::new(
+                &self.store,
+                found.iter().take(limit).map(|m| row_id(a, &m.id)).collect(),
+            )?;
             for m in found.iter().take(limit) {
                 out.mails.push(self.graph_mail(a, &folders, m, Some(&pre))?);
             }
@@ -530,7 +663,13 @@ impl Backend {
     /// Items. Bcc recipients are named in it for Microsoft, which takes
     /// them out.
     /// With `hold_until`, Exchange keeps it and sends it then.
-    pub(super) fn send_graph(&self, a: &Account, d: &Draft, raw: &[u8], hold_until: Option<i64>) -> Result<()> {
+    pub(super) fn send_graph(
+        &self,
+        a: &Account,
+        d: &Draft,
+        raw: &[u8],
+        hold_until: Option<i64>,
+    ) -> Result<()> {
         let raw = crate::sync::smtp::with_bcc(raw.to_vec(), d)?;
         self.with_graph(a, |s| match hold_until {
             Some(at) => s.send_later(&raw, at),
@@ -540,7 +679,9 @@ impl Backend {
     /// Saves a copy of a message sent through another server in Sent Items,
     /// as a sent message (see `Session::import`).
     pub(super) fn file_sent_copy_graph(&self, a: &Account, raw: &[u8]) -> Result<()> {
-        self.with_graph(a, |s| s.import(raw, well_known::SENT, true, false).map(drop))
+        self.with_graph(a, |s| {
+            s.import(raw, well_known::SENT, true, false).map(drop)
+        })
     }
 
     /// Keeps the account's drafts and its Drafts folder in step, as for
@@ -565,7 +706,9 @@ impl Backend {
             let mut changed = 0;
             let mut locals = self.store.drafts(&a.id)?;
             for d in &mut locals {
-                let Some(id) = d.remote.as_ref().and_then(graph_draft) else { continue };
+                let Some(id) = d.remote.as_ref().and_then(graph_draft) else {
+                    continue;
+                };
                 if !complete || listed.contains(id) {
                     continue;
                 }
@@ -588,7 +731,10 @@ impl Backend {
                     continue;
                 }
                 let raw = s.raw(id)?;
-                ensure!(raw.len() <= MAX_MESSAGE, t!("manage-gmail-a-draft-at-gmail-is-too-large"));
+                ensure!(
+                    raw.len() <= MAX_MESSAGE,
+                    t!("manage-gmail-a-draft-at-gmail-is-too-large")
+                );
                 let mut d = self.draft_from(a, &uuid::Uuid::new_v4().to_string(), &raw)?;
                 d.remote = Some(graph_remote(id));
                 d.uploaded = d.fingerprint();
@@ -616,7 +762,9 @@ impl Backend {
                 if let Some(old) = d.remote.as_ref().and_then(graph_draft) {
                     let _ = s.delete_message(old);
                 }
-                if !self.finish_draft_upload(d, graph_remote(&id), fingerprint)? && s.delete_message(&id).is_err() {
+                if !self.finish_draft_upload(d, graph_remote(&id), fingerprint)?
+                    && s.delete_message(&id).is_err()
+                {
                     self.queue_draft_removal(&a.id, graph_remote(&id))?;
                 }
             }
@@ -626,23 +774,39 @@ impl Backend {
 
     // Folders.
 
-    pub(super) fn create_folder_graph(&self, a: &Account, parent: Option<&str>, leaf: &str) -> Result<FolderChange> {
+    pub(super) fn create_folder_graph(
+        &self,
+        a: &Account,
+        parent: Option<&str>,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         self.with_graph(a, |s| {
             let folders = s.folders()?;
             let parent = parent.map(|p| folder_id(&folders, p)).transpose()?;
             s.create_folder(parent.as_deref(), leaf)?;
             let folders = remote_folders(&s.folders()?);
             self.store.save_folders(&a.id, &folders)?;
-            Ok(FolderChange { moved: Vec::new(), folders })
+            Ok(FolderChange {
+                moved: Vec::new(),
+                folders,
+            })
         })
     }
 
-    pub(super) fn rename_folder_graph(&self, a: &Account, name: &str, leaf: &str) -> Result<FolderChange> {
+    pub(super) fn rename_folder_graph(
+        &self,
+        a: &Account,
+        name: &str,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         let change = self.with_graph(a, |s| {
             let before = s.folders()?;
             s.rename_folder(&folder_id(&before, name)?, leaf)?;
             let after = s.folders()?;
-            Ok(FolderChange { moved: moved_paths(&before, &after), folders: remote_folders(&after) })
+            Ok(FolderChange {
+                moved: moved_paths(&before, &after),
+                folders: remote_folders(&after),
+            })
         })?;
         self.store.save_folders(&a.id, &change.folders)?;
         for (old, new) in &change.moved {
@@ -659,7 +823,9 @@ impl Backend {
         self.store.save_folders(&a.id, &folders)?;
         // Microsoft moves the folder to Deleted Items; the next check finds
         // its mail there.
-        let rows = self.store.summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
+        let rows = self
+            .store
+            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
         self.store.commit_changes(&rows, true)?;
         Ok(folders)
     }
@@ -683,7 +849,12 @@ fn moved_paths(before: &[MailFolder], after: &[MailFolder]) -> Vec<(String, Stri
 // Follow-up reminders and notes (`follow_up`, `notes`).
 impl Backend {
     /// Picacho's folder at Microsoft (made with `create`), by id.
-    fn picacho_folder_graph(&self, a: &Account, s: &Session, create: bool) -> Result<Option<String>> {
+    fn picacho_folder_graph(
+        &self,
+        a: &Account,
+        s: &Session,
+        create: bool,
+    ) -> Result<Option<String>> {
         let parent = super::snooze::PARENT;
         if let Ok(id) = folder_id(&s.folders()?, parent) {
             return Ok(Some(id));
@@ -692,11 +863,17 @@ impl Backend {
             return Ok(None);
         }
         let id = s.create_folder(None, parent)?;
-        let _ = self.store.save_folders(&a.id, &remote_folders(&s.reload_folders()?));
+        let _ = self
+            .store
+            .save_folders(&a.id, &remote_folders(&s.reload_folders()?));
         Ok(Some(id))
     }
     /// The notes in Picacho's folder, by message id.
-    pub(super) fn read_notes_graph(&self, a: &Account, kind: &str) -> Result<super::notes::NoteSources> {
+    pub(super) fn read_notes_graph(
+        &self,
+        a: &Account,
+        kind: &str,
+    ) -> Result<super::notes::NoteSources> {
         self.with_graph(a, |s| {
             let Some(folder) = self.picacho_folder_graph(a, s, false)? else {
                 return Ok(None);
@@ -732,7 +909,10 @@ impl Backend {
     pub(super) fn graph_conversation(&self, a: &Account, conversation: &str) -> Result<Vec<Mail>> {
         self.with_graph(a, |s| {
             let folders = s.folders()?;
-            s.conversation(conversation)?.iter().map(|m| self.graph_mail(a, &folders, m, None)).collect()
+            s.conversation(conversation)?
+                .iter()
+                .map(|m| self.graph_mail(a, &folders, m, None))
+                .collect()
         })
     }
 }
@@ -760,22 +940,47 @@ mod tests {
             folder("f-con", "Sync Issues/Conflicts", None),
             folder("f-w", "Inbox/Work", None),
         ];
-        let m = |id: &str| Message { folder_id: id.into(), ..Default::default() };
-        assert_eq!(location(&m("f-in"), &folders), (Folder::Inbox, "Inbox".into()));
-        assert_eq!(location(&m("f-w"), &folders), (Folder::Other, "Inbox/Work".into()));
-        assert_eq!(location(&m("unknown"), &folders), (Folder::Archive, "Archive".into()));
+        let m = |id: &str| Message {
+            folder_id: id.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            location(&m("f-in"), &folders),
+            (Folder::Inbox, "Inbox".into())
+        );
+        assert_eq!(
+            location(&m("f-w"), &folders),
+            (Folder::Other, "Inbox/Work".into())
+        );
+        assert_eq!(
+            location(&m("unknown"), &folders),
+            (Folder::Archive, "Archive".into())
+        );
         // Standard and hidden folders, and those inside hidden ones, aren't listed.
-        let listed: Vec<String> = remote_folders(&folders).into_iter().map(|f| f.name).collect();
+        let listed: Vec<String> = remote_folders(&folders)
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
         assert_eq!(listed, ["Inbox/Work"]);
-        assert!(matches!(listing(&folders, &Mailbox::Standard(Folder::Trash)), Ok(Listing::Folder(f)) if f == "deleteditems"));
-        assert!(matches!(listing(&folders, &Mailbox::Remote("Inbox/Work".into())), Ok(Listing::Folder(f)) if f == "f-w"));
-        assert!(matches!(listing(&folders, &Mailbox::Standard(Folder::Starred)), Ok(Listing::Everywhere(Some(_)))));
+        assert!(
+            matches!(listing(&folders, &Mailbox::Standard(Folder::Trash)), Ok(Listing::Folder(f)) if f == "deleteditems")
+        );
+        assert!(
+            matches!(listing(&folders, &Mailbox::Remote("Inbox/Work".into())), Ok(Listing::Folder(f)) if f == "f-w")
+        );
+        assert!(matches!(
+            listing(&folders, &Mailbox::Standard(Folder::Starred)),
+            Ok(Listing::Everywhere(Some(_)))
+        ));
     }
 
     #[test]
     fn rows_and_drafts_know_their_ids() {
         let a = Account::new(Provider::Outlook);
-        let m = Mail { id: row_id(&a, "AAMk="), ..Default::default() };
+        let m = Mail {
+            id: row_id(&a, "AAMk="),
+            ..Default::default()
+        };
         assert_eq!(graph_id(&a, &m), Some("AAMk="));
         assert_eq!(graph_draft(&graph_remote("x")), Some("x"));
     }

@@ -366,7 +366,39 @@ pub struct Known {
 impl Known {
     /// Who `accounts` have written to, the address book, and the
     /// accounts' own addresses.
+    ///
+    /// Read again only once the accounts' mail or the preferences changed,
+    /// or a few seconds on: one batch of arrivals asked for it up to three
+    /// times (rules, silencing, announcing), each going through the Sent mail.
     pub fn load(backend: &super::backend::Backend, accounts: &[super::model::Account]) -> Self {
+        type Seen = (Vec<String>, std::time::Instant, Known);
+        static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+        let store = &backend.store;
+        let mut key = vec![
+            store.path.to_string_lossy().into_owned(),
+            store.preference_revision().to_string(),
+        ];
+        for a in accounts {
+            key.push(format!(
+                "{} {} {}",
+                a.id,
+                store.list_revision(&a.id),
+                a.email
+            ));
+            key.extend(a.identities.iter().map(|i| i.email.clone()));
+        }
+        if let Some((k, at, known)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && *k == key
+            && at.elapsed() < std::time::Duration::from_secs(3)
+        {
+            return known.clone();
+        }
+        let known = Self::read(backend, accounts);
+        *SEEN.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((key, std::time::Instant::now(), known.clone()));
+        known
+    }
+    fn read(backend: &super::backend::Backend, accounts: &[super::model::Account]) -> Self {
         let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
         let mut people = backend.store.correspondents(&ids).unwrap_or_default();
         for card in backend.contacts() {
@@ -554,7 +586,8 @@ impl Sorter {
         if self.ai.is_none() {
             content.ai = None;
         }
-        self.prefs.fold(decide(m, content, &self.prefs, &self.known))
+        self.prefs
+            .fold(decide(m, content, &self.prefs, &self.known))
     }
     /// The model's generation looks are wanted from (0 without one).
     fn generation(&self) -> u64 {
@@ -2239,16 +2272,24 @@ mod tests {
     fn whole_looks_are_kept_and_good_without_the_model() {
         let path = std::env::temp_dir().join(format!("picacho-looks-{}", uuid::Uuid::new_v4()));
         let store = crate::manage::store::Store::open(&path).unwrap();
-        let mut receipt = mail("no-reply@store.example", "Your receipt from Example Store.", "");
+        let mut receipt = mail(
+            "no-reply@store.example",
+            "Your receipt from Example Store.",
+            "",
+        );
         receipt.id = "r1".into();
         receipt.account = "a".into();
         let mut other = receipt.clone();
         other.id = "gone".into();
-        store.save_messages(&[receipt.clone(), other.clone()]).unwrap();
+        store
+            .save_messages(&[receipt.clone(), other.clone()])
+            .unwrap();
         let found = look_closely(&[receipt.clone(), other.clone()], None);
         store.save_looks(&found).unwrap();
         // Not a message: not kept.
-        store.save_looks(&[("nowhere".into(), 1, Content::default())]).unwrap();
+        store
+            .save_looks(&[("nowhere".into(), 1, Content::default())])
+            .unwrap();
         store.delete_ids("a", &["gone".into()]).unwrap();
         let kept = store.looks().unwrap();
         assert_eq!(kept.len(), 1, "{kept:?}");
@@ -2269,7 +2310,11 @@ mod tests {
     /// closely already isn't wanted again.
     #[test]
     fn a_long_list_is_looked_at_quickly_as_a_short_one() {
-        let receipt = mail("no-reply@store.example", "Your receipt from Example Store.", "");
+        let receipt = mail(
+            "no-reply@store.example",
+            "Your receipt from Example Store.",
+            "",
+        );
         let deal = mail("news@shop.example", "Up to 70% off everything", "");
         let person = mail("ana@example.com", "Lunch?", "");
         let kinds = [receipt, deal, person];
@@ -2289,7 +2334,10 @@ mod tests {
         sorter.keep(look_closely(&many[..100], None));
         let wanted = sorter.look_quickly(&many);
         assert_eq!(wanted.len(), many.len() - 100);
-        assert!(wanted.iter().zip(&many[100..]).all(|(a, b)| a.id == b.id), "in order");
+        assert!(
+            wanted.iter().zip(&many[100..]).all(|(a, b)| a.id == b.id),
+            "in order"
+        );
         assert_eq!(sorter.contents.len(), many.len());
         for (i, m) in many.iter().enumerate().skip(100) {
             let same = &many[i % 3];

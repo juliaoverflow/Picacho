@@ -59,7 +59,10 @@ const ROOT: &str = "root";
 
 impl Fake {
     pub fn new() -> Self {
-        let mut f = Fake { next: 1, ..Default::default() };
+        let mut f = Fake {
+            next: 1,
+            ..Default::default()
+        };
         for (id, name, wk) in [
             ("f-inbox", "Inbox", "inbox"),
             ("f-sent", "Sent Items", "sentitems"),
@@ -69,7 +72,12 @@ impl Fake {
             ("f-archive", "Archive", "archive"),
             ("f-outbox", "Outbox", "outbox"),
         ] {
-            f.folders.push(FakeFolder { id: id.into(), name: name.into(), parent: ROOT.into(), well_known: Some(wk.into()) });
+            f.folders.push(FakeFolder {
+                id: id.into(),
+                name: name.into(),
+                parent: ROOT.into(),
+                well_known: Some(wk.into()),
+            });
         }
         f.replies = json!({"status": "disabled", "externalAudience": "all", "internalReplyMessage": "", "externalReplyMessage": ""});
         f
@@ -80,7 +88,12 @@ impl Fake {
     }
     pub fn folder(&mut self, name: &str, parent: &str) -> String {
         let id = self.id("f-");
-        self.folders.push(FakeFolder { id: id.clone(), name: name.into(), parent: parent.into(), well_known: None });
+        self.folders.push(FakeFolder {
+            id: id.clone(),
+            name: name.into(),
+            parent: parent.into(),
+            well_known: None,
+        });
         id
     }
     /// A folder by id or well-known name.
@@ -97,7 +110,9 @@ impl Fake {
         let id = self.id("AAMk");
         let folder = self.resolve(folder).unwrap();
         let received = chrono::Utc::now().timestamp() - minutes_ago * 60;
-        let date = chrono::DateTime::from_timestamp(received, 0).unwrap().to_rfc2822();
+        let date = chrono::DateTime::from_timestamp(received, 0)
+            .unwrap()
+            .to_rfc2822();
         let raw = format!(
             "From: Bo Berg <bo@example.se>\r\nTo: qa@example.com\r\nSubject: {subject}\r\nDate: {date}\r\nMessage-ID: <{id}@example.se>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nAbout {subject}.\r\n"
         );
@@ -124,7 +139,11 @@ impl Fake {
         if let Some(v) = m.verb {
             props.push(json!({"id": "Integer 0x1081", "value": v.to_string()}));
         }
-        let class = self.classes.iter().find(|(id, _)| *id == m.id).map_or("IPM.Note", |(_, c)| c.as_str());
+        let class = self
+            .classes
+            .iter()
+            .find(|(id, _)| *id == m.id)
+            .map_or("IPM.Note", |(_, c)| c.as_str());
         props.push(json!({"id": "String 0x1A", "value": class}));
         json!({
             "id": m.id, "conversationId": format!("c-{}", m.subject), "parentFolderId": m.folder,
@@ -148,10 +167,16 @@ impl Fake {
         })
     }
     fn page(&self, items: Vec<Value>, params: &[(String, String)], path: &str) -> Value {
-        let param = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        let param = |name: &str| {
+            params
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
         let top: usize = param("$top").and_then(|t| t.parse().ok()).unwrap_or(10);
         let skip: usize = param("$skip").and_then(|t| t.parse().ok()).unwrap_or(0);
-        let mut v = json!({"value": items.iter().skip(skip).take(top).cloned().collect::<Vec<_>>()});
+        let mut v =
+            json!({"value": items.iter().skip(skip).take(top).cloned().collect::<Vec<_>>()});
         if skip + top < items.len() {
             let mut next = url::Url::parse("http://x").unwrap().join(path).unwrap();
             {
@@ -161,28 +186,52 @@ impl Fake {
                 }
                 q.append_pair("$skip", &(skip + top).to_string());
             }
-            v["@odata.nextLink"] = format!("{{base}}{}?{}", next.path(), next.query().unwrap()).into();
+            v["@odata.nextLink"] =
+                format!("{{base}}{}?{}", next.path(), next.query().unwrap()).into();
         }
         v
     }
 
     pub fn respond(&mut self, r: &Request, base: &str) -> Answer {
         let (path, query) = r.path.split_once('?').unwrap_or((&r.path, ""));
-        let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
-        let param = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        let param = |name: &str| {
+            params
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
         let ok = |v: Value| answer(200, v);
-        let missing = || answer(404, json!({"error": {"code": "ErrorItemNotFound", "message": "Not found"}}));
+        let missing = || {
+            answer(
+                404,
+                json!({"error": {"code": "ErrorItemNotFound", "message": "Not found"}}),
+            )
+        };
         if let Some(n) = path.strip_prefix("/upload-session/") {
             let upload = &mut self.uploads[n.parse::<usize>().unwrap()];
             upload.2.extend_from_slice(&r.body);
-            return answer(if upload.2.len() >= upload.3 { 201 } else { 200 }, json!({}));
+            return answer(
+                if upload.2.len() >= upload.3 { 201 } else { 200 },
+                json!({}),
+            );
         }
-        let Some(path) = path.strip_prefix("/v1.0") else { return missing() };
+        let Some(path) = path.strip_prefix("/v1.0") else {
+            return missing();
+        };
         // Each segment as the server reads it, percent-decoded.
         let decoded: Vec<String> = path
             .trim_start_matches('/')
             .split('/')
-            .map(|p| url::form_urlencoded::parse(format!("x={}", p.replace('+', "%2B")).as_bytes()).next().unwrap().1.into_owned())
+            .map(|p| {
+                url::form_urlencoded::parse(format!("x={}", p.replace('+', "%2B")).as_bytes())
+                    .next()
+                    .unwrap()
+                    .1
+                    .into_owned()
+            })
             .collect();
         let parts: Vec<&str> = decoded.iter().map(String::as_str).collect();
         let fix = |v: Value| -> Answer {
@@ -199,7 +248,11 @@ impl Fake {
                         method: q["method"].as_str().unwrap().into(),
                         path: format!("/v1.0{}", q["url"].as_str().unwrap()),
                         content_type: "application/json".into(),
-                        body: if q["body"].is_null() { Vec::new() } else { q["body"].to_string().into_bytes() },
+                        body: if q["body"].is_null() {
+                            Vec::new()
+                        } else {
+                            q["body"].to_string().into_bytes()
+                        },
                         authorization: String::new(),
                     };
                     let (status, _, body) = self.respond(&inner, base);
@@ -210,7 +263,12 @@ impl Fake {
             }
             ("GET", ["me"]) => ok(json!({"mail": "qa@example.com", "displayName": "QA"})),
             ("GET", ["me", "mailFolders"]) => {
-                let items = self.folders.iter().filter(|f| f.parent == ROOT).map(|f| self.folder_json(f)).collect();
+                let items = self
+                    .folders
+                    .iter()
+                    .filter(|f| f.parent == ROOT)
+                    .map(|f| self.folder_json(f))
+                    .collect();
                 fix(self.page(items, &params, &r.path))
             }
             ("POST", ["me", "mailFolders"]) => {
@@ -218,12 +276,21 @@ impl Fake {
                 ok(json!({"id": id}))
             }
             ("GET", ["me", "mailFolders", key, "childFolders"]) => {
-                let Some(id) = self.resolve(key) else { return missing() };
-                let items = self.folders.iter().filter(|f| f.parent == id).map(|f| self.folder_json(f)).collect();
+                let Some(id) = self.resolve(key) else {
+                    return missing();
+                };
+                let items = self
+                    .folders
+                    .iter()
+                    .filter(|f| f.parent == id)
+                    .map(|f| self.folder_json(f))
+                    .collect();
                 fix(self.page(items, &params, &r.path))
             }
             ("POST", ["me", "mailFolders", key, "childFolders"]) => {
-                let Some(parent) = self.resolve(key) else { return missing() };
+                let Some(parent) = self.resolve(key) else {
+                    return missing();
+                };
                 let id = self.folder(r.json()["displayName"].as_str().unwrap(), &parent);
                 ok(json!({"id": id}))
             }
@@ -232,22 +299,34 @@ impl Fake {
                     let f = self.folders.iter().find(|f| f.id == id).unwrap().clone();
                     let mut v = self.folder_json(&f);
                     // The folder's size, as an extended property asked for.
-                    if param("$expand").is_some_and(|e| e.contains("singleValueExtendedProperties") && e.contains("0x0E08")) {
-                        let size: usize = self.messages.iter().filter(|m| m.folder == f.id).map(|m| m.raw.len()).sum();
-                        v["singleValueExtendedProperties"] = json!([{"id": "Long 0xe08", "value": size.to_string()}]);
+                    if param("$expand").is_some_and(|e| {
+                        e.contains("singleValueExtendedProperties") && e.contains("0x0E08")
+                    }) {
+                        let size: usize = self
+                            .messages
+                            .iter()
+                            .filter(|m| m.folder == f.id)
+                            .map(|m| m.raw.len())
+                            .sum();
+                        v["singleValueExtendedProperties"] =
+                            json!([{"id": "Long 0xe08", "value": size.to_string()}]);
                     }
                     ok(v)
                 }
                 _ => missing(),
             },
             ("PATCH", ["me", "mailFolders", key]) => {
-                let Some(id) = self.resolve(key) else { return missing() };
+                let Some(id) = self.resolve(key) else {
+                    return missing();
+                };
                 let name = r.json()["displayName"].as_str().unwrap().to_owned();
                 self.folders.iter_mut().find(|f| f.id == id).unwrap().name = name;
                 ok(json!({"id": id}))
             }
             ("DELETE", ["me", "mailFolders", key]) => {
-                let Some(id) = self.resolve(key) else { return missing() };
+                let Some(id) = self.resolve(key) else {
+                    return missing();
+                };
                 self.folders.retain(|f| f.id != id);
                 for m in self.messages.iter_mut().filter(|m| m.folder == id) {
                     m.folder = "f-trash".into();
@@ -270,9 +349,16 @@ impl Fake {
                     .filter(|m| folder.as_ref().is_none_or(|f| *f == m.folder || f == ROOT))
                     .filter(|m| !filter.contains("isRead eq false") || !m.read)
                     .filter(|m| !filter.contains("flagStatus eq 'flagged'") || m.flagged)
-                    .filter(|m| search.as_ref().is_none_or(|s| m.subject.to_lowercase().contains(s)))
+                    .filter(|m| {
+                        search
+                            .as_ref()
+                            .is_none_or(|s| m.subject.to_lowercase().contains(s))
+                    })
                     // A conversation: its id is "c-" and the subject here.
-                    .filter(|m| !filter.contains("conversationId eq") || filter == format!("conversationId eq 'c-{}'", m.subject))
+                    .filter(|m| {
+                        !filter.contains("conversationId eq")
+                            || filter == format!("conversationId eq 'c-{}'", m.subject)
+                    })
                     .collect();
                 found.sort_by_key(|m| std::cmp::Reverse(m.received));
                 let items = found.iter().map(|m| self.message_json(m)).collect();
@@ -287,34 +373,69 @@ impl Fake {
                 // it was delivered.
                 if r.content_type.starts_with("application/json") {
                     let v = r.json();
-                    let delivered = v["singleValueExtendedProperties"].as_array().into_iter().flatten().any(|p| {
-                        p["id"] == "Integer 0x0E07" && p["value"].as_str().and_then(|x| x.parse::<i64>().ok()).is_some_and(|f| f & 8 == 0)
-                    });
+                    let delivered = v["singleValueExtendedProperties"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|p| {
+                            p["id"] == "Integer 0x0E07"
+                                && p["value"]
+                                    .as_str()
+                                    .and_then(|x| x.parse::<i64>().ok())
+                                    .is_some_and(|f| f & 8 == 0)
+                        });
                     let subject = v["subject"].as_str().unwrap_or_default().to_owned();
                     let raw = format!(
                         "From: {}\r\nSubject: {subject}\r\nMessage-ID: {}\r\n\r\n{}\r\n",
-                        v["from"]["emailAddress"]["address"].as_str().unwrap_or_default(),
+                        v["from"]["emailAddress"]["address"]
+                            .as_str()
+                            .unwrap_or_default(),
                         v["internetMessageId"].as_str().unwrap_or_default(),
                         v["body"]["content"].as_str().unwrap_or_default()
                     );
                     let id = self.id("AAMk");
                     self.messages.push(FakeMessage {
-                        id: id.clone(), folder, raw: raw.into_bytes(), subject,
+                        id: id.clone(),
+                        folder,
+                        raw: raw.into_bytes(),
+                        subject,
                         read: v["isRead"].as_bool().unwrap_or(false),
-                        flagged: v["flag"]["flagStatus"] == "flagged", categories: Vec::new(),
-                        received: chrono::Utc::now().timestamp(), draft: !delivered, verb: None,
+                        flagged: v["flag"]["flagStatus"] == "flagged",
+                        categories: Vec::new(),
+                        received: chrono::Utc::now().timestamp(),
+                        draft: !delivered,
+                        verb: None,
                         classification: String::new(),
                     });
-                    self.attachments.push((id.clone(), v["attachments"].as_array().map_or(0, |a| a.len())));
+                    self.attachments.push((
+                        id.clone(),
+                        v["attachments"].as_array().map_or(0, |a| a.len()),
+                    ));
                     return ok(json!({"id": id}));
                 }
                 assert_eq!(r.content_type, "text/plain");
-                let raw = base64::engine::general_purpose::STANDARD.decode(&r.body).unwrap();
-                let subject = mailparse::parse_mail(&raw).unwrap().headers.iter().find(|h| h.get_key() == "Subject").map(|h| h.get_value()).unwrap_or_default();
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(&r.body)
+                    .unwrap();
+                let subject = mailparse::parse_mail(&raw)
+                    .unwrap()
+                    .headers
+                    .iter()
+                    .find(|h| h.get_key() == "Subject")
+                    .map(|h| h.get_value())
+                    .unwrap_or_default();
                 let id = self.id("AAMk");
                 self.messages.push(FakeMessage {
-                    id: id.clone(), folder, raw, subject, read: true, flagged: false, categories: Vec::new(),
-                    received: chrono::Utc::now().timestamp(), draft: true, verb: None,
+                    id: id.clone(),
+                    folder,
+                    raw,
+                    subject,
+                    read: true,
+                    flagged: false,
+                    categories: Vec::new(),
+                    received: chrono::Utc::now().timestamp(),
+                    draft: true,
+                    verb: None,
                     classification: String::new(),
                 });
                 ok(json!({"id": id}))
@@ -329,7 +450,9 @@ impl Fake {
             },
             ("PATCH", ["me", "messages", id]) => {
                 let v = r.json();
-                let Some(m) = self.messages.iter_mut().find(|m| m.id == *id) else { return missing() };
+                let Some(m) = self.messages.iter_mut().find(|m| m.id == *id) else {
+                    return missing();
+                };
                 if let Some(read) = v["isRead"].as_bool() {
                     m.read = read;
                 }
@@ -337,10 +460,18 @@ impl Fake {
                     m.flagged = flag == "flagged";
                 }
                 if let Some(c) = v["categories"].as_array() {
-                    m.categories = c.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                    m.categories = c
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
                 }
                 let mut deferred = None;
-                for p in v["singleValueExtendedProperties"].as_array().into_iter().flatten() {
+                for p in v["singleValueExtendedProperties"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
                     if p["id"] == "SystemTime 0x3FEF" {
                         deferred = p["value"].as_str().map(str::to_owned);
                     } else {
@@ -352,23 +483,43 @@ impl Fake {
                 }
                 ok(json!({"id": id}))
             }
-            ("DELETE", ["me", "messages", id]) | ("POST", ["me", "messages", id, "permanentDelete"]) => {
+            ("DELETE", ["me", "messages", id])
+            | ("POST", ["me", "messages", id, "permanentDelete"]) => {
                 let before = self.messages.len();
                 self.messages.retain(|m| m.id != *id);
-                if before == self.messages.len() { missing() } else { answer(204, Value::Null) }
+                if before == self.messages.len() {
+                    missing()
+                } else {
+                    answer(204, Value::Null)
+                }
             }
             ("POST", ["me", "messages", id, "move"]) => {
-                let Some(target) = self.resolve(r.json()["destinationId"].as_str().unwrap()) else { return missing() };
-                let Some(m) = self.messages.iter_mut().find(|m| m.id == *id) else { return missing() };
+                let Some(target) = self.resolve(r.json()["destinationId"].as_str().unwrap()) else {
+                    return missing();
+                };
+                let Some(m) = self.messages.iter_mut().find(|m| m.id == *id) else {
+                    return missing();
+                };
                 // Immutable ids: the same after the move.
                 m.folder = target;
                 ok(json!({"id": id}))
             }
             ("POST", ["me", "messages", id, "send"]) => {
-                let Some(i) = self.messages.iter().position(|m| m.id == *id && m.draft) else { return missing() };
+                let Some(i) = self.messages.iter().position(|m| m.id == *id && m.draft) else {
+                    return missing();
+                };
                 let m = self.messages.remove(i);
-                let at = self.deferred.iter().find(|(d, _)| d == id).map(|(_, t)| t.clone());
-                let files: Vec<String> = self.uploads.iter().filter(|u| u.0 == *id).map(|u| u.1.clone()).collect();
+                let at = self
+                    .deferred
+                    .iter()
+                    .find(|(d, _)| d == id)
+                    .map(|(_, t)| t.clone());
+                let files: Vec<String> = self
+                    .uploads
+                    .iter()
+                    .filter(|u| u.0 == *id)
+                    .map(|u| u.1.clone())
+                    .collect();
                 let mut raw = m.raw;
                 for name in files {
                     raw.extend_from_slice(format!("\r\n[attached {name}]").as_bytes());
@@ -379,16 +530,25 @@ impl Fake {
             ("POST", ["me", "messages", id, "attachments", "createUploadSession"]) => {
                 let item = r.json()["AttachmentItem"].clone();
                 let n = self.uploads.len();
-                self.uploads.push((id.to_string(), item["name"].as_str().unwrap().into(), Vec::new(), item["size"].as_u64().unwrap() as usize));
+                self.uploads.push((
+                    id.to_string(),
+                    item["name"].as_str().unwrap().into(),
+                    Vec::new(),
+                    item["size"].as_u64().unwrap() as usize,
+                ));
                 ok(json!({"uploadUrl": format!("{base}/upload-session/{n}")}))
             }
             ("POST", ["me", "sendMail"]) => {
                 assert_eq!(r.content_type, "text/plain");
-                let raw = base64::engine::general_purpose::STANDARD.decode(&r.body).unwrap();
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(&r.body)
+                    .unwrap();
                 self.sent.push(raw);
                 answer(202, Value::Null)
             }
-            ("GET", ["me", "mailFolders", "inbox", "messageRules"]) => ok(json!({"value": self.rules})),
+            ("GET", ["me", "mailFolders", "inbox", "messageRules"]) => {
+                ok(json!({"value": self.rules}))
+            }
             ("POST", ["me", "mailFolders", "inbox", "messageRules"]) => {
                 let mut rule = r.json();
                 rule["id"] = self.id("rule").into();
@@ -397,7 +557,9 @@ impl Fake {
             }
             ("PATCH", ["me", "mailFolders", "inbox", "messageRules", id]) => {
                 let v = r.json();
-                let Some(rule) = self.rules.iter_mut().find(|x| x["id"] == *id) else { return missing() };
+                let Some(rule) = self.rules.iter_mut().find(|x| x["id"] == *id) else {
+                    return missing();
+                };
                 for (k, value) in v.as_object().unwrap() {
                     rule[k] = value.clone();
                 }
@@ -407,7 +569,9 @@ impl Fake {
                 self.rules.retain(|x| x["id"] != *id);
                 answer(204, Value::Null)
             }
-            ("GET", ["me", "mailboxSettings", "automaticRepliesSetting"]) => ok(self.replies.clone()),
+            ("GET", ["me", "mailboxSettings", "automaticRepliesSetting"]) => {
+                ok(self.replies.clone())
+            }
             ("PATCH", ["me", "mailboxSettings"]) => {
                 self.replies = r.json()["automaticRepliesSetting"].clone();
                 ok(Value::Null)
@@ -416,7 +580,13 @@ impl Fake {
         }
     }
     /// Calendars, contacts and people: see `graph/dav.rs`.
-    fn respond_dav(&mut self, r: &Request, parts: &[&str], params: &[(String, String)], base: &str) -> Answer {
+    fn respond_dav(
+        &mut self,
+        r: &Request,
+        parts: &[&str],
+        params: &[(String, String)],
+        base: &str,
+    ) -> Answer {
         super::dav::tests::respond(self, r, parts, params, base)
     }
 }
@@ -451,9 +621,28 @@ fn folders_messages_and_batches() -> Result<()> {
     assert_eq!(s.me()?.0, "qa@example.com");
     let folders = s.reload_folders()?;
     let nested = folders.iter().find(|f| f.name == "2026").unwrap();
-    assert_eq!((nested.path.as_str(), nested.depth), ("Inbox/Projects/2026", 2));
-    assert_eq!(folders.iter().find(|f| f.name == "Inbox").unwrap().well_known.as_deref(), Some("inbox"));
-    assert_eq!(folders.iter().find(|f| f.name == "Outbox").unwrap().well_known.as_deref(), Some("outbox"));
+    assert_eq!(
+        (nested.path.as_str(), nested.depth),
+        ("Inbox/Projects/2026", 2)
+    );
+    assert_eq!(
+        folders
+            .iter()
+            .find(|f| f.name == "Inbox")
+            .unwrap()
+            .well_known
+            .as_deref(),
+        Some("inbox")
+    );
+    assert_eq!(
+        folders
+            .iter()
+            .find(|f| f.name == "Outbox")
+            .unwrap()
+            .well_known
+            .as_deref(),
+        Some("outbox")
+    );
     // Newest first, a page at a time, the next page at the server's address.
     let (page, next) = s.list("inbox", None, None, 1)?;
     assert_eq!(page[0].id, first);
@@ -461,16 +650,28 @@ fn folders_messages_and_batches() -> Result<()> {
     let (page, next) = s.list("inbox", None, next.as_deref(), 1)?;
     assert_eq!((page[0].id.as_str(), next), (second.as_str(), None));
     let m = &page[0];
-    assert_eq!(m.from.as_ref().unwrap().shown(), "\"Bo Berg\" <bo@example.se>");
+    assert_eq!(
+        m.from.as_ref().unwrap().shown(),
+        "\"Bo Berg\" <bo@example.se>"
+    );
     assert!(m.size > 0 && !m.read && m.received > 0);
     // Changed together; one gone meanwhile counts as done.
     s.update(&[first.clone(), "gone".into()], &json!({"isRead": true}))?;
     assert!(fake.lock().unwrap().message(&first).unwrap().read);
     s.move_to(std::slice::from_ref(&first), "archive")?;
-    assert_eq!(fake.lock().unwrap().message(&first).unwrap().folder, "f-archive");
+    assert_eq!(
+        fake.lock().unwrap().message(&first).unwrap().folder,
+        "f-archive"
+    );
     assert_eq!(s.messages(&[first.clone(), "gone".into()])?.len(), 1);
     // The mail's size: its folders' sizes added up.
-    let size: usize = fake.lock().unwrap().messages.iter().map(|m| m.raw.len()).sum();
+    let size: usize = fake
+        .lock()
+        .unwrap()
+        .messages
+        .iter()
+        .map(|m| m.raw.len())
+        .sum();
     assert_eq!(s.mailbox_size()?, Some(size as u64));
     // Sent as MIME.
     s.send(b"To: a@example.org\r\nSubject: Hi\r\n\r\nHello\r\n")?;
@@ -484,8 +685,18 @@ fn large_messages_lose_their_files_to_upload_them_apart() -> Result<()> {
     let parsed = mailparse::parse_mail(raw)?;
     let (text, files) = split_attachments(raw, &parsed)?;
     let text = String::from_utf8(text).unwrap();
-    assert!(text.contains("See attached.") && !text.contains("JVBERg=="), "{text}");
+    assert!(
+        text.contains("See attached.") && !text.contains("JVBERg=="),
+        "{text}"
+    );
     assert_eq!(files.len(), 1);
-    assert_eq!((files[0].0.as_str(), files[0].1.as_str(), files[0].3.as_slice()), ("a.pdf", "application/pdf", &b"%PDF"[..]));
+    assert_eq!(
+        (
+            files[0].0.as_str(),
+            files[0].1.as_str(),
+            files[0].3.as_slice()
+        ),
+        ("a.pdf", "application/pdf", &b"%PDF"[..])
+    );
     Ok(())
 }
