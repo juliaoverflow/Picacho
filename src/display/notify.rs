@@ -123,6 +123,9 @@ pub(crate) fn window_listening() -> bool {
 /// A tap or button with no window to take it: Reply and taps open one;
 /// the others change the messages here and on the server.
 fn in_background(target: Target, action: &str) {
+    // A button of a notification shown before the lock went on (or mail
+    // was hidden) just opens Picacho, behind its lock.
+    let action = if crate::manage::applock::quick_actions() { action } else { "default" };
     let background = BACKGROUND.lock().unwrap_or_else(|e| e.into_inner());
     let Some(b) = background.as_ref() else {
         // Nothing yet to act with: kept for the window, or for
@@ -354,10 +357,10 @@ pub fn new_mail(
             .map(|m| (*m).to_owned())
             .collect();
     }
-    // Hiding mail outside Picacho (often with the app lock on): no buttons
-    // to archive or delete mail unseen, from a locked phone's lock screen or
-    // a computer's notification center, past the app lock.
-    let buttons: &[(&str, &str)] = if crate::manage::applock::hiding() {
+    // Hiding mail outside Picacho, or the app lock on: no buttons to
+    // archive, delete or answer mail unseen, from a locked phone's lock
+    // screen or a computer's notification center, past the app lock.
+    let buttons: &[(&str, &str)] = if !crate::manage::applock::quick_actions() {
         &[]
     } else if messages.len() > 1 {
         &quick_several()

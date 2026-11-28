@@ -26,6 +26,8 @@ const HIDE_CONTENTS: &str = "hide_contents";
 /// That preference, as last loaded or set, for notifications, which are
 /// shown without a store at hand.
 static HIDING: AtomicBool = AtomicBool::new(false);
+/// Whether the app lock is on, as last loaded or set, for notifications.
+static LOCK_ON: AtomicBool = AtomicBool::new(false);
 
 /// Whether notifications and widgets leave out senders, subjects and
 /// previews (Settings → Privacy → Hide mail outside Picacho).
@@ -47,6 +49,15 @@ pub fn set_hides_contents(store: &Store, on: bool) -> Result<()> {
 /// Loads the setting for `hiding`, once a store is open.
 pub fn load_hiding(store: &Store) {
     HIDING.store(hides_contents(store), Ordering::Relaxed);
+    LOCK_ON.store(LockSettings::load(store).enabled(), Ordering::Relaxed);
+}
+
+/// Whether notifications may offer buttons that act on mail (archive,
+/// delete, reply): not while mail is hidden outside Picacho, nor while the
+/// app lock is on, since they work from a locked phone's lock screen and a
+/// computer's notification center, past the lock.
+pub fn quick_actions() -> bool {
+    !HIDING.load(Ordering::Relaxed) && !LOCK_ON.load(Ordering::Relaxed)
 }
 
 /// Whether notifications leave out what mail says, as last loaded.
@@ -101,6 +112,7 @@ impl LockSettings {
     }
 
     pub fn save(&self, store: &Store) -> Result<()> {
+        LOCK_ON.store(self.enabled(), Ordering::Relaxed);
         if self.passcode.is_none() {
             store.remove_preference(PREFERENCE)?;
             store.remove_preference(FAILURES)?;

@@ -367,8 +367,13 @@ pub unsafe extern "C" fn picacho_ios_notification_action(
     let Ok(mut target) = serde_json::from_str::<display::notify::Target>(&json) else {
         return done.finish(false);
     };
-    let Some(change) = display::notify::quick_change(&action) else {
-        target.action = Some(action);
+    // A button of a notification shown before the lock went on (or mail
+    // was hidden) just opens Picacho, behind its lock.
+    let quick = crate::manage::applock::quick_actions();
+    let Some(change) = display::notify::quick_change(&action).filter(|_| quick) else {
+        if quick {
+            target.action = Some(action);
+        }
         if let Ok(json) = serde_json::to_string(&target) {
             display::notify::clicked(&json);
         }
