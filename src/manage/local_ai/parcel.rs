@@ -127,9 +127,11 @@ pub(crate) mod tests {
     use crate::manage::local_ai::runtime::NativeModel;
 
     pub(crate) fn confirmer() -> Confirmer {
-        let model = NativeModel::load(&super::super::test_model(super::super::PARCEL.file))
+        // The native model, which these tests run on every system (macOS's
+        // own `PARCEL` is the Core ML one).
+        let model = NativeModel::load(&super::super::test_model(super::super::PARCEL_NATIVE.file))
             .expect("the published parcel model");
-        Confirmer::new(Box::new(model), super::super::PARCEL.threshold)
+        Confirmer::new(Box::new(model), super::super::PARCEL_NATIVE.threshold)
     }
 
     /// The candidates, features, vectors and scores the training code
