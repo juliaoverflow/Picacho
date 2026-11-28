@@ -1054,6 +1054,7 @@ fn trusted_builder() -> Result<X509StoreBuilder> {
         rustls_native_certs::load_native_certs()
             .certs
             .iter()
+            .filter(|der| may_vouch_for_mail(der.as_ref()))
             .filter_map(|der| X509::from_der(der.as_ref()).ok())
             .collect()
     });
@@ -1062,6 +1063,23 @@ fn trusted_builder() -> Result<X509StoreBuilder> {
         let _ = builder.add_cert(root.clone());
     }
     Ok(builder)
+}
+
+/// Whether a system root may vouch for mail signers. The system's roots
+/// are the ones it trusts for websites; a root that says what it is for
+/// (extended key usage, RFC 5280 §4.2.1.12) and doesn't name email
+/// protection (or any purpose) is a website-only authority, and isn't
+/// taken for S/MIME. Roots that say nothing are taken, as other mail
+/// clients reading the system's store take them.
+fn may_vouch_for_mail(der: &[u8]) -> bool {
+    let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) else {
+        return false;
+    };
+    match cert.extended_key_usage() {
+        Ok(Some(eku)) => eku.value.email_protection || eku.value.any,
+        Ok(None) => true,
+        Err(_) => false,
+    }
 }
 
 /// Certificate revocation lists the caller supplies (RFC 5280 §5), as PEM
@@ -1656,7 +1674,7 @@ pub fn test_identity(email: &str, password: &str) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use openssl::pkcs7::{Pkcs7, Pkcs7Flags};
 
@@ -1902,6 +1920,39 @@ mod tests {
         assert_eq!(verdict.signature, Signature::Bad);
     }
 
+    /// System roots meant only for websites don't vouch for mail signers.
+    #[test]
+    fn website_only_roots_dont_vouch_for_mail() {
+        use openssl::x509::extension::{BasicConstraints, ExtendedKeyUsage};
+        let root = |eku: Option<ExtendedKeyUsage>| -> Vec<u8> {
+            let key = openssl::pkey::PKey::from_rsa(openssl::rsa::Rsa::generate(2048).unwrap()).unwrap();
+            let mut name = openssl::x509::X509NameBuilder::new().unwrap();
+            name.append_entry_by_text("CN", "Root").unwrap();
+            let name = name.build();
+            let mut b = X509::builder().unwrap();
+            b.set_version(2).unwrap();
+            b.set_subject_name(&name).unwrap();
+            b.set_issuer_name(&name).unwrap();
+            b.set_pubkey(&key).unwrap();
+            b.set_not_before(&openssl::asn1::Asn1Time::days_from_now(0).unwrap()).unwrap();
+            b.set_not_after(&openssl::asn1::Asn1Time::days_from_now(1).unwrap()).unwrap();
+            b.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
+            if let Some(eku) = eku {
+                b.append_extension(eku.build().unwrap()).unwrap();
+            }
+            b.sign(&key, openssl::hash::MessageDigest::sha256()).unwrap();
+            b.build().to_der().unwrap()
+        };
+        assert!(may_vouch_for_mail(&root(None)));
+        let mut email = ExtendedKeyUsage::new();
+        email.server_auth().email_protection();
+        assert!(may_vouch_for_mail(&root(Some(email))));
+        let mut web = ExtendedKeyUsage::new();
+        web.server_auth().client_auth();
+        assert!(!may_vouch_for_mail(&root(Some(web))));
+        assert!(!may_vouch_for_mail(b"not a certificate"));
+    }
+
     /// A signer whose certificate the message lacks is unverified, not bad:
     /// beside a good one the message shows as good.
     #[test]
@@ -2121,6 +2172,48 @@ mod tests {
         assert!(String::from_utf8_lossy(&readable).contains("Meet at noon."));
     }
 
+    /// Runs the `openssl` CLI with `args` (and `input` on its stdin), killed
+    /// if it takes over 30 seconds: its output. Without GNU `timeout`,
+    /// which macOS doesn't have.
+    pub(crate) fn openssl_cli<I, S>(args: I, input: Option<&[u8]>) -> std::io::Result<std::process::Output>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<std::ffi::OsStr>,
+    {
+        use std::io::{Read as _, Write as _};
+        use std::process::Stdio;
+        let mut child = std::process::Command::new("openssl")
+            .args(args)
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(input) = input {
+            child.stdin.take().unwrap().write_all(input)?;
+        }
+        let read = |mut pipe: Box<dyn std::io::Read + Send>| {
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                let _ = pipe.read_to_end(&mut out);
+                out
+            })
+        };
+        let stdout = read(Box::new(child.stdout.take().unwrap()));
+        let stderr = read(Box::new(child.stderr.take().unwrap()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                break child.wait()?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        Ok(std::process::Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
+    }
+
     /// Runs the `openssl` CLI (`smime` or `cms`) to verify `signed`
     /// against the fixtures' authority, under a deadline.
     fn openssl_cli_verifies(command: &str, signed: &[u8]) -> bool {
@@ -2129,15 +2222,13 @@ mod tests {
         let message = dir.join("signed.eml");
         std::fs::write(&message, signed).unwrap();
         let ca = format!("{}/tests/fixtures/smime/ca.pem", env!("CARGO_MANIFEST_DIR"));
-        let status = std::process::Command::new("timeout")
-            .args(["30", "openssl", command, "-verify", "-CAfile", &ca, "-purpose", "smimesign", "-in"])
-            .arg(&message)
-            .args(["-out", "/dev/null"])
-            .stderr(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .status();
+        let message = message.to_string_lossy().into_owned();
+        let output = openssl_cli(
+            [command, "-verify", "-CAfile", &ca, "-purpose", "smimesign", "-in", &message, "-out", "/dev/null"],
+            None,
+        );
         let _ = std::fs::remove_dir_all(&dir);
-        status.is_ok_and(|s| s.success())
+        output.is_ok_and(|o| o.status.success())
     }
 
     /// Our RSA signature verifies with all four: OpenSSL's CMS and PKCS#7
@@ -2213,16 +2304,7 @@ mod tests {
         expected.sort();
         assert_eq!(kinds, expected);
         let text = String::from_utf8(
-            std::process::Command::new("timeout")
-                .args(["30", "openssl", "cms", "-cmsout", "-print", "-inform", "DER"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-                .and_then(|mut child| {
-                    use std::io::Write as _;
-                    child.stdin.take().unwrap().write_all(&signature)?;
-                    child.wait_with_output()
-                })
+            openssl_cli(["cms", "-cmsout", "-print", "-inform", "DER"], Some(&signature))
                 .unwrap()
                 .stdout,
         )
@@ -2408,12 +2490,11 @@ mod tests {
         let path = dir.join("encrypted.eml");
         std::fs::write(&path, message).unwrap();
         let fixtures = format!("{}/tests/fixtures/smime", env!("CARGO_MANIFEST_DIR"));
-        let output = std::process::Command::new("timeout")
-            .args(["30", "openssl", "cms", "-decrypt", "-in"])
-            .arg(&path)
-            .args(["-recip", &format!("{fixtures}/{who}.pem"), "-inkey", &format!("{fixtures}/{who}.key")])
-            .stderr(std::process::Stdio::null())
-            .output();
+        let path = path.to_string_lossy().into_owned();
+        let output = openssl_cli(
+            ["cms", "-decrypt", "-in", &path, "-recip", &format!("{fixtures}/{who}.pem"), "-inkey", &format!("{fixtures}/{who}.key")],
+            None,
+        );
         let _ = std::fs::remove_dir_all(&dir);
         let output = output.ok().filter(|o| o.status.success())?;
         Some(String::from_utf8_lossy(&output.stdout).into_owned())
