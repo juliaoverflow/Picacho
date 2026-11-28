@@ -17,6 +17,9 @@ pub(in crate::display) enum Keys {
     Number,
     /// Text, with Search on the return key (set by the field itself).
     Search,
+    /// A password, PIN, passphrase or key: hidden, without suggestions, and
+    /// kept out of the keyboard's learning (any masked field).
+    Password,
 }
 
 /// The system's reserved edges and the keyboard, in points.
@@ -43,8 +46,8 @@ pub(super) fn insets(window: &Window) -> Insets {
     }
     #[cfg(target_os = "android")]
     {
-        // The keyboard resizes Android's content area, so it arrives here
-        // as part of the bottom inset.
+        // Before Android 15 the keyboard resizes the content area, so it
+        // arrives here as part of the bottom inset.
         if let Some(window) = gpui_mobile::android::jni::platform().and_then(|p| p.primary_window())
         {
             let safe = window.safe_area_insets_logical();
@@ -54,6 +57,15 @@ pub(super) fn insets(window: &Window) -> Insets {
             insets.right = insets.right.max(safe.right);
         }
         insets.keyboard = insets.keyboard.max(gpui_mobile::keyboard_height());
+        // Edge to edge (Android 15 and later) the safe area above covers
+        // the whole screen and the keyboard resizes nothing: the bars and
+        // keyboard come from Android's window insets.
+        let system = crate::android::system_insets();
+        insets.top = insets.top.max(system.top);
+        insets.bottom = insets.bottom.max(system.bottom);
+        insets.left = insets.left.max(system.left);
+        insets.right = insets.right.max(system.right);
+        insets.keyboard = insets.keyboard.max(system.keyboard);
     }
     // A desktop preview leaves room where a notched phone would.
     if super::desktop_preview() {
@@ -82,6 +94,7 @@ pub(super) fn show_keyboard(keys: Keys) {
             Keys::Email => KeyboardType::EmailAddress,
             Keys::Url => KeyboardType::URL,
             Keys::Number => KeyboardType::NumberPad,
+            Keys::Password => KeyboardType::Password,
         });
     }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]

@@ -5,16 +5,44 @@
 //! leading edge to archive (or delete where archiving makes no sense). A
 //! long press opens the row's actions on iOS and starts selecting on
 //! Android, as each system's own mail apps do. Pulling the top of the list
-//! down checks for mail.
+//! down draws a box out from above it, which checks for mail when let go
+//! of far enough, says Refreshing meanwhile, and goes back up when done.
+//! The list itself stays where it is.
 use super::chrome::{Tap, act};
 use super::*;
 
 /// Each row's height: three lines of text at phone sizes.
 pub(super) const ROW: f32 = 98.;
-/// How far a row swipes (or the list pulls) before letting go acts.
+/// How far the list pulls before letting go refreshes, and the least a
+/// row swipes before letting go acts.
 const COMMIT: f32 = 88.;
+/// How much of the row's width a swipe must cross to act: a short
+/// sideways brush on the way to scrolling archived mail too easily.
+const SWIPE_SHARE: f32 = 0.4;
+/// How much more sideways than up or down a pan must start to swipe a row
+/// rather than scroll the list.
+const SWIPE_SLANT: f32 = 1.5;
 /// After a swipe ends, the fling's own momentum must not start another.
 const SWIPE_REST: Duration = Duration::from_millis(450);
+/// The pull-to-refresh box's height.
+const PULL_BOX: f32 = 40.;
+/// Where the pull box rests, below the list's top, once pulled far enough.
+const PULL_REST: f32 = 12.;
+/// Where the pull box waits out of sight, its shadow too.
+const PULL_HIDDEN: f32 = -PULL_BOX - 12.;
+/// The Refreshing box shows at least this long, so a quick check doesn't
+/// flash it.
+const REFRESH_MIN: Duration = Duration::from_millis(700);
+/// It hides after this long whatever mail is doing.
+const REFRESH_MAX: Duration = Duration::from_secs(60);
+/// How long the pull box takes to go back up.
+const PULL_HIDE: Duration = Duration::from_millis(220);
+/// How long the pull box takes to settle into its Refreshing place, its
+/// words changing meanwhile.
+const PULL_SETTLE: Duration = Duration::from_millis(340);
+/// The pull box's width: the same pulling and refreshing, so it doesn't
+/// jump as its words change.
+const PULL_BOX_WIDTH: f32 = 200.;
 
 /// What a swipe does, by direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,11 +57,11 @@ enum SwipeAct {
 impl SwipeAct {
     fn label(self, unread: bool) -> &'static str {
         match self {
-            Self::ToggleRead if unread => "Read",
-            Self::ToggleRead => "Unread",
-            Self::Archive => "Archive",
-            Self::Trash => "Trash",
-            Self::DeleteForever | Self::DeleteDraft => "Delete",
+            Self::ToggleRead if unread => t!("mobile-list-read"),
+            Self::ToggleRead => t!("mobile-list-unread"),
+            Self::Archive => t!("mobile-list-archive"),
+            Self::Trash => t!("mobile-list-trash"),
+            Self::DeleteForever | Self::DeleteDraft => t!("mobile-list-delete"),
         }
     }
     fn icon(self, unread: bool) -> &'static str {
@@ -47,6 +75,23 @@ impl SwipeAct {
 }
 
 impl MailApp {
+    /// What the list's title bar says under the mailbox's name: its
+    /// account's address. A view (All Accounts, an alias) names itself
+    /// rather than one of the accounts it draws from. None while selecting.
+    pub(super) fn mobile_list_subtitle(&self, title: &str) -> Option<String> {
+        match self.account.as_deref() {
+            _ if self.selecting => None,
+            Some(id) if fwd::is_view(id) => self
+                .view_title(id)
+                .map(|(name, _, _)| name)
+                .filter(|name| name != title),
+            _ => self
+                .current_account()
+                .filter(|a| a.label() != title)
+                .map(|a| a.email.clone()),
+        }
+    }
+
     pub(super) fn mobile_list(
         &mut self,
         insets: Insets,
@@ -63,7 +108,7 @@ impl MailApp {
             vec![
                 self.touch_text(
                     "mobile-select-all",
-                    if all { "None" } else { "All" },
+                    if all { t!("mobile-list-none") } else { t!("mobile-list-all") },
                     false,
                     act(Action::SelectAll),
                     cx,
@@ -71,7 +116,7 @@ impl MailApp {
                 .into_any_element(),
                 self.touch_text(
                     "mobile-select-done",
-                    "Done",
+                    t!("mobile-list-done"),
                     true,
                     act(Action::StopSelecting),
                     cx,
@@ -84,7 +129,7 @@ impl MailApp {
             vec![
                 self.touch_text(
                     "mobile-select",
-                    "Select",
+                    t!("mobile-list-select"),
                     false,
                     act(Action::ToggleSelectMode),
                     cx,
@@ -94,16 +139,13 @@ impl MailApp {
         };
         let title = if self.selecting {
             match self.selection.len() {
-                0 => "Select Messages".to_owned(),
-                n => format!("{} Selected", fmt_count(n)),
+                0 => t!("mobile-list-select-messages").to_owned(),
+                n => t!("mobile-list-selected", shown = fmt_count(n), count = n),
             }
         } else {
             self.mailbox_label()
         };
-        let subtitle = self
-            .current_account()
-            .filter(|a| !self.selecting && a.label() != title)
-            .map(|a| a.email.clone());
+        let subtitle = self.mobile_list_subtitle(&title);
         let list = if count == 0 {
             div()
                 .flex_1()
@@ -131,7 +173,6 @@ impl MailApp {
             .map(|list| super::super::panes::scroll_frame(list, &self.list_scroll))
             .into_any_element()
         };
-        let pull = self.mobile.pull;
         div()
             .id("mobile-list")
             .debug_selector(|| "mobile-list".into())
@@ -141,7 +182,12 @@ impl MailApp {
             .bg(rgb(c.bg))
             .child(self.nav_bar("mobile-list-bar", insets, back, title, subtitle, trailing))
             .when(!self.selecting, |d| {
-                d.child(self.mobile_filter_chips(insets, cx))
+                d.children(self.mobile_category_chips(insets, cx))
+                    .children(
+                        self.lens_bar(cx)
+                            .map(|bar| div().px(px(insets.left + GUTTER)).child(bar)),
+                    )
+                    .child(self.mobile_filter_chips(insets, cx))
             })
             .when(self.search_open, |d| {
                 d.child(
@@ -164,19 +210,13 @@ impl MailApp {
                     .bg(rgb(c.surface))
                     .border_t_1()
                     .border_color(rgb(c.border))
+                    // The pull box waits above, out of sight.
+                    .overflow_hidden()
                     .on_scroll(
                         cx.listener(|this, e: &ScrollEvent, w, cx| this.mobile_pull(e, w, cx)),
                     )
-                    .when(pull > 0., |d| d.child(self.pull_indicator(pull)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .mt(px(pull.min(COMMIT)))
-                            .child(list),
-                    ),
+                    .child(div().flex_1().min_h_0().flex().flex_col().child(list))
+                    .children(self.pull_box()),
             )
             .when_some(self.catalog_progress(), |d, progress| {
                 d.child(
@@ -192,13 +232,9 @@ impl MailApp {
                         .text_color(rgb(c.muted))
                         .child(spinner(12., c.muted))
                         .child(if progress.total == 0 {
-                            "Listing mail…".to_owned()
+                            t!("mobile-list-listing-mail").to_owned()
                         } else {
-                            format!(
-                                "Listing mail · {} of {}",
-                                fmt_count(progress.cataloged),
-                                fmt_count(progress.total)
-                            )
+                            t!("mobile-list-listing-mail-of", listed = fmt_count(progress.cataloged), total = fmt_count(progress.total))
                         }),
                 )
             })
@@ -213,7 +249,7 @@ impl MailApp {
                     vec![self.bar_icon(
                         "mobile-settings",
                         "settings",
-                        "Settings",
+                        t!("mobile-list-settings"),
                         Rc::new(
                             |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
                                 this.mobile_open_settings(w, cx)
@@ -230,8 +266,10 @@ impl MailApp {
             .into_any_element()
     }
 
-    /// The filters as chips under the title, so changing one is a tap.
+    /// The filters as chips under the title, so changing one is a tap. An
+    /// edge with chips scrolled past it fades out, showing there are more.
     fn mobile_filter_chips(&self, insets: Insets, cx: &Context<Self>) -> impl IntoElement {
+        let c = self.colors();
         let chip = |id: &'static str, filter: Filter, label: &'static str| {
             let on = self.filter_by == filter;
             self.chip(
@@ -242,30 +280,110 @@ impl MailApp {
                 cx,
             )
         };
-        div()
+        let scroll = &self.mobile.filters_scroll;
+        let (offset, max) = (
+            -f32::from(scroll.offset().x),
+            f32::from(scroll.max_offset().x),
+        );
+        let chips = div()
             .id("mobile-filters")
             .debug_selector(|| "mobile-filters".into())
-            .flex_shrink_0()
+            .track_scroll(scroll)
             .overflow_x_scroll()
             .pl(px(insets.left + GUTTER))
             .pr(px(insets.right + GUTTER))
             .flex()
             .items_center()
             .gap_2()
-            .child(chip("mobile-filter-unread", Filter::Unread, "Unread"))
-            .child(chip("mobile-filter-starred", Filter::Starred, "Starred"))
+            .child(chip("mobile-filter-unread", Filter::Unread, t!("mobile-list-unread")))
+            .child(chip("mobile-filter-starred", Filter::Starred, t!("mobile-list-starred")))
             .child(chip(
                 "mobile-filter-attachments",
                 Filter::Attachments,
-                "Attachments",
+                t!("mobile-list-attachments"),
             ))
             .child(self.chip(
                 "mobile-filter-oldest",
-                "Oldest First",
+                t!("mobile-list-oldest-first"),
                 self.oldest_first,
                 act(Action::OldestFirst(!self.oldest_first)),
                 cx,
-            ))
+            ));
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(chips)
+            .when(offset > 0.5, |d| {
+                d.child(edge_fade("mobile-filters-fade-leading", true, c.bg))
+            })
+            .when(max - offset > 0.5, |d| {
+                d.child(edge_fade("mobile-filters-fade-trailing", false, c.bg))
+            })
+    }
+
+    /// An inbox's category tabs as chips above the filters, while nothing
+    /// is searched for, All Mail last; the open one is filled. Scrolls
+    /// sideways when they don't fit, an edge with chips past it fading out,
+    /// as the filters' do.
+    fn mobile_category_chips(&self, insets: Insets, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.shows_categories() || !Self::value(&self.search, cx).trim().is_empty() {
+            return None;
+        }
+        let c = self.colors();
+        let scroll = &self.mobile.categories_scroll;
+        let (offset, max) = (
+            -f32::from(scroll.offset().x),
+            f32::from(scroll.max_offset().x),
+        );
+        let chips = div()
+            .id("mobile-categories")
+            .debug_selector(|| "mobile-categories".into())
+            .role(Role::TabList)
+            .aria_label(t!("categories-tabs"))
+            .track_scroll(scroll)
+            .overflow_x_scroll()
+            .pl(px(insets.left + GUTTER))
+            .pr(px(insets.right + GUTTER))
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(self.sorting.tabs().into_iter().map(|tab| {
+                use super::categories::{CatAction, Tab};
+                let unread = self.sorting.unread_in(tab);
+                let spoken = if unread > 0 {
+                    let shown = fmt_count(unread);
+                    let count = t!("categories-unread", shown = shown, count = unread);
+                    format!("{}, {count}", tab.label())
+                } else {
+                    tab.label().to_owned()
+                };
+                self.chip(
+                    format!("mobile-category-{}", tab.key()),
+                    tab.label(),
+                    self.sorting.tab == tab,
+                    act(Action::Categories(match tab {
+                        Tab::Is(category) => CatAction::Tab(category),
+                        Tab::All => CatAction::AllMail,
+                    })),
+                    cx,
+                )
+                .role(Role::Tab)
+                .aria_label(spoken)
+                .aria_selected(self.sorting.tab == tab)
+            }));
+        Some(
+            div()
+                .relative()
+                .flex_shrink_0()
+                .child(chips)
+                .when(offset > 0.5, |d| {
+                    d.child(edge_fade("mobile-categories-fade-leading", true, c.bg))
+                })
+                .when(max - offset > 0.5, |d| {
+                    d.child(edge_fade("mobile-categories-fade-trailing", false, c.bg))
+                })
+                .into_any_element(),
+        )
     }
 
     /// A message's row, sized for a fingertip, sliding under a swipe.
@@ -307,7 +425,7 @@ impl MailApp {
                 .when(checked, |d| d.child(icon_el("check", 15., c.on_accent)))
                 .into_any_element()
         } else {
-            avatar(&m.initials(), 40., index, c).into_any_element()
+            sender_picture(&m.initials(), self.brand_marks.get(&m.id), 40., index, c)
         };
         let weight = if unread {
             FontWeight::SEMIBOLD
@@ -372,6 +490,7 @@ impl MailApp {
                                     .font_weight(weight)
                                     .child(sender),
                             )
+                            .children(self.vip_mark(m, 14.))
                             .when(m.starred, |d| d.child(icon_el("star-filled", 14., STAR)))
                             .child(
                                 div()
@@ -395,10 +514,15 @@ impl MailApp {
                                     .font_weight(weight)
                                     .child(self.hide_codes(m, &m.subject).into_owned()),
                             )
+                            .children(self.row_category(m, 12.))
                             .when(m.answered, |d| d.child(icon_el("answered", 14., c.muted)))
                             .when(m.forwarded, |d| d.child(icon_el("forwarded", 14., c.muted)))
                             .when(self.snoozed_until(m).is_some(), |d| {
                                 d.child(icon_el("snooze", 14., c.accent))
+                            })
+                            .when_some(self.follow_up_of(m), |d, f| {
+                                let overdue = f.overdue(chrono::Utc::now().timestamp());
+                                d.child(icon_el("waiting", 14., if overdue { c.danger } else { c.accent }))
                             })
                             .when(m.has_attachments(), |d| {
                                 d.child(icon_el("paperclip", 14., c.muted))
@@ -419,7 +543,7 @@ impl MailApp {
                 SwipeAct::Archive => 0x2f9e6e,
                 _ => 0xd64545,
             };
-            let reached = offset.abs() >= COMMIT;
+            let reached = offset.abs() >= self.mobile.swipe_reach;
             div()
                 .absolute()
                 .inset_0()
@@ -516,17 +640,18 @@ impl MailApp {
                 cx.stop_propagation();
                 let (_, offset) = self.mobile.swipe.take().unwrap_or_default();
                 self.mobile.swipe_ended = Some(std::time::Instant::now());
-                if offset.abs() >= COMMIT {
+                if offset.abs() >= self.mobile.swipe_reach {
                     self.mobile_swiped(id, offset > 0., w, cx);
                 }
                 cx.notify();
             }
             TouchPhase::Started | TouchPhase::Moved if swiping => {
                 cx.stop_propagation();
+                let reach = self.mobile.swipe_reach;
                 if let Some((_, offset)) = &mut self.mobile.swipe {
-                    let before = offset.abs() >= COMMIT;
+                    let before = offset.abs() >= reach;
                     *offset += dx;
-                    if before != (offset.abs() >= COMMIT) {
+                    if before != (offset.abs() >= reach) {
                         platform::haptic(platform::Haptic::Selection);
                     }
                 }
@@ -535,6 +660,7 @@ impl MailApp {
             // A pan starting on this row: undecided until it moves.
             TouchPhase::Started if self.mobile.swipe.is_none() => {
                 self.mobile.pan = Some(id.to_owned());
+                self.mobile.swipe_reach = Self::swipe_reach(w);
                 self.mobile_decide_swipe(id, dx, dy, cx);
             }
             // Only the finger's own pan, decided on its first movement,
@@ -559,7 +685,7 @@ impl MailApp {
             .mobile
             .swipe_ended
             .is_none_or(|t| t.elapsed() > SWIPE_REST);
-        if self.selecting || !rested || dx.abs() <= dy.abs() {
+        if self.selecting || !rested || dx.abs() <= dy.abs() * SWIPE_SLANT {
             return;
         }
         let Some(m) = self.messages.iter().find(|m| m.id == id) else {
@@ -573,6 +699,14 @@ impl MailApp {
         cx.stop_propagation();
         self.mobile.swipe = Some((id.to_owned(), dx));
         cx.notify();
+    }
+
+    /// How far a row must be swiped to act: a good part of its width (the
+    /// list's, beside the reader on a wide screen), never less than `COMMIT`.
+    fn swipe_reach(w: &Window) -> f32 {
+        let width = f32::from(w.viewport_size().width);
+        let row = if Self::mobile_split(w) { width.min(420.) } else { width };
+        (row * SWIPE_SHARE).max(COMMIT)
     }
 
     /// What a swipe on message `id` does when let go past the threshold.
@@ -643,10 +777,19 @@ impl MailApp {
             return;
         };
         let dy = f32::from(d.y);
+        // Scroll events bubble here whether or not the list could take them,
+        // so only a touch that starts (and stays) at the top pulls. The list
+        // handles the event first, so its offset already includes this one.
+        let at_top = self.list_scroll.0.borrow().base_handle.offset().y >= px(0.);
+        if e.touch_phase == TouchPhase::Started {
+            self.mobile.pull_armed = at_top;
+        }
+        // While it says Refreshing, the box stays put.
+        let pulling = self.mobile.refreshing.is_none()
+            && (self.mobile.pull > 0. || (self.mobile.pull_armed && at_top && dy > 0.));
         match e.touch_phase {
-            // The list itself takes scrolling it can do; what reaches here
-            // pulls past its top.
-            TouchPhase::Started | TouchPhase::Moved if dy > 0. || self.mobile.pull > 0. => {
+            TouchPhase::Started | TouchPhase::Moved if pulling => {
+                self.mobile.pull_hide = None;
                 let before = self.mobile.pull >= COMMIT;
                 // Resistance: the further pulled, the slower it follows.
                 self.mobile.pull = (self.mobile.pull + dy * 0.5).clamp(0., COMMIT * 1.5);
@@ -655,38 +798,182 @@ impl MailApp {
                 }
                 cx.notify();
             }
-            TouchPhase::Ended | TouchPhase::Cancelled if self.mobile.pull > 0. => {
-                if self.mobile.pull >= COMMIT {
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                // Momentum after the finger lifts mustn't start a pull.
+                self.mobile.pull_armed = false;
+                let pull = std::mem::take(&mut self.mobile.pull);
+                if pull >= COMMIT {
+                    self.mobile.refreshing = Some(std::time::Instant::now());
+                    self.mobile.pull_anim += 1;
+                    self.mobile.pull_settle = Some((pull_box_top(pull), self.mobile.pull_anim));
                     self.handle(Action::Refresh, w, cx);
+                    self.watch_refresh(cx);
+                    cx.notify();
+                } else if pull > 0. {
+                    self.hide_pull_box(pull_box_top(pull), cx);
+                    cx.notify();
                 }
-                self.mobile.pull = 0.;
-                cx.notify();
             }
             _ => {}
         }
     }
 
-    fn pull_indicator(&self, pull: f32) -> impl IntoElement {
+    /// Sends the pull box back up from `from`. Once it is out of sight it
+    /// goes (it stayed, drawn above the list on every frame, until the next
+    /// pull).
+    fn hide_pull_box(&mut self, from: f32, cx: &mut Context<Self>) {
+        self.mobile.pull_settle = None;
+        self.mobile.pull_anim += 1;
+        let key = self.mobile.pull_anim;
+        self.mobile.pull_hide = Some((from, key));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PULL_HIDE + Duration::from_millis(50)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.mobile.pull_hide.is_some_and(|(_, k)| k == key) {
+                    this.mobile.pull_hide = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Mail is being checked for the open mailbox, by a sync or a retried
+    /// sign-in.
+    fn mobile_refreshing(&self) -> bool {
+        self.checking_server()
+            || self.mailbox_loading()
+            || self.retrying.iter().any(|id| self.shows(id))
+    }
+
+    /// Hides the Refreshing box once the check it started is done.
+    fn watch_refresh(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let done = this.update(cx, |this, cx| {
+                    let Some(since) = this.mobile.refreshing else {
+                        return true;
+                    };
+                    let waited = since.elapsed();
+                    let done = waited >= REFRESH_MAX
+                        || (waited >= REFRESH_MIN && !this.mobile_refreshing());
+                    if done {
+                        this.mobile.refreshing = None;
+                        this.hide_pull_box(PULL_REST, cx);
+                        cx.notify();
+                    }
+                    done
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The pull-to-refresh box: drawn out from above the list as it is
+    /// pulled, resting there with Refreshing while mail is checked, and
+    /// going back up after. `None` while out of sight.
+    fn pull_box(&self) -> Option<AnyElement> {
         let c = self.colors();
-        let ready = pull >= COMMIT;
-        div()
+        let (top, refreshing) = if self.mobile.refreshing.is_some() {
+            (PULL_REST, true)
+        } else if self.mobile.pull > 0. {
+            (pull_box_top(self.mobile.pull), false)
+        } else if self.mobile.pull_hide.is_some() {
+            (PULL_HIDDEN, false)
+        } else {
+            return None;
+        };
+        // Its words, one layer for each state, laid over each other so one
+        // can fade into the other.
+        let layer = || {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+        };
+        let pulling = |progress: f32| {
+            layer()
+                .child(
+                    div()
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .child(ring(progress, c.border, c.accent).size_full()),
+                )
+                .child(t!("mobile-list-pull-down-to-refresh"))
+        };
+        let busy = || layer().child(spinner(14., c.accent)).child(t!("mobile-list-refreshing"));
+        let settle = self.mobile.pull_settle.filter(|_| refreshing);
+        let card = div()
+            .relative()
+            .w(px(PULL_BOX_WIDTH))
+            .h(px(PULL_BOX))
+            .rounded_full()
+            .bg(rgb(c.raised))
+            .border_1()
+            .border_color(rgb(c.border))
+            .shadow_md()
+            .text_size(px(13.))
+            .text_color(rgb(c.text))
+            .map(|d| match settle {
+                // Pulling's words give way to Refreshing's as it settles.
+                Some((_, key)) => d
+                    .child(pulling(1.).with_animation(
+                        ("mobile-pull-out", key),
+                        Animation::new(PULL_SETTLE / 2).with_easing(ease_out),
+                        |d, t| d.opacity(1. - t),
+                    ))
+                    .child(busy().with_animation(
+                        ("mobile-pull-in", key),
+                        Animation::new(PULL_SETTLE).with_easing(|t: f32| {
+                            // In once pulling's words are mostly gone.
+                            ease_out(((t - 0.35) / 0.65).clamp(0., 1.))
+                        }),
+                        |d, t| d.opacity(t),
+                    )),
+                None if refreshing => d.child(busy()),
+                None => d.child(pulling((self.mobile.pull / COMMIT).min(1.))),
+            });
+        let row = div()
+            .id("mobile-pull-box")
+            .debug_selector(|| "mobile-pull-box".into())
             .absolute()
-            .top_0()
             .left_0()
             .right_0()
-            .h(px(pull.min(COMMIT)))
+            .top(px(top))
             .flex()
-            .items_center()
             .justify_center()
-            .gap_2()
-            .text_size(px(13.))
-            .text_color(rgb(c.muted))
-            .child(ring((pull / COMMIT).min(1.), c.border, c.accent))
-            .child(if ready {
-                "Release to check for mail"
-            } else {
-                "Pull to check for mail"
-            })
+            .child(card);
+        Some(match (settle, self.mobile.pull_hide) {
+            // From where it was let go of into its place, overshooting a
+            // little as it springs back.
+            (Some((from, key)), _) => row
+                .with_animation(
+                    ("mobile-pull-settle", key),
+                    Animation::new(PULL_SETTLE).with_easing(ease_out_back),
+                    move |d, t| d.top(px(from + (PULL_REST - from) * t)),
+                )
+                .into_any_element(),
+            (None, Some((from, key))) if !refreshing && self.mobile.pull <= 0. => row
+                .with_animation(
+                    ("mobile-pull-hide", key),
+                    Animation::new(PULL_HIDE).with_easing(|t: f32| t * t),
+                    move |d, t| {
+                        d.top(px(from + (PULL_HIDDEN - from) * t))
+                            .opacity(1. - t * 0.6)
+                    },
+                )
+                .into_any_element(),
+            _ => row.into_any_element(),
+        })
     }
 
     /// The bar's search field, closed: tapping it searches. Until then it
@@ -715,7 +1002,7 @@ impl MailApp {
                     .flex_shrink_0()
                     .text_size(px(16.))
                     .text_color(rgb(c.muted))
-                    .child("Search"),
+                    .child(t!("mobile-list-search")),
             )
             .child(div().flex_1())
             .child(
@@ -745,7 +1032,7 @@ impl MailApp {
         let button = if typing {
             self.touch_text(
                 "mobile-search-done",
-                "Done",
+                t!("mobile-list-done"),
                 true,
                 Rc::new(
                     |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
@@ -757,7 +1044,7 @@ impl MailApp {
         } else {
             self.touch_text(
                 "mobile-search-cancel",
-                "Cancel",
+                t!("mobile-list-cancel"),
                 false,
                 act(Action::CloseSearch),
                 cx,
@@ -808,40 +1095,40 @@ impl MailApp {
                     "mobile-bulk-read",
                     if all_read { "mail" } else { "mail-open" },
                     if all_read {
-                        "Mark as unread"
+                        t!("mobile-list-mark-as-unread")
                     } else {
-                        "Mark as read"
+                        t!("mobile-list-mark-as-read")
                     },
                     act(Action::ApplySelection(Change::Read(!all_read))),
                 ),
                 tool(
                     "mobile-bulk-star",
                     if all_starred { "star-filled" } else { "star" },
-                    if all_starred { "Unstar" } else { "Star" },
+                    if all_starred { t!("mobile-list-unstar") } else { t!("mobile-list-star") },
                     act(Action::ApplySelection(Change::Star(!all_starred))),
                 ),
                 tool(
                     "mobile-bulk-move",
                     "folder",
-                    "Move to folder",
+                    t!("mobile-list-move-to-folder"),
                     act(Action::MoveMenu(MoveTarget::Selection)),
                 ),
                 tool(
                     "mobile-bulk-archive",
                     "archive",
-                    "Archive",
+                    t!("mobile-list-archive"),
                     act(Action::ApplySelection(Change::Move(Folder::Archive))),
                 ),
                 tool(
                     "mobile-bulk-trash",
                     "trash",
-                    "Move to trash",
+                    t!("mobile-list-move-to-trash"),
                     act(Action::ApplySelection(Change::Move(Folder::Trash))),
                 ),
                 tool(
                     "mobile-bulk-more",
                     "ellipsis",
-                    "More",
+                    t!("mobile-list-more"),
                     Rc::new(
                         move |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
                             if let Some(id) = &first {
@@ -854,4 +1141,49 @@ impl MailApp {
             ],
         )
     }
+}
+
+/// Where the pull box's top is, `pull` points into a pull: out of sight at
+/// none, at rest at the point where letting go refreshes, a little further
+/// (resisting) past it.
+fn pull_box_top(pull: f32) -> f32 {
+    if pull <= COMMIT {
+        PULL_HIDDEN + (PULL_REST - PULL_HIDDEN) * (pull / COMMIT).max(0.)
+    } else {
+        PULL_REST + (pull - COMMIT) * 0.25
+    }
+}
+
+fn ease_out(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+
+/// Eases out past the end a little, then back: a soft spring.
+fn ease_out_back(t: f32) -> f32 {
+    const OVERSHOOT: f32 = 1.2;
+    let u = t - 1.;
+    1. + (OVERSHOOT + 1.) * u.powi(3) + OVERSHOOT * u.powi(2)
+}
+
+/// How wide the fade over a sideways-scrolling row's edge is.
+const EDGE_FADE: f32 = 28.;
+
+/// A fade over the `leading` (or trailing) edge of a row that scrolls
+/// sideways, from the row's background `bg` to clear: what scrolled past
+/// that edge is there to scroll back to. It takes no taps.
+fn edge_fade(id: &'static str, leading: bool, bg: u32) -> impl IntoElement {
+    let solid: Hsla = rgb(bg).into();
+    let clear = Hsla { a: 0., ..solid };
+    div()
+        .debug_selector(move || id.into())
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(EDGE_FADE))
+        .map(|d| if leading { d.left_0() } else { d.right_0() })
+        .bg(linear_gradient(
+            if leading { 90. } else { 270. },
+            linear_color_stop(solid, 0.),
+            linear_color_stop(clear, 1.),
+        ))
 }

@@ -12,6 +12,9 @@ impl MailApp {
             return;
         }
         self.retrying.insert(id.clone());
+        if a.pushes_new_mail() {
+            self.backend.retry_proton_push();
+        }
         let retry = id.clone();
         self.task(
             cx,
@@ -22,8 +25,10 @@ impl MailApp {
             move |this, _, cx| {
                 this.retrying.remove(&id);
                 let visible = this.shows(&id) && this.folder != Folder::Drafts;
+                // As Refresh fetches: the open mailbox, or the inbox where
+                // that can't be fetched on its own.
                 let mailbox = if visible {
-                    this.mailbox()
+                    this.refresh_mailbox(&a)
                 } else {
                     Folder::Inbox.into()
                 };
@@ -36,11 +41,21 @@ impl MailApp {
         if self.connecting || self.modal != Some(Modal::Reconnect(id.clone())) {
             return;
         }
-        let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+        let Some(mut a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
             return;
         };
         if a.service == Service::Proton {
             return self.proton_continue(Some(id), cx);
+        }
+        // An API token or app password instead of the browser, or the
+        // browser again for an account that used one (see
+        // `Service::token_instead`).
+        if a.service.token_instead().is_some() {
+            a.oauth = !self.reconnect_token;
+            if !a.oauth {
+                a.client_id.clear();
+                a.client_secret.clear();
+            }
         }
         let password = Self::value(&self.form[PASSWORD], cx);
         let password = if a.service == Service::Gmail {
@@ -48,9 +63,9 @@ impl MailApp {
         } else {
             password
         };
-        if !a.oauth && a.service != Service::Pinal && password.is_empty() {
+        if !a.oauth && !a.kerberos && a.service != Service::Pinal && password.is_empty() {
             self.notice(
-                format!("Enter your {}.", a.service.password_label().to_lowercase()),
+                t!("accounts-enter-your", to_lowercase = a.service.password_label().to_lowercase()),
                 true,
                 cx,
             );
@@ -134,6 +149,42 @@ impl MailApp {
         self.page = Page::Account(id.clone());
         self.retry_account(id, cx);
     }
+    /// Shows Proton push registration failures as their accounts'
+    /// critical issues, now and whenever they change. The newest window
+    /// takes them over from earlier ones.
+    pub(super) fn listen_push_failures(&mut self, cx: &mut Context<Self>) {
+        let (changed, mut changes) = futures::channel::mpsc::unbounded::<()>();
+        self.backend
+            .on_proton_push_change(move || drop(changed.unbounded_send(())));
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while changes.next().await.is_some() {
+                let shown = this.update(cx, |this, cx| {
+                    this.show_push_failures();
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.show_push_failures();
+    }
+    /// Each account's `IssueSource::Push` issue, from the backend's failures.
+    fn show_push_failures(&mut self) {
+        let failures = self.backend.proton_push_failures();
+        let ids: Vec<String> = self.accounts.iter().map(|a| a.id.clone()).collect();
+        for id in ids {
+            let result =
+                match failures.get(&id) {
+                    Some(why) => Err(anyhow::anyhow!(why.clone())
+                        .context(crate::manage::status::PushRegistration)),
+                    None => Ok(()),
+                };
+            self.account_result(&id, IssueSource::Push, &result);
+        }
+    }
     pub(super) fn account_warning(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         let critical = self.issues_critical(id);
@@ -157,9 +208,9 @@ impl MailApp {
             ))
             .tooltip(move |w, cx| {
                 Tooltip::new(if critical {
-                    "Mailbox needs attention · Show details"
+                    t!("accounts-mailbox-needs-attention-show-details")
                 } else {
-                    "Something didn't work · Show details"
+                    t!("accounts-something-didnt-work-show-details")
                 })
                 .build(w, cx)
             })
@@ -185,15 +236,28 @@ impl MailApp {
                 .child(step)
                 .into_any_element();
         }
-        let browser = a.oauth || a.service == Service::Pinal;
+        // Where the service takes one, an API token or app password can be
+        // used instead of the browser, and the other way round.
+        let switchable = a.service.token_instead();
+        let browser = match switchable {
+            Some(_) => !self.reconnect_token,
+            None => a.oauth || a.service == Service::Pinal,
+        };
         div().w_full().flex().flex_col().gap_3()
             .child(div().text_size(px(13.)).child(a.email.clone()))
             .child(div().text_size(px(12.)).text_color(rgb(self.colors().muted)).child(
-                if browser { "Sign in with the same email address in your browser. Your cached mail, drafts, and settings are kept." }
-                else { "Update the password for this mailbox. Your cached mail, drafts, and settings are kept." }))
+                if browser { t!("accounts-sign-in-with-the-same-email") }
+                else { t!("accounts-update-the-password-for-this-mailbox") }))
             .when_some(a.service.browser_unavailable().filter(|_| !browser), |d, why| d.child(notice_box(why, self.colors())))
             .when(!browser, |d| d.child(self.field(a.service.password_label(), PASSWORD)))
             .when_some(a.service.password_help().filter(|_| !browser), |d, (help, _)| d.child(div().text_size(px(12.)).child(help)))
+            .when_some(switchable, |d, what| {
+                d.child(div().flex().child(if browser {
+                    self.link("reconnect-use-token", &t!("accounts-use-an-instead", what = what), Action::ReconnectWithToken(true), cx)
+                } else {
+                    self.link("reconnect-use-browser", t!("accounts-sign-in-with-the-browser-instead"), Action::ReconnectWithToken(false), cx)
+                }))
+            })
             .into_any_element()
     }
     /// Whether any of the account's problems is critical (its sign-in or
