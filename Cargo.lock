@@ -9435,7 +9435,7 @@ dependencies = [
 
 [[package]]
 name = "picacho"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "android-activity",
