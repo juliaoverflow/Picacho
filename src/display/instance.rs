@@ -436,7 +436,11 @@ trait Timed {
 #[cfg(unix)]
 impl Timed for std::os::unix::net::UnixStream {
     fn timeout(&self, left: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(left))
+        // macOS refuses socket options (EINVAL) on a socket whose other end
+        // has already closed, as a launch does right after its line: every
+        // handover was dropped. Everything it sent is here already then, so
+        // it is read without waiting, never blocking.
+        self.set_read_timeout(Some(left)).or_else(|_| self.set_nonblocking(true))
     }
 }
 #[cfg(windows)]
@@ -462,6 +466,14 @@ pub fn release(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fresh folder for a test's socket, its name short: a Unix
+    /// socket's path holds at most 104 bytes on macOS, which `temp_dir()`
+    /// there (`/var/folders/…/T/`) with a whole UUID in it overran.
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        std::env::temp_dir().join(format!("picacho-{name}-{}", &id[..12]))
+    }
 
     /// A launch's message is read to its line's end, and no further than
     /// a few bytes however much is sent.
@@ -495,7 +507,7 @@ mod tests {
         assert!(!usable_token("two words"));
         assert!(!usable_token("line\nbreak"));
         assert!(!usable_token(&"x".repeat(300)));
-        let dir = std::env::temp_dir().join(format!("picacho-activate-{}", uuid::Uuid::new_v4()));
+        let dir = test_dir("activate");
         std::fs::create_dir_all(&dir).unwrap();
         let listener = claim_resident(&dir).expect("a fresh folder is claimed");
         let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
@@ -515,7 +527,7 @@ mod tests {
 
     #[test]
     fn one_process_holds_the_lock() {
-        let dir = std::env::temp_dir().join(format!("picacho-instance-{}", uuid::Uuid::new_v4()));
+        let dir = test_dir("instance");
         std::fs::create_dir_all(&dir).unwrap();
         let held = lock(&dir).unwrap();
         assert!(held.is_some());
@@ -536,7 +548,7 @@ mod tests {
     ///    requests cleanly without needing them on the command line.
     #[test]
     fn background_handover_passes_requests_to_main_window() {
-        let dir = std::env::temp_dir().join(format!("picacho-handover-{}", uuid::Uuid::new_v4()));
+        let dir = test_dir("handover");
         std::fs::create_dir_all(&dir).unwrap();
         let eml = dir.join("note.eml");
         let msg = dir.join("outlook.msg");
