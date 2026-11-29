@@ -10,13 +10,22 @@ const THREAD_DAYS: u32 = 90;
 /// The server-wide annotations shown in Settings (RFC 5464).
 const SERVER_NOTES: [&str; 2] = ["/shared/comment", "/shared/admin"];
 
-/// What the server says about itself (METADATA's server annotations).
+/// What the server says about itself (METADATA's server annotations), and
+/// what it offers that Settings and the reader show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerNotes {
     /// A note from the server's administrators.
     pub comment: Option<String>,
     /// How to reach them (often a mailto: or https: address).
     pub admin: Option<String>,
+    /// Folders have notes (METADATA, RFC 5464 `/shared/comment`).
+    pub folder_notes: bool,
+    /// Messages have notes (ANNOTATE, RFC 5257).
+    pub message_notes: bool,
+    /// Filters run when mail comes into a folder (IMAPSIEVE, RFC 6785).
+    pub folder_filters: bool,
+    /// Searches kept on the server (FILTERS, RFC 5466, on METADATA).
+    pub server_searches: bool,
 }
 
 impl Backend {
@@ -295,16 +304,29 @@ impl Backend {
     }
     /// Where the account's filter server is: ManageSieve on the incoming
     /// server's host.
-    fn sieve_endpoint(a: &Account) -> sieve::Endpoint {
-        // Where the domain says its filter server is (RFC 5804 §1.8: SRV
-        // `_sieve._tcp`), when that's in the domain itself, as for JMAP:
-        // DNS isn't authenticated. Else the incoming server, on 4190.
-        let (host, port) = crate::sync::discover::domain(&a.email)
-            .and_then(|domain| {
-                crate::sync::auth::srv(&format!("_sieve._tcp.{domain}"))
-                    .ok()?
-                    .into_iter()
-                    .find(|(host, _)| host == &domain || host.ends_with(&format!(".{domain}")))
+    fn sieve_endpoint(&self, a: &Account) -> sieve::Endpoint {
+        // Where the IMAP server says its filter server is (IMAPSIEVE=,
+        // RFC 6785 §3), within its own domain; else where the domain says
+        // (RFC 5804 §1.8: SRV `_sieve._tcp`), when that's in the domain
+        // itself, as for JMAP: DNS isn't authenticated. Else the incoming
+        // server, on 4190.
+        let advertised = if a.imap() {
+            self.with_imap(a, |c| c.imapsieve_server()).ok().flatten()
+        } else {
+            None
+        }
+        .filter(|(host, _)| {
+            url::Url::parse(&format!("imap://{host}/"))
+                .is_ok_and(|u| crate::sync::transport::may_follow(&a.incoming_host, &u))
+        });
+        let (host, port) = advertised
+            .or_else(|| {
+                crate::sync::discover::domain(&a.email).and_then(|domain| {
+                    crate::sync::auth::srv(&format!("_sieve._tcp.{domain}"))
+                        .ok()?
+                        .into_iter()
+                        .find(|(host, _)| host == &domain || host.ends_with(&format!(".{domain}")))
+                })
             })
             .unwrap_or_else(|| (a.incoming_host.clone(), sieve::PORT));
         sieve::Endpoint {
@@ -351,7 +373,7 @@ impl Backend {
         }
         let s = self.credentials(a)?;
         let secret = if a.oauth { s.access_token } else { s.password };
-        sieve::load(&Self::sieve_endpoint(a), &secret, &self.tls_connector()?)
+        sieve::load(&self.sieve_endpoint(a), &secret, &self.tls_connector()?)
     }
     /// Saves the account's server-side filters and vacation reply. The
     /// vacation reply answers mail to the account's own addresses.
@@ -379,7 +401,7 @@ impl Backend {
         let s = self.credentials(a)?;
         let secret = if a.oauth { s.access_token } else { s.password };
         sieve::save(
-            &Self::sieve_endpoint(a),
+            &self.sieve_endpoint(a),
             &secret,
             &self.tls_connector()?,
             filters,
@@ -394,10 +416,17 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
-            if !c.extensions()?.metadata_server {
-                return Ok(ServerNotes::default());
+            let ext = c.extensions()?;
+            let mut notes = ServerNotes {
+                folder_notes: ext.metadata,
+                message_notes: ext.annotate,
+                folder_filters: ext.imapsieve,
+                server_searches: ext.filters && ext.metadata_server,
+                ..Default::default()
+            };
+            if !ext.metadata_server {
+                return Ok(notes);
             }
-            let mut notes = ServerNotes::default();
             for (entry, value) in get_metadata(&mut c.session, "", &SERVER_NOTES)? {
                 let value = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
                 match entry.as_str() {
@@ -407,6 +436,350 @@ impl Backend {
                 }
             }
             Ok(notes)
+        })
+    }
+}
+
+/// More IMAP extensions: folder comments with the listing (LIST-METADATA,
+/// RFC 9590), filters run on a folder's events (IMAPSIEVE, RFC 6785),
+/// searches kept on the server (FILTERS, RFC 5466) and notes on single
+/// messages (ANNOTATE, RFC 5257), shown in an account's Settings and the
+/// reader; decoded parts by URL (URLAUTH=BINARY, RFC 5524) and lists sorted
+/// by the names shown (SORT=DISPLAY, RFC 5957), which nothing in the app
+/// asks for yet; and new credentials on the same connection
+/// (UNAUTHENTICATE, RFC 8437), used when an account signs in again.
+impl Backend {
+    /// Each folder's comment (`/shared/comment`, and the person's own
+    /// `/private/comment` before it), from one listing where the server has
+    /// LIST-METADATA, else asked folder by folder.
+    pub fn folder_comments(&self, a: &Account) -> Result<Vec<(String, String)>> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            let ext = c.extensions()?;
+            ensure!(
+                ext.metadata,
+                t!("manage-extras-this-server-keeps-no-folder-notes")
+            );
+            let entries = ["/private/comment", "/shared/comment"];
+            let comment_of = |values: &[(String, Option<String>)]| {
+                entries.iter().find_map(|e| {
+                    values
+                        .iter()
+                        .find(|(k, v)| k == e && v.as_deref().is_some_and(|v| !v.trim().is_empty()))
+                        .and_then(|(_, v)| v.clone())
+                })
+            };
+            if ext.list_metadata {
+                let utf8 = c.enabled.utf8;
+                return Ok(crate::sync::transport::list_extras(
+                    &mut c.session,
+                    "*",
+                    false,
+                    &entries,
+                    utf8,
+                )?
+                .into_iter()
+                .filter_map(|l| comment_of(&l.metadata).map(|v| (l.name, v)))
+                .collect());
+            }
+            let names: Vec<String> = c.names(false)?.iter().map(|n| n.name.clone()).collect();
+            let mut out = Vec::new();
+            for name in names {
+                let wire = c.wire(&name);
+                let values = get_metadata(&mut c.session, &wire, &entries)?;
+                if let Some(v) = comment_of(&values) {
+                    out.push((name, v));
+                }
+            }
+            Ok(out)
+        })
+    }
+    /// The filter (a Sieve script on the account's filter server) run when
+    /// mail comes into the account's `folder` (IMAPSIEVE, RFC 6785 §3.1).
+    pub fn folder_filter(&self, a: &Account, folder: Folder) -> Result<Option<String>> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            ensure!(
+                c.extensions()?.imapsieve,
+                t!("manage-extras-this-server-doesnt-run-filters-for")
+            );
+            let name = crate::sync::transport::resolve_in(c.names(false)?, a.provider, folder)?;
+            let wire = c.wire(&name);
+            crate::sync::transport::mailbox_script(&mut c.session, &wire)
+        })
+    }
+    /// Has the filter `script` run when mail comes into `folder`, or no
+    /// filter (`None`); a spam-learning script on Junk is the usual one.
+    pub fn set_folder_filter(
+        &self,
+        a: &Account,
+        folder: Folder,
+        script: Option<&str>,
+    ) -> Result<()> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            ensure!(
+                c.extensions()?.imapsieve,
+                t!("manage-extras-this-server-doesnt-run-filters-for")
+            );
+            let name = crate::sync::transport::resolve_in(c.names(false)?, a.provider, folder)?;
+            let wire = c.wire(&name);
+            crate::sync::transport::set_mailbox_script(&mut c.session, &wire, script)
+        })
+    }
+    /// Keeps a search on the server by name (FILTERS, RFC 5466), as IMAP
+    /// search keys made from Picacho's search text; `None` removes it.
+    pub fn save_server_search(&self, a: &Account, name: &str, text: Option<&str>) -> Result<bool> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            let ext = c.extensions()?;
+            ensure!(
+                ext.filters && ext.metadata_server,
+                t!("manage-extras-this-server-cant-keep-searches")
+            );
+            let criteria = match text {
+                Some(t) => Some(crate::sync::transport::search_string(
+                    t,
+                    &ext,
+                    c.enabled.utf8,
+                )?),
+                None => None,
+            };
+            let criteria = criteria.map(|c| format!("TEXT {c}"));
+            crate::sync::transport::set_filter(&mut c.session, name, criteria.as_deref().zip(text))
+        })
+    }
+    /// The UIDs a search kept on the server finds in `mailbox`. Not asked
+    /// for yet: a saved search is run as its query, which the server's
+    /// copy is made from.
+    #[allow(dead_code)]
+    pub fn run_server_search(&self, a: &Account, mailbox: &str, name: &str) -> Result<Vec<u32>> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            ensure!(
+                c.extensions()?.filters,
+                t!("manage-extras-this-server-cant-keep-searches")
+            );
+            c.select(mailbox)?;
+            crate::sync::transport::search_filter(&mut c.session, name)
+        })
+    }
+    /// A message's note (ANNOTATE's `/comment`, RFC 5257), the person's own
+    /// (or the shared one). Asked in its mailbox, whose UIDVALIDITY must
+    /// still be the one its UID came with.
+    pub fn message_note(&self, a: &Account, m: &Mail) -> Result<Option<String>> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            ensure!(
+                c.extensions()?.annotate,
+                t!("manage-extras-this-server-keeps-no-message-notes")
+            );
+            c.select_for(m)?;
+            Ok(
+                crate::sync::transport::fetch_annotations(&mut c.session, m.uid, &["/comment"])?
+                    .into_iter()
+                    .find_map(|a| a.private.or(a.shared)),
+            )
+        })
+    }
+    /// Sets (or removes) a message's note, as `message_note` finds it.
+    pub fn set_message_note(&self, a: &Account, m: &Mail, note: Option<&str>) -> Result<bool> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            ensure!(
+                c.extensions()?.annotate,
+                t!("manage-extras-this-server-keeps-no-message-notes")
+            );
+            c.select_for(m)?;
+            crate::sync::transport::store_annotation(&mut c.session, m.uid, "/comment", note)
+        })
+    }
+    /// A part named by an authorized IMAP URL, decoded by the server
+    /// (URLFETCH … BINARY, RFC 5524). Not asked for yet: nothing in the
+    /// app is handed such URLs.
+    #[allow(dead_code)]
+    pub fn fetch_url_part(&self, a: &Account, url: &str) -> Result<Option<Vec<u8>>> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            ensure!(
+                c.extensions()?.urlauth_binary,
+                t!("manage-extras-this-server-cant-send-decoded-parts")
+            );
+            crate::sync::transport::urlfetch_binary(&mut c.session, url)
+        })
+    }
+    /// A mailbox's messages ordered by who sent them, as the names are
+    /// shown (SORT with DISPLAYFROM, RFC 5957, where the server has it).
+    /// Not asked for yet: the message list has no order but by date.
+    #[allow(dead_code)]
+    pub fn sorted_by_sender(&self, a: &Account, mailbox: &str, reverse: bool) -> Result<Vec<u32>> {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            let ext = c.extensions()?;
+            ensure!(ext.sort, t!("manage-extras-this-server-cant-sort"));
+            c.select(mailbox)?;
+            crate::sync::transport::sorted_by_name(
+                &mut c.session,
+                true,
+                ext.sort_display,
+                reverse,
+                "ALL",
+            )
+        })
+    }
+    /// Signs the account's open connection in again with `password`
+    /// without a new connection (UNAUTHENTICATE, RFC 8437), where the
+    /// server has it; else the account's connections are closed so the
+    /// next one signs in anew. For when its password changed: the caller
+    /// holds the account's lock. Says whether the connection was kept.
+    pub(super) fn sign_in_again(&self, a: &Account, password: &str) -> bool {
+        let kept = a.imap()
+            && !a.oauth
+            && !a.kerberos
+            && !password.is_empty()
+            && self.pooled_connection(a).is_some_and(|mut c| {
+                let again = c.extensions().is_ok_and(|e| e.unauthenticate)
+                    && crate::sync::transport::sign_in_again(&mut c.session, a.login(), password)
+                        .is_ok();
+                if again {
+                    // What was cached for the other sign-in goes.
+                    c.forget_session_state();
+                    self.pool_connection(a, c);
+                } else {
+                    let _ = c.session.logout();
+                }
+                again
+            });
+        if kept {
+            // The rest (JMAP sessions and the like) hold the old password.
+            self.forget_sessions_but_imap(&a.id);
+        } else {
+            self.disconnect(&a.id);
+        }
+        kept
+    }
+}
+
+/// Mail waiting at a relay for a domain whose own server is only
+/// sometimes connected: asked to be sent on (ETRN, RFC 1985), or taken over
+/// this connection (ODMR's ATRN, RFC 2645) into the account's inbox.
+/// Settings offers it once the outgoing server was seen offering either.
+impl Backend {
+    /// The domains whose mail waits at the account's relay.
+    pub fn relay_domains(&self, account: &str) -> Vec<String> {
+        self.store
+            .preference(&format!("relay_domains:{account}"))
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default()
+    }
+    /// Keeps the domains whose mail waits at the account's relay; each a
+    /// domain name.
+    pub fn set_relay_domains(&self, account: &str, domains: &[String]) -> Result<()> {
+        for d in domains {
+            ensure!(
+                !d.is_empty()
+                    && d.len() <= 253
+                    && d.contains('.')
+                    && d.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-.".contains(c)),
+                t!("sync-smtp-thats-not-a-domain-name")
+            );
+        }
+        let key = format!("relay_domains:{account}");
+        if domains.is_empty() {
+            self.store.remove_preference(&key)
+        } else {
+            self.store
+                .set_preference(&key, &serde_json::to_string(domains)?)
+        }
+    }
+    /// What the account's outgoing server offers for relayed mail, as last
+    /// seen when sending: (ETRN, ATRN).
+    pub fn relay_offer(&self, account: &str) -> (bool, bool) {
+        let v = self
+            .store
+            .preference(&format!("relay_offer:{account}"))
+            .unwrap_or_default();
+        (v.contains("etrn"), v.contains("atrn"))
+    }
+    /// Notes what the outgoing server offered when it last sent mail.
+    pub(super) fn note_relay_offer(&self, a: &Account, etrn: bool, atrn: bool) {
+        let key = format!("relay_offer:{}", a.id);
+        let value = [(etrn, "etrn"), (atrn, "atrn")]
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, n)| *n)
+            .collect::<Vec<_>>()
+            .join(",");
+        if self.store.preference(&key).unwrap_or_default() != value {
+            let _ = if value.is_empty() {
+                self.store.remove_preference(&key)
+            } else {
+                self.store.set_preference(&key, &value)
+            };
+        }
+    }
+    /// Where the account's domain asks for TLS reports (TLS-RPT, RFC 8460
+    /// §3): its `_smtp._tls` record's addresses; `None` where it has none.
+    pub fn tls_reporting(&self, a: &Account) -> Result<Option<Vec<String>>> {
+        let domain = a
+            .email
+            .rsplit_once('@')
+            .map(|(_, d)| d.to_ascii_lowercase())
+            .filter(|d| !d.is_empty())
+            .with_context(|| t!("manage-extras-this-account-has-no-domain"))?;
+        crate::sync::tls_rpt::lookup(&domain)
+    }
+    /// Asks the account's outgoing server to deliver `domain`'s waiting
+    /// mail to the domain's own servers now (ETRN). Returns its answer.
+    pub fn request_queue_run(&self, a: &Account, domain: &str) -> Result<String> {
+        let s = self.credentials(a)?;
+        let secret = if a.oauth { s.access_token } else { s.password };
+        crate::sync::smtp::request_queue_run(
+            &crate::sync::smtp::Endpoint::of(a),
+            &secret,
+            &self.tls_connector()?,
+            domain,
+        )
+    }
+    /// Takes the mail waiting at the account's relay for `domains` (ODMR,
+    /// on the outgoing server's host, port 366) and puts it in the account's
+    /// inbox on its IMAP server. Returns how many messages came.
+    pub fn retrieve_relayed(&self, a: &Account, domains: &[String]) -> Result<usize> {
+        ensure!(a.imap(), t!("manage-extras-relayed-mail-goes-to-an-imap"));
+        let s = self.credentials(a)?;
+        let secret = if a.oauth {
+            s.access_token.clone()
+        } else {
+            s.password.clone()
+        };
+        let mut endpoint = crate::sync::smtp::Endpoint::of(a);
+        endpoint.port = crate::sync::smtp::odmr::PORT;
+        endpoint.implicit_tls = false;
+        let relayed =
+            crate::sync::smtp::odmr::retrieve(&endpoint, &secret, &self.tls_connector()?, domains)?;
+        if relayed.is_empty() {
+            return Ok(0);
+        }
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            let inbox =
+                crate::sync::transport::resolve_in(c.names(false)?, a.provider, Folder::Inbox)?;
+            let wire = c.wire(&inbox);
+            for m in &relayed {
+                c.append_heard(&wire, &m.data, &[])?;
+            }
+            Ok(relayed.len())
         })
     }
 }
@@ -473,5 +846,148 @@ impl Backend {
             let wire = c.wire(mailbox);
             work(c, &wire)
         })
+    }
+}
+
+/// Message tracking (MTRK, RFC 3885; MTQP, RFC 3887): a message sent with
+/// delivery receipts through a server that tracks mail is kept with its
+/// envelope id and secret, by Message-ID, so the sent message can be asked
+/// about later.
+impl Backend {
+    /// The key a sent message's tracking is kept under.
+    fn tracking_key(account: &str) -> String {
+        format!("mtrk:{account}")
+    }
+    /// Each kept tracking of the account's sent mail: (Message-ID, its
+    /// transactions' tracking).
+    fn trackings(&self, account: &str) -> Vec<(String, Vec<crate::sync::smtp::Tracking>)> {
+        self.store
+            .preference(&Self::tracking_key(account))
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default()
+    }
+    /// Keeps how message `message_id`, just sent, is tracked: the last
+    /// few hundred messages' (servers keep tracking data for days, RFC
+    /// 3885 §3.1).
+    pub(super) fn note_tracking(
+        &self,
+        a: &Account,
+        message_id: &str,
+        tracking: &[crate::sync::smtp::Tracking],
+    ) {
+        if message_id.is_empty() || tracking.is_empty() {
+            return;
+        }
+        let mut all = self.trackings(&a.id);
+        all.push((message_id.to_owned(), tracking.to_vec()));
+        let excess = all.len().saturating_sub(500);
+        all.drain(..excess);
+        if let Ok(json) = serde_json::to_string(&all) {
+            let _ = self.store.set_preference(&Self::tracking_key(&a.id), &json);
+        }
+    }
+    /// How `m` is tracked: a sent message by its Message-ID, a delivery
+    /// report by the envelope id it names (`envid`).
+    fn tracking_of(&self, m: &Mail, envid: Option<&str>) -> Vec<crate::sync::smtp::Tracking> {
+        let bare = |id: &str| {
+            id.trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_ascii_lowercase()
+        };
+        let wanted = bare(&m.message_id);
+        let all = self.trackings(&m.account);
+        match envid.filter(|e| !e.is_empty()) {
+            Some(envid) => all
+                .into_iter()
+                .flat_map(|(_, t)| t)
+                .filter(|t| t.envid == envid)
+                .collect(),
+            None if !wanted.is_empty() => all
+                .into_iter()
+                .rev()
+                .find(|(id, _)| bare(id) == wanted)
+                .map(|(_, t)| t)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        }
+    }
+    /// Whether `m` can be tracked: a message sent from here with tracking,
+    /// or a delivery report about one (by its envelope id).
+    pub fn trackable(&self, m: &Mail, envid: Option<&str>) -> bool {
+        !self.tracking_of(m, envid).is_empty()
+    }
+    /// What became of `m`'s copies (or the copies a delivery report about
+    /// it names, by `envid`), asked of the servers that tracked them:
+    /// each recipient's furthest known state. Empty where no server knows
+    /// of it.
+    pub fn track_delivery(
+        &self,
+        m: &Mail,
+        envid: Option<&str>,
+    ) -> Result<Vec<crate::sync::smtp::mtqp::Tracked>> {
+        let tracking = self.tracking_of(m, envid);
+        ensure!(!tracking.is_empty(), t!("sync-smtp-mtqp-not-tracked"));
+        let tls = self.tls_connector()?;
+        let mut out = Vec::new();
+        let mut first_error = None;
+        for t in &tracking {
+            match crate::sync::smtp::mtqp::track(&t.server, &t.envid, &t.secret, &tls) {
+                Ok(found) => out.extend(found.unwrap_or_default()),
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        match first_error {
+            Some(e) if out.is_empty() => Err(e),
+            _ => Ok(out),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sent_mail_is_tracked_by_message_id_and_envelope_id() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("picacho-mtrk-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(Store::open(&path)?));
+        let mut a = Account::new(Provider::Imap);
+        a.email = "ana@example.com".into();
+        let tracking = |envid: &str| crate::sync::smtp::Tracking {
+            envid: envid.into(),
+            secret: "c2VjcmV0".into(),
+            server: "smtp.example.com".into(),
+        };
+        b.note_tracking(
+            &a,
+            "<M1@example.com>",
+            &[tracking("d1@example.com"), tracking("d1-bcc1@example.com")],
+        );
+        b.note_tracking(&a, "", &[tracking("d2@example.com")]);
+        let sent = Mail {
+            account: a.id.clone(),
+            message_id: "<m1@example.com>".into(),
+            ..Default::default()
+        };
+        assert!(b.trackable(&sent, None));
+        assert_eq!(b.tracking_of(&sent, None).len(), 2);
+        // A delivery report names one transaction by its envelope id.
+        let report = Mail {
+            account: a.id.clone(),
+            ..Default::default()
+        };
+        assert_eq!(
+            b.tracking_of(&report, Some("d1-bcc1@example.com")),
+            [tracking("d1-bcc1@example.com")]
+        );
+        assert!(!b.trackable(&report, None));
+        assert!(!b.trackable(&report, Some("d2@example.com")));
+        assert!(b.track_delivery(&report, None).is_err());
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
     }
 }

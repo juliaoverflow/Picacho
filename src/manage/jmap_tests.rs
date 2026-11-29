@@ -114,6 +114,11 @@ struct Server {
     may_create_task_list: Option<bool>,
     /// TaskNotifications not yet destroyed.
     task_notifications: Vec<Value>,
+    /// Push subscriptions (RFC 8620 §7.2), as created and updated.
+    push: Vec<Value>,
+    /// The server checks S/MIME signatures (RFC 9219) and signs pushes
+    /// with a VAPID key (RFC 9749), in the modern session.
+    smime_and_vapid: bool,
 }
 
 const AUTH: &str = "Basic cWFAZXhhbXBsZS5jb206Zml4dHVyZS1wYXNzd29yZA=="; // qa@example.com:fixture-password
@@ -1344,6 +1349,56 @@ impl Server {
                 }
                 vec![(name.into(), json!({ "created": created, "updated": {} }))]
             }
+            // RFC 8620 §7.2.1: no accountId; url and keys never given back.
+            "PushSubscription/get" => vec![(
+                name.into(),
+                json!({ "list": self.push.iter().map(|p| {
+                    let mut p = p.clone();
+                    p.as_object_mut().unwrap().remove("url");
+                    p.as_object_mut().unwrap().remove("keys");
+                    p
+                }).collect::<Vec<_>>(), "notFound": [] }),
+            )],
+            "PushSubscription/set" => {
+                let mut created = serde_json::Map::new();
+                for (k, v) in args["create"].as_object().into_iter().flatten() {
+                    let id = format!("P{}", self.push.len() + 1);
+                    let mut made = v.clone();
+                    made["id"] = json!(id);
+                    made["verificationCode"] = Value::Null;
+                    made["expires"] = json!("2026-12-01T00:00:00Z");
+                    self.push.push(made);
+                    created.insert(
+                        k.clone(),
+                        json!({ "id": id, "keys": null, "expires": "2026-12-01T00:00:00Z" }),
+                    );
+                }
+                let mut updated = serde_json::Map::new();
+                let mut not_updated = serde_json::Map::new();
+                for (id, patch) in args["update"].as_object().into_iter().flatten() {
+                    match self.push.iter_mut().find(|p| p["id"] == json!(id)) {
+                        // §7.2.2: only the code pushed verifies it.
+                        Some(_) if patch.get("verificationCode").is_some_and(|c| c != "code-1") => {
+                            not_updated.insert(id.clone(), json!({ "type": "invalidProperties" }));
+                        }
+                        Some(p) => {
+                            for (k, v) in patch.as_object().unwrap() {
+                                p[k.as_str()] = v.clone();
+                            }
+                            updated.insert(id.clone(), Value::Null);
+                        }
+                        None => {
+                            not_updated.insert(id.clone(), json!({ "type": "notFound" }));
+                        }
+                    }
+                }
+                let destroyed: Vec<Value> = args["destroy"].as_array().cloned().unwrap_or_default();
+                self.push.retain(|p| !destroyed.contains(&p["id"]));
+                vec![(
+                    name.into(),
+                    json!({ "created": created, "updated": updated, "notUpdated": not_updated, "destroyed": destroyed }),
+                )]
+            }
             "VacationResponse/get" => vec![(
                 name.into(),
                 json!({ "list": [ { "id": "singleton", "isEnabled": false } ] }),
@@ -1427,6 +1482,14 @@ impl Server {
             self.session_reads += 1;
             if self.modern {
                 let mut session = self.modern_session(&base);
+                if self.smime_and_vapid {
+                    session["capabilities"]["urn:ietf:params:jmap:smimeverify"] = json!({});
+                    session["accounts"]["u1"]["accountCapabilities"]["urn:ietf:params:jmap:smimeverify"] =
+                        json!({});
+                    session["capabilities"]["urn:ietf:params:jmap:webpush-vapid"] = json!({
+                        "applicationServerKey": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
+                    });
+                }
                 if self.tasks_on {
                     session["capabilities"]["urn:ietf:params:jmap:tasks"] = json!({});
                     session["primaryAccounts"]["urn:ietf:params:jmap:tasks"] = json!("u1");
@@ -1487,12 +1550,28 @@ impl Server {
                         "{name} is asked using JMAP for Tasks"
                     );
                 }
-                assert!(
-                    args["accountId"] == "u1"
-                        || (self.modern
-                            && (args["accountId"] == "u2" || args["accountId"] == "u3")),
-                    "{name} names the account"
-                );
+                // RFC 9219: the S/MIME verdict is asked using its capability.
+                if self.smime_and_vapid && name.starts_with("Email/") {
+                    assert!(
+                        request["using"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|u| u == "urn:ietf:params:jmap:smimeverify"),
+                        "{name} is asked using smimeverify"
+                    );
+                }
+                // RFC 8620 §7.2.1: push subscriptions belong to no account.
+                if name.starts_with("PushSubscription/") {
+                    assert!(args.get("accountId").is_none(), "{name} names no account");
+                } else {
+                    assert!(
+                        args["accountId"] == "u1"
+                            || (self.modern
+                                && (args["accountId"] == "u2" || args["accountId"] == "u3")),
+                        "{name} names the account"
+                    );
+                }
                 for (n, v) in self.method(name, args, &earlier) {
                     responses.push(json!([n, v, id]));
                     if n == name {
@@ -4234,5 +4313,161 @@ fn jmap_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
         .map(|f| f.message_id)
         .collect();
     assert_eq!(ids, ["<later@qa>"]);
+    Ok(())
+}
+
+/// Registering again (at start, and every few hours) makes again a push
+/// subscription whose verification never came, for the endpoint already
+/// given, and registers each account's token with the distributor.
+#[test]
+fn unverified_push_subscriptions_are_made_again() -> Result<()> {
+    static REGISTERED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    struct Recorder;
+    impl super::jmap_push::Distributor for Recorder {
+        fn register(&self, instance: &str, _: Option<&str>) {
+            REGISTERED.lock().unwrap().push(instance.to_owned());
+        }
+        fn unregister(&self, instance: &str) {
+            REGISTERED.lock().unwrap().push(format!("-{instance}"));
+        }
+    }
+    super::jmap_push::set_distributor(Box::new(Recorder));
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        smime_and_vapid: true,
+        ..Default::default()
+    })?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let token = b.jmap_push_token(&a.id)?;
+    b.jmap_push_endpoint(&token, "https://push.example/ep1")?;
+    assert_eq!(server.lock().unwrap().push.len(), 1);
+    // Just made: left to wait for its verification.
+    b.jmap_push_register();
+    assert_eq!(server.lock().unwrap().push.len(), 1);
+    assert_eq!(
+        REGISTERED.lock().unwrap().as_slice(),
+        std::slice::from_ref(&token)
+    );
+    // Made two hours ago and never verified: made again.
+    let key = format!("jmap_push:{}", a.id);
+    let mut kept: Value = serde_json::from_str(&b.store.preference(&key).unwrap())?;
+    kept["made"] = json!(chrono::Utc::now().timestamp() - 7200);
+    b.store.set_preference(&key, &kept.to_string())?;
+    server.lock().unwrap().push[0]["note"] = json!("old");
+    b.jmap_push_register();
+    let now = server.lock().unwrap().push.clone();
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0]["url"], "https://push.example/ep1");
+    assert!(now[0].get("note").is_none(), "a new subscription");
+    let kept: Value = serde_json::from_str(&b.store.preference(&key).unwrap())?;
+    assert!(kept["made"].as_i64().unwrap() > chrono::Utc::now().timestamp() - 60);
+    assert_eq!(kept["token"], json!(token));
+    assert_eq!(
+        REGISTERED.lock().unwrap().as_slice(),
+        [token.clone(), token.clone()]
+    );
+    Ok(())
+}
+
+/// JMAP push (RFC 8620 §7.2): an endpoint from the push distributor
+/// subscribes the server, with this installation's Web Push keys; the
+/// verification code pushed (encrypted, RFC 8291) is set on it; a change
+/// pushed names the account to check; the server's VAPID key (RFC 9749)
+/// and S/MIME verdicts (RFC 9219) are read from the session.
+#[test]
+fn jmap_push_subscriptions_are_made_verified_and_heard() -> Result<()> {
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        smime_and_vapid: true,
+        ..Default::default()
+    })?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let vapid = b.with_jmap(&a, |s| Ok(s.vapid_key().map(str::to_owned)))?;
+    assert_eq!(
+        vapid.as_deref(),
+        Some(
+            "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
+        )
+    );
+    let props = b.with_jmap(&a, |s| Ok(s.list_properties()))?;
+    assert!(props.contains(&"smimeStatus") && props.contains(&"smimeErrors"));
+    // Mail is asked about using smimeverify (checked by the fixture), and
+    // searched by the server's verdict.
+    assert!(b.with_jmap(&a, |s| Ok(s.smime_verify()))?);
+    let conditions = crate::manage::search::Search::parse("is:verified").jmap_conditions(true);
+    b.with_jmap(&a, |s| {
+        s.query(
+            &json!({ "operator": "AND", "conditions": conditions }),
+            0,
+            10,
+            false,
+        )
+    })?;
+    // The distributor knows the account by a random token, not its id.
+    let token = b.jmap_push_token(&a.id)?;
+    assert_ne!(token, a.id);
+    assert_eq!(b.jmap_push_token(&a.id)?, token);
+    assert!(
+        b.jmap_push_endpoint(&a.id, "https://push.example/ep1")
+            .is_err()
+    );
+    b.jmap_push_endpoint(&token, "https://push.example/ep1")?;
+    let made = server.lock().unwrap().push.clone();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0]["url"], "https://push.example/ep1");
+    assert_eq!(
+        made[0]["types"],
+        json!(["Email", "Mailbox", "EmailDelivery"])
+    );
+    let p256dh = made[0]["keys"]["p256dh"].as_str().unwrap().to_owned();
+    let auth = made[0]["keys"]["auth"].as_str().unwrap().to_owned();
+    // The server pushes the code, encrypted to the keys it was given.
+    let verification = crate::sync::webpush::encrypt_for_test(
+        &p256dh,
+        &auth,
+        br#"{"@type":"PushVerification","pushSubscriptionId":"P1","verificationCode":"code-1"}"#,
+    )?;
+    assert!(b.jmap_push_message(&token, &verification)?.is_none());
+    assert_eq!(server.lock().unwrap().push[0]["verificationCode"], "code-1");
+    // A change to the mail account: check it.
+    let change = crate::sync::webpush::encrypt_for_test(
+        &p256dh,
+        &auth,
+        br#"{"@type":"StateChange","changed":{"u1":{"Email":"s9"}}}"#,
+    )?;
+    assert_eq!(
+        b.jmap_push_message(&token, &change)?.map(|a| a.id),
+        Some(a.id.clone())
+    );
+    let other = crate::sync::webpush::encrypt_for_test(
+        &p256dh,
+        &auth,
+        br#"{"@type":"StateChange","changed":{"u2":{"Email":"s9"}}}"#,
+    )?;
+    assert!(b.jmap_push_message(&token, &other)?.is_none());
+    // A failed registration after the endpoint came is ignored.
+    b.jmap_push_registration_failed(&token)?;
+    assert_eq!(b.jmap_push_token(&a.id)?, token);
+    // A new endpoint replaces this device's subscription.
+    b.jmap_push_endpoint(&token, "https://push.example/ep2")?;
+    let now = server.lock().unwrap().push.clone();
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0]["url"], "https://push.example/ep2");
+    b.jmap_push_unregistered(&token)?;
+    assert!(server.lock().unwrap().push.is_empty());
+    // Dropped: a new token next time; one that failed before any endpoint
+    // is given up too.
+    let next = b.jmap_push_token(&a.id)?;
+    assert_ne!(next, token);
+    b.jmap_push_registration_failed(&next)?;
+    assert_ne!(b.jmap_push_token(&a.id)?, next);
     Ok(())
 }

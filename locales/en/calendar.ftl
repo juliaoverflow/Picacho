@@ -147,7 +147,7 @@ calendar-deleted-the-calendar = Deleted the calendar
 
 calendar-made-the-calendar = Made the calendar { $name }
 
-calendar-write-the-due-date-as-2026 = Write the due date as 2026-11-24 17:00 or 2026-11-24, or leave it empty.
+calendar-write-the-due-date-as-2026 = Write the due date as 2026-11-24 17:00 or 2026-11-24, or leave it empty. (Settings → Local AI → Understand dates reads “tomorrow 5pm” too.)
 
 calendar-added-the-task = Added the task { $summary }
 
@@ -275,7 +275,7 @@ calendar-edit-task-2 = Edit Task
 
 calendar-task = Task
 
-calendar-due-2026-11-24-17-00 = Due (2026-11-24 17:00, a date, or empty for none)
+calendar-due-2026-11-24-17-00 = Due (2026-11-24 17:00, a date, words like “tomorrow 5pm” with Understand dates, or empty for none)
 
 calendar-notes = Notes
 

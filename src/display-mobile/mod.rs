@@ -254,6 +254,10 @@ pub(super) enum SplitPane {
     Leading,
     /// The open message, or the empty space for one.
     Reader,
+    /// Both, coming in from their own sides: Settings opening beside its
+    /// list on a wide screen, the list from the leading edge and the page
+    /// from the trailing one, rather than the whole screen from the right.
+    Both,
 }
 
 /// How far a pan from the leading edge of a wide screen goes to go back.
@@ -352,8 +356,11 @@ impl MailApp {
             _ => None,
         };
         // A screen pushed just now slides in over the one it came from.
-        let pushing =
-            dragged.is_none() && self.mobile.slide == Slide::Push && self.mobile.slide_at.is_some();
+        // (Not when only columns move: the screen stays, covering it.)
+        let pushing = dragged.is_none()
+            && self.mobile.slide == Slide::Push
+            && self.mobile.slide_at.is_some()
+            && self.mobile_pane_slide().is_none();
         let beneath = if dragged.is_some() || pushing {
             self.mobile_beneath(screen, insets, window, cx)
         } else {
@@ -1180,6 +1187,20 @@ impl MailApp {
             &self.contact_links,
             &self.contact_anniversary,
             &self.contact_members,
+            &self.contact_pronouns,
+            &self.contact_gender,
+            &self.contact_language,
+            &self.contact_social,
+            &self.contact_birth_place,
+            &self.contact_death_place,
+            &self.contact_death_date,
+            &self.contact_uris,
+            &self.share_search,
+            &self.working_from,
+            &self.working_until,
+            &self.junk_filter_input,
+            &self.relay_domains_input,
+            &self.message_note_input,
         ] {
             add(state, Keys::Text);
         }
@@ -1241,6 +1262,13 @@ impl MailApp {
                 Some(Screen::Settings) if self.mobile.split && screen == Screen::Settings => {
                     Some((Some(SplitPane::Reader), key))
                 }
+                Some(_)
+                    if self.mobile.split
+                        && screen == Screen::Settings
+                        && self.mobile.slide == Slide::Push =>
+                {
+                    Some((Some(SplitPane::Both), key))
+                }
                 Some(old) if framed(old) && framed(screen) => Some((
                     match self.mobile.slide {
                         Slide::Next | Slide::Previous => Some(SplitPane::Reader),
@@ -1270,13 +1298,29 @@ impl MailApp {
     /// `content` entering as its column of the wide screen, when it is the
     /// one that changed: a short slide and fade within the column.
     fn mobile_pane_motion(&self, pane: SplitPane, content: AnyElement) -> AnyElement {
-        if self.mobile_pane_slide() != Some(Some(pane)) {
+        let both = self.mobile_pane_slide() == Some(Some(SplitPane::Both));
+        if both && pane == SplitPane::Leading {
+            // The list comes in from the leading edge, its whole width.
+            return div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(content)
+                .with_animation(
+                    ("mobile-pane-leading-in", self.mobile.push_anim),
+                    Animation::new(PUSH).with_easing(|t| 1. - (1. - t).powi(3)),
+                    |d, t| d.left(px(-SPLIT_LIST * (1. - t))),
+                )
+                .into_any_element();
+        }
+        if !both && self.mobile_pane_slide() != Some(Some(pane)) {
             return content;
         }
         let kind = self.mobile.slide;
         let name = match pane {
             SplitPane::Leading => "mobile-pane-leading",
-            SplitPane::Reader => "mobile-pane-reader",
+            SplitPane::Reader | SplitPane::Both => "mobile-pane-reader",
         };
         div()
             .relative()

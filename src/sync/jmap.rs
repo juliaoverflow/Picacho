@@ -24,6 +24,9 @@ use std::{
     time::Duration,
 };
 
+mod push;
+pub use push::{PushMessage, device_client_id, read_push};
+
 pub const CORE: &str = "urn:ietf:params:jmap:core";
 pub const MAIL: &str = "urn:ietf:params:jmap:mail";
 pub const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
@@ -49,6 +52,11 @@ pub const TASKS: &str = "urn:ietf:params:jmap:tasks";
 pub const PRINCIPALS: &str = "urn:ietf:params:jmap:principals";
 /// RFC 9670 §2.2: a principal's busy times (Principal/getAvailability).
 pub const PRINCIPALS_AVAILABILITY: &str = "urn:ietf:params:jmap:principals:availability";
+/// S/MIME signatures checked by the server (RFC 9219).
+pub const SMIME_VERIFY: &str = "urn:ietf:params:jmap:smimeverify";
+/// The key push messages are signed with, for push services that ask
+/// (VAPID, RFC 9749).
+pub const WEBPUSH_VAPID: &str = "urn:ietf:params:jmap:webpush-vapid";
 /// Whether a method belongs to JMAP Mail (RFC 8621).
 fn mail_method(name: &str) -> bool {
     [
@@ -91,7 +99,13 @@ pub const LIST_PROPERTIES: &[&str] = &[
     "header:List-Unsubscribe-Post:asText",
     "header:Disposition-Notification-To:asText",
     "header:Auto-Submitted:asText",
+    // RFC 9228: the address it was delivered to (the newest, first).
+    "header:Delivered-To:asText",
 ];
+
+/// What a listing asks besides, where the server checks S/MIME
+/// signatures (RFC 9219 §4.1): its verdict, and what was wrong.
+const SMIME_PROPERTIES: &[&str] = &["smimeStatus", "smimeErrors"];
 
 /// How long an ordinary request may take, and a download.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
@@ -243,6 +257,16 @@ pub struct Email {
     pub receipt_to: Option<String>,
     #[serde(default, rename = "header:Auto-Submitted:asText")]
     pub auto_submitted: Option<String>,
+    #[serde(default, rename = "header:Delivered-To:asText")]
+    pub delivered_to: Option<String>,
+    /// RFC 9219 §4.1: the server's verdict on its S/MIME signature
+    /// (`signed/verified`, `signed/failed`, `signed`, `unknown`…), where
+    /// it checks them; `None` unsigned or not asked.
+    #[serde(default)]
+    pub smime_status: Option<String>,
+    /// What was wrong with a signature that failed, in words.
+    #[serde(default)]
+    pub smime_errors: Option<Vec<String>>,
 }
 impl Email {
     /// The List-Unsubscribe header as mail carries it: each address in
@@ -471,6 +495,11 @@ pub struct Session {
     /// longest script name (`maxSizeScriptName`), and how many scripts the
     /// account may keep (`maxNumberScripts`); `None` where unlimited.
     sieve_limits: (Option<usize>, Option<usize>, Option<usize>),
+    /// The mail account's server checks S/MIME signatures (RFC 9219 §3).
+    smime_verify: bool,
+    /// RFC 9749 §3: the key the server signs push messages with, for a
+    /// push service that wants it (base64url, uncompressed P-256).
+    vapid_key: Option<String>,
 }
 
 /// A mail account's limits (RFC 8621 §1.3.1), where it says.
@@ -944,6 +973,11 @@ impl Session {
                     n("maxNumberScripts"),
                 )
             },
+            smime_verify: caps.get(SMIME_VERIFY).is_some()
+                && (account.get(SMIME_VERIFY).is_some() || account.is_null()),
+            vapid_key: caps[WEBPUSH_VAPID]["applicationServerKey"]
+                .as_str()
+                .and_then(crate::sync::webpush::application_server_key),
             account_id,
             mailboxes: Mutex::new(Vec::new()),
             capabilities: caps
@@ -1149,6 +1183,11 @@ impl Session {
         }
         if calls.iter().any(|(n, _)| n.starts_with("MaskedEmail/")) {
             using.push(crate::sync::masked_email::CAPABILITY);
+        }
+        // The S/MIME verdict's properties and filters (RFC 9219 §4) are
+        // the smimeverify capability's: named wherever mail is read.
+        if self.smime_verify && calls.iter().any(|(n, _)| n.starts_with("Email/")) {
+            using.push(SMIME_VERIFY);
         }
         // Principal/getAvailability is its own capability (RFC 9670 §2.2).
         if calls.iter().any(|(n, _)| *n == "Principal/getAvailability") {
@@ -1567,7 +1606,7 @@ impl Session {
                 json!({
                     "accountId": self.account_id,
                     "#ids": { "resultOf": "c0", "name": "Email/query", "path": "/ids" },
-                    "properties": LIST_PROPERTIES,
+                    "properties": self.list_properties(),
                 }),
             ),
         ])?;
@@ -1628,7 +1667,7 @@ impl Session {
         for chunk in ids.chunks(self.max_get) {
             let v = self.one(
                 "Email/get",
-                json!({ "accountId": self.account_id, "ids": chunk, "properties": LIST_PROPERTIES }),
+                json!({ "accountId": self.account_id, "ids": chunk, "properties": self.list_properties() }),
             )?;
             let list: Vec<Email> = serde_json::from_value(v["list"].clone())
                 .with_context(|| t!("sync-jmap-the-jmap-servers-messages-arent-in"))?;
@@ -2378,9 +2417,27 @@ impl Session {
     pub fn primary_mail_account(&self) -> &str {
         &self.primary_mail
     }
+    /// What a listing asks of each message (`LIST_PROPERTIES`, and the
+    /// server's S/MIME verdict where it gives one, RFC 9219).
+    pub fn list_properties(&self) -> Vec<&'static str> {
+        let mut out = LIST_PROPERTIES.to_vec();
+        if self.smime_verify {
+            out.extend_from_slice(SMIME_PROPERTIES);
+        }
+        out
+    }
+    /// The server's VAPID key (RFC 9749 §3), where it signs its pushes.
+    pub fn vapid_key(&self) -> Option<&str> {
+        self.vapid_key.as_deref()
+    }
     /// Whether the server and account have the capability `uri`.
     pub fn has(&self, uri: &str) -> bool {
         self.capabilities.contains(uri)
+    }
+    /// Whether the server verifies S/MIME signatures (RFC 9219), and can
+    /// filter by them.
+    pub fn smime_verify(&self) -> bool {
+        self.smime_verify
     }
     /// What became of a submission, and whether it can still be cancelled
     /// (`undoStatus`). `None` once the server no longer has it.
@@ -2806,9 +2863,9 @@ impl Session {
         blob: &str,
         text_bytes: usize,
     ) -> Result<Option<(Email, String)>> {
-        let mut properties: Vec<&str> = LIST_PROPERTIES
-            .iter()
-            .copied()
+        let mut properties: Vec<&str> = self
+            .list_properties()
+            .into_iter()
             .filter(|p| {
                 ![
                     "id",

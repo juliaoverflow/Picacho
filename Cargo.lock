@@ -1596,6 +1596,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendrical_calculations"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5abbd6eeda6885048d357edc66748eea6e0268e3dd11f326fff5bd248d779c26"
+dependencies = [
+ "core_maths",
+ "displaydoc",
+]
+
+[[package]]
 name = "calloop"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5959,6 +5969,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_calendar"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a68ffb801cc7acb8dcae62da7c692c47934698d2dd4f479ddee1eb442763dea1"
+dependencies = [
+ "calendrical_calculations",
+ "displaydoc",
+ "icu_calendar_data",
+ "icu_locale_core",
+ "icu_locale_fallback",
+ "icu_provider",
+ "tinystr",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_calendar_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "514da54e79efa36b5976232d5b3d1d8ee1b47b19ab658f1b1ebe39221696c2d8"
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9487,6 +9519,7 @@ dependencies = [
  "http 1.5.0",
  "hyper-util",
  "iana-time-zone",
+ "icu_calendar",
  "icu_segmenter",
  "idna",
  "image",
@@ -10072,7 +10105,7 @@ dependencies = [
 [[package]]
 name = "protected_email_bridge"
 version = "0.1.0"
-source = "git+https://github.com/pinaltech/Protected-Email-Bridge#24cf050968d127b29f35ffcc3d759a702ee3bd77"
+source = "git+https://github.com/pinaltech/Protected-Email-Bridge#e35c249211a328613ae6c1f9f3a434d062f489bb"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",

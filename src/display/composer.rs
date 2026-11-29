@@ -2967,7 +2967,9 @@ impl Composer {
                 .absolute()
                 .top(px(36.))
                 .left(px(70.))
-                .w(px(340.))
+                // Within the composer on a phone, as wide as a desktop's.
+                .right_0()
+                .max_w(px(340.))
                 .p_1()
                 .rounded(px(RADIUS_MD))
                 .border_1()
@@ -3497,230 +3499,251 @@ impl Composer {
             .border_t_1()
             .border_color(rgb(c.border))
             .child(send)
-            .child(self.icon_button(
-                "send-later",
-                "clock",
-                t!("composer-send-later-3"),
-                self.later_open,
-                cx,
-                |t, w, cx| {
-                    if t.sending {
-                        return;
-                    }
-                    if t.later_open {
-                        t.close_later();
-                    } else {
-                        t.open_later(w, cx);
-                    }
-                    cx.notify();
-                },
-            ))
-            .when(self.later_open && !self.mobile, |d| {
-                d.child(deferred(self.later_menu(cx)).with_priority(2))
-            })
-            .child(div().w(px(6.)))
-            .child(self.icon_button(
-                "attach",
-                "paperclip",
-                t!("composer-attach-files-or-drop-them-here"),
-                false,
-                cx,
-                |t, _, cx| t.attach(cx),
-            ))
-            .child(self.icon_button(
-                "templates",
-                "template",
-                t!("composer-templates"),
-                self.templates_open,
-                cx,
-                |t, _, cx| {
-                    t.templates_open = !t.templates_open;
-                    cx.notify();
-                },
-            ))
-            .when(self.templates_open, |d| {
-                d.child(deferred(self.templates_menu(cx)).with_priority(2))
-            })
-            .child(self.icon_button(
-                "emoji",
-                "smile",
-                t!("composer-insert-emoji"),
-                self.emoji.is_some(),
-                cx,
-                |t, w, cx| t.toggle_emoji(w, cx),
-            ))
-            .children(self.emoji_menu(cx).map(|m| deferred(m).with_priority(2)))
-            .child(self.icon_button(
-                "follow-up",
-                "waiting",
-                match self.draft.follow_up {
-                    Some(wait) => t!("composer-reminds-you-if-no-reply", days = wait_days(wait)),
-                    None => t!("composer-remind-me-if-no-reply").to_owned(),
-                },
-                self.draft.follow_up.is_some() || self.follow_up_open,
-                cx,
-                |t, _, cx| {
-                    t.follow_up_open = !t.follow_up_open;
-                    cx.notify();
-                },
-            ))
-            .when(self.follow_up_open, |d| {
-                d.child(deferred(self.follow_up_menu(cx)).with_priority(2))
-            })
-            .child(if self.mobile {
-                self.rich_text_toggle(cx)
-            } else {
-                self.icon_button(
-                    "format",
-                    "format",
-                    if self.draft.formatted {
-                        t!("composer-formatting-on-sent-with-bold-lists")
-                    } else {
-                        t!("composer-plain-text-turn-formatting-on")
-                    },
-                    self.draft.formatted,
-                    cx,
-                    |t, w, cx| {
-                        let on = !t.draft.formatted;
-                        t.set_formatted(on, w, cx)
-                    },
-                )
-            })
-            // Signing and encrypting, once there's a key or certificate of
-            // yours (Settings → Encryption).
-            .when(self.can_protect(), |d| {
-                let smime = self.draft.smime;
-                d.child(self.icon_button(
-                    "sign",
-                    "shield-check",
-                    match (self.draft.sign, smime) {
-                        (true, false) => t!("composer-signed-with-your-openpgp-key"),
-                        (false, false) => t!("composer-sign-with-your-openpgp-key"),
-                        (true, true) => t!("composer-signed-with-your-s-mime-certificate"),
-                        (false, true) => t!("composer-sign-with-your-s-mime-certificate"),
-                    },
-                    self.draft.sign,
-                    cx,
-                    |t, _, cx| {
-                        t.draft.sign = !t.draft.sign;
-                        t.changed(cx);
-                        cx.notify();
-                    },
-                ))
-                .child(self.icon_button(
-                    "priority",
-                    "warning",
-                    match self.draft.priority {
-                        crate::manage::model::Priority::Normal => {
-                            t!("composer-normal-priority-mark-as-important")
-                        }
-                        crate::manage::model::Priority::High => {
-                            t!("composer-high-priority-mark-as-low-priority")
-                        }
-                        crate::manage::model::Priority::Low => {
-                            t!("composer-low-priority-back-to-normal")
-                        }
-                    },
-                    !self.draft.priority.is_normal(),
-                    cx,
-                    |t, _, cx| {
-                        t.draft.priority = t.draft.priority.next();
-                        t.changed(cx);
-                        cx.notify();
-                    },
-                ))
-                .child(self.icon_button(
-                    "encrypt",
-                    "lock",
-                    match (self.draft.encrypt, smime) {
-                        (true, false) => t!("composer-encrypted-to-each-recipients-openpgp-key"),
-                        (false, false) => t!("composer-encrypt-with-openpgp-picacho-looks-up"),
-                        (true, true) => t!("composer-encrypted-to-each-recipients-s-mime"),
-                        (false, true) => t!("composer-encrypt-with-s-mime-recipients-must"),
-                    },
-                    self.draft.encrypt,
-                    cx,
-                    |t, _, cx| {
-                        t.draft.encrypt = !t.draft.encrypt;
-                        t.changed(cx);
-                        cx.notify();
-                    },
-                ))
-                // RFC 9788: OpenPGP and S/MIME both hide it in the
-                // encrypted part; inline PGP has no protected headers.
-                .when(self.draft.encrypt && !self.sends_inline_pgp(), |d| {
-                    d.child(self.icon_button(
-                        "encrypt-subject",
-                        "eye-off",
-                        if self.draft.encrypt_subject {
-                            t!("composer-the-subject-is-encrypted-too-others")
-                        } else {
-                            t!("composer-encrypt-the-subject-too")
-                        },
-                        self.draft.encrypt_subject,
+            // The tools between Send and Discard scroll sideways where they
+            // don't fit (a phone, a narrow window's composer) rather than
+            // running past the composer's edge.
+            .child(
+                div()
+                    .id("compose-tools")
+                    .debug_selector(|| "compose-tools".into())
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(self.icon_button(
+                        "send-later",
+                        "clock",
+                        t!("composer-send-later-3"),
+                        self.later_open,
                         cx,
-                        |t, _, cx| {
-                            t.draft.encrypt_subject = !t.draft.encrypt_subject;
-                            t.changed(cx);
+                        |t, w, cx| {
+                            if t.sending {
+                                return;
+                            }
+                            if t.later_open {
+                                t.close_later();
+                            } else {
+                                t.open_later(w, cx);
+                            }
                             cx.notify();
                         },
                     ))
-                })
-                // OpenPGP as inline PGP, for apps that read only that.
-                .when(
-                    !smime && self.can_protect_openpgp() && (self.draft.sign || self.draft.encrypt),
-                    |d| {
-                        d.child(self.icon_button(
-                            "pgp-inline",
-                            "scroll-text",
-                            if self.draft.pgp_inline {
-                                t!("composer-sent-as-inline-pgp")
+                    .child(div().w(px(6.)))
+                    .child(self.icon_button(
+                        "attach",
+                        "paperclip",
+                        t!("composer-attach-files-or-drop-them-here"),
+                        false,
+                        cx,
+                        |t, _, cx| t.attach(cx),
+                    ))
+                    .child(self.icon_button(
+                        "templates",
+                        "template",
+                        t!("composer-templates"),
+                        self.templates_open,
+                        cx,
+                        |t, _, cx| {
+                            t.templates_open = !t.templates_open;
+                            cx.notify();
+                        },
+                    ))
+                    .child(self.icon_button(
+                        "emoji",
+                        "smile",
+                        t!("composer-insert-emoji"),
+                        self.emoji.is_some(),
+                        cx,
+                        |t, w, cx| t.toggle_emoji(w, cx),
+                    ))
+                    .child(self.icon_button(
+                        "follow-up",
+                        "waiting",
+                        match self.draft.follow_up {
+                            Some(wait) => {
+                                t!("composer-reminds-you-if-no-reply", days = wait_days(wait))
+                            }
+                            None => t!("composer-remind-me-if-no-reply").to_owned(),
+                        },
+                        self.draft.follow_up.is_some() || self.follow_up_open,
+                        cx,
+                        |t, _, cx| {
+                            t.follow_up_open = !t.follow_up_open;
+                            cx.notify();
+                        },
+                    ))
+                    .child(if self.mobile {
+                        self.rich_text_toggle(cx)
+                    } else {
+                        self.icon_button(
+                            "format",
+                            "format",
+                            if self.draft.formatted {
+                                t!("composer-formatting-on-sent-with-bold-lists")
                             } else {
-                                t!("composer-sent-as-pgp-mime")
+                                t!("composer-plain-text-turn-formatting-on")
                             },
-                            self.draft.pgp_inline,
+                            self.draft.formatted,
+                            cx,
+                            |t, w, cx| {
+                                let on = !t.draft.formatted;
+                                t.set_formatted(on, w, cx)
+                            },
+                        )
+                    })
+                    // Signing and encrypting, once there's a key or certificate of
+                    // yours (Settings → Encryption).
+                    .when(self.can_protect(), |d| {
+                        let smime = self.draft.smime;
+                        d.child(self.icon_button(
+                            "sign",
+                            "shield-check",
+                            match (self.draft.sign, smime) {
+                                (true, false) => t!("composer-signed-with-your-openpgp-key"),
+                                (false, false) => t!("composer-sign-with-your-openpgp-key"),
+                                (true, true) => t!("composer-signed-with-your-s-mime-certificate"),
+                                (false, true) => t!("composer-sign-with-your-s-mime-certificate"),
+                            },
+                            self.draft.sign,
                             cx,
                             |t, _, cx| {
-                                t.draft.pgp_inline = !t.draft.pgp_inline;
+                                t.draft.sign = !t.draft.sign;
                                 t.changed(cx);
                                 cx.notify();
                             },
                         ))
-                    },
-                )
-                .when(
-                    self.has_both_kinds() && (self.draft.sign || self.draft.encrypt),
-                    |d| {
-                        d.child(self.icon_button(
-                            "protect-kind",
-                            "key-round",
-                            if smime {
-                                t!("composer-using-s-mime-switch-to-openpgp")
-                            } else {
-                                t!("composer-using-openpgp-switch-to-s-mime")
+                        .child(self.icon_button(
+                            "priority",
+                            "warning",
+                            match self.draft.priority {
+                                crate::manage::model::Priority::Normal => {
+                                    t!("composer-normal-priority-mark-as-important")
+                                }
+                                crate::manage::model::Priority::High => {
+                                    t!("composer-high-priority-mark-as-low-priority")
+                                }
+                                crate::manage::model::Priority::Low => {
+                                    t!("composer-low-priority-back-to-normal")
+                                }
                             },
-                            smime,
+                            !self.draft.priority.is_normal(),
                             cx,
                             |t, _, cx| {
-                                t.draft.smime = !t.draft.smime;
+                                t.draft.priority = t.draft.priority.next();
                                 t.changed(cx);
                                 cx.notify();
                             },
                         ))
-                    },
-                )
+                        .child(self.icon_button(
+                            "encrypt",
+                            "lock",
+                            match (self.draft.encrypt, smime) {
+                                (true, false) => {
+                                    t!("composer-encrypted-to-each-recipients-openpgp-key")
+                                }
+                                (false, false) => {
+                                    t!("composer-encrypt-with-openpgp-picacho-looks-up")
+                                }
+                                (true, true) => t!("composer-encrypted-to-each-recipients-s-mime"),
+                                (false, true) => t!("composer-encrypt-with-s-mime-recipients-must"),
+                            },
+                            self.draft.encrypt,
+                            cx,
+                            |t, _, cx| {
+                                t.draft.encrypt = !t.draft.encrypt;
+                                t.changed(cx);
+                                cx.notify();
+                            },
+                        ))
+                        // RFC 9788: OpenPGP and S/MIME both hide it in the
+                        // encrypted part; inline PGP has no protected headers.
+                        .when(self.draft.encrypt && !self.sends_inline_pgp(), |d| {
+                            d.child(self.icon_button(
+                                "encrypt-subject",
+                                "eye-off",
+                                if self.draft.encrypt_subject {
+                                    t!("composer-the-subject-is-encrypted-too-others")
+                                } else {
+                                    t!("composer-encrypt-the-subject-too")
+                                },
+                                self.draft.encrypt_subject,
+                                cx,
+                                |t, _, cx| {
+                                    t.draft.encrypt_subject = !t.draft.encrypt_subject;
+                                    t.changed(cx);
+                                    cx.notify();
+                                },
+                            ))
+                        })
+                        // OpenPGP as inline PGP, for apps that read only that.
+                        .when(
+                            !smime
+                                && self.can_protect_openpgp()
+                                && (self.draft.sign || self.draft.encrypt),
+                            |d| {
+                                d.child(self.icon_button(
+                                    "pgp-inline",
+                                    "scroll-text",
+                                    if self.draft.pgp_inline {
+                                        t!("composer-sent-as-inline-pgp")
+                                    } else {
+                                        t!("composer-sent-as-pgp-mime")
+                                    },
+                                    self.draft.pgp_inline,
+                                    cx,
+                                    |t, _, cx| {
+                                        t.draft.pgp_inline = !t.draft.pgp_inline;
+                                        t.changed(cx);
+                                        cx.notify();
+                                    },
+                                ))
+                            },
+                        )
+                        .when(
+                            self.has_both_kinds() && (self.draft.sign || self.draft.encrypt),
+                            |d| {
+                                d.child(self.icon_button(
+                                    "protect-kind",
+                                    "key-round",
+                                    if smime {
+                                        t!("composer-using-s-mime-switch-to-openpgp")
+                                    } else {
+                                        t!("composer-using-openpgp-switch-to-s-mime")
+                                    },
+                                    smime,
+                                    cx,
+                                    |t, _, cx| {
+                                        t.draft.smime = !t.draft.smime;
+                                        t.changed(cx);
+                                        cx.notify();
+                                    },
+                                ))
+                            },
+                        )
+                    })
+                    .child(self.icon_button(
+                        "more",
+                        "ellipsis",
+                        t!("composer-more"),
+                        self.more_open || self.merge.is_some(),
+                        cx,
+                        |t, _, cx| {
+                            t.more_open = !t.more_open;
+                            cx.notify();
+                        },
+                    )),
+            )
+            .when(self.later_open && !self.mobile, |d| {
+                d.child(deferred(self.later_menu(cx)).with_priority(2))
             })
-            .child(self.icon_button(
-                "more",
-                "ellipsis",
-                t!("composer-more"),
-                self.more_open || self.merge.is_some(),
-                cx,
-                |t, _, cx| {
-                    t.more_open = !t.more_open;
-                    cx.notify();
-                },
-            ))
+            .when(self.templates_open, |d| {
+                d.child(deferred(self.templates_menu(cx)).with_priority(2))
+            })
+            .children(self.emoji_menu(cx).map(|m| deferred(m).with_priority(2)))
+            .when(self.follow_up_open, |d| {
+                d.child(deferred(self.follow_up_menu(cx)).with_priority(2))
+            })
             .when(self.more_open, |d| {
                 d.child(deferred(self.more_menu(cx)).with_priority(2))
             })

@@ -1,12 +1,223 @@
-//! Settings → Contacts: the address book the composer suggests from. A
+//! Contacts: the address book the composer suggests from, as a view of its
+//! own (from the sidebar), with its settings in Settings → Contacts. A
 //! CardDAV server (Fastmail, iCloud, Nextcloud, Radicale…) is read from, and
 //! vCard files can be imported and the whole book exported.
 use super::*;
 
+/// The narrowest window the Contacts view puts the contact beside the list in.
+const CONTACTS_SPLIT_WINDOW: f32 = 1100.;
+
+/// The grammatical genders a card can name (GRAMGENDER, RFC 9554 §3.2).
+const GRAMMATICAL_GENDERS: [&str; 6] = [
+    "animate",
+    "common",
+    "feminine",
+    "inanimate",
+    "masculine",
+    "neuter",
+];
+
+/// A social profile as written in the editor: "service: profile", or the
+/// profile alone.
+pub(super) fn write_social(service: &str, profile: &str) -> String {
+    if service.is_empty() {
+        profile.to_owned()
+    } else {
+        format!("{service}: {profile}")
+    }
+}
+
+/// A social profile written as `write_social` writes it: (service,
+/// profile). A URI alone (`https://…`) has no service; `Service: name`
+/// does.
+pub(super) fn read_social(line: &str) -> Option<(String, String)> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    match line.split_once(':') {
+        // A URI's scheme isn't a service: `https://…`, `xmpp:…`.
+        Some((service, rest))
+            if !rest.starts_with("//")
+                && rest.starts_with(' ')
+                && !service.trim().is_empty()
+                && !rest.trim().is_empty() =>
+        {
+            Some((service.trim().to_owned(), rest.trim().to_owned()))
+        }
+        _ => Some((String::new(), line.to_owned())),
+    }
+}
+
 impl MailApp {
+    /// The Contacts view: who's in the address book, found by typing, and
+    /// the one being added or edited, beside the list on a wide window and
+    /// above it on a narrow one. The address books' settings are behind
+    /// the header's gear.
     pub(super) fn contacts_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
+        let heading = |text: &str| {
+            div()
+                .id("contacts-heading")
+                .role(Role::Heading)
+                .text_size(c.ts(22.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text.to_owned())
+        };
+        if self.cal.manage {
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(heading(t!("contacts-contacts-settings"))),
+                        )
+                        .child(self.button(
+                            "contacts-manage-done",
+                            t!("calendar-views-done"),
+                            "check",
+                            Action::Calendar(super::calendar_views::CalAction::Manage(false)),
+                            false,
+                            cx,
+                        )),
+                )
+                .child(self.contacts_settings_page(cx))
+                .into_any_element();
+        }
         // The workspace's address books.
+        let cards = self.workspace_contacts();
+        let count = crate::manage::backend::contacts::people(&cards).len();
+        let header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(heading(t!("contacts-contacts")))
+                    .child(
+                        div()
+                            .id("contacts-summary")
+                            .debug_selector(|| "contacts-summary".into())
+                            .text_size(c.ts(12.5))
+                            .text_color(rgb(c.muted))
+                            .child(t!(
+                                "contacts-in-your-address-book-the-composer",
+                                count = count
+                            )),
+                    ),
+            )
+            .child(self.icon_action(
+                "contacts-manage",
+                t!("contacts-contacts-settings"),
+                "settings",
+                Action::Calendar(super::calendar_views::CalAction::Manage(true)),
+                cx,
+            ))
+            .when(self.contact_editing.is_none(), |d| {
+                d.child(self.button(
+                    "contact-new",
+                    t!("contacts-new-contact-2"),
+                    "plus",
+                    Action::NewContact,
+                    true,
+                    cx,
+                ))
+            });
+        let error = self.contacts_error.clone().map(|e| {
+            div()
+                .id("contacts-view-error")
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_MD))
+                .bg(rgb(c.soft))
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.danger))
+                .child(e)
+        });
+        let page = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(header)
+            .children(error);
+        let wide = !self.mobile.on && self.window_width.get() >= CONTACTS_SPLIT_WINDOW;
+        if !wide {
+            return page
+                .children(self.contact_editor(cx))
+                .child(self.people_list(&cards, cx))
+                .into_any_element();
+        }
+        let detail = self.contact_editor(cx).unwrap_or_else(|| {
+            div()
+                .id("contacts-placeholder")
+                .debug_selector(|| "contacts-placeholder".into())
+                .py_16()
+                .px_6()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(rgb(c.border))
+                .child(
+                    div()
+                        .size(px(44.))
+                        .rounded_full()
+                        .bg(rgb(c.soft))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon_el("contact", 20., c.accent)),
+                )
+                .child(
+                    div()
+                        .max_w(px(320.))
+                        .text_center()
+                        .text_size(c.ts(13.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("contacts-choose-someone")),
+                )
+                .into_any_element()
+        });
+        page.child(
+            div()
+                .flex()
+                .items_start()
+                .gap_6()
+                .child(
+                    div()
+                        .w(px(380.))
+                        .flex_shrink_0()
+                        .child(self.people_list(&cards, cx)),
+                )
+                .child(div().flex_1().min_w_0().child(detail)),
+        )
+        .into_any_element()
+    }
+
+    /// The address books' settings: the CardDAV server, other accounts'
+    /// address books, and vCard files. Settings → Contacts, and the
+    /// Contacts view's gear.
+    pub(super) fn contacts_settings_page(&self, cx: &Context<Self>) -> AnyElement {
+        let c = self.colors();
         let cards = self.workspace_contacts();
         let server = self.backend.primary_contacts_server();
         let first = server.is_some();
@@ -25,7 +236,6 @@ impl MailApp {
                 )
                 .child(div().id(id).child(field(Input::new(input), c, busy)))
         };
-        let count = crate::manage::backend::contacts::people(&cards).len();
         let server_rows = if let Some(server) = server {
             let synced = self
                 .backend
@@ -211,24 +421,6 @@ impl MailApp {
             ),
         );
         self.settings_column()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(self.people_section(&cards, cx))
-                    .child(
-                        div()
-                            .id("contacts-summary")
-                            .px_1()
-                            .text_size(c.ts(12.))
-                            .text_color(rgb(c.muted))
-                            .child(t!(
-                                "contacts-in-your-address-book-the-composer",
-                                count = count
-                            )),
-                    ),
-            )
             .child(self.settings_group(t!("contacts-contacts-server-carddav"), server_rows))
             .when(first || !self.backend.contacts_sources().is_empty(), |d| {
                 d.child(self.contacts_sources_group(first, cx))
@@ -582,6 +774,28 @@ impl MailApp {
                     .map(str::to_owned)
                     .partition(|l| l.starts_with("http://") || l.starts_with("https://"));
                 (card.urls, card.impps) = (urls, impps);
+                // Grammatical gender: one of RFC 9554 §3.2's, or none.
+                let gender = value(&self.contact_gender, cx).trim().to_lowercase();
+                if !gender.is_empty() && !GRAMMATICAL_GENDERS.contains(&gender.as_str()) {
+                    self.contacts_error = Some(t!("contacts-grammatical-gender-is-one-of").into());
+                    cx.notify();
+                    return;
+                }
+                card.gram_gender = gender;
+                card.pronouns = list(value(&self.contact_pronouns, cx));
+                card.language = value(&self.contact_language, cx).trim().to_owned();
+                card.social = value(&self.contact_social, cx)
+                    .split(['\n', ','])
+                    .filter_map(read_social)
+                    .collect();
+                card.birth_place = value(&self.contact_birth_place, cx).trim().to_owned();
+                card.death_place = value(&self.contact_death_place, cx).trim().to_owned();
+                card.death_date = value(&self.contact_death_date, cx).trim().to_owned();
+                card.contact_uris = value(&self.contact_uris, cx)
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned)
+                    .collect();
                 // A group's members, by address: the UIDs of those people.
                 let members = list(value(&self.contact_members, cx));
                 if !members.is_empty() || card.group {
@@ -640,6 +854,7 @@ impl MailApp {
                 )
                 .into_any_element();
         };
+        let shares = self.backend.shares_address_books();
         let mut list = div().id("address-books").flex().flex_col().gap_2();
         for (href, name, writable) in books {
             let default = server.book == *href;
@@ -660,6 +875,20 @@ impl MailApp {
                                 name.clone()
                             }),
                     )
+                    .when(*writable && shares, |d| {
+                        d.child(self.button(
+                            format!("address-book-share-{href}"),
+                            t!("sharing-share"),
+                            "",
+                            Action::OpenSharing(
+                                sharing::ShareKind::AddressBook,
+                                href.clone(),
+                                name.clone(),
+                            ),
+                            false,
+                            cx,
+                        ))
+                    })
                     .when(*writable, |d| {
                         d.child(self.button(
                             format!("address-book-rename-{href}"),
@@ -690,6 +919,7 @@ impl MailApp {
                         )
                     }),
             );
+            list = list.children(self.sharing_panel(sharing::ShareKind::AddressBook, href, cx));
         }
         let storage = self.contacts_quota.map(|(used, left)| {
             let mb = |b: u64| b as f64 / 1_048_576.0;
@@ -776,6 +1006,21 @@ impl MailApp {
                     .join(", "),
             ),
             (&self.contact_anniversary, card.anniversary.clone()),
+            (&self.contact_pronouns, card.pronouns.join(", ")),
+            (&self.contact_gender, card.gram_gender.clone()),
+            (&self.contact_language, card.language.clone()),
+            (
+                &self.contact_social,
+                card.social
+                    .iter()
+                    .map(|(service, profile)| write_social(service, profile))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            (&self.contact_birth_place, card.birth_place.clone()),
+            (&self.contact_death_place, card.death_place.clone()),
+            (&self.contact_death_date, card.death_date.clone()),
+            (&self.contact_uris, card.contact_uris.join(", ")),
             (&self.contact_members, {
                 let all = self.backend.contacts();
                 card.members
@@ -794,13 +1039,277 @@ impl MailApp {
         self.contact_editing = Some(card.uid);
     }
 
-    /// The address book: a filter, the people in it (each opens for
-    /// editing), and the form for the one being added or edited.
-    fn people_section(
-        &self,
-        cards: &[crate::sync::carddav::Card],
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    /// The contact being added or edited, in a card.
+    fn contact_editor(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let c = self.colors();
+        let busy = self.contacts_busy;
+        let uid = self.contact_editing.as_ref()?;
+        let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
+            div()
+                .flex_1()
+                .min_w(px(200.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(c.muted))
+                        .child(text),
+                )
+                .child(div().id(id).debug_selector(move || id.into()).child(field(
+                    Input::new(input),
+                    c,
+                    busy,
+                )))
+        };
+        // Two short fields side by side, one under the other when narrow.
+        let pair = |a: Div, b: Div| div().flex().flex_wrap().gap_4().child(a).child(b);
+        let name = Self::value(&self.contact_name, cx);
+        let title = if uid.is_empty() {
+            t!("contacts-new-contact-2").to_owned()
+        } else if name.trim().is_empty() {
+            t!("contacts-edit-contact-2").to_owned()
+        } else {
+            name.trim().to_owned()
+        };
+        let mark = if uid.is_empty() || name.trim().is_empty() {
+            div()
+                .size(px(44.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(rgb(c.soft))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_el("contact", 20., c.accent))
+                .into_any_element()
+        } else {
+            avatar(&initials(&name), 44., name.len(), c).into_any_element()
+        };
+        Some(
+            div()
+                .id("contact-editor")
+                .debug_selector(|| "contact-editor".into())
+                .role(Role::Form)
+                .aria_label(if uid.is_empty() {
+                    t!("contacts-new-contact")
+                } else {
+                    t!("contacts-edit-contact")
+                })
+                .p_5()
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(rgb(c.border))
+                .bg(rgb(c.raised))
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .max_w(px(680.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(mark)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(c.ts(17.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(self.icon_action(
+                            "contact-editor-close",
+                            t!("contacts-cancel"),
+                            "close",
+                            Action::CancelContactEdit,
+                            cx,
+                        )),
+                )
+                .child(labelled(
+                    t!("contacts-name"),
+                    "contact-name",
+                    &self.contact_name,
+                ))
+                .child(labelled(
+                    t!("contacts-email-addresses-separated-by-commas"),
+                    "contact-emails",
+                    &self.contact_emails,
+                ))
+                .child(pair(
+                    labelled(
+                        t!("contacts-phone-numbers"),
+                        "contact-phones",
+                        &self.contact_phones,
+                    ),
+                    labelled(
+                        t!("contacts-organization"),
+                        "contact-org",
+                        &self.contact_org,
+                    ),
+                ))
+                .child(pair(
+                    labelled(
+                        t!("contacts-job-title"),
+                        "contact-title",
+                        &self.contact_title,
+                    ),
+                    labelled(
+                        t!("contacts-nicknames"),
+                        "contact-nicknames",
+                        &self.contact_nicknames,
+                    ),
+                ))
+                .child(pair(
+                    labelled(
+                        t!("contacts-birthday"),
+                        "contact-birthday",
+                        &self.contact_birthday,
+                    ),
+                    labelled(
+                        t!("contacts-anniversary"),
+                        "contact-anniversary",
+                        &self.contact_anniversary,
+                    ),
+                ))
+                .child(labelled(
+                    t!("contacts-postal-addresses"),
+                    "contact-addresses",
+                    &self.contact_addresses,
+                ))
+                .child(labelled(
+                    t!("contacts-web-and-chat"),
+                    "contact-links",
+                    &self.contact_links,
+                ))
+                .child(pair(
+                    labelled(
+                        t!("contacts-pronouns"),
+                        "contact-pronouns",
+                        &self.contact_pronouns,
+                    ),
+                    labelled(
+                        t!("contacts-grammatical-gender"),
+                        "contact-gender",
+                        &self.contact_gender,
+                    ),
+                ))
+                .child(pair(
+                    labelled(
+                        t!("contacts-language"),
+                        "contact-language",
+                        &self.contact_language,
+                    ),
+                    labelled(
+                        t!("contacts-contact-uris"),
+                        "contact-uris",
+                        &self.contact_uris,
+                    ),
+                ))
+                .child(labelled(
+                    t!("contacts-social-profiles"),
+                    "contact-social",
+                    &self.contact_social,
+                ))
+                .child(pair(
+                    labelled(
+                        t!("contacts-birthplace"),
+                        "contact-birth-place",
+                        &self.contact_birth_place,
+                    ),
+                    labelled(
+                        t!("contacts-place-of-death"),
+                        "contact-death-place",
+                        &self.contact_death_place,
+                    ),
+                ))
+                .child(labelled(
+                    t!("contacts-date-of-death"),
+                    "contact-death-date",
+                    &self.contact_death_date,
+                ))
+                .child(labelled(
+                    t!("contacts-note"),
+                    "contact-note",
+                    &self.contact_note,
+                ))
+                .child(labelled(
+                    t!("contacts-members-makes-it-a-group"),
+                    "contact-members",
+                    &self.contact_members,
+                ))
+                .child(
+                    div()
+                        .pt_3()
+                        .border_t_1()
+                        .border_color(rgb(c.border))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .when(!uid.is_empty(), |d| {
+                            d.child(
+                                self.button(
+                                    "contact-delete",
+                                    t!("contacts-delete"),
+                                    "trash",
+                                    Self::ask(
+                                        t!("contacts-delete-contact-title"),
+                                        t!(
+                                            "contacts-delete-contact-body",
+                                            name = Self::named(&name)
+                                        ),
+                                        t!("contacts-delete"),
+                                        Action::RemoveContact(uid.clone()),
+                                    ),
+                                    false,
+                                    cx,
+                                )
+                                .text_color(rgb(c.danger)),
+                            )
+                        })
+                        // Where it's kept.
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(120.))
+                                .text_size(c.ts(11.5))
+                                .text_color(rgb(c.muted))
+                                .child(if self.backend.contacts_server().is_some() {
+                                    t!("contacts-saved-to-your-contacts-server")
+                                } else {
+                                    t!("contacts-saved-on-this-computer")
+                                }),
+                        )
+                        .child(self.button(
+                            "contact-cancel",
+                            t!("contacts-cancel"),
+                            "",
+                            Action::CancelContactEdit,
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            "contact-save",
+                            t!("contacts-save"),
+                            "check",
+                            Action::SaveContact,
+                            true,
+                            cx,
+                        )),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The address book: a field to find someone, and the people in it by
+    /// the first letter of their names, each opening for editing.
+    fn people_list(&self, cards: &[crate::sync::carddav::Card], cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let busy = self.contacts_busy;
         let filter = self.contact_filter.read(cx).value().trim().to_lowercase();
@@ -816,163 +1325,50 @@ impl MailApp {
                     || card.org.to_lowercase().contains(&filter)
             })
             .collect();
-        shown.sort_by_key(|card| card.name.to_lowercase());
+        let shown_name = |card: &crate::sync::carddav::Card| {
+            if card.name.is_empty() {
+                card.emails.first().cloned().unwrap_or_default()
+            } else {
+                card.name.clone()
+            }
+        };
+        shown.sort_by_key(|card| shown_name(card).to_lowercase());
         let total = shown.len();
         shown.truncate(200);
-        let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
+        let search = (!cards.is_empty()).then(|| {
             div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(c.ts(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(c.muted))
-                        .child(text),
-                )
-                .child(div().id(id).child(field(Input::new(input), c, busy)))
-        };
-        let editor = self.contact_editing.as_ref().map(|uid| {
-            div()
-                .id("contact-editor")
-                .role(Role::Form)
-                .aria_label(if uid.is_empty() {
-                    t!("contacts-new-contact")
+                .h(px(if self.mobile.on {
+                    super::mobile::TOUCH
                 } else {
-                    t!("contacts-edit-contact")
-                })
-                .p_4()
-                .rounded(px(RADIUS_LG))
+                    38.
+                }))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
-                .flex()
-                .flex_col()
-                .gap_3()
-                .max_w(px(480.))
+                .child(icon_el("search", 15., c.muted))
                 .child(
                     div()
-                        .text_size(c.ts(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(if uid.is_empty() {
-                            t!("contacts-new-contact-2")
-                        } else {
-                            t!("contacts-edit-contact-2")
-                        }),
-                )
-                .child(labelled(
-                    t!("contacts-name"),
-                    "contact-name",
-                    &self.contact_name,
-                ))
-                .child(labelled(
-                    t!("contacts-email-addresses-separated-by-commas"),
-                    "contact-emails",
-                    &self.contact_emails,
-                ))
-                .child(labelled(
-                    t!("contacts-phone-numbers"),
-                    "contact-phones",
-                    &self.contact_phones,
-                ))
-                .child(labelled(
-                    t!("contacts-organization"),
-                    "contact-org",
-                    &self.contact_org,
-                ))
-                .child(labelled(
-                    t!("contacts-note"),
-                    "contact-note",
-                    &self.contact_note,
-                ))
-                .child(labelled(
-                    t!("contacts-postal-addresses"),
-                    "contact-addresses",
-                    &self.contact_addresses,
-                ))
-                .child(labelled(
-                    t!("contacts-birthday"),
-                    "contact-birthday",
-                    &self.contact_birthday,
-                ))
-                .child(labelled(
-                    t!("contacts-job-title"),
-                    "contact-title",
-                    &self.contact_title,
-                ))
-                .child(labelled(
-                    t!("contacts-nicknames"),
-                    "contact-nicknames",
-                    &self.contact_nicknames,
-                ))
-                .child(labelled(
-                    t!("contacts-web-and-chat"),
-                    "contact-links",
-                    &self.contact_links,
-                ))
-                .child(labelled(
-                    t!("contacts-anniversary"),
-                    "contact-anniversary",
-                    &self.contact_anniversary,
-                ))
-                .child(labelled(
-                    t!("contacts-members-makes-it-a-group"),
-                    "contact-members",
-                    &self.contact_members,
-                ))
-                .child(div().text_size(c.ts(11.)).text_color(rgb(c.muted)).child(
-                    if self.backend.contacts_server().is_some() {
-                        t!("contacts-saved-to-your-contacts-server")
-                    } else {
-                        t!("contacts-saved-on-this-computer")
-                    },
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(self.button(
-                            "contact-save",
-                            t!("contacts-save"),
-                            "check",
-                            Action::SaveContact,
-                            true,
-                            cx,
-                        ))
-                        .child(self.button(
-                            "contact-cancel",
-                            t!("contacts-cancel"),
-                            "close",
-                            Action::CancelContactEdit,
-                            false,
-                            cx,
-                        ))
-                        .when(!uid.is_empty(), |d| {
-                            d.child(self.button(
-                                "contact-delete",
-                                t!("contacts-delete"),
-                                "trash",
-                                Self::ask(
-                                    t!("contacts-delete-contact-title"),
-                                    t!(
-                                        "contacts-delete-contact-body",
-                                        name = Self::named(&Self::value(&self.contact_name, cx))
-                                    ),
-                                    t!("contacts-delete"),
-                                    Action::RemoveContact(uid.clone()),
-                                ),
-                                false,
-                                cx,
-                            ))
-                        }),
+                        .id("contact-filter")
+                        .debug_selector(|| "contact-filter".into())
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            Input::new(&self.contact_filter)
+                                .appearance(false)
+                                .when(c.touch, |i| i.text_size(c.ts(16.))),
+                        ),
                 )
         });
         let list = div()
             .id("contacts-list")
+            .debug_selector(|| "contacts-list".into())
             .role(Role::List)
-            .aria_label(t!("contacts-contacts"))
+            .aria_label(t!("contacts-people"))
             .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(rgb(c.border))
@@ -983,134 +1379,212 @@ impl MailApp {
         let list = if shown.is_empty() {
             list.child(
                 div()
-                    .px_4()
-                    .py_3()
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.muted))
-                    .child(if cards.is_empty() {
-                        t!("contacts-no-contacts-yet")
-                    } else {
-                        t!("contacts-no-one-matches")
-                    }),
-            )
-            // A CardDAV server can be asked for more (RFC 6352 §8.6).
-            .when(
-                !filter.is_empty()
-                    && self.backend.contacts_source_ids().iter().any(|id| {
-                        self.backend.in_contacts_source(id, || {
-                            self.backend.contacts_server().is_some_and(|s| {
-                                s.jmap_account.is_empty()
-                                    && s.google_account.is_empty()
-                                    && s.proton_account.is_empty()
-                            })
-                        })
-                    }),
-                |d| {
-                    d.child(div().px_4().pb_3().child(self.button(
-                        "contacts-search-server",
-                        t!("contacts-search-the-server"),
-                        "search",
-                        Action::SearchServerContacts,
-                        busy,
-                        cx,
-                    )))
-                },
-            )
-        } else {
-            list.children(shown.into_iter().enumerate().map(|(i, card)| {
-                let detail = [card.emails.join(", "), card.org.clone()]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let name = if card.name.is_empty() {
-                    card.emails.first().cloned().unwrap_or_default()
-                } else {
-                    card.name.clone()
-                };
-                let uid = card.uid.clone();
-                div()
-                    .id(SharedString::from(format!("contact-{i}")))
-                    .role(Role::ListItem)
-                    .aria_label(format!("{name}, {detail}"))
-                    .aria_position_in_set(i + 1)
-                    .aria_size_of_set(total)
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
-                    .px_4()
-                    .py(px(10.))
-                    .border_b_1()
-                    .border_color(rgb(c.border))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(c.surface)))
+                    .py_10()
+                    .px_6()
                     .flex()
+                    .flex_col()
                     .items_center()
                     .gap_3()
-                    .child(match card.photo_bytes().and_then(|b| photo_image(&b)) {
-                        Some(image) => img(image).size(px(24.)).rounded_full().into_any_element(),
-                        None => icon_el(if card.group { "user" } else { "contact" }, 16., c.muted)
-                            .into_any_element(),
-                    })
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .size(px(44.))
+                            .rounded_full()
+                            .bg(rgb(c.soft))
                             .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(c.ts(13.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .truncate()
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .text_size(c.ts(11.5))
-                                    .text_color(rgb(c.muted))
-                                    .truncate()
-                                    .child(detail),
-                            ),
+                            .items_center()
+                            .justify_center()
+                            .child(icon_el(
+                                if cards.is_empty() { "people" } else { "search" },
+                                20.,
+                                c.accent,
+                            )),
                     )
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.handle(Action::EditContact(uid.clone()), w, cx)
-                    }))
-            }))
+                    .child(div().text_size(c.ts(13.)).text_color(rgb(c.muted)).child(
+                        if cards.is_empty() {
+                            t!("contacts-no-contacts-yet")
+                        } else {
+                            t!("contacts-no-one-matches")
+                        },
+                    ))
+                    // Somewhere to bring them from.
+                    .when(cards.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .justify_center()
+                                .gap_2()
+                                .child(self.button(
+                                    "contacts-empty-import",
+                                    t!("contacts-import"),
+                                    "upload",
+                                    Action::ImportContacts,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.button(
+                                    "contacts-empty-connect",
+                                    t!("contacts-contacts-settings"),
+                                    "settings",
+                                    Action::Calendar(super::calendar_views::CalAction::Manage(
+                                        true,
+                                    )),
+                                    false,
+                                    cx,
+                                )),
+                        )
+                    })
+                    // A CardDAV server can be asked for more (RFC 6352 §8.6).
+                    .when(
+                        !filter.is_empty()
+                            && self.backend.contacts_source_ids().iter().any(|id| {
+                                self.backend.in_contacts_source(id, || {
+                                    self.backend.contacts_server().is_some_and(|s| {
+                                        s.jmap_account.is_empty()
+                                            && s.google_account.is_empty()
+                                            && s.proton_account.is_empty()
+                                    })
+                                })
+                            }),
+                        |d| {
+                            d.child(self.button(
+                                "contacts-search-server",
+                                t!("contacts-search-the-server"),
+                                "search",
+                                Action::SearchServerContacts,
+                                busy,
+                                cx,
+                            ))
+                        },
+                    ),
+            )
+        } else {
+            let mut list = list;
+            let mut letter: Option<char> = None;
+            for (i, card) in shown.into_iter().enumerate() {
+                let name = shown_name(card);
+                // Under its first letter, as address books list people.
+                let first = name
+                    .chars()
+                    .next()
+                    .filter(|ch| ch.is_alphabetic())
+                    .map(|ch| ch.to_uppercase().next().unwrap_or(ch))
+                    .unwrap_or('#');
+                if letter != Some(first) {
+                    list = list.child(
+                        div()
+                            .px_4()
+                            .pt(px(if letter.is_some() { 10. } else { 8. }))
+                            .pb_1()
+                            .when(letter.is_some(), |d| {
+                                d.border_t_1().border_color(rgb(c.border))
+                            })
+                            .text_size(c.ts(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(c.accent))
+                            .child(first.to_string()),
+                    );
+                    letter = Some(first);
+                }
+                let detail = [
+                    card.emails.first().cloned().unwrap_or_default(),
+                    card.org.clone(),
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+                let more = card.emails.len().saturating_sub(1);
+                let uid = card.uid.clone();
+                let on = self.contact_editing.as_deref() == Some(card.uid.as_str());
+                let mark = match card.photo_bytes().and_then(|b| photo_image(&b)) {
+                    Some(image) => img(image).size(px(34.)).rounded_full().into_any_element(),
+                    None if card.group => div()
+                        .size(px(34.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(rgb(c.soft))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon_el("people", 16., c.accent))
+                        .into_any_element(),
+                    None => avatar(&initials(&name), 34., name.len(), c).into_any_element(),
+                };
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("contact-{i}")))
+                        .debug_selector(move || format!("contact-{i}"))
+                        .role(Role::ListItem)
+                        .aria_label(format!("{name}, {}", card.emails.join(", ")))
+                        .aria_selected(on)
+                        .aria_position_in_set(i + 1)
+                        .aria_size_of_set(total)
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                        .px_3()
+                        .py(px(8.))
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(rgb(c.soft)))
+                        .when(!on, |d| d.hover(move |s| s.bg(rgb(c.surface))))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(mark)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .text_size(c.ts(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(name),
+                                )
+                                .when(!detail.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(c.ts(11.5))
+                                            .text_color(rgb(c.muted))
+                                            .truncate()
+                                            .child(detail),
+                                    )
+                                }),
+                        )
+                        // More addresses than the one shown.
+                        .when(more > 0, |d| {
+                            d.child(
+                                div()
+                                    .px(px(6.))
+                                    .rounded_full()
+                                    .bg(rgb(c.soft))
+                                    .text_size(c.ts(11.))
+                                    .text_color(rgb(c.muted))
+                                    .child(format!("+{more}")),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.handle(Action::EditContact(uid.clone()), w, cx)
+                        })),
+                );
+            }
+            list
         };
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(self.section(t!("contacts-people"))))
-                    .when(self.contact_editing.is_none(), |d| {
-                        d.child(self.button(
-                            "contact-new",
-                            t!("contacts-new-contact-2"),
-                            "plus",
-                            Action::NewContact,
-                            false,
-                            cx,
-                        ))
-                    }),
-            )
-            .children(editor)
-            .when(cards.len() > 8, |d| {
-                d.child(div().id("contact-filter").max_w(px(320.)).child(field(
-                    Input::new(&self.contact_filter),
-                    c,
-                    false,
-                )))
-            })
+            .children(search)
             .child(list)
             .when(total > 200, |d| {
                 d.child(
                     div()
+                        .px_1()
                         .text_size(c.ts(11.5))
                         .text_color(rgb(c.muted))
                         .child(t!("contacts-showing-200-of-type-to-narrow", total = total)),
@@ -1132,4 +1606,33 @@ fn photo_image(bytes: &[u8]) -> Option<std::sync::Arc<gpui::Image>> {
         format,
         bytes.to_vec(),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn social_profiles_read_as_written() {
+        assert_eq!(
+            read_social(" Mastodon: @ana@example.social "),
+            Some(("Mastodon".into(), "@ana@example.social".into()))
+        );
+        assert_eq!(
+            read_social("https://example.social/@ana"),
+            Some((String::new(), "https://example.social/@ana".into()))
+        );
+        assert_eq!(
+            read_social("xmpp:ana@example.org"),
+            Some((String::new(), "xmpp:ana@example.org".into()))
+        );
+        assert_eq!(read_social("  "), None);
+        for (service, profile) in [("GitHub", "ana"), ("", "https://example.org/ana")] {
+            assert_eq!(
+                read_social(&write_social(service, profile)),
+                Some((service.into(), profile.into()))
+            );
+        }
+    }
 }

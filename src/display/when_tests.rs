@@ -150,3 +150,87 @@ fn the_date_model_loads_at_launch_and_deleting_it_turns_its_feature_off(cx: &mut
     });
     assert!(!local_ai::models_dir(&store).exists());
 }
+
+/// Tasks' Due fields read words with the model and say under the field
+/// what they were read as; days (a vacation reply's, a repeat's last) read
+/// words too. A task's due date is read on this computer's clock, never in
+/// the zone last chosen for an event.
+#[gpui::test]
+fn every_date_field_reads_words_with_the_model(cx: &mut TestAppContext) {
+    use chrono::{Datelike, TimeZone, Timelike};
+    let store = mailbox();
+    install_when(&store);
+    store
+        .set_preference(local_ai::ENABLED_PREFERENCE, "true")
+        .unwrap();
+    store
+        .set_preference(local_ai::WHEN_PREFERENCE, "true")
+        .unwrap();
+    // Somewhere to keep tasks (out of reach: nothing is read), so the
+    // Tasks view offers to add one.
+    store
+        .set_preference(
+            "calendar_server",
+            r#"{"url":"http://127.0.0.1:9","user":"ana"}"#,
+        )
+        .unwrap();
+    store
+        .set_preference(
+            "calendars",
+            r#"[{"href":"http://127.0.0.1:9/cal/","name":"Home","writable":true}]"#,
+        )
+        .unwrap();
+    let (view, cx) = open(store, cx);
+    view.update(cx, |this, _| {
+        // An event was last edited in a zone far from this computer's.
+        this.event_zone_chosen = Some(chrono_tz::Pacific::Kiritimati);
+    });
+    let tomorrow = chrono::Local::now().date_naive() + chrono::Days::new(1);
+    let five = chrono::Local
+        .from_local_datetime(&tomorrow.and_hms_opt(17, 0, 0).unwrap())
+        .earliest()
+        .unwrap()
+        .timestamp();
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.read_when_in("tomorrow at 5pm", None).map(|(t, ..)| t),
+            Some(five),
+            "a task's due date, on this computer's clock"
+        );
+        let friday = this.read_day("next friday").expect("a day");
+        assert_eq!(friday.weekday(), chrono::Weekday::Fri);
+        assert!(friday > chrono::Local::now().date_naive());
+        // The written format still comes first, as a date.
+        assert_eq!(
+            this.read_day("2027-06-30"),
+            chrono::NaiveDate::from_ymd_opt(2027, 6, 30)
+        );
+        assert_eq!(this.read_day("not a day at all"), None);
+    });
+    // The Tasks view's quick Due field says what it read.
+    act(
+        &view,
+        Action::Calendar(calendar_views::CalAction::Open(
+            calendar_views::AppView::Tasks,
+        )),
+        cx,
+    );
+    view.update_in(cx, |this, w, cx| {
+        let due = this.tasks.quick_due.clone();
+        due.update(cx, |s, cx| s.set_text("tomorrow at 5pm", w, cx));
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("tasks-quick-due-hint").is_some());
+    // The written format needs no saying.
+    view.update_in(cx, |this, w, cx| {
+        let due = this.tasks.quick_due.clone();
+        due.update(cx, |s, cx| s.set_text("2027-06-30", w, cx));
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("tasks-quick-due-hint").is_none());
+    let read = view.read_with(cx, |this, _| this.read_when_in("tomorrow at 5pm", None));
+    let at = chrono::DateTime::from_timestamp(read.unwrap().0, 0)
+        .unwrap()
+        .with_timezone(&chrono::Local);
+    assert_eq!((at.date_naive(), at.hour()), (tomorrow, 17));
+}

@@ -1893,3 +1893,141 @@ fn a_phones_month_is_days_a_fingertip_can_open(cx: &mut TestAppContext) {
         assert_eq!(this.cal.anchor, today);
     });
 }
+
+/// Add Account's services fit a tall phone or an open folding phone
+/// without scrolling into nothing, and a shorter screen scrolls just far
+/// enough to show the last of them.
+#[gpui::test]
+fn add_account_scrolls_only_as_far_as_its_services(cx: &mut TestAppContext) {
+    for (size_, fits) in [
+        ((411., 960.), true),
+        ((882., 840.), true),
+        ((904., 832.), true),
+        ((390., 844.), false),
+    ] {
+        let (view, cx) = phone(size_, cx);
+        act(&view, Action::Connect, cx);
+        settle(cx);
+        let max = view.read_with(cx, |this, _| this.modal_scroll.max_offset().y);
+        let body = view.read_with(cx, |this, _| this.modal_scroll.bounds());
+        let last = bounds(cx, "service-Other");
+        // The content's padding below the last link.
+        let overflow = (last.bottom() + px(16.) - body.bottom()).max(px(0.));
+        assert!(
+            (max - overflow).abs() <= px(1.),
+            "{size_:?}: scrolls {max:?} for {overflow:?} of content below"
+        );
+        if fits {
+            assert_eq!(max, px(0.), "{size_:?}: everything fits");
+        }
+    }
+}
+
+/// Settings' list keeps every mailbox above About: the rows' card used to
+/// shrink in the scrolling list and cut its last rows off.
+#[gpui::test]
+fn settings_lists_every_mailbox_above_about(cx: &mut TestAppContext) {
+    for size_ in [PHONE, TABLET] {
+        let (view, cx) = phone(size_, cx);
+        act(&view, Action::Settings, cx);
+        if size_ == PHONE {
+            view.update(cx, |this, _| this.mobile.settings_page = false);
+        }
+        settle(cx);
+        let ids = view.read_with(cx, |this, _| {
+            this.accounts
+                .iter()
+                .map(|a| a.id.clone())
+                .collect::<Vec<_>>()
+        });
+        let about = bounds(cx, "mobile-settings-about");
+        let add = bounds(cx, "mobile-settings-add-account");
+        assert!(
+            add.bottom() <= about.top(),
+            "{size_:?}: {add:?} runs into {about:?}"
+        );
+        assert!(
+            add.size.height >= px(TOUCH),
+            "{size_:?}: Add Account is cut: {add:?}"
+        );
+        for id in ids {
+            let name: &'static str =
+                Box::leak(format!("mobile-settings-account-{id}").into_boxed_str());
+            let row = bounds(cx, name);
+            assert!(
+                row.size.height >= px(TOUCH),
+                "{size_:?}: {name} is cut: {row:?}"
+            );
+            assert!(row.bottom() <= add.top() + px(1.));
+        }
+    }
+}
+
+/// Settings opening beside its list on a wide screen brings the list in
+/// from the leading edge and the page from the trailing one, rather than
+/// sliding the whole screen in from the right.
+#[gpui::test]
+fn settings_beside_its_list_comes_in_from_both_sides(cx: &mut TestAppContext) {
+    let (view, cx) = phone(TABLET, cx);
+    view.update_in(cx, |this, w, cx| this.mobile_push(Action::Settings, w, cx));
+    frame(cx);
+    assert_eq!(screen(&view, cx), Screen::Settings);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.mobile_pane_slide(), Some(Some(SplitPane::Both)));
+    });
+    // Partway: the screen stays put, the list is still coming from the left.
+    cx.executor().advance_clock(PUSH / 4);
+    frame(cx);
+    assert_eq!(
+        cx.debug_bounds("mobile-screen").map(|b| b.origin),
+        Some(point(px(0.), px(0.))),
+        "the whole screen moved"
+    );
+    let list = cx.debug_bounds("mobile-settings-list").expect("the list");
+    assert!(
+        list.left() < px(0.),
+        "the list comes from the left: {list:?}"
+    );
+    settle(cx);
+    let list = bounds(cx, "mobile-settings-list");
+    assert!(list.left() >= px(0.));
+    // Another page moves only the page's column.
+    act(&view, Action::SettingsPage(Page::Reading), cx);
+    view.update(cx, |this, cx| this.mobile_pushed(cx));
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.mobile_pane_slide(), Some(Some(SplitPane::Reader)));
+    });
+}
+
+/// Beside the list on an open folding phone, the reader's controls row
+/// shows icons where its labels don't fit, and stays inside the reader.
+#[gpui::test]
+fn email_controls_fit_beside_the_list_on_a_folding_phone(cx: &mut TestAppContext) {
+    for size_ in [(904., 832.), (1024., 768.), (1366., 1024.)] {
+        let (view, cx) = phone(size_, cx);
+        let id = first_message(&view, cx);
+        act(&view, Action::Select(id.clone()), cx);
+        view.update(cx, |this, cx| {
+            // An HTML email, so every control shows.
+            if let Some(m) = this.messages.iter_mut().find(|m| m.id == id) {
+                m.html = Some("<p>Hello</p>".into());
+            }
+            cx.notify();
+        });
+        settle(cx);
+        let reader = bounds(cx, "mobile-reader");
+        let remote = bounds(cx, "toggle-email-remote");
+        assert!(
+            remote.right() <= reader.right() + px(0.5),
+            "{size_:?}: remote images at {remote:?} past the reader {reader:?}"
+        );
+        let plain = bounds(cx, "show-plain");
+        let labelled = plain.size.width > px(TOUCH);
+        if size_.0 < 1000. {
+            assert!(!labelled, "{size_:?}: labels don't fit beside the list");
+        } else if size_.0 > 1300. {
+            assert!(labelled, "{size_:?}: a wide tablet keeps the labels");
+        }
+    }
+}

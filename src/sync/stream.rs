@@ -219,7 +219,9 @@ impl Framer {
     fn end_line(&mut self) {
         let line = std::mem::take(&mut self.line);
         if !self.continuing {
-            self.held = rewritten_name(&line).map(|name| (name, Vec::new()));
+            self.held = rewritten_name(&line)
+                .or_else(|| annotated_fetch(&line).then(|| ANNOTATED.to_owned()))
+                .map(|name| (name, Vec::new()));
         }
         // Only untagged responses have literals (RFC 9051 §7); a tagged
         // reply's or a continuation's text is text.
@@ -307,7 +309,13 @@ fn quotable(data: &[u8]) -> bool {
 }
 /// A held response, with its literals as quoted strings; or, where one
 /// can't be, a line saying so (`UNREADABLE`).
-fn rewrite(name: &str, pieces: Vec<Piece>) -> Vec<u8> {
+fn rewrite(name: &str, mut pieces: Vec<Piece>) -> Vec<u8> {
+    if name == "METADATA" {
+        vendor_entries(&mut pieces);
+    }
+    if name == ANNOTATED {
+        return rewrite_annotated(pieces);
+    }
     let mut out = Vec::new();
     for piece in pieces {
         match piece {
@@ -345,6 +353,226 @@ fn rewrite(name: &str, pieces: Vec<Piece>) -> Vec<u8> {
     }
     out
 }
+/// A FETCH reply with message annotations (ANNOTATE, RFC 5257 §4.4),
+/// which the vendored imap-proto can't parse (it fails the whole command):
+/// held, and handed on as `rewrite_annotated` writes it.
+const ANNOTATED: &str = "FETCH ANNOTATION";
+
+/// The word a FETCH reply with annotations is handed on under: one the
+/// parser keeps as text (`resp_other`), and nothing else is read from
+/// while a message's annotations are asked for.
+pub(crate) const ANNOTATED_REPLY: &str = "URLFETCH PICACHO-ANNOTATED";
+
+/// The start of a value `rewrite_annotated` couldn't quote, base64 after.
+pub(crate) const ANNOTATION_BASE64: &str = "\u{1}b64:";
+
+/// Whether `line` begins a FETCH reply (`* n FETCH (`) with annotations.
+fn annotated_fetch(line: &[u8]) -> bool {
+    let Some(rest) = line.strip_prefix(b"* ") else {
+        return false;
+    };
+    let mut words = rest.splitn(3, |b| *b == b' ');
+    let (Some(n), Some(fetch)) = (words.next(), words.next()) else {
+        return false;
+    };
+    if n.is_empty() || !n.iter().all(u8::is_ascii_digit) || !fetch.eq_ignore_ascii_case(b"FETCH") {
+        return false;
+    }
+    // An item named ANNOTATION in the FETCH's own list (depth 1), outside
+    // quoted strings: not words in a subject or an address.
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < line.len() {
+        match line[i] {
+            b'"' => {
+                i += 1;
+                while i < line.len() && line[i] != b'"' {
+                    if line[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ if depth == 1
+                && matches!(line.get(i.wrapping_sub(1)), Some(b' ' | b'('))
+                && line
+                    .get(i..i + 12)
+                    .is_some_and(|w| w.eq_ignore_ascii_case(b"ANNOTATION (")) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A FETCH reply with annotations as one line the parser keeps as text:
+/// `* URLFETCH PICACHO-ANNOTATED n (…)`, its literals as quoted strings;
+/// one with a line break (a note of several lines) as base64 after
+/// `ANNOTATION_BASE64`, for `fetch_annotations` to read.
+fn rewrite_annotated(pieces: Vec<Piece>) -> Vec<u8> {
+    use base64::Engine as _;
+    let mut out = Vec::new();
+    for piece in pieces {
+        match piece {
+            Piece::Text(t) => out.extend(t),
+            Piece::Literal(_, data) if quotable(&data) => {
+                out.push(b'"');
+                for b in data {
+                    if matches!(b, b'"' | b'\\') {
+                        out.push(b'\\');
+                    }
+                    out.push(b);
+                }
+                out.push(b'"');
+            }
+            Piece::Literal(_, data) => {
+                out.push(b'"');
+                out.extend(ANNOTATION_BASE64.as_bytes());
+                out.extend(
+                    base64::engine::general_purpose::STANDARD
+                        .encode(data)
+                        .into_bytes(),
+                );
+                out.push(b'"');
+            }
+        }
+    }
+    // "* n FETCH " becomes "* URLFETCH PICACHO-ANNOTATED n ".
+    let Some(rest) = out.strip_prefix(b"* ") else {
+        return out;
+    };
+    let mut words = rest.splitn(3, |b| *b == b' ');
+    let (Some(n), Some(_), Some(tail)) = (words.next(), words.next(), words.next()) else {
+        return out;
+    };
+    let mut line = format!("* {ANNOTATED_REPLY} ").into_bytes();
+    line.extend_from_slice(n);
+    line.push(b' ');
+    line.extend_from_slice(tail);
+    line
+}
+
+/// Where the vendored imap-proto's METADATA parser is given entries it
+/// doesn't know: it takes only `/shared/admin`, `…/comment` and
+/// `…/vendor/…` (the names RFC 5464 §3.2 itself defines), and fails the
+/// whole command on others, such as IMAPSIEVE's `/shared/imapsieve/script`
+/// (RFC 6785 §3.1) or FILTERS' `/private/filters/values/…` (RFC 5466
+/// §3.1). Those are written under this vendor name, and `metadata_entry`
+/// gives back their own.
+const ENTRY_VENDOR: &str = "/vendor/x-picacho-entry";
+
+/// An annotation's entry name as the server wrote it: undoes the renaming
+/// of `vendor_entries`.
+pub(crate) fn metadata_entry(entry: &str) -> String {
+    for scope in ["/shared", "/private"] {
+        if let Some(rest) = entry
+            .get(..scope.len())
+            .filter(|s| s.eq_ignore_ascii_case(scope))
+            .and_then(|_| entry[scope.len()..].strip_prefix(ENTRY_VENDOR))
+        {
+            return format!("{}{rest}", &entry[..scope.len()]);
+        }
+    }
+    entry.to_owned()
+}
+
+/// Whether imap-proto's METADATA parser takes `entry` as it is.
+fn known_entry(entry: &[u8]) -> bool {
+    let lower = entry.to_ascii_lowercase();
+    let after = |scope: &[u8]| lower.strip_prefix(scope);
+    let named = |rest: &[u8], name: &[u8]| {
+        rest.strip_prefix(name)
+            .is_some_and(|r| r.is_empty() || r.starts_with(b"/"))
+    };
+    match (after(b"/shared"), after(b"/private")) {
+        (Some(rest), _) => {
+            named(rest, b"/admin") || named(rest, b"/comment") || rest.starts_with(b"/vendor/")
+        }
+        (_, Some(rest)) => named(rest, b"/comment") || rest.starts_with(b"/vendor/"),
+        _ => true,
+    }
+}
+
+/// A METADATA reply's entries that imap-proto wouldn't take, renamed
+/// under `ENTRY_VENDOR`: the words outside quoted strings after the
+/// mailbox's name that begin `/shared/` or `/private/`. Values are quoted
+/// strings or literals, so they are left as they are.
+fn vendor_entries(pieces: &mut [Piece]) {
+    // Past "* METADATA " and the mailbox (a word, a quoted string, or the
+    // first literal).
+    let mut past_mailbox = false;
+    for piece in pieces.iter_mut() {
+        let Piece::Text(text) = piece else {
+            past_mailbox = true;
+            continue;
+        };
+        let mut out = Vec::with_capacity(text.len() + 32);
+        let mut i = 0;
+        let mut words = 0;
+        if !past_mailbox {
+            // "* METADATA " itself.
+            while i < text.len() && words < 2 {
+                if text[i] == b' ' {
+                    words += 1;
+                }
+                out.push(text[i]);
+                i += 1;
+            }
+        }
+        while i < text.len() {
+            let b = text[i];
+            if b == b'"' {
+                // A quoted string, escapes and all.
+                out.push(b);
+                i += 1;
+                while i < text.len() {
+                    let c = text[i];
+                    out.push(c);
+                    i += 1;
+                    if c == b'\\' && i < text.len() {
+                        out.push(text[i]);
+                        i += 1;
+                    } else if c == b'"' {
+                        break;
+                    }
+                }
+                past_mailbox = true;
+                continue;
+            }
+            if matches!(b, b' ' | b'(' | b')' | b'\r' | b'\n') {
+                out.push(b);
+                i += 1;
+                continue;
+            }
+            let end = text[i..]
+                .iter()
+                .position(|c| matches!(c, b' ' | b'(' | b')' | b'\r' | b'\n' | b'"'))
+                .map_or(text.len(), |n| i + n);
+            let word = &text[i..end];
+            if past_mailbox && !known_entry(word) {
+                let scope = if word.len() >= 7 && word[..7].eq_ignore_ascii_case(b"/shared") {
+                    7
+                } else {
+                    8
+                };
+                out.extend_from_slice(&word[..scope]);
+                out.extend_from_slice(ENTRY_VENDOR.as_bytes());
+                out.extend_from_slice(&word[scope..]);
+            } else {
+                out.extend_from_slice(word);
+            }
+            past_mailbox = true;
+            i = end;
+        }
+        *text = out;
+    }
+}
+
 fn needs_escape(data: &[u8]) -> bool {
     data.iter().any(|b| matches!(b, b'"' | b'\\'))
 }
@@ -775,6 +1003,57 @@ mod tests {
         assert_eq!(text.matches("\r\n").count(), 2, "{text}");
         let bytes = framed(b"* ID ({2}\r\n\xff\xfe NIL)\r\n", 1);
         assert!(bytes.starts_with(b"* NO [PICACHO-UNREADABLE ID]"));
+    }
+    /// RFC 5257 §4.4: a FETCH reply with annotations, which the parser
+    /// can't read, is handed on as text, a note of several lines as base64;
+    /// one only mentioning the word is a FETCH reply as before.
+    #[test]
+    fn annotation_replies_are_handed_on_as_text() {
+        let sent = b"* 3 FETCH (UID 7 ANNOTATION (/comment (\"value.priv\" {9}\r\nCall\r\nBo! \"value.shared\" {3}\r\nabc)))\r\na1 OK done\r\n";
+        for step in [1, 4, sent.len()] {
+            let text = String::from_utf8(framed(sent, step)).unwrap();
+            assert_eq!(
+                text,
+                "* URLFETCH PICACHO-ANNOTATED 3 (UID 7 ANNOTATION (/comment (\"value.priv\" \"\u{1}b64:Q2FsbA0KQm8h\" \"value.shared\" \"abc\")))\r\na1 OK done\r\n",
+                "step {step}"
+            );
+            let parsed = crate::sync::imap::responses(text.as_bytes()).unwrap();
+            assert!(matches!(parsed[0], imap_proto::Response::Other(_)));
+        }
+        let mentioned = b"* 3 FETCH (UID 7 ENVELOPE (NIL \"ANNOTATION (draft)\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n";
+        assert_eq!(framed(mentioned, 5), mentioned);
+    }
+    /// The METADATA entries the parser doesn't know (IMAPSIEVE's, FILTERS')
+    /// are renamed for it, and named back as the server wrote them.
+    #[test]
+    fn unknown_metadata_entries_are_renamed_and_named_back() {
+        let sent = b"* METADATA \"/shared/odd\" (/shared/imapsieve/script \"/shared/x y\" /shared/comment {3}\r\na\"b /private/filters/values/inv NIL)\r\n";
+        let text = String::from_utf8(framed(sent, 3)).unwrap();
+        assert_eq!(
+            text,
+            "* METADATA \"/shared/odd\" (/shared/vendor/x-picacho-entry/imapsieve/script \"/shared/x y\" /shared/comment {3}\r\na\"b /private/vendor/x-picacho-entry/filters/values/inv NIL)\r\n"
+        );
+        let parsed = crate::sync::imap::responses(text.as_bytes()).unwrap();
+        let imap_proto::Response::MailboxData(imap_proto::MailboxDatum::MetadataSolicited {
+            values,
+            ..
+        }) = &parsed[0]
+        else {
+            panic!("{parsed:?}");
+        };
+        let named: Vec<String> = values.iter().map(|m| metadata_entry(&m.entry)).collect();
+        assert_eq!(
+            named,
+            [
+                "/shared/imapsieve/script",
+                "/shared/comment",
+                "/private/filters/values/inv"
+            ]
+        );
+        assert_eq!(
+            metadata_entry("/shared/vendor/other/x"),
+            "/shared/vendor/other/x"
+        );
     }
     /// Everything else passes byte for byte, and literals' contents are
     /// never taken for responses (RFC 9051 §4.3).

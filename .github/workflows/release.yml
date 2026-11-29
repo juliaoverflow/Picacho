@@ -228,11 +228,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
+      # The crates (.flatpak-builder/ccache/picacho, see the manifest; Rust
+      # is the SDK's extension), saved again when Cargo.lock or the manifest
+      # changes (a cache found under its exact key isn't saved again). What
+      # cargo built is left out: several GB for each architecture, it would
+      # push the other jobs' caches out of the repository's 10 GB.
       - uses: actions/cache@v4
         with:
-          path: .flatpak-builder
-          key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/tech.pinal.picacho.yml') }}
-          restore-keys: flatpak-builder-${{ matrix.arch }}-
+          path: |
+            .flatpak-builder
+            !.flatpak-builder/ccache/picacho/target
+            !.flatpak-builder/build
+          key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/tech.pinal.picacho.yml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/tech.pinal.picacho.yml') }}-
+            flatpak-builder-${{ matrix.arch }}-
       - name: Build
         run: |
           branch=${{ needs.prepare.outputs.branch }}

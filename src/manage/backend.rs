@@ -74,6 +74,9 @@ mod gmail;
 mod graph;
 #[path = "jmap.rs"]
 mod jmap;
+/// JMAP push subscriptions through the platform's push distributor.
+#[path = "jmap_push.rs"]
+pub mod jmap_push;
 pub use crate::sync::fido::{Method as KeyMethod, NeedsPin, Prompt as KeyPrompt};
 pub use extras::ServerNotes;
 pub use jmap::HeldSubmission;
@@ -783,8 +786,10 @@ impl Backend {
             !cancel.load(Ordering::Relaxed),
             t!("manage-backend-sign-in-cancelled")
         );
-        // A replaced sign-in must not keep using the old session.
-        self.disconnect(&account.id);
+        // A replaced sign-in must not keep using the old session: the open
+        // connection signs in again where the server can (RFC 8437), else
+        // it's closed.
+        self.sign_in_again(&account, &secret.password);
         self.save_credentials(&account.id, &secret)?;
         self.store.save_account(&account)?;
         Ok(account)
@@ -1978,11 +1983,7 @@ impl Backend {
                 if new == old {
                     Vec::new()
                 } else {
-                    uid_fetch_rows(
-                        &mut c.session,
-                        "1:*",
-                        &format!("{items} (CHANGEDSINCE {old})"),
-                    )?
+                    c.fetch_rows("1:*", &format!("{items} (CHANGEDSINCE {old})"))?
                 }
             }
             _ => {
@@ -1996,7 +1997,7 @@ impl Backend {
                 if newest.is_empty() {
                     Vec::new()
                 } else {
-                    uid_fetch_rows(&mut c.session, &uid_ranges(&newest), items)?
+                    c.fetch_rows(&uid_ranges(&newest), items)?
                 }
             }
         };
@@ -2464,7 +2465,7 @@ impl Backend {
             newest.iter().partition(|uid| cached.contains_key(uid));
         let mut result = self.list_uids(c, a, folder, remote, validity, &unknown)?;
         let gmail = c.extensions()?.gmail;
-        for chunk in known.chunks(500) {
+        for chunk in known.chunks(c.batch(500, false)) {
             for row in uid_fetch_rows(&mut c.session, &uid_ranges(chunk), flag_items(gmail))? {
                 // Unsolicited updates for other messages are not part of this.
                 if !chunk.contains(&row.uid) || row.flags.is_none() {
@@ -3186,6 +3187,12 @@ impl Backend {
         let raw = self.store.raw(&m.id).ok()??;
         Some(crate::sync::dsn::parse(&raw))
     }
+    /// What an SMTP TLS report (TLS-RPT, RFC 8460) in `m` says, once its
+    /// source is downloaded; `None` otherwise or where it isn't one.
+    pub fn tls_report(&self, m: &Mail) -> Option<crate::sync::tls_rpt::TlsReport> {
+        let raw = self.store.raw(&m.id).ok()??;
+        crate::sync::tls_rpt::parse(&raw)
+    }
     pub fn read(&self, a: &Account, m: &Mail) -> Result<Mail> {
         // Already downloaded: there is nothing to ask the server, so don't
         // wait for the account's connection, which a sync or a background
@@ -3675,7 +3682,7 @@ impl Backend {
                     "te",
                     t!("manage-backend-delete-messages"),
                 )?;
-                for chunk in uids.chunks(200) {
+                for chunk in uids.chunks(c.batch(200, false)) {
                     c.erase(chunk)?;
                     if let Some(mut state) =
                         self.store.mailbox_state(&a.id, &first.remote_folder)?
@@ -3743,7 +3750,7 @@ impl Backend {
             c.select(&remote)?;
             c.require_rights(&remote, "te", t!("manage-backend-delete-messages"))?;
             let uids: Vec<u32> = c.uid_search("ALL")?.into_iter().collect();
-            for chunk in uids.chunks(500) {
+            for chunk in uids.chunks(c.batch(500, false)) {
                 c.erase(chunk)?;
             }
             // The folder is empty; its cached mail and state go too.
@@ -4123,7 +4130,12 @@ impl Backend {
             }
             // Gmail learns from the move into or out of Spam itself.
             .filter(|_| selected.keywords && !gmail);
-            for chunk in uids.chunks(200) {
+            // RFC 9738: no more in one command than the server takes (a
+            // copy, where moves are copies, by SAVELIMIT).
+            let saving =
+                !c.extensions()?.moves && matches!(change, Change::Move(_) | Change::MoveTo(_));
+            let batch = c.batch(200, saving);
+            for chunk in uids.chunks(batch) {
                 let set = uid_set(chunk);
                 let mut moved_to: Option<(u32, Vec<(u32, u32)>)> = None;
                 if let Some((add, remove)) = training {
@@ -4572,6 +4584,19 @@ impl Backend {
             let _ = self.store.save_draft(&d);
         }
     }
+    /// Each recipient of `d` with when mail was first heard from their
+    /// address in `a` (RRVS, RFC 7293: the mailbox was theirs since then).
+    fn recipients_known_since(&self, a: &Account, d: &Draft) -> Vec<(String, i64)> {
+        let mut out = Vec::new();
+        for list in [&d.to, &d.cc, &d.bcc] {
+            for (_, address) in crate::sync::smtp::recipients(list).unwrap_or_default() {
+                if let Ok(Some(t)) = self.store.first_heard_from(&a.id, &address) {
+                    out.push((address, t));
+                }
+            }
+        }
+        out
+    }
     pub fn send(&self, a: &Account, d: &Draft) -> Result<()> {
         self.send_noting(a, d).map(|_| ())
     }
@@ -4805,7 +4830,11 @@ impl Backend {
             );
         }
         crate::manage::forwarding::verify_alias(self, d)?;
-        let routed = crate::manage::forwarding::route(self, d)?;
+        let mut routed = crate::manage::forwarding::route(self, d)?;
+        // RFC 7293: since when each recipient's address is known to be
+        // theirs (kept as mail arrives, so cheap to ask), for an outgoing
+        // server that checks; only one that says RRVS is told.
+        routed.valid_since = self.recipients_known_since(a, &routed);
         let d = &routed;
         // Encrypting: look up keys not yet known for its recipients first,
         // and note those whose key nobody checked.
@@ -4885,6 +4914,9 @@ impl Backend {
                 crate::sync::smtp::Delivered {
                     raw,
                     receipts_unsupported: a.delivery_receipts && !receipts,
+                    tracking: Vec::new(),
+                    etrn: false,
+                    atrn: false,
                 }
             } else {
                 let message = crate::sync::smtp::build(a, d, false)?;
@@ -4957,6 +4989,9 @@ impl Backend {
                 crate::sync::smtp::Delivered {
                     raw,
                     receipts_unsupported: a.delivery_receipts && !receipts,
+                    tracking: Vec::new(),
+                    etrn: false,
+                    atrn: false,
                 }
             }
         } else {
@@ -4981,6 +5016,13 @@ impl Backend {
                 }
             }
         };
+        // RFC 1985, RFC 2645: what the server offers for relayed mail,
+        // for Settings.
+        self.note_relay_offer(a, delivered.etrn, delivered.atrn);
+        // RFC 3885: the tracking secret, for a later tracking query (MTQP).
+        if !delivered.tracking.is_empty() {
+            self.note_tracking(a, &message_id_of(&delivered.raw), &delivered.tracking);
+        }
         let sent_raw = delivered.raw;
         let mut notes = Vec::new();
         if !unchecked.is_empty() {
@@ -6151,7 +6193,7 @@ fn burl_allowed(d: &Draft) -> bool {
     crate::sync::smtp::recipients(&d.bcc).is_ok_and(|bcc| bcc.is_empty())
 }
 /// A message's Message-ID header, or empty.
-fn message_id_of(raw: &[u8]) -> String {
+pub(super) fn message_id_of(raw: &[u8]) -> String {
     use mailparse::MailHeaderMap;
     mailparse::parse_headers(raw)
         .ok()

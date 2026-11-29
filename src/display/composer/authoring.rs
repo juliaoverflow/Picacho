@@ -1508,6 +1508,7 @@ impl Composer {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("composer-mail-merge")),
@@ -1651,7 +1652,7 @@ impl Composer {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(div().flex_1().text_color(rgb(c.muted)).child(t!(
+                            .child(div().flex_1().min_w_0().text_color(rgb(c.muted)).child(t!(
                                 "composer-merge-preview",
                                 current = shown + 1,
                                 count = drafts.len()

@@ -122,3 +122,12 @@ calendar-views-day-with-events = { $count ->
         [one] { $day }, 1 event
        *[other] { $day }, { $count } events
     }
+
+## The calendar's toolbar and agenda.
+
+calendar-views-previous = Previous
+calendar-views-next = Next
+calendar-views-tomorrow = Tomorrow
+calendar-views-calendar-settings = Calendar settings
+calendar-views-done = Done
+calendar-views-connect-a-calendar = Connect a calendar

@@ -5,6 +5,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::time::Duration;
 
+mod acl;
+mod bind;
+pub use acl::{Access, AcePrincipal, FoundPrincipal};
+
 pub const DAV: &str = "DAV:";
 pub const CARDDAV: &str = "urn:ietf:params:xml:ns:carddav";
 pub const CALDAV: &str = "urn:ietf:params:xml:ns:caldav";
@@ -45,6 +49,15 @@ pub struct Collection {
     pub vcard_versions: Vec<String>,
     /// A calendar's limits (RFC 4791 §5.2.4–§5.2.9), where it says.
     pub limits: CalendarLimits,
+    /// Where new members may be POSTed for the server to name them (RFC
+    /// 5995 `add-member`), where it says.
+    pub add_member: Option<url::Url>,
+    /// A calendar's time zone by name (RFC 7809 §5.2
+    /// `calendar-timezone-id`), where it says.
+    pub timezone_id: String,
+    /// An address book's media types (`supported-address-data`, RFC 6352
+    /// §6.2.2), as `text/vcard 3.0`, `application/vcard+json 4.0`.
+    pub address_types: Vec<String>,
 }
 
 /// What a calendar collection takes (RFC 4791 §5.2.4–§5.2.9); each
@@ -66,6 +79,10 @@ pub struct CalendarLimits {
     /// `max-attendees-per-instance` (§5.2.9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_attendees: Option<u64>,
+    /// RFC 7529 §10.1 `supported-rscale-set`: the calendar systems its
+    /// repeats may use, uppercase; empty where it doesn't say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rscales: Vec<String>,
 }
 impl CalendarLimits {
     /// Whether the calendar takes iCalendar 2.0 (RFC 4791 §5.2.4: the
@@ -503,7 +520,32 @@ fn namespace_of(name: &str) -> Option<&'static str> {
         | "lockdiscovery"
         | "activelock"
         | "locktoken"
-        | "supportedlock" => DAV,
+        | "supportedlock"
+        // RFC 5995 §3.2.
+        | "add-member"
+        // RFC 3744 §5, §9.
+        | "acl"
+        | "ace"
+        | "principal"
+        | "grant"
+        | "deny"
+        | "invert"
+        | "authenticated"
+        | "unauthenticated"
+        | "protected"
+        | "inherited"
+        | "principal-collection-set"
+        | "principal-URL"
+        | "acl-restrictions"
+        | "supported-privilege-set"
+        | "supported-privilege"
+        | "group-member-set"
+        | "group-membership"
+        // RFC 5842 §3.1.
+        | "resource-id"
+        | "parent-set"
+        | "parent"
+        | "segment" => DAV,
         "calendar"
         | "calendar-data"
         | "calendar-home-set"
@@ -525,7 +567,16 @@ fn namespace_of(name: &str) -> Option<&'static str> {
         | "recipient"
         | "request-status"
         | "calendar-user-address-set"
-        | "schedule-default-calendar-URL" => CALDAV,
+        | "schedule-default-calendar-URL"
+        // RFC 7809 §5, RFC 7953 §7.2.4.
+        | "timezone-service-set"
+        | "calendar-timezone-id"
+        | "calendar-availability"
+        | "calendar-user-type"
+        | "read-free-busy"
+        // RFC 7529 §10.1.
+        | "supported-rscale-set"
+        | "supported-rscale" => CALDAV,
         "addressbook"
         | "address-data"
         | "addressbook-home-set"
@@ -853,15 +904,35 @@ impl Client {
     }
 
     fn xml(&self, method: &str, url: &url::Url, depth: &str, body: &str) -> Result<String> {
-        body_text(self.send(
-            method,
-            url,
-            &[
-                ("Depth", depth),
-                ("Content-Type", "application/xml; charset=utf-8"),
-            ],
-            body.to_owned(),
-        )?)
+        let mut headers = vec![
+            ("Depth", depth),
+            ("Content-Type", "application/xml; charset=utf-8"),
+        ];
+        // RFC 8144 §2.1, RFC 7240 §4.2: a PROPFIND's answer without the
+        // properties a resource doesn't have (404 propstats, which are
+        // ignored anyway), and a PROPPATCH's without the ones that were
+        // set. A REPORT's 404s can mean a removed member (sync-collection),
+        // so those are asked for whole.
+        if matches!(method, "PROPFIND" | "PROPPATCH") {
+            headers.push(("Prefer", "return=minimal"));
+        }
+        body_text(self.send(method, url, &headers, body.to_owned())?)
+    }
+    /// As `xml`, with more headers.
+    fn xml_with(
+        &self,
+        method: &str,
+        url: &url::Url,
+        depth: &str,
+        body: &str,
+        more: &[(&str, &str)],
+    ) -> Result<String> {
+        let mut headers = vec![
+            ("Depth", depth),
+            ("Content-Type", "application/xml; charset=utf-8"),
+        ];
+        headers.extend_from_slice(more);
+        body_text(self.send(method, url, &headers, body.to_owned())?)
     }
 
     /// Every href of a property at `url` (Depth 0) as written: for those
@@ -907,7 +978,7 @@ impl Client {
     /// The collections of kind `kind` (`addressbook` or `calendar`) at
     /// `home` (Depth 1), or `home` itself if it is one.
     fn collections(&self, home: &url::Url, kind: &str) -> Result<Vec<Collection>> {
-        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/></d:prop></d:propfind>";
+        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/></d:prop></d:propfind>";
         let text = self.xml("PROPFIND", home, "1", body)?;
         let doc = parse(&text)?;
         let mut out = Vec::new();
@@ -967,6 +1038,18 @@ impl Client {
                 .filter_map(|c| c.attribute("version"))
                 .map(str::to_owned)
                 .collect();
+            let address_types = response
+                .descendants()
+                .filter(|n| is(n, "supported-address-data"))
+                .flat_map(|set| set.children().filter(|c| is(c, "address-data-type")))
+                .map(|c| {
+                    let kind = c.attribute("content-type").unwrap_or("text/vcard");
+                    match c.attribute("version") {
+                        Some(v) => format!("{kind} {v}"),
+                        None => kind.to_owned(),
+                    }
+                })
+                .collect();
             let time = |name: &str| {
                 chrono::NaiveDateTime::parse_from_str(
                     found(name).trim_end_matches('Z'),
@@ -992,6 +1075,14 @@ impl Client {
                 max_time: time("max-date-time"),
                 max_instances: found("max-instances").parse().ok(),
                 max_attendees: found("max-attendees-per-instance").parse().ok(),
+                rscales: response
+                    .descendants()
+                    .filter(|n| is(n, "supported-rscale-set") && !failed_propstat(*n))
+                    .flat_map(|set| set.children().filter(|c| is(c, "supported-rscale")))
+                    .filter_map(|c| c.text())
+                    .map(|t| t.trim().to_ascii_uppercase())
+                    .filter(|t| !t.is_empty())
+                    .collect(),
             };
             out.push(Collection {
                 href: url,
@@ -1004,6 +1095,15 @@ impl Client {
                 max_size: found("max-resource-size").parse().unwrap_or(0),
                 vcard_versions,
                 limits,
+                add_member: response
+                    .descendants()
+                    .find(|n| is(n, "add-member") && !failed_propstat(*n))
+                    .and_then(|n| n.descendants().find(|h| is(h, "href")))
+                    .and_then(|h| h.text())
+                    .and_then(|h| home.join(h.trim()).ok())
+                    .filter(|u| same_site(u, home)),
+                timezone_id: found("calendar-timezone-id"),
+                address_types,
             });
         }
         Ok(out)
@@ -1013,7 +1113,16 @@ impl Client {
     /// or `calendar-query`) with its data element (`address-data` or
     /// `calendar-data`).
     pub fn list(&self, collection: &url::Url, query: &str, data: &str) -> Result<Vec<Resource>> {
-        let text = self.xml("REPORT", collection, "1", query)?;
+        // RFC 7809 §3.1.2: calendar data without the VTIMEZONEs of
+        // standard time zones (Picacho knows the IANA zones itself; others
+        // come from the server's time zone service, `tzdist`). A server
+        // without time zones by reference ignores the header.
+        let more: &[(&str, &str)] = if data == "calendar-data" {
+            &[("CalDAV-Timezones", "F")]
+        } else {
+            &[]
+        };
+        let text = self.xml_with("REPORT", collection, "1", query, more)?;
         let doc = parse(&text)?;
         let mut out = Vec::new();
         for (href, response) in responses(&doc) {
@@ -1126,6 +1235,7 @@ impl Client {
 
     /// Several resources at once by href (`calendar-multiget` or
     /// `addressbook-multiget`), in batches.
+    #[cfg(test)]
     pub fn multiget(
         &self,
         collection: &url::Url,
@@ -1134,6 +1244,21 @@ impl Client {
         data: &str,
         hrefs: &[url::Url],
     ) -> Result<Vec<Resource>> {
+        self.multiget_as(collection, report, namespace, data, "", hrefs)
+    }
+    /// As `multiget`, asking for the data as `content_type` (RFC 4791
+    /// §9.6, RFC 6352 §10.4: `content-type` and `version` on the data
+    /// element); empty for the text form.
+    pub fn multiget_as(
+        &self,
+        collection: &url::Url,
+        report: &str,
+        namespace: &str,
+        data: &str,
+        content_type: &str,
+        hrefs: &[url::Url],
+    ) -> Result<Vec<Resource>> {
+        let element = data_element(data, content_type);
         let mut out = Vec::new();
         for chunk in hrefs.chunks(100) {
             let refs: String = chunk
@@ -1148,7 +1273,7 @@ impl Client {
                 ""
             };
             let body = format!(
-                "<?xml version=\"1.0\"?><c:{report} xmlns:d=\"DAV:\" xmlns:c=\"{namespace}\"><d:prop><d:getetag/>{tag}<c:{data}/></d:prop>{refs}</c:{report}>"
+                "<?xml version=\"1.0\"?><c:{report} xmlns:d=\"DAV:\" xmlns:c=\"{namespace}\"><d:prop><d:getetag/>{tag}{element}</d:prop>{refs}</c:{report}>"
             );
             out.extend(self.list(collection, &body, data)?);
         }
@@ -1294,10 +1419,12 @@ impl Client {
             } else {
                 format!("<a:calendar-color>{}</a:calendar-color>", xml_escape(color))
             };
-            // RFC 4791 §5.2.2: a VCALENDAR holding one VTIMEZONE.
+            // RFC 4791 §5.2.2: a VCALENDAR holding one VTIMEZONE; or, where
+            // the server has time zones by reference, the zone's name.
             let zone = match setup
                 .timezone
                 .as_deref()
+                .filter(|_| !setup.timezone_by_id)
                 .and_then(|z| crate::sync::ical::vtimezone(z, 2020..=2040))
             {
                 Some(tz) => format!(
@@ -1306,7 +1433,13 @@ impl Client {
                         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Pinal Technologies//Picacho//EN\r\n{tz}END:VCALENDAR\r\n"
                     ))
                 ),
-                None => String::new(),
+                None => match setup.timezone.as_deref().filter(|_| setup.timezone_by_id) {
+                    Some(id) => format!(
+                        "<c:calendar-timezone-id>{}</c:calendar-timezone-id>",
+                        xml_escape(id)
+                    ),
+                    None => String::new(),
+                },
             };
             (
                 "MKCALENDAR",
@@ -1356,67 +1489,8 @@ impl Client {
         );
         Ok(())
     }
-    /// Writes a resource: a new one (`etag` empty, which must not exist
-    /// yet), or a change to the version with `etag`. Returns its new ETag,
-    /// when the server says.
-    pub fn put(
-        &self,
-        href: &url::Url,
-        content_type: &str,
-        etag: &str,
-        data: String,
-    ) -> Result<String> {
-        Ok(self.put_scheduled(href, content_type, etag, "", data)?.0)
-    }
-    /// As `put`; with `schedule_tag` (RFC 6638 §3.2), only over that
-    /// scheduling version (If-Schedule-Tag-Match), which a guest's answer
-    /// arriving on the server doesn't change, so an attendee's own change
-    /// isn't refused because the organizer's copy merely took a reply.
-    /// Returns the new ETag and Schedule-Tag, where the server says.
-    pub fn put_scheduled(
-        &self,
-        href: &url::Url,
-        content_type: &str,
-        etag: &str,
-        schedule_tag: &str,
-        data: String,
-    ) -> Result<(String, String)> {
-        let mut headers = vec![("Content-Type", content_type)];
-        if !schedule_tag.is_empty() {
-            headers.push(("If-Schedule-Tag-Match", schedule_tag));
-        } else if etag.is_empty() {
-            headers.push(("If-None-Match", "*"));
-        } else if !etag.starts_with("W/") {
-            // A weak ETag never matches If-Match's strong comparison (RFC
-            // 9110 §13.1.1): with one, the write goes without a condition.
-            headers.push(("If-Match", etag));
-        }
-        let response = self.send("PUT", href, &headers, data)?;
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let (mut etag, mut tag) = (header("ETag"), header("Schedule-Tag"));
-        // A strong ETag only (RFC 4918 §8.6 lets a server change the data
-        // as it stores it, then sending none or a weak one): the stored
-        // version's own is asked for, so the next edit isn't taken for a
-        // new resource (If-None-Match: *) and refused.
-        if (etag.is_empty() || etag.starts_with("W/"))
-            && let Ok((fresh, fresh_tag)) = self.etag_of(href)
-        {
-            etag = fresh;
-            if tag.is_empty() {
-                tag = fresh_tag;
-            }
-        }
-        Ok((etag, tag))
-    }
     /// A resource's current ETag and Schedule-Tag (PROPFIND, depth 0).
-    fn etag_of(&self, href: &url::Url) -> Result<(String, String)> {
+    pub(crate) fn etag_of(&self, href: &url::Url) -> Result<(String, String)> {
         let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:prop><d:getetag/><c:schedule-tag/></d:prop></d:propfind>";
         let text = self.xml("PROPFIND", href, "0", body)?;
         let doc = parse(&text)?;
@@ -1484,6 +1558,82 @@ impl Client {
                 _ => None,
             },
         )
+    }
+    /// The calendar data a collection takes (`supported-calendar-data`,
+    /// RFC 4791 §5.2.4), as `CalendarLimits::data` lists it; empty where
+    /// it doesn't say (iCalendar 2.0).
+    pub fn supported_calendar_data(&self, url: &url::Url) -> Result<Vec<String>> {
+        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:prop><c:supported-calendar-data/></d:prop></d:propfind>";
+        let text = self.xml("PROPFIND", url, "0", body)?;
+        let doc = parse(&text)?;
+        let is = |n: &roxmltree::Node, name: &str| {
+            n.tag_name().name() == name && n.tag_name().namespace() == Some(CALDAV)
+        };
+        Ok(doc
+            .descendants()
+            .filter(|n| is(n, "supported-calendar-data") && !failed_propstat(*n))
+            .flat_map(|set| set.children().filter(|c| is(c, "calendar-data")))
+            .map(|c| {
+                let kind = c.attribute("content-type").unwrap_or("text/calendar");
+                match c.attribute("version") {
+                    Some(v) => format!("{kind} {v}"),
+                    None => kind.to_owned(),
+                }
+            })
+            .collect())
+    }
+    /// A property's text at `url` (Depth 0), where the resource has it.
+    pub fn property_text(
+        &self,
+        url: &url::Url,
+        property: &str,
+        namespace: &str,
+    ) -> Result<Option<String>> {
+        let body = format!(
+            "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"{}\"><d:prop><c:{property}/></d:prop></d:propfind>",
+            xml_escape(namespace)
+        );
+        let text = self.xml("PROPFIND", url, "0", &body)?;
+        let doc = parse(&text)?;
+        Ok(doc
+            .descendants()
+            .find(|n| {
+                n.tag_name().name() == property
+                    && n.tag_name().namespace() == Some(namespace)
+                    && !failed_propstat(*n)
+            })
+            .map(|n| n.text().unwrap_or_default().to_owned())
+            .filter(|t| !t.trim().is_empty()))
+    }
+    /// Sets a property's text at `url` (PROPPATCH, RFC 4918 §9.2), or
+    /// removes it (`None`).
+    pub fn set_property_text(
+        &self,
+        url: &url::Url,
+        property: &str,
+        namespace: &str,
+        value: Option<&str>,
+    ) -> Result<()> {
+        let ns = xml_escape(namespace);
+        let body = match value {
+            Some(v) => format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propertyupdate xmlns:d=\"DAV:\" xmlns:c=\"{ns}\"><d:set><d:prop><c:{property}>{}</c:{property}></d:prop></d:set></d:propertyupdate>",
+                xml_escape(v)
+            ),
+            None => format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propertyupdate xmlns:d=\"DAV:\" xmlns:c=\"{ns}\"><d:remove><d:prop><c:{property}/></d:prop></d:remove></d:propertyupdate>"
+            ),
+        };
+        let text = self.xml("PROPPATCH", url, "0", &body)?;
+        let refused = refused_properties(&text);
+        ensure!(
+            refused.is_empty(),
+            t!(
+                "sync-dav-the-server-refused",
+                properties = refused.join(", ")
+            )
+        );
+        Ok(())
     }
     /// The account's scheduling inbox (`schedule-inbox-URL`, RFC 6638
     /// §2.2), where a scheduling server delivers invitations and answers.
@@ -1748,6 +1898,16 @@ impl Client {
     }
 }
 
+/// The data element of a query (`calendar-data`, `address-data`), asking
+/// for `content_type` where given (RFC 4791 §9.6, RFC 6352 §10.4).
+pub fn data_element(data: &str, content_type: &str) -> String {
+    if content_type.is_empty() {
+        return format!("<c:{data}/>");
+    }
+    let version = if data == "address-data" { "4.0" } else { "2.0" };
+    format!("<c:{data} content-type=\"{content_type}\" version=\"{version}\"/>")
+}
+
 /// Text escaped for an XML element.
 /// The most a server's answer may be: a whole calendar or address book
 /// read at once is large, but past this it is a fault or an attack, and
@@ -1862,6 +2022,10 @@ pub struct CollectionSetup {
     /// A calendar's time zone (an IANA name), for its floating times and
     /// time-range queries (RFC 4791 §5.2.2).
     pub timezone: Option<String>,
+    /// The time zone is given by name (RFC 7809 §5.2
+    /// `calendar-timezone-id`) rather than as a VTIMEZONE, for a server
+    /// with time zones by reference (`calendar-no-timezone`).
+    pub timezone_by_id: bool,
 }
 
 /// The server refused a request (403), with its body: a precondition
@@ -2018,6 +2182,11 @@ impl std::error::Error for NotFound {}
 /// The server answered with a status other than success.
 #[derive(Debug)]
 pub struct Answered(reqwest::StatusCode);
+impl Answered {
+    pub fn status(&self) -> reqwest::StatusCode {
+        self.0
+    }
+}
 impl std::fmt::Display for Answered {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&t!("sync-dav-the-server-answered", status = self.0))
@@ -2138,6 +2307,22 @@ pub fn test_server(
     count: usize,
     respond: impl Fn(&str, &str, &str) -> (&'static str, String) + Send + 'static,
 ) -> (u16, std::thread::JoinHandle<Seen>) {
+    test_server_with(count, true, respond)
+}
+/// As `test_server`, for services that don't sign in (a time zone service).
+#[cfg(test)]
+pub fn test_server_open(
+    count: usize,
+    respond: impl Fn(&str, &str, &str) -> (&'static str, String) + Send + 'static,
+) -> (u16, std::thread::JoinHandle<Seen>) {
+    test_server_with(count, false, respond)
+}
+#[cfg(test)]
+fn test_server_with(
+    count: usize,
+    signed: bool,
+    respond: impl Fn(&str, &str, &str) -> (&'static str, String) + Send + 'static,
+) -> (u16, std::thread::JoinHandle<Seen>) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -2207,7 +2392,7 @@ pub fn test_server(
                     break;
                 }
             }
-            assert!(auth, "every request signs in");
+            assert!(auth || !signed, "every request signs in");
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let body = conditions + &String::from_utf8_lossy(&body);
@@ -2326,6 +2511,9 @@ mod tests {
             max_size: 0,
             vcard_versions: Vec::new(),
             limits: Default::default(),
+            add_member: None,
+            timezone_id: String::new(),
+            address_types: Vec::new(),
         };
         let known = vec![
             (at("a.ics"), "\"a1\"".to_owned()),

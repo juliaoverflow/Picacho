@@ -101,6 +101,8 @@ pub(super) enum TaskAction {
     /// Reads a task service (its source id) again, or removes it.
     SyncSource(String),
     RemoveSource(String),
+    /// Shows the task services in place of the tasks, or hides them.
+    Services(bool),
 }
 
 /// The task editor: a new task, or the one being changed.
@@ -127,6 +129,8 @@ pub(super) struct TasksView {
     pub(super) url: String,
     pub(super) busy: bool,
     pub(super) error: Option<String>,
+    /// The task services shown in place of the tasks.
+    pub(super) services: bool,
     /// The sidebar's count of tasks due now, with what it was counted from
     /// (`tasks_due_now`): the sidebar is drawn often, the tasks seldom change.
     due_now: std::cell::Cell<Option<(u64, usize)>>,
@@ -151,9 +155,20 @@ impl TasksView {
             url: String::new(),
             busy: false,
             error: None,
+            services: false,
             due_now: std::cell::Cell::new(None),
         }
     }
+}
+
+/// The narrowest window the Tasks view puts its rail beside the tasks in.
+const TASKS_RAIL_WINDOW: f32 = 1100.;
+
+/// A field drawn without its own frame, inside a frame of the page's.
+fn quiet_field(input: Input, c: Colors) -> Input {
+    input.appearance(false).when(c.touch, |i| {
+        i.h(px(super::mobile::TOUCH)).text_size(c.ts(16.))
+    })
 }
 
 /// When a task is due, as the list says it.
@@ -210,12 +225,15 @@ impl MailApp {
 
     /// Reads the task editor's due field: empty is none; else a date, a
     /// date and time, or words ("tomorrow 5pm").
-    fn read_due(&self, text: &str) -> Option<(i64, bool)> {
+    fn read_due(&self, text: &str, zone: Option<chrono_tz::Tz>) -> Option<(i64, bool)> {
         let text = text.trim();
         if text.is_empty() {
             return Some((0, false));
         }
-        self.read_when(text).map(|(t, all_day, _)| (t, all_day))
+        // In the task's zone (this computer's for a new one), never the
+        // event editor's.
+        self.read_when_in(text, zone)
+            .map(|(t, all_day, _)| (t, all_day))
     }
 
     fn set_input(
@@ -241,9 +259,17 @@ impl MailApp {
                     self.sync_completed_quietly(cx);
                 }
                 self.tasks.filter = f;
+                self.tasks.services = false;
             }
-            TaskAction::List(l) => self.tasks.list = l,
-            TaskAction::Tag(t) => self.tasks.tag = t,
+            TaskAction::List(l) => {
+                self.tasks.list = l;
+                self.tasks.services = false;
+            }
+            TaskAction::Tag(t) => {
+                self.tasks.tag = t;
+                self.tasks.services = false;
+            }
+            TaskAction::Services(on) => self.tasks.services = on,
             TaskAction::QuickAdd => {
                 let summary = self.tasks.quick.read(cx).value().trim().to_owned();
                 if summary.is_empty() {
@@ -252,7 +278,7 @@ impl MailApp {
                     return;
                 }
                 let due_text = self.tasks.quick_due.read(cx).value().to_string();
-                let Some((due, all_day)) = self.read_due(&due_text) else {
+                let Some((due, all_day)) = self.read_due(&due_text, None) else {
                     self.tasks.error = Some(t!("tasks-write-the-due-date").into());
                     cx.notify();
                     return;
@@ -361,7 +387,7 @@ impl MailApp {
                         .and_then(|t| calendar::find_zone(&t.event.tzid)),
                     Editing::New => None,
                 };
-                let read = calendar::parse_in(&due_text, zone).or_else(|| self.read_due(&due_text));
+                let read = self.read_due(&due_text, zone);
                 let Some((due, all_day)) = read else {
                     self.tasks.error = Some(t!("tasks-write-the-due-date").into());
                     cx.notify();
@@ -556,7 +582,51 @@ impl MailApp {
             .count()
     }
 
-    /// The Tasks view's page.
+    /// A small icon button for a row or a header: no fill until hovered,
+    /// its name spoken and shown as a tooltip.
+    pub(super) fn icon_action(
+        &self,
+        id: impl Into<SharedString>,
+        label: &str,
+        icon: &'static str,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let id = id.into();
+        let selector = id.to_string();
+        let tip: SharedString = label.to_owned().into();
+        let size = if self.mobile.on {
+            super::mobile::TOUCH
+        } else {
+            30.
+        };
+        div()
+            .id(id)
+            .debug_selector(move || selector)
+            .role(Role::Button)
+            .aria_label(label.to_owned())
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+            .size(px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(c.soft)))
+            .active(|s| s.opacity(0.75))
+            .child(icon_el(icon, 15., c.muted))
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
+    }
+
+    /// The Tasks view's page. On a wide window a rail beside the tasks
+    /// picks what's shown (Today, Upcoming, …, a list, a tag), as the
+    /// sidebar picks a mailbox; on a narrow one, and on phones, the same
+    /// choices sit above the tasks.
     pub(super) fn tasks_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let act = |a: TaskAction| Action::Tasks(a);
@@ -583,113 +653,25 @@ impl MailApp {
         }
         let list_name = |href: &str| names.get(href).cloned().unwrap_or_default();
         let completed = self.backend.completed_tasks().len();
-        let count = |f: TaskFilter| match f {
+        let counts = TaskFilter::ALL.map(|f| match f {
             TaskFilter::Completed => completed,
             f => open
                 .iter()
                 .filter(|t| f.lists(Due::of(&t.event, today)))
                 .count(),
-        };
-        let filters = self.segmented(
-            "tasks-filter",
+        });
+        let count = |f: TaskFilter| {
             TaskFilter::ALL
-                .into_iter()
-                .map(|f| {
-                    let n = count(f);
-                    let label = if n > 0 && f != TaskFilter::All {
-                        format!("{} {n}", f.label())
-                    } else {
-                        f.label().to_owned()
-                    };
-                    (label, act(TaskAction::Filter(f)), self.tasks.filter == f)
-                })
-                .collect(),
-            cx,
-        );
-        let header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().min_w(px(320.)).child(filters))
-            .child(
-                self.button(
-                    "tasks-sync",
-                    if busy {
-                        t!("tasks-reading")
-                    } else {
-                        t!("tasks-read-now")
-                    },
-                    "refresh",
-                    act(TaskAction::Sync),
-                    false,
-                    cx,
-                )
-                .when(busy, |d| d.opacity(0.6)),
-            )
-            .child(self.button(
-                "tasks-new",
-                t!("tasks-new-task"),
-                "plus",
-                act(TaskAction::New(None)),
-                true,
-                cx,
-            ));
-
-        let quick = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .id("tasks-quick")
-                    .debug_selector(|| "tasks-quick".into())
-                    .flex_1()
-                    .min_w(px(220.))
-                    .child(field(Input::new(&self.tasks.quick), c, busy)),
-            )
-            .child(
-                div()
-                    .id("tasks-quick-due")
-                    .debug_selector(|| "tasks-quick-due".into())
-                    .w(px(200.))
-                    .child(field(Input::new(&self.tasks.quick_due), c, busy)),
-            )
-            .child(self.button(
-                "tasks-quick-add",
-                t!("tasks-add"),
-                "plus",
-                act(TaskAction::QuickAdd),
-                false,
-                cx,
-            ));
-
-        // Lists and tags to show tasks of.
-        let chip = |id: String, label: String, on: bool, action: TaskAction| {
-            let selector = id.clone();
-            div()
-                .id(SharedString::from(id))
-                .debug_selector(move || selector)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                .px_2()
-                .h(px(26.))
-                .flex()
-                .items_center()
-                .rounded(px(RADIUS_LG))
-                .cursor_pointer()
-                .text_size(c.ts(12.))
-                .border_1()
-                .border_color(rgb(if on { c.accent } else { c.border }))
-                .bg(rgb(if on { c.soft } else { c.surface }))
-                .text_color(rgb(if on { c.text } else { c.muted }))
-                .child(label)
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    this.handle(Action::Tasks(action.clone()), w, cx)
-                }))
+                .iter()
+                .position(|x| *x == f)
+                .map_or(0, |i| counts[i])
         };
+        // Nowhere keeps tasks yet: the services that could are shown.
+        let nowhere = lists.is_empty() && open.is_empty();
+        let services = self.tasks.services || nowhere;
+        // The rail, where the window has room for it beside the tasks.
+        let rail = !self.mobile.on && self.window_width.get() >= TASKS_RAIL_WINDOW;
+
         let mut shown_lists: Vec<(String, String)> = lists
             .iter()
             .map(|l| (l.href.clone(), l.name.clone()))
@@ -700,6 +682,11 @@ impl MailApp {
             }
         }
         shown_lists.retain(|(href, _)| self.shows_calendar(href));
+        for (_, name) in &mut shown_lists {
+            if name.is_empty() {
+                *name = t!("tasks-unnamed-list").to_owned();
+            }
+        }
         let mut tags: Vec<String> = Vec::new();
         for t in &open {
             for tag in &t.event.categories {
@@ -710,53 +697,14 @@ impl MailApp {
         }
         tags.sort_by_key(|t| t.to_lowercase());
         let default_list = self.backend.default_task_list();
-        let mut chips = div().flex().flex_wrap().gap_1().items_center();
-        if shown_lists.len() > 1 {
-            chips = chips.child(chip(
-                "tasks-list-all".into(),
-                t!("tasks-all-lists").into(),
-                self.tasks.list.is_none(),
-                TaskAction::List(None),
-            ));
-            for (i, (href, name)) in shown_lists.iter().enumerate() {
-                let name = if name.is_empty() {
-                    t!("tasks-unnamed-list").to_owned()
-                } else {
-                    name.clone()
-                };
-                let label = if default_list.as_deref() == Some(href.as_str()) {
-                    format!("★ {name}")
-                } else {
-                    name
-                };
-                chips = chips.child(chip(
-                    format!("tasks-list-{i}"),
-                    label,
-                    self.tasks.list.as_deref() == Some(href.as_str()),
-                    TaskAction::List(Some(href.clone())),
-                ));
-            }
-        }
-        if !tags.is_empty() {
-            if shown_lists.len() > 1 {
-                chips = chips.child(div().w(px(1.)).h(px(18.)).mx_1().bg(rgb(c.border)));
-            }
-            for (i, tag) in tags.iter().enumerate() {
-                let on = self
-                    .tasks
-                    .tag
-                    .as_ref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case(tag));
-                chips = chips.child(chip(
-                    format!("tasks-tag-{i}"),
-                    format!("#{tag}"),
-                    on,
-                    TaskAction::Tag(if on { None } else { Some(tag.clone()) }),
-                ));
-            }
-        }
+        let tag_on = |tag: &str| {
+            self.tasks
+                .tag
+                .as_ref()
+                .is_some_and(|t| t.eq_ignore_ascii_case(tag))
+        };
         // The list shown can take new tasks: it can be the default.
-        let default_link = self
+        let mut default_link = self
             .tasks
             .list
             .as_ref()
@@ -770,30 +718,457 @@ impl MailApp {
                 )
             });
 
-        let mut page = div()
+        // The page's title: what's shown, and within which list and tag.
+        let title = if services && !nowhere {
+            t!("tasks-task-services").to_owned()
+        } else {
+            self.tasks.filter.label().to_owned()
+        };
+        let mut within: Vec<String> = Vec::new();
+        if self.tasks.filter == TaskFilter::Today && !services {
+            within.push(today.local(t!("dates-long-date")));
+        }
+        if let Some(l) = &self.tasks.list
+            && !services
+        {
+            within.extend(
+                shown_lists
+                    .iter()
+                    .find(|(h, _)| h == l)
+                    .map(|(_, n)| n.clone()),
+            );
+        }
+        if let Some(tag) = self.tasks.tag.as_ref().filter(|_| !services) {
+            within.push(format!("#{tag}"));
+        }
+        let header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .id("tasks-title")
+                            .debug_selector(|| "tasks-title".into())
+                            .role(Role::Heading)
+                            .text_size(c.ts(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .when(!within.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(c.ts(12.5))
+                                .text_color(rgb(c.muted))
+                                .child(within.join(" · ")),
+                        )
+                    }),
+            )
+            .child(
+                self.icon_action(
+                    "tasks-sync",
+                    if busy {
+                        t!("tasks-reading")
+                    } else {
+                        t!("tasks-read-now")
+                    },
+                    "refresh",
+                    act(TaskAction::Sync),
+                    cx,
+                )
+                .when(busy, |d| d.opacity(0.6)),
+            )
+            .child(self.button(
+                "tasks-new",
+                t!("tasks-new-task"),
+                "plus",
+                act(TaskAction::New(None)),
+                true,
+                cx,
+            ));
+
+        // A task added in one line: its name, and when it's due.
+        let quick_box = div()
+            .id("tasks-quick-box")
+            .min_h(px(if self.mobile.on {
+                super::mobile::TOUCH + 8.
+            } else {
+                46.
+            }))
+            .pl_3()
+            .pr(px(5.))
+            .py(px(4.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_color(rgb(c.border))
+            .bg(rgb(c.raised))
+            .child(icon_el("plus", 16., c.accent))
+            .child(
+                div()
+                    .id("tasks-quick")
+                    .debug_selector(|| "tasks-quick".into())
+                    .flex_1()
+                    .min_w(px(180.))
+                    .child(quiet_field(Input::new(&self.tasks.quick), c)),
+            )
+            .when(!self.mobile.on, |d| {
+                d.child(div().w(px(1.)).h(px(20.)).bg(rgb(c.border)))
+            })
+            .child(
+                div()
+                    .id("tasks-quick-due")
+                    .debug_selector(|| "tasks-quick-due".into())
+                    .w(px(220.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(icon_el("calendar", 14., c.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(quiet_field(Input::new(&self.tasks.quick_due), c)),
+                    ),
+            )
+            .child(
+                self.button(
+                    "tasks-quick-add",
+                    t!("tasks-add"),
+                    "",
+                    act(TaskAction::QuickAdd),
+                    false,
+                    cx,
+                )
+                .when(!self.mobile.on, |d| d.h(px(34.))),
+            );
+        let quick = div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_1()
+            .child(quick_box)
+            // What the words typed are read as, with Understand dates.
+            .children(
+                self.when_hint(
+                    "tasks-quick-due",
+                    &self.tasks.quick_due.read(cx).value(),
+                    None,
+                )
+                .map(|h| h.pl(px(38.))),
+            );
+
+        // Without the rail: the filters, then lists and tags as chips.
+        let mut above = None;
+        if !rail {
+            let filters = self.segmented(
+                "tasks-filter",
+                TaskFilter::ALL
+                    .into_iter()
+                    .map(|f| {
+                        let n = count(f);
+                        let label = if n > 0 && f != TaskFilter::All {
+                            format!("{} {n}", f.label())
+                        } else {
+                            f.label().to_owned()
+                        };
+                        (
+                            label,
+                            act(TaskAction::Filter(f)),
+                            self.tasks.filter == f && !self.tasks.services,
+                        )
+                    })
+                    .collect(),
+                cx,
+            );
+            let chip = |id: String, label: String, on: bool, action: TaskAction| {
+                let selector = id.clone();
+                div()
+                    .id(SharedString::from(id))
+                    .debug_selector(move || selector)
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                    .px_3()
+                    .h(px(if self.mobile.on { 34. } else { 26. }))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(c.ts(12.))
+                    .bg(rgb(if on { c.soft } else { c.bg }))
+                    .text_color(rgb(if on { c.accent } else { c.muted }))
+                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                    .hover(move |s| s.text_color(rgb(c.text)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.handle(Action::Tasks(action.clone()), w, cx)
+                    }))
+            };
+            let mut chips = div().flex().flex_wrap().gap_1().items_center();
+            if shown_lists.len() > 1 {
+                chips = chips.child(chip(
+                    "tasks-list-all".into(),
+                    t!("tasks-all-lists").into(),
+                    self.tasks.list.is_none(),
+                    TaskAction::List(None),
+                ));
+                for (i, (href, name)) in shown_lists.iter().enumerate() {
+                    let label = if default_list.as_deref() == Some(href.as_str()) {
+                        format!("★ {name}")
+                    } else {
+                        name.clone()
+                    };
+                    chips = chips.child(chip(
+                        format!("tasks-list-{i}"),
+                        label,
+                        self.tasks.list.as_deref() == Some(href.as_str()),
+                        TaskAction::List(Some(href.clone())),
+                    ));
+                }
+            }
+            if !tags.is_empty() {
+                if shown_lists.len() > 1 {
+                    chips = chips.child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(c.border)));
+                }
+                for (i, tag) in tags.iter().enumerate() {
+                    let on = tag_on(tag);
+                    chips = chips.child(chip(
+                        format!("tasks-tag-{i}"),
+                        format!("#{tag}"),
+                        on,
+                        TaskAction::Tag(if on { None } else { Some(tag.clone()) }),
+                    ));
+                }
+            }
+            let chips = chips.children(default_link.take());
+            above = Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(filters)
+                    .when(shown_lists.len() > 1 || !tags.is_empty(), |d| {
+                        d.child(chips)
+                    }),
+            );
+        }
+
+        let mut main = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_5()
             .child(header)
-            .child(quick)
-            .child(chips.children(default_link))
+            .children(above)
             .children(self.tasks.error.clone().map(|e| {
                 div()
                     .id("tasks-error")
                     .debug_selector(|| "tasks-error".into())
+                    .px_3()
+                    .py_2()
+                    .rounded(px(RADIUS_MD))
+                    .bg(rgb(c.soft))
                     .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
                     .child(e)
             }));
         if self.tasks.editing.is_some() {
-            page = page.child(self.task_editor(&lists, &list_name, cx));
+            main = main.child(self.task_editor(&lists, &list_name, cx));
         }
-        page = if self.tasks.filter == TaskFilter::Completed {
-            page.child(self.completed_list(&list_name, cx))
+        if services && !nowhere {
+            main = main.child(self.task_services(cx));
         } else {
-            page.child(self.open_task_list(open, today, &list_name, cx))
+            if self.tasks.filter != TaskFilter::Completed && !nowhere {
+                main = main.child(quick);
+            }
+            main = if self.tasks.filter == TaskFilter::Completed {
+                main.child(self.completed_list(&list_name, cx))
+            } else {
+                main.child(self.open_task_list(open, today, &list_name, cx))
+            };
+            if nowhere {
+                main = main.child(self.task_services(cx));
+            } else if !rail {
+                main = main.child(div().flex().child(self.link(
+                    "tasks-services",
+                    t!("tasks-task-services"),
+                    act(TaskAction::Services(true)),
+                    cx,
+                )));
+            }
+        }
+        if !rail {
+            return main.into_any_element();
+        }
+
+        // The rail: what's shown, then lists and tags.
+        let item = |id: String,
+                    icon: &'static str,
+                    label: String,
+                    n: Option<usize>,
+                    on: bool,
+                    alert: bool,
+                    action: TaskAction| {
+            let selector = id.clone();
+            let spoken = match n {
+                Some(n) => format!("{label}, {n}"),
+                None => label.clone(),
+            };
+            div()
+                .id(SharedString::from(id))
+                .debug_selector(move || selector)
+                .role(Role::Button)
+                .aria_label(spoken)
+                .aria_selected(on)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                .h(px(32.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(px(RADIUS_SM))
+                .cursor_pointer()
+                .text_size(c.ts(13.))
+                .text_color(rgb(if on { c.text } else { c.muted }))
+                .when(on, |d| d.bg(rgb(c.soft)).font_weight(FontWeight::MEDIUM))
+                .when(!on, |d| d.hover(move |s| s.bg(rgb(c.raised))))
+                .child(icon_el(icon, 15., if on { c.accent } else { c.muted }))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .children(n.filter(|n| *n > 0).map(|n| {
+                    div()
+                        .text_size(c.ts(11.5))
+                        .text_color(rgb(if alert { c.danger } else { c.muted }))
+                        .child(n.to_string())
+                }))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.handle(Action::Tasks(action.clone()), w, cx)
+                }))
         };
-        page.child(self.task_services(cx)).into_any_element()
+        let filter_icon = |f: TaskFilter| match f {
+            TaskFilter::Today => "sun",
+            TaskFilter::Upcoming => "calendar",
+            TaskFilter::Overdue => "clock",
+            TaskFilter::All => "inbox",
+            TaskFilter::Completed => "circle-check",
+        };
+        let mut shown = div()
+            .id("tasks-filter-track")
+            .role(Role::RadioGroup)
+            .flex()
+            .flex_col()
+            .gap(px(2.));
+        for (i, f) in TaskFilter::ALL.into_iter().enumerate() {
+            shown = shown.child(
+                item(
+                    format!("tasks-filter-{i}"),
+                    filter_icon(f),
+                    f.label().to_owned(),
+                    (f != TaskFilter::All && f != TaskFilter::Completed).then(|| count(f)),
+                    self.tasks.filter == f && !services,
+                    f == TaskFilter::Overdue,
+                    TaskAction::Filter(f),
+                )
+                .role(Role::RadioButton),
+            );
+        }
+        let rail_section = |title: &str| self.section(title).px_2().pb_1();
+        let mut side = div()
+            .id("tasks-rail")
+            .debug_selector(|| "tasks-rail".into())
+            .w(px(212.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(shown);
+        if shown_lists.len() > 1 {
+            let mut group = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(rail_section(t!("tasks-lists")))
+                .child(item(
+                    "tasks-list-all".into(),
+                    "tasks",
+                    t!("tasks-all-lists").into(),
+                    None,
+                    self.tasks.list.is_none() && !services,
+                    false,
+                    TaskAction::List(None),
+                ));
+            for (i, (href, name)) in shown_lists.iter().enumerate() {
+                let default = default_list.as_deref() == Some(href.as_str());
+                group = group.child(item(
+                    format!("tasks-list-{i}"),
+                    if default { "star" } else { "list" },
+                    name.clone(),
+                    None,
+                    self.tasks.list.as_deref() == Some(href.as_str()) && !services,
+                    false,
+                    TaskAction::List(Some(href.clone())),
+                ));
+            }
+            side = side.child(group.children(default_link.take().map(|l| l.px_2().pt_1())));
+        }
+        if !tags.is_empty() {
+            let mut group = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(rail_section(t!("tasks-tags")));
+            for (i, tag) in tags.iter().enumerate() {
+                let on = tag_on(tag);
+                group = group.child(item(
+                    format!("tasks-tag-{i}"),
+                    "tag",
+                    tag.clone(),
+                    None,
+                    on && !services,
+                    false,
+                    TaskAction::Tag(if on { None } else { Some(tag.clone()) }),
+                ));
+            }
+            side = side.child(group);
+        }
+        side = side.child(
+            div()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(c.border))
+                .child(item(
+                    "tasks-services".into(),
+                    "cloud",
+                    t!("tasks-task-services").into(),
+                    None,
+                    services && !nowhere,
+                    false,
+                    TaskAction::Services(!self.tasks.services),
+                )),
+        );
+        div()
+            .flex()
+            .items_start()
+            .gap_8()
+            .child(side)
+            .child(main)
+            .into_any_element()
     }
 
     /// The open tasks the filter, list and tag pick, grouped by when due.
@@ -828,14 +1203,7 @@ impl MailApp {
                     _ => t!("tasks-nothing-to-do"),
                 }
             };
-            return div()
-                .id("tasks-empty")
-                .debug_selector(|| "tasks-empty".into())
-                .py_6()
-                .text_size(c.ts(13.))
-                .text_color(rgb(c.muted))
-                .child(text)
-                .into_any_element();
+            return self.tasks_empty("circle-check", text);
         }
         // Grouped where more than one kind is listed.
         let groups = [
@@ -844,7 +1212,7 @@ impl MailApp {
             (Due::Upcoming, t!("tasks-upcoming")),
             (Due::Someday, t!("tasks-no-due-date")),
         ];
-        let mut out = div().flex().flex_col().gap_4();
+        let mut out = div().flex().flex_col().gap_5();
         let mut index = 0;
         let several = groups
             .iter()
@@ -883,17 +1251,7 @@ impl MailApp {
                     .flex_col()
                     .gap_2()
                     .when(several, |d| {
-                        d.child(
-                            div()
-                                .text_size(c.ts(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(if due == Due::Overdue {
-                                    c.danger
-                                } else {
-                                    c.muted
-                                }))
-                                .child(format!("{title} · {count}")),
-                        )
+                        d.child(self.tasks_group_title(title, count, due == Due::Overdue))
                     })
                     .child(list),
             );
@@ -901,8 +1259,73 @@ impl MailApp {
         out.into_any_element()
     }
 
+    /// A group's name over its tasks, with how many there are.
+    fn tasks_group_title(&self, title: &str, count: usize, alert: bool) -> Div {
+        let c = self.colors();
+        div()
+            .px_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(c.ts(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(if alert { c.danger } else { c.text }))
+                    .child(title.to_owned()),
+            )
+            .child(
+                div()
+                    .px(px(7.))
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(rgb(c.soft))
+                    .text_size(c.ts(11.))
+                    .text_color(rgb(c.muted))
+                    .child(count.to_string()),
+            )
+    }
+
+    /// Nothing to list: a mark and a line saying so.
+    fn tasks_empty(&self, icon: &'static str, text: &str) -> AnyElement {
+        let c = self.colors();
+        div()
+            .id("tasks-empty")
+            .debug_selector(|| "tasks-empty".into())
+            .py_10()
+            .px_6()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_color(rgb(c.border))
+            .child(
+                div()
+                    .size(px(44.))
+                    .rounded_full()
+                    .bg(rgb(c.soft))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon_el(icon, 20., c.accent)),
+            )
+            .child(
+                div()
+                    .max_w(px(420.))
+                    .text_center()
+                    .text_size(c.ts(13.))
+                    .text_color(rgb(c.muted))
+                    .child(text.to_owned()),
+            )
+            .into_any_element()
+    }
+
     /// One open task: done, its name, when it's due, its priority, list
-    /// and tags; its email, a subtask, and editing it.
+    /// and tags; its email and a subtask. Clicking it edits it.
     #[allow(clippy::too_many_arguments)]
     fn task_row(
         &self,
@@ -919,109 +1342,190 @@ impl MailApp {
         let e = &t.event;
         let uid = e.uid.clone();
         let when = due_text(e);
+        let meta = |icon: Option<&'static str>, text: String, color: u32| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_color(rgb(color))
+                .children(icon.map(|i| icon_el(i, 12., color)))
+                .child(text)
+                .into_any_element()
+        };
         let mut details: Vec<AnyElement> = Vec::new();
         if !when.is_empty() {
-            details.push(
-                div()
-                    .text_color(rgb(if due == Due::Overdue {
-                        c.danger
-                    } else {
-                        c.muted
-                    }))
-                    .child(if due == Due::Overdue {
-                        t!("calendar-overdue", due = when)
-                    } else {
-                        t!("calendar-due-2", due = when)
-                    })
-                    .into_any_element(),
-            );
+            let overdue = due == Due::Overdue;
+            details.push(meta(
+                Some("calendar"),
+                if overdue {
+                    t!("calendar-overdue", due = when)
+                } else {
+                    when
+                },
+                if overdue { c.danger } else { c.muted },
+            ));
         }
-        if e.priority > 0 {
-            let color = match e.priority {
-                1..=4 => c.danger,
-                5 => c.warning,
-                _ => c.muted,
-            };
+        let priority_color = match e.priority {
+            1..=4 => Some(c.danger),
+            5 => Some(c.warning),
+            6..=9 => Some(c.accent),
+            _ => None,
+        };
+        if let Some(color) = priority_color {
             details.push(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
                     .text_color(rgb(color))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
                     .child(priority_label(e.priority))
                     .into_any_element(),
             );
         }
+        // Its list, where every list's tasks are shown.
         let list = list_name(&t.calendar);
-        if !list.is_empty() {
-            details.push(div().child(list).into_any_element());
+        if !list.is_empty() && self.tasks.list.is_none() {
+            details.push(meta(Some("list"), list, c.muted));
         }
         for tag in &e.categories {
             details.push(
                 div()
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(rgb(c.soft))
                     .text_color(rgb(c.accent))
                     .child(format!("#{tag}"))
                     .into_any_element(),
             );
         }
+        let ring = priority_color.unwrap_or(c.muted);
         let done = {
             let uid = uid.clone();
             let id = format!("task-done-{i}");
+            let group = SharedString::from(id.clone());
             let selector = id.clone();
             div()
                 .id(SharedString::from(id))
                 .debug_selector(move || selector)
+                .group(group.clone())
                 .role(Role::CheckBox)
                 .aria_label(t!("tasks-mark-done", summary = e.summary))
                 .aria_toggled(Toggled::False)
                 .focusable()
                 .tab_stop(true)
                 .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
-                .size(px(20.))
-                .flex_shrink_0()
-                .rounded_full()
-                .border_2()
-                .border_color(rgb(if e.priority > 0 && e.priority <= 4 {
-                    c.danger
+                // A touch target on a phone; the ring stays its size.
+                .size(px(if self.mobile.on {
+                    super::mobile::TOUCH
                 } else {
-                    c.border
+                    24.
                 }))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
                 .cursor_pointer()
-                .hover(move |s| s.bg(rgb(c.soft)))
+                .child(
+                    div()
+                        .size(px(18.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(ring))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group_hover(group.clone(), move |s| s.bg(rgb(c.soft)))
+                        .child(
+                            div()
+                                .opacity(0.)
+                                .group_hover(group, |s| s.opacity(1.))
+                                .child(icon_el("check", 11., ring)),
+                        ),
+                )
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.handle(Action::Tasks(TaskAction::Done(uid.clone())), w, cx)
                 }))
         };
-        let mut actions = div().flex().items_center().gap_1();
+        let mut actions = div().flex().items_center().gap(px(2.));
         if !e.url.is_empty() {
-            actions = actions.child(self.button(
+            actions = actions.child(self.icon_action(
                 SharedString::from(format!("task-link-{i}")),
                 if e.url.to_ascii_lowercase().starts_with("mid:") {
                     t!("tasks-open-email")
                 } else {
                     t!("tasks-open-link")
                 },
-                "mail",
+                if e.url.to_ascii_lowercase().starts_with("mid:") {
+                    "mail"
+                } else {
+                    "external"
+                },
                 Action::Tasks(TaskAction::OpenLink(e.url.clone())),
-                false,
                 cx,
             ));
         }
         if depth == 0 {
-            actions = actions.child(self.button(
+            actions = actions.child(self.icon_action(
                 SharedString::from(format!("task-subtask-{i}")),
                 t!("tasks-add-subtask"),
                 "plus",
                 Action::Tasks(TaskAction::New(Some(uid.clone()))),
-                false,
                 cx,
             ));
         }
-        actions = actions.child(self.button(
-            SharedString::from(format!("task-edit-{i}")),
-            t!("calendar-edit"),
-            "compose",
-            Action::Tasks(TaskAction::Edit(uid.clone())),
-            false,
-            cx,
-        ));
+        let editing = self.tasks.editing.as_ref() == Some(&Editing::Task(uid.clone()));
+        let body = {
+            let uid = uid.clone();
+            div()
+                .id(SharedString::from(format!("task-edit-{i}")))
+                .debug_selector(move || format!("task-edit-{i}"))
+                .role(Role::Button)
+                .aria_label(e.summary.clone())
+                .aria_description(t!("calendar-edit").to_owned())
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                .flex_1()
+                .min_w_0()
+                .py(px(2.))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .text_size(c.ts(13.5))
+                        .truncate()
+                        .child(e.summary.clone()),
+                )
+                .when(!details.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_3()
+                            .gap_y_1()
+                            .text_size(c.ts(11.5))
+                            .text_color(rgb(c.muted))
+                            .children(details),
+                    )
+                })
+                .when(!e.description.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(c.ts(11.5))
+                            .text_color(rgb(c.muted))
+                            .truncate()
+                            .child(e.description.lines().next().unwrap_or_default().to_owned()),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.handle(Action::Tasks(TaskAction::Edit(uid.clone())), w, cx)
+                }))
+        };
         div()
             .id(SharedString::from(format!("task-row-{i}")))
             .debug_selector(move || format!("task-row-{i}"))
@@ -1029,48 +1533,17 @@ impl MailApp {
             .aria_label(e.summary.clone())
             .aria_position_in_set(position + 1)
             .aria_size_of_set(count)
-            .pl(px(16. + 28. * depth as f32))
-            .pr_4()
-            .py(px(10.))
+            .pl(px(12. + 28. * depth as f32))
+            .pr_2()
+            .py(px(8.))
             .when(position > 0, |d| d.border_t_1().border_color(rgb(c.border)))
+            .when(editing, |d| d.bg(rgb(c.soft)))
+            .when(!editing, |d| d.hover(move |s| s.bg(rgb(c.surface))))
             .flex()
             .items_center()
             .gap_3()
             .child(done)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(c.ts(13.5))
-                            .truncate()
-                            .child(e.summary.clone()),
-                    )
-                    .when(!details.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_x_3()
-                                .text_size(c.ts(11.5))
-                                .text_color(rgb(c.muted))
-                                .children(details),
-                        )
-                    })
-                    .when(!e.description.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(c.ts(11.5))
-                                .text_color(rgb(c.muted))
-                                .truncate()
-                                .child(e.description.lines().next().unwrap_or_default().to_owned()),
-                        )
-                    }),
-            )
+            .child(body)
             .child(actions)
             .into_any_element()
     }
@@ -1086,14 +1559,7 @@ impl MailApp {
             .filter(|t| self.tasks.list.as_ref().is_none_or(|l| &t.calendar == l))
             .collect();
         if done.is_empty() {
-            return div()
-                .id("tasks-empty")
-                .debug_selector(|| "tasks-empty".into())
-                .py_6()
-                .text_size(c.ts(13.))
-                .text_color(rgb(c.muted))
-                .child(t!("tasks-nothing-done"))
-                .into_any_element();
+            return self.tasks_empty("circle-check", t!("tasks-nothing-done"));
         }
         let count = done.len();
         let rows = done.into_iter().take(200).enumerate().map(|(i, t)| {
@@ -1116,23 +1582,43 @@ impl MailApp {
                 .role(Role::ListItem)
                 .aria_position_in_set(i + 1)
                 .aria_size_of_set(count)
-                .px_4()
-                .py(px(10.))
+                .pl_3()
+                .pr_2()
+                .py(px(8.))
                 .when(i > 0, |d| d.border_t_1().border_color(rgb(c.border)))
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(icon_el("check", 16., c.accent))
+                .child(
+                    div()
+                        .size(px(24.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(18.))
+                                .rounded_full()
+                                .bg(rgb(c.accent))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon_el("check", 11., c.on_accent)),
+                        ),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
+                        .gap(px(2.))
                         .child(
                             div()
-                                .text_size(c.ts(13.))
+                                .text_size(c.ts(13.5))
                                 .truncate()
+                                .line_through()
                                 .text_color(rgb(c.muted))
                                 .child(t.event.summary.clone()),
                         )
@@ -1144,28 +1630,26 @@ impl MailApp {
                         ),
                 )
                 .when(!t.event.url.is_empty(), |d| {
-                    d.child(self.button(
+                    d.child(self.icon_action(
                         SharedString::from(format!("task-completed-link-{i}")),
                         t!("tasks-open-email"),
                         "mail",
                         Action::Tasks(TaskAction::OpenLink(t.event.url.clone())),
-                        false,
                         cx,
                     ))
                 })
-                .child(self.button(
+                .child(self.icon_action(
                     SharedString::from(format!("task-reopen-{i}")),
                     t!("tasks-reopen"),
                     "undo",
                     Action::Tasks(TaskAction::Reopen(t.event.uid.clone())),
-                    false,
                     cx,
                 ))
         });
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .child(
                 div()
                     .id("tasks-completed")
@@ -1180,7 +1664,7 @@ impl MailApp {
                     .flex_col()
                     .children(rows),
             )
-            .child(div().flex().child(self.link(
+            .child(div().flex().px_1().child(self.link(
                 "tasks-clear-completed",
                 t!("tasks-clear-history"),
                 Action::Tasks(TaskAction::ClearCompleted),
@@ -1207,13 +1691,18 @@ impl MailApp {
                 .child(text)
         };
         let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
-            div().flex().flex_col().gap_1().child(label(text)).child(
-                div().id(id).debug_selector(move || id.into()).child(field(
+            div()
+                .flex_1()
+                .min_w(px(200.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label(text))
+                .child(div().id(id).debug_selector(move || id.into()).child(field(
                     Input::new(input),
                     c,
                     busy,
-                )),
-            )
+                )))
         };
         let editing = self.tasks.editing.clone();
         let title = match (&editing, self.tasks.parent.is_empty()) {
@@ -1267,25 +1756,13 @@ impl MailApp {
             )
         });
         let mut buttons = div()
+            .pt_3()
+            .border_t_1()
+            .border_color(rgb(c.border))
             .flex()
             .flex_wrap()
-            .gap_2()
-            .child(self.button(
-                "task-save",
-                t!("calendar-save"),
-                "check",
-                act(TaskAction::Save),
-                true,
-                cx,
-            ))
-            .child(self.button(
-                "task-cancel",
-                t!("calendar-cancel"),
-                "close",
-                act(TaskAction::Cancel),
-                false,
-                cx,
-            ));
+            .items_center()
+            .gap_2();
         if let Some(Editing::Task(uid)) = &editing {
             buttons = buttons.child(
                 self.button(
@@ -1307,28 +1784,74 @@ impl MailApp {
                 .text_color(rgb(c.danger)),
             );
         }
+        buttons = buttons
+            .child(div().flex_1())
+            .child(self.button(
+                "task-cancel",
+                t!("calendar-cancel"),
+                "",
+                act(TaskAction::Cancel),
+                false,
+                cx,
+            ))
+            .child(self.button(
+                "task-save",
+                t!("calendar-save"),
+                "check",
+                act(TaskAction::Save),
+                true,
+                cx,
+            ));
         div()
             .id("tasks-editor")
             .debug_selector(|| "tasks-editor".into())
             .role(Role::Form)
             .aria_label(title.clone())
-            .p_4()
+            .p_5()
             .rounded(px(RADIUS_LG))
             .border_1()
-            .border_color(rgb(c.accent))
+            .border_color(rgb(c.border))
             .bg(rgb(c.raised))
+            .shadow_md()
             .flex()
             .flex_col()
-            .gap_3()
-            .max_w(px(560.))
+            .gap_4()
+            .max_w(px(680.))
             .child(
                 div()
-                    .text_size(c.ts(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(c.ts(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(self.icon_action(
+                        "task-editor-close",
+                        t!("calendar-cancel"),
+                        "close",
+                        act(TaskAction::Cancel),
+                        cx,
+                    )),
             )
             .child(labelled(t!("tasks-title"), "task-title", &self.tasks.title))
-            .child(labelled(t!("tasks-due"), "task-due", &self.tasks.due))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .child(
+                        labelled(t!("tasks-due"), "task-due", &self.tasks.due).children(
+                            self.when_hint("task-due", &self.tasks.due.read(cx).value(), None),
+                        ),
+                    )
+                    .child(labelled(t!("tasks-tags"), "task-tags", &self.tasks.tags)),
+            )
             .child(labelled(t!("tasks-notes"), "task-notes", &self.tasks.notes))
             .child(
                 div()
@@ -1338,7 +1861,6 @@ impl MailApp {
                     .child(label(t!("tasks-priority")))
                     .child(priorities),
             )
-            .child(labelled(t!("tasks-tags"), "task-tags", &self.tasks.tags))
             .children(list_choice.map(|l| {
                 div()
                     .flex()
@@ -1348,12 +1870,19 @@ impl MailApp {
                     .child(l)
             }))
             .when(!self.tasks.url.is_empty(), |d| {
-                d.child(self.link(
-                    "task-editor-link",
-                    t!("tasks-open-linked-email"),
-                    act(TaskAction::OpenLink(self.tasks.url.clone())),
-                    cx,
-                ))
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon_el("mail", 14., c.accent))
+                        .child(self.link(
+                            "task-editor-link",
+                            t!("tasks-open-linked-email"),
+                            act(TaskAction::OpenLink(self.tasks.url.clone())),
+                            cx,
+                        )),
+                )
             })
             .child(buttons)
             .into_any_element()

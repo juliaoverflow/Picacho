@@ -1014,6 +1014,74 @@ pub fn people(cards: &[Card]) -> Vec<(String, String)> {
     out
 }
 
+/// Sharing address books with other people on the server (RFC 3744
+/// access control), for CardDAV servers: Settings → Contacts.
+impl Backend {
+    /// The contacts server, where it's a CardDAV server whose address
+    /// books can be shared (signed in with a password or as a mail
+    /// account is; JMAP, Google and the like are other protocols).
+    fn sharing_contacts_server(&self) -> Result<carddav::Server> {
+        self.contacts_server()
+            .filter(|s| {
+                [
+                    &s.jmap_account,
+                    &s.graph_account,
+                    &s.ews_account,
+                    &s.google_account,
+                    &s.proton_account,
+                ]
+                .iter()
+                .all(|a| a.is_empty())
+            })
+            .with_context(|| t!("manage-contacts-only-carddav-address-books-are-shared"))
+    }
+    /// Whether address books can be shared here (Settings → Contacts).
+    pub fn shares_address_books(&self) -> bool {
+        self.sharing_contacts_server().is_ok()
+    }
+    /// People on the contacts server matching `text`, to share with.
+    pub fn find_contacts_people(
+        &self,
+        text: &str,
+    ) -> Result<Vec<crate::sync::dav::FoundPrincipal>> {
+        let server = self.sharing_contacts_server()?;
+        carddav::find_people(
+            &server,
+            &self.contacts_password()?,
+            self.tls_connector()?,
+            text,
+        )
+    }
+    /// Who address book `href` is shared with.
+    pub fn address_book_shares(&self, href: &str) -> Result<Vec<crate::sync::caldav::Share>> {
+        let server = self.sharing_contacts_server()?;
+        carddav::book_shares(
+            &server,
+            &self.contacts_password()?,
+            self.tls_connector()?,
+            href,
+        )
+    }
+    /// Shares address book `href` with `principal`, to read or to read and
+    /// write; `None` stops sharing it with them.
+    pub fn share_address_book(
+        &self,
+        href: &str,
+        principal: &str,
+        access: Option<crate::sync::dav::Access>,
+    ) -> Result<()> {
+        let server = self.sharing_contacts_server()?;
+        carddav::share_book(
+            &server,
+            &self.contacts_password()?,
+            self.tls_connector()?,
+            href,
+            principal,
+            access,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

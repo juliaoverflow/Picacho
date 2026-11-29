@@ -81,6 +81,10 @@ reader-relayed = Relayed
 
 reader-expanded = Expanded
 
+reader-transferred = Passed on
+
+reader-opaque = Not known
+
 reader-unknown = Unknown
 
 reader-delivery-report = Delivery report
@@ -201,3 +205,29 @@ reader-show-mail-labeled = Show mail labeled “{ $shown }”
 
 # The reader's own address, among a message's recipients ("to Ana, me")
 reader-me = me
+
+# The JMAP server's own check of a message's S/MIME signature (RFC 9219).
+reader-server-check = server:
+reader-the-server-verified-the-signature = The mail server verified the S/MIME signature.
+reader-the-server-found-the-signature-isnt-valid = The mail server found the S/MIME signature isn't valid.
+reader-signed-the-server-hasnt-checked-it = Signed with S/MIME; the mail server hasn't checked it yet.
+reader-the-server-couldnt-check-the-signature = The mail server couldn't check the signature.
+
+# An SMTP TLS report (RFC 8460): how mail servers' deliveries to your domain used TLS.
+reader-tls-report = TLS report
+reader-tls-report-from = TLS report from { $organization }, { $start } to { $end }
+reader-tls-report-no-policy = no policy
+reader-tls-report-sessions = { $successes } delivered over TLS, { $failures } failed
+
+# A part of the message a server converted on the way (RFC 4141).
+# $by: the server; $date: when, as written; $was: its form before; $now: its form now; $known: which of date and now are given
+reader-converted-by = { $known ->
+        [both] { $by } converted a part on { $date }, from { $was } to { $now }.
+        [date] { $by } converted a part on { $date }, from { $was }.
+        [now] { $by } converted a part from { $was } to { $now }.
+       *[neither] { $by } converted a part from { $was }.
+    }
+
+reader-converted-a-server = A server
+
+reader-converted-another-form = another form

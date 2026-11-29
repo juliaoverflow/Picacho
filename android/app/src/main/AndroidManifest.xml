@@ -28,6 +28,10 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- UnifiedPush distributors, for JMAP push (UnifiedPush.java). -->
+        <intent>
+            <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+        </intent>
     </queries>
 
     <!-- wgpu renders with Vulkan (or GLES as a fallback). -->
@@ -168,6 +172,30 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- UnifiedPush (unifiedpush.org): a distributor's endpoints and pushes
+             for JMAP accounts' push subscriptions (UnifiedPush.java). -->
+        <receiver
+            android:name=".UnifiedPush$Receiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+                <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+                <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.TEMP_UNAVAILABLE" />
+            </intent-filter>
+        </receiver>
+        <!-- What a UnifiedPush distributor binds to while delivering a push,
+             raising the app's importance for a few seconds. -->
+        <service
+            android:name=".UnifiedPush$RaiseService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND" />
+            </intent-filter>
+        </service>
 
         <!-- Home-screen widgets: Inbox, Unread Mail and Calendar agenda. -->
         <receiver

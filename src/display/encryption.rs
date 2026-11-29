@@ -1453,6 +1453,9 @@ impl MailApp {
             .child(
                 div()
                     .flex()
+                    // A phone puts the choices under their name, where both
+                    // fit whole.
+                    .when(self.mobile.on, |d| d.flex_wrap())
                     .items_center()
                     .gap_2()
                     .child(

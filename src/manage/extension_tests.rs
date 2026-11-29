@@ -2746,6 +2746,176 @@ fn mailbox_access_lists() -> Result<()> {
     Ok(())
 }
 
+/// RFC 5464, 6785, 5257, 5466: the server's notes and what it offers;
+/// the filter run on Junk (found by its special use); a message's note;
+/// a search kept on the server; folders' notes, asked folder by folder
+/// without LIST-METADATA.
+#[test]
+fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some((tag, command, _)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                if upper.starts_with("LOGIN") {
+                } else if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1 METADATA ANNOTATE-EXPERIMENT-1 IMAPSIEVE=sieve://localhost FILTERS SPECIAL-USE\r\n");
+                } else if upper.starts_with("LIST") || upper.starts_with("LSUB") {
+                    p.send("* LIST (\\HasNoChildren) \"/\" INBOX\r\n* LIST (\\HasNoChildren \\Junk) \"/\" Spam\r\n");
+                } else if upper.starts_with("GETMETADATA") {
+                    seen.push(command.clone());
+                    if command.contains("\"\" (/shared/comment /shared/admin)") {
+                        p.send("* METADATA \"\" (/shared/comment \"Maintenance on Sunday\")\r\n");
+                    } else if command.contains("\"Spam\" (/shared/imapsieve/script)") {
+                        p.send(
+                            "* METADATA \"Spam\" (/shared/imapsieve/script \"report-spam\")\r\n",
+                        );
+                    } else if command.contains("\"Spam\" (/private/comment /shared/comment)") {
+                        p.send("* METADATA \"Spam\" (/shared/comment \"Checked weekly\")\r\n");
+                    }
+                } else if upper.starts_with("SETMETADATA") || upper.starts_with("UID STORE") {
+                    seen.push(command.clone());
+                } else if upper.starts_with("SELECT") || upper.starts_with("EXAMINE") {
+                    p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 9] v\r\n* OK [UIDNEXT 8] n\r\n");
+                } else if upper.starts_with("UID FETCH") {
+                    seen.push(command.clone());
+                    p.send("* 1 FETCH (UID 7 ANNOTATION (/comment (\"value.priv\" \"Call Bo\" \"value.shared\" NIL)))\r\n");
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break 'connections;
+                } else if upper.starts_with("ENABLE")
+                    || upper.starts_with("NOOP")
+                    || upper.starts_with("ID")
+                {
+                } else {
+                    panic!("Unexpected IMAP command: {command}");
+                }
+                p.ok(&tag);
+            }
+        }
+        seen
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let notes = b.server_notes(&a)?;
+    assert_eq!(notes.comment.as_deref(), Some("Maintenance on Sunday"));
+    assert!(notes.folder_notes && notes.message_notes && notes.folder_filters);
+    assert!(notes.server_searches);
+    assert_eq!(
+        b.folder_filter(&a, Folder::Junk)?.as_deref(),
+        Some("report-spam")
+    );
+    b.set_folder_filter(&a, Folder::Junk, Some("learn"))?;
+    b.set_folder_filter(&a, Folder::Junk, None)?;
+    assert!(
+        b.set_folder_filter(&a, Folder::Junk, Some("bad\"name"))
+            .is_err()
+    );
+    let mail = Mail {
+        id: format!("{}:INBOX:9:7", a.id),
+        account: a.id.clone(),
+        remote_folder: "INBOX".into(),
+        uid: 7,
+        ..Default::default()
+    };
+    assert_eq!(b.message_note(&a, &mail)?.as_deref(), Some("Call Bo"));
+    assert!(b.set_message_note(&a, &mail, Some("Done"))?);
+    assert!(b.set_message_note(&a, &mail, None)?);
+    // A UID from before the mailbox was reset isn't used.
+    let stale = Mail {
+        id: format!("{}:INBOX:8:7", a.id),
+        ..mail.clone()
+    };
+    assert!(b.set_message_note(&a, &stale, Some("Wrong")).is_err());
+    assert!(b.save_server_search(&a, "invoices", Some("invoice"))?);
+    assert_eq!(
+        b.folder_comments(&a)?,
+        [("Spam".to_owned(), "Checked weekly".to_owned())]
+    );
+    b.disconnect(&a.id);
+    let seen = server.join().unwrap();
+    for wanted in [
+        "SETMETADATA \"Spam\" (/shared/imapsieve/script \"learn\")",
+        "SETMETADATA \"Spam\" (/shared/imapsieve/script NIL)",
+        "UID FETCH 7 (ANNOTATION ((/comment) (\"value.priv\" \"value.shared\")))",
+        "UID STORE 7 ANNOTATION (/comment (\"value.priv\" \"Done\"))",
+        "UID STORE 7 ANNOTATION (/comment (\"value.priv\" NIL))",
+        "SETMETADATA \"\" (/private/filters/descriptions/invoices \"invoice\")",
+    ] {
+        assert!(seen.iter().any(|c| c == wanted), "{wanted} in {seen:#?}");
+    }
+    assert!(
+        seen.iter()
+            .any(|c| c.starts_with("SETMETADATA \"\" (/private/filters/values/invoices \"TEXT ")),
+        "{seen:#?}"
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// RFC 8437: a changed password signs the open connection in again
+/// (UNAUTHENTICATE, then AUTHENTICATE PLAIN), keeping it; the next command
+/// goes over the same connection, and asks for the capabilities again.
+#[test]
+fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut connections = 0;
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            connections += 1;
+            while let Some((tag, command, _)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                if upper.starts_with("LOGIN") {
+                } else if upper == "CAPABILITY" {
+                    seen.push(command.clone());
+                    p.send("* CAPABILITY IMAP4rev1 ACL UNAUTHENTICATE AUTH=PLAIN\r\n");
+                } else if upper.starts_with("GETACL") {
+                    p.send("* ACL \"Team\" qa@example.com lr\r\n");
+                } else if upper == "UNAUTHENTICATE" || upper.starts_with("AUTHENTICATE PLAIN") {
+                    seen.push(command.clone());
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break 'connections;
+                } else {
+                    panic!("Unexpected IMAP command: {command}");
+                }
+                p.ok(&tag);
+            }
+        }
+        (seen, connections)
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    b.mailbox_acl(&a, "Team")?;
+    assert!(b.sign_in_again(&a, "new secret"));
+    b.mailbox_acl(&a, "Team")?;
+    b.disconnect(&a.id);
+    let (seen, connections) = server.join().unwrap();
+    assert_eq!(connections, 1);
+    let plain = crate::sync::sasl::encode(format!("\0{}\0new secret", a.login()).as_bytes());
+    // After the sign-in's own capability checks.
+    assert!(
+        seen.ends_with(&[
+            "UNAUTHENTICATE".to_owned(),
+            format!("AUTHENTICATE PLAIN {plain}"),
+            "CAPABILITY".to_owned(),
+        ]),
+        "{seen:?}"
+    );
+    // Without an open connection there's nothing to keep.
+    assert!(!b.sign_in_again(&a, "new secret"));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// RFC 5465 §5.4–5.5: the inbox's watch asks to hear of folders made,
 /// renamed, deleted or (un)subscribed elsewhere (asking again without them
 /// where the server can't, [BADEVENT]). A burst of LIST lines, its own
@@ -2871,9 +3041,10 @@ fn folder_changes_heard_while_idle_relist_the_folders() -> Result<()> {
     Ok(())
 }
 
-/// RFC 6855 §4: with UTF8=ACCEPT on, a message whose headers are UTF-8
-/// itself is appended with APPEND's UTF8 form and a literal8; an ASCII one
-/// with plain APPEND.
+/// RFC 9755 §4 (Appendix B.1): with UTF8=ACCEPT on, a message whose
+/// headers are UTF-8 itself is appended with plain APPEND; only a server
+/// still following RFC 6855 that refuses it gets APPEND's UTF8 form with a
+/// literal8.
 #[test]
 fn utf8_messages_are_appended_as_utf8() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
@@ -2896,7 +3067,16 @@ fn utf8_messages_are_appended_as_utf8() -> Result<()> {
                 } else if upper.starts_with("UID SEARCH") {
                     p.send("* SEARCH\r\n");
                 } else if upper.starts_with("APPEND") {
+                    let refused_plain = !upper.contains("UTF8")
+                        && literals
+                            .iter()
+                            .any(|l: &Vec<u8>| std::str::from_utf8(l).is_ok_and(|t| !t.is_ascii()));
                     appends.push((command.clone(), literals));
+                    if refused_plain {
+                        // As an RFC 6855 server: 8-bit headers want UTF8.
+                        p.send(&format!("{tag} NO [CANNOT] Use APPEND UTF8\r\n"));
+                        continue;
+                    }
                     p.send(&format!(
                         "{tag} OK [APPENDUID 42 {}] Saved\r\n",
                         appends.len()
@@ -2921,10 +3101,12 @@ fn utf8_messages_are_appended_as_utf8() -> Result<()> {
     b.with_imap(&a, |c| b.file_sent_copy(c, &a, ascii.as_bytes()))?;
     b.disconnect(&a.id);
     let appends = server.join().unwrap();
-    assert_eq!(appends.len(), 2, "{appends:?}");
-    assert_eq!(appends[0].0, "APPEND \"Sent\" (\\Seen) UTF8 (~{})");
-    assert_eq!(appends[0].1, [international.as_bytes().to_vec()]);
-    assert!(!appends[1].0.contains("UTF8"), "{:?}", appends[1].0);
+    // Plainly first (RFC 9755), then, refused, with the UTF8 item.
+    assert_eq!(appends.len(), 3, "{appends:?}");
+    assert!(!appends[0].0.contains("UTF8"), "{:?}", appends[0].0);
+    assert_eq!(appends[1].0, "APPEND \"Sent\" (\\Seen) UTF8 (~{})");
+    assert_eq!(appends[1].1, [international.as_bytes().to_vec()]);
+    assert!(!appends[2].0.contains("UTF8"), "{:?}", appends[2].0);
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

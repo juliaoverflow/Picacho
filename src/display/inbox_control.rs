@@ -1078,6 +1078,7 @@ impl MailApp {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .text_size(c.ts(13.))
                         .child(t!("inbox-control-paused-until", time = at)),
                 )
@@ -1098,6 +1099,7 @@ impl MailApp {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .text_size(c.ts(13.))
                         .child(t!("inbox-control-pause-notifications")),
                 )

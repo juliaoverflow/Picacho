@@ -679,6 +679,7 @@ impl Render for DateTimePicker {
                 div()
                     .id(SharedString::from(format!("{key}-scroll")))
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()

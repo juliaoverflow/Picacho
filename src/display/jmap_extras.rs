@@ -248,7 +248,7 @@ impl MailApp {
         }
         let a = self.accounts.iter().find(|a| a.id == m.account)?;
         if a.provider != crate::manage::model::Provider::Jmap {
-            return None;
+            return self.tracking_line(m, None, cx);
         }
         let c = self.colors();
         Some(match self.deliveries.get(&m.id) {
@@ -272,6 +272,97 @@ impl MailApp {
                 ))
                 .into_any_element(),
         })
+    }
+
+    /// Whether `m` (or, for a delivery report, the message it names by
+    /// `envid`) was sent with tracking; asked once per message.
+    pub(super) fn is_trackable(&self, m: &Mail, envid: Option<&str>) -> bool {
+        let key = (m.id.clone(), envid.unwrap_or_default().to_owned());
+        if let Some(known) = self.trackable.borrow().get(&key) {
+            return *known;
+        }
+        let known = self.backend.trackable(m, envid);
+        let mut cache = self.trackable.borrow_mut();
+        if cache.len() > 2_000 {
+            cache.clear();
+        }
+        cache.insert(key, known);
+        known
+    }
+
+    /// A Track Delivery button for a message sent with tracking (RFC
+    /// 3885), or what the tracking servers said of it.
+    pub(super) fn tracking_line(
+        &self,
+        m: &Mail,
+        envid: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.is_trackable(m, envid) {
+            return None;
+        }
+        let c = self.colors();
+        Some(match self.deliveries.get(&m.id) {
+            Some(text) => div()
+                .id("tracking-status")
+                .debug_selector(|| "tracking-status".into())
+                .mt_3()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .whitespace_normal()
+                .child(text.clone())
+                .into_any_element(),
+            None => div()
+                .mt_3()
+                .flex()
+                .child(self.button(
+                    "delivery-track",
+                    t!("jmap-extras-track-delivery"),
+                    "send",
+                    Action::TrackDelivery(envid.map(str::to_owned)),
+                    false,
+                    cx,
+                ))
+                .into_any_element(),
+        })
+    }
+
+    /// Asks the tracking servers about the open message (`TrackDelivery`).
+    pub(super) fn track_delivery(&mut self, envid: Option<String>, cx: &mut Context<Self>) {
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
+        let id = m.id.clone();
+        self.deliveries.insert(
+            id.clone(),
+            t!("jmap-extras-asking-the-tracking-servers").into(),
+        );
+        cx.notify();
+        self.task(
+            cx,
+            move |b| b.track_delivery(&m, envid.as_deref()),
+            move |this, result, cx| {
+                let text = match result {
+                    Ok(found) if found.is_empty() => {
+                        t!("jmap-extras-no-tracking-server-knows-of-it").to_owned()
+                    }
+                    Ok(found) => found
+                        .iter()
+                        .map(|t| {
+                            t!(
+                                "jmap-extras-tracked-by",
+                                status = t.status.summary(),
+                                server = t.server.clone()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    Err(e) => format!("{e:#}"),
+                };
+                this.deliveries.insert(id.clone(), text);
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn check_delivery(&mut self, cx: &mut Context<Self>) {

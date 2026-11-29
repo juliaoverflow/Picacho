@@ -915,7 +915,9 @@ impl MailApp {
                 .h(px(32.))
                 .px_3()
                 .flex()
-                .flex_shrink_0()
+                // A long mailbox name ends in an ellipsis within the row.
+                .min_w_0()
+                .max_w_full()
                 .items_center()
                 .gap_1()
                 .rounded(px(RADIUS_SM))
@@ -925,7 +927,7 @@ impl MailApp {
                 .text_size(c.ts(12.5))
                 .text_color(rgb(c.text))
                 .hover(move |s| s.bg(rgb(c.raised)))
-                .child(div().max_w(px(260.)).truncate().child(label))
+                .child(div().min_w_0().max_w(px(260.)).truncate().child(label))
                 .child(icon_el("chevrons-up-down", 13., c.muted))
                 .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
         };
@@ -1457,6 +1459,7 @@ impl MailApp {
                 div()
                     .id("attachment-preview-body")
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
                     .p_4()

@@ -50,6 +50,10 @@ mod jmap_extras;
 pub(crate) mod motion;
 #[path = "rich_editor.rs"]
 mod rich_editor;
+#[path = "server_extras.rs"]
+mod server_extras;
+#[path = "sharing.rs"]
+mod sharing;
 use composer::{Composer, ComposerDrag, Placement};
 #[path = "datetime.rs"]
 mod datetime;
@@ -1069,6 +1073,26 @@ enum Action {
     SearchServerContacts,
     RenameAddressBook(String),
     DeleteAddressBook(String),
+    /// What some servers add (folder and message notes, the filter on
+    /// Junk, saved searches on the server, relayed mail, TLS reports).
+    ServerExtras(server_extras::ExtraAction),
+    /// Opens (or closes) who a calendar or address book is shared with:
+    /// (kind, href, name); closes it.
+    OpenSharing(sharing::ShareKind, String, String),
+    CloseSharing,
+    /// Finds people on the server as typed in the sharing search.
+    FindSharePeople,
+    /// The access those shared with next are given.
+    ShareAccess(crate::sync::dav::Access),
+    /// Shares the open calendar or address book with a principal (its
+    /// href) with this access; none stops sharing it with them.
+    ShareWith(String, Option<crate::sync::dav::Access>),
+    /// Working hours: turns a day (0 Monday) on or off; saves them as in
+    /// the form, removes them, or reads them from the server again.
+    WorkingDay(usize),
+    SaveWorkingHours,
+    ClearWorkingHours,
+    RefreshWorkingHours,
     RefreshAccount(String),
     ToggleAccount(String),
     ToggleSubfolders(String),
@@ -1377,6 +1401,10 @@ enum Action {
     CopyToJmapAccount(String),
     /// Asks the JMAP server what became of the open (sent) message.
     CheckDelivery,
+    /// Asks the servers that tracked the open message (MTQP, RFC 3887)
+    /// what became of it: a sent message, or the one a delivery report
+    /// names (its envelope id).
+    TrackDelivery(Option<String>),
     UnlockMail,
     BackToList,
     LockMail(String),
@@ -2066,6 +2094,8 @@ pub struct MailApp {
     understand_dates: bool,
     when: Option<Rc<crate::manage::local_ai::when::Parser>>,
     when_busy: bool,
+    /// What each date field's text was last read as (`when_hint`).
+    when_hints: std::cell::RefCell<HashMap<&'static str, WhenHint>>,
     when_error: Option<String>,
     when_progress: Arc<std::sync::atomic::AtomicU64>,
     /// Tracking numbers found in mail are confirmed by the tracking number
@@ -2222,6 +2252,24 @@ pub struct MailApp {
     contacts_quota: Option<(u64, u64)>,
     /// The calendar server's storage (used, left), once asked.
     calendar_quota: Option<(u64, u64)>,
+    /// What each account's Settings page asked its server for, and the
+    /// fields for the filter on Junk and relayed domains.
+    account_extras: HashMap<String, server_extras::AccountExtras>,
+    junk_filter_input: Entity<InputState>,
+    relay_domains_input: Entity<InputState>,
+    /// Messages' notes (ANNOTATE), by message id; the one being edited,
+    /// and its field.
+    message_notes: HashMap<String, server_extras::NoteState>,
+    note_editing: Option<String>,
+    message_note_input: Entity<InputState>,
+    /// The calendar or address book whose sharing is open, and its search.
+    sharing: Option<sharing::Sharing>,
+    share_search: Entity<InputState>,
+    /// The working hours' days as changed here (Monday first), until
+    /// saved; their times as written.
+    working_days: Option<[bool; 7]>,
+    working_from: Entity<InputState>,
+    working_until: Entity<InputState>,
     contacts_error: Option<String>,
     /// Contacts settings: the contact being added or edited (its UID; empty
     /// for a new one), its form, and the list's filter.
@@ -2242,6 +2290,18 @@ pub struct MailApp {
     contact_links: Entity<InputState>,
     contact_anniversary: Entity<InputState>,
     contact_members: Entity<InputState>,
+    /// The contact's pronouns, grammatical gender and language (RFC 9554),
+    /// social profiles ("service: profile", separated by commas), birth and death
+    /// places and date of death (RFC 6474), and contact addresses that
+    /// reach them without naming them (CONTACT-URI, RFC 8605).
+    contact_pronouns: Entity<InputState>,
+    contact_gender: Entity<InputState>,
+    contact_language: Entity<InputState>,
+    contact_social: Entity<InputState>,
+    contact_birth_place: Entity<InputState>,
+    contact_death_place: Entity<InputState>,
+    contact_death_date: Entity<InputState>,
+    contact_uris: Entity<InputState>,
     contact_filter: Entity<InputState>,
     /// Encryption settings: the passphrase of a key being imported.
     key_passphrase: Entity<InputState>,
@@ -2267,6 +2327,8 @@ pub struct MailApp {
     /// Delivery reports (DSN) read from downloaded messages, by message id
     /// (None: not a report).
     delivery_reports: HashMap<String, Option<crate::sync::dsn::DeliveryReport>>,
+    /// SMTP TLS reports (TLS-RPT, RFC 8460) read the same way.
+    tls_reports: HashMap<String, crate::sync::tls_rpt::TlsReport>,
     /// The message whose invitation is being answered.
     invitation_busy: Option<String>,
     /// The invitation (its message) whose propose-a-time form is open.
@@ -2324,6 +2386,9 @@ pub struct MailApp {
     attached_previews: Rc<HashMap<(String, usize), String>>,
     /// What the JMAP server said became of a sent message: id → text.
     deliveries: HashMap<String, String>,
+    /// Whether messages (by id, and envelope id for a delivery report)
+    /// were sent with tracking, as last asked while drawing.
+    trackable: std::cell::RefCell<HashMap<(String, String), bool>>,
     event_zone: Entity<InputState>,
     /// The zone the editor's times were read in, while saving.
     event_zone_chosen: Option<chrono_tz::Tz>,
@@ -3437,6 +3502,7 @@ impl MailApp {
             understand_dates,
             when: None,
             when_busy: false,
+            when_hints: Default::default(),
             when_error: None,
             when_progress: Arc::default(),
             find_parcels,
@@ -3508,6 +3574,17 @@ impl MailApp {
             address_books: None,
             contacts_quota: None,
             calendar_quota: None,
+            account_extras: HashMap::new(),
+            junk_filter_input: input(t!("server-extras-filter-name"), false, window, cx),
+            relay_domains_input: input("example.org", false, window, cx),
+            message_notes: HashMap::new(),
+            note_editing: None,
+            message_note_input: input(t!("server-extras-note"), false, window, cx),
+            sharing: None,
+            share_search: input(t!("sharing-name-or-address"), false, window, cx),
+            working_days: None,
+            working_from: input("9:00", false, window, cx),
+            working_until: input("17:00", false, window, cx),
             contacts_error: None,
             contact_editing: None,
             contact_name,
@@ -3527,6 +3604,14 @@ impl MailApp {
             contact_links: input(t!("ui-web-pages-and-chat-https-xmpp"), false, window, cx),
             contact_anniversary: input(t!("ui-2010-06-12-or-06-12"), false, window, cx),
             contact_members: input(t!("ui-for-a-group-its-people-by"), false, window, cx),
+            contact_pronouns: input(t!("contacts-pronouns-placeholder"), false, window, cx),
+            contact_gender: input(t!("contacts-gender-placeholder"), false, window, cx),
+            contact_language: input(t!("contacts-language-placeholder"), false, window, cx),
+            contact_social: input(t!("contacts-social-placeholder"), false, window, cx),
+            contact_birth_place: input(t!("contacts-optional"), false, window, cx),
+            contact_death_place: input(t!("contacts-optional"), false, window, cx),
+            contact_death_date: input(t!("ui-2010-06-12-or-06-12"), false, window, cx),
+            contact_uris: input(t!("contacts-contact-uris-placeholder"), false, window, cx),
             contact_filter,
             key_passphrase,
             key_error: None,
@@ -3541,6 +3626,7 @@ impl MailApp {
             key_version: crate::manage::openpgp::KeyVersion::default(),
             invitations: HashMap::new(),
             delivery_reports: HashMap::new(),
+            tls_reports: HashMap::new(),
             invitation_busy: None,
             proposing: None,
             calendar_url,
@@ -3576,6 +3662,7 @@ impl MailApp {
             delivery_states: Default::default(),
             attached_previews: Default::default(),
             deliveries: Default::default(),
+            trackable: Default::default(),
             event_zone,
             event_zone_chosen: None,
             fwd_confirm: None,
@@ -3652,6 +3739,7 @@ impl MailApp {
         this.refresh_previews(cx);
         this.pack_saved_sources(cx);
         this.index_texts(cx);
+        this.fill_first_heard(cx);
         // Interrupted downloads and Sent copies a crash left, off this thread.
         this.task(
             cx,
@@ -8415,6 +8503,16 @@ impl MailApp {
             | Action::SearchServerContacts
             | Action::RenameAddressBook(_)
             | Action::DeleteAddressBook(_)) => self.contacts_action(action, w, cx),
+            Action::ServerExtras(action) => self.server_extra_action(action, w, cx),
+            action @ (Action::OpenSharing(..)
+            | Action::CloseSharing
+            | Action::FindSharePeople
+            | Action::ShareAccess(_)
+            | Action::ShareWith(..)
+            | Action::WorkingDay(_)
+            | Action::SaveWorkingHours
+            | Action::ClearWorkingHours
+            | Action::RefreshWorkingHours) => self.sharing_action(action, w, cx),
             action @ (Action::LoadServerIdentities(_)
             | Action::RenameServerIdentity(..)
             | Action::RemoveServerIdentity(..)
@@ -9123,7 +9221,12 @@ impl MailApp {
                     && self.service != service
                     && (service != Service::Proton || self.proton_direct)
                 {
-                    self.choose_service(service, w, cx)
+                    // A tab of the same step: the form changes in place,
+                    // without replaying the step's (and a phone sheet's)
+                    // entrance, which are keyed on `anim`.
+                    let anim = self.anim;
+                    self.choose_service(service, w, cx);
+                    self.anim = anim;
                 }
             }
             Action::ProtonBack => self.proton_back(w, cx),
@@ -9546,6 +9649,7 @@ impl MailApp {
             Action::SaveAttachment(i) => self.save_attachment(i, cx),
             Action::PreviewAttachment(i) => self.preview_attachment(i, cx),
             Action::CheckDelivery => self.check_delivery(cx),
+            Action::TrackDelivery(envid) => self.track_delivery(envid, cx),
             Action::CopyToJmapAccount(id) => self.copy_to_jmap_account(id, cx),
 
             Action::OpenDraft(id) => {
@@ -10916,7 +11020,7 @@ impl MailApp {
             .child(
                 div()
                     .flex()
-                    .child(div().flex_1().child(t!(
+                    .child(div().flex_1().min_w_0().child(t!(
                         "ui-not-downloaded",
                         shown = fmt_count(d.missing),
                         count = d.missing
@@ -12178,8 +12282,9 @@ impl MailApp {
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id)
-                .flex_1()
+                .w_full()
                 .h(px(96.))
+                .px_2()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -12195,6 +12300,8 @@ impl MailApp {
                 .child(self.service_tile(service, 36.))
                 .child(
                     div()
+                        .max_w_full()
+                        .truncate()
                         .text_size(c.ts(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(service.label()),
@@ -12214,11 +12321,24 @@ impl MailApp {
             .flex_col()
             .gap_3()
             .children(cfg!(feature = "pinal").then_some(pinal))
-            .children(
-                others
-                    .chunks(3)
-                    .map(|row| div().flex().gap_3().children(row.iter().map(|s| card(*s)))),
-            )
+            // Rows of three equal cards; a shorter last row (Exchange on
+            // its own) keeps the same card width, centered. Each card sits
+            // in a third of the row with half the gap on either side, and
+            // the row reaches half a gap past the edges so the outer cards
+            // line up with the cards above and below.
+            .children(others.chunks(3).map(|row| {
+                div()
+                    .mx(px(-6.))
+                    .flex()
+                    .justify_center()
+                    .children(row.iter().map(|s| {
+                        div()
+                            .w(relative(1. / 3.))
+                            .flex_shrink_0()
+                            .px(px(6.))
+                            .child(card(*s))
+                    }))
+            }))
             .child(div().pt_1().flex().justify_center().child(self.link(
                 "service-Other",
                 t!("ui-use-another-provider"),
@@ -12718,7 +12838,12 @@ impl MailApp {
             .flex_col()
             .items_center()
             .gap_5()
-            .child(div().min_h(px(56.)).flex().items_center().child(hero))
+            // A phone's Add Account sheet is titled already, and its
+            // services fit without scrolling where the logo isn't above.
+            .when(
+                !(self.mobile.on && in_modal && self.step == Step::Provider),
+                |d| d.child(div().min_h(px(56.)).flex().items_center().child(hero)),
+            )
             .child(
                 div()
                     .flex()
@@ -12730,6 +12855,7 @@ impl MailApp {
                             .text_size(px(if in_modal { 22. } else { 26. }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_center()
+                            .max_w_full()
                             .child(title),
                     )
                     .when(!subtitle.is_empty(), |d| {
@@ -12844,6 +12970,8 @@ impl MailApp {
             ),
             _ => Some(self.setup_submit(cx)),
         };
+        let primary_none = primary.is_none();
+        let retry_or_token = self.sign_in_retry || self.service.token_instead().is_some();
         let mut actions = div()
             .w_full()
             .mt_2()
@@ -12864,6 +12992,7 @@ impl MailApp {
             }),
             _ => None,
         };
+        let back_none = back.is_none();
         if self.step == Step::Credentials && self.sign_in_retry && !self.connecting {
             // Retry reuses what the browser returned; this starts over.
             actions = actions.child(self.link(
@@ -12919,13 +13048,22 @@ impl MailApp {
                 cx,
             ));
         }
-        card.child(actions.debug_selector(|| "setup-actions".into()))
-            .with_animation(
-                ("onboard-step", self.anim),
-                Animation::new(Duration::from_millis(320)).with_easing(|t| 1. - (1. - t).powi(3)),
-                |d, t| d.opacity(t).ml(px((1. - t) * 28.)),
-            )
-            .into_any_element()
+        // No actions (the service picker in a dialog) leave no empty row,
+        // with its gap, to scroll into below the last choice.
+        let empty = primary_none
+            && back_none
+            && !(self.step == Step::Credentials && !self.connecting && retry_or_token)
+            && !matches!(self.step, Step::Done)
+            && !(cfg!(feature = "sample-data") && self.step == Step::Welcome);
+        card.when(!empty, |d| {
+            d.child(actions.debug_selector(|| "setup-actions".into()))
+        })
+        .with_animation(
+            ("onboard-step", self.anim),
+            Animation::new(Duration::from_millis(320)).with_easing(|t| 1. - (1. - t).powi(3)),
+            |d, t| d.opacity(t).ml(px((1. - t) * 28.)),
+        )
+        .into_any_element()
     }
     fn onboarding(&self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = self.colors();
@@ -13242,8 +13380,18 @@ impl MailApp {
                     .flex()
                     .flex_wrap()
                     .text_size(c.ts(15.))
-                    .child(div().text_color(rgb(c.muted)).child(lead.to_owned()))
-                    .child(div().font_weight(FontWeight::BOLD).child(named.to_owned())),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_color(rgb(c.muted))
+                            .child(lead.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_weight(FontWeight::BOLD)
+                            .child(named.to_owned()),
+                    ),
             )
             .child(
                 div()
@@ -13447,6 +13595,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(c.ts(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
@@ -13529,6 +13678,7 @@ impl MailApp {
                         .id("modal-content")
                         .track_scroll(&self.modal_scroll)
                         .flex_1()
+                        .min_w_0()
                         .min_h_0()
                         .overflow_y_scroll()
                         .p_5()
@@ -13919,6 +14069,72 @@ impl MailApp {
     }
 }
 impl MailApp {
+    /// The notice toast at the lower right. Drawn above the composers
+    /// (which sit in the same corner and used to cover it), beside the
+    /// ones in their usual places where there is room, else above them.
+    fn notice_toast(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.modal.is_some() || self.status.is_empty() || self.onboarding {
+            return None;
+        }
+        let c = self.colors();
+        let width = window::content_size(window).width;
+        let (beside, above) = self.composer_corner(window, cx);
+        let height = f32::from(window::content_size(window).height);
+        let (right, bottom) = if f32::from(width) - beside - 20. >= 320. {
+            (beside, 20.)
+        } else {
+            // Above them, though never past the top: a composer as tall as
+            // the window keeps it over the composer's top, drawn on top.
+            (
+                20.,
+                (above + 20.).min(height - TITLEBAR_HEIGHT - 96.).max(20.),
+            )
+        };
+        Some(
+            div()
+                .id("notice-toast")
+                .debug_selector(|| "notice-toast".into())
+                .absolute()
+                .bottom(px(bottom))
+                .right(px(right))
+                .max_w(px(500.).min((width - px(right + 20.)).max(px(0.))))
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py_3()
+                .rounded(px(RADIUS_SM))
+                .bg(rgb(c.raised))
+                .border_1()
+                .border_color(rgb(c.border))
+                .shadow_lg()
+                .text_size(c.ts(12.))
+                .text_color(rgb(if self.error { c.danger } else { c.text }))
+                .child(div().flex_1().min_w_0().child(self.status.clone()))
+                // Undo, then a gap and a rule before the close button.
+                .when(self.undo.is_some() && !self.error, |d| {
+                    d.child(
+                        self.button("toast-undo", t!("ui-undo"), "", Action::Undo, false, cx)
+                            .h(px(28.))
+                            .text_color(rgb(c.accent))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .tooltip(|w, cx| {
+                                Tooltip::new(shortcuts::tip(t!("ui-undo"), "undo", cx)).build(w, cx)
+                            }),
+                    )
+                    .child(div().w(px(1.)).h(px(20.)).flex_shrink_0().bg(rgb(c.border)))
+                })
+                .child(self.button(
+                    "dismiss",
+                    t!("ui-dismiss-notification"),
+                    "close",
+                    Action::Dismiss,
+                    false,
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    }
     fn root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         // A drag only lasts while the button is held: a move without it
@@ -13968,6 +14184,7 @@ impl MailApp {
             .when(!self.onboarding, |d| {
                 d.children(self.composer_layer(window, cx))
             })
+            .children(self.notice_toast(window, cx))
             .when(self.modal.is_some(), |d| d.child(self.modal(window, cx)))
             .when(
                 self.menu.as_ref().is_some_and(|m| m.window.is_none()),
@@ -14272,160 +14489,105 @@ impl MailApp {
             && app_view.is_none()
             && self.org.layout == crate::manage::organize::ReaderLayout::Below;
         let content_height = window::content_size(window).height - px(TITLEBAR_HEIGHT);
-        d.child(self.topbar(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .when(show_sidebar, |d| {
-                        d.child(self.sidebar(layout.sidebar, layout.sidebar_collapsed, cx))
+        d.child(self.topbar(window, cx)).child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .when(show_sidebar, |d| {
+                    d.child(self.sidebar(layout.sidebar, layout.sidebar_collapsed, cx))
+                })
+                .when(show_sidebar && resizable && !compact, |d| {
+                    d.child(self.resize_handle(Pane::Sidebar, cx))
+                })
+                .when(self.summary_open, |d| {
+                    let corners = Corners {
+                        bottom_left: if show_sidebar {
+                            px(0.)
+                        } else {
+                            corners.bottom_left
+                        },
+                        bottom_right: corners.bottom_right,
+                        ..Corners::default()
+                    };
+                    d.child(self.summary_page(single, corners, cx))
+                })
+                .when_some(app_view, |d, view| {
+                    let corners = Corners {
+                        bottom_left: if show_sidebar {
+                            px(0.)
+                        } else {
+                            corners.bottom_left
+                        },
+                        bottom_right: corners.bottom_right,
+                        ..Corners::default()
+                    };
+                    d.child(self.app_view_page(view, corners, cx))
+                })
+                .when(below, |d| {
+                    let list_height = (content_height * 0.42).max(px(180.));
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(list_height)
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .border_b_1()
+                                    .border_color(rgb(c.border))
+                                    .child(self.message_list(true, Corners::default(), cx)),
+                            )
+                            .child(div().flex_1().min_h_0().flex().child(self.reader_pane(
+                                None,
+                                reader_corners,
+                                window,
+                                cx,
+                            ))),
+                    )
+                })
+                .when(show_list && !below, |d| {
+                    d.child(if self.subs_open {
+                        self.subscription_list(single, list_corners, cx)
+                            .into_any_element()
+                    } else {
+                        self.message_list(single, list_corners, cx)
+                            .into_any_element()
                     })
-                    .when(show_sidebar && resizable && !compact, |d| {
-                        d.child(self.resize_handle(Pane::Sidebar, cx))
-                    })
-                    .when(self.summary_open, |d| {
-                        let corners = Corners {
-                            bottom_left: if show_sidebar {
-                                px(0.)
-                            } else {
-                                corners.bottom_left
-                            },
-                            bottom_right: corners.bottom_right,
-                            ..Corners::default()
+                })
+                .when(show_reader && resizable && !below, |d| {
+                    d.child(self.resize_handle(Pane::Reader, cx))
+                })
+                .when(show_reader && !below, |d| {
+                    d.child(if self.subs_open {
+                        // A collapsed reader still gives a sender's mail room.
+                        let room = if self.reader_collapsed {
+                            (f32::from(width) - layout.sidebar - LIST_MIN).max(panes::READER_MIN)
+                        } else {
+                            layout.reader
                         };
-                        d.child(self.summary_page(single, corners, cx))
-                    })
-                    .when_some(app_view, |d, view| {
-                        let corners = Corners {
-                            bottom_left: if show_sidebar {
-                                px(0.)
-                            } else {
-                                corners.bottom_left
-                            },
-                            bottom_right: corners.bottom_right,
-                            ..Corners::default()
-                        };
-                        d.child(self.app_view_page(view, corners, cx))
-                    })
-                    .when(below, |d| {
-                        let list_height = (content_height * 0.42).max(px(180.));
-                        d.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .h(list_height)
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .border_b_1()
-                                        .border_color(rgb(c.border))
-                                        .child(self.message_list(true, Corners::default(), cx)),
-                                )
-                                .child(div().flex_1().min_h_0().flex().child(self.reader_pane(
-                                    None,
-                                    reader_corners,
-                                    window,
-                                    cx,
-                                ))),
+                        self.subscription_mail_pane(
+                            resizable.then_some(room),
+                            reader_corners,
+                            single,
+                            window,
+                            cx,
+                        )
+                    } else {
+                        self.reader_pane(
+                            resizable.then_some(layout.reader),
+                            reader_corners,
+                            window,
+                            cx,
                         )
                     })
-                    .when(show_list && !below, |d| {
-                        d.child(if self.subs_open {
-                            self.subscription_list(single, list_corners, cx)
-                                .into_any_element()
-                        } else {
-                            self.message_list(single, list_corners, cx)
-                                .into_any_element()
-                        })
-                    })
-                    .when(show_reader && resizable && !below, |d| {
-                        d.child(self.resize_handle(Pane::Reader, cx))
-                    })
-                    .when(show_reader && !below, |d| {
-                        d.child(if self.subs_open {
-                            // A collapsed reader still gives a sender's mail room.
-                            let room = if self.reader_collapsed {
-                                (f32::from(width) - layout.sidebar - LIST_MIN)
-                                    .max(panes::READER_MIN)
-                            } else {
-                                layout.reader
-                            };
-                            self.subscription_mail_pane(
-                                resizable.then_some(room),
-                                reader_corners,
-                                single,
-                                window,
-                                cx,
-                            )
-                        } else {
-                            self.reader_pane(
-                                resizable.then_some(layout.reader),
-                                reader_corners,
-                                window,
-                                cx,
-                            )
-                        })
-                    }),
-            )
-            .when(self.modal.is_none() && !self.status.is_empty(), |d| {
-                d.child(
-                    div()
-                        .id("notice-toast")
-                        .debug_selector(|| "notice-toast".into())
-                        .absolute()
-                        .bottom_5()
-                        .right_5()
-                        .max_w(px(500.).min((width - px(40.)).max(px(0.))))
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_4()
-                        .py_3()
-                        .rounded(px(RADIUS_SM))
-                        .bg(rgb(c.raised))
-                        .border_1()
-                        .border_color(rgb(c.border))
-                        .shadow_lg()
-                        .text_size(c.ts(12.))
-                        .text_color(rgb(if self.error { c.danger } else { c.text }))
-                        .child(div().flex_1().min_w_0().child(self.status.clone()))
-                        // Undo, then a gap and a rule before the close button.
-                        .when(self.undo.is_some() && !self.error, |d| {
-                            d.child(
-                                self.button(
-                                    "toast-undo",
-                                    t!("ui-undo"),
-                                    "",
-                                    Action::Undo,
-                                    false,
-                                    cx,
-                                )
-                                .h(px(28.))
-                                .text_color(rgb(c.accent))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .tooltip(|w, cx| {
-                                    Tooltip::new(shortcuts::tip(t!("ui-undo"), "undo", cx))
-                                        .build(w, cx)
-                                }),
-                            )
-                            .child(div().w(px(1.)).h(px(20.)).flex_shrink_0().bg(rgb(c.border)))
-                        })
-                        .child(self.button(
-                            "dismiss",
-                            t!("ui-dismiss-notification"),
-                            "close",
-                            Action::Dismiss,
-                            false,
-                            cx,
-                        )),
-                )
-            })
+                }),
+        )
     }
 }
 /// Ends a left press on a layer drawn over the app (dialogs, floating
@@ -14783,6 +14945,29 @@ const MENU_MARGIN: f32 = 8.;
 /// A menu's narrowest and widest.
 const MENU_WIDTH: (f32, f32) = (200., 380.);
 /// A menu's width: its longest label's, between `MENU_WIDTH`'s bounds.
+/// How wide `text` is drawn on one line in the interface's font.
+pub(super) fn text_width(window: &Window, text: &str, size: Pixels, weight: FontWeight) -> f32 {
+    let run = TextRun {
+        len: text.len(),
+        font: Font {
+            weight,
+            ..font(".SystemUIFont")
+        },
+        color: black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        window
+            .text_system()
+            .shape_line(SharedString::from(text.to_owned()), size, &[run], None)
+            .width,
+    )
+}
+/// A date field's text, and the moment (and whether it's a date) it was
+/// read as.
+type WhenHint = (String, Option<(i64, bool)>);
 fn menu_width(entries: &[Entry], window: &Window) -> f32 {
     // Around the label: the border and padding (1 + 4 each side), a row's
     // padding (8 each side), its icon and gap (16 + 8), and the space after

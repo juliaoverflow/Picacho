@@ -7,8 +7,11 @@
 //! `X-ADDRESSBOOKSERVER-KIND`/`-MEMBER`). A card read from a server keeps
 //! its original text, and an edit replaces only those properties in it,
 //! so what other apps keep stays as it was.
-use crate::sync::dav;
+use crate::sync::{dav, jcal};
 use anyhow::{Result, bail, ensure};
+
+mod share;
+pub use share::{book_shares, find_people, share_book};
 
 /// Someone in an address book.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -79,6 +82,36 @@ pub struct Card {
     /// groups are `group`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
+    /// PRONOUNS (RFC 9554 §3.4): how they are referred to, every one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pronouns: Vec<String>,
+    /// GRAMGENDER (RFC 9554 §3.2): the grammatical gender to address them
+    /// by (`feminine`, `masculine`, `neuter`, `common`, `animate`,
+    /// `inanimate`), lowercase.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gram_gender: String,
+    /// LANGUAGE (RFC 9554 §3.3): the language the card's text is in.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
+    /// SOCIALPROFILE (RFC 9554 §3.5), and the X-SOCIALPROFILE address
+    /// books wrote before it: (service, profile URI or user name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub social: Vec<(String, String)>,
+    /// CREATED (RFC 9554 §3.1): when the card was made, as written.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub created: String,
+    /// BIRTHPLACE and DEATHPLACE (RFC 6474 §2.1–§2.2), as text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub birth_place: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub death_place: String,
+    /// DEATHDATE (RFC 6474 §2.3), as `birthday` is written.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub death_date: String,
+    /// CONTACT-URI (RFC 8605 §2.1): addresses or web forms that reach
+    /// them without naming them (`mailto:`, `https:`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contact_uris: Vec<String>,
 }
 
 impl Card {
@@ -162,14 +195,115 @@ fn decoded_value(head: &str, value: &str) -> String {
     encoding.decode(&out).0.into_owned()
 }
 
-/// An ADR value (`;;street;city;region;code;country`) as one line.
+/// An ADR value (`;;street;city;region;code;country`) as one line. RFC
+/// 9554 §2.1's further components (room, floor, street number and name,
+/// building, district…) stand in for the street where it is empty; where
+/// it isn't, it already combines them (as §2.1 asks writers to).
 fn address_line(value: &str) -> String {
-    components(value)
+    let parts: Vec<String> = components(value)
         .into_iter()
         .map(|p| unescape(p).replace('\n', ", ").trim().to_owned())
+        .collect();
+    let mut first: Vec<String> = parts.iter().take(7).cloned().collect();
+    if parts.len() > 7 && first.get(2).is_none_or(|s| s.is_empty()) {
+        // RFC 9554 §2.1's order: room, apartment, floor, street number,
+        // street name, building, block, subdistrict, district, landmark,
+        // direction; the street is the number and name, then the rest.
+        let extra = |i: usize| parts.get(i).cloned().unwrap_or_default();
+        let street = [extra(10), extra(11)]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let rest: Vec<String> = [7, 8, 9, 12, 13, 14, 15, 16, 17]
+            .into_iter()
+            .map(extra)
+            .filter(|p| !p.is_empty())
+            .collect();
+        let street = std::iter::once(street)
+            .chain(rest)
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if first.len() < 3 {
+            first.resize(3, String::new());
+        }
+        first[2] = street;
+    }
+    first
+        .into_iter()
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join(", ")
+}
+/// An ADR line as one line: its LABEL parameter (RFC 9554 §4.5, RFC
+/// 6350 §6.3.1: the address formatted for delivery) where it has one,
+/// else its components.
+fn address_of(head: &str, value: &str) -> String {
+    match param_of(head, "LABEL") {
+        Some(label) if !label.trim().is_empty() => label
+            .replace("\\n", "\n")
+            .replace("\\N", "\n")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => address_line(value),
+    }
+}
+/// A parameter's value in a line's head (name and parameters), unquoted
+/// and RFC 6868-decoded; `None` where it isn't there.
+fn param_of(head: &str, name: &str) -> Option<String> {
+    let mut quoted = false;
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, c) in head.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                parts.push(&head[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&head[start..]);
+    parts.into_iter().skip(1).find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        k.trim().eq_ignore_ascii_case(name).then(|| {
+            v.trim()
+                .trim_matches('"')
+                .replace("^n", "\n")
+                .replace("^'", "\"")
+                .replace("^^", "^")
+        })
+    })
+}
+/// Whether a line is marked as derived from the card's other properties
+/// (RFC 9554 §4.4 `DERIVED=TRUE`), which clients mustn't change.
+fn derived(head: &str) -> bool {
+    param_of(head, "DERIVED").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"))
+}
+/// Whether a line is how another of its name is pronounced (RFC 9554
+/// §4.6 `PHONETIC`), rather than the value itself.
+fn phonetic(head: &str) -> bool {
+    param_of(head, "PHONETIC").is_some()
+}
+/// A SOCIALPROFILE (or Apple's X-SOCIALPROFILE) line's (service, value):
+/// the service from SERVICE-TYPE (RFC 9554 §4.9), or the older TYPE.
+fn social_value(head: &str, value: &str) -> (String, String) {
+    let service = param_of(head, "SERVICE-TYPE")
+        .or_else(|| param_of(head, "TYPE"))
+        .unwrap_or_default();
+    let v = unescape(value).trim().to_owned();
+    // Apple's `x-apple:` placeholder with the user name in X-USER.
+    let v = if v.starts_with("x-apple:") {
+        param_of(head, "X-USER").unwrap_or(v)
+    } else {
+        v
+    };
+    (service, v)
 }
 
 /// A one-line address as ADR's parts (`street, city, region, code,
@@ -333,6 +467,11 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                     continue;
                 };
                 lines.push(line.clone());
+                // RFC 9554 §4.6: a pronunciation of another line isn't
+                // the value itself.
+                if phonetic(head) {
+                    continue;
+                }
                 match name.as_str() {
                     "FN" => card.name = unescape(value).trim().to_owned(),
                     "N" => {
@@ -342,7 +481,17 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                             .map(|p| unescape(p).trim().to_owned())
                             .collect();
                         let given = parts.get(1).cloned().unwrap_or_default();
-                        let family = parts.first().cloned().unwrap_or_default();
+                        let mut family = parts.first().cloned().unwrap_or_default();
+                        // RFC 9554 §2.2: a secondary surname and a
+                        // generation, where not already in the family
+                        // name and suffixes as §2.2 has writers repeat them.
+                        for (i, before) in [(5, 0), (6, 4)] {
+                            let extra = parts.get(i).cloned().unwrap_or_default();
+                            let already = parts.get(before).is_some_and(|b| b.contains(&extra));
+                            if !extra.is_empty() && !already {
+                                family = format!("{family} {extra}").trim().to_owned();
+                            }
+                        }
                         *structured = format!("{given} {family}").trim().to_owned();
                     }
                     "EMAIL" => {
@@ -373,9 +522,35 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                     "NOTE" => card.note = unescape(value).trim().to_owned(),
                     "UID" => card.uid = unescape(value).trim().to_owned(),
                     "ADR" => {
-                        let a = address_line(value);
+                        let a = address_of(head, value);
                         if !a.is_empty() {
                             card.addresses.push(a);
+                        }
+                    }
+                    "PRONOUNS" => {
+                        let v = unescape(value).trim().to_owned();
+                        if !v.is_empty() {
+                            card.pronouns.push(v);
+                        }
+                    }
+                    "GRAMGENDER" if card.gram_gender.is_empty() => {
+                        card.gram_gender = value.trim().to_ascii_lowercase()
+                    }
+                    "LANGUAGE" => card.language = value.trim().to_owned(),
+                    "SOCIALPROFILE" | "X-SOCIALPROFILE" => {
+                        let s = social_value(head, value);
+                        if !s.1.is_empty() && !card.social.contains(&s) {
+                            card.social.push(s);
+                        }
+                    }
+                    "CREATED" => card.created = value.trim().to_owned(),
+                    "BIRTHPLACE" => card.birth_place = unescape(value).trim().to_owned(),
+                    "DEATHPLACE" => card.death_place = unescape(value).trim().to_owned(),
+                    "DEATHDATE" => card.death_date = birthday_value(value),
+                    "CONTACT-URI" => {
+                        let v = value.trim().to_owned();
+                        if !v.is_empty() {
+                            card.contact_uris.push(v);
                         }
                     }
                     "BDAY" => card.birthday = birthday_value(value),
@@ -624,6 +799,51 @@ fn own_lines(card: &Card) -> Vec<String> {
     if !card.kind.is_empty() && !card.group {
         lines.push(format!("KIND:{}", card.kind));
     }
+    // RFC 9554 §3.
+    lines.extend(
+        card.pronouns
+            .iter()
+            .map(|p| format!("PRONOUNS:{}", escape(p))),
+    );
+    if !card.gram_gender.is_empty() {
+        lines.push(format!("GRAMGENDER:{}", card.gram_gender));
+    }
+    if !card.language.is_empty() {
+        lines.push(format!("LANGUAGE:{}", card.language));
+    }
+    for (service, value) in &card.social {
+        let service = if service.is_empty() {
+            String::new()
+        } else {
+            format!(";SERVICE-TYPE={}", social_param(service))
+        };
+        // §3.5: a user name (not a URI) is text, with its service.
+        let text = if value.contains(':') || service.is_empty() {
+            ""
+        } else {
+            ";VALUE=text"
+        };
+        lines.push(format!("SOCIALPROFILE{service}{text}:{}", value));
+    }
+    if !card.created.is_empty() {
+        lines.push(format!("CREATED:{}", card.created));
+    }
+    // RFC 6474.
+    if !card.birth_place.is_empty() {
+        lines.push(format!("BIRTHPLACE:{}", escape(&card.birth_place)));
+    }
+    if !card.death_place.is_empty() {
+        lines.push(format!("DEATHPLACE:{}", escape(&card.death_place)));
+    }
+    if !card.death_date.is_empty() {
+        let d = &card.death_date;
+        lines.push(match d.strip_prefix("--") {
+            Some(md) => format!("DEATHDATE:--{}", md.replace('-', "")),
+            None => format!("DEATHDATE:{}", d.replace('-', "")),
+        });
+    }
+    // RFC 8605.
+    lines.extend(card.contact_uris.iter().map(|u| format!("CONTACT-URI:{u}")));
     if card.group {
         // Apple's form, which vCard 3 servers (iCloud too) keep.
         lines.push("X-ADDRESSBOOKSERVER-KIND:group".into());
@@ -636,6 +856,19 @@ fn own_lines(card: &Card) -> Vec<String> {
         }));
     }
     lines
+}
+
+/// A parameter value written safely: quoted where it has `;`, `:` or `,`.
+fn social_param(v: &str) -> String {
+    let clean: String = v
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\r' | '\n'))
+        .collect();
+    if clean.contains([';', ':', ',']) {
+        format!("\"{clean}\"")
+    } else {
+        clean
+    }
 }
 
 /// A line's group (`item1` in `item1.EMAIL;…`), uppercase, if it has one.
@@ -685,6 +918,9 @@ pub fn write_vcard(card: &Card) -> String {
     let mut impps_left: Vec<&String> = card.impps.iter().collect();
     let mut urls_left: Vec<&String> = card.urls.iter().collect();
     let mut related_left: Vec<&(String, String)> = card.related.iter().collect();
+    let mut pronouns_left: Vec<&String> = card.pronouns.iter().collect();
+    let mut social_left: Vec<&(String, String)> = card.social.iter().collect();
+    let mut contact_left: Vec<&String> = card.contact_uris.iter().collect();
     // Takes a value from what's left, where it is there: then its line
     // stays as it was.
     fn take<T: PartialEq + ?Sized>(left: &mut Vec<&T>, v: &T) -> bool {
@@ -712,6 +948,10 @@ pub fn write_vcard(card: &Card) -> String {
         let p = property(head);
         let keep = match p.as_str() {
             "BEGIN" | "END" => false,
+            // RFC 9554 §4.4: derived from the rest; never changed here.
+            _ if derived(head) && p != "VERSION" => true,
+            // RFC 9554 §4.6: how another line is said stays with it.
+            _ if phonetic(head) => true,
             "VERSION" => {
                 version = line.clone();
                 false
@@ -741,7 +981,7 @@ pub fn write_vcard(card: &Card) -> String {
                 }
             }
             "ADR" => {
-                let v = address_line(value);
+                let v = address_of(head, value);
                 match addresses_left.iter().position(|a| **a == v) {
                     Some(i) => {
                         addresses_left.remove(i);
@@ -761,6 +1001,17 @@ pub fn write_vcard(card: &Card) -> String {
             "URL" => take(&mut urls_left, &unescape(value).trim().to_owned()),
             "ANNIVERSARY" | "X-ANNIVERSARY" => birthday_value(value) == card.anniversary,
             "RELATED" => take(&mut related_left, &related_value(head, value)),
+            "PRONOUNS" => take(&mut pronouns_left, &unescape(value).trim().to_owned()),
+            "GRAMGENDER" => before.gram_gender == card.gram_gender,
+            "LANGUAGE" => before.language == card.language,
+            "SOCIALPROFILE" | "X-SOCIALPROFILE" => {
+                take(&mut social_left, &social_value(head, value))
+            }
+            "CREATED" => before.created == card.created,
+            "BIRTHPLACE" => before.birth_place == card.birth_place,
+            "DEATHPLACE" => before.death_place == card.death_place,
+            "DEATHDATE" => birthday_value(value) == card.death_date,
+            "CONTACT-URI" => take(&mut contact_left, &value.trim().to_owned()),
             "MEMBER" | "X-ADDRESSBOOKSERVER-MEMBER" => {
                 let v = value.trim();
                 let v = v.strip_prefix("urn:uuid:").unwrap_or(v);
@@ -824,6 +1075,21 @@ pub fn write_vcard(card: &Card) -> String {
             "RELATED" => {
                 let (head, value) = line.split_once(':').unwrap_or((&line, ""));
                 related_left.contains(&&related_value(head, value))
+            }
+            "PRONOUNS" => {
+                let v = unescape(line.split_once(':').map_or("", |(_, v)| v));
+                pronouns_left.iter().any(|p| **p == v)
+            }
+            "SOCIALPROFILE" => {
+                let (head, value) = line.split_once(':').unwrap_or((&line, ""));
+                social_left.contains(&&social_value(head, value))
+            }
+            "CONTACT-URI" => {
+                let v = line.split_once(':').map_or("", |(_, v)| v);
+                contact_left.iter().any(|u| u.as_str() == v)
+            }
+            "GRAMGENDER" | "LANGUAGE" | "CREATED" | "BIRTHPLACE" | "DEATHPLACE" | "DEATHDATE" => {
+                !has(&p, &kept)
             }
             "X-ADDRESSBOOKSERVER-MEMBER" => {
                 let v = line.split_once(':').map_or("", |(_, v)| v);
@@ -952,6 +1218,14 @@ pub struct BookLimits {
     /// The largest card in octets; 0 where it doesn't say (§6.2.3).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub max_size: u64,
+    /// The form cards are read and written in, where the book takes only
+    /// another than vCard text: jCard (`application/vcard+json`, RFC 7095)
+    /// or xCard (`application/vcard+xml`, RFC 6351). Empty: `text/vcard`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub data_type: String,
+    /// Where the book takes new cards it names itself (RFC 5995).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub add_member: String,
 }
 impl Server {
     /// The limits of the book `href` is in (a card's href, or a book's),
@@ -968,15 +1242,65 @@ impl Server {
             .unwrap_or(BookLimits {
                 vcard4: self.vcard4,
                 max_size: self.max_size,
+                ..Default::default()
             })
     }
 }
 /// A collection's limits as an address book's.
 fn book_limits(b: &dav::Collection) -> BookLimits {
+    let takes = |ty: &str| {
+        b.address_types.iter().any(|t| {
+            t.split_whitespace()
+                .next()
+                .is_some_and(|k| k.eq_ignore_ascii_case(ty))
+        })
+    };
+    // RFC 6352 §6.2.2: vCard text where it lists nothing, or lists it;
+    // else jCard, else xCard.
+    let data_type = if b.address_types.is_empty() || takes("text/vcard") {
+        ""
+    } else if takes(jcal::JCARD_TYPE) {
+        jcal::JCARD_TYPE
+    } else if takes(jcal::XCARD_TYPE) {
+        jcal::XCARD_TYPE
+    } else {
+        ""
+    };
     BookLimits {
-        vcard4: !b.vcard_versions.is_empty() && !b.vcard_versions.iter().any(|v| v == "3.0"),
+        vcard4: (!b.vcard_versions.is_empty() && !b.vcard_versions.iter().any(|v| v == "3.0"))
+            || !data_type.is_empty(),
         max_size: b.max_size,
+        data_type: data_type.to_owned(),
+        add_member: b
+            .add_member
+            .as_ref()
+            .map(|u| u.to_string())
+            .unwrap_or_default(),
     }
+}
+
+/// A query asking for a book's cards in its form.
+fn query_for(limits: &BookLimits, query: &str) -> String {
+    query.replace(
+        "<c:address-data/>",
+        &dav::data_element("address-data", &limits.data_type),
+    )
+}
+
+/// The cards of a resource read from a book, its jCard or xCard (RFC
+/// 7095, RFC 6351) read as vCard first.
+fn resource_cards(limits: &BookLimits, resource: &dav::Resource) -> Vec<Card> {
+    let text = if limits.data_type.is_empty() {
+        resource.data.clone()
+    } else {
+        jcal::to_text(&limits.data_type, &resource.data).unwrap_or_else(|_| resource.data.clone())
+    };
+    let mut cards = parse_vcards(&text);
+    for card in &mut cards {
+        card.href = resource.href.to_string();
+        card.etag = resource.etag.clone();
+    }
+    cards
 }
 
 /// A card written as vCard 3.0, as vCard 4.0 (RFC 6350) for a book that
@@ -1076,12 +1400,9 @@ pub fn search(
     let query = search_query(&["FN", "NICKNAME", "EMAIL"], text.trim(), Some(limit));
     let mut out = Vec::new();
     for book in &books {
-        for resource in client.list(&book.href, &query, "address-data")? {
-            for mut card in parse_vcards(&resource.data) {
-                card.href = resource.href.to_string();
-                card.etag = resource.etag.clone();
-                out.push(card);
-            }
+        let limits = book_limits(book);
+        for resource in client.list(&book.href, &query_for(&limits, &query), "address-data")? {
+            out.extend(resource_cards(&limits, &resource));
         }
         if out.len() >= limit as usize {
             break;
@@ -1146,6 +1467,8 @@ pub fn fetch_changes(
             .filter(|c| dav::in_collection(&c.href, &book.href))
             .collect();
         let previous = server.states.get(&key).filter(|_| !known.is_empty());
+        let limits = book_limits(book);
+        let query = query_for(&limits, QUERY);
         let read = dav::read_collection(
             &client,
             book,
@@ -1154,13 +1477,14 @@ pub fn fetch_changes(
                 .iter()
                 .map(|c| (c.href.clone(), c.etag.clone()))
                 .collect::<Vec<_>>(),
-            |c| c.list(&book.href, QUERY, "address-data"),
+            |c| c.list(&book.href, &query, "address-data"),
             |c, hrefs| {
-                c.multiget(
+                c.multiget_as(
                     &book.href,
                     "addressbook-multiget",
                     dav::CARDDAV,
                     "address-data",
+                    &limits.data_type,
                     hrefs,
                 )
             },
@@ -1173,11 +1497,7 @@ pub fn fetch_changes(
                 .cloned(),
         );
         for resource in read.fetched {
-            for mut card in parse_vcards(&resource.data) {
-                card.href = resource.href.to_string();
-                card.etag = resource.etag.clone();
-                cards.push(card);
-            }
+            cards.extend(resource_cards(&limits, &resource));
         }
         states.insert(key, read.state);
     }
@@ -1300,9 +1620,45 @@ pub fn save(
             kilobytes = limits.max_size / 1024
         ));
     }
-    saved.etag = client.put(&href, "text/vcard; charset=utf-8", &card.etag, text.clone())?;
+    // A book taking only jCard or xCard (RFC 7095, RFC 6351) is written
+    // in that form.
+    let (content_type, body) = if limits.data_type.is_empty() {
+        ("text/vcard; charset=utf-8", text.clone())
+    } else {
+        (
+            limits.data_type.as_str(),
+            jcal::from_text(&limits.data_type, &text)?,
+        )
+    };
+    let written = match client.put_written(&href, content_type, &card.etag, "", body.clone()) {
+        // A server that won't take a name chosen here names the card
+        // itself (RFC 5995 §3.3).
+        Err(e)
+            if card.href.is_empty()
+                && (e.is::<dav::Forbidden>()
+                    || e.downcast_ref::<dav::Answered>()
+                        .is_some_and(|a| matches!(a.status().as_u16(), 405 | 409)))
+                && let Ok(add) = url::Url::parse(&limits.add_member) =>
+        {
+            client.post_member(&add, content_type, body)?
+        }
+        other => other?,
+    };
+    let href = written.href.clone().unwrap_or(href);
+    saved.etag = written.etag;
     saved.href = href.to_string();
     saved.vcard = text;
+    // RFC 8144 §3.2: the card as the server stored it, where it said.
+    if let Some(stored) = written.stored.as_deref() {
+        let stored = jcal::to_text(content_type, stored).unwrap_or_else(|_| stored.to_owned());
+        if let Some(mut kept) = parse_vcards(&stored).into_iter().next() {
+            kept.href = saved.href.clone();
+            kept.etag = saved.etag.clone();
+            kept.photo_blob = saved.photo_blob.clone();
+            kept.photo_read = saved.photo_read.clone();
+            saved = kept;
+        }
+    }
     Ok(saved)
 }
 
@@ -1445,7 +1801,8 @@ mod tests {
             small,
             BookLimits {
                 vcard4: true,
-                max_size: 200
+                max_size: 200,
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -1734,6 +2091,164 @@ mod tests {
         assert!(seen[5].2.contains("TEL:+46 8 123"));
         assert_eq!(seen[6].1, "/books/ana/default/new_1.vcf");
         assert_eq!(seen[7].0, "DELETE");
+        Ok(())
+    }
+
+    #[test]
+    fn newer_vcard_properties_are_modelled() {
+        let text = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN;DERIVED=TRUE:Dr. Ana Ek\r\nN:Ek;Ana;;Dr.;;Lind;\r\nN;PHONETIC=ipa:ɛːk;ana;;;\r\nPRONOUNS;LANGUAGE=en;PREF=1:she/her\r\nGRAMGENDER;LANGUAGE=de:feminine\r\nLANGUAGE:de-AT\r\nSOCIALPROFILE;SERVICE-TYPE=Mastodon:https://example.com/@ana\r\nSOCIALPROFILE;SERVICE-TYPE=SomeSite;VALUE=text:ana94\r\nX-SOCIALPROFILE;TYPE=twitter:https://twitter.com/ana\r\nCREATED:20220705T093412Z\r\nBIRTHPLACE:Lund\\, Sweden\r\nDEATHDATE:20990101\r\nCONTACT-URI;PREF=1:mailto:contact@example.com\r\nADR;CC=SE;LABEL=\"Storgatan 1^n222 22 Lund\":;;;Lund;;222 22;Sweden;;;;1;Storgatan;;;;;;\r\nUID:ana\r\nEND:VCARD\r\n";
+        let card = parse_vcards(text).remove(0);
+        assert_eq!(card.name, "Dr. Ana Ek");
+        assert_eq!(card.pronouns, vec!["she/her".to_owned()]);
+        assert_eq!(card.gram_gender, "feminine");
+        assert_eq!(card.language, "de-AT");
+        assert_eq!(
+            card.social,
+            vec![
+                ("Mastodon".to_owned(), "https://example.com/@ana".to_owned()),
+                ("SomeSite".to_owned(), "ana94".to_owned()),
+                ("twitter".to_owned(), "https://twitter.com/ana".to_owned()),
+            ]
+        );
+        assert_eq!(card.created, "20220705T093412Z");
+        assert_eq!(card.birth_place, "Lund, Sweden");
+        assert_eq!(card.death_date, "2099-01-01");
+        assert_eq!(
+            card.contact_uris,
+            vec!["mailto:contact@example.com".to_owned()]
+        );
+        // The delivery label, where given (RFC 9554 §4.5).
+        assert_eq!(card.addresses, vec!["Storgatan 1, 222 22 Lund".to_owned()]);
+        // Without it, the street from its number and name (§2.1).
+        assert_eq!(
+            address_line(";;;Lund;;222 22;Sweden;;;;1;Storgatan;;;;;;"),
+            "1 Storgatan, Lund, 222 22, Sweden"
+        );
+        // An edit changes what changed; the derived name, the phonetic
+        // name and the label stay as they are.
+        let mut edited = card.clone();
+        edited.name = "Ana Lind".into();
+        edited.pronouns = vec!["they/them".into()];
+        edited.social.remove(1);
+        edited.death_place = "Malmö".into();
+        let out = write_vcard(&edited);
+        assert!(out.contains("FN;DERIVED=TRUE:Dr. Ana Ek"), "{out}");
+        assert!(!out.contains("FN:Ana Lind"), "{out}");
+        assert!(out.contains("N;PHONETIC=ipa:"), "{out}");
+        assert!(
+            out.contains("PRONOUNS:they/them") && !out.contains("she/her"),
+            "{out}"
+        );
+        assert!(!out.contains("ana94"), "{out}");
+        assert!(
+            out.contains("SOCIALPROFILE;SERVICE-TYPE=Mastodon:https://example.com/@ana"),
+            "{out}"
+        );
+        assert!(out.contains("DEATHPLACE:Malmö"), "{out}");
+        assert!(out.contains("ADR;CC=SE;LABEL="), "{out}");
+        let back = parse_vcards(&out).remove(0);
+        assert_eq!(back.social.len(), 2);
+        assert_eq!(back.gram_gender, "feminine");
+        // Made here: user names go as text with their service.
+        let made = write_vcard(&Card {
+            name: "Bo".into(),
+            social: vec![("SomeSite".into(), "bo".into())],
+            ..Default::default()
+        });
+        assert!(
+            made.contains("SOCIALPROFILE;SERVICE-TYPE=SomeSite;VALUE=text:bo"),
+            "{made}"
+        );
+    }
+
+    #[test]
+    fn json_only_books_are_read_and_written_as_jcard() -> Result<()> {
+        let book = dav::Collection {
+            href: url::Url::parse("https://dav.example/ab/json/")?,
+            name: "J".into(),
+            writable: true,
+            components: vec![],
+            color: String::new(),
+            sync_token: String::new(),
+            ctag: String::new(),
+            max_size: 0,
+            vcard_versions: vec!["4.0".into()],
+            limits: Default::default(),
+            add_member: None,
+            timezone_id: String::new(),
+            address_types: vec!["application/vcard+json 4.0".into()],
+        };
+        let limits = book_limits(&book);
+        assert_eq!(limits.data_type, jcal::JCARD_TYPE);
+        assert!(
+            query_for(&limits, QUERY)
+                .contains("content-type=\"application/vcard+json\" version=\"4.0\"")
+        );
+        let resource = dav::Resource {
+            href: url::Url::parse("https://dav.example/ab/json/a.vcf")?,
+            etag: "\"1\"".into(),
+            data: r#"["vcard",[["version",{},"text","4.0"],["fn",{},"text","Ana Ek"],["email",{"type":"work"},"text","ana@example.se"],["pronouns",{},"text","she/her"]]]"#.into(),
+            schedule_tag: String::new(),
+        };
+        let cards = resource_cards(&limits, &resource);
+        assert_eq!(cards[0].name, "Ana Ek");
+        assert_eq!(cards[0].emails, vec!["ana@example.se".to_owned()]);
+        assert_eq!(cards[0].pronouns, vec!["she/her".to_owned()]);
+        assert_eq!(cards[0].etag, "\"1\"");
+        Ok(())
+    }
+
+    /// Against a real CardDAV server, when one is named (not run
+    /// otherwise): `PICACHO_LIVE_CARDDAV=url,user,password cargo test
+    /// live_carddav -- --ignored`. Makes an address book, saves a contact
+    /// with RFC 9554 and RFC 6474 fields, reads it back, and cleans up.
+    #[test]
+    #[ignore]
+    fn live_carddav() -> Result<()> {
+        let Ok(spec) = std::env::var("PICACHO_LIVE_CARDDAV") else {
+            return Ok(());
+        };
+        let mut parts = spec.splitn(3, ',');
+        let (url, user, password) = (
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+        );
+        let tls = || native_tls::TlsConnector::new().unwrap();
+        let mut srv = Server {
+            url: url.into(),
+            user: user.into(),
+            ..Default::default()
+        };
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let book = create_book(&srv, password, tls(), &format!("Live {tag}"))?;
+        srv.book = book.clone();
+        let card = Card {
+            uid: format!("live-{tag}"),
+            name: "Rae Park".into(),
+            emails: vec!["rae@example.com".into()],
+            pronouns: vec!["they/them".into()],
+            gram_gender: "neuter".into(),
+            language: "de-CH".into(),
+            social: vec![("Mastodon".into(), "@rae@example.social".into())],
+            birth_place: "Basel".into(),
+            contact_uris: vec!["https://example.com/contact".into()],
+            ..Default::default()
+        };
+        let saved = save(&srv, password, tls(), &card)?;
+        let (cards, _) = fetch(&srv, password, tls())?;
+        let back = cards
+            .iter()
+            .find(|c| c.uid == card.uid)
+            .expect("the contact is read back");
+        assert_eq!(back.pronouns, card.pronouns);
+        assert_eq!(back.gram_gender, card.gram_gender);
+        assert_eq!(back.language, card.language);
+        assert_eq!(back.social, card.social);
+        assert_eq!(back.birth_place, card.birth_place);
+        assert_eq!(back.contact_uris, card.contact_uris);
+        delete(&srv, password, tls(), &saved)?;
+        delete_book(&srv, password, tls(), &book)?;
         Ok(())
     }
 }

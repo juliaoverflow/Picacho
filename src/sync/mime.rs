@@ -2,6 +2,9 @@
 use crate::manage::model::*;
 use anyhow::Result;
 use mailparse::MailHeaderMap;
+mod downgrade;
+pub use downgrade::delivered_address;
+
 pub fn parse_message(
     raw: &[u8],
     account: &Account,
@@ -60,7 +63,9 @@ fn parse_message_with(
     with_inline: bool,
 ) -> Result<Mail> {
     let p = mailparse::parse_mail(raw)?;
-    let header = |name: &str| p.headers.get_first_value(name).unwrap_or_default();
+    // Fields as they were before any downgrade on the way (RFC 6857, RFC
+    // 6858): addresses restored, `Downgraded-` fields in their place.
+    let header = |name: &str| downgrade::undowngraded(&p.headers, name).unwrap_or_default();
     let mixed = p.ctype.mimetype.eq_ignore_ascii_case("multipart/mixed");
     let from_header = header("From");
     // From may list several authors (RFC 5322 §3.6.2); the first is shown.
@@ -204,6 +209,8 @@ fn parse_message_with(
         ..Mail::default()
     };
     mail.set_cc(header("Cc"));
+    // RFC 9228: the newest Delivered-To (the first in the header).
+    mail.set_delivered_to(delivered_address(&header("Delivered-To")));
     mail.set_attachments(attachments);
     let references = header("References");
     mail.set_references(if references.trim().is_empty() {
@@ -1131,6 +1138,73 @@ pub struct Details {
     /// BIMI: what Check sender found of the sender's brand logo (see
     /// `manage/bimi.rs`): a line saying so, and whether one is shown.
     pub brand: Option<(String, bool)>,
+    /// Parts a server converted on the way (RFC 4141 §8: Content-Previous),
+    /// each with what it is now (Content-Features).
+    pub conversions: Vec<Conversion>,
+}
+
+/// A part a server converted on the way (RFC 4141 §8).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Conversion {
+    /// The server that converted it (`By`).
+    pub by: String,
+    /// When (`Date`), as written.
+    pub date: String,
+    /// What it was, as the server described it (a feature filter, RFC
+    /// 2533), and what it is now (Content-Features, RFC 2912).
+    pub previous: String,
+    pub now: String,
+}
+
+/// The parts of `raw` that a server converted on the way, from their
+/// Content-Previous fields (RFC 4141 §8: `Date …; By …; previous form`).
+pub fn conversions(raw: &[u8]) -> Vec<Conversion> {
+    fn walk(p: &mailparse::ParsedMail, out: &mut Vec<Conversion>, depth: usize) {
+        if let Some(previous) = p.headers.get_first_value("Content-Previous") {
+            let mut fields = previous.splitn(3, ';').map(str::trim);
+            let mut take = |name: &str| {
+                fields
+                    .next()
+                    .and_then(|f| {
+                        f.get(..name.len())
+                            .filter(|n| n.eq_ignore_ascii_case(name))
+                            .map(|_| f[name.len()..].trim().to_owned())
+                    })
+                    .unwrap_or_default()
+            };
+            let date = take("Date");
+            let by = take("By");
+            let rest = fields.next().unwrap_or_default().to_owned();
+            out.push(Conversion {
+                by,
+                date,
+                previous: rest,
+                now: p
+                    .headers
+                    .get_first_value("Content-Features")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            });
+        }
+        if depth < 8 {
+            for sub in p.subparts.iter().take(100) {
+                walk(sub, out, depth + 1);
+            }
+        }
+    }
+    // Most mail has none: not parsed whole for nothing.
+    if !raw
+        .windows(16)
+        .any(|w| w.eq_ignore_ascii_case(b"content-previous"))
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Ok(parsed) = mailparse::parse_mail(raw) {
+        walk(&parsed, &mut out, 0);
+    }
+    out
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1447,6 +1521,7 @@ pub fn details(raw: &[u8], decrypted: bool) -> Details {
         security,
         arrival,
         return_path,
+        conversions: conversions(raw),
         ..Details::default()
     }
 }
@@ -1454,6 +1529,24 @@ pub fn details(raw: &[u8], decrypted: bool) -> Details {
 #[cfg(test)]
 mod details_tests {
     use super::*;
+
+    /// RFC 4141 §8, §9: a part a server converted says so.
+    #[test]
+    fn converted_parts_are_noted() {
+        let raw = b"From: fax@example.com\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nCover\r\n--b\r\nContent-Type: image/jpeg\r\nContent-Previous: Date Mon, 1 Jan 2001 15:15:15 -0500; By relay.example.net;\r\n (& (type=image/tiff) (color=binary))\r\nContent-Features: (& (type=image/jpeg) (color=grey))\r\n\r\nxyz\r\n--b--\r\n";
+        let found = conversions(raw);
+        assert_eq!(
+            found,
+            [Conversion {
+                by: "relay.example.net".into(),
+                date: "Mon, 1 Jan 2001 15:15:15 -0500".into(),
+                previous: "(& (type=image/tiff) (color=binary))".into(),
+                now: "(& (type=image/jpeg) (color=grey))".into(),
+            }]
+        );
+        assert_eq!(details(raw, false).conversions, found);
+        assert!(conversions(b"Subject: Content-Previous is just a word\r\n\r\nx").is_empty());
+    }
     #[test]
     fn headers_alone_never_vouch_for_the_sender() {
         // Results and signatures a sender wrote into the message itself.

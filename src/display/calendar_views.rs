@@ -237,6 +237,9 @@ pub(super) enum CalAction {
     Today,
     /// Shows this day (from the month grid).
     OpenDay(NaiveDate),
+    /// Shows the view's settings (Calendar's or Contacts') in place of
+    /// the view, or hides them.
+    Manage(bool),
     /// Shows or hides the custom repeat form.
     Custom(bool),
     Freq(Freq),
@@ -269,6 +272,8 @@ pub(super) struct CalViews {
     pub(super) view: CalendarView,
     /// The day the Day, Week and Month views show, or show around.
     pub(super) anchor: NaiveDate,
+    /// The calendar's settings shown in place of the calendar.
+    pub(super) manage: bool,
     pub(super) custom_open: bool,
     pub(super) freq: Freq,
     pub(super) interval: Entity<InputState>,
@@ -295,6 +300,7 @@ impl CalViews {
         Self {
             view: CalendarView::default(),
             anchor: today,
+            manage: false,
             custom_open: false,
             freq: Freq::default(),
             interval: input("1", false, window, cx),
@@ -557,9 +563,16 @@ impl MailApp {
             calendar::Repeat::Kept(r) => r.clone(),
         };
         // Reset to sensible defaults derived from the event's start date (or today).
-        let start_date = calendar::parse_in(&Self::value(&self.event_start, cx), None)
-            .and_then(|(ts, _)| Local.timestamp_opt(ts, 0).single())
-            .map(|dt| dt.date_naive())
+        let start_date = self
+            .read_when(&Self::value(&self.event_start, cx))
+            .and_then(|(ts, all_day, _)| {
+                // A date is kept as its midnight in UTC.
+                if all_day {
+                    chrono::DateTime::from_timestamp(ts, 0).map(|t| t.date_naive())
+                } else {
+                    Local.timestamp_opt(ts, 0).single().map(|t| t.date_naive())
+                }
+            })
             .unwrap_or_else(|| Local::now().date_naive());
         self.cal.days = [false; 7];
         self.cal.months = [false; 12];
@@ -670,6 +683,7 @@ impl MailApp {
         match action {
             CalAction::Open(view) => {
                 self.app_view = Some(view);
+                self.cal.manage = false;
                 self.leave_summary();
                 self.subs_open = false;
                 self.modal = None;
@@ -683,7 +697,11 @@ impl MailApp {
                     self.load_library(cx);
                 }
             }
-            CalAction::Close => self.app_view = None,
+            CalAction::Close => {
+                self.app_view = None;
+                self.cal.manage = false;
+            }
+            CalAction::Manage(on) => self.cal.manage = on,
             CalAction::View(v) => {
                 if matches!(v, CalendarView::Day | CalendarView::Week) && !self.cal.grid_scrolled {
                     self.cal.grid_scrolled = true;
@@ -737,9 +755,8 @@ impl MailApp {
                     .trim()
                     .parse::<u32>()
                     .unwrap_or(0);
-                let until =
-                    NaiveDate::parse_from_str(Self::value(&self.cal.until, cx).trim(), "%Y-%m-%d")
-                        .ok();
+                // 2027-06-30, or words with Understand dates ("end of june").
+                let until = self.read_day(&Self::value(&self.cal.until, cx));
                 if self.cal.ends == Ends::After && count == 0 {
                     self.notice(t!("calendar-views-say-how-many-times-it-repeats"), true, cx);
                     return;
@@ -1013,25 +1030,10 @@ impl MailApp {
     /// The view switcher and, outside the agenda, the grid it shows.
     pub(super) fn calendar_grid(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let c = self.colors();
-        let act = |a: CalAction| Action::Calendar(a);
         let view = self.cal.view;
-        let switcher = self
-            .segmented(
-                "calendar-view",
-                [
-                    (t!("calendar-views-agenda"), CalendarView::Agenda),
-                    (t!("calendar-views-day"), CalendarView::Day),
-                    (t!("calendar-views-week"), CalendarView::Week),
-                    (t!("calendar-views-month"), CalendarView::Month),
-                ]
-                .into_iter()
-                .map(|(label, v)| (label.to_owned(), act(CalAction::View(v)), view == v))
-                .collect(),
-                cx,
-            )
-            .max_w(px(360.));
+        // The agenda is a list of its own (`calendar_agenda`).
         if view == CalendarView::Agenda {
-            return Some(switcher.into_any_element());
+            return None;
         }
         let anchor = self.cal.anchor;
         let (from, days): (NaiveDate, usize) = match view {
@@ -1052,55 +1054,9 @@ impl MailApp {
             day_start(from) - 86_400,
             day_start(from + Days::days(days as i64)) + 86_400,
         );
-        let title = match view {
-            CalendarView::Month => anchor.local(t!("dates-month-year")),
-            CalendarView::Week => format!(
-                "{} – {}",
-                from.local(t!("dates-month-day")),
-                (from + Days::days(6)).local(t!("dates-month-day-year"))
-            ),
-            _ => anchor.local(t!("dates-long-date")),
-        };
         let now = Local::now();
         let today = now.date_naive();
         let now_y = (now.hour() as f32 + now.minute() as f32 / 60.) * HOUR_HEIGHT;
-        let header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(switcher)
-            .child(div().flex_1())
-            .child(self.button(
-                "calendar-prev",
-                "@Previous",
-                "chevron-left",
-                act(CalAction::Previous),
-                false,
-                cx,
-            ))
-            .child(self.button(
-                "calendar-today",
-                t!("calendar-views-today"),
-                "",
-                act(CalAction::Today),
-                false,
-                cx,
-            ))
-            .child(self.button(
-                "calendar-next",
-                "@Next",
-                "chevron-right",
-                act(CalAction::Next),
-                false,
-                cx,
-            ))
-            .child(
-                div()
-                    .text_size(c.ts(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            );
         let chip = |e: &crate::sync::ical::Event, i: String| {
             let uid = e.uid.clone();
             let occurrence = e.recurrence_id;
@@ -1532,15 +1488,369 @@ impl MailApp {
                 }
             }
         };
-        Some(
+        Some(grid)
+    }
+
+    /// The calendar's toolbar: the period shown with buttons to step
+    /// through it, the views, the calendar's settings and a new event.
+    pub(super) fn calendar_toolbar(&self, can_add: bool, cx: &Context<Self>) -> AnyElement {
+        let c = self.colors();
+        let act = |a: CalAction| Action::Calendar(a);
+        let view = self.cal.view;
+        let anchor = self.cal.anchor;
+        let phone = self.mobile.on;
+        let title = match view {
+            CalendarView::Agenda => t!("calendar-coming-up").to_owned(),
+            CalendarView::Month => anchor.local(t!("dates-month-year")),
+            CalendarView::Week => {
+                let from = anchor - Days::days(anchor.weekday().num_days_from_monday() as i64);
+                format!(
+                    "{} – {}",
+                    from.local(t!("dates-month-day")),
+                    (from + Days::days(6)).local(t!("dates-month-day-year"))
+                )
+            }
+            CalendarView::Day => anchor.local(t!("dates-long-date")),
+        };
+        let switcher = div()
+            .when(!phone, |d| d.w(px(340.)))
+            .when(phone, |d| d.w_full())
+            .child(
+                self.segmented(
+                    "calendar-view",
+                    [
+                        (t!("calendar-views-agenda"), CalendarView::Agenda),
+                        (t!("calendar-views-day"), CalendarView::Day),
+                        (t!("calendar-views-week"), CalendarView::Week),
+                        (t!("calendar-views-month"), CalendarView::Month),
+                    ]
+                    .into_iter()
+                    .map(|(label, v)| (label.to_owned(), act(CalAction::View(v)), view == v))
+                    .collect(),
+                    cx,
+                ),
+            );
+        // Back, today and on: one control, as calendars have it.
+        let stepper = (view != CalendarView::Agenda).then(|| {
             div()
+                .flex_shrink_0()
                 .flex()
-                .flex_col()
-                .gap_3()
-                .child(header)
-                .child(grid)
-                .into_any_element(),
-        )
+                .items_center()
+                .p(px(2.))
+                .gap(px(2.))
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(rgb(c.border))
+                .bg(rgb(c.raised))
+                .child(self.icon_action(
+                    "calendar-prev",
+                    t!("calendar-views-previous"),
+                    "chevron-left",
+                    act(CalAction::Previous),
+                    cx,
+                ))
+                .child(
+                    div()
+                        .id("calendar-today")
+                        .debug_selector(|| "calendar-today".into())
+                        .role(Role::Button)
+                        .aria_label(t!("calendar-views-today"))
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                        .h(px(if phone { super::mobile::TOUCH } else { 30. }))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded(px(RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(c.ts(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .hover(move |s| s.bg(rgb(c.soft)))
+                        .child(t!("calendar-views-today"))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.handle(Action::Calendar(CalAction::Today), w, cx)
+                        })),
+                )
+                .child(self.icon_action(
+                    "calendar-next",
+                    t!("calendar-views-next"),
+                    "chevron-right",
+                    act(CalAction::Next),
+                    cx,
+                ))
+        });
+        // A phone's views are a row of their own, under the period.
+        let (inline, below) = if phone {
+            (None, Some(switcher))
+        } else {
+            (Some(switcher), None)
+        };
+        let row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_2()
+            .child(
+                div()
+                    .id("calendar-period")
+                    .debug_selector(|| "calendar-period".into())
+                    .role(Role::Heading)
+                    .flex_1()
+                    .min_w(px(180.))
+                    .text_size(c.ts(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(title),
+            )
+            .children(stepper)
+            .children(inline)
+            .child(self.icon_action(
+                "calendar-manage",
+                t!("calendar-views-calendar-settings"),
+                "settings",
+                act(CalAction::Manage(true)),
+                cx,
+            ))
+            .when(can_add, |d| {
+                d.child(self.button(
+                    "event-new",
+                    t!("calendar-new-event-2"),
+                    "plus",
+                    Action::NewEvent,
+                    true,
+                    cx,
+                ))
+            });
+        div()
+            .id("calendar-toolbar")
+            .debug_selector(|| "calendar-toolbar".into())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(row)
+            .children(below)
+            .into_any_element()
+    }
+
+    /// The agenda: what's coming up in the next year, by day.
+    pub(super) fn calendar_agenda(&self, cx: &Context<Self>) -> AnyElement {
+        let c = self.colors();
+        let now = chrono::Utc::now().timestamp();
+        let today = Local::now().date_naive();
+        let coming: Vec<crate::sync::ical::Event> = self
+            .workspace_agenda(now, now + 366 * 86_400)
+            .into_iter()
+            .take(60)
+            .collect();
+        let list = div()
+            .id("calendar-events")
+            .debug_selector(|| "calendar-events".into())
+            .role(Role::List)
+            .aria_label(t!("calendar-coming-events"))
+            .flex()
+            .flex_col()
+            .gap_5();
+        if coming.is_empty() {
+            return list
+                .child(
+                    div()
+                        .py_10()
+                        .px_6()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_3()
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_color(rgb(c.border))
+                        .child(
+                            div()
+                                .size(px(44.))
+                                .rounded_full()
+                                .bg(rgb(c.soft))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon_el("calendar", 20., c.accent)),
+                        )
+                        .child(
+                            div()
+                                .text_size(c.ts(13.))
+                                .text_color(rgb(c.muted))
+                                .child(t!("calendar-nothing-coming-up")),
+                        ),
+                )
+                .into_any_element();
+        }
+        // The day each is listed under: what started before today is
+        // listed under today.
+        let day_of = |e: &crate::sync::ical::Event| {
+            let day = if e.all_day {
+                chrono::DateTime::from_timestamp(e.start, 0).map(|t| t.date_naive())
+            } else {
+                Local
+                    .timestamp_opt(e.start, 0)
+                    .single()
+                    .map(|t| t.date_naive())
+            };
+            day.unwrap_or(today).max(today)
+        };
+        let mut days: Vec<(NaiveDate, Vec<crate::sync::ical::Event>)> = Vec::new();
+        for e in coming {
+            let day = day_of(&e);
+            match days.last_mut() {
+                Some((d, events)) if *d == day => events.push(e),
+                _ => days.push((day, vec![e])),
+            }
+        }
+        let count: usize = days.iter().map(|(_, e)| e.len()).sum();
+        let mut index = 0;
+        let mut out = list;
+        for (day, events) in days {
+            let date = if day.year() == today.year() {
+                day.local(t!("dates-weekday-month-day"))
+            } else {
+                day.local(t!("dates-weekday-month-day-year"))
+            };
+            let (name, date) = if day == today {
+                (t!("calendar-views-today").to_owned(), Some(date))
+            } else if day == today + Days::days(1) {
+                (t!("calendar-views-tomorrow").to_owned(), Some(date))
+            } else {
+                (date, None)
+            };
+            let mut card = div()
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(rgb(c.border))
+                .bg(rgb(c.raised))
+                .overflow_hidden()
+                .flex()
+                .flex_col();
+            for (n, e) in events.into_iter().enumerate() {
+                let i = index;
+                index += 1;
+                let when = super::calendar::event_when(&e);
+                let spoken = format!(
+                    "{}, {when}{}",
+                    e.summary,
+                    if e.location.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {}", e.location)
+                    }
+                );
+                let time = if e.all_day {
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("calendar-views-all-day"))
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(c.ts(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(time_of(e.start)),
+                        )
+                        .child(
+                            div()
+                                .text_size(c.ts(11.5))
+                                .text_color(rgb(c.muted))
+                                .child(time_of(e.end)),
+                        )
+                };
+                card = card.child(
+                    div()
+                        .id(SharedString::from(format!("event-{i}")))
+                        .debug_selector(move || format!("event-{i}"))
+                        .role(Role::ListItem)
+                        .aria_label(spoken)
+                        .aria_position_in_set(i + 1)
+                        .aria_size_of_set(count)
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                        .px_4()
+                        .py(px(10.))
+                        .when(n > 0, |d| d.border_t_1().border_color(rgb(c.border)))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(c.surface)))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().w(px(64.)).flex_shrink_0().child(time))
+                        .child(
+                            div()
+                                .w(px(3.))
+                                .h(px(30.))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(rgb(c.accent)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(c.ts(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(e.summary.clone()),
+                                )
+                                .when(!e.location.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(c.ts(11.5))
+                                            .text_color(rgb(c.muted))
+                                            .truncate()
+                                            .child(e.location.clone()),
+                                    )
+                                }),
+                        )
+                        .on_click({
+                            let uid = e.uid.clone();
+                            let occurrence = e.recurrence_id;
+                            cx.listener(move |this, _, w, cx| {
+                                this.handle(Action::EditEvent(uid.clone(), occurrence), w, cx)
+                            })
+                        }),
+                );
+            }
+            out = out.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .px_1()
+                            .flex()
+                            .items_baseline()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(c.ts(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(if day == today { c.accent } else { c.text }))
+                                    .child(name),
+                            )
+                            .children(date.map(|d| {
+                                div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(d)
+                            })),
+                    )
+                    .child(card),
+            );
+        }
+        out.into_any_element()
     }
 
     /// Calendar or Contacts in place of the list and reader.
@@ -1582,6 +1892,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(c.ts(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
@@ -1647,7 +1958,9 @@ impl MailApp {
                 .text_color(rgb(if active { c.text } else { c.muted }))
                 .when(!collapsed, |d| d.child(div().size(px(12.))))
                 .child(icon_el(icon, 15., if active { c.accent } else { c.muted }))
-                .when(!collapsed, |d| d.child(div().flex_1().child(label)))
+                .when(!collapsed, |d| {
+                    d.child(div().flex_1().min_w_0().child(label))
+                })
                 .when_some(count, |d, n| {
                     d.child(
                         div()

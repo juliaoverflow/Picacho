@@ -6,6 +6,9 @@ use lettre::message::{Attachment, Mailbox, Message, MultiPart, SinglePart, heade
 use std::io::{BufRead, BufReader, Read, Write};
 use std::time::Duration;
 
+pub(crate) mod mtqp;
+pub(crate) mod odmr;
+
 /// Without a SIZE limit from the server, messages larger than this aren't
 /// sent: most servers refuse them, often only after the upload.
 pub(crate) const DEFAULT_LIMIT: usize = crate::sync::transport::MAX_MESSAGE;
@@ -477,6 +480,22 @@ pub(crate) struct ServerLimits {
     /// DELIVERBY (RFC 2852): the shortest time it accepts for BY=, in
     /// seconds (0: any); `None` where it doesn't.
     pub(crate) deliver_by: Option<u64>,
+    /// SUBMITTER (RFC 4405): it takes the message's responsible address.
+    pub(crate) submitter: bool,
+    /// MTRK (RFC 3885): it keeps tracking data for a message.
+    pub(crate) mtrk: bool,
+    /// RRVS (RFC 7293): it checks recipients' mailboxes have had the same
+    /// owner since a time.
+    pub(crate) rrvs: bool,
+    /// CONPERM (RFC 4141 §4): it enforces the conversions a message's
+    /// parts permit (Content-Convert). CONNEG (§5) is for relays that
+    /// convert, not for a sender.
+    pub(crate) conperm: bool,
+    /// ETRN (RFC 1985): it starts delivering a domain's queued mail.
+    pub(crate) etrn: bool,
+    /// ATRN (RFC 2645): it turns around and delivers a domain's queued
+    /// mail over the same connection (On-Demand Mail Relay).
+    pub(crate) atrn: bool,
 }
 
 /// The outgoing server can't hold a message for sending later (no
@@ -570,6 +589,12 @@ pub(crate) fn server_limits<'a>(lines: impl Iterator<Item = &'a str>) -> ServerL
                 limits.deliver_by = Some(words.next().and_then(|n| n.parse().ok()).unwrap_or(0))
             }
             Some("BINARYMIME") => limits.binary_mime = true,
+            Some("SUBMITTER") => limits.submitter = true,
+            Some("MTRK") => limits.mtrk = true,
+            Some("RRVS") => limits.rrvs = true,
+            Some("CONPERM") => limits.conperm = true,
+            Some("ETRN") => limits.etrn = true,
+            Some("ATRN") => limits.atrn = true,
             // "BURL imap" (or a bare BURL, which fetches from URLs it is given).
             Some("BURL") => {
                 // Each word is a scheme (`imap`) or a trusted authority
@@ -670,12 +695,32 @@ pub(crate) struct Delivered {
     pub(crate) raw: Vec<u8>,
     /// Delivery receipts were asked for, but this server can't send them.
     pub(crate) receipts_unsupported: bool,
+    /// Message tracking (RFC 3885), where the server tracks: one for each
+    /// transaction (Bcc recipients sent apart have their own).
+    pub(crate) tracking: Vec<Tracking>,
+    /// The server sends on a domain's waiting mail when asked (ETRN, RFC
+    /// 1985) or over this connection (ATRN, RFC 2645): for Settings to
+    /// offer it.
+    pub(crate) etrn: bool,
+    pub(crate) atrn: bool,
 }
 fn megabytes(bytes: usize) -> String {
     t!(
         "sync-smtp-mb",
         megabytes = format!("{:.1}", bytes as f64 / 1_048_576.0)
     )
+}
+
+/// How a message sent with tracking (RFC 3885) is asked about later.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Tracking {
+    /// Its unique envelope id (§3.2).
+    pub(crate) envid: String,
+    /// The secret A (base64) whose SHA-1 the servers keep, which a
+    /// tracking query (MTQP, RFC 3887 §4) proves it sent the message with.
+    pub(crate) secret: String,
+    /// The server it was handed to: the first one asked (RFC 3887 §2).
+    pub(crate) server: String,
 }
 
 /// An outgoing server and who signs in to it: the account's own, or one
@@ -1367,11 +1412,17 @@ fn deliver_bcc_apart(
             a, &visible, &message, bytes, endpoint, secret, tls, hold_until, None,
         )?);
     }
-    for (_, address) in recipients(&d.bcc)? {
+    for (n, (_, address)) in recipients(&d.bcc)?.into_iter().enumerate() {
         let message = build_to(a, &visible, false, Some(&address), Some(&message_id))?;
         let bytes = protected(&message, &visible, keys)?;
+        // Each transaction its own envelope id (RFC 3461 §4.4, RFC 3885
+        // §3.2: never reused by another message).
+        let envelope = Draft {
+            id: format!("{}-bcc{}", d.id, n + 1),
+            ..visible.clone()
+        };
         let alone = deliver_bytes(
-            a, &visible, &message, bytes, endpoint, secret, tls, hold_until, None,
+            a, &envelope, &message, bytes, endpoint, secret, tls, hold_until, None,
         );
         let alone = match delivered {
             Some(_) => alone.with_context(|| {
@@ -1379,7 +1430,10 @@ fn deliver_bcc_apart(
             })?,
             None => alone?,
         };
-        delivered.get_or_insert(alone);
+        match &mut delivered {
+            Some(first) => first.tracking.extend(alone.tracking),
+            None => delivered = Some(alone),
+        }
     }
     delivered.with_context(|| t!("sync-smtp-add-at-least-one-recipient"))
 }
@@ -1544,10 +1598,31 @@ pub(crate) fn deliver_bytes(
         mail.push_str(" BODY=8BITMIME");
     }
     let receipts = a.delivery_receipts && limits.dsn;
+    // RFC 3885: with receipts, the message is tracked where the server
+    // keeps tracking data; its ENVID is then unique (§3.2: `local@host`).
+    let tracking = (receipts && limits.mtrk).then(|| tracking_secret(&d.id, &from));
     if receipts {
         // RFC 3461 §4.3, §4.4: what a failure returns (the headers unless
         // asked otherwise), identified by the draft.
-        mail.push_str(&format!(" RET={} ENVID={}", a.dsn.ret(), xtext(&d.id)));
+        let envid = tracking
+            .as_ref()
+            .map_or(d.id.as_str(), |(envid, _)| envid.as_str());
+        mail.push_str(&format!(" RET={} ENVID={}", a.dsn.ret(), xtext(envid)));
+    }
+    if let Some((_, secret)) = &tracking {
+        mail.push_str(&format!(" MTRK={}", tracking_certifier(secret)));
+    }
+    // RFC 4405 §4.1: the message's purported responsible address.
+    if limits.submitter
+        && let Some(pra) = responsible_address(&bytes)
+    {
+        mail.push_str(&format!(" SUBMITTER={}", xtext(&ascii_domain(&pra))));
+    }
+    // RFC 4141 §4.2: a message whose parts say which conversions they
+    // permit (Content-Convert, as a forwarded fax may) has the transfer
+    // service hold to them, where it can.
+    if limits.conperm && converts(&bytes) {
+        mail.push_str(" CONPERM");
     }
     if a.require_tls {
         mail.push_str(" REQUIRETLS");
@@ -1579,6 +1654,16 @@ pub(crate) fn deliver_bytes(
     }
     let rcpt = |to: &lettre::Address| {
         let mut line = format!("RCPT TO:<{}>", ascii_domain(to.as_ref()));
+        // RFC 7293 §3.1: refused if the mailbox changed owner since mail
+        // was first heard from it, where the server checks.
+        if limits.rrvs
+            && let Some((_, since)) = d
+                .valid_since
+                .iter()
+                .find(|(addr, _)| addr.eq_ignore_ascii_case(to.as_ref()))
+        {
+            line.push_str(&format!(" RRVS={}", rrvs_time(*since)));
+        }
         if receipts {
             // RFC 3461 §4.1: the reports the account asks for.
             line.push_str(&format!(" NOTIFY={}", a.dsn.notify()));
@@ -1707,7 +1792,126 @@ pub(crate) fn deliver_bytes(
     Ok(Delivered {
         raw: bytes,
         receipts_unsupported: a.delivery_receipts && !limits.dsn,
+        tracking: tracking
+            .map(|(envid, secret)| Tracking {
+                envid,
+                secret,
+                server: endpoint.host.clone(),
+            })
+            .into_iter()
+            .collect(),
+        etrn: limits.etrn,
+        atrn: limits.atrn,
     })
+}
+
+/// A message's tracking (RFC 3885 §3): its unique envelope id (the draft
+/// id at the sender's domain, §3.2) and a random secret A (32 octets,
+/// base64) kept for tracking queries. An envelope id longer than ENVID's
+/// 100 characters has the domain's SHA-1 (base64, unpadded) in its place.
+fn tracking_secret(draft: &str, from: &str) -> (String, String) {
+    use base64::Engine as _;
+    let address = ascii_domain(from);
+    let host = address
+        .rsplit_once('@')
+        .map_or("picacho.invalid", |(_, d)| d);
+    let mut envid = format!("{draft}@{host}");
+    if xtext(&envid).len() > 100 {
+        let hashed = base64::engine::general_purpose::STANDARD_NO_PAD
+            .encode(openssl::sha::sha1(host.as_bytes()));
+        envid = format!("{draft}@{hashed}");
+    }
+    let mut a = [0u8; 32];
+    let _ = openssl::rand::rand_bytes(&mut a);
+    (envid, base64::engine::general_purpose::STANDARD.encode(a))
+}
+/// The MTRK certifier (RFC 3885 §3.1): base64 of SHA-1 of the secret.
+fn tracking_certifier(secret: &str) -> String {
+    use base64::Engine as _;
+    let a = base64::engine::general_purpose::STANDARD
+        .decode(secret)
+        .unwrap_or_default();
+    let b = openssl::sha::sha1(&a);
+    base64::engine::general_purpose::STANDARD.encode(b)
+}
+/// RRVS's time (RFC 7293 §3.1): an RFC 3339 date-time in UTC.
+fn rrvs_time(t: i64) -> String {
+    chrono::DateTime::from_timestamp(t, 0)
+        .unwrap_or_default()
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+/// Whether any part of a message has a Content-Convert field (RFC 4141
+/// §6.1): conversions its originator permits.
+fn converts(bytes: &[u8]) -> bool {
+    fn walk(p: &mailparse::ParsedMail) -> bool {
+        use mailparse::MailHeaderMap;
+        p.headers.get_first_value("Content-Convert").is_some() || p.subparts.iter().any(walk)
+    }
+    memchr::memmem::find(bytes, b"Content-Convert").is_some()
+        && mailparse::parse_mail(bytes).is_ok_and(|p| walk(&p))
+}
+/// The purported responsible address of a message (RFC 4407 §2, as RFC
+/// 4405 §4.1 uses it): the first Resent-Sender, else Resent-From, else
+/// Sender, else From, of its header.
+fn responsible_address(bytes: &[u8]) -> Option<String> {
+    let (headers, _) = mailparse::parse_headers(bytes).ok()?;
+    for name in ["Resent-Sender", "Resent-From", "Sender", "From"] {
+        let found = headers
+            .iter()
+            .find(|h| h.get_key_ref().eq_ignore_ascii_case(name))
+            .map(|h| h.get_value());
+        if let Some(value) = found
+            && let Ok(list) = mailparse::addrparse(&value)
+            && let Some(addr) = list.iter().find_map(|a| match a {
+                mailparse::MailAddr::Single(s) => Some(s.addr.clone()),
+                mailparse::MailAddr::Group(g) => g.addrs.first().map(|s| s.addr.clone()),
+            })
+        {
+            return Some(addr);
+        }
+    }
+    None
+}
+
+/// Asks the outgoing server to start delivering the queued mail of
+/// `domain` (ETRN, RFC 1985 §5) to its own mail servers: for a domain whose
+/// mail server is only sometimes online, as after it comes back. Returns
+/// the server's answer.
+pub(crate) fn request_queue_run(
+    endpoint: &Endpoint,
+    secret: &str,
+    tls: &native_tls::TlsConnector,
+    domain: &str,
+) -> Result<String> {
+    let domain = domain.trim();
+    ensure!(
+        !domain.is_empty()
+            && domain
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-.@#".contains(c)),
+        t!("sync-smtp-thats-not-a-domain-name")
+    );
+    let (mut session, limits) = open(endpoint, secret, tls)?;
+    ensure!(
+        limits.etrn,
+        t!(
+            "sync-smtp-the-server-cant-start-delivering-queued",
+            host = endpoint.host
+        )
+    );
+    let reply = session.command(&format!("ETRN {domain}"))?;
+    let _ = session.command("QUIT");
+    // RFC 1985 §5: 250 started, 251 already running, 252/253 queued;
+    // 458/459 can't now; 500/501 refused.
+    ensure!(
+        reply.positive(),
+        t!(
+            "sync-smtp-the-server-refused-to-deliver-queued",
+            explained = reply.explained()
+        )
+    );
+    Ok(reply.text())
 }
 
 /// The next transaction's recipients from `pending`: at most `batch`, and
@@ -1904,6 +2108,12 @@ pub(crate) fn deliver_raw(
     }
     if a.require_tls {
         mail.push_str(" REQUIRETLS");
+    }
+    // RFC 4405 §4.1: even with the null reverse-path.
+    if limits.submitter
+        && let Some(pra) = responsible_address(bytes)
+    {
+        mail.push_str(&format!(" SUBMITTER={}", xtext(&ascii_domain(&pra))));
     }
     let rcpt = |t: &lettre::Address| format!("RCPT TO:<{t}>");
     let addresses: Vec<lettre::Address> = to
@@ -3399,5 +3609,59 @@ mod tests {
         let r = recipients("Ana <ana@example.com>, bo@example.com").unwrap();
         assert_eq!(r[0], (Some("Ana".into()), "ana@example.com".into()));
         assert_eq!(r[1].1, "bo@example.com");
+    }
+
+    #[test]
+    fn submitter_tracking_rrvs_and_conversion() {
+        let limits =
+            server_limits(["SUBMITTER", "MTRK", "RRVS", "CONPERM", "ETRN", "ATRN"].into_iter());
+        assert!(
+            limits.submitter
+                && limits.mtrk
+                && limits.rrvs
+                && limits.conperm
+                && limits.etrn
+                && limits.atrn
+        );
+        // RFC 4407: Sender before From.
+        assert_eq!(
+            responsible_address(
+                b"From: Ana <ana@example.com>\r\nSender: Assistant <pa@example.com>\r\n\r\nx"
+            )
+            .as_deref(),
+            Some("pa@example.com")
+        );
+        assert_eq!(
+            responsible_address(b"From: Ana <ana@example.com>\r\n\r\nx").as_deref(),
+            Some("ana@example.com")
+        );
+        // RFC 3885 §3.1: B = SHA1(A), base64.
+        use base64::Engine as _;
+        let (envid, secret) = tracking_secret("d1", "ana@example.com");
+        assert_eq!(envid, "d1@example.com");
+        // Too long for ENVID: the domain's SHA-1 instead (§3.2).
+        let long = format!("{}.example.com", "x".repeat(100));
+        let (envid, _) = tracking_secret("d1", &format!("ana@{long}"));
+        assert_eq!(
+            envid,
+            format!(
+                "d1@{}",
+                base64::engine::general_purpose::STANDARD_NO_PAD
+                    .encode(openssl::sha::sha1(long.as_bytes()))
+            )
+        );
+        let a = base64::engine::general_purpose::STANDARD
+            .decode(&secret)
+            .unwrap();
+        assert_eq!(a.len(), 32);
+        assert_eq!(
+            tracking_certifier(&secret),
+            base64::engine::general_purpose::STANDARD.encode(openssl::sha::sha1(&a))
+        );
+        assert_eq!(rrvs_time(1_700_000_000), "2023-11-14T22:13:20Z");
+        assert!(converts(b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: image/tiff\r\nContent-Convert: image/jpeg\r\n\r\nx\r\n--b--\r\n"));
+        assert!(!converts(
+            b"Content-Type: text/plain\r\n\r\nContent-Convert is just words\r\n"
+        ));
     }
 }

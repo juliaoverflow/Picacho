@@ -9,6 +9,9 @@ pub(crate) struct DeliveryReport {
     /// The ENVID it was asked for with (RFC 3464 §2.2.1, Original-Envelope-Id):
     /// the draft's id, as Picacho sends it.
     pub(crate) envelope_id: String,
+    /// The ENVID whole (`draft@host` for a tracked message, RFC 3885
+    /// §3.2), to track it by.
+    pub(crate) tracking_id: String,
     /// The server that wrote the report (Reporting-MTA), without its type.
     pub(crate) reporting_mta: String,
     /// Each recipient's outcome.
@@ -47,6 +50,12 @@ pub(crate) enum Action {
     Relayed,
     /// Delivered, and sent on to other addresses.
     Expanded,
+    /// Passed to another server that tracks messages, to ask next (a
+    /// tracking status's only, RFC 3886 §3.3.3).
+    Transferred,
+    /// The server may or may not have seen it, and won't say (RFC 3886
+    /// §3.3.3).
+    Opaque,
     /// An action this reader doesn't know.
     #[default]
     Other,
@@ -62,6 +71,8 @@ impl RecipientStatus {
             Action::Delivered => "delivered",
             Action::Relayed => "relayed",
             Action::Expanded => "expanded",
+            Action::Transferred => "transferred",
+            Action::Opaque => "opaque",
             Action::Other => "other",
         };
         let why = self
@@ -115,8 +126,9 @@ fn find_report<'a>(mail: &'a ParsedMail<'a>) -> Option<&'a ParsedMail<'a>> {
 }
 
 /// The report's fields (RFC 3464 §2.1): a group of per-message fields,
-/// then one group per recipient, each group ended by a blank line.
-fn parse_fields(body: &[u8]) -> Option<DeliveryReport> {
+/// then one group per recipient, each group ended by a blank line. A
+/// tracking status (RFC 3886 §3.1) is written the same way.
+pub(crate) fn parse_fields(body: &[u8]) -> Option<DeliveryReport> {
     let text = String::from_utf8_lossy(body).replace("\r\n", "\n");
     let mut groups = text
         .split("\n\n")
@@ -138,7 +150,14 @@ fn parse_fields(body: &[u8]) -> Option<DeliveryReport> {
         }
     };
     let mut report = DeliveryReport {
-        envelope_id: field(&message, "Original-Envelope-Id"),
+        // A tracked message's ENVID is `draft@host` (RFC 3885 §3.2).
+        envelope_id: {
+            let id = field(&message, "Original-Envelope-Id");
+            id.split_once('@')
+                .map_or(id.clone(), |(draft, _)| draft.to_owned())
+        },
+        // Written as xtext (RFC 3464 §2.2.1).
+        tracking_id: decode_utf8_addr(&field(&message, "Original-Envelope-Id")),
         reporting_mta: value(field(&message, "Reporting-MTA")),
         recipients: Vec::new(),
     };
@@ -154,6 +173,8 @@ fn parse_fields(body: &[u8]) -> Option<DeliveryReport> {
             "delivered" => Action::Delivered,
             "relayed" => Action::Relayed,
             "expanded" => Action::Expanded,
+            "transferred" => Action::Transferred,
+            "opaque" => Action::Opaque,
             _ => Action::Other,
         };
         report.recipients.push(RecipientStatus {

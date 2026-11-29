@@ -433,6 +433,32 @@ impl Store {
              -- The Attachments view's newest first (`attachment_mail`).
              CREATE INDEX IF NOT EXISTS with_attachments_date ON messages(account, date) WHERE json_extract(data,'$.has_attachments');"
         ))?;
+        // When each sender was first heard from (`first_heard_from`, for
+        // RRVS, RFC 7293): the earliest date of mail from them, kept by
+        // triggers, as looking it up in every message's sender took a
+        // tenth of a second per recipient in a large store. Kept when the
+        // mail goes: they were heard from then all the same. A database
+        // from before is filled in the background (`fill_first_heard`).
+        let has_first_heard: i64 = db.query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='first_heard'",
+            [],
+            |r| r.get(0),
+        )?;
+        db.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS first_heard (account TEXT NOT NULL, address TEXT NOT NULL, date INTEGER NOT NULL, PRIMARY KEY (account, address)) WITHOUT ROWID;
+             CREATE TRIGGER IF NOT EXISTS first_heard_insert AFTER INSERT ON messages BEGIN {new} END;
+             CREATE TRIGGER IF NOT EXISTS first_heard_update AFTER UPDATE OF account, folder, date, data ON messages
+               WHEN OLD.account IS NOT NEW.account OR OLD.folder IS NOT NEW.folder OR OLD.date IS NOT NEW.date
+                 OR json_extract(OLD.data,'$.from') IS NOT json_extract(NEW.data,'$.from')
+             BEGIN {new} END;",
+            new = heard_sql("NEW", "SELECT NEW.account, {address}, NEW.date WHERE NEW.folder <> 'sent' AND NEW.date > 0 AND {address} LIKE '%_@_%'"),
+        ))?;
+        if has_first_heard == 0 {
+            db.execute(
+                "INSERT OR REPLACE INTO preferences (key, value) VALUES (?1, '')",
+                [FIRST_HEARD_FILL],
+            )?;
+        }
         // Each account's scan generation (`scan_generation`): changed by
         // every write to its messages that changes what `parcels` and
         // `receipts` look at, in any process, so the widgets know when an
@@ -946,6 +972,11 @@ impl Store {
             format!("traffic:{id}"),
             format!("folder_order:{id}"),
             format!("jmap_submissions:{id}"),
+            // Sent mail's tracking secrets (RFC 3885), and the domains
+            // whose mail waits at a relay (RFC 1985, RFC 2645).
+            format!("mtrk:{id}"),
+            format!("relay_domains:{id}"),
+            format!("relay_offer:{id}"),
             // Sent mail waited on for a reply.
             format!("follow_ups:{id}"),
             format!("follow_ups_gone:{id}"),
@@ -975,6 +1006,7 @@ impl Store {
             "parcel_scan",
             "receipt_scan",
             "offline_changes",
+            "first_heard",
         ] {
             tx.execute(
                 &format!(
@@ -1864,6 +1896,57 @@ impl Store {
             }
         }
         Ok(grouping.finish())
+    }
+    /// Fills `first_heard` from messages kept before it was (`batch` at a
+    /// time, by id, from where the last batch ended). Returns how many
+    /// messages were looked at; 0 once all were.
+    pub fn fill_first_heard(&self, batch: usize) -> Result<usize> {
+        use rusqlite::OptionalExtension;
+        let Some(after) = self.preference(FIRST_HEARD_FILL) else {
+            return Ok(0);
+        };
+        // Found with a reader: the writer isn't held while looking.
+        let found: Option<(String, i64)> = self
+            .read()
+            .query_row(
+                "SELECT max(id), count(*) FROM (SELECT id FROM messages WHERE id > ?1 ORDER BY id LIMIT ?2)",
+                params![after, batch as i64],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .and_then(|(last, n)| last.map(|l| (l, n)));
+        let Some((last, n)) = found else {
+            self.remove_preference(FIRST_HEARD_FILL)?;
+            return Ok(0);
+        };
+        self.write().execute(
+            &heard_sql(
+                "m",
+                "SELECT account, {address}, min(date) FROM messages m
+                   WHERE id > ?1 AND id <= ?2 AND folder <> 'sent' AND date > 0 AND {address} LIKE '%_@_%'
+                   GROUP BY account, {address}",
+            ),
+            params![after, last],
+        )?;
+        self.set_preference(FIRST_HEARD_FILL, &last)?;
+        Ok(n as usize)
+    }
+    /// When mail from `address` first arrived in `account` (its oldest
+    /// message from them), where any did.
+    pub fn first_heard_from(&self, account: &str, address: &str) -> Result<Option<i64>> {
+        let address = address.trim().to_lowercase();
+        if address.is_empty() || !address.contains('@') {
+            return Ok(None);
+        }
+        use rusqlite::OptionalExtension;
+        let db = self.read();
+        Ok(db
+            .query_row(
+                "SELECT date FROM first_heard WHERE account=?1 AND address=?2",
+                params![account, address],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
     /// Everyone `accounts` have written to: the addresses in their sent
     /// mail's To and Cc, lowercase (`categories::Known`).
@@ -5914,6 +5997,33 @@ pub struct MailboxSnapshot<'a> {
 /// (`message_attachment_text`).
 const TEXT_COLUMNS: &str = "coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.sender'),'')||' '||coalesce(json_extract(data,'$.from'),'')||' '||coalesce(json_extract(data,'$.to'),'')||' '||coalesce(json_extract(data,'$.cc'),''), coalesce((SELECT b.body FROM message_bodies b WHERE b.id=messages.id), json_extract(data,'$.snippet'), ''), coalesce((SELECT text FROM message_attachment_text a WHERE a.id=messages.id),'')";
 /// The same, of a trigger's NEW row.
+/// The preference saying how far filling `first_heard` from the messages
+/// already kept has come (the last message id done); none once done.
+const FIRST_HEARD_FILL: &str = "first_heard_fill";
+
+/// The statement adding senders to `first_heard` from `select` (rows of
+/// account, address, date; `{address}` in it stands for the sender's
+/// address in the row `row`), the earliest date kept.
+fn heard_sql(row: &str, select: &str) -> String {
+    format!(
+        "INSERT INTO first_heard (account, address, date) {}
+         ON CONFLICT(account, address) DO UPDATE SET date = min(date, excluded.date);",
+        select.replace("{address}", &sender_address_sql(row))
+    )
+}
+
+/// SQL for the address a message (the row `row`) is from: inside the
+/// last `<…>` of its From, lowercase; empty where it has none.
+fn sender_address_sql(row: &str) -> String {
+    let from = format!("coalesce(json_extract({row}.data,'$.from'),'')");
+    // After the last '<': the classic rtrim of every other character.
+    let after = format!("substr({from}, length(rtrim({from}, replace({from}, '<', ''))) + 1)");
+    format!(
+        "lower(CASE WHEN instr({from}, '<') > 0 AND instr({after}, '>') > 1
+           THEN substr({after}, 1, instr({after}, '>') - 1) ELSE '' END)"
+    )
+}
+
 const TEXT_COLUMNS_NEW: &str = "coalesce(json_extract(NEW.data,'$.subject'),''), coalesce(json_extract(NEW.data,'$.sender'),'')||' '||coalesce(json_extract(NEW.data,'$.from'),'')||' '||coalesce(json_extract(NEW.data,'$.to'),'')||' '||coalesce(json_extract(NEW.data,'$.cc'),''), coalesce((SELECT b.body FROM message_bodies b WHERE b.id=NEW.id), json_extract(NEW.data,'$.snippet'), ''), coalesce((SELECT text FROM message_attachment_text a WHERE a.id=NEW.id),'')";
 
 /// The preference that turns the system's search on (`system_search`).
@@ -6647,6 +6757,78 @@ mod snapshot_tests {
         assert!(store.message(&mail.id)?.is_none());
         drop(store);
         std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod first_heard_tests {
+    use super::*;
+
+    /// RFC 7293: when mail from a sender first came, kept as mail is saved,
+    /// and filled once for a database from before.
+    #[test]
+    fn senders_are_known_from_their_first_mail() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("picacho-heard-{}", uuid::Uuid::new_v4()));
+        let mail = |id: &str, folder: Folder, from: &str, date: i64| Mail {
+            id: id.into(),
+            account: "a".into(),
+            folder,
+            from: from.into(),
+            date,
+            ..Default::default()
+        };
+        {
+            let store = Store::open(&dir)?;
+            store.save_messages(&[
+                mail("1", Folder::Inbox, "Ana <Ana@Example.com>", 300),
+                mail("2", Folder::Inbox, "Ana <ana@example.com>", 200),
+                mail("3", Folder::Archive, "\"Bo <boss>\" <bo@example.org>", 500),
+                // Your own sent mail isn't hearing from anyone.
+                mail("4", Folder::Sent, "Me <cy@example.net>", 100),
+                // Without angle brackets, as the search before it.
+                mail("5", Folder::Inbox, "dee@example.net", 100),
+                mail("6", Folder::Inbox, "Undated <ed@example.net>", 0),
+            ])?;
+            assert_eq!(store.first_heard_from("a", "ANA@example.com")?, Some(200));
+            assert_eq!(store.first_heard_from("a", "bo@example.org")?, Some(500));
+            assert_eq!(store.first_heard_from("a", "cy@example.net")?, None);
+            assert_eq!(store.first_heard_from("a", "dee@example.net")?, None);
+            assert_eq!(store.first_heard_from("a", "ed@example.net")?, None);
+            assert_eq!(store.first_heard_from("b", "ana@example.com")?, None);
+            // Moved, or redated: still the earliest.
+            store.save_messages(&[mail("3", Folder::Inbox, "Bo <bo@example.org>", 400)])?;
+            assert_eq!(store.first_heard_from("a", "bo@example.org")?, Some(400));
+            store.save_messages(&[mail("4", Folder::Inbox, "Me <cy@example.net>", 100)])?;
+            assert_eq!(store.first_heard_from("a", "cy@example.net")?, Some(100));
+            // Filled for a new store: nothing to do.
+            assert_eq!(store.fill_first_heard(100)?, 6);
+            assert_eq!(store.fill_first_heard(100)?, 0);
+            // A database from before has none kept: filled a batch at a
+            // time in the background, from where the last batch ended.
+            store.flush();
+            store.write().execute_batch(
+                "DROP TRIGGER first_heard_insert; DROP TRIGGER first_heard_update; DROP TABLE first_heard;",
+            )?;
+        }
+        let store = Store::open(&dir)?;
+        assert_eq!(store.first_heard_from("a", "ana@example.com")?, None);
+        let mut looked = 0;
+        loop {
+            let n = store.fill_first_heard(4)?;
+            if n == 0 {
+                break;
+            }
+            looked += n;
+        }
+        assert_eq!(looked, 6);
+        assert_eq!(store.fill_first_heard(4)?, 0);
+        assert_eq!(store.first_heard_from("a", "ana@example.com")?, Some(200));
+        assert_eq!(store.first_heard_from("a", "bo@example.org")?, Some(400));
+        store.remove_account("a")?;
+        assert_eq!(store.first_heard_from("a", "ana@example.com")?, None);
+        drop(store);
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

@@ -330,6 +330,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(c.muted))
@@ -354,6 +355,7 @@ impl MailApp {
                 div()
                     .id("contact-panel-scroll")
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
                     .px_4()
@@ -425,6 +427,9 @@ impl MailApp {
                 if !card.birthday.trim().is_empty() {
                     facts.push(("cake", card.birthday.clone()));
                 }
+                facts.extend(card.social.iter().take(3).map(|(service, profile)| {
+                    ("link", super::contacts::write_social(service, profile))
+                }));
                 facts
             })
             .unwrap_or_default();
@@ -479,7 +484,17 @@ impl MailApp {
                                     .text_color(rgb(c.muted))
                                     .truncate()
                                     .child(p.address.clone()),
-                            ),
+                            )
+                            // How they're referred to (RFC 9554 §3.4).
+                            .children(card.filter(|card| !card.pronouns.is_empty()).map(|card| {
+                                div()
+                                    .id("contact-panel-pronouns")
+                                    .debug_selector(|| "contact-panel-pronouns".into())
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(c.muted))
+                                    .truncate()
+                                    .child(card.pronouns.join(", "))
+                            })),
                     ),
             )
             .children(facts.into_iter().map(|(icon, text)| {

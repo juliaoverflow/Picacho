@@ -44,3 +44,27 @@ It does so only once `reads_status_appendlimit()` reports that the parser
 reads the reply, so nothing has to change in Picacho when the patch lands
 besides running `cargo update -p imap-proto`. The patch adds the test
 `test_status_appendlimit`.
+
+## Still to draft: METADATA entries and FETCH ANNOTATION
+
+Two more gaps in the vendored parser, worked around in `src/sync/stream.rs`
+until patches land:
+
+- `rfc5464.rs`'s `check_entry_name` takes only `/shared/admin`,
+  `…/comment` and `…/vendor/…`. Entries other RFCs define fail the whole
+  command: IMAPSIEVE's `/shared/imapsieve/script` (RFC 6785 §3.1), FILTERS'
+  `/private/filters/values/…` (RFC 5466 §3.1). `Framer` renames those under
+  `/…/vendor/x-picacho-entry` (`vendor_entries`), and `metadata_entry`
+  names them back. The fix: accept any `/shared/…` or `/private/…` path
+  of entry-component characters (RFC 5464 §3.2's grammar).
+- FETCH's `ANNOTATION` item (RFC 5257 §4.4) isn't parsed, so a message's
+  annotations (and a server's unsolicited annotation changes) fail the
+  command. `Framer` hands such a FETCH reply on as
+  `* URLFETCH PICACHO-ANNOTATED n (…)`, text `resp_other` keeps
+  (`annotated_fetch`, `rewrite_annotated`). The fix: an
+  `AttributeValue::Annotation` read by `message_data_fetch`.
+
+Once they land: remove `vendor_entries`, `metadata_entry`, `ANNOTATED`
+and its helpers, and read annotations from the FETCH reply; the tests
+`unknown_metadata_entries_are_renamed_and_named_back` and
+`annotation_replies_are_handed_on_as_text` then go too.

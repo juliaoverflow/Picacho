@@ -1036,6 +1036,14 @@ pub struct MailExtra {
     /// X-Autorespond, Precedence: auto_reply): an out-of-office answer, a
     /// report, a notification.
     automatic: bool,
+    /// The address it was delivered to (Delivered-To, RFC 9228: the
+    /// newest), lowercase: which of the person's addresses it came to,
+    /// also when To and Cc don't name it (a Bcc, a list).
+    delivered_to: String,
+    /// The server's verdict on its S/MIME signature (RFC 9219
+    /// `smimeStatus`: `signed/verified`, `signed/failed`…), where the
+    /// server checks them.
+    smime_status: String,
 }
 impl MailExtra {
     fn is_empty(&self) -> bool {
@@ -1051,6 +1059,8 @@ impl MailExtra {
             && self.email_id.is_empty()
             && self.category.is_empty()
             && !self.automatic
+            && self.delivered_to.is_empty()
+            && self.smime_status.is_empty()
     }
 }
 
@@ -1081,6 +1091,22 @@ impl Mail {
     /// Where the sender asked for a read receipt.
     pub fn receipt_to(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.receipt_to)
+    }
+    /// The address it was delivered to (Delivered-To, RFC 9228).
+    pub fn delivered_to(&self) -> &str {
+        self.extra.as_ref().map_or("", |e| &e.delivered_to)
+    }
+    pub fn set_delivered_to(&mut self, address: impl Into<String>) {
+        let address = address.into().trim().to_lowercase();
+        self.change_extra(address.is_empty(), |e| e.delivered_to = address);
+    }
+    /// The server's verdict on its S/MIME signature (RFC 9219).
+    pub fn smime_status(&self) -> &str {
+        self.extra.as_ref().map_or("", |e| &e.smime_status)
+    }
+    pub fn set_smime_status(&mut self, status: impl Into<String>) {
+        let status = status.into();
+        self.change_extra(status.is_empty(), |e| e.smime_status = status);
     }
     pub fn set_cc(&mut self, cc: impl Into<String>) {
         let cc = cc.into();
@@ -1237,6 +1263,10 @@ struct MailRecord {
     mdn_sent: bool,
     #[serde(default)]
     partial: bool,
+    #[serde(default)]
+    delivered_to: String,
+    #[serde(default)]
+    smime_status: String,
 }
 #[derive(Serialize)]
 struct MailRecordRef<'a> {
@@ -1296,6 +1326,10 @@ struct MailRecordRef<'a> {
     mdn_sent: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     partial: bool,
+    #[serde(skip_serializing_if = "no_text")]
+    delivered_to: &'a str,
+    #[serde(skip_serializing_if = "no_text")]
+    smime_status: &'a str,
 }
 fn no_text(s: &&str) -> bool {
     s.is_empty()
@@ -1318,6 +1352,8 @@ impl From<MailRecord> for Mail {
             email_id: r.email_id,
             category: r.category,
             automatic: r.automatic,
+            delivered_to: r.delivered_to,
+            smime_status: r.smime_status,
         };
         Mail {
             id: r.id,
@@ -1393,6 +1429,8 @@ impl Serialize for Mail {
             automatic: self.automatic(),
             mdn_sent: self.mdn_sent,
             partial: self.partial,
+            delivered_to: self.delivered_to(),
+            smime_status: self.smime_status(),
         }
         .serialize(serializer)
     }
@@ -1742,6 +1780,11 @@ pub struct Draft {
     /// otherwise as Settings → Composing says (`ComposeOptions::image_size`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_size: Option<crate::manage::composing::ImageSize>,
+    /// Since when each recipient's address is known to be theirs (the
+    /// first mail heard from it), for a server that checks the mailbox
+    /// hasn't changed owner since (RRVS, RFC 7293). Filled as it is sent.
+    #[serde(skip)]
+    pub valid_since: Vec<(String, i64)>,
 }
 /// Delivery report options (RFC 3461 §4.1, §4.3). The defaults ask for
 /// every report and only the headers back, as Picacho always did.

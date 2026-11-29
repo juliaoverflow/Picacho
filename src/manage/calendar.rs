@@ -16,6 +16,12 @@ pub mod tasks;
 
 const SERVER: &str = "calendar_server";
 const CALENDARS: &str = "calendars";
+/// The account's availability (RFC 7953 VAVAILABILITY) as last written
+/// here or read from the server, JSON: counted in its own busy time.
+const AVAILABILITY: &str = "calendar_availability";
+/// The days of the week as iCalendar names them (RFC 5545 §3.3.10),
+/// Monday first.
+pub const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 const EVENTS: &str = "calendar_events";
 const SYNCED: &str = "calendar_synced";
 /// A JMAP server's CalendarEvent state when its events were last read,
@@ -1236,7 +1242,6 @@ impl Backend {
             if let Some(c) = &target {
                 caldav::check_limits(&c.limits, stored)?;
             }
-            let max_size = target.map(|c| c.max_size);
             return caldav::save(
                 server,
                 &self.calendar_password()?,
@@ -1244,7 +1249,7 @@ impl Backend {
                 calendar,
                 stored,
                 organized_here,
-                max_size,
+                target.as_ref(),
             );
         };
         let calendar_id = calendar
@@ -2018,7 +2023,7 @@ impl Backend {
             .partition(|a| a.eq_ignore_ascii_case(organizer));
         let mut out = Vec::new();
         if !me.is_empty() {
-            let busy = caldav::own_free_busy(
+            let mut busy = caldav::own_free_busy(
                 &server,
                 &password,
                 self.tls_connector()?,
@@ -2026,9 +2031,23 @@ impl Backend {
                 from,
                 to,
             )?;
+            // RFC 7953 §4: outside working hours counts as busy too.
+            busy.extend(
+                ical::availability_busy(&self.working_hours_kept(), from, to)
+                    .into_iter()
+                    .map(|(s, e, _)| (s, e)),
+            );
+            busy.sort();
+            let mut merged: Vec<(i64, i64)> = Vec::new();
+            for (s, e) in busy {
+                match merged.last_mut() {
+                    Some(last) if s <= last.1 => last.1 = last.1.max(e),
+                    _ => merged.push((s, e)),
+                }
+            }
             out.push(ical::FreeBusy {
                 attendee: organizer.to_owned(),
-                busy,
+                busy: merged,
             });
         }
         if !others.is_empty() {
@@ -3902,9 +3921,212 @@ fn organizer_may_change(kept: &Event, incoming: &Event, from: &str) -> bool {
             .is_none_or(|o| o.email.eq_ignore_ascii_case(&organizer.email))
 }
 
+/// Working hours (RFC 7953 availability) and sharing calendars with other
+/// people on the server (RFC 3744 access control), for CalDAV servers:
+/// Settings → Calendar.
+impl Backend {
+    /// The working hours as kept here (what `set_working_hours` wrote, or
+    /// `refresh_working_hours` read).
+    fn working_hours_kept(&self) -> Vec<ical::Availability> {
+        self.cal_pref(AVAILABILITY)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default()
+    }
+    /// The working hours kept, as `set_working_hours` takes them: the days
+    /// (`MO`…`SU`) and from and until (minutes after midnight, in this
+    /// computer's zone). The first weekly available period of the first
+    /// availability that has one; `None` where none is kept.
+    pub fn working_hours(&self) -> Option<(Vec<String>, u32, u32)> {
+        let zone: chrono_tz::Tz = local_zone()
+            .and_then(|z| z.parse().ok())
+            .unwrap_or(chrono_tz::UTC);
+        let minutes = |t: i64| {
+            use chrono::Timelike;
+            let at = chrono::DateTime::from_timestamp(t, 0)?.with_timezone(&zone);
+            Some(at.hour() * 60 + at.minute())
+        };
+        self.working_hours_kept()
+            .iter()
+            .flat_map(|a| &a.available)
+            .find_map(|available| {
+                let p = &available.period;
+                let rule = p.recurrence.to_ascii_uppercase();
+                if !rule.contains("FREQ=WEEKLY") {
+                    return None;
+                }
+                let days: Vec<String> = rule
+                    .split(';')
+                    .find_map(|part| part.strip_prefix("BYDAY="))?
+                    .split(',')
+                    .map(|d| d.trim_start_matches(|c: char| !c.is_ascii_alphabetic()))
+                    .filter(|d| WEEKDAYS.contains(d))
+                    .map(str::to_owned)
+                    .collect();
+                let from = minutes(p.start)?;
+                let until = match minutes(p.end)? {
+                    // Until midnight.
+                    0 if p.end > p.start => 24 * 60,
+                    m => m,
+                };
+                (!days.is_empty()).then_some((days, from, until))
+            })
+    }
+    /// The account's availability as the calendar server keeps it (its
+    /// scheduling inbox's `calendar-availability`), read again and kept.
+    pub fn refresh_working_hours(&self) -> Result<Vec<ical::Availability>> {
+        if let Some(id) = self.route_default() {
+            return self.in_calendar_source(&id, || self.refresh_working_hours());
+        }
+        let server = self
+            .calendar_server()
+            .filter(|s| s.dav())
+            .with_context(|| t!("manage-calendar-only-caldav-servers-keep-working-hours"))?;
+        let list =
+            caldav::availability(&server, &self.calendar_password()?, self.tls_connector()?)?;
+        self.set_cal_pref(AVAILABILITY, &serde_json::to_string(&list)?)?;
+        Ok(list)
+    }
+    /// Sets working hours: `days` (`MO`…`SU`) from `from` to `until`
+    /// (minutes after midnight) in this computer's zone, busy outside them;
+    /// empty `days` removes them. The server counts them in free-busy
+    /// answers (RFC 7953 §7.2.4), and so do those Picacho gives.
+    pub fn set_working_hours(&self, days: &[&str], from: u32, until: u32) -> Result<()> {
+        if let Some(id) = self.route_default() {
+            return self.in_calendar_source(&id, || self.set_working_hours(days, from, until));
+        }
+        let server = self
+            .calendar_server()
+            .filter(|s| s.dav())
+            .with_context(|| t!("manage-calendar-only-caldav-servers-keep-working-hours"))?;
+        let list = if days.is_empty() {
+            Vec::new()
+        } else {
+            let zone = local_zone().unwrap_or_else(|| "UTC".into());
+            vec![ical::working_hours(
+                &zone,
+                days,
+                from,
+                until,
+                chrono::Utc::now().timestamp(),
+            )]
+        };
+        caldav::set_availability(
+            &server,
+            &self.calendar_password()?,
+            self.tls_connector()?,
+            &list,
+        )?;
+        self.set_cal_pref(AVAILABILITY, &serde_json::to_string(&list)?)
+    }
+    /// Whether working hours can be kept: where new events go is a CalDAV
+    /// server (they're kept on its scheduling inbox).
+    pub fn keeps_working_hours(&self) -> bool {
+        let dav = || self.calendar_server().is_some_and(|s| s.dav());
+        match self.route_default() {
+            Some(id) => self.in_calendar_source(&id, dav),
+            None => dav(),
+        }
+    }
+    /// Whether calendar `href` can be shared: it's on a CalDAV server.
+    pub fn shares_calendar(&self, href: &str) -> bool {
+        let dav = || self.calendar_server().is_some_and(|s| s.dav());
+        match self.route_calendar(href) {
+            Some(id) => self.in_calendar_source(&id, dav),
+            None => dav(),
+        }
+    }
+    /// Who calendar `href` is shared with (its ACL, RFC 3744).
+    pub fn calendar_shares(&self, href: &str) -> Result<Vec<caldav::Share>> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.calendar_shares(href));
+        }
+        let server = self
+            .calendar_server()
+            .filter(|s| s.dav())
+            .with_context(|| t!("manage-calendar-only-caldav-calendars-are-shared-here"))?;
+        caldav::shares(
+            &server,
+            &self.calendar_password()?,
+            self.tls_connector()?,
+            href,
+        )
+    }
+    /// People on the server of calendar `href` matching `text`, to share
+    /// it with.
+    pub fn find_calendar_people(
+        &self,
+        href: &str,
+        text: &str,
+    ) -> Result<Vec<crate::sync::dav::FoundPrincipal>> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.find_calendar_people(href, text));
+        }
+        let server = self
+            .calendar_server()
+            .filter(|s| s.dav())
+            .with_context(|| t!("manage-calendar-only-caldav-calendars-are-shared-here"))?;
+        caldav::find_people(
+            &server,
+            &self.calendar_password()?,
+            self.tls_connector()?,
+            text,
+        )
+    }
+    /// Shares calendar `href` with `principal` (as found), with `access`;
+    /// `None` stops sharing it with them.
+    pub fn share_calendar(
+        &self,
+        href: &str,
+        principal: &str,
+        access: Option<crate::sync::dav::Access>,
+    ) -> Result<()> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.share_calendar(href, principal, access));
+        }
+        let server = self
+            .calendar_server()
+            .filter(|s| s.dav())
+            .with_context(|| t!("manage-calendar-only-caldav-calendars-are-shared-here"))?;
+        caldav::share(
+            &server,
+            &self.calendar_password()?,
+            self.tls_connector()?,
+            href,
+            principal,
+            access,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_hours_read_back_as_set() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("pinal-cal-{}", uuid::Uuid::new_v4()));
+        let backend = Backend::new(std::sync::Arc::new(Store::open(&path)?));
+        assert_eq!(backend.working_hours(), None);
+        let zone = local_zone().unwrap_or_else(|| "UTC".into());
+        let kept = ical::working_hours(
+            &zone,
+            &["MO", "TU", "FR"],
+            9 * 60 + 30,
+            17 * 60,
+            chrono::Utc::now().timestamp(),
+        );
+        backend.set_cal_pref(AVAILABILITY, &serde_json::to_string(&[kept])?)?;
+        assert_eq!(
+            backend.working_hours(),
+            Some((vec!["MO".into(), "TU".into(), "FR".into()], 570, 1020))
+        );
+        // Not shared or kept on a server that isn't CalDAV, or none.
+        assert!(!backend.keeps_working_hours());
+        assert!(!backend.shares_calendar("https://dav.example/cal/"));
+        drop(backend);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
 
     #[test]
     fn a_scheduling_server_sends_invitations_instead_of_mail() -> Result<()> {
@@ -4188,8 +4410,10 @@ mod tests {
     /// saved there anew and the old copy deleted, not left behind.
     #[test]
     fn moving_an_event_between_calendars() -> Result<()> {
-        let (port, server) = crate::sync::dav::test_server(6, |method, path, _| {
+        let (port, server) = crate::sync::dav::test_server(7, |method, path, _| {
             match (method, path) {
+            // Whether it binds (RFC 5842): this one doesn't.
+            ("OPTIONS", _) => ("200 OK", String::new()),
             ("PROPFIND", _) => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/home/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/work/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>".into()),
             ("MOVE", "/home/a.ics") => ("201 Created", String::new()),
             ("PUT", "/work/a.ics") => ("204 No Content", String::new()),
@@ -4251,6 +4475,7 @@ mod tests {
         assert_eq!(
             seen,
             [
+                "OPTIONS /work/",
                 "MOVE /home/a.ics",
                 "PUT /work/a.ics",
                 "MOVE /home/b.ics",

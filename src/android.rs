@@ -32,7 +32,7 @@ use crate::{
 use gpui_mobile::android::jni as platform;
 use jni::{
     Env, EnvUnowned, JValue, JavaVM, jni_sig, jni_str,
-    objects::{JClass, JObject, JString},
+    objects::{JByteArray, JClass, JObject, JString},
     refs::Global,
 };
 use std::{
@@ -180,6 +180,23 @@ fn open_backend(path: &Path) -> anyhow::Result<Arc<Backend>> {
 impl Process {
     fn install(&mut self, backend: Arc<Backend>) {
         self.backend = Some(backend.clone());
+        // JMAP accounts subscribe to pushes through a UnifiedPush
+        // distributor, where one is installed (`manage::jmap_push`).
+        crate::manage::backend::jmap_push::set_distributor(Box::new(UnifiedPushDistributor));
+        // Registered at start and every few hours after: subscriptions
+        // are extended before they expire (the server keeps them days),
+        // made again where they expired or were never verified, and the
+        // distributor stays in step (UnifiedPush asks apps to register
+        // again from time to time).
+        let pushing = backend.clone();
+        let _ = std::thread::Builder::new()
+            .name("picacho-push-register".into())
+            .spawn(move || {
+                loop {
+                    pushing.jmap_push_register();
+                    std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+                }
+            });
         // Notifications and widgets in the language Picacho shows.
         set_language("", false);
         // Notification buttons pressed while the activity's window isn't up
@@ -224,6 +241,178 @@ pub fn set_background(on: bool) {
             &[JValue::Object(java.context.as_obj()), JValue::Bool(on)],
         )
         .map(drop)
+    });
+}
+
+/// UnifiedPush (`UnifiedPush.java`) as `jmap_push`'s distributor.
+struct UnifiedPushDistributor;
+impl crate::manage::backend::jmap_push::Distributor for UnifiedPushDistributor {
+    fn register(&self, instance: &str, vapid: Option<&str>) {
+        with_java("UnifiedPush.register", |env, java| {
+            let token = env.new_string(instance)?;
+            let vapid = match vapid {
+                Some(v) => JObject::from(env.new_string(v)?),
+                None => JObject::null(),
+            };
+            env.call_static_method(
+                &java.unified_push,
+                jni_str!("register"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
+                &[
+                    JValue::Object(java.context.as_obj()),
+                    JValue::Object(&token),
+                    JValue::Object(&vapid),
+                ],
+            )
+            .map(drop)
+        });
+    }
+    fn unregister(&self, instance: &str) {
+        with_java("UnifiedPush.unregister", |env, java| {
+            let token = env.new_string(instance)?;
+            env.call_static_method(
+                &java.unified_push,
+                jni_str!("unregister"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+                &[
+                    JValue::Object(java.context.as_obj()),
+                    JValue::Object(&token),
+                ],
+            )
+            .map(drop)
+        });
+    }
+}
+
+/// `Native.pushEndpoint(String dataDir, String token, String endpoint)`: a
+/// UnifiedPush distributor's endpoint for a JMAP account; its server is
+/// subscribed to it. On the receiver's thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_pushEndpoint<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+    token: JString<'caller>,
+    endpoint: JString<'caller>,
+) {
+    native(env, |_| {
+        let path = std::path::PathBuf::from(data_dir.to_string());
+        let (token, endpoint) = (token.to_string(), endpoint.to_string());
+        match open_backend(&path) {
+            Ok(backend) => {
+                if let Err(e) = backend.jmap_push_endpoint(&token, &endpoint) {
+                    log::warn!("JMAP push: could not subscribe: {e:#}");
+                }
+            }
+            Err(e) => log::error!("JMAP push: could not open the mail store: {e:#}"),
+        }
+        Ok(())
+    });
+}
+
+/// `Native.pushMessage(String dataDir, String token, byte[] body)`: a push
+/// for a JMAP account. A change has the accounts checked and new mail
+/// announced, as the background monitor would (within the receiver's
+/// time).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_pushMessage<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+    token: JString<'caller>,
+    body: JByteArray<'caller>,
+) {
+    native(env, |env| {
+        let bytes = env.convert_byte_array(&body)?;
+        let path = std::path::PathBuf::from(data_dir.to_string());
+        let token = token.to_string();
+        let backend = match open_backend(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                log::error!("JMAP push: could not open the mail store: {e:#}");
+                return Ok(());
+            }
+        };
+        match crate::manage::backend::jmap_push::on_push(&backend, &token, &bytes) {
+            Ok(true) => {
+                // With the monitor running, its watch already heard it.
+                let monitoring = process().monitor.is_some() || process().ui;
+                if !monitoring {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let stop = cancel.clone();
+                    // A receiver has about half a minute.
+                    let _ = std::thread::Builder::new()
+                        .name("picacho-push-deadline".into())
+                        .spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(25));
+                            stop.store(true, Ordering::SeqCst);
+                        });
+                    let announce: background::Announce = Box::new(display::notify::announce);
+                    background::check_once(backend, &announce, cancel);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => log::warn!("JMAP push: {e:#}"),
+        }
+        Ok(())
+    });
+}
+
+/// `Native.pushRegistrationFailed(String dataDir, String token)`: the
+/// distributor couldn't register a JMAP account; a new token is used next.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_pushRegistrationFailed<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+    token: JString<'caller>,
+) {
+    native(env, |_| {
+        let path = std::path::PathBuf::from(data_dir.to_string());
+        if let Ok(backend) = open_backend(&path)
+            && let Err(e) = backend.jmap_push_registration_failed(&token.to_string())
+        {
+            log::warn!("JMAP push: {e:#}");
+        }
+        Ok(())
+    });
+}
+
+/// `Native.pushRegister(String dataDir)`: registers the JMAP accounts with
+/// the distributor again (another distributor was chosen).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_pushRegister<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+) {
+    native(env, |_| {
+        let path = std::path::PathBuf::from(data_dir.to_string());
+        match open_backend(&path) {
+            Ok(backend) => backend.jmap_push_register(),
+            Err(e) => log::error!("JMAP push: could not open the mail store: {e:#}"),
+        }
+        Ok(())
+    });
+}
+
+/// `Native.pushUnregistered(String dataDir, String token)`: the distributor
+/// dropped a JMAP account's endpoint.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_pushUnregistered<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+    token: JString<'caller>,
+) {
+    native(env, |_| {
+        let path = std::path::PathBuf::from(data_dir.to_string());
+        if let Ok(backend) = open_backend(&path)
+            && let Err(e) = backend.jmap_push_unregistered(&token.to_string())
+        {
+            log::warn!("JMAP push: {e:#}");
+        }
+        Ok(())
     });
 }
 
@@ -900,6 +1089,8 @@ struct Java {
     app_lock: Global<JClass<'static>>,
     /// Picacho's language, for the text Android shows (`Lang`).
     lang: Global<JClass<'static>>,
+    /// A UnifiedPush distributor, for JMAP push (`UnifiedPush`).
+    unified_push: Global<JClass<'static>>,
     /// The app's package name (`tech.pinal.picacho`, or the beta's).
     package: String,
 }
@@ -995,6 +1186,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let widgets = env.find_class(jni_str!("tech/pinal/picacho/WidgetStore"))?;
         let app_lock = env.find_class(jni_str!("tech/pinal/picacho/AppLock"))?;
         let lang = env.find_class(jni_str!("tech/pinal/picacho/Lang"))?;
+        let unified_push = env.find_class(jni_str!("tech/pinal/picacho/UnifiedPush"))?;
         let package = env
             .call_method(
                 &context,
@@ -1020,6 +1212,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             widgets: env.new_global_ref(&widgets)?,
             app_lock: env.new_global_ref(&app_lock)?,
             lang: env.new_global_ref(&lang)?,
+            unified_push: env.new_global_ref(&unified_push)?,
             package,
         };
         let _ = JAVA.set(java);

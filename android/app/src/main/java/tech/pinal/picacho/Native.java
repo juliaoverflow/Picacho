@@ -73,4 +73,23 @@ final class Native {
      * {@code value} is the answer, or null when there is nothing more.
      */
     static native void answer(int id, String value);
+
+    /**
+     * A UnifiedPush distributor gave the instance {@code token} (a JMAP
+     * account's connection token) an endpoint, for its server's push
+     * subscription. Blocks.
+     */
+    static native void pushEndpoint(String dataDir, String token, String endpoint);
+
+    /** A push for {@code token}, encrypted (RFC 8291). Blocks while handled. */
+    static native void pushMessage(String dataDir, String token, byte[] body);
+
+    /** The distributor dropped {@code token}'s endpoint. Blocks. */
+    static native void pushUnregistered(String dataDir, String token);
+
+    /** The distributor couldn't register {@code token}. Blocks. */
+    static native void pushRegistrationFailed(String dataDir, String token);
+
+    /** Registers the JMAP accounts with the distributor again. Blocks. */
+    static native void pushRegister(String dataDir);
 }

@@ -279,6 +279,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(c.ts(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("receipts-receipts")),
@@ -723,6 +724,7 @@ impl MailApp {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .text_size(c.ts(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),

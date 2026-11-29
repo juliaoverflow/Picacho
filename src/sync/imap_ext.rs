@@ -801,7 +801,12 @@ pub(crate) fn get_metadata(
             ..
         }) = response
         {
-            out.extend(values.into_iter().map(|m| (m.entry, m.value)));
+            // Entries the stream renamed for the parser, by their names.
+            out.extend(
+                values
+                    .into_iter()
+                    .map(|m| (super::stream::metadata_entry(&m.entry), m.value)),
+            );
         }
     }
     Ok(out)

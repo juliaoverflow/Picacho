@@ -13,6 +13,47 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- JMAP accounts on Android get new mail pushed through a UnifiedPush
+  distributor (ntfy, NextPush…) when one is installed, so it arrives even
+  while Android has stopped Picacho's connection. Subscriptions are kept
+  up while Picacho runs, and made again when they lapse.
+- Calendars and address books that take only jCal/xCal or jCard/xCard are
+  read and written; time zones a calendar server leaves out are fetched
+  from its time zone service.
+- Events repeating by the Hebrew, Chinese, Islamic, Ethiopian and other
+  calendars (anniversaries in Adar I, Chinese New Year) show on the right
+  days; invitations show their participants, places, resources, links and
+  related events.
+- Contacts keep pronouns, grammatical gender, social profiles, language,
+  places and dates of birth and death, and contact forms, and the contact
+  editor edits them; the contact panel shows pronouns and social profiles.
+- Settings → Calendar shares a calendar on a CalDAV server with other
+  people there (free/busy only, read, or read and write), finds them by
+  name or address, and changes or stops their access; Settings → Contacts
+  shares address books the same way. Working hours set there are kept on
+  the server, which shows you busy outside them in free-busy answers.
+- A changed password signs an IMAP account's open connection in again
+  where the server can (UNAUTHENTICATE), rather than opening a new one.
+- The reader shows SMTP TLS reports for your domain, a JMAP server's own
+  check of S/MIME signatures, and internationalized addresses that were
+  downgraded on the way as they were written; replies go out from the
+  address a message was delivered to, also when you got it by Bcc.
+- IMAP servers' messages come in your language where they offer it, and
+  a server can point Picacho to another server for your account.
+- Messages sent with delivery receipts through a server that tracks mail
+  (MTRK) have **Track Delivery**, on the sent message and on a delivery
+  report about it: the servers that handled it say where each recipient's
+  copy is now (MTQP), following it from server to server.
+- Where an IMAP server offers them, an account's Settings shows folders'
+  notes, sets the filter the server runs on mail moved to Junk (one that
+  teaches its spam filter, say), and copies your saved searches to the
+  server for other mail apps; the reader shows and edits a message's
+  note. For a domain whose mail waits at the outgoing server, Settings
+  asks the server to send it on or takes it into the inbox; for your own
+  domain, it checks where mail servers are asked to send TLS reports.
+- Search finds signed mail (`is:signed`) and mail whose S/MIME signature
+  a JMAP server verified (`is:verified`). The message details list parts
+  a server converted on the way.
 - Mail in the system's search (Settings → Privacy, off by default): **Show
   mail in Spotlight** on macOS and iOS, **Show mail in Windows Search** on
   Windows and **Show mail in desktop search** on Linux (GNOME's Activities
@@ -721,6 +762,47 @@ same version in `Cargo.toml`.
   results, rather than closing the search under the message and leaving it
   open; Back pressed again while the screen slides away is no longer
   dropped.
+- Add Account: Exchange, alone on the last row of services, is as wide as
+  the other cards and centered under them, rather than the row's whole
+  width. On a phone the sheet no longer scrolls into empty space (an open
+  folding phone shows every service without scrolling), and switching
+  between Proton Mail's Direct and Bridge sign-ins changes the form in
+  place rather than playing the sheet's entrance again.
+- Notices (Archived, Undo…) show above open composers, beside them where
+  there is room, rather than hidden under them.
+- Tasks' Due fields read a due date in this computer's time zone rather
+  than the one last chosen for an event, and with Understand dates say
+  under the field what the words were read as; so do an event's Starts
+  and Ends and a proposed new time. A vacation reply's dates and a custom
+  repeat's last day can be written in words too.
+- Tablets and open folding phones: the email's controls row shows icons
+  beside the list where its labels don't fit, rather than running past the
+  reader; Settings opens with its list coming in from the left and the
+  page from the right; the list of Settings' pages shows every mailbox
+  above About Picacho, rather than cutting the last ones off.
+- Long names, addresses and labels end in an ellipsis or wrap within their
+  place rather than running past it: the reader's sender (and the message
+  window's), conversation cards, label chips and smart replies, the
+  message details' signature and security lines, delivery reports, the
+  link warning's address, dialog and page titles, the attachments
+  browser's mailbox menu, and contact suggestions in a phone's composer.
+  Controls that ran off narrow screens wrap or scroll instead: a phone's
+  composer tools, Reply/Reply all/Forward under a message, Add Condition
+  in rules, and the key type in Encryption.
+- Tasks, Calendar and Contacts are redesigned. Tasks shows its filters, lists and
+  tags in a rail beside the tasks on a wide window (above them on a narrow
+  one or a phone), under a title saying what's shown; a task is added in
+  one bar with its due date, clicking a task opens it, and its email and
+  Subtask are icons; Task services are behind their own entry rather than
+  always at the bottom. Calendar has a toolbar with the period shown,
+  Previous/Today/Next, the views and New Event, and its agenda is grouped
+  by day with each event's times; the calendar's server, calendars and
+  sources are behind the toolbar's gear and in Settings → Calendar, rather
+  than listed under the calendar.
+  Contacts lists people by first letter with their initials or photo,
+  under a search field, and on a wide window opens the one chosen beside
+  the list; its address books, server and vCard files are behind the gear
+  and in Settings → Contacts.
 
 ### Security
 

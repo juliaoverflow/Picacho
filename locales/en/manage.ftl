@@ -473,6 +473,8 @@ manage-extras-the-read-receipts-address-isnt-valid = The read receipt's address 
 
 manage-extras-message-belongs-to-another-account = Message belongs to another account
 
+manage-extras-this-account-has-no-domain = This account's address has no domain.
+
 manage-extras-this-message-is-too-large-to = This message is too large to forward whole. Forward it inline, with its attachments.
 
 manage-extras-this-mail-service-doesnt-offer-server = This mail service doesn't offer server filters (ManageSieve).
@@ -1425,3 +1427,16 @@ manage-system-search-spotlight-didnt-answer = Spotlight didn’t answer.
 manage-system-search-from-on = { $from } · { $date }
 
 manage-system-search-no-session-bus = The desktop’s search can’t reach Picacho: { $e }
+
+manage-connection-this-folder-is-kept-on = This folder is kept on another server ({ $host }).
+manage-jmap-push-no-such-account = There's no such JMAP account for push.
+manage-extras-this-server-keeps-no-folder-notes = This server keeps no notes on folders.
+manage-extras-this-server-doesnt-run-filters-for = This server doesn't run filters for folders.
+manage-extras-this-server-cant-keep-searches = This server can't keep searches.
+manage-extras-this-server-keeps-no-message-notes = This server keeps no notes on messages.
+manage-extras-this-server-cant-send-decoded-parts = This server can't send decoded parts by address.
+manage-extras-this-server-cant-sort = This server can't sort messages.
+manage-extras-relayed-mail-goes-to-an-imap = Relayed mail goes to an IMAP account's inbox.
+manage-calendar-only-caldav-servers-keep-working-hours = Only CalDAV calendar servers keep working hours here.
+manage-calendar-only-caldav-calendars-are-shared-here = Only CalDAV calendars are shared from here.
+manage-contacts-only-carddav-address-books-are-shared = Only CardDAV address books are shared from here.

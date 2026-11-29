@@ -31,3 +31,12 @@ jmap-extras-waiting-to-be-sent = Waiting to be sent
 jmap-extras-sent = Sent.
 
 jmap-extras-copied-to-the-other-accounts-inbox = Copied { $n } to the other account's inbox
+
+jmap-extras-track-delivery = Track Delivery
+
+jmap-extras-asking-the-tracking-servers = Asking the servers that tracked it…
+
+jmap-extras-no-tracking-server-knows-of-it = No tracking server knows of it yet.
+
+# $status: what became of one recipient's copy, a sentence; $server: who said so
+jmap-extras-tracked-by = { $status } ({ $server })

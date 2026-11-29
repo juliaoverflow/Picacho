@@ -71,6 +71,51 @@ impl Connection {
             alerts: Vec::new(),
         }
     }
+    /// How many messages one command names at most: `wanted`, or fewer
+    /// where the server limits it (MESSAGELIMIT, RFC 9738; SAVELIMIT for
+    /// copies, `saving`).
+    pub(super) fn batch(&mut self, wanted: usize, saving: bool) -> usize {
+        let limit = self.extensions().ok().and_then(|x| {
+            if saving {
+                x.save_limit.or(x.message_limit)
+            } else {
+                x.message_limit
+            }
+        });
+        limit.map_or(wanted, |l| wanted.min(l as usize)).max(1)
+    }
+    /// UID FETCH of `set`, taking up where a server limiting how many
+    /// messages one command names (MESSAGELIMIT, RFC 9738 §3.1) stopped:
+    /// it works from the highest UID down and says the lowest it reached,
+    /// and the rest is asked for again until it no longer stops short.
+    pub(super) fn fetch_rows(
+        &mut self,
+        set: &str,
+        items: &str,
+    ) -> Result<Vec<crate::sync::transport::Row>> {
+        let limited = self.extensions()?.message_limit.is_some();
+        if !limited || self.tap.is_none() {
+            return crate::sync::transport::uid_fetch_rows(&mut self.session, set, items);
+        }
+        let mut rows = Vec::new();
+        let mut set = set.to_owned();
+        for _ in 0..10_000 {
+            anyhow::ensure!(
+                !set.contains(['\r', '\n']) && !items.contains(['\r', '\n']),
+                t!("sync-imap-invalid-imap-fetch")
+            );
+            let heard = self.heard(&format!("UID FETCH {set} {items}"))?;
+            rows.extend(crate::sync::transport::rows_from(&heard)?);
+            match crate::sync::transport::message_limit_code(&heard) {
+                Some((_, Some(last))) => match crate::sync::transport::set_below(&set, last) {
+                    Some(rest) => set = rest,
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        Ok(rows)
+    }
     /// Runs `command` (a raw IMAP command) and returns what the server
     /// sent for it, tagged reply included, where the session keeps a copy
     /// (`Tap`); empty otherwise.
@@ -91,20 +136,35 @@ impl Connection {
         raw: &[u8],
         flags: &[imap::types::Flag<'_>],
     ) -> imap::error::Result<Vec<u8>> {
-        if let Some(heard) = self.append_utf8(mailbox, raw, flags, None)? {
-            return Ok(heard);
-        }
         if let Some(tap) = &self.tap {
             tap.start();
         }
         let result = self.session.append_with_flags(mailbox, raw, flags);
         let copy = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
-        result.map(|()| copy)
+        match result {
+            Err(e) if self.wants_utf8_item(&e, raw) => {
+                self.append_utf8(mailbox, raw, flags, None)?.ok_or(e)
+            }
+            other => other.map(|()| copy),
+        }
+    }
+    /// Whether a refused plain APPEND of a message with UTF-8 headers is
+    /// tried again with RFC 6855's UTF8 data item: RFC 9755 (and IMAP4rev2)
+    /// append such a message plainly once UTF8=ACCEPT is on, but a server
+    /// still following RFC 6855 may want the item. Never in a rev2 session,
+    /// whose syntax doesn't have it.
+    fn wants_utf8_item(&self, e: &imap::error::Error, raw: &[u8]) -> bool {
+        matches!(e, imap::error::Error::No(_) | imap::error::Error::Bad(_))
+            && self.enabled.utf8
+            && !self.enabled.rev2
+            && !self.extensions.is_some_and(|x| x.rev2)
+            && utf8_headers(raw)
     }
     /// A message whose headers are UTF-8 itself (internationalized mail)
-    /// appended as UTF8 (RFC 6855 §4: `APPEND … UTF8 (~{n}…)`), where
-    /// UTF8=ACCEPT is on; plain APPEND would carry it as if it were
-    /// 7-bit. `None` where that isn't needed, or can't be sent here.
+    /// appended with RFC 6855's UTF8 data item (`APPEND … UTF8 (~{n}…)`),
+    /// for a server still following RFC 6855 that refused it plainly (RFC
+    /// 9755 removed the item). `None` where that isn't needed, or can't be
+    /// sent here.
     fn append_utf8(
         &mut self,
         mailbox: &str,
@@ -140,9 +200,6 @@ impl Connection {
         flags: &[imap::types::Flag<'_>],
         received: Option<i64>,
     ) -> imap::error::Result<Vec<u8>> {
-        if let Some(heard) = self.append_utf8(mailbox, raw, flags, append_date(raw, received))? {
-            return Ok(heard);
-        }
         if let Some(tap) = &self.tap {
             tap.start();
         }
@@ -153,7 +210,12 @@ impl Connection {
             append_date(raw, received),
         );
         let copy = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
-        result.map(|()| copy)
+        match result {
+            Err(e) if self.wants_utf8_item(&e, raw) => self
+                .append_utf8(mailbox, raw, flags, append_date(raw, received))?
+                .ok_or(e),
+            other => other.map(|()| copy),
+        }
     }
     /// What sends this session's synchronizing literals (see
     /// `run_with_literals`), where it has the tap that carries them.
@@ -185,7 +247,8 @@ impl Connection {
         messages: &[(&[u8], &[imap::types::Flag<'_>], Option<i64>)],
     ) -> Result<Vec<Vec<u8>>> {
         use crate::sync::stream::Part;
-        // UTF-8 headers go one at a time, each as UTF8 (`append_utf8`).
+        // UTF-8 headers go one at a time, so one a server refuses plainly
+        // can go again with RFC 6855's UTF8 item (`wants_utf8_item`).
         let utf8 = self.enabled.utf8 && messages.iter().any(|(raw, ..)| utf8_headers(raw));
         if messages.len() < 2 || !self.extensions()?.multiappend || self.tap.is_none() || utf8 {
             return messages
@@ -431,6 +494,26 @@ impl Connection {
         self.extensions = Some(e);
         Ok(e)
     }
+    /// Forgets what was learned of the session (capabilities, folders,
+    /// rights, the selected mailbox), after signing in again on it.
+    pub(super) fn forget_session_state(&mut self) {
+        self.extensions = None;
+        self.names = None;
+        self.selected = None;
+        self.rights.clear();
+    }
+    /// The ManageSieve server the IMAP server names (IMAPSIEVE=, RFC 6785
+    /// §3), as host and port.
+    pub(super) fn imapsieve_server(&mut self) -> Result<Option<(String, u16)>> {
+        if !self.extensions()?.imapsieve {
+            return Ok(None);
+        }
+        let caps = self.session.capabilities()?;
+        Ok(caps.iter().find_map(|c| match c {
+            imap_proto::Capability::Atom(a) => crate::sync::transport::imapsieve_server(a),
+            _ => None,
+        }))
+    }
     /// UID SEARCH in the selected mailbox, with ESEARCH where the server
     /// has it (see `uid_search_any`).
     pub(super) fn uid_search(
@@ -513,6 +596,25 @@ impl Connection {
     pub(super) fn require_rights(&mut self, mailbox: &str, needed: &str, what: &str) -> Result<()> {
         if !self.extensions()?.acl {
             return Ok(());
+        }
+        // RFC 8440: every folder's rights in one LIST, rather than a
+        // MYRIGHTS for each folder asked about.
+        let stale = self
+            .rights
+            .get(mailbox)
+            .is_none_or(|(_, at)| at.elapsed() >= RIGHTS_FOR);
+        if stale && self.extensions()?.list_myrights {
+            let utf8 = self.enabled.utf8;
+            if let Ok(listed) =
+                crate::sync::transport::list_extras(&mut self.session, "*", true, &[], utf8)
+            {
+                let now = Instant::now();
+                for l in listed {
+                    if let Some(r) = l.rights {
+                        self.rights.insert(l.name, (Some(r), now));
+                    }
+                }
+            }
         }
         let rights = match self.rights.get(mailbox) {
             Some((rights, at)) if at.elapsed() < RIGHTS_FOR => rights.clone(),
@@ -597,6 +699,15 @@ impl Connection {
         let result =
             crate::sync::transport::select(&mut self.session, name, condstore, self.enabled.utf8);
         let heard = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
+        // RFC 2193: a folder kept on another server is refused with where.
+        if result.is_err()
+            && let Some(to) = crate::sync::transport::referral(&String::from_utf8_lossy(&heard))
+        {
+            anyhow::bail!(t!(
+                "manage-connection-this-folder-is-kept-on",
+                host = to.host_str().unwrap_or_default()
+            ));
+        }
         let mut selected = result?;
         // RFC 9051 §6.3.2: `[READ-ONLY]` comes in the tagged OK, which the
         // imap crate reads and drops.
@@ -766,6 +877,16 @@ impl Backend {
             },
         })
     }
+    /// The account's pooled connection, still usable, taken out of the
+    /// pool (put it back to keep it).
+    pub(super) fn pooled_connection(&self, a: &Account) -> Option<Connection> {
+        self.pooled(a)
+    }
+    /// Puts a connection taken by `pooled_connection` back, as just used.
+    pub(super) fn pool_connection(&self, a: &Account, mut c: Connection) {
+        c.used = Instant::now();
+        self.connections.lock().unwrap().insert(a.id.clone(), c);
+    }
     fn pooled(&self, a: &Account) -> Option<Connection> {
         let mut c = self.connections.lock().unwrap().remove(&a.id)?;
         let idle = c.used.elapsed();
@@ -779,13 +900,17 @@ impl Backend {
         }
         Some(c)
     }
-    /// Signs out of an account's pooled connection, if any.
-    pub(super) fn disconnect(&self, id: &str) {
-        // A JMAP session holds its credentials; a new sign-in makes a new one.
+    /// Forgets an account's API sessions (JMAP, Gmail, Graph, EWS): each
+    /// holds its credentials; a new sign-in makes a new one.
+    pub(super) fn forget_sessions_but_imap(&self, id: &str) {
         self.jmap.lock().unwrap().remove(id);
         self.gmail.lock().unwrap().remove(id);
         self.graph.lock().unwrap().remove(id);
         self.ews.lock().unwrap().remove(id);
+    }
+    /// Signs out of an account's pooled connection, if any.
+    pub(super) fn disconnect(&self, id: &str) {
+        self.forget_sessions_but_imap(id);
         let pooled = self.connections.lock().unwrap().remove(id);
         if let Some(mut c) = pooled {
             let _ = c.session.logout();

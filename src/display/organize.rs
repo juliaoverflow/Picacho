@@ -1809,6 +1809,8 @@ impl MailApp {
             .child(
                 div()
                     .flex()
+                    // Add Condition goes under the switch where both don't fit.
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
                     .child(
@@ -1837,9 +1839,10 @@ impl MailApp {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().when(ui.kind.named(), |d| {
+                    .child(div().flex_1().min_w(px(160.)).when(ui.kind.named(), |d| {
                         d.child(field(Input::new(&ui.rule_name), c, false))
                     }))
                     .child(self.button(

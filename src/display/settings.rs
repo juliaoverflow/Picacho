@@ -817,6 +817,7 @@ impl MailApp {
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w_0()
                                             .text_size(c.ts(13.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .child(t!("settings-about-picacho")),
@@ -1910,6 +1911,7 @@ impl MailApp {
                     .children(self.jmap_access_note(a))
                     .children(self.offline_note(a)),
             )
+            .rows(self.server_extras_rows(a, cx))
         });
         let filters = Rows::new().when(Backend::may_filter(a), |rows| {
             rows.row(self.filters_setting(a, cx))
@@ -2524,6 +2526,7 @@ impl MailApp {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .text_size(c.ts(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title),
@@ -2541,6 +2544,7 @@ impl MailApp {
                         div()
                             .id(SharedString::from(format!("{id}-content")))
                             .flex_1()
+                            .min_w_0()
                             .min_h_0()
                             .overflow_y_scroll()
                             .p_5()
@@ -2712,7 +2716,7 @@ impl Render for SettingsWindow {
                 }
             }))
             .child(bar)
-            .child(div().flex_1().min_h_0().flex().child(content))
+            .child(div().flex_1().min_w_0().min_h_0().flex().child(content))
             .when(!status.is_empty(), |d| {
                 d.child(
                     div()
@@ -2743,8 +2747,8 @@ impl MailApp {
             Page::Reading => self.reading_page(cx),
             Page::Composing => self.composing_page(cx),
             Page::Forwarding => self.forwarding_page(cx),
-            Page::Contacts => self.contacts_page(cx),
-            Page::Calendar => self.calendar_page(cx),
+            Page::Contacts => self.contacts_settings_page(cx),
+            Page::Calendar => self.calendar_settings_page(cx),
             Page::Encryption => self.encryption_page(cx),
             Page::Privacy => self.privacy_page(cx),
             Page::LocalAi => self.local_ai_page(cx),

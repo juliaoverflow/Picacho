@@ -600,12 +600,25 @@ impl Backend {
                 {
                     m.set_receipt_to(to);
                 }
+                if let Some(to) = e.delivered_to.as_deref() {
+                    m.set_delivered_to(crate::sync::mime::delivered_address(to));
+                }
                 m
             }
         };
         if mail.date <= 0 {
             mail.date = e.time();
         }
+        // RFC 9219: the server's verdict, which may change (a certificate
+        // revoked since), kept fresh with each listing.
+        // What was wrong with a signature that failed follows on lines of
+        // its own.
+        let mut status = e.smime_status.clone().unwrap_or_default();
+        for problem in e.smime_errors.iter().flatten() {
+            status.push('\n');
+            status.push_str(problem.trim());
+        }
+        mail.set_smime_status(status);
         mail.set_cc(jmap::addresses(&e.cc));
         if !e.thread_id.is_empty() {
             mail.set_thread_id(format!("jmap:{}", e.thread_id));
@@ -1094,7 +1107,7 @@ impl Backend {
         self.with_jmap(a, |s| {
             let places = self.jmap_places(a, s, false)?;
             let mut conditions = vec![filter_for(&places, mailbox, 0, 0)?];
-            let searched = search.jmap_conditions();
+            let searched = search.jmap_conditions(s.smime_verify());
             let text = !searched.is_empty();
             conditions.extend(searched);
             let filter = json!({ "operator": "AND", "conditions": conditions });

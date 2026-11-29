@@ -6,6 +6,10 @@
 //! - `to:` (To or Cc), `cc:`, `subject:`.
 //! - `is:unread`, `is:read`, `is:starred`, `is:unstarred`.
 //! - `has:attachment`.
+//! - `is:signed` — signed (S/MIME or OpenPGP: multipart/signed, or S/MIME's
+//!   signed-data); `is:verified` — an S/MIME signature the server checked
+//!   (JMAP's `hasVerifiedSmime`, RFC 9219 §4.2), which only such a server
+//!   can tell.
 //! - `has:otp` — a sign-in or verification code (`has:code`, `has:2fa`).
 //! - `has:package-update` — where a package is (`has:package`,
 //!   `has:shipping`).
@@ -44,6 +48,10 @@ enum Field {
     Starred,
     Unstarred,
     Attachment,
+    /// Signed: S/MIME or OpenPGP.
+    Signed,
+    /// An S/MIME signature its server verified (RFC 9219).
+    Verified,
     /// A sign-in or verification code.
     Code,
     /// News of where a package is.
@@ -68,9 +76,11 @@ impl Field {
         matches!(self, Self::Code | Self::Package | Self::Receipt)
     }
     /// Whether only this computer can tell (the kinds of mail, inbox
-    /// categories): checked here on what a server's search finds.
+    /// categories), or the server's own verdict needs checking on what a
+    /// search found (`is:verified`: one that can't verify finds signed
+    /// mail): checked here on what a server's search finds.
     fn local(&self) -> bool {
-        self.kind() || *self == Self::Category
+        self.kind() || matches!(self, Self::Category | Self::Verified)
     }
 }
 
@@ -105,6 +115,8 @@ pub const OPERATORS: &[(&str, &str)] = &[
     ("is:unread", "Unread mail"),
     ("is:starred", "Starred mail"),
     ("has:attachment", "Mail with attachments"),
+    ("is:signed", "Signed mail"),
+    ("is:verified", "Signatures your server verified"),
     ("has:otp", "Sign-in and verification codes"),
     ("has:package-update", "News of where a package is"),
     ("has:receipt", "Receipts and refunds"),
@@ -307,6 +319,11 @@ impl Search {
                 Field::Starred => "FLAGGED".into(),
                 Field::Unstarred => "UNFLAGGED".into(),
                 Field::Attachment => "HEADER Content-Type \"multipart/mixed\"".into(),
+                // No IMAP server verifies: signed mail, narrowed down to
+                // what a server verified here (`matches_kinds`).
+                Field::Signed | Field::Verified => {
+                    "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\"".into()
+                }
                 // Servers know no such thing: mail whose subject may be
                 // it, narrowed down locally (`matches_kinds`).
                 Field::Code => any_subject(CODE_SUBJECT_WORDS, string)?,
@@ -328,7 +345,9 @@ impl Search {
     }
     /// The search as JMAP filter conditions (RFC 8621 §4.4.1), all of which
     /// a message must match. Words search the whole message (`text`).
-    pub fn jmap_conditions(&self) -> Vec<serde_json::Value> {
+    /// `smime_verify`: the server verifies S/MIME signatures and filters
+    /// by them (RFC 9219 §4.2).
+    pub fn jmap_conditions(&self, smime_verify: bool) -> Vec<serde_json::Value> {
         use serde_json::json;
         self.terms
             .iter()
@@ -353,6 +372,13 @@ impl Search {
                     Field::Starred => json!({ "hasKeyword": "$flagged" }),
                     Field::Unstarred => json!({ "notKeyword": "$flagged" }),
                     Field::Attachment => json!({ "hasAttachment": true }),
+                    // By the Content-Type: `hasSmime` also finds S/MIME
+                    // mail that isn't signed (RFC 9219 §4.2, "unknown").
+                    Field::Signed => signed_header(),
+                    Field::Verified if smime_verify => json!({ "hasVerifiedSmime": true }),
+                    // A server that doesn't verify: signed mail, narrowed
+                    // down here (`matches_kinds`), where nothing is.
+                    Field::Verified => signed_header(),
                     Field::Newer | Field::Older => {
                         let at = chrono::Utc::now()
                             - chrono::Duration::seconds(v.parse::<i64>().unwrap_or(0));
@@ -383,6 +409,15 @@ impl Search {
             })
             .collect()
     }
+}
+
+/// A JMAP condition for signed mail (RFC 8621 §4.4.1 `header`): a
+/// Content-Type of multipart/signed, or S/MIME's signed-data.
+fn signed_header() -> serde_json::Value {
+    serde_json::json!({ "operator": "OR", "conditions": [
+        { "header": ["Content-Type", "multipart/signed"] },
+        { "header": ["Content-Type", "signed-data"] },
+    ] })
 }
 
 /// Words in the subject of code mail, of package updates and of receipts,
@@ -469,6 +504,18 @@ impl Term {
             Field::Starred => m.starred,
             Field::Unstarred => !m.starred,
             Field::Attachment => m.has_attachments(),
+            // What the server said of its S/MIME signature (RFC 9219 §4.1;
+            // other values are "unknown" or failed).
+            Field::Signed => {
+                let status = m.smime_status();
+                status.starts_with("signed") || status.starts_with("encrypted+signed")
+            }
+            Field::Verified => {
+                matches!(
+                    m.smime_status(),
+                    "signed/verified" | "encrypted+signed/verified"
+                )
+            }
             Field::Code => Kinds::code(kinds, m),
             Field::Package => Kinds::package(kinds, m),
             Field::Receipt => Kinds::receipt(kinds, m),
@@ -615,6 +662,8 @@ fn term(raw: &str, phrase: bool) -> Option<Term> {
                 "read" => flag(Field::Read),
                 "starred" | "flagged" => flag(Field::Starred),
                 "unstarred" => flag(Field::Unstarred),
+                "signed" => flag(Field::Signed),
+                "verified" => flag(Field::Verified),
                 _ => any(lower),
             };
         }
@@ -686,7 +735,11 @@ mod tests {
             "ALL"
         );
         assert!(Search::parse("thread:").terms.is_empty());
-        assert!(Search::parse("thread:oid:X").jmap_conditions().is_empty());
+        assert!(
+            Search::parse("thread:oid:X")
+                .jmap_conditions(false)
+                .is_empty()
+        );
         let mut m = Mail::default();
         m.set_thread_id("oid:T64b478a75b7ea9");
         assert!(Search::parse("thread:oid:T64b478a75b7ea9").matches(&m));
@@ -734,7 +787,7 @@ mod tests {
         // Servers can't tell: nothing is sent, and what they find is
         // narrowed down here.
         assert_eq!(s.imap_criteria(&quote).unwrap(), "ALL");
-        assert!(s.jmap_conditions().is_empty());
+        assert!(s.jmap_conditions(false).is_empty());
         assert!(s.matches_kinds(&promo) && !s.matches_kinds(&person));
         // Not a category: searched for as written.
         assert!(!Search::parse("category:nothing").wants_categories());
@@ -905,6 +958,45 @@ mod tests {
         assert!(s.matches_kinds(&mail()) && !s.matches_kinds(&code));
     }
 
+    /// RFC 9219: signed mail by its Content-Type; verified by the
+    /// server's own verdict, which only a JMAP server that verifies has.
+    #[test]
+    fn signed_and_verified_mail() {
+        use serde_json::json;
+        let with = |status: &str| {
+            let mut m = mail();
+            m.set_smime_status(status);
+            m
+        };
+        let signed = Search::parse("is:signed");
+        let verified = Search::parse("is:verified");
+        assert!(
+            signed.matches(&with("signed/failed")) && !verified.matches(&with("signed/failed"))
+        );
+        assert!(verified.matches(&with("signed/verified")));
+        assert!(verified.matches(&with("encrypted+signed/verified")));
+        assert!(!signed.matches(&with("unknown")) && !signed.matches(&mail()));
+        assert!(Search::parse("-is:signed").matches(&mail()));
+        let header = json!({ "operator": "OR", "conditions": [
+            { "header": ["Content-Type", "multipart/signed"] },
+            { "header": ["Content-Type", "signed-data"] },
+        ] });
+        assert_eq!(signed.jmap_conditions(true), std::slice::from_ref(&header));
+        assert_eq!(
+            verified.jmap_conditions(true),
+            [json!({ "hasVerifiedSmime": true })]
+        );
+        // A server that doesn't verify finds signed mail; what it found is
+        // checked here, where nothing is verified.
+        assert_eq!(verified.jmap_conditions(false), [header]);
+        assert!(!verified.matches_kinds(&mail()) && signed.matches_kinds(&mail()));
+        let quote = |t: &str| Ok(format!("\"{t}\""));
+        let imap =
+            "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\"";
+        assert_eq!(signed.imap_criteria(&quote).unwrap(), imap);
+        assert_eq!(verified.imap_criteria(&quote).unwrap(), imap);
+    }
+
     #[test]
     fn receipts() {
         let receipt = Mail {
@@ -954,7 +1046,7 @@ mod tests {
         assert!(
             receipts.contains("SUBJECT \"receipt\"") && receipts.contains("SUBJECT \"invoice\"")
         );
-        let jmap = Search::parse("has:package-update").jmap_conditions();
+        let jmap = Search::parse("has:package-update").jmap_conditions(false);
         assert_eq!(jmap[0]["operator"], "OR");
         assert!(
             jmap[0]["conditions"]

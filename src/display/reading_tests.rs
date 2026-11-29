@@ -847,7 +847,7 @@ fn delivery_reports_show_each_recipients_outcome(cx: &mut TestAppContext) {
             .map(|m| m.id.clone())
             .collect::<Vec<_>>()
     });
-    let source = b"From: MAILER-DAEMON@mx.example\r\nSubject: Undelivered\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=z\r\n\r\n--z\r\nContent-Type: text/plain\r\n\r\nIt failed.\r\n--z\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example\r\n\r\nFinal-Recipient: rfc822; gone@example.org\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 User unknown\r\n\r\n--z--\r\n";
+    let source = b"From: MAILER-DAEMON@mx.example\r\nSubject: Undelivered\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=z\r\n\r\n--z\r\nContent-Type: text/plain\r\n\r\nIt failed.\r\n--z\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example\r\nOriginal-Envelope-Id: d1@example.com\r\n\r\nFinal-Recipient: rfc822; gone@example.org\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 User unknown\r\n\r\n--z--\r\n";
     store.save_raw(&ids[0], source).unwrap();
     view.update_in(cx, |this, _, cx| this.reload_cached(cx));
     let show = |cx: &mut VisualTestContext, id: &str| {
@@ -866,9 +866,24 @@ fn delivery_reports_show_each_recipients_outcome(cx: &mut TestAppContext) {
         let report = this.delivery_reports[&ids[0]].as_ref().unwrap();
         assert_eq!(report.recipients[0].recipient, "gone@example.org");
         assert_eq!(report.recipients[0].diagnostic, "550 5.1.1 User unknown");
+        assert_eq!(report.tracking_id, "d1@example.com");
     });
+    // Not sent with tracking: nothing to track.
+    assert!(cx.debug_bounds("delivery-track").is_none());
+    // Sent with tracking (RFC 3885): it can be asked where it is now.
+    let account = view.read_with(cx, |this, _| this.messages[0].account.clone());
+    store
+        .set_preference(
+            &format!("mtrk:{account}"),
+            r#"[["<m1@example.com>",[{"envid":"d1@example.com","secret":"c2VjcmV0","server":"smtp.example.com"}]]]"#,
+        )
+        .unwrap();
+    view.update(cx, |this, _| this.trackable.borrow_mut().clear());
+    show(cx, &ids[0]);
+    assert!(cx.debug_bounds("delivery-track").is_some());
     show(cx, &ids[1]);
     assert!(cx.debug_bounds("delivery-report").is_none());
+    assert!(cx.debug_bounds("delivery-track").is_none());
 }
 
 /// Drawn again (a hover, a scroll, a spinner), the reader hands the HTML

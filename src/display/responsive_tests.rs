@@ -499,3 +499,89 @@ fn tokens_chosen_instead_of_the_browser_sign_in_with_them(cx: &mut TestAppContex
         act(&view, Action::SetupBack, cx);
     }
 }
+
+/// The services are rows of three equal cards; Exchange, alone on the last
+/// row, is as wide as the others and centered under them.
+#[gpui::test]
+fn a_service_alone_on_its_row_keeps_the_cards_width_centered(cx: &mut TestAppContext) {
+    let (view, cx) = open(store(), cx);
+    act(&view, Action::Start, cx);
+    for (w, h) in [(1440., 1000.), (640., 480.), (360., 320.)] {
+        resize(cx, w, h);
+        let gmail = bounds(cx, "service-Gmail");
+        let outlook = bounds(cx, "service-Outlook");
+        let icloud = bounds(cx, "service-ICloud");
+        let exchange = bounds(cx, "service-Exchange");
+        assert!(
+            (exchange.size.width - gmail.size.width).abs() <= px(1.),
+            "{w}: Exchange {exchange:?} is not as wide as Gmail {gmail:?}"
+        );
+        assert!(
+            (exchange.center().x - outlook.center().x).abs() <= px(1.),
+            "{w}: Exchange {exchange:?} is not centered under {outlook:?}"
+        );
+        // The outer cards line up with the rows' edges.
+        let fastmail = bounds(cx, "service-Fastmail");
+        assert!((fastmail.left() - gmail.left()).abs() <= px(1.));
+        assert!(icloud.right() > outlook.right());
+    }
+}
+
+/// Switching between Proton Mail's Direct and Bridge sign-ins changes the
+/// form in place: the step (and a phone's sheet) don't play their entrance
+/// again.
+#[gpui::test]
+fn proton_tabs_change_the_form_without_replaying_the_step(cx: &mut TestAppContext) {
+    let (view, cx) = open(store(), cx);
+    act(&view, Action::Start, cx);
+    act(&view, Action::ChooseService(Service::Proton), cx);
+    let (anim, direct) = view.read_with(cx, |this, _| (this.anim, this.proton_direct));
+    if !direct {
+        return;
+    }
+    act(&view, Action::ProtonMode(Service::ProtonBridge), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.service, Service::ProtonBridge);
+        assert_eq!(this.anim, anim, "the step's entrance played again");
+    });
+    act(&view, Action::ProtonMode(Service::Proton), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.service, Service::Proton);
+        assert_eq!(this.anim, anim);
+    });
+}
+
+/// A notice shows above the composers in the lower right corner, beside
+/// them where there is room and above them where there isn't, instead of
+/// under them, unseen.
+#[gpui::test]
+fn notices_show_beside_or_above_open_composers(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    for (w, h) in [(1440., 1000.), (700., 700.), (700., 1000.)] {
+        resize(cx, w, h);
+        view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+        cx.run_until_parked();
+        view.update(cx, |this, cx| this.notice("Archived", false, cx));
+        frame(cx);
+        let composer = bounds(cx, "compose-panel");
+        let toast = bounds(cx, "notice-toast");
+        // Beside the composer where there's room, else above it; in a
+        // window too short for that, over it (drawn after it).
+        if w > 1000. || h >= 1000. {
+            assert!(
+                !toast.intersects(&composer),
+                "{w}: the notice {toast:?} is under the composer {composer:?}"
+            );
+        }
+        inside(
+            toast,
+            Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
+            "notice",
+        );
+        view.update(cx, |this, cx| {
+            for c in this.composers.clone() {
+                this.close_composer(&c, cx);
+            }
+        });
+    }
+}

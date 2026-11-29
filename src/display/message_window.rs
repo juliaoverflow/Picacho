@@ -391,6 +391,7 @@ impl Render for MessageWindow {
                         .id("message-window-content")
                         .track_scroll(&self.scroll)
                         .flex_1()
+                        .min_w_0()
                         .min_h_0()
                         .overflow_y_scroll()
                         .px_8()
@@ -431,16 +432,21 @@ impl Render for MessageWindow {
                                         .child(
                                             div()
                                                 .flex()
-                                                .gap_2()
+                                                .flex_wrap()
+                                                .gap_x_2()
                                                 .items_center()
                                                 .child(
                                                     div()
+                                                        .min_w_0()
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_size(px(13.))
                                                         .child(sender),
                                                 )
                                                 .child(
                                                     div()
+                                                        .min_w_0()
+                                                        .max_w_full()
+                                                        .truncate()
                                                         .text_size(px(11.))
                                                         .text_color(rgb(c.muted))
                                                         .child(format!("<{from}>")),

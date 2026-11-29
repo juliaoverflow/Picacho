@@ -1512,6 +1512,35 @@ impl MailApp {
         out
     }
 
+    /// What the composers in their usual places take of the lower right
+    /// corner: how far from the right edge their row reaches, and how tall
+    /// it is. `(20, 0)` with none there.
+    pub(super) fn composer_corner(&self, window: &Window, cx: &Context<Self>) -> (f32, f32) {
+        let frame = super::window::content_size(window);
+        let (vw, vh) = (f32::from(frame.width), f32::from(frame.height));
+        let mut right = 16.;
+        let mut tall: f32 = 0.;
+        for composer in &self.composers {
+            let state = composer.read(cx);
+            match state.placement {
+                Placement::Inline | Placement::Window => {}
+                Placement::Maximized if !state.minimized => {}
+                _ if state.minimized => {
+                    right += BAR_W.min(vw - 32.) + GAP;
+                    tall = tall.max(BAR_H);
+                }
+                // Moved somewhere by the person: not in the corner's row.
+                _ if state.origin.is_some() => {}
+                _ => {
+                    let h = FLOAT_H.min(vh - TITLEBAR_HEIGHT - 24.).max(BAR_H);
+                    right += FLOAT_W.min(vw - 32.) + GAP;
+                    tall = tall.max(h + 12.);
+                }
+            }
+        }
+        if tall == 0. { (20., 0.) } else { (right, tall) }
+    }
+
     /// "Sending…" with Undo while a message waits out its delay. Where it
     /// goes is the caller's: a desktop's lower left corner, or centered
     /// above a phone's bottom bar.
@@ -1689,12 +1718,9 @@ pub(super) fn alias_addressed<'a>(
     m: &Mail,
     aliases: &'a [fwd::SendAlias],
 ) -> Option<&'a fwd::SendAlias> {
-    let addressed: Vec<String> = [m.to.as_str(), m.cc()]
-        .into_iter()
-        .flat_map(|list| crate::sync::smtp::recipients(list).unwrap_or_default())
-        .map(|(_, email)| email.to_lowercase())
-        .collect();
-    aliases.iter().find(|a| addressed.contains(&a.email))
+    aliases
+        .iter()
+        .find(|a| addressed(m).contains(&a.email.to_lowercase()))
 }
 
 /// The account's other address a message was sent to (To or Cc), if any.
@@ -1705,14 +1731,25 @@ pub(super) fn identity_addressed<'a>(
     if a.identities.is_empty() {
         return None;
     }
-    let addressed: Vec<String> = [m.to.as_str(), m.cc()]
+    let addressed = addressed(m);
+    a.identities
+        .iter()
+        .find(|i| addressed.contains(&i.email.to_lowercase()))
+}
+
+/// The addresses a message was sent to, lowercase: To and Cc, then the one
+/// it was delivered to (Delivered-To, RFC 9228), which names the person's
+/// own address also when they got it by Bcc or through a list.
+fn addressed(m: &Mail) -> Vec<String> {
+    let mut out: Vec<String> = [m.to.as_str(), m.cc()]
         .into_iter()
         .flat_map(|list| crate::sync::smtp::recipients(list).unwrap_or_default())
         .map(|(_, email)| email.to_lowercase())
         .collect();
-    a.identities
-        .iter()
-        .find(|i| addressed.contains(&i.email.to_lowercase()))
+    if !m.delivered_to().is_empty() {
+        out.push(m.delivered_to().to_owned());
+    }
+    out
 }
 
 /// Everyone in `messages`, newest first, up to 2,000, but those in `own`

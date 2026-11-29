@@ -138,7 +138,7 @@ impl MailApp {
             div().h(px(TOOLBAR)).flex().items_center().children(
                 actions
                     .into_iter()
-                    .map(|a| div().flex_1().flex().justify_center().child(a)),
+                    .map(|a| div().flex_1().min_w_0().flex().justify_center().child(a)),
             ),
         )
     }
@@ -369,8 +369,10 @@ impl MailApp {
                     .child(label),
             )
             .children(detail.map(|d| {
+                // A long detail ends in an ellipsis, leaving the label room.
                 div()
-                    .flex_shrink_0()
+                    .max_w(relative(0.5))
+                    .truncate()
                     .text_size(px(15.))
                     .text_color(rgb(c.muted))
                     .child(d)
@@ -383,8 +385,12 @@ impl MailApp {
     pub(super) fn group(&self, rows: Vec<AnyElement>) -> Div {
         let c = self.colors();
         let n = rows.len();
+        // Never squeezed by a scrolling column: clipping its corners lets
+        // a flex item shrink below its rows, which cut off the last ones
+        // (Settings' mailboxes, under About).
         let mut card = div()
             .w_full()
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .rounded(px(RADIUS_LG))

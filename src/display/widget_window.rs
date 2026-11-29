@@ -190,6 +190,7 @@ impl DesktopWidgetWindow {
             };
             return div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -400,6 +401,7 @@ impl DesktopWidgetWindow {
             return div()
                 .id("desktop-widget-cal-empty")
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -533,6 +535,7 @@ impl DesktopWidgetWindow {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .text_xs()
                     .text_color(rgb(c.muted))
                     .child(t!("widget-window-recent")),
@@ -587,6 +590,7 @@ impl DesktopWidgetWindow {
             return div()
                 .id("desktop-widget-pkg-empty")
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -776,6 +780,7 @@ impl DesktopWidgetWindow {
             return div()
                 .id("desktop-widget-rcpt-empty")
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .justify_center()

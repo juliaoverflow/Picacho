@@ -111,7 +111,10 @@ impl MailApp {
             move |b| b.server_notes(&notes_for),
             move |this, result, cx| {
                 if let Ok(notes) = result {
-                    this.server_notes.insert(account, notes);
+                    this.server_notes.insert(account.clone(), notes);
+                    if let Some(a) = this.accounts.iter().find(|a| a.id == account).cloned() {
+                        this.load_server_extras(&a, cx);
+                    }
                     cx.notify();
                 }
             },
@@ -190,6 +193,15 @@ impl MailApp {
         if self.filter_inputs.shows.as_deref() != Some(id) {
             return;
         }
+        // Words, with Understand dates ("next monday"), become the date
+        // the server's filter needs; what can't be read is kept as typed,
+        // for saving to say so.
+        let day = |text: String| {
+            self.read_day(&text)
+                .map(|d| d.format("%Y-%m-%d").to_string())
+                .unwrap_or(text)
+        };
+        let (from, until) = (day(from), day(until));
         if let Some(ui) = self.filters.get_mut(id) {
             let v = &mut ui.draft.vacation;
             v.subject = subject;
@@ -505,7 +517,7 @@ impl MailApp {
 
     /// The server's notes for its users, under Storage.
     pub(super) fn server_notes_view(&self, a: &Account) -> Option<Div> {
-        let ServerNotes { comment, admin } = self.server_notes.get(&a.id)?.clone();
+        let ServerNotes { comment, admin, .. } = self.server_notes.get(&a.id)?.clone();
         if comment.is_none() && admin.is_none() {
             return None;
         }
@@ -697,7 +709,7 @@ impl MailApp {
                     .items_center()
                     .gap_2()
                     .text_size(c.ts(12.))
-                    .child(div().flex_1().text_color(rgb(c.muted)).child(t!(
+                    .child(div().flex_1().min_w_0().text_color(rgb(c.muted)).child(t!(
                         "filters-has-picacho-can-show",
                         other = other,
                         n = n,

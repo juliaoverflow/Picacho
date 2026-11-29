@@ -1158,6 +1158,7 @@ impl MailApp {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .justify_center()
                     .text_size(c.ts(12.))
@@ -1712,7 +1713,7 @@ impl MailApp {
                         .flex_wrap()
                         .gap_2()
                         .text_size(c.ts(12.))
-                        .child(div().text_color(rgb(c.danger)).child(e.clone()))
+                        .child(div().min_w_0().text_color(rgb(c.danger)).child(e.clone()))
                         .child(self.link(
                             &format!("reverse-retry-{key}"),
                             t!("forwarding-try-again"),

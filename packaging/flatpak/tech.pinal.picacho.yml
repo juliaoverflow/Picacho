@@ -1,7 +1,10 @@
 # Picacho's Flatpak, published to Picacho's own repository at
 # https://linux.repo.pinal.tech (see .github/workflows/release.yml).
 #
-# Local build (from the repository root):
+# Local build (from the repository root), with the build-time settings in
+# .env compiled in as the other bundles have them:
+#   scripts/flatpak-local.sh
+# or without them:
 #   flatpak-builder --user --install --force-clean build-dir packaging/flatpak/tech.pinal.picacho.yml
 id: tech.pinal.picacho
 # GNOME's runtime (built on the Freedesktop one) for WebKitGTK 4.1, which
@@ -9,9 +12,11 @@ id: tech.pinal.picacho
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
-# libclang, for bindgen (fido-hid-rs, the USB security keys).
+# libclang, for bindgen (fido-hid-rs, the USB security keys), and Rust:
+# Cargo.toml's rust-version is kept at what this extension ships.
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.llvm23
+  - org.freedesktop.Sdk.Extension.rust-stable
 command: picacho
 finish-args:
   - --share=network
@@ -41,36 +46,28 @@ modules:
   - name: picacho
     buildsystem: simple
     build-options:
-      # Picacho needs Rust 1.100 or later, newer than the SDK's Rust extension,
-      # so the build installs that toolchain with rustup and lets cargo fetch
-      # the locked crates. Only for this repository; Flathub builds offline.
+      # Cargo fetches the locked crates. Only for this repository; Flathub
+      # builds offline.
       build-args:
         - --share=network
+      # The crates and what cargo built are kept between builds in
+      # /run/ccache, which flatpak-builder mounts from .flatpak-builder/ccache
+      # for every build (with or without --ccache). The module itself is
+      # never reused (its source is the whole checkout), so without this each
+      # build fetched every crate and compiled them all again. Delete
+      # .flatpak-builder/ccache/picacho to start over.
       env:
-        CARGO_HOME: /run/build/picacho/.cargo
-        RUSTUP_HOME: /run/build/picacho/.rustup
+        CARGO_HOME: /run/ccache/picacho/cargo
+        CARGO_TARGET_DIR: /run/ccache/picacho/target
         LIBCLANG_PATH: /usr/lib/sdk/llvm23/lib
         # bindgen asks clang for its built-in headers (stddef.h).
         CLANG_PATH: /usr/lib/sdk/llvm23/bin/clang
       # The release profile already leaves symbols out; no .Debug extension.
       no-debuginfo: true
-      append-path: /usr/lib/sdk/llvm23/bin
+      append-path: /usr/lib/sdk/llvm23/bin:/usr/lib/sdk/rust-stable/bin
     build-commands:
-      # rustup-init 1.28.2, checked against its published SHA-256 before it
-      # runs (a script piped from the network was run unchecked).
-      - |
-        case "$(uname -m)" in
-          x86_64) sum=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c ;;
-          aarch64) sum=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c ;;
-          *) echo "no checked rustup-init for $(uname -m)" >&2; exit 1 ;;
-        esac
-        curl --proto '=https' --tlsv1.2 -sSf -o rustup-init \
-          "https://static.rust-lang.org/rustup/archive/1.28.2/$(uname -m)-unknown-linux-gnu/rustup-init"
-        echo "$sum  rustup-init" | sha256sum -c -
-        chmod +x rustup-init
-        ./rustup-init -y --profile minimal --default-toolchain 1.100.0 --no-modify-path
-      - $CARGO_HOME/bin/cargo build --release --locked
-      - install -Dm755 target/release/picacho /app/bin/picacho
+      - cargo build --release --locked
+      - install -Dm755 "$CARGO_TARGET_DIR/release/picacho" /app/bin/picacho
       - install -Dm644 packaging/linux/tech.pinal.picacho.svg /app/share/icons/hicolor/scalable/apps/tech.pinal.picacho.svg
       # Mail in GNOME's and KDE's searches (Settings → Privacy), which ask
       # Picacho over D-Bus on tech.pinal.picacho.SearchProvider, a name of
@@ -94,3 +91,6 @@ modules:
           - build
           - out
           - fdroid
+          # Build-time secrets, compiled in only through the manifest's env.
+          - .env
+          - packaging/flatpak/.local-build.yml

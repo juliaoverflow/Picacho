@@ -1,8 +1,11 @@
 //! Calendars over CalDAV (RFC 4791), through `dav`: finding the user's
 //! calendars, reading their events in a time range, and saving and
 //! removing single events.
-use crate::sync::{dav, ical};
+use crate::sync::{dav, ical, jcal, tzdist};
 use anyhow::{Context, Result, bail, ensure};
+
+mod share;
+pub use share::{Share, availability, find_people, set_availability, share, shares};
 
 /// Where and how to reach a CalDAV server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -122,6 +125,19 @@ pub struct Calendar {
     /// What else the calendar takes (RFC 4791 §5.2.4–§5.2.9).
     #[serde(default, skip_serializing_if = "is_unlimited")]
     pub limits: dav::CalendarLimits,
+    /// Where the server takes new events it names itself (RFC 5995
+    /// `add-member`), for a server that refuses names chosen here.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub add_member: String,
+    /// Its time zone by name (RFC 7809 §5.2 `calendar-timezone-id`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub timezone_id: String,
+    /// The form its events are read and written in, where it takes only
+    /// another than iCalendar text: jCal (`application/calendar+json`,
+    /// RFC 7265) or xCal (`application/calendar+xml`, RFC 6321). Empty:
+    /// `text/calendar`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub data_type: String,
 }
 fn is_unlimited(l: &dav::CalendarLimits) -> bool {
     *l == dav::CalendarLimits::default()
@@ -213,12 +229,20 @@ pub fn calendars(
     )?
     .into_iter()
     // Calendars for tasks or notes only have no events to show or take,
-    // nor those that don't take iCalendar 2.0 (RFC 4791 §5.2.4).
+    // nor those that take neither iCalendar 2.0 nor its JSON or XML form
+    // (RFC 4791 §5.2.4, RFC 7265, RFC 6321).
     .filter(|c| {
         (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT" || k == "VTODO"))
-            && c.limits.takes_icalendar()
+            && data_type_of(&c.limits).is_some()
     })
     .map(|c| Calendar {
+        data_type: data_type_of(&c.limits).unwrap_or_default().to_owned(),
+        add_member: c
+            .add_member
+            .as_ref()
+            .map(|u| u.to_string())
+            .unwrap_or_default(),
+        timezone_id: c.timezone_id,
         href: c.href.to_string(),
         name: c.name,
         writable: c.writable,
@@ -233,6 +257,88 @@ pub fn calendars(
         limits: c.limits,
     })
     .collect())
+}
+
+/// The form a calendar's data is read and written in: iCalendar text
+/// where it takes it (`""`), else jCal, else xCal; `None` for none of
+/// these.
+fn data_type_of(limits: &dav::CalendarLimits) -> Option<&'static str> {
+    if limits.takes_icalendar() {
+        return Some("");
+    }
+    let takes = |ty: &str| {
+        limits.data.iter().any(|d| {
+            let mut w = d.split_whitespace();
+            w.next().is_some_and(|t| t.eq_ignore_ascii_case(ty))
+                && w.next().is_none_or(|v| v == "2.0")
+        })
+    };
+    if takes(jcal::JCAL_TYPE) {
+        Some(jcal::JCAL_TYPE)
+    } else if takes(jcal::XCAL_TYPE) {
+        Some(jcal::XCAL_TYPE)
+    } else {
+        None
+    }
+}
+
+/// A query asking for a calendar's data in its form.
+fn query_for(cal: &Calendar, query: &str) -> String {
+    query.replace(
+        "<c:calendar-data/>",
+        &dav::data_element("calendar-data", &cal.data_type),
+    )
+}
+
+/// The time zone service of a calendar server (RFC 7809 §5.1
+/// `timezone-service-set` on the calendar home), opened the first time a
+/// calendar names a zone Picacho doesn't know and leaves it undefined.
+struct ZoneService<'a> {
+    client: &'a dav::Client,
+    server: &'a Server,
+    tls: native_tls::TlsConnector,
+    service: std::cell::OnceCell<Option<tzdist::Service>>,
+}
+impl<'a> ZoneService<'a> {
+    fn new(client: &'a dav::Client, server: &'a Server, tls: native_tls::TlsConnector) -> Self {
+        Self {
+            client,
+            server,
+            tls,
+            service: Default::default(),
+        }
+    }
+    fn service(&self) -> Option<&tzdist::Service> {
+        self.service
+            .get_or_init(|| {
+                let home = self
+                    .client
+                    .home(&self.server.url, "caldav", "calendar-home-set", dav::CALDAV)
+                    .ok()?;
+                self.client
+                    .hrefs(&home, "timezone-service-set", dav::CALDAV)
+                    .ok()?
+                    .iter()
+                    .filter_map(|h| home.join(h).ok())
+                    .find_map(|u| tzdist::Service::open(u.as_str(), self.tls.clone()).ok())
+            })
+            .as_ref()
+    }
+    /// A resource read from `cal`: as iCalendar text, with the time zones
+    /// it names but doesn't define put in where the service has them.
+    fn prepare(&self, cal: &Calendar, mut resource: dav::Resource) -> dav::Resource {
+        if !cal.data_type.is_empty()
+            && let Ok(text) = jcal::to_text(&cal.data_type, &resource.data)
+        {
+            resource.data = text;
+        }
+        if !tzdist::missing_zones(&resource.data).is_empty()
+            && let Some(service) = self.service()
+        {
+            resource.data = tzdist::with_missing_zones(service, &resource.data);
+        }
+        resource
+    }
 }
 
 fn stamp(t: i64) -> String {
@@ -263,14 +369,15 @@ pub fn tasks(
     tls: native_tls::TlsConnector,
     calendars: &[Calendar],
 ) -> Result<Vec<Stored>> {
-    let c = client(server, password, tls)?;
+    let c = client(server, password, tls.clone())?;
+    let zones = ZoneService::new(&c, server, tls);
     let mut out = Vec::new();
     let mut refused = 0;
     let mut last_error = None;
     for cal in calendars {
         let href = url::Url::parse(&cal.href)?;
         // A calendar that keeps no tasks may refuse the query; skip it.
-        let found = match c.list(&href, TASK_QUERY, "calendar-data") {
+        let found = match c.list(&href, &query_for(cal, TASK_QUERY), "calendar-data") {
             Ok(found) => found,
             Err(e) => {
                 refused += 1;
@@ -281,7 +388,7 @@ pub fn tasks(
         out.extend(
             found
                 .into_iter()
-                .filter_map(|r| stored_task(&cal.href, r))
+                .filter_map(|r| stored_task(&cal.href, zones.prepare(cal, r)))
                 .filter(|s| !s.event.completed),
         );
     }
@@ -311,7 +418,8 @@ pub fn completed_tasks(
     calendars: &[Calendar],
     since: i64,
 ) -> Result<Vec<Stored>> {
-    let c = client(server, password, tls)?;
+    let c = client(server, password, tls.clone())?;
+    let zones = ZoneService::new(&c, server, tls);
     let start = chrono::DateTime::from_timestamp(since, 0)
         .unwrap_or_default()
         .format("%Y%m%dT%H%M%SZ")
@@ -322,15 +430,15 @@ pub fn completed_tasks(
     for cal in calendars {
         let href = url::Url::parse(&cal.href)?;
         let Ok(found) = c
-            .list(&href, &ranged, "calendar-data")
-            .or_else(|_| c.list(&href, &any, "calendar-data"))
+            .list(&href, &query_for(cal, &ranged), "calendar-data")
+            .or_else(|_| c.list(&href, &query_for(cal, &any), "calendar-data"))
         else {
             continue;
         };
         out.extend(
             found
                 .into_iter()
-                .filter_map(|r| stored_task(&cal.href, r))
+                .filter_map(|r| stored_task(&cal.href, zones.prepare(cal, r)))
                 .filter(|s| {
                     s.event.completed
                         && s.event.completed_at >= since
@@ -561,15 +669,16 @@ pub fn events(
     from: i64,
     to: i64,
 ) -> Result<Vec<Stored>> {
-    let c = client(server, password, tls)?;
+    let c = client(server, password, tls.clone())?;
+    let zones = ZoneService::new(&c, server, tls);
     let query = range_query(from, to);
     let mut out = Vec::new();
     for cal in calendars {
         let href = url::Url::parse(&cal.href)?;
         out.extend(
-            c.list(&href, &query, "calendar-data")?
+            c.list(&href, &query_for(cal, &query), "calendar-data")?
                 .into_iter()
-                .filter_map(|r| stored(&cal.href, r)),
+                .filter_map(|r| stored(&cal.href, zones.prepare(cal, r))),
         );
     }
     out.sort_by_key(|s| s.event.start);
@@ -595,7 +704,8 @@ pub fn sync(
     known: &[Stored],
     (from, to): (i64, i64),
 ) -> Result<(Vec<Calendar>, Vec<Stored>)> {
-    let c = client(server, password, tls)?;
+    let c = client(server, password, tls.clone())?;
+    let zones = ZoneService::new(&c, server, tls);
     let mut out = Vec::new();
     let mut cals = Vec::with_capacity(calendars.len());
     for cal in calendars {
@@ -622,11 +732,14 @@ pub fn sync(
             max_size: 0,
             vcard_versions: Vec::new(),
             limits: cal.limits.clone(),
+            add_member: None,
+            timezone_id: String::new(),
+            address_types: Vec::new(),
         };
         // RFC 4791 §5.2.6–§5.2.7: a time range outside the calendar's
         // dates is refused (min-date-time, max-date-time).
         let (q_from, q_to) = cal.limits.clamp(from, to + MARGIN);
-        let query = range_query(q_from, q_to);
+        let query = query_for(cal, &range_query(q_from, q_to));
         let read = dav::read_collection(
             &c,
             &collection,
@@ -637,11 +750,12 @@ pub fn sync(
                 .collect::<Vec<_>>(),
             |c| c.list(&href, &query, "calendar-data"),
             |c, hrefs| {
-                c.multiget(
+                c.multiget_as(
                     &href,
                     "calendar-multiget",
                     dav::CALDAV,
                     "calendar-data",
+                    &cal.data_type,
                     hrefs,
                 )
             },
@@ -656,7 +770,7 @@ pub fn sync(
         out.extend(
             read.fetched
                 .into_iter()
-                .filter_map(|r| stored(&cal.href, r)),
+                .filter_map(|r| stored(&cal.href, zones.prepare(cal, r))),
         );
         cals.push(Calendar {
             state: read.state,
@@ -687,12 +801,25 @@ pub fn create_calendar(
     let href = dav::new_href(&home, &uuid::Uuid::new_v4().to_string(), "x")?;
     // A collection: the path without the extension, ending in '/'.
     let href = url::Url::parse(&format!("{}/", href.as_str().trim_end_matches(".x")))?;
-    c.make_collection_with(&href, true, name, color, setup)?;
+    // RFC 7809 §5.2: a server with time zones by reference takes the
+    // calendar's zone by name.
+    let mut setup = setup.clone();
+    if setup.timezone.is_some() {
+        setup.timezone_by_id = c
+            .compliance(&home)
+            .is_ok_and(|classes| classes.iter().any(|k| k == "calendar-no-timezone"));
+    }
+    c.make_collection_with(&href, true, name, color, &setup)?;
     Ok(Calendar {
         href: href.to_string(),
         name: name.to_owned(),
         writable: true,
         color: color.to_owned(),
+        timezone_id: if setup.timezone_by_id {
+            setup.timezone.clone().unwrap_or_default()
+        } else {
+            String::new()
+        },
         ..Default::default()
     })
 }
@@ -703,6 +830,24 @@ pub fn create_calendar(
 /// says less.
 pub fn check_limits(limits: &dav::CalendarLimits, stored: &Stored) -> Result<()> {
     let events = std::iter::once(&stored.event).chain(&stored.overrides);
+    // RFC 7529 §10.1: a repeat in a calendar system the calendar doesn't
+    // take is refused (`supported-rscale`).
+    if !limits.rscales.is_empty() {
+        for e in std::iter::once(&stored.event).chain(&stored.overrides) {
+            if let Some(scale) = ical::Rule::parse(&e.recurrence)
+                .map(|r| r.rscale)
+                .filter(|r| !r.is_empty())
+            {
+                ensure!(
+                    limits.rscales.contains(&scale),
+                    t!(
+                        "sync-caldav-this-calendar-cant-repeat-events-in",
+                        calendar = scale.to_lowercase()
+                    )
+                );
+            }
+        }
+    }
     if let Some(most) = limits.max_attendees {
         let guests = events.clone().map(|e| e.attendees.len()).max().unwrap_or(0) as u64;
         ensure!(
@@ -752,8 +897,10 @@ pub fn save(
     calendar: &str,
     stored: &Stored,
     server_schedules_this: bool,
-    max_size: Option<u64>,
+    target: Option<&Calendar>,
 ) -> Result<Stored> {
+    let max_size = target.map(|t| t.max_size);
+    let data_type = target.map_or("", |t| t.data_type.as_str());
     ensure!(
         !stored.event.uid.is_empty(),
         t!("sync-caldav-the-event-has-no-identifier")
@@ -790,23 +937,84 @@ pub fn save(
             kilobytes = max / 1024
         ));
     }
+    // A calendar taking only jCal or xCal (RFC 7265, RFC 6321) is
+    // written in that form.
+    let (content_type, body) = if data_type.is_empty() {
+        ("text/calendar; charset=utf-8", text)
+    } else {
+        (data_type, jcal::from_text(data_type, &text)?)
+    };
     // With a Schedule-Tag, only a change that matters stops the write; a
     // guest's answer arriving meanwhile doesn't (RFC 6638 §3.2.10).
-    let (etag, schedule_tag) = c.put_scheduled(
+    let written = match c.put_written(
         &href,
-        "text/calendar; charset=utf-8",
+        content_type,
         &stored.etag,
         &stored.schedule_tag,
-        text,
-    )?;
+        body.clone(),
+    ) {
+        // A server that won't take a name chosen here (403, 405, 409)
+        // names a new event itself, POSTed to its add-member URL (RFC
+        // 5995 §3.3).
+        Err(e)
+            if stored.href.is_empty()
+                && refuses_name(&e)
+                && let Some(add) = target
+                    .map(|t| t.add_member.as_str())
+                    .filter(|a| !a.is_empty())
+                    .and_then(|a| url::Url::parse(a).ok()) =>
+        {
+            c.post_member(&add, content_type, body)?
+        }
+        other => other?,
+    };
+    let href = written.href.clone().unwrap_or(href);
+    // RFC 8144 §3.2: the event as the server stored it, where it said
+    // (it may add to it: attendees' scheduling status, a UID it chose).
+    let kept = written.stored.as_deref().and_then(|data| {
+        let data = jcal::to_text(content_type, data).ok()?;
+        stored_any(calendar, &href, &data, stored.event.task)
+    });
+    let (event, overrides) = match kept {
+        Some((event, overrides)) => (event, overrides),
+        None => (stored.event.clone(), stored.overrides.clone()),
+    };
     Ok(Stored {
-        event: stored.event.clone(),
-        overrides: stored.overrides.clone(),
+        event,
+        overrides,
         calendar: calendar.to_owned(),
         href: href.to_string(),
-        etag,
-        schedule_tag,
+        etag: written.etag,
+        schedule_tag: written.schedule_tag,
     })
+}
+
+/// Whether a PUT was refused for its name: the server picks names itself.
+fn refuses_name(e: &anyhow::Error) -> bool {
+    e.is::<dav::Forbidden>()
+        || e.downcast_ref::<dav::Answered>()
+            .is_some_and(|a| matches!(a.status().as_u16(), 405 | 409))
+}
+
+/// The event (or task) in stored data, and a series' changed occurrences.
+fn stored_any(
+    calendar: &str,
+    href: &url::Url,
+    data: &str,
+    task: bool,
+) -> Option<(ical::Event, Vec<ical::Event>)> {
+    let resource = dav::Resource {
+        href: href.clone(),
+        etag: String::new(),
+        data: data.to_owned(),
+        schedule_tag: String::new(),
+    };
+    let s = if task {
+        stored_task(calendar, resource)?
+    } else {
+        stored(calendar, resource)?
+    };
+    Some((s.event, s.overrides))
 }
 
 /// Renames a calendar, and changes its colour (empty: as it is).
@@ -858,7 +1066,52 @@ pub fn inbox(
     let c = client(server, password, tls)?;
     let inbox = c.inbox(&server.url)?;
     const ALL: &str = "<?xml version=\"1.0\"?><c:calendar-query xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:prop><d:getetag/><c:schedule-tag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name=\"VCALENDAR\"/></c:filter></c:calendar-query>";
-    c.list(&inbox, ALL, "calendar-data")
+    // In the form the inbox takes, as a calendar's are read (jCal or
+    // xCal where it takes no iCalendar text), asked once per inbox.
+    let data_type = inbox_data_type(&c, &inbox);
+    let query = ALL.replace(
+        "<c:calendar-data/>",
+        &dav::data_element("calendar-data", data_type),
+    );
+    let mut items = c.list(&inbox, &query, "calendar-data")?;
+    if !data_type.is_empty() {
+        for item in &mut items {
+            if let Ok(text) = jcal::to_text(data_type, &item.data) {
+                item.data = text;
+            }
+        }
+    }
+    Ok(items)
+}
+
+/// The form the scheduling inbox at `inbox` takes its data in
+/// (`data_type_of`), from its `supported-calendar-data`; iCalendar text
+/// where it doesn't say or can't be asked. Kept for the process.
+fn inbox_data_type(c: &dav::Client, inbox: &url::Url) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    static KNOWN: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
+    if let Some(known) = KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(inbox.as_str())
+    {
+        return known;
+    }
+    // Not asked again only once the inbox answered.
+    let Ok(data) = c.supported_calendar_data(inbox) else {
+        return "";
+    };
+    let found = data_type_of(&dav::CalendarLimits {
+        data,
+        ..Default::default()
+    })
+    .unwrap_or("");
+    KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(inbox.as_str().to_owned(), found);
+    found
 }
 
 /// Removes a handled message from the scheduling inbox.
@@ -1019,14 +1272,55 @@ pub fn move_event(
     if !to.path().ends_with('/') {
         to.set_path(&format!("{}/", to.path()));
     }
+    let c = client(server, password, tls)?;
+    // RFC 5842 §6: a server that binds moves the event itself, unchanged
+    // (its ETag and properties stay), where MOVE may copy and delete. Asked
+    // once per server in a run.
+    if binds(&c, &to)
+        && from.origin() == to.origin()
+        && let Ok(segment) = percent_encoding::percent_decode_str(name).decode_utf8()
+    {
+        let collection = url::Url::parse(target)?;
+        let moved = c.rebind(&collection, &segment, &from)?;
+        let (etag, schedule_tag) = c.etag_of(&moved).unwrap_or_default();
+        return Ok(Stored {
+            calendar: target.to_owned(),
+            href: moved.to_string(),
+            etag,
+            schedule_tag: if schedule_tag.is_empty() {
+                stored.schedule_tag.clone()
+            } else {
+                schedule_tag
+            },
+            ..stored.clone()
+        });
+    }
     let to = to.join(name)?;
-    let etag = client(server, password, tls)?.transfer(&from, &to, &stored.etag, false)?;
+    let etag = c.transfer(&from, &to, &stored.etag, false)?;
     Ok(Stored {
         calendar: target.to_owned(),
         href: to.to_string(),
         etag,
         ..stored.clone()
     })
+}
+
+/// Whether the server at `url` binds (RFC 5842 §8.1), asked once per
+/// server in a run.
+fn binds(c: &dav::Client, url: &url::Url) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    static KNOWN: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Default::default);
+    let origin = url.origin().ascii_serialization();
+    if let Some(known) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&origin) {
+        return *known;
+    }
+    let found = c.binds(url).unwrap_or(false);
+    KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(origin, found);
+    found
 }
 
 /// Removes an event.
@@ -1048,7 +1342,9 @@ mod tests {
 
     #[test]
     fn calendars_renamed_deleted_and_scheduled() -> Result<()> {
-        let (port, server) = dav::test_server(7, |method, path, body| {
+        // The inbox is asked what data it takes first (a PROPFIND this
+        // server answers 404 to: iCalendar, as before).
+        let (port, server) = dav::test_server(8, |method, path, body| {
             match (method, path) {
             ("PROPPATCH", "/cal/ana/home/") => {
                 assert!(body.contains("<d:displayname>Family</d:displayname>"));
@@ -1104,11 +1400,18 @@ mod tests {
             &home,
             &edited,
             false,
-            Some(1_000_000),
+            Some(&Calendar {
+                max_size: 1_000_000,
+                ..Default::default()
+            }),
         )?;
         assert_eq!(saved.schedule_tag, "\"s-1\"");
         // Too large for the calendar: refused before anything is sent.
-        assert!(save(&srv, "secret", tls(), &home, &edited, false, Some(10)).is_err());
+        let tiny = Calendar {
+            max_size: 10,
+            ..Default::default()
+        };
+        assert!(save(&srv, "secret", tls(), &home, &edited, false, Some(&tiny)).is_err());
         let items = inbox(&srv, "secret", tls())?;
         assert_eq!(items.len(), 1);
         assert!(items[0].data.contains("METHOD:REPLY"));
@@ -1192,6 +1495,37 @@ mod tests {
         dav::content_disposition(name)
     }
 
+    /// RFC 6638 §2.2, RFC 7265: a scheduling inbox that takes only jCal
+    /// is asked for jCal, and what it holds is read as iCalendar.
+    #[test]
+    fn a_jcal_scheduling_inbox_is_read() -> Result<()> {
+        let principal = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/p/ana/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/p/ana/</d:href></d:current-user-principal><c:schedule-inbox-URL><d:href>/in/</d:href></c:schedule-inbox-URL></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
+        let jcal = r#"["vcalendar",[["version",{},"text","2.0"],["method",{},"text","REQUEST"]],[["vevent",[["uid",{},"text","inv-1"],["dtstart",{},"date-time","2026-11-24T09:00:00Z"],["summary",{},"text","Planning"]],[]]]]"#;
+        let (port, server) = dav::test_server(4, move |method, path, body| {
+            match (method, path) {
+                ("PROPFIND", "/in/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/in/</d:href><d:propstat><d:prop><c:supported-calendar-data><c:calendar-data content-type=\"application/calendar+json\" version=\"2.0\"/></c:supported-calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
+                ("PROPFIND", _) => ("207 Multi-Status", principal.into()),
+                ("REPORT", "/in/") => {
+                    assert!(body.contains("<c:calendar-data content-type=\"application/calendar+json\" version=\"2.0\"/>"), "{body}");
+                    ("207 Multi-Status", format!("<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/in/1.ics</d:href><d:propstat><d:prop><d:getetag>\"1\"</d:getetag><c:calendar-data>{jcal}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"))
+                }
+                _ => ("404 Not Found", String::new()),
+            }
+        });
+        let srv = Server {
+            url: format!("http://127.0.0.1:{port}/p/ana/"),
+            user: "ana".into(),
+            ..Default::default()
+        };
+        let items = inbox(&srv, "secret", native_tls::TlsConnector::new()?)?;
+        server.join().unwrap();
+        assert_eq!(items.len(), 1);
+        let cal = ical::parse(&items[0].data);
+        assert_eq!(cal.method, "REQUEST");
+        assert_eq!(cal.events[0].summary, "Planning");
+        Ok(())
+    }
+
     /// RFC 6638 §5.1.2, §10.2: each recipient's request-status is read;
     /// those the server couldn't ask are left out of the busy times, and
     /// all of them failing is an error, not "everyone is free". The
@@ -1265,8 +1599,9 @@ mod tests {
     /// a description and time zone (§5.3.1) and reads what was refused.
     #[test]
     fn calendar_limits_and_new_calendars() -> Result<()> {
-        let (port, server) = dav::test_server(7, |method, path, body| {
+        let (port, server) = dav::test_server(9, |method, path, body| {
             match (method, path) {
+            ("OPTIONS", _) => ("200 OK", String::new()),
             ("PROPFIND", "/.well-known/caldav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/.well-known/caldav</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/p/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/a/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"text/calendar\" version=\"2.0\"/></c:supported-calendar-data><c:min-date-time>19000101T000000Z</c:min-date-time><c:max-date-time>20491231T235959Z</c:max-date-time><c:max-instances>100</c:max-instances><c:max-attendees-per-instance>2</c:max-attendees-per-instance></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/json/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"application/calendar+json\"/></c:supported-calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", _) => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/p/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("MKCALENDAR", _) => {
@@ -1288,8 +1623,10 @@ mod tests {
             ..Default::default()
         };
         let cals = calendars(&srv, "secret", tls())?;
-        // The jCal-only calendar can't take Picacho's events.
-        assert_eq!(cals.len(), 1);
+        // The jCal-only calendar takes Picacho's events as jCal (RFC 7265).
+        assert_eq!(cals.len(), 2);
+        assert_eq!(cals[1].data_type, jcal::JCAL_TYPE);
+        assert!(cals[0].data_type.is_empty());
         let l = &cals[0].limits;
         assert_eq!((l.max_instances, l.max_attendees), (Some(100), Some(2)));
         assert_eq!(l.max_time, Some(2_524_607_999));
@@ -1300,6 +1637,7 @@ mod tests {
         let setup = dav::CollectionSetup {
             description: "Kids & school".into(),
             timezone: Some("Europe/Vienna".into()),
+            ..Default::default()
         };
         create_calendar(&srv, "secret", tls(), "School", "", &setup)?;
         let refused = create_calendar(&srv, "secret", tls(), "refuse-me", "", &setup).unwrap_err();
@@ -1307,9 +1645,9 @@ mod tests {
             refused.to_string().contains("calendar-timezone"),
             "{refused}"
         );
-        // Discovery, then for each new calendar the principal, its home
-        // and MKCALENDAR.
-        assert_eq!(server.join().unwrap().len(), 7);
+        // Discovery, then for each new calendar the principal, its home,
+        // whether it takes time zones by name (OPTIONS) and MKCALENDAR.
+        assert_eq!(server.join().unwrap().len(), 9);
         // An event within them goes; too many guests, too late, or
         // repeating without end don't.
         let guest = |e: &str| ical::Attendee {
@@ -1697,6 +2035,134 @@ mod tests {
         save(&srv, "secret", tls(), &home, &event("theirs"), false, None)?;
         let seen = server.join().unwrap();
         assert_eq!(seen[2].0, "OPTIONS");
+        Ok(())
+    }
+
+    /// Against a real CalDAV server, when one is named (not run otherwise):
+    /// `PICACHO_LIVE_CALDAV=url,user,password cargo test live_caldav --
+    /// --ignored`. Lists the calendars, makes one with a time zone (OPTIONS
+    /// first), saves an event (Prefer: return=representation), reads the
+    /// range (CalDAV-Timezones: F) and changes (sync), moves the event to
+    /// another calendar (OPTIONS for BIND, then MOVE or REBIND), and
+    /// cleans up. Run against Radicale and Xandikos.
+    #[test]
+    #[ignore]
+    fn live_caldav() -> Result<()> {
+        let Ok(spec) = std::env::var("PICACHO_LIVE_CALDAV") else {
+            return Ok(());
+        };
+        let mut parts = spec.splitn(3, ',');
+        let (url, user, password) = (
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+        );
+        let srv = Server {
+            url: url.into(),
+            user: user.into(),
+            ..Default::default()
+        };
+        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let setup = |zone: Option<&str>| dav::CollectionSetup {
+            description: "Picacho live test".into(),
+            timezone: zone.map(str::to_owned),
+            timezone_by_id: false,
+        };
+        let a = create_calendar(
+            &srv,
+            password,
+            tls(),
+            &format!("Live A {tag}"),
+            "#3366ff",
+            &setup(Some("Europe/Berlin")),
+        )?;
+        let b = create_calendar(
+            &srv,
+            password,
+            tls(),
+            &format!("Live B {tag}"),
+            "",
+            &setup(None),
+        )?;
+        eprintln!("made {} and {}", a.href, b.href);
+        let listed = calendars(&srv, password, tls())?;
+        assert!(listed.iter().any(|c| c.href == a.href), "{listed:?}");
+        let start = chrono::Utc::now().timestamp() / 3600 * 3600 + 86_400;
+        let event = Stored {
+            event: ical::Event {
+                uid: format!("live-{tag}"),
+                summary: "Live test".into(),
+                start,
+                end: start + 3600,
+                tzid: "America/New_York".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let saved = save(&srv, password, tls(), &a.href, &event, false, Some(&a))?;
+        eprintln!("saved at {} etag {}", saved.href, saved.etag);
+        assert!(!saved.href.is_empty());
+        let read = events(
+            &srv,
+            password,
+            tls(),
+            std::slice::from_ref(&a),
+            start - 86_400,
+            start + 86_400,
+        )?;
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert_eq!(read[0].event.start, start, "the time survives its zone");
+        let (state, synced) = sync(
+            &srv,
+            password,
+            tls(),
+            std::slice::from_ref(&a),
+            &[],
+            &[],
+            (start - 86_400, start + 86_400),
+        )?;
+        assert_eq!(synced.len(), 1);
+        // Again, with nothing changed: the same event, from what's known.
+        let (_, again) = sync(
+            &srv,
+            password,
+            tls(),
+            &state,
+            &state,
+            &synced,
+            (start - 86_400, start + 86_400),
+        )?;
+        assert_eq!(again.len(), 1);
+        let moved = move_event(&srv, password, tls(), &read[0], &b.href)?;
+        eprintln!("moved to {}", moved.href);
+        assert!(moved.href.starts_with(&b.href), "{}", moved.href);
+        assert!(
+            events(
+                &srv,
+                password,
+                tls(),
+                std::slice::from_ref(&a),
+                start - 86_400,
+                start + 86_400
+            )?
+            .is_empty()
+        );
+        assert_eq!(
+            events(
+                &srv,
+                password,
+                tls(),
+                std::slice::from_ref(&b),
+                start - 86_400,
+                start + 86_400
+            )?
+            .len(),
+            1
+        );
+        delete(&srv, password, tls(), &moved)?;
+        delete_calendar(&srv, password, tls(), &a.href)?;
+        delete_calendar(&srv, password, tls(), &b.href)?;
         Ok(())
     }
 }

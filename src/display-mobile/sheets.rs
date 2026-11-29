@@ -226,9 +226,15 @@ impl MailApp {
             .justify_center()
             .text_size(px(22.))
             .line_height(relative(1.25))
-            .child(div().text_color(rgb(c.muted)).child(lead.to_owned()))
             .child(
                 div()
+                    .min_w_0()
+                    .text_color(rgb(c.muted))
+                    .child(lead.to_owned()),
+            )
+            .child(
+                div()
+                    .min_w_0()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(c.text))
                     .child(named.to_owned()),

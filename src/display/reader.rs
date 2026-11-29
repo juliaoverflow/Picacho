@@ -736,6 +736,9 @@ impl MailApp {
                                     })
                                     .child(
                                         div()
+                                            // A long name wraps within the
+                                            // reader rather than past it.
+                                            .min_w_0()
                                             // On a phone, the size its list
                                             // row named the sender at.
                                             .text_size(px(if c.touch { 17. } else { 13. }))
@@ -744,6 +747,8 @@ impl MailApp {
                                     )
                                     .child(
                                         div()
+                                            .min_w_0()
+                                            .max_w_full()
                                             .text_size(c.ts(11.))
                                             .text_color(rgb(c.muted))
                                             .truncate()
@@ -782,7 +787,23 @@ impl MailApp {
         if self.mobile.on && self.mobile.split {
             room -= px(super::mobile::SPLIT_LIST);
         }
-        let narrow = room < px(super::panes::READER_MIN);
+        if self.mobile.on {
+            let insets = self.mobile_insets(window);
+            room -= px(insets.left + insets.right);
+        }
+        let pad = if self.mobile.on {
+            super::mobile::GUTTER
+        } else if compact || self.reader_shown.get() < 600. {
+            20.
+        } else {
+            32.
+        };
+        // The labels also go where the row with them is wider than the
+        // reader's column: a phone's controls are larger than a desktop's,
+        // so a folding phone's reader beside its list had them run past
+        // its edge.
+        let narrow = room < px(super::panes::READER_MIN)
+            || f32::from(room) - 2. * pad < self.rendering_controls_width(m, options, window);
         content = content
             .when(!locked, |d| {
                 d.child(self.rendering_controls(m, options, narrow, cx))
@@ -795,7 +816,12 @@ impl MailApp {
                 self.parcel_banners(m, cx)
             })
             .children((!locked).then(|| self.invitation_card(m, cx)).flatten())
-            .children((!locked).then(|| self.delivery_report_card(m)).flatten())
+            .children(
+                (!locked)
+                    .then(|| self.delivery_report_card(m, cx))
+                    .flatten(),
+            )
+            .children((!locked).then(|| self.tls_report_card(m)).flatten())
             .children((!locked).then(|| self.security_key_card(m, cx)).flatten())
             .children((!locked).then(|| self.setup_message_card(m, cx)).flatten())
             .children(
@@ -812,6 +838,14 @@ impl MailApp {
                     this.check_delivery_report(&m, cx);
                     this.complete_jmap_thread(&m, cx);
                 });
+            });
+        }
+        // A note on the message, where its server keeps them (ANNOTATE).
+        if !locked && !self.message_notes.contains_key(&m.id) {
+            let m = m.clone();
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.check_message_note(&m, cx));
             });
         }
         if self.find.open && !locked {
@@ -1066,6 +1100,7 @@ impl MailApp {
                 }
             }
             content = content.children(self.delivery_line(m, cx));
+            content = content.children(self.message_note_line(m, cx));
             let later = self.thread_cards(m, false, cx);
             if !later.is_empty() {
                 content = content.child(div().mt_8().children(later));
@@ -1096,6 +1131,9 @@ impl MailApp {
                         .border_t_1()
                         .border_color(rgb(c.border))
                         .flex()
+                        // A narrow phone's reader drops Forward to a line
+                        // of its own rather than past the edge.
+                        .flex_wrap()
                         .gap_2()
                         .child(
                             self.button(
@@ -1183,27 +1221,114 @@ impl MailApp {
         }
         if self.delivery_reports.len() >= super::READER_CACHE {
             self.delivery_reports.clear();
+            self.tls_reports.clear();
         }
         // Read off the UI thread: its source is inflated (up to tens of
-        // megabytes) and parsed. Marked meanwhile, so it's read once.
+        // megabytes) and parsed. Marked meanwhile, so it's read once. A
+        // TLS report (RFC 8460) is looked for in the same reading.
         self.delivery_reports.insert(m.id.clone(), None);
         let (id, mail) = (m.id.clone(), m.clone());
+        type Reports = (
+            Option<Option<crate::sync::dsn::DeliveryReport>>,
+            Option<crate::sync::tls_rpt::TlsReport>,
+        );
         self.task(
             cx,
-            move |b| Ok(b.delivery_report(&mail)),
-            move |this,
-                  result: anyhow::Result<Option<Option<crate::sync::dsn::DeliveryReport>>>,
-                  cx| {
-                if let Ok(Some(Some(report))) = result {
-                    this.delivery_reports.insert(id, Some(report));
+            move |b| Ok((b.delivery_report(&mail), b.tls_report(&mail))),
+            move |this, result: anyhow::Result<Reports>, cx| {
+                let Ok((delivery, tls)) = result else { return };
+                if let Some(Some(report)) = delivery {
+                    this.delivery_reports.insert(id.clone(), Some(report));
+                    cx.notify();
+                }
+                if let Some(report) = tls {
+                    this.tls_reports.insert(id, report);
                     cx.notify();
                 }
             },
         );
     }
+    /// What an SMTP TLS report (RFC 8460) says, above its text: who sent
+    /// it, the days, and per policy how many deliveries used TLS and why
+    /// the others didn't.
+    fn tls_report_card(&self, m: &Mail) -> Option<AnyElement> {
+        let report = self.tls_reports.get(&m.id)?;
+        let c = self.colors();
+        let day = |t: &str| t.split('T').next().unwrap_or(t).to_owned();
+        let heading = t!(
+            "reader-tls-report-from",
+            organization = if report.organization.is_empty() {
+                report.contact.clone()
+            } else {
+                report.organization.clone()
+            },
+            start = day(&report.start),
+            end = day(&report.end)
+        );
+        let rows = report.policies.iter().take(50).enumerate().map(|(i, p)| {
+            let kind = match p.kind.as_str() {
+                "sts" => "MTA-STS",
+                "tlsa" => "DANE",
+                _ => t!("reader-tls-report-no-policy"),
+            };
+            div()
+                .id(SharedString::from(format!("tls-report-{i}")))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(p.domain.clone()),
+                        )
+                        .child(div().text_color(rgb(c.muted)).child(kind)),
+                )
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(if p.failures > 0 { c.danger } else { c.muted }))
+                        .child(t!(
+                            "reader-tls-report-sessions",
+                            successes = p.successes,
+                            failures = p.failures
+                        )),
+                )
+                .children(p.failure_details.iter().take(10).map(|(why, mx, n)| {
+                    div()
+                        .text_size(c.ts(11.))
+                        .text_color(rgb(c.muted))
+                        .child(format!("{why} · {mx} · {n}"))
+                }))
+        });
+        Some(
+            div()
+                .id("tls-report")
+                .debug_selector(|| "tls-report".into())
+                .role(Role::Region)
+                .aria_label(t!("reader-tls-report"))
+                .m_3()
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(rgb(c.border))
+                .bg(rgb(c.raised))
+                .child(div().font_weight(FontWeight::MEDIUM).child(heading))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
     /// What a delivery report says of each recipient, above its text: who,
     /// what happened, the status code, and the server's words, muted.
-    fn delivery_report_card(&self, m: &Mail) -> Option<AnyElement> {
+    fn delivery_report_card(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
         use crate::sync::dsn::Action as Outcome;
         let report = self.delivery_reports.get(&m.id)?.as_ref()?;
         let c = self.colors();
@@ -1214,6 +1339,8 @@ impl MailApp {
                 Outcome::Delivered => t!("reader-delivered"),
                 Outcome::Relayed => t!("reader-relayed"),
                 Outcome::Expanded => t!("reader-expanded"),
+                Outcome::Transferred => t!("reader-transferred"),
+                Outcome::Opaque => t!("reader-opaque"),
                 Outcome::Other => t!("reader-unknown"),
             };
             let status = r
@@ -1228,9 +1355,11 @@ impl MailApp {
                 .child(
                     div()
                         .flex()
-                        .gap_2()
+                        .flex_wrap()
+                        .gap_x_2()
                         .child(
                             div()
+                                .min_w_0()
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(r.recipient.clone()),
                         )
@@ -1280,6 +1409,8 @@ impl MailApp {
                         .child(t!("reader-delivery-report")),
                 )
                 .children(rows)
+                // Sent with tracking: where it is now (MTQP, RFC 3887).
+                .children(self.tracking_line(m, Some(&report.tracking_id), cx))
                 .into_any_element(),
         )
     }
@@ -1703,7 +1834,12 @@ impl MailApp {
                             .items_center()
                             .gap_1()
                             .child(icon_el(icon, 13., color))
-                            .child(div().text_color(rgb(c.text)).child(d.security.label()))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_color(rgb(c.text))
+                                    .child(d.security.label()),
+                            )
                             .into_any_element(),
                     )
                     .into_any_element(),
@@ -1723,7 +1859,12 @@ impl MailApp {
                                 .items_center()
                                 .gap_1()
                                 .child(icon_el(icon, 13., color))
-                                .child(div().text_color(rgb(c.text)).child(signature.clone()))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_color(rgb(c.text))
+                                        .child(signature.clone()),
+                                )
                                 .into_any_element(),
                         )
                         .into_any_element(),
@@ -1732,6 +1873,91 @@ impl MailApp {
                 if !d.signers.is_empty() {
                     panel_rows
                         .push(row("signers:", self.signer_list(&d.signers)).into_any_element());
+                }
+                // RFC 4141 §8: parts a server converted on the way.
+                for (i, conversion) in d.conversions.iter().take(10).enumerate() {
+                    let was = if conversion.previous.is_empty() {
+                        t!("reader-converted-another-form").to_owned()
+                    } else {
+                        conversion.previous.clone()
+                    };
+                    let line = t!(
+                        "reader-converted-by",
+                        by = if conversion.by.is_empty() {
+                            t!("reader-converted-a-server").to_owned()
+                        } else {
+                            conversion.by.clone()
+                        },
+                        date = conversion.date.clone(),
+                        was = was,
+                        now = conversion.now.clone(),
+                        known = match (conversion.date.is_empty(), conversion.now.is_empty()) {
+                            (false, false) => "both",
+                            (false, true) => "date",
+                            (true, false) => "now",
+                            (true, true) => "neither",
+                        }
+                    );
+                    panel_rows.push(
+                        row(
+                            "converted:",
+                            div()
+                                .id(SharedString::from(format!("conversion-{i}")))
+                                .debug_selector(move || format!("conversion-{i}"))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(icon_el("info", 13., c.muted))
+                                .child(div().min_w_0().text_color(rgb(c.text)).child(line))
+                                .into_any_element(),
+                        )
+                        .into_any_element(),
+                    );
+                }
+                // RFC 9219: the JMAP server's own check of the S/MIME
+                // signature, where it checks them.
+                if !m.smime_status().is_empty() {
+                    let mut lines = m.smime_status().lines();
+                    let status = lines.next().unwrap_or_default().trim();
+                    let problems: Vec<&str> = lines.collect();
+                    let good = status.ends_with("/verified");
+                    let (icon, color) = if good {
+                        ("lock", 0x1e8e3e)
+                    } else if status.ends_with("/failed") {
+                        ("warning", c.danger)
+                    } else {
+                        ("info", c.muted)
+                    };
+                    let text = match status {
+                        "signed/verified" | "encrypted+signed/verified" => {
+                            t!("reader-the-server-verified-the-signature")
+                        }
+                        "signed/failed" | "encrypted+signed/failed" => {
+                            t!("reader-the-server-found-the-signature-isnt-valid")
+                        }
+                        "signed" => t!("reader-signed-the-server-hasnt-checked-it"),
+                        _ => t!("reader-the-server-couldnt-check-the-signature"),
+                    };
+                    let text = if problems.is_empty() {
+                        text.to_owned()
+                    } else {
+                        format!("{text} {}", problems.join("; "))
+                    };
+                    panel_rows.push(
+                        row(
+                            t!("reader-server-check"),
+                            div()
+                                .id("smime-server-status")
+                                .debug_selector(|| "smime-server-status".into())
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(icon_el(icon, 13., color))
+                                .child(div().min_w_0().text_color(rgb(c.text)).child(text))
+                                .into_any_element(),
+                        )
+                        .into_any_element(),
+                    );
                 }
                 // RFC 5280 §6.3, RFC 6960: what Check sender found of the
                 // BIMI: what Check sender found of the sender's logo.
@@ -1751,7 +1977,7 @@ impl MailApp {
                                 .items_center()
                                 .gap_1()
                                 .child(icon_el(icon, 13., color))
-                                .child(div().text_color(rgb(c.text)).child(line.clone()))
+                                .child(div().min_w_0().text_color(rgb(c.text)).child(line.clone()))
                                 .into_any_element(),
                         )
                         .into_any_element(),
@@ -1774,7 +2000,7 @@ impl MailApp {
                                 .items_center()
                                 .gap_1()
                                 .child(icon_el(icon, 13., color))
-                                .child(div().text_color(rgb(c.text)).child(line.clone()))
+                                .child(div().min_w_0().text_color(rgb(c.text)).child(line.clone()))
                                 .into_any_element(),
                         )
                         .into_any_element(),
@@ -2087,6 +2313,37 @@ impl MailApp {
         row.into_any_element()
     }
 
+    /// How wide `rendering_controls` is with its labels, from the widths of
+    /// its words and the sizes of its controls (both larger on a phone).
+    fn rendering_controls_width(&self, m: &Mail, options: ReadingOptions, window: &Window) -> f32 {
+        let c = self.colors();
+        let (seg_w, icon) = if self.mobile.on {
+            (super::mobile::TOUCH - 6., 18.)
+        } else {
+            (30., 13.)
+        };
+        let label = |text: &str| super::text_width(window, text, c.ts(12.), FontWeight::MEDIUM);
+        // A group's border (1 each side) and padding (2 each side).
+        let group = 2. + 4.;
+        // The light and dark switch, then the space before the rest.
+        let mut width = group + 2. * seg_w + 2.;
+        let labelled = |text: &str| 10. + icon + 6. + label(text) + 10.;
+        if m.html.is_some() {
+            width += 8.
+                + 8.
+                + group
+                + labelled(t!("reader-formatted"))
+                + 2.
+                + labelled(t!("reader-plain-text"));
+        }
+        if options.html && m.html.is_some() {
+            width +=
+                8. + 2. + 10. + icon + 1. + 8. + label(t!("reader-remote-images")) + 8. + 28. + 6.;
+        }
+        // A pixel more, so rounding never pushes the row past its column.
+        width + 1.
+    }
+
     /// Quiet links at the very bottom of a message to its headers, HTML
     /// and whole source.
     fn source_links(&self, cx: &Context<Self>) -> Div {
@@ -2136,6 +2393,7 @@ impl MailApp {
                 .into_any_element(),
             Some(Err(e)) => div()
                 .flex_1()
+                .min_w_0()
                 .p_5()
                 .text_size(c.ts(13.))
                 .text_color(rgb(c.danger))
@@ -2429,8 +2687,9 @@ impl MailApp {
                         .text_size(c.ts(12.5))
                         .cursor_pointer()
                         .hover(move |d| d.bg(rgb(c.surface)))
+                        .max_w_full()
                         .child(icon_el("sparkle", 12., c.accent))
-                        .child(s.text.to_owned())
+                        .child(div().min_w_0().truncate().child(s.text.to_owned()))
                         .tooltip(|w, cx| {
                             Tooltip::new(t!("reader-suggested-by-local-ai-right-click"))
                                 .build(w, cx)
@@ -2472,8 +2731,6 @@ fn verdict_chip(name: &str, verdict: &str, c: Colors) -> AnyElement {
         })
         .into_any_element()
 }
-
-/// A small on/off switch; the knob slides when it changes.
 
 impl MailApp {
     /// The open message's conversation in the loaded list, oldest first,
@@ -2569,7 +2826,11 @@ impl MailApp {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .flex_shrink_0()
+                                            // A long name ends in an ellipsis,
+                                            // leaving the date its room.
+                                            .min_w_0()
+                                            .max_w(relative(0.75))
+                                            .truncate()
                                             .text_size(c.ts(13.))
                                             .font_weight(if x.unread {
                                                 FontWeight::BOLD
@@ -2799,6 +3060,8 @@ impl MailApp {
             row = row.child(
                 div()
                     .id(("reader-label", i))
+                    .max_w_full()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_1()
@@ -2811,7 +3074,7 @@ impl MailApp {
                     .text_color(rgb(c.accent))
                     .cursor_pointer()
                     .child(icon_el("tag", 11., c.accent))
-                    .child(shown.clone())
+                    .child(div().min_w_0().truncate().child(shown.clone()))
                     .tooltip(move |w, cx| {
                         Tooltip::new(t!("reader-show-mail-labeled", shown = shown)).build(w, cx)
                     })

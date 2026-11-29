@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Picacho: a fast, native email client for macOS, Windows, and Linux"
 license = "MIT"
-# mail-auth 0.14 and later need mail-parser 1.0, which needs Rust 1.98;
-# protected_email_bridge (Proton Mail without Bridge) needs Rust 1.100.
-rust-version = "1.100"
+# mail-auth 0.14 and later need mail-parser 1.0, which needs Rust 1.98. The
+# Flatpak builds with the Rust the GNOME SDK's extension ships (1.98 as of
+# this writing): raise this only once it ships the newer one.
+rust-version = "1.98"
 
 # Android loads the app as a shared library from its activity (src/android.rs);
 # iOS links it as a static library into its app (src/ios.rs, built by
@@ -190,6 +191,7 @@ url-sanitize-core = "2.4"
 tracking-numbers = "0.1.2"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
+icu_calendar = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }

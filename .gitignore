@@ -18,3 +18,5 @@ models/categories/*.bin
 /packaging/ios/Info.plist
 /packaging/ios/Widgets/Info.plist
 /packaging/ios/ShareExtension/Info.plist
+# A copy of the Flatpak manifest with .env's settings (scripts/flatpak-local.sh).
+/packaging/flatpak/.local-build.yml

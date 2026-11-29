@@ -38,13 +38,16 @@ impl MailApp {
                         .h_full()
                         .border_r_1()
                         .border_color(rgb(c.border))
-                        .child(self.mobile_settings_list(
-                            Insets {
-                                right: 0.,
-                                ..insets
-                            },
-                            true,
-                            cx,
+                        .child(self.mobile_pane_motion(
+                            SplitPane::Leading,
+                            self.mobile_settings_list(
+                                Insets {
+                                    right: 0.,
+                                    ..insets
+                                },
+                                true,
+                                cx,
+                            ),
                         )),
                 )
                 .child(div().flex_1().min_w_0().h_full().child(page))
@@ -484,6 +487,7 @@ impl MailApp {
                     .id("mobile-app-view-scroll")
                     .track_scroll(&self.cal.scroll)
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()

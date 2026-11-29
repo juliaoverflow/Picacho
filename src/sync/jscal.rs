@@ -1636,7 +1636,76 @@ pub fn from_jscontact(v: &Value) -> Card {
         .filter(|(_, on)| on.as_bool().unwrap_or(false))
         .map(|(m, _)| m.strip_prefix("urn:uuid:").unwrap_or(m).to_owned())
         .collect();
+    let speak = &v["speakToAs"];
+    let mut pronouns: Vec<(i64, String)> = speak["pronouns"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, p)| {
+            Some((
+                p["pref"].as_i64().unwrap_or(100),
+                p["pronouns"].as_str()?.trim().to_owned(),
+            ))
+        })
+        .filter(|(_, p)| !p.is_empty())
+        .collect();
+    pronouns.sort_by_key(|(pref, _)| *pref);
+    let social = v["onlineServices"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, o)| {
+            let value = o["uri"].as_str().or(o["user"].as_str())?.trim().to_owned();
+            Some((o["service"].as_str().unwrap_or_default().to_owned(), value))
+        })
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let anniversary = |kind: &str| {
+        v["anniversaries"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .find(|(_, a)| a["kind"].as_str() == Some(kind))
+            .map(|(_, a)| a.clone())
+    };
+    let place = |kind: &str| {
+        anniversary(kind)
+            .and_then(|a| a["place"]["full"].as_str().map(|p| p.trim().to_owned()))
+            .unwrap_or_default()
+    };
+    let death_date = anniversary("death")
+        .and_then(|a| {
+            let d = &a["date"];
+            if let Some(s) = d.as_str() {
+                return Some(s.split('T').next().unwrap_or(s).to_owned());
+            }
+            let (m, day) = (d["month"].as_u64()?, d["day"].as_u64()?);
+            Some(match d["year"].as_u64() {
+                Some(y) => format!("{y:04}-{m:02}-{day:02}"),
+                None => format!("--{m:02}-{day:02}"),
+            })
+        })
+        .unwrap_or_default();
+    let contact_uris = v["links"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, l)| l["kind"].as_str() == Some("contact"))
+        .filter_map(|(_, l)| l["uri"].as_str().map(str::to_owned))
+        .collect();
     Card {
+        pronouns: pronouns.into_iter().map(|(_, p)| p).collect(),
+        gram_gender: speak["grammaticalGender"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        language: v["language"].as_str().unwrap_or_default().to_owned(),
+        social,
+        created: v["created"].as_str().unwrap_or_default().to_owned(),
+        birth_place: place("birth"),
+        death_place: place("death"),
+        death_date,
+        contact_uris,
         addresses,
         birthday,
         photo,
@@ -1873,6 +1942,170 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
             })
             .collect();
         p.insert("members".into(), Value::Object(members));
+    }
+    // RFC 9553 §2.2.4 `speakToAs`: pronouns and grammatical gender (RFC
+    // 9555 maps vCard's PRONOUNS and GRAMGENDER to them).
+    if old.pronouns != card.pronouns || old.gram_gender != card.gram_gender {
+        let mut speak = before
+            .and_then(|b| b["speakToAs"].as_object().cloned())
+            .unwrap_or_default();
+        speak.insert("@type".into(), json!("SpeakToAs"));
+        if card.gram_gender.is_empty() {
+            speak.remove("grammaticalGender");
+        } else {
+            speak.insert("grammaticalGender".into(), json!(card.gram_gender));
+        }
+        if card.pronouns.is_empty() {
+            speak.remove("pronouns");
+        } else {
+            let list: Map<String, Value> = card
+                .pronouns
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        format!("p{}", i + 1),
+                        json!({ "@type": "Pronouns", "pronouns": p, "pref": i + 1 }),
+                    )
+                })
+                .collect();
+            speak.insert("pronouns".into(), Value::Object(list));
+        }
+        let only_type = speak.len() == 1;
+        p.insert(
+            "speakToAs".into(),
+            if only_type {
+                Value::Null
+            } else {
+                Value::Object(speak)
+            },
+        );
+    }
+    if old.language != card.language {
+        p.insert(
+            "language".into(),
+            if card.language.is_empty() {
+                Value::Null
+            } else {
+                json!(card.language)
+            },
+        );
+    }
+    if old.social != card.social {
+        // Chat addresses Picacho doesn't model as social profiles stay.
+        let list: Map<String, Value> = card
+            .social
+            .iter()
+            .enumerate()
+            .map(|(i, (service, value))| {
+                let mut o = json!({ "@type": "OnlineService" });
+                if !service.is_empty() {
+                    o["service"] = json!(service);
+                }
+                if value.contains(':') {
+                    o["uri"] = json!(value);
+                } else {
+                    o["user"] = json!(value);
+                }
+                (format!("s{}", i + 1), o)
+            })
+            .collect();
+        p.insert(
+            "onlineServices".into(),
+            if list.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(list)
+            },
+        );
+    }
+    if before.is_none() && !card.created.is_empty() {
+        p.insert("created".into(), json!(card.created));
+    }
+    if old.contact_uris != card.contact_uris {
+        let mut links: Map<String, Value> = before
+            .and_then(|b| b["links"].as_object().cloned())
+            .unwrap_or_default();
+        links.retain(|_, l| l["kind"].as_str() != Some("contact"));
+        for (i, u) in card.contact_uris.iter().enumerate() {
+            links.insert(
+                format!("c{}", i + 1),
+                json!({ "@type": "Link", "kind": "contact", "uri": u, "pref": i + 1 }),
+            );
+        }
+        p.insert(
+            "links".into(),
+            if links.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(links)
+            },
+        );
+    }
+    if old.death_date != card.death_date
+        || old.death_place != card.death_place
+        || old.birth_place != card.birth_place
+    {
+        // RFC 9553 §2.8.1: places of birth and death are their
+        // anniversaries' `place`.
+        let mut all: Map<String, Value> = p
+            .get("anniversaries")
+            .and_then(|a| a.as_object().cloned())
+            .or_else(|| before.and_then(|b| b["anniversaries"].as_object().cloned()))
+            .unwrap_or_default();
+        let date_of = |text: &str| match text.strip_prefix("--") {
+            Some(md) => {
+                let (m, d) = md.split_once('-').unwrap_or((md, ""));
+                json!({ "@type": "PartialDate", "month": m.parse::<u64>().unwrap_or(1), "day": d.parse::<u64>().unwrap_or(1) })
+            }
+            None => {
+                let mut it = text.split('-').map(|n| n.parse::<u64>().unwrap_or(1));
+                json!({ "@type": "PartialDate", "year": it.next(), "month": it.next(), "day": it.next() })
+            }
+        };
+        let mut set_place = |kind: &str, place: &str, date: Option<&str>| {
+            let key = all
+                .iter()
+                .find(|(_, a)| a["kind"].as_str() == Some(kind))
+                .map(|(k, _)| k.clone());
+            let mut entry = key
+                .as_ref()
+                .and_then(|k| all.get(k).cloned())
+                .unwrap_or_else(|| json!({ "@type": "Anniversary", "kind": kind }));
+            if let Some(d) = date {
+                if d.is_empty() {
+                    if let Some(o) = entry.as_object_mut() {
+                        o.remove("date");
+                    }
+                } else {
+                    entry["date"] = date_of(d);
+                }
+            }
+            if place.is_empty() {
+                if let Some(o) = entry.as_object_mut() {
+                    o.remove("place");
+                }
+            } else {
+                entry["place"] = json!({ "@type": "Address", "full": place });
+            }
+            let empty = entry.get("date").is_none() && entry.get("place").is_none();
+            let key = key.unwrap_or_else(|| kind.chars().take(1).collect());
+            if empty {
+                all.remove(&key);
+            } else {
+                all.insert(key, entry);
+            }
+        };
+        set_place("birth", &card.birth_place, None);
+        set_place("death", &card.death_place, Some(&card.death_date));
+        p.insert(
+            "anniversaries".into(),
+            if all.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(all)
+            },
+        );
     }
     let old_note = before.map(|b| from_jscontact(b).note).unwrap_or_default();
     if old_note != card.note {
@@ -3999,5 +4232,58 @@ mod tests {
             Some(&v),
         );
         assert_eq!(unlinked["links/k1"], Value::Null);
+    }
+
+    #[test]
+    fn newer_card_properties_go_both_ways() {
+        let v = json!({
+            "@type": "Card", "version": "1.0", "uid": "u1",
+            "name": { "full": "Ana Ek" },
+            "language": "de-AT",
+            "created": "2022-07-05T09:34:12Z",
+            "speakToAs": { "grammaticalGender": "feminine", "pronouns": { "a": { "pronouns": "she/her", "pref": 1 } } },
+            "onlineServices": { "x": { "service": "Mastodon", "uri": "https://example.com/@ana" }, "y": { "service": "SomeSite", "user": "ana94" } },
+            "anniversaries": {
+                "b": { "kind": "birth", "date": { "year": 1990, "month": 1, "day": 2 }, "place": { "full": "Lund" } },
+                "d": { "kind": "death", "date": { "year": 2099, "month": 3, "day": 4 } }
+            },
+            "links": { "c": { "kind": "contact", "uri": "mailto:contact@example.com" } }
+        });
+        let card = from_jscontact(&v);
+        assert_eq!(card.pronouns, vec!["she/her".to_owned()]);
+        assert_eq!(card.gram_gender, "feminine");
+        assert_eq!(card.language, "de-AT");
+        assert_eq!(card.social.len(), 2);
+        assert_eq!(card.social[1], ("SomeSite".to_owned(), "ana94".to_owned()));
+        assert_eq!(card.created, "2022-07-05T09:34:12Z");
+        assert_eq!(
+            (card.birth_place.as_str(), card.death_date.as_str()),
+            ("Lund", "2099-03-04")
+        );
+        assert_eq!(
+            card.contact_uris,
+            vec!["mailto:contact@example.com".to_owned()]
+        );
+        // Unchanged: none of these are sent.
+        let same = to_jscontact(&card, Some(&v));
+        for key in [
+            "speakToAs",
+            "onlineServices",
+            "language",
+            "links",
+            "anniversaries",
+        ] {
+            assert!(!same.contains_key(key), "{key}: {same:?}");
+        }
+        let mut edited = card.clone();
+        edited.pronouns = vec!["they/them".into()];
+        edited.death_place = "Malmö".into();
+        edited.contact_uris.clear();
+        let p = to_jscontact(&edited, Some(&v));
+        assert_eq!(p["speakToAs"]["pronouns"]["p1"]["pronouns"], "they/them");
+        assert_eq!(p["speakToAs"]["grammaticalGender"], "feminine");
+        assert_eq!(p["anniversaries"]["d"]["place"]["full"], "Malmö");
+        assert_eq!(p["anniversaries"]["b"]["place"]["full"], "Lund");
+        assert_eq!(p["links"], Value::Null);
     }
 }

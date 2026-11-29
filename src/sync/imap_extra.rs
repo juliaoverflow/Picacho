@@ -1,0 +1,652 @@
+//! More IMAP extensions: limits on how many messages a command may name
+//! (MESSAGELIMIT, RFC 9738), annotations and rights returned with the
+//! folder list (LIST-METADATA, RFC 9590; LIST-MYRIGHTS, RFC 8440), the
+//! server's language (LANGUAGE and I18NLEVEL, RFC 5255), sorting by the
+//! names shown (SORT=DISPLAY, RFC 5957), named searches kept on the server
+//! (FILTERS, RFC 5466), URLFETCH's decoded parts (URLAUTH=BINARY, RFC
+//! 5524), referrals to other servers (LOGIN-REFERRALS, RFC 2221;
+//! MAILBOX-REFERRALS, RFC 2193), per-message annotations (ANNOTATE, RFC
+//! 5257), signing out without disconnecting (UNAUTHENTICATE, RFC 8437) and
+//! Sieve scripts run on IMAP events (IMAPSIEVE, RFC 6785).
+//!
+//! As the rest of Sync, these only talk to the server.
+use super::imap::{ImapSession, Token, encode_name, other_lines, quote, tokens};
+use anyhow::{Context, Result, bail, ensure};
+
+/// A reply's words with their parentheses made into lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Item {
+    Text(String),
+    Nil,
+    List(Vec<Item>),
+}
+fn tree(line: &str) -> Vec<Item> {
+    fn take(it: &mut std::vec::IntoIter<Token>) -> Vec<Item> {
+        let mut out = Vec::new();
+        while let Some(t) = it.next() {
+            match t {
+                Token::Open => out.push(Item::List(take(it))),
+                Token::Close => return out,
+                Token::Nil => out.push(Item::Nil),
+                Token::Text(s) => out.push(Item::Text(s)),
+            }
+        }
+        out
+    }
+    take(&mut tokens(line).into_iter())
+}
+fn text(i: Option<&Item>) -> Option<&str> {
+    match i {
+        Some(Item::Text(t)) => Some(t),
+        _ => None,
+    }
+}
+
+// ----- MESSAGELIMIT (RFC 9738) -----
+
+/// A command's MESSAGELIMIT response code (RFC 9738 §3.1): the server's
+/// limit, and the lowest UID it processed (the rest are below it), where
+/// it says.
+pub(crate) fn message_limit_code(heard: &[u8]) -> Option<(u32, Option<u32>)> {
+    let text = String::from_utf8_lossy(heard);
+    let upper = text.to_ascii_uppercase();
+    let at = upper.find("[MESSAGELIMIT ")? + "[MESSAGELIMIT ".len();
+    let end = at + upper[at..].find(']')?;
+    let mut words = upper[at..end].split_ascii_whitespace();
+    let limit = words.next()?.parse().ok()?;
+    let last = words.next().and_then(|w| w.parse().ok());
+    Some((limit, last))
+}
+
+/// The part of a UID set below `last` (what a command cut short by
+/// MESSAGELIMIT left, as it works from the highest UID down); `None` where
+/// nothing is left.
+pub(crate) fn set_below(set: &str, last: u32) -> Option<String> {
+    if last <= 1 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in set.split(',') {
+        let (lo, hi) = match part.split_once(':') {
+            Some((a, b)) => (a, b),
+            None => (part, part),
+        };
+        let num = |s: &str| -> Option<u32> {
+            if s == "*" {
+                Some(u32::MAX)
+            } else {
+                s.trim().parse().ok()
+            }
+        };
+        let (Some(a), Some(b)) = (num(lo), num(hi)) else {
+            continue;
+        };
+        let (a, b) = (a.min(b), a.max(b));
+        if a >= last {
+            continue;
+        }
+        let b = b.min(last - 1);
+        parts.push(if a == b {
+            a.to_string()
+        } else {
+            format!("{a}:{b}")
+        });
+    }
+    (!parts.is_empty()).then(|| parts.join(","))
+}
+
+// ----- LIST-METADATA (RFC 9590) and LIST-MYRIGHTS (RFC 8440) -----
+
+/// One folder as LIST … RETURN (MYRIGHTS METADATA (…)) describes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListedExtras {
+    /// The folder's name, as the cache keeps it (modified UTF-7).
+    pub(crate) name: String,
+    /// The sign-in's rights there (RFC 4314 letters), where asked.
+    pub(crate) rights: Option<String>,
+    /// Annotations asked for, with their values (`None`: not set).
+    pub(crate) metadata: Vec<(String, Option<String>)>,
+}
+
+/// Folders' rights (RFC 8440) and annotations (RFC 9590) in one LIST,
+/// instead of a MYRIGHTS and a GETMETADATA for each: `rights` asks for
+/// MYRIGHTS, `entries` for those annotations.
+pub(crate) fn list_extras(
+    session: &mut ImapSession,
+    pattern: &str,
+    rights: bool,
+    entries: &[&str],
+    utf8: bool,
+) -> Result<Vec<ListedExtras>> {
+    ensure!(
+        entries
+            .iter()
+            .all(|e| e.starts_with('/') && !e.contains([' ', '\r', '\n', '"'])),
+        t!("sync-imap-ext-invalid-metadata-entry")
+    );
+    let mut options = Vec::new();
+    if rights {
+        options.push("MYRIGHTS".to_owned());
+    }
+    if !entries.is_empty() {
+        // §2: MAXSIZE keeps a huge annotation out of the listing.
+        options.push(format!("METADATA ({}) MAXSIZE 4096", entries.join(" ")));
+    }
+    let command = format!(
+        "LIST \"\" {} RETURN ({})",
+        quote(pattern)?,
+        options.join(" ")
+    );
+    let data = session.run_command_and_read_response(command)?;
+    Ok(parse_list_extras(&data, utf8))
+}
+
+fn parse_list_extras(data: &[u8], utf8: bool) -> Vec<ListedExtras> {
+    let text_all = String::from_utf8_lossy(data);
+    let mut out: Vec<ListedExtras> = Vec::new();
+    fn entry(out: &mut Vec<ListedExtras>, name: String) -> usize {
+        match out.iter().position(|e| e.name == name) {
+            Some(i) => i,
+            None => {
+                out.push(ListedExtras {
+                    name,
+                    ..Default::default()
+                });
+                out.len() - 1
+            }
+        }
+    }
+    let name_of = |t: Option<&Item>| -> Option<String> {
+        let raw = text(t)?;
+        Some(if utf8 {
+            encode_name(raw)
+        } else {
+            raw.to_owned()
+        })
+    };
+    // Untagged lines only; literals aren't expected in these replies.
+    for line in text_all.lines() {
+        let Some(rest) = line.strip_prefix("* ") else {
+            continue;
+        };
+        let upper = rest.to_ascii_uppercase();
+        if upper.starts_with("MYRIGHTS ") {
+            let words = tree(&rest[9..]);
+            if let (Some(name), Some(r)) = (name_of(words.first()), text(words.get(1))) {
+                let i = entry(&mut out, name);
+                out[i].rights = Some(r.to_owned());
+            }
+        } else if upper.starts_with("METADATA ") {
+            let words = tree(&rest[9..]);
+            let (Some(name), Some(Item::List(values))) = (name_of(words.first()), words.get(1))
+            else {
+                continue;
+            };
+            let i = entry(&mut out, name);
+            for pair in values.chunks(2) {
+                let Some(key) = text(pair.first()) else {
+                    continue;
+                };
+                let value = text(pair.get(1)).map(str::to_owned);
+                out[i]
+                    .metadata
+                    .push((super::stream::metadata_entry(key), value));
+            }
+        }
+    }
+    out
+}
+
+// ----- LANGUAGE and I18NLEVEL (RFC 5255) -----
+
+/// Asks the server for its replies in `language` (a BCP 47 tag, the
+/// interface's), where it has LANGUAGE (§3.1): its alerts and refusals,
+/// shown as they come, are then in the person's language. Returns the
+/// language it chose.
+pub(crate) fn set_language(session: &mut ImapSession, language: &str) -> Result<Option<String>> {
+    let tag: String = language
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    if tag.is_empty() {
+        return Ok(None);
+    }
+    // A language it lacks is refused (NO); the default stays.
+    let data = match session.run_command_and_read_response(format!("LANGUAGE {tag}")) {
+        Ok(d) => d,
+        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(chosen_language(&data))
+}
+
+/// The language a LANGUAGE reply says is in use (`* LANGUAGE (de)`).
+fn chosen_language(data: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(data);
+    text.lines().find_map(|l| {
+        let rest = l.strip_prefix("* ")?;
+        rest.get(..9)
+            .filter(|p| p.eq_ignore_ascii_case("LANGUAGE "))?;
+        let list = rest[9..]
+            .trim()
+            .trim_start_matches('(')
+            .trim_end_matches(')');
+        list.split_ascii_whitespace().next().map(str::to_owned)
+    })
+}
+
+/// With I18NLEVEL=2 (§4.7), the comparator searches and sorts use: the
+/// Unicode case-insensitive one (RFC 5051), so a search for "élan" finds
+/// "Élan". Returns whether the server took it.
+pub(crate) fn use_unicode_comparator(session: &mut ImapSession) -> Result<bool> {
+    super::imap::optional(session.run_command_and_check_ok("COMPARATOR \"i;unicode-casemap\""))
+}
+
+// ----- SORT=DISPLAY (RFC 5957) -----
+
+/// The SORT key for ordering by sender or recipient: the name shown
+/// (DISPLAYFROM, DISPLAYTO, RFC 5957 §3) where the server has SORT=DISPLAY,
+/// else the address's mailbox part (RFC 5256 FROM, TO).
+pub(crate) fn sort_key(by_sender: bool, display: bool) -> &'static str {
+    match (by_sender, display) {
+        (true, true) => "DISPLAYFROM",
+        (true, false) => "FROM",
+        (false, true) => "DISPLAYTO",
+        (false, false) => "TO",
+    }
+}
+
+/// UIDs matching `criteria`, ordered by sender (or recipient) as people
+/// see them, `reverse` from Z to A (SORT, RFC 5256, with RFC 5957's keys).
+pub(crate) fn sorted_by_name(
+    session: &mut ImapSession,
+    by_sender: bool,
+    display: bool,
+    reverse: bool,
+    criteria: &str,
+) -> Result<Vec<u32>> {
+    ensure!(
+        !criteria.contains(['\r', '\n']),
+        t!("sync-imap-invalid-imap-fetch")
+    );
+    let key = sort_key(by_sender, display);
+    let order = if reverse {
+        format!("REVERSE {key}")
+    } else {
+        key.to_owned()
+    };
+    let charset = if criteria.is_ascii() {
+        "US-ASCII"
+    } else {
+        "UTF-8"
+    };
+    let data = session
+        .run_command_and_read_response(format!("UID SORT ({order}) {charset} {criteria}"))?;
+    let mut out = Vec::new();
+    for line in other_lines(&data, "SORT")? {
+        for word in line.split_ascii_whitespace() {
+            out.push(
+                word.parse::<u32>()
+                    .context(t!("sync-imap-ext-invalid-imap-sort-response"))?,
+            );
+        }
+    }
+    Ok(out)
+}
+
+// ----- FILTERS (RFC 5466) -----
+
+/// The annotation a named filter is kept in (§3.1): `/private/filters/
+/// values/<name>` (the search criteria) and `…/descriptions/<name>`.
+fn filter_entries(name: &str, shared: bool) -> Result<(String, String)> {
+    ensure!(
+        !name.is_empty() && !name.contains(['/', ' ', '"', '\r', '\n', '*', '%']),
+        t!("sync-imap-extra-that-filter-name-cant-be-used")
+    );
+    let scope = if shared { "shared" } else { "private" };
+    Ok((
+        format!("/{scope}/filters/values/{name}"),
+        format!("/{scope}/filters/descriptions/{name}"),
+    ))
+}
+
+/// Keeps a named search on the server (RFC 5466 §3.1: an annotation of the
+/// server): `criteria` as IMAP search keys, with a description. `None`
+/// removes it. Other mail apps on the account then offer it too.
+pub(crate) fn set_filter(
+    session: &mut ImapSession,
+    name: &str,
+    criteria: Option<(&str, &str)>,
+) -> Result<bool> {
+    let (value, description) = filter_entries(name, false)?;
+    let ok = super::imap_ext::set_metadata(session, "", &value, criteria.map(|c| c.0))?;
+    if ok {
+        super::imap_ext::set_metadata(
+            session,
+            "",
+            &description,
+            criteria.map(|c| c.1).filter(|d| !d.is_empty()),
+        )?;
+    }
+    Ok(ok)
+}
+
+/// UIDs of the selected mailbox's messages a named filter finds (SEARCH
+/// FILTER, RFC 5466 §3.2).
+pub(crate) fn search_filter(session: &mut ImapSession, name: &str) -> Result<Vec<u32>> {
+    filter_entries(name, false)?;
+    let data =
+        session.run_command_and_read_response(format!("UID SEARCH FILTER {}", quote(name)?))?;
+    let mut out = Vec::new();
+    for line in other_lines(&data, "SEARCH")? {
+        out.extend(
+            line.split_ascii_whitespace()
+                .filter_map(|w| w.parse::<u32>().ok()),
+        );
+    }
+    Ok(out)
+}
+
+// ----- URLFETCH with BINARY (RFC 5524) -----
+
+/// The content of a URLAUTH-authorized URL (URLFETCH, RFC 4467 §7), with
+/// RFC 5524's BINARY: a body part as the server decoded it, rather than in
+/// its transfer encoding. `None` where the server wouldn't give it.
+pub(crate) fn urlfetch_binary(session: &mut ImapSession, url: &str) -> Result<Option<Vec<u8>>> {
+    ensure!(
+        !url.contains(['\r', '\n', '"']),
+        t!("sync-imap-invalid-imap-fetch")
+    );
+    let data =
+        session.run_command_and_read_response(format!("URLFETCH ({} BINARY)", quote(url)?))?;
+    Ok(urlfetch_data(&data))
+}
+
+/// The data in a URLFETCH reply: `* URLFETCH "url" (BINARY {n}\r\n<n bytes>)`
+/// or the RFC 4467 form `* URLFETCH "url" {n}\r\n…`; NIL gives none.
+fn urlfetch_data(data: &[u8]) -> Option<Vec<u8>> {
+    let start = data
+        .windows(11)
+        .position(|w| w.eq_ignore_ascii_case(b"* URLFETCH "))?;
+    let rest = &data[start..];
+    let open = rest.iter().position(|b| *b == b'{')?;
+    let close = open + rest[open..].iter().position(|b| *b == b'}')?;
+    let n: usize = std::str::from_utf8(&rest[open + 1..close])
+        .ok()?
+        .trim_end_matches('+')
+        .parse()
+        .ok()?;
+    let body = close + 3;
+    rest.get(body..body + n).map(<[u8]>::to_vec)
+}
+
+// ----- Referrals (RFC 2221, RFC 2193) -----
+
+/// An IMAP URL a refusal points to (`[REFERRAL imap://…]`): sign in there
+/// (LOGIN-REFERRALS, RFC 2221) or find that mailbox there
+/// (MAILBOX-REFERRALS, RFC 2193).
+pub(crate) fn referral(text: &str) -> Option<url::Url> {
+    let upper = text.to_ascii_uppercase();
+    let at = upper.find("[REFERRAL ")? + "[REFERRAL ".len();
+    let end = at + upper[at..].find(']')?;
+    let url = text[at..end].split_ascii_whitespace().next()?;
+    let mut parsed = url::Url::parse(url)
+        .ok()
+        .filter(|u| u.scheme().eq_ignore_ascii_case("imap"))?;
+    // Not a special scheme to the URL parser: its host keeps its case.
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    parsed.set_host(Some(&host)).ok()?;
+    Some(parsed)
+}
+
+/// Where a login referral may be followed with the password: a host in
+/// the same registrable domain as the one asked (as WebDAV and JMAP
+/// redirects are judged); elsewhere the person is told instead.
+pub(crate) fn may_follow(from: &str, to: &url::Url) -> bool {
+    let to = to.host_str().unwrap_or_default().to_ascii_lowercase();
+    let from = from.to_ascii_lowercase();
+    !to.is_empty()
+        && (to == from || psl::domain_str(&to).is_some_and(|d| Some(d) == psl::domain_str(&from)))
+}
+
+// ----- ANNOTATE (RFC 5257) -----
+
+/// A message's annotation entries (ANNOTATE-EXPERIMENT-1, RFC 5257 §4):
+/// each entry's private and shared value (`value.priv`, `value.shared`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Annotation {
+    pub(crate) entry: String,
+    pub(crate) private: Option<String>,
+    pub(crate) shared: Option<String>,
+}
+
+/// A message's annotations `entries` (`/comment`, `/flags/…`).
+pub(crate) fn fetch_annotations(
+    session: &mut ImapSession,
+    uid: u32,
+    entries: &[&str],
+) -> Result<Vec<Annotation>> {
+    ensure!(
+        entries
+            .iter()
+            .all(|e| e.starts_with('/') && !e.contains([' ', '"', '\r', '\n'])),
+        t!("sync-imap-ext-invalid-metadata-entry")
+    );
+    let data = session.run_command_and_read_response(format!(
+        "UID FETCH {uid} (ANNOTATION (({}) (\"value.priv\" \"value.shared\")))",
+        entries.join(" ")
+    ))?;
+    Ok(parse_annotations(&String::from_utf8_lossy(&data)))
+}
+
+fn parse_annotations(reply: &str) -> Vec<Annotation> {
+    use base64::Engine as _;
+    // A value the stream couldn't quote (several lines) comes as base64.
+    let decoded = |v: Option<String>| {
+        v.map(|v| match v.strip_prefix(super::stream::ANNOTATION_BASE64) {
+            Some(b64) => base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default(),
+            None => v,
+        })
+    };
+    let mut out = Vec::new();
+    for line in reply.lines() {
+        let upper = line.to_ascii_uppercase();
+        let Some(at) = upper.find("ANNOTATION (") else {
+            continue;
+        };
+        let list = tree(&line[at + "ANNOTATION ".len()..]);
+        let Some(Item::List(items)) = list.first() else {
+            continue;
+        };
+        for pair in items.chunks(2) {
+            let (Some(entry), Some(Item::List(attrs))) = (text(pair.first()), pair.get(1)) else {
+                continue;
+            };
+            let mut a = Annotation {
+                entry: entry.to_owned(),
+                ..Default::default()
+            };
+            for kv in attrs.chunks(2) {
+                let Some(key) = text(kv.first()) else {
+                    continue;
+                };
+                let value = text(kv.get(1)).map(str::to_owned);
+                match key.to_ascii_lowercase().as_str() {
+                    "value.priv" => a.private = decoded(value),
+                    "value.shared" => a.shared = decoded(value),
+                    _ => {}
+                }
+            }
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// Sets (or, `None`, removes) a message's private annotation (STORE
+/// ANNOTATION, RFC 5257 §4.3). Returns whether the server kept it.
+pub(crate) fn store_annotation(
+    session: &mut ImapSession,
+    uid: u32,
+    entry: &str,
+    value: Option<&str>,
+) -> Result<bool> {
+    ensure!(
+        entry.starts_with('/') && !entry.contains([' ', '"', '\r', '\n']),
+        t!("sync-imap-ext-invalid-metadata-entry")
+    );
+    let value = match value {
+        Some(v) => quote(v)?,
+        None => "NIL".into(),
+    };
+    super::imap::optional(session.run_command_and_check_ok(format!(
+        "UID STORE {uid} ANNOTATION ({entry} (\"value.priv\" {value}))"
+    )))
+}
+
+// ----- UNAUTHENTICATE (RFC 8437) -----
+
+/// Signs out without closing the connection (UNAUTHENTICATE, RFC 8437 §3),
+/// then signs in again with SASL PLAIN as `user` (with its initial
+/// response, RFC 4959): new credentials on the same TLS connection,
+/// without a new handshake. Fails where the server refuses either.
+pub(crate) fn sign_in_again(session: &mut ImapSession, user: &str, password: &str) -> Result<()> {
+    session
+        .run_command_and_check_ok("UNAUTHENTICATE")
+        .context(t!("sync-imap-extra-the-server-didnt-sign-out"))?;
+    let plain = super::sasl::encode(format!("\0{user}\0{password}").as_bytes());
+    session
+        .run_command_and_check_ok(format!("AUTHENTICATE PLAIN {plain}"))
+        .map_err(|e| {
+            anyhow::Error::new(e)
+                .context(crate::manage::status::AccessFailure::Authentication)
+                .context(t!("sync-imap-imap-authentication-failed"))
+        })
+}
+
+// ----- IMAPSIEVE (RFC 6785) -----
+
+/// The ManageSieve server an IMAPSIEVE capability names (`IMAPSIEVE=
+/// sieve://host:port`, §3): where the account's scripts are, host and port.
+pub(crate) fn imapsieve_server(capability: &str) -> Option<(String, u16)> {
+    let url = capability
+        .get(..10)
+        .filter(|p| p.eq_ignore_ascii_case("IMAPSIEVE="))
+        .map(|_| &capability[10..])?;
+    let parsed = url::Url::parse(url).ok()?;
+    (parsed.scheme() == "sieve").then(|| {
+        (
+            parsed.host_str().unwrap_or_default().to_owned(),
+            parsed.port().unwrap_or(4190),
+        )
+    })
+}
+
+/// The Sieve script run on a mailbox's events (§3.1: its
+/// `/shared/imapsieve/script` annotation), by name.
+pub(crate) fn mailbox_script(session: &mut ImapSession, mailbox: &str) -> Result<Option<String>> {
+    Ok(
+        super::imap_ext::get_metadata(session, mailbox, &["/shared/imapsieve/script"])?
+            .into_iter()
+            .find_map(|(_, v)| v)
+            .filter(|v| !v.is_empty()),
+    )
+}
+
+/// Has the script `script` (on the account's ManageSieve server) run when
+/// messages are added to `mailbox` or flagged there (§3.1); `None` stops
+/// it. A server without IMAPSIEVE refuses.
+pub(crate) fn set_mailbox_script(
+    session: &mut ImapSession,
+    mailbox: &str,
+    script: Option<&str>,
+) -> Result<()> {
+    if let Some(s) = script {
+        ensure!(
+            !s.is_empty() && !s.contains(['\r', '\n', '"']),
+            t!("sync-imap-extra-that-filter-name-cant-be-used")
+        );
+    }
+    if !super::imap_ext::set_metadata(session, mailbox, "/shared/imapsieve/script", script)? {
+        bail!(t!("sync-imap-extra-the-server-wont-run-scripts-for"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_limits_resume_below_the_last_uid() {
+        assert_eq!(
+            message_limit_code(
+                b"* 1 FETCH (UID 25000)\r\n10 OK [MESSAGELIMIT 1000 23221] partial\r\n"
+            ),
+            Some((1000, Some(23221)))
+        );
+        assert_eq!(
+            message_limit_code(b"a NO [MESSAGELIMIT 1000] too many\r\n"),
+            Some((1000, None))
+        );
+        assert_eq!(message_limit_code(b"a OK done\r\n"), None);
+        assert_eq!(set_below("1:*", 23221).as_deref(), Some("1:23220"));
+        assert_eq!(set_below("5,9:12,30", 11).as_deref(), Some("5,9:10"));
+        assert_eq!(set_below("20:30", 20), None);
+    }
+
+    #[test]
+    fn listings_carry_rights_and_annotations() {
+        let data = b"* LIST () \"/\" INBOX\r\n* MYRIGHTS INBOX lrswipkxtecda\r\n* METADATA INBOX (/shared/comment \"Main\" /private/comment NIL)\r\n* LIST () \"/\" \"Caf&AOk-\"\r\n* MYRIGHTS \"Caf&AOk-\" lr\r\n";
+        let found = parse_list_extras(data, false);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].rights.as_deref(), Some("lrswipkxtecda"));
+        assert_eq!(
+            found[0].metadata,
+            vec![
+                ("/shared/comment".to_owned(), Some("Main".to_owned())),
+                ("/private/comment".to_owned(), None)
+            ]
+        );
+        assert_eq!(found[1].name, "Caf&AOk-");
+        assert_eq!(found[1].rights.as_deref(), Some("lr"));
+    }
+
+    #[test]
+    fn languages_sort_keys_and_filters() {
+        assert_eq!(
+            chosen_language(b"* LANGUAGE (de)\r\n").as_deref(),
+            Some("de")
+        );
+        assert_eq!(sort_key(true, true), "DISPLAYFROM");
+        assert_eq!(sort_key(false, false), "TO");
+        assert!(filter_entries("work", false).is_ok());
+        assert!(filter_entries("a/b", false).is_err());
+    }
+
+    #[test]
+    fn urlfetch_referrals_annotations_and_imapsieve() {
+        let data = b"* URLFETCH \"imap://a@b/INBOX;UIDVALIDITY=1/;UID=2/;SECTION=2;urlauth=anonymous:internal:x\" (BINARY {5}\r\nhello)\r\n";
+        assert_eq!(urlfetch_data(data).as_deref(), Some(&b"hello"[..]));
+        assert_eq!(urlfetch_data(b"* URLFETCH \"imap://x\" NIL\r\n"), None);
+        let r = referral("NO [REFERRAL IMAP://user;AUTH=*@SERVER2.example.com/] Remote server")
+            .unwrap();
+        assert_eq!(r.host_str(), Some("server2.example.com"));
+        assert!(may_follow("server1.example.com", &r));
+        assert!(!may_follow("mail.other.org", &r));
+        let a = parse_annotations(
+            "* 1 FETCH (UID 7 ANNOTATION (/comment (\"value.priv\" \"Call back\" \"value.shared\" NIL)))",
+        );
+        assert_eq!(a[0].entry, "/comment");
+        assert_eq!(a[0].private.as_deref(), Some("Call back"));
+        assert_eq!(a[0].shared, None);
+        assert_eq!(
+            imapsieve_server("IMAPSIEVE=sieve://sieve.example.com"),
+            Some(("sieve.example.com".into(), 4190))
+        );
+        assert_eq!(imapsieve_server("IMAPSIEVE=http://x"), None);
+    }
+}

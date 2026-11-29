@@ -140,9 +140,14 @@ const EN: &[(&str, &str)] = &[
         include_str!("../../locales/en/security-keys.ftl"),
     ),
     (
+        "server-extras.ftl",
+        include_str!("../../locales/en/server-extras.ftl"),
+    ),
+    (
         "settings.ftl",
         include_str!("../../locales/en/settings.ftl"),
     ),
+    ("sharing.ftl", include_str!("../../locales/en/sharing.ftl")),
     (
         "shortcuts.ftl",
         include_str!("../../locales/en/shortcuts.ftl"),

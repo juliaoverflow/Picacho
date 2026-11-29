@@ -7,6 +7,14 @@
 use anyhow::{Result, ensure};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 
+mod availability;
+mod extended;
+mod rscale;
+pub use availability::{
+    Availability, availability_busy, parse_availability, working_hours, write_availability,
+};
+pub use rscale::known_scale;
+
 /// How an attendee answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PartStat {
@@ -414,6 +422,7 @@ impl Event {
         if !others.is_empty() {
             out.push((t!("sync-ical-reminders"), others.join("; ")));
         }
+        out.extend(self.extended_details());
         out
     }
     /// Every reminder in full: the plain ones Picacho edits (`alarms`)
@@ -1779,6 +1788,17 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                     source.push(line.clone());
                     e.source = source.join("\r\n") + "\r\n";
                     e.kept = kept_lines(&source);
+                    // RFC 9073 §6.5: a formatted description stands where
+                    // there is no plain one.
+                    if e.description.is_empty()
+                        && let Some((kind, text)) = e.styled_description()
+                    {
+                        e.description = if kind.contains("html") {
+                            crate::sync::mime::html_to_text(&text).trim().to_owned()
+                        } else {
+                            text
+                        };
+                    }
                     // A task without a due date is due when it starts.
                     if e.task && e.start == 0 {
                         e.start = e.end;
@@ -2097,6 +2117,9 @@ pub struct Rule {
     pub by_month_day: Vec<i32>,
     pub by_month: Vec<u32>,
     pub by_set_pos: Vec<i32>,
+    /// RSCALE (RFC 7529 §4): the calendar system it repeats in,
+    /// uppercase; empty for Gregorian as RFC 5545 has it.
+    pub rscale: String,
 }
 
 impl Rule {
@@ -2135,6 +2158,7 @@ impl Rule {
                 "BYSETPOS" => {
                     rule.by_set_pos = v.split(',').filter_map(|d| d.trim().parse().ok()).collect()
                 }
+                "RSCALE" => rule.rscale = v.trim().to_ascii_uppercase(),
                 // WKST and the rest change nothing Picacho expands.
                 _ => {}
             }
@@ -2150,6 +2174,9 @@ impl Rule {
     pub fn understood(text: &str) -> bool {
         let upper = text.to_ascii_uppercase();
         Rule::parse(text).is_some()
+            // RFC 7529: months and days of another calendar aren't the
+            // Gregorian ones Picacho's repeat editor offers.
+            && !upper.contains("RSCALE=")
             && ![
                 "BYSETPOS",
                 "BYYEARDAY",
@@ -2165,6 +2192,13 @@ impl Rule {
     /// Whether the rule can be expanded at all (by the full RFC 5545
     /// expander), even if `describe` only says it repeats.
     pub fn expandable(text: &str) -> bool {
+        let upper = text.to_ascii_uppercase();
+        if let Some(scale) = upper
+            .split(';')
+            .find_map(|p| p.trim().strip_prefix("RSCALE="))
+        {
+            return known_scale(scale);
+        }
         text.parse::<rrule::RRule<rrule::Unvalidated>>().is_ok()
     }
 
@@ -2177,13 +2211,25 @@ impl Rule {
             _ => "year",
         };
         let mut text = t!("sync-ical-every", unit = unit, interval = self.interval);
+        // RFC 7529: its months and days are another calendar's.
+        let gregorian = self.rscale.is_empty() || self.rscale == "GREGORIAN";
+        if !gregorian {
+            text = t!(
+                "sync-ical-repeat-detail",
+                repeat = text,
+                detail = t!(
+                    "sync-ical-in-the-calendar",
+                    calendar = self.rscale.to_lowercase()
+                )
+            );
+        }
         // Each detail is a phrase of its own ("on Monday", "until Nov 26"),
         // joined to the rest as the language joins them.
         let detail = |text: String, detail: String| {
             t!("sync-ical-repeat-detail", repeat = text, detail = detail)
         };
         let end = |text: String, end: String| t!("sync-ical-repeat-end", repeat = text, end = end);
-        if !self.by_month.is_empty() {
+        if !self.by_month.is_empty() && gregorian {
             let months: Vec<String> = self
                 .by_month
                 .iter()
@@ -2407,7 +2453,13 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
             .into_iter()
             .collect();
     }
-    let starts = full_starts(series, from - length.max(0), to)
+    // RFC 7529: a rule in another calendar system (or Gregorian with SKIP)
+    // is expanded in it; the RFC 5545 expanders don't know RSCALE.
+    let scaled = series.recurrence.to_ascii_uppercase().contains("RSCALE=");
+    let starts = scaled
+        .then(|| rscale::rscale_starts(series, from - length.max(0), to))
+        .flatten()
+        .or_else(|| full_starts(series, from - length.max(0), to))
         .or_else(|| simple_starts(series, to))
         .unwrap_or_else(|| vec![series.start]);
     // The series without its source text, to copy for each repeat: each had
@@ -3155,6 +3207,7 @@ pub fn with_timezones(text: &str) -> String {
         "\r\nBEGIN:VEVENT",
         "\r\nBEGIN:VTODO",
         "\r\nBEGIN:VFREEBUSY",
+        "\r\nBEGIN:VAVAILABILITY",
         "\r\nEND:VCALENDAR",
     ]
     .iter()

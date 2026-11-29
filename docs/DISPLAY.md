@@ -134,7 +134,9 @@ unoptimized they are roughly 50 times slower.
 One row above each body, never wrapping, holds a light/dark switch on the
 left and the Formatted / Plain text and Remote images switches on the right;
 they save choices for that account/message. A narrow window's full-width
-reader shows them as icons. Global Reading settings supply HTML-on,
+reader shows them as icons, as does any reader narrower than the row with
+its labels (measured from the labels' widths and the controls' sizes, which
+are larger on a phone: a tablet's or folding phone's reader beside its list). Global Reading settings supply HTML-on,
 remote-blocked and email-color (Light, Dark or Match app) defaults to emails
 without an override; choices saved before email colors existed follow the
 default color. Messages without an HTML part retain the selectable plain
@@ -291,6 +293,15 @@ Message and compose windows draw their own title bar on every platform
 and the window's actions sit beside macOS's window buttons, in Linux
 client-side decorations (move, window menu, minimize, maximize, close), or
 with Windows' hit-tested caption controls.
+
+The notice toast is drawn after the composers, in the lower right corner
+beside the ones in their usual places where there is room, else above them
+(`notice_toast`, `composer_corner`).
+
+GPUI measures text's narrowest width as its whole line, so text in a flex
+row can't wrap or shrink unless its element has `min_w_0()` (or
+`truncate()`, which implies it): give names, addresses and other text of
+unknown length one, and `flex_1()` children holding text `min_w_0()` too.
 
 Layers drawn over the app (dialogs, floating composers) end a left press
 with `swallow_press` after their own controls handle it: gpui-component's

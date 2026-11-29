@@ -168,6 +168,8 @@ sync-dsn-status = { $action ->
         [delivered] { $recipient } was delivered.
         [relayed] { $recipient } was passed on to a server that doesn't report delivery.
         [expanded] { $recipient } was delivered and passed on to other addresses.
+        [transferred] { $recipient } was passed on to another server that tracks mail.
+        [opaque] { $recipient } may or may not have reached this server; it won't say.
        *[other] { $recipient } has an unknown status.
     }
 
@@ -1939,3 +1941,124 @@ sync-proton-aliases-proton-didnt-give-a-reverse-alias = Proton didn't give an ad
 sync-sieve-smaller-than-kb = Smaller than (KB)
 
 sync-sieve-has-attachments = Has attachments
+
+## WebDAV bindings and new members (RFC 5842, RFC 5995)
+
+sync-dav-the-server-didnt-add-it = The server didn't add it.
+sync-dav-the-server-didnt-say-where-it = The server didn't say where it put it.
+sync-dav-that-name-cant-be-used = That name can't be used.
+sync-dav-the-server-didnt-change-the-binding = The server didn't move or link it.
+sync-dav-that-would-put-a-collection-inside = That would put a collection inside itself.
+sync-dav-something-already-has-that-name = Something there already has that name.
+
+## WebDAV access control (RFC 3744)
+
+sync-dav-acl-that-conflicts-with-access-the = That conflicts with access the server keeps fixed.
+sync-dav-acl-the-server-only-takes-simpler = The server only takes simpler sharing than that.
+sync-dav-acl-the-server-doesnt-offer-that = The server doesn't offer that kind of access.
+sync-dav-acl-the-server-doesnt-know-that = The server doesn't know that person.
+sync-dav-acl-the-server-requires-an-entry = The server requires access it keeps for itself.
+sync-dav-acl-the-server-didnt-change-who = The server didn't change who has access.
+
+## jCal, jCard, xCal and xCard (RFC 7265, RFC 7095, RFC 6321, RFC 6351)
+
+sync-jcal-the-data-is-malformed = The calendar or contact data is malformed.
+
+## Time zone distribution service (RFC 7808)
+
+sync-tzdist-the-answer-is-too-large = The time zone service's answer is too large.
+sync-tzdist-the-address-isnt-valid = The time zone service's address isn't valid.
+sync-tzdist-the-address-must-start-with-https = The time zone service's address must start with https://.
+sync-tzdist-the-service-pointed-elsewhere = The time zone service pointed to another site.
+sync-tzdist-couldnt-reach-the-time-zone-service = Couldn't reach the time zone service.
+sync-tzdist-the-service-doesnt-have-that-zone = The time zone service doesn't have that time zone.
+sync-tzdist-the-service-answered = The time zone service answered { $status }.
+sync-tzdist-the-services-answer-couldnt-be-read = The time zone service's answer couldn't be read.
+sync-tzdist-the-service-doesnt-offer-time-zones = The time zone service doesn't offer time zones.
+
+## Calendar sharing and availability (RFC 3744, RFC 7953)
+
+sync-caldav-share-type-a-name-or-address = Type a name or address.
+sync-caldav-share-the-server-didnt-keep-your-hours = The calendar server didn't keep your working hours.
+
+## iCalendar event publishing and relationships (RFC 9073, RFC 9253)
+
+sync-ical-participants = Participants
+sync-ical-places = Places
+sync-ical-resources = Resources
+sync-ical-links = Links
+sync-ical-about = About
+
+## Repeats in other calendar systems (RFC 7529)
+
+# A repeat's detail: the calendar system it repeats by, as CLDR names it
+# (hebrew, chinese, islamic-civil, ethiopic…).
+sync-ical-in-the-calendar = { $calendar ->
+    [hebrew] in the Hebrew calendar
+    [chinese] in the Chinese calendar
+    [dangi] in the Korean calendar
+    [ethiopic] in the Ethiopian calendar
+    [ethioaa] in the Ethiopian calendar
+    [coptic] in the Coptic calendar
+    [persian] in the Persian calendar
+    [indian] in the Indian national calendar
+    [buddhist] in the Buddhist calendar
+    [japanese] in the Japanese calendar
+    [roc] in the Minguo calendar
+    [julian] in the Julian calendar
+   *[other] in the { $calendar } calendar
+}
+sync-caldav-this-calendar-cant-repeat-events-in = This calendar can't repeat events by the { $calendar } calendar.
+
+## Web Push (RFC 8291) and JMAP push subscriptions (RFC 8620 §7.2, RFC 9749)
+
+sync-webpush-the-push-message-is-malformed = A push message from the server is malformed.
+sync-webpush-the-push-message-couldnt-be-decrypted = A push message from the server couldn't be decrypted.
+sync-jmap-push-the-push-address-isnt-valid = The push address isn't a valid https:// address.
+sync-jmap-push-the-server-refused-the-subscription = The JMAP server refused the push subscription: { $reason }
+
+## More IMAP extensions (RFC 5466, RFC 6785, RFC 8437)
+
+sync-imap-extra-that-filter-name-cant-be-used = That name can't be used.
+sync-imap-extra-the-server-didnt-sign-out = The IMAP server didn't sign out.
+sync-imap-extra-the-server-wont-run-scripts-for = The server won't run filters for this folder.
+sync-imap-this-accounts-mail-is-on = This account's mail is on { $host }. Change the incoming server to it.
+sync-imap-that-folder-is-kept-on-another = That folder is kept on another server.
+
+## SMTP: ETRN (RFC 1985), ODMR (RFC 2645)
+
+sync-smtp-thats-not-a-domain-name = That's not a domain name.
+sync-smtp-the-server-cant-start-delivering-queued = { $host } can't be asked to deliver waiting mail (no ETRN).
+sync-smtp-the-server-refused-to-deliver-queued = The server refused to deliver the waiting mail: { $explained }
+sync-smtp-odmr-doesnt-relay-mail-on-demand = { $host } doesn't relay mail on demand (no ATRN).
+sync-smtp-odmr-the-relay-refused = The relay refused to hand over the mail: { $explained }
+sync-smtp-odmr-the-relay-closed-the-connection = The relay closed the connection.
+sync-smtp-odmr-a-relayed-message-is-too-large = A relayed message is too large.
+sync-smtp-odmr-the-relay-sent-too-many-messages = The relay sent too many messages at once.
+sync-ical-related-to = Related to
+sync-ical-related = { $kind } { $target }
+sync-ical-related-with-gap = { $kind } { $target } ({ $minutes } min)
+sync-ical-groups = Groups
+sync-ical-data = Data
+
+# src/sync/smtp/mtqp.rs
+
+sync-smtp-mtqp-not-a-tracking-server = The server didn't answer as a message tracking server.
+
+sync-smtp-mtqp-the-server-closed-the-connection = The tracking server closed the connection.
+
+sync-smtp-mtqp-the-answer-is-too-long = The tracking server's answer is too long.
+
+# $host: the tracking server; $explained: what it said
+sync-smtp-mtqp-refused = { $host } refused to track mail: { $explained }
+
+sync-smtp-mtqp-wouldnt-say = { $host } wouldn't say what became of the message: { $explained }
+
+sync-smtp-mtqp-data-before-encryption = { $host } sent data before encryption started.
+
+sync-smtp-mtqp-couldnt-find = Couldn't find the tracking server { $host }.
+
+# $error: why
+sync-smtp-mtqp-couldnt-connect = Couldn't connect to the tracking server { $host }: { $error }
+
+sync-smtp-mtqp-not-tracked = This message wasn't sent with tracking.

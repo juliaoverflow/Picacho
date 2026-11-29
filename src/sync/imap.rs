@@ -159,6 +159,9 @@ pub(crate) fn imap_login_interruptible(
     let authenticate = |client, mechanism, credentials| {
         authenticate(client, mechanism, credentials, initial_response)
     };
+    // What the server answers signing in, for a referral elsewhere (RFC
+    // 2221 `[REFERRAL imap://…]`), which the imap crate drops.
+    tap.start();
     let session = if a.kerberos {
         // Kerberos only: never a password, and never another mechanism.
         // Bound to the TLS channel (GS2-KRB5-PLUS) where there is one, as
@@ -203,6 +206,25 @@ pub(crate) fn imap_login_interruptible(
             )),
         }
     };
+    let heard = tap.take().unwrap_or_default();
+    // RFC 2221: the account is on another server. Followed, once, within
+    // the same domain (the password goes along); elsewhere, said.
+    if session.is_err()
+        && let Some(to) = super::imap_extra::referral(&String::from_utf8_lossy(&heard))
+    {
+        let host = to.host_str().unwrap_or_default().to_owned();
+        if super::imap_extra::may_follow(&a.incoming_host, &to)
+            && !host.eq_ignore_ascii_case(&a.incoming_host)
+        {
+            let mut there = a.clone();
+            there.incoming_host = host;
+            if let Some(port) = to.port() {
+                there.incoming_port = port;
+            }
+            return imap_login_interruptible(&there, s, tls);
+        }
+        bail!(t!("sync-imap-this-accounts-mail-is-on", host = host));
+    }
     let mut session = session.map_err(|e| {
         let rejected = e
             .downcast_ref::<imap::Error>()
@@ -229,9 +251,19 @@ const CLIENT_ID: &str = concat!(
 fn prepare(session: &mut ImapSession, compressing: &std::sync::atomic::AtomicBool) -> Result<()> {
     let caps = session.capabilities()?;
     let (id, deflate) = (caps.has_str("ID"), caps.has_str("COMPRESS=DEFLATE"));
+    let (language, comparator) = (caps.has_str("LANGUAGE"), caps.has_str("I18NLEVEL=2"));
     drop(caps);
     if id {
         optional(session.run_command_and_check_ok(CLIENT_ID))?;
+    }
+    // RFC 5255: the server's alerts and refusals, which Picacho shows as
+    // they come, in the interface's language where it has it.
+    if language {
+        super::imap_extra::set_language(session, crate::i18n::language())?;
+    }
+    // RFC 5255 §4.7: searches compare text as Unicode, without case.
+    if comparator {
+        super::imap_extra::use_unicode_comparator(session)?;
     }
     if deflate && optional(session.run_command_and_check_ok("COMPRESS DEFLATE"))? {
         // Both directions are compressed from the next byte on.
@@ -1135,7 +1167,7 @@ fn starttls(socket: &mut Wire) -> Result<()> {
 /// and Disposition-Notification-To says the sender asks for a read receipt.
 /// Auto-Submitted, X-Autoreply, X-Autorespond and Precedence tell automatic
 /// answers from people's (a follow-up reminder waits on a person's).
-pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE)]";
+pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES)]";
 
 /// Extensions beyond IMAP4rev1 that the app uses where a server has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1246,6 +1278,32 @@ pub(crate) struct Extensions {
     /// RFC 9698: the server says which JMAP server has the same mail
     /// (JMAPACCESS).
     pub(crate) jmapaccess: bool,
+    /// RFC 9738: the most messages one command may name (MESSAGELIMIT=),
+    /// or one COPY or APPEND (SAVELIMIT=).
+    pub(crate) message_limit: Option<u32>,
+    pub(crate) save_limit: Option<u32>,
+    /// RFC 8440: each folder's rights with the listing (LIST-MYRIGHTS).
+    pub(crate) list_myrights: bool,
+    /// RFC 9590: annotations with the listing (LIST-METADATA).
+    pub(crate) list_metadata: bool,
+    /// RFC 8437: signing out without disconnecting (UNAUTHENTICATE).
+    pub(crate) unauthenticate: bool,
+    /// RFC 5957: sorting by the names shown (SORT=DISPLAY).
+    pub(crate) sort_display: bool,
+    /// RFC 5255: replies in the person's language (LANGUAGE), and the
+    /// Unicode comparator for searches (I18NLEVEL=2).
+    pub(crate) language: bool,
+    pub(crate) i18n_comparator: bool,
+    /// RFC 5466: named searches kept on the server (FILTERS).
+    pub(crate) filters: bool,
+    /// RFC 5524: URLFETCH of decoded parts (URLAUTH=BINARY).
+    pub(crate) urlauth_binary: bool,
+    /// RFC 2193: mailboxes on other servers (MAILBOX-REFERRALS).
+    pub(crate) mailbox_referrals: bool,
+    /// RFC 5257: per-message annotations (ANNOTATE-EXPERIMENT-1).
+    pub(crate) annotate: bool,
+    /// RFC 6785: Sieve scripts run on mailboxes' events (IMAPSIEVE=).
+    pub(crate) imapsieve: bool,
 }
 /// Whether the IMAP parser reads STATUS=SIZE replies (Picacho-Patches'
 /// imap-proto 0007). Without it, such a reply ends the session in a way
@@ -1371,6 +1429,24 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         multisearch: caps.has_str("MULTISEARCH"),
         inprogress: caps.has_str("INPROGRESS"),
         jmapaccess: caps.has_str("JMAPACCESS"),
+        message_limit: with("MESSAGELIMIT=")
+            .and_then(|n| n.parse().ok())
+            .filter(|n| *n > 0),
+        save_limit: with("SAVELIMIT=")
+            .or_else(|| with("MESSAGELIMIT="))
+            .and_then(|n| n.parse().ok())
+            .filter(|n| *n > 0),
+        list_myrights: caps.has_str("LIST-MYRIGHTS") && caps.has_str("ACL"),
+        list_metadata: caps.has_str("LIST-METADATA"),
+        unauthenticate: caps.has_str("UNAUTHENTICATE"),
+        sort_display: caps.has_str("SORT=DISPLAY"),
+        language: caps.has_str("LANGUAGE"),
+        i18n_comparator: caps.has_str("I18NLEVEL=2"),
+        filters: caps.has_str("FILTERS"),
+        urlauth_binary: caps.has_str("URLAUTH=BINARY"),
+        mailbox_referrals: caps.has_str("MAILBOX-REFERRALS"),
+        annotate: caps.has_str("ANNOTATE-EXPERIMENT-1"),
+        imapsieve: with("IMAPSIEVE=").is_some(),
     })
 }
 impl Extensions {
@@ -2292,6 +2368,10 @@ pub(crate) fn response_code_meaning(error: &anyhow::Error) -> Option<&'static st
         "READ-ONLY" => t!("sync-imap-that-folder-can-only-be-read"),
         "UIDNOTSTICKY" => t!("sync-imap-this-folder-cant-keep-message-numbers"),
         "BADCHARSET" => t!("sync-imap-the-server-cant-search-for-text"),
+        // RFC 2193: the folder is kept on another server.
+        "REFERRAL" => t!("sync-imap-that-folder-is-kept-on-another"),
+        // RFC 9738.
+        "MESSAGELIMIT" => t!("sync-imap-that-goes-past-one-of-the"),
         _ => return None,
     })
 }
