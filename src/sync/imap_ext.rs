@@ -938,7 +938,7 @@ pub(crate) fn structure(session: &mut ImapSession, uid: u32) -> Result<Vec<Leaf>
     leaves(bs, "", &mut out);
     Ok(out)
 }
-gpu/// `structure` for several messages of the selected mailbox in one FETCH,
+/// `structure` for several messages of the selected mailbox in one FETCH,
 /// by UID. Messages the server didn't describe are left out.
 pub(crate) fn structures(
     session: &mut ImapSession,
