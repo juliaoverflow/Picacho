@@ -11,6 +11,8 @@ same version in `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
 ### Added
 
 - JMAP accounts on Android get new mail pushed through a UnifiedPush

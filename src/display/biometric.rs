@@ -17,6 +17,7 @@ pub enum Biometry {
     FaceId,
     OpticId,
     /// Android's: a fingerprint or the face, whichever the phone has.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     Android,
 }
 

@@ -621,8 +621,17 @@ pub(crate) fn test_model(file: &str) -> PathBuf {
         return cached;
     }
     let url = model.url();
-    let bytes = crate::sync::models::download(&url, model.size, &AtomicU64::new(0))
-        .unwrap_or_else(|e| panic!("couldn't download {url} for the tests: {e:#}"));
+    // A few tries: one dropped connection shouldn't fail the whole run
+    // (CI also keeps `target/test-models` between runs).
+    let mut tries = 0;
+    let bytes = loop {
+        tries += 1;
+        match crate::sync::models::download(&url, model.size, &AtomicU64::new(0)) {
+            Ok(bytes) => break bytes,
+            Err(e) if tries >= 4 => panic!("couldn't download {url} for the tests ({tries} tries): {e:#}"),
+            Err(_) => std::thread::sleep(std::time::Duration::from_secs(2 * tries)),
+        }
+    };
     assert_eq!(
         (bytes.len() as u64, hex(&Sha256::digest(&bytes)).as_str()),
         (model.size, model.sha256),

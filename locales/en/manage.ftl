@@ -807,6 +807,8 @@ manage-openpgp-signed-by = Signed by { $who }
 
 manage-openpgp-signed-by-who-isnt-the-sender = Signed by { $who }, who isn't the sender shown
 
+manage-openpgp-signed-by-unconfirmed-key = Signed by { $who }, with a key that only came in their mail and hasn't been checked
+
 manage-openpgp-signed-by-a-key-you-havent = Signed, by a key you haven't imported
 
 manage-openpgp-the-signature-doesnt-match-the-message = The signature doesn't match: the message may have been changed

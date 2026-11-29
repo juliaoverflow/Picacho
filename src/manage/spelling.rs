@@ -229,7 +229,9 @@ mod mac {
     use objc2_foundation::{NSRange, NSString};
 
     /// NSSpellChecker's shared checker; checking and guessing work from
-    /// any thread (its panel is the main thread's, and isn't used).
+    /// any thread (its panel is the main thread's, and isn't used). Tests
+    /// use a speller of their own (`platform`).
+    #[cfg_attr(test, allow(dead_code))]
     pub struct System;
 
     impl super::Speller for System {

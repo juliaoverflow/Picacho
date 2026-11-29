@@ -851,22 +851,17 @@ mod tests {
             }
             std::fs::write(dir.join("index.txt"), index)?;
             std::fs::write(dir.join("req.der"), der)?;
-            let status = std::process::Command::new("timeout")
-                .args(["30", "openssl", "ocsp", "-index"])
-                .arg(dir.join("index.txt"))
-                .args([
-                    "-rsigner",
-                    &f(&format!("{}.pem", self.signer)),
-                    "-rkey",
-                    &f(&format!("{}.key", self.signer)),
-                ])
-                .args(["-CA", &f("ca.pem"), "-ndays", "1", "-reqin"])
-                .arg(dir.join("req.der"))
-                .arg("-respout")
-                .arg(dir.join("resp.der"))
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()?;
+            let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+            let status = crate::manage::smime::tests::openssl_cli(
+                [
+                    "ocsp".to_owned(), "-index".into(), path("index.txt"),
+                    "-rsigner".into(), f(&format!("{}.pem", self.signer)), "-rkey".into(), f(&format!("{}.key", self.signer)),
+                    "-CA".into(), f("ca.pem"), "-ndays".into(), "1".into(), "-reqin".into(), path("req.der"),
+                    "-respout".into(), path("resp.der"),
+                ],
+                None,
+            )?
+            .status;
             ensure!(status.success(), "openssl ocsp failed");
             let answer = std::fs::read(dir.join("resp.der"))?;
             let _ = std::fs::remove_dir_all(&dir);

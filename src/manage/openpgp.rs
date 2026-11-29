@@ -175,6 +175,11 @@ pub enum Signature {
     /// message says it is from: someone else signed it (a message signed by
     /// one person can be sent on as from another).
     OtherSender(String),
+    /// Made by this key, unchanged, but the key came only in mail (an
+    /// Autocrypt header or gossip) and nobody checked it: anyone can send
+    /// mail as someone with a key of their own in it, so the signature
+    /// says nothing about who sent it.
+    Unconfirmed(String),
     /// Signed by a key that isn't in your keyring.
     UnknownKey,
     /// The signature doesn't match the message: it was changed, or forged.
@@ -189,6 +194,7 @@ impl Signature {
             Self::OtherSender(who) => {
                 t!("manage-openpgp-signed-by-who-isnt-the-sender", who = who)
             }
+            Self::Unconfirmed(who) => t!("manage-openpgp-signed-by-unconfirmed-key", who = who),
             Self::UnknownKey => t!("manage-openpgp-signed-by-a-key-you-havent").into(),
             Self::Bad => t!("manage-openpgp-the-signature-doesnt-match-the-message").into(),
         }
@@ -419,6 +425,20 @@ impl Keyring {
     }
     pub fn secret_keys(&self) -> Vec<SignedSecretKey> {
         self.secret.iter().filter_map(|k| read_secret(k)).collect()
+    }
+    /// The keyring without the public keys only Autocrypt gave that
+    /// nobody checked (see `Signature::Unconfirmed`); `None` when it has
+    /// none of them.
+    pub fn without_unconfirmed(&self) -> Option<Keyring> {
+        let unconfirmed = |fp: &str| self.autocrypt.iter().any(|f| f == fp) && !self.checked(fp);
+        if !self.autocrypt.iter().any(|fp| unconfirmed(fp)) {
+            return None;
+        }
+        let mut confirmed = self.clone();
+        confirmed
+            .public
+            .retain(|armored| read_public(armored).is_none_or(|k| !unconfirmed(&fingerprint(&k))));
+        Some(confirmed)
     }
     /// Everyone's public keys, your own included.
     pub fn public_keys(&self) -> Vec<SignedPublicKey> {
@@ -1115,7 +1135,20 @@ fn check(
 /// message has no OpenPGP protection, can't be decrypted, or has more
 /// layers than `nested::MAX_NESTING`.
 pub fn open(raw: &[u8], ring: &Keyring) -> Option<(Vec<u8>, Verdict)> {
-    nested::open_layers(raw, ring, &mut 0)
+    let (readable, mut verdict) = nested::open_layers(raw, ring, &mut 0)?;
+    // A good signature counts only if it holds without the keys that came
+    // in mail alone and were never checked: a message can carry its own
+    // Autocrypt key for the address it forges.
+    if let Signature::Good(who) = &verdict.signature
+        && let Some(confirmed) = ring.without_unconfirmed()
+        && !matches!(
+            nested::open_layers(raw, &confirmed, &mut 0).map(|(_, v)| v.signature),
+            Some(Signature::Good(_))
+        )
+    {
+        verdict.signature = Signature::Unconfirmed(who.clone());
+    }
+    Some((readable, verdict))
 }
 
 /// One PGP/MIME layer of `open`: the OpenPGP message inside it unwrapped
@@ -2154,6 +2187,33 @@ mod tests {
             1,
             "the signing subkey, not the encryption one"
         );
+    }
+
+    /// A message that brings its own Autocrypt key for the address it
+    /// claims can't vouch for itself: its signature is unconfirmed until
+    /// the key is checked, or a lookup finds the same key.
+    #[test]
+    fn a_key_that_came_only_in_mail_doesnt_make_a_signature_good() {
+        let forger = key("Ana <ana@example.org>", "");
+        let mut forgers = Keyring::default();
+        forgers.import(&forger.to_armored_string(ArmorOptions::default()).unwrap(), "").unwrap();
+        let signed = protect(
+            MESSAGE,
+            "ana@example.org",
+            &[],
+            Protect { sign: true, encrypt: false, ..Default::default() },
+            &forgers,
+        )
+        .unwrap();
+        let mut bos = Keyring::default();
+        let public = armored_public(&forger);
+        assert!(bos.add_autocrypt("ana@example.org", public.as_bytes()).unwrap());
+        let (_, verdict) = open(&signed, &bos).unwrap();
+        assert_eq!(verdict.signature, Signature::Unconfirmed("Ana <ana@example.org>".into()));
+        assert!(!verdict.signature_line().unwrap().1, "not shown as good");
+        // Checked by hand: good.
+        bos.verify(&autocrypt::key_fingerprint(public.as_bytes()).unwrap());
+        assert_eq!(open(&signed, &bos).unwrap().1.signature, Signature::Good("Ana <ana@example.org>".into()));
     }
 
     #[test]
