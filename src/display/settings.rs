@@ -767,6 +767,34 @@ impl MailApp {
                     all_mail,
                 )),
             ))
+            // A phone shows them covering the screen.
+            .when(!self.mobile.on, |d| {
+                use super::item_editors::{ItemAction, ItemOpen};
+                let editors = self
+                    .segmented(
+                        "item-editors-open",
+                        ItemOpen::ALL
+                            .into_iter()
+                            .map(|o| {
+                                (
+                                    o.label().to_owned(),
+                                    Action::Items(ItemAction::SetOpen(o)),
+                                    self.item_editors.open == o,
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    )
+                    .max_w(px(420.));
+                d.child(self.settings_group(
+                    t!("item-editors-group"),
+                    Rows::new().row(self.setting(
+                        t!("item-editors-setting"),
+                        t!("item-editors-setting-caption"),
+                        editors,
+                    )),
+                ))
+            })
             .child(self.settings_group(t!("settings-background"), self.background_settings(cx)))
             // A phone lists About in Settings' own list instead.
             .when(!self.mobile.on, |d| {
@@ -1632,7 +1660,22 @@ impl MailApp {
                             .collect(),
                         ),
                     ),
-                );
+                )
+                // Attachments download when a message is opened, unless
+                // asked for ahead of time with the rest.
+                .when(sync.offline_days != OFFLINE_WHEN_OPENED, |rows| {
+                    rows.row(self.switch_setting(
+                        t!("settings-download-attachments-for-offline"),
+                        t!("settings-download-attachments-for-offline-help"),
+                        format!("offline-attachments-{}", a.id),
+                        sync.offline_attachments,
+                        set(SyncSettings {
+                            offline_attachments: !sync.offline_attachments,
+                            ..sync
+                        }),
+                        cx,
+                    ))
+                });
         }
         sync_rows = sync_rows
             .row(

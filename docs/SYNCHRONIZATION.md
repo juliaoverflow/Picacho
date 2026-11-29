@@ -180,7 +180,24 @@ Each account has its own body-download worker, with account locks released
 between small batches. Only messages inside the account's offline range
 (Settings → "Download for offline reading": one month by default, one year,
 all, or only when opened) download ahead of time; the rest download when
-opened. Download errors retain their account/cause; selecting a stale or
+opened. Attachments don't download ahead of time unless the account's
+"Download attachments too" is on (`SyncSettings::offline_attachments`,
+`Prefetch` in `store.rs`, `prefetch_for` in `backend.rs`):
+
+- IMAP fetches BODYSTRUCTURE for each batch. Mail with attachments (or
+  pictures) has its header and text parts alone fetched (`read_parts_of`,
+  without pictures) and kept as `Mail::partial` with its body; the rest,
+  and encrypted mail, downloads whole. A signature part isn't counted.
+- JMAP and Proton read the text alone (`read_jmap_parts`,
+  `read_proton_parts`) of mail listed with attachments.
+- Gmail's API, Graph and EWS give no text apart from attachments here:
+  mail listed with attachments isn't downloaded ahead of time at all.
+- Opening a `partial` message small enough to keep downloads it whole;
+  offline, the text read before is shown. `Store::missing` and
+  `download_counts` leave out rows already read as far as the account goes.
+- The Summary's shipping mail is read the same way (`read_ahead`).
+
+Download errors retain their account/cause; selecting a stale or
 inaccessible mailbox no longer silently pauses the downloader.
 
 ## Gmail

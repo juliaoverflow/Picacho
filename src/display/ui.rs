@@ -35,6 +35,9 @@ mod attachments_tests;
 #[cfg(test)]
 #[path = "authoring_tests.rs"]
 mod authoring_tests;
+#[cfg(test)]
+#[path = "books_tests.rs"]
+mod books_tests;
 #[path = "calendar.rs"]
 mod calendar;
 #[cfg(test)]
@@ -44,10 +47,17 @@ mod compose_tests;
 mod composer;
 #[path = "contact_panel.rs"]
 mod contact_panel;
+#[path = "item_editors.rs"]
+mod item_editors;
+#[cfg(test)]
+#[path = "item_editors_tests.rs"]
+mod item_editors_tests;
 #[path = "jmap_extras.rs"]
 mod jmap_extras;
 #[path = "motion.rs"]
 pub(crate) mod motion;
+#[path = "multi_input.rs"]
+mod multi_input;
 #[path = "rich_editor.rs"]
 mod rich_editor;
 #[path = "server_extras.rs"]
@@ -1548,6 +1558,9 @@ enum Action {
     Attachments(attachments::LibAction),
     /// The reader's contact panel (`contact_panel.rs`).
     ContactPanel(contact_panel::PanelAction),
+    /// Where the contact, task and event editors are shown
+    /// (`item_editors.rs`).
+    Items(item_editors::ItemAction),
     /// The command palette (`palette.rs`).
     Palette(palette::PaletteAction),
 }
@@ -1999,6 +2012,9 @@ pub struct MailApp {
     library: attachments::Library,
     /// The reader's contact panel (`contact_panel.rs`).
     contact_panel: contact_panel::ContactPanel,
+    /// Where the contact, task and event editors are shown
+    /// (`item_editors.rs`).
+    item_editors: item_editors::ItemEditors,
     /// The command palette (`palette.rs`).
     palette: palette::Palette,
     /// What each account's server says about itself (METADATA).
@@ -2275,33 +2291,33 @@ pub struct MailApp {
     /// for a new one), its form, and the list's filter.
     contact_editing: Option<String>,
     contact_name: Entity<InputState>,
-    contact_emails: Entity<InputState>,
-    contact_phones: Entity<InputState>,
+    contact_emails: multi_input::MultiInput,
+    contact_phones: multi_input::MultiInput,
     contact_org: Entity<InputState>,
     contact_note: Entity<InputState>,
     /// The contact's postal addresses (one a line), birthday and members
     /// (a group's, by name or address).
-    contact_addresses: Entity<InputState>,
+    contact_addresses: multi_input::MultiInput,
     contact_birthday: Entity<InputState>,
     /// The contact's job title, nicknames, web and chat addresses, and
     /// anniversary (RFC 6350 TITLE, NICKNAME, URL/IMPP, ANNIVERSARY).
     contact_title: Entity<InputState>,
-    contact_nicknames: Entity<InputState>,
-    contact_links: Entity<InputState>,
+    contact_nicknames: multi_input::MultiInput,
+    contact_links: multi_input::MultiInput,
     contact_anniversary: Entity<InputState>,
-    contact_members: Entity<InputState>,
+    contact_members: multi_input::MultiInput,
     /// The contact's pronouns, grammatical gender and language (RFC 9554),
     /// social profiles ("service: profile", separated by commas), birth and death
     /// places and date of death (RFC 6474), and contact addresses that
     /// reach them without naming them (CONTACT-URI, RFC 8605).
-    contact_pronouns: Entity<InputState>,
+    contact_pronouns: multi_input::MultiInput,
     contact_gender: Entity<InputState>,
     contact_language: Entity<InputState>,
-    contact_social: Entity<InputState>,
+    contact_social: multi_input::MultiInput,
     contact_birth_place: Entity<InputState>,
     contact_death_place: Entity<InputState>,
     contact_death_date: Entity<InputState>,
-    contact_uris: Entity<InputState>,
+    contact_uris: multi_input::MultiInput,
     contact_filter: Entity<InputState>,
     /// Encryption settings: the passphrase of a key being imported.
     key_passphrase: Entity<InputState>,
@@ -2355,7 +2371,7 @@ pub struct MailApp {
     event_end: Entity<InputState>,
     event_location: Entity<InputState>,
     event_notes: Entity<InputState>,
-    event_guests: Entity<InputState>,
+    event_guests: multi_input::MultiInput,
     /// Calendar and Contacts settings: a name for a new calendar, address
     /// book or task, what the free/busy lookup found, and messages a JMAP
     /// server holds to send later (account id, and what it holds).
@@ -2704,7 +2720,8 @@ impl MailApp {
                 }
             });
         }
-        let cal = calendar_views::CalViews::new(window, cx);
+        let mut cal = calendar_views::CalViews::new(window, cx);
+        cal.load_hidden(&backend.store);
         let library = attachments::Library::new(window, cx);
         subscriptions.push(cx.subscribe(&library.search, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -2712,6 +2729,7 @@ impl MailApp {
             }
         }));
         let contact_panel = contact_panel::ContactPanel::new(&backend.store);
+        let item_editors = item_editors::ItemEditors::new(&backend.store);
         let rename_input = input(t!("ui-folder-name"), false, window, cx);
         subscriptions.push(
             cx.subscribe_in(&rename_input, window, |this, _, event, w, cx| {
@@ -2794,7 +2812,8 @@ impl MailApp {
                 cx.notify();
             }
         }));
-        let event_guests = input(t!("ui-ana-example-com-bo-example-com"), false, window, cx);
+        let event_guests =
+            multi_input::MultiInput::new(t!("multi-input-guest-placeholder"), window, cx);
         let key_check_input = input(t!("ui-their-fingerprint"), false, window, cx);
         let key_lookup = input("name@example.com", false, window, cx);
         let hw_pin = input(t!("security-keys-pin-placeholder"), true, window, cx);
@@ -2812,8 +2831,9 @@ impl MailApp {
             cx,
         );
         let contact_name = input(t!("ui-name"), false, window, cx);
-        let contact_emails = input("name@example.com", false, window, cx);
-        let contact_phones = input(t!("ui-phone-numbers-optional"), false, window, cx);
+        let contact_emails = multi_input::MultiInput::new("name@example.com", window, cx);
+        let contact_phones =
+            multi_input::MultiInput::new(t!("multi-input-phone-placeholder"), window, cx);
         let contact_org = input(t!("ui-organization-optional"), false, window, cx);
         let contact_note = input(t!("ui-note-optional"), false, window, cx);
         let contact_filter = input(t!("ui-find-a-contact"), false, window, cx);
@@ -3592,26 +3612,49 @@ impl MailApp {
             contact_phones,
             contact_org,
             contact_note,
-            contact_addresses: input(t!("ui-street-city-one-a-line-optional"), false, window, cx),
-            contact_birthday: input(t!("ui-1990-01-31-or-01-31"), false, window, cx),
-            contact_title: input(t!("ui-job-title-optional"), false, window, cx),
-            contact_nicknames: input(
-                t!("ui-nicknames-separated-by-commas-optional"),
-                false,
+            contact_addresses: multi_input::MultiInput::new(
+                t!("multi-input-address-placeholder"),
                 window,
                 cx,
             ),
-            contact_links: input(t!("ui-web-pages-and-chat-https-xmpp"), false, window, cx),
+            contact_birthday: input(t!("ui-1990-01-31-or-01-31"), false, window, cx),
+            contact_title: input(t!("ui-job-title-optional"), false, window, cx),
+            contact_nicknames: multi_input::MultiInput::new(
+                t!("multi-input-nickname-placeholder"),
+                window,
+                cx,
+            ),
+            contact_links: multi_input::MultiInput::new(
+                t!("multi-input-link-placeholder"),
+                window,
+                cx,
+            ),
             contact_anniversary: input(t!("ui-2010-06-12-or-06-12"), false, window, cx),
-            contact_members: input(t!("ui-for-a-group-its-people-by"), false, window, cx),
-            contact_pronouns: input(t!("contacts-pronouns-placeholder"), false, window, cx),
+            contact_members: multi_input::MultiInput::new(
+                t!("multi-input-member-placeholder"),
+                window,
+                cx,
+            ),
+            contact_pronouns: multi_input::MultiInput::new(
+                t!("multi-input-pronouns-placeholder"),
+                window,
+                cx,
+            ),
             contact_gender: input(t!("contacts-gender-placeholder"), false, window, cx),
             contact_language: input(t!("contacts-language-placeholder"), false, window, cx),
-            contact_social: input(t!("contacts-social-placeholder"), false, window, cx),
+            contact_social: multi_input::MultiInput::new(
+                t!("multi-input-profile-placeholder"),
+                window,
+                cx,
+            ),
             contact_birth_place: input(t!("contacts-optional"), false, window, cx),
             contact_death_place: input(t!("contacts-optional"), false, window, cx),
             contact_death_date: input(t!("ui-2010-06-12-or-06-12"), false, window, cx),
-            contact_uris: input(t!("contacts-contact-uris-placeholder"), false, window, cx),
+            contact_uris: multi_input::MultiInput::new(
+                t!("multi-input-contact-form-placeholder"),
+                window,
+                cx,
+            ),
             contact_filter,
             key_passphrase,
             key_error: None,
@@ -3723,6 +3766,7 @@ impl MailApp {
             cal,
             library,
             contact_panel,
+            item_editors,
             server_notes: HashMap::new(),
             jmap_shared: HashMap::new(),
             shared_looking: HashSet::new(),
@@ -4475,11 +4519,17 @@ impl MailApp {
         let forwarding = self.forwarding.clone();
         let all_mail = self.shows_all_mail();
         let now = chrono::Utc::now().timestamp();
-        let offline: Vec<(String, i64)> = self
+        let offline: Vec<(String, i64, crate::manage::store::Prefetch)> = self
             .accounts
             .iter()
             .filter(|a| a.provider != Provider::Pop3)
-            .filter_map(|a| Some((a.id.clone(), a.sync.offline_since(now)?)))
+            .filter_map(|a| {
+                Some((
+                    a.id.clone(),
+                    a.sync.offline_since(now)?,
+                    crate::manage::backend::prefetch_for(a),
+                ))
+            })
             .collect();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -9827,6 +9877,7 @@ impl MailApp {
             Action::Workspaces(action) => self.workspace_action(action, w, cx),
             Action::Attachments(action) => self.library_action(action, w, cx),
             Action::ContactPanel(action) => self.panel_action(action, w, cx),
+            Action::Items(action) => self.item_action(action, w, cx),
             Action::Categories(action) => self.cat_action(action, w, cx),
             Action::Tools(action) => self.tool_action(action, w, cx),
             Action::Keys(action) => self.key_action(action, cx),
@@ -14007,6 +14058,7 @@ impl Render for MailApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_reveal(window, cx);
         self.apply_pending_place(window, cx);
+        self.sync_item_editors(window, cx);
         self.apply_pending_new_alias(window, cx);
         self.apply_pending_listed(cx);
         self.sort_in_background(cx);
@@ -14181,8 +14233,14 @@ impl MailApp {
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ComposerDrag>, w, cx| {
                 this.drag_composer(e, w, cx)
             }))
+            .on_drag_move(
+                cx.listener(|this, e: &DragMoveEvent<item_editors::ItemDrag>, w, cx| {
+                    this.drag_item(e, w, cx)
+                }),
+            )
             .when(!self.onboarding, |d| {
                 d.children(self.composer_layer(window, cx))
+                    .children(self.item_editor_layer(window, cx))
             })
             .children(self.notice_toast(window, cx))
             .when(self.modal.is_some(), |d| d.child(self.modal(window, cx)))
@@ -16309,6 +16367,7 @@ mod tests {
             refresh_minutes: 15,
             notify: false,
             offline_days: 365,
+            offline_attachments: true,
             proton_events_seconds: 60,
             proton_push: true,
             subscribed_only: true,

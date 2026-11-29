@@ -1226,6 +1226,12 @@ pub struct BookLimits {
     /// Where the book takes new cards it names itself (RFC 5995).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub add_member: String,
+    /// Its name (`displayname`), for choosing it and showing what's in it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Whether this account may add to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writable: bool,
 }
 impl Server {
     /// The limits of the book `href` is in (a card's href, or a book's),
@@ -1276,6 +1282,8 @@ fn book_limits(b: &dav::Collection) -> BookLimits {
             .as_ref()
             .map(|u| u.to_string())
             .unwrap_or_default(),
+        name: b.name.clone(),
+        writable: b.writable,
     }
 }
 
@@ -1796,19 +1804,11 @@ mod tests {
         };
         // A card in the small, vCard-4-only book is held to its limits,
         // though new ones go to the big one.
+        // (Each book's name and whether it's writable come along too.)
         let small = srv.limits_for(&format!("{base}/ab/small/x.vcf"));
-        assert_eq!(
-            small,
-            BookLimits {
-                vcard4: true,
-                max_size: 200,
-                ..Default::default()
-            }
-        );
-        assert_eq!(
-            srv.limits_for(&format!("{base}/ab/big/y.vcf")),
-            BookLimits::default()
-        );
+        assert_eq!((small.vcard4, small.max_size), (true, 200));
+        let big = srv.limits_for(&format!("{base}/ab/big/y.vcf"));
+        assert_eq!((big.vcard4, big.max_size), (false, 0));
         let big = Card {
             uid: "x".into(),
             name: "X".into(),

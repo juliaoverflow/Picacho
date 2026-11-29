@@ -256,7 +256,8 @@ impl Server {
             "to": [{ "name": null, "email": "qa@example.com" }],
             "messageId": [format!("{}@example.com", m.id)],
             "preview": "Hello from the local JMAP fixture.",
-            "hasAttachment": false,
+            // A subject saying so stands for mail carrying a file.
+            "hasAttachment": m.subject.starts_with("With attachment"),
             "header:List-Unsubscribe:asURLs": ["https://example.com/unsubscribe"],
             "header:List-Unsubscribe-Post:asText": "List-Unsubscribe=One-Click",
         })
@@ -494,11 +495,26 @@ impl Server {
                     }
                 }
                 let wanted = ids_of(args);
+                let text_too = args["fetchTextBodyValues"] == true;
                 let list: Vec<Value> = self
                     .emails
                     .iter()
                     .filter(|m| wanted.as_ref().is_none_or(|w| w.contains(&m.id)))
-                    .map(|m| Self::email_json(&self.blobs, m))
+                    .map(|m| {
+                        let mut e = Self::email_json(&self.blobs, m);
+                        // Its text, and its attachment as a blob of its own.
+                        if text_too {
+                            e["textBody"] = json!([{ "partId": "1", "type": "text/plain" }]);
+                            e["htmlBody"] = json!([]);
+                            e["bodyValues"] = json!({ "1": { "value": format!("Text of {}", m.id) } });
+                            e["attachments"] = if e["hasAttachment"] == true {
+                                json!([{ "blobId": format!("{}-file", m.blob), "name": "invoice.pdf", "size": 14, "type": "application/pdf" }])
+                            } else {
+                                json!([])
+                            };
+                        }
+                        e
+                    })
                     .collect();
                 vec![(
                     name.into(),
@@ -4470,4 +4486,74 @@ fn jmap_push_subscriptions_are_made_verified_and_heard() -> Result<()> {
     b.jmap_push_registration_failed(&next)?;
     assert_ne!(b.jmap_push_token(&a.id)?, next);
     Ok(())
+}
+
+/// Attachments don't download ahead of time unless asked for: mail the
+/// server lists with attachments has its text alone read (Email/get with
+/// body values), the rest downloads whole, and none of its blobs is
+/// fetched until it is opened.
+#[test]
+fn jmap_background_downloads_leave_attachments_until_opened() -> Result<()> {
+    let (cert, tls) = tls_fixture()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let server = Arc::new(Mutex::new(Server {
+        port,
+        state: 1,
+        ..Default::default()
+    }));
+    {
+        let mut s = server.lock().unwrap();
+        for (n, subject) in [(1, "With attachment: invoice"), (2, "Lunch")] {
+            let blob = format!("B-A{n}");
+            s.blobs.insert(blob.clone(), MESSAGE.to_vec());
+            s.emails.push(Message {
+                id: format!("A{n}"),
+                blob,
+                mailboxes: vec!["i".into()],
+                keywords: vec![],
+                subject: subject.into(),
+                received: format!("2026-10-2{n}T10:00:00Z"),
+            });
+        }
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread = {
+        let (server, stop) = (server.clone(), stop.clone());
+        std::thread::spawn(move || serve(listener, tls, server, stop))
+    };
+    let result = (|| -> Result<()> {
+        let (b, mut a, path) = backend(&cert)?;
+        let _cleanup = Cleanup(path);
+        a.provider = Provider::Jmap;
+        a.incoming_port = port;
+        a.sync.offline_days = 0;
+        b.check_jmap(&a, &b.test_secret.clone().unwrap())?;
+        b.store.save_account(&a)?;
+        let inbox = b.sync(&a, Folder::Inbox, 50)?;
+        let invoice = inbox.iter().find(|m| m.has_attachments).unwrap().clone();
+        let lunch = inbox.iter().find(|m| !m.has_attachments).unwrap().clone();
+        assert_eq!(b.download_batch(&a, 10)?, 2);
+        assert_eq!(b.download_batch(&a, 10)?, 0, "nothing is read again");
+        let kept = b.store.message(&invoice.id)?.unwrap();
+        assert!(kept.partial);
+        assert_eq!(kept.body.as_deref(), Some("Text of A1"));
+        assert_eq!(kept.attachments()[0].name, "invoice.pdf");
+        assert!(b.store.raw(&invoice.id)?.is_none());
+        assert!(b.store.raw(&lunch.id)?.is_some());
+        assert_eq!(
+            server.lock().unwrap().downloads,
+            ["B-A2"],
+            "only the one without"
+        );
+        // Opened, it downloads whole.
+        let opened = b.read(&a, &kept)?;
+        assert!(!opened.partial);
+        assert!(b.store.raw(&invoice.id)?.is_some());
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    thread.join().unwrap();
+    result
 }

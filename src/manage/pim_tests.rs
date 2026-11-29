@@ -356,3 +356,89 @@ fn contacts_of_several_sources_are_read_together_and_changed_where_they_are() ->
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+#[test]
+fn a_new_contact_goes_to_the_address_book_chosen() -> Result<()> {
+    let (b, path) = backend()?;
+    let (port, dav) = crate::sync::dav::test_server(1, |method, _, _| match method {
+        "PUT" => ("201 Created", String::new()),
+        _ => ("404 Not Found", String::new()),
+    });
+    let base = format!("http://127.0.0.1:{port}");
+    let (home, work) = (format!("{base}/card/home/"), format!("{base}/card/work/"));
+    let book = |name: &str, writable: bool| crate::sync::carddav::BookLimits {
+        name: name.into(),
+        writable,
+        ..Default::default()
+    };
+    b.store.set_preference(
+        "contacts_server",
+        &serde_json::to_string(&crate::sync::carddav::Server {
+            url: base.clone(),
+            user: "ana".into(),
+            book: home.clone(),
+            books: [
+                (home.clone(), book("Personal", true)),
+                (work.clone(), book("Work", true)),
+                (format!("{base}/card/shared/"), book("Shared", false)),
+            ]
+            .into(),
+            ..Default::default()
+        })?,
+    )?;
+    let card = |uid: &str, href: String| Card {
+        uid: uid.into(),
+        name: uid.into(),
+        href,
+        ..Default::default()
+    };
+    b.store.set_preference(
+        "contacts",
+        &serde_json::to_string(&[
+            card("Bo", format!("{home}bo.vcf")),
+            card("Cy", format!("{work}cy.vcf")),
+        ])?,
+    )?;
+    // Each book, by name, and where new contacts go unless told.
+    let books = b.address_book_list();
+    let names: Vec<(&str, bool)> = books
+        .iter()
+        .map(|b| (b.name.as_str(), b.writable))
+        .collect();
+    assert_eq!(
+        names,
+        [("Personal", true), ("Shared", false), ("Work", true)]
+    );
+    assert_eq!(b.default_address_book(), (String::new(), home.clone()));
+    // Each card's book, by where it's kept.
+    let of = |uid: &str| {
+        let (source, card) = b
+            .contacts_by_source(|_| true)
+            .into_iter()
+            .find(|(_, c)| c.uid == uid)
+            .unwrap();
+        Backend::book_of(&books, &source, &card).map(|b| b.name.clone())
+    };
+    assert_eq!(of("Bo").as_deref(), Some("Personal"));
+    assert_eq!(of("Cy").as_deref(), Some("Work"));
+    // Saved in Work rather than Personal.
+    let di = b.save_contact_in(
+        Card {
+            name: "Di".into(),
+            emails: vec!["di@example.org".into()],
+            ..Default::default()
+        },
+        "",
+        &work,
+    )?;
+    assert!(di.href.starts_with(&work), "{}", di.href);
+    let seen = dav.join().unwrap();
+    assert!(
+        seen[0].0 == "PUT" && seen[0].1.starts_with("/card/work/"),
+        "{seen:?}"
+    );
+    assert_eq!(of(&di.uid).as_deref(), Some("Work"));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

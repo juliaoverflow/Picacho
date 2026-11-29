@@ -496,7 +496,10 @@ impl Backend {
         since: i64,
     ) -> Result<usize> {
         let mut stored = 0;
-        for m in self.store.missing(&a.id, MAX_MESSAGE, max.min(20), since)? {
+        for m in self
+            .store
+            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch_for(a))?
+        {
             if stored > 0 && self.someone_waiting(&a.id) {
                 break;
             }

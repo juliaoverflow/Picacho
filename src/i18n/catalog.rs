@@ -83,6 +83,10 @@ const EN: &[(&str, &str)] = &[
         include_str!("../../locales/en/inbox-control.ftl"),
     ),
     (
+        "item-editors.ftl",
+        include_str!("../../locales/en/item-editors.ftl"),
+    ),
+    (
         "jmap-extras.ftl",
         include_str!("../../locales/en/jmap-extras.ftl"),
     ),
@@ -103,6 +107,10 @@ const EN: &[(&str, &str)] = &[
     ),
     ("mobile.ftl", include_str!("../../locales/en/mobile.ftl")),
     ("motion.ftl", include_str!("../../locales/en/motion.ftl")),
+    (
+        "multi-input.ftl",
+        include_str!("../../locales/en/multi-input.ftl"),
+    ),
     ("notify.ftl", include_str!("../../locales/en/notify.ftl")),
     (
         "open-with.ftl",

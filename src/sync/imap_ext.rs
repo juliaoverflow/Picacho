@@ -938,6 +938,74 @@ pub(crate) fn structure(session: &mut ImapSession, uid: u32) -> Result<Vec<Leaf>
     leaves(bs, "", &mut out);
     Ok(out)
 }
+gpu/// `structure` for several messages of the selected mailbox in one FETCH,
+/// by UID. Messages the server didn't describe are left out.
+pub(crate) fn structures(
+    session: &mut ImapSession,
+    uids: &[u32],
+) -> Result<std::collections::HashMap<u32, Vec<Leaf>>> {
+    let set = uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let fetched = session.uid_fetch(set, "(UID BODYSTRUCTURE)")?;
+    let mut out = std::collections::HashMap::new();
+    for f in fetched.iter() {
+        let (Some(uid), Some(bs)) = (f.uid, f.bodystructure()) else {
+            continue;
+        };
+        if !uids.contains(&uid) {
+            continue;
+        }
+        let mut list = Vec::new();
+        leaves(bs, "", &mut list);
+        out.insert(uid, list);
+    }
+    Ok(out)
+}
+impl Leaf {
+    /// Whether this part is what a message says (its text or HTML) rather
+    /// than something it carries.
+    pub(crate) fn is_text(&self) -> bool {
+        !self.attachment && self.filename.is_none() && self.mime.starts_with("text/")
+    }
+    /// A signature's own part (`signature_part`).
+    pub(crate) fn is_signature(&self) -> bool {
+        signature_part(&self.mime)
+    }
+    /// An encryption's own part (`encrypted_part`).
+    pub(crate) fn is_encrypted(&self) -> bool {
+        encrypted_part(&self.mime, self.filename.as_deref())
+    }
+}
+/// Whether a part of this type is a signature (OpenPGP or S/MIME), which
+/// comes with the message rather than being an attachment of its own.
+pub(crate) fn signature_part(mime: &str) -> bool {
+    matches!(
+        mime.to_ascii_lowercase().as_str(),
+        "application/pgp-signature"
+            | "application/pkcs7-signature"
+            | "application/x-pkcs7-signature"
+    )
+}
+/// Whether a part of this type and name is encrypted mail's own (OpenPGP's
+/// or S/MIME's), whose text can't be read apart from the rest.
+pub(crate) fn encrypted_part(mime: &str, filename: Option<&str>) -> bool {
+    let mime = mime.to_ascii_lowercase();
+    matches!(
+        mime.as_str(),
+        "application/pgp-encrypted" | "application/pkcs7-mime" | "application/x-pkcs7-mime"
+    ) || (mime == "application/octet-stream"
+        && filename.is_some_and(|n| n.eq_ignore_ascii_case("encrypted.asc")))
+}
+/// Whether a message of these parts carries attachments (or pictures)
+/// besides its text and signature: its text then downloads apart from them
+/// ahead of time. Encrypted mail is read whole, as its text is inside.
+pub(crate) fn carries_files(leaves: &[Leaf]) -> bool {
+    !leaves.iter().any(Leaf::is_encrypted)
+        && leaves.iter().any(|l| !l.is_text() && !l.is_signature())
+}
 fn leaves(bs: &imap_proto::BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>) {
     use imap_proto::BodyStructure as B;
     let section = |i: usize| {

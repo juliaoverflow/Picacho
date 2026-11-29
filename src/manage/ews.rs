@@ -455,7 +455,9 @@ impl Backend {
     }
 
     pub(super) fn download_batch_ews(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
-        let missing = self.store.missing(&a.id, MAX_MESSAGE, max.min(20), since)?;
+        let missing =
+            self.store
+                .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch_for(a))?;
         if missing.is_empty() {
             return Ok(0);
         }

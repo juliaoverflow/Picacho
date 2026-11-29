@@ -45,10 +45,11 @@ pub struct TaskDraft {
 }
 
 impl TaskDraft {
-    /// Tags as typed: separated by commas, `#` before each allowed.
-    pub fn tags_from(text: &str) -> Vec<String> {
+    /// Tags as typed, a field each: without a `#` before them, each once
+    /// (whatever its case).
+    pub fn tags_from_each(tags: impl IntoIterator<Item = String>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for t in text.split([',', ';']) {
+        for t in tags {
             let t = t.trim().trim_start_matches('#').trim();
             if !t.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(t)) {
                 out.push(t.to_owned());

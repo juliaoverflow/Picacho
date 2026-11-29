@@ -279,10 +279,14 @@ impl MailApp {
     }
     /// Every time an event of the workspace's calendars happens between
     /// `from` and `to`.
+    /// Calendars hidden in the Calendar view are left out.
     pub(super) fn workspace_agenda(&self, from: i64, to: i64) -> Vec<Event> {
+        let hidden = &self.cal.hidden;
         match self.workspace().filter(|w| w.calendars.is_some()) {
-            Some(w) => self.backend.agenda_in(from, to, |c| w.shows_calendar(c)),
-            None => self.backend.agenda(from, to),
+            Some(w) => self
+                .backend
+                .agenda_in(from, to, |c| w.shows_calendar(c) && !hidden.contains(c)),
+            None => self.backend.agenda_in(from, to, |c| !hidden.contains(c)),
         }
     }
     /// The workspace's address books' cards.

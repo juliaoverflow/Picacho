@@ -1,6 +1,8 @@
 //! Calendars in Picacho: an invitation's card in the reader (Accept, Maybe,
 //! Decline), and Settings → Calendar: the CalDAV server, its calendars, the
 //! coming events, and adding and editing events.
+use super::item_editors::{ItemForm, ItemMark};
+use super::multi_input::MultiField;
 use super::*;
 use crate::sync::ical::{self, Event, PartStat};
 
@@ -788,6 +790,12 @@ impl MailApp {
             Action::EventRepeat(r) => self.event_repeat = r,
             Action::EventAlarm(a) => self.event_alarm = a,
             Action::NewEvent => {
+                // Where new events go, unless another is chosen.
+                self.item_editors.event_calendar = self
+                    .backend
+                    .default_calendar()
+                    .map(|c| c.href)
+                    .unwrap_or_default();
                 self.event_alarm = None;
                 self.free_busy = None;
                 self.event_occurrence = None;
@@ -800,17 +808,7 @@ impl MailApp {
                 let end = (chrono::Local::now() + chrono::Duration::hours(2))
                     .format("%Y-%m-%d %H:00")
                     .to_string();
-                self.edit_event(
-                    String::new(),
-                    String::new(),
-                    "",
-                    &start,
-                    &end,
-                    "",
-                    "",
-                    w,
-                    cx,
-                );
+                self.edit_event(String::new(), vec![], "", &start, &end, "", "", w, cx);
             }
             Action::EditEvent(uid, occurrence) => {
                 let Some(s) = self
@@ -821,6 +819,8 @@ impl MailApp {
                 else {
                     return;
                 };
+                // In its calendar, unless moved to another.
+                self.item_editors.event_calendar = s.calendar.clone();
                 self.event_repeat = Repeat::of(&s.event.recurrence);
                 self.event_alarm = s.event.alarms.first().copied();
                 self.free_busy = None;
@@ -843,12 +843,7 @@ impl MailApp {
                 };
                 self.event_zone
                     .update(cx, |i, cx| i.set_text(zone_text, w, cx));
-                let guests = e
-                    .attendees
-                    .iter()
-                    .map(|g| g.email.clone())
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let guests = e.attendees.iter().map(|g| g.email.clone()).collect();
                 self.edit_event(
                     uid,
                     guests,
@@ -996,9 +991,11 @@ impl MailApp {
                     event.exdates.clear();
                 }
                 // Guests: invited by mail, from the account they're organized from.
-                let guests: Vec<String> = value(&self.event_guests, cx)
-                    .split([',', ';', '\n'])
-                    .map(|g| g.trim().to_owned())
+                // A guest a field.
+                let guests: Vec<String> = self
+                    .event_guests
+                    .values(cx)
+                    .into_iter()
                     .filter(|g| g.contains('@'))
                     .collect();
                 let organizer = self.organizer_account(&event);
@@ -1034,8 +1031,11 @@ impl MailApp {
                 } else {
                     event.attendees.clear();
                 }
+                let calendar = self.item_editors.event_calendar.clone();
                 self.calendar_run(cx, move |b| {
-                    let saved = b.save_event(event, None)?;
+                    // In the calendar chosen: moved there if it was in another.
+                    let calendar = (!calendar.is_empty()).then_some(calendar.as_str());
+                    let saved = b.save_event(event, calendar)?;
                     match organizer.filter(|_| invite) {
                         Some(a) => {
                             let n = b.send_invitations(&a, &saved.event.uid)?;
@@ -1322,10 +1322,8 @@ impl MailApp {
             Action::CheckFreeBusy => {
                 let guests: Vec<String> = self
                     .event_guests
-                    .read(cx)
-                    .value()
-                    .split([',', ';'])
-                    .map(|g| g.trim().to_owned())
+                    .values(cx)
+                    .into_iter()
                     .filter(|g| g.contains('@'))
                     .collect();
                 let around = self
@@ -1892,7 +1890,7 @@ impl MailApp {
     fn edit_event(
         &mut self,
         uid: String,
-        guests: String,
+        guests: Vec<String>,
         title: &str,
         start: &str,
         end: &str,
@@ -1907,10 +1905,10 @@ impl MailApp {
             (&self.event_end, end),
             (&self.event_location, location),
             (&self.event_notes, notes),
-            (&self.event_guests, guests.as_str()),
         ] {
             input.update(cx, |i, cx| i.set_text(text.to_owned(), w, cx));
         }
+        self.event_guests.set_values(guests, w, cx);
         self.calendar_error = None;
         self.event_editing = Some(uid);
     }
@@ -2144,7 +2142,7 @@ impl MailApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(text.to_owned())
         };
-        let Some(server) = self.backend.primary_calendar_server() else {
+        if self.backend.primary_calendar_server().is_none() {
             return div()
                 .w_full()
                 .flex()
@@ -2170,7 +2168,7 @@ impl MailApp {
                 )
                 .child(self.calendar_settings_page(cx))
                 .into_any_element();
-        };
+        }
         if self.cal.manage {
             return div()
                 .w_full()
@@ -2195,7 +2193,6 @@ impl MailApp {
                 .child(self.calendar_settings_page(cx))
                 .into_any_element();
         }
-        let over_jmap = !server.jmap_account.is_empty();
         let can_add = self.backend.default_calendar().is_some() && self.event_editing.is_none();
         div()
             .w_full()
@@ -2203,7 +2200,7 @@ impl MailApp {
             .flex_col()
             .gap_5()
             .child(self.calendar_toolbar(can_add, cx))
-            .children(self.event_editor(over_jmap, cx))
+            .children(self.calendar_filter_row(cx))
             .child(
                 self.calendar_grid(cx)
                     .unwrap_or_else(|| self.calendar_agenda(cx)),
@@ -2211,11 +2208,16 @@ impl MailApp {
             .into_any_element()
     }
 
-    /// The event being added or edited, in a card above the calendar.
-    fn event_editor(&self, over_jmap: bool, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The event being added or edited, for its frame (`item_editors.rs`)
+    /// to show.
+    pub(super) fn event_editor(&self, cx: &Context<Self>) -> Option<ItemForm> {
         let c = self.colors();
         let busy = self.calendar_busy;
         let uid = self.event_editing.as_ref()?;
+        let over_jmap = self
+            .backend
+            .primary_calendar_server()
+            .is_some_and(|s| !s.jmap_account.is_empty());
         let label = |text: &'static str| {
             div()
                 .text_size(c.ts(12.))
@@ -2232,299 +2234,272 @@ impl MailApp {
                 )),
             )
         };
-        Some(
-            div()
-                .id("event-editor")
-                .role(Role::Form)
-                .aria_label(if uid.is_empty() {
-                    t!("calendar-new-event")
-                } else {
-                    t!("calendar-edit-event")
-                })
-                .debug_selector(|| "event-editor".into())
-                .p_5()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(rgb(c.border))
-                .bg(rgb(c.raised))
-                .shadow_md()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .max_w(px(640.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(c.ts(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(if uid.is_empty() {
-                                    t!("calendar-new-event-2")
-                                } else {
-                                    t!("calendar-edit-event-2")
-                                }),
-                        )
-                        .child(self.icon_action(
-                            "event-editor-close",
-                            t!("calendar-cancel"),
-                            "close",
-                            Action::CancelEventEdit,
+        let title = if uid.is_empty() {
+            t!("calendar-new-event-2")
+        } else {
+            t!("calendar-edit-event-2")
+        };
+        let fields = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(labelled(
+                t!("calendar-title"),
+                "event-title",
+                &self.event_title,
+            ))
+            .children(self.event_calendar_choice(cx))
+            .child(labelled(
+                t!("calendar-starts-2026-11-24-10-00"),
+                "event-start",
+                &self.event_start,
+            ))
+            .children(self.when_hint(
+                "event-start",
+                &self.event_start.read(cx).value(),
+                find_zone(&self.event_zone.read(cx).value()),
+            ))
+            .child(labelled(
+                t!("calendar-ends-empty-an-hour-later"),
+                "event-end",
+                &self.event_end,
+            ))
+            .children(self.when_hint(
+                "event-end",
+                &self.event_end.read(cx).value(),
+                find_zone(&self.event_zone.read(cx).value()),
+            ))
+            .child(labelled(
+                t!("calendar-time-zone-the-times-above-are"),
+                "event-zone",
+                &self.event_zone,
+            ))
+            .children(self.zone_note(cx))
+            .child(labelled(
+                t!("calendar-where"),
+                "event-location",
+                &self.event_location,
+            ))
+            .child(labelled(
+                t!("calendar-notes"),
+                "event-notes",
+                &self.event_notes,
+            ))
+            .child(self.multi_field(
+                MultiField::EventGuests,
+                t!("calendar-guests-invited-by-mail"),
+                busy,
+                cx,
+            ))
+            .children(self.undelivered_guests(uid, cx))
+            .children(self.event_attachments(uid, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.button(
+                        "event-free-busy",
+                        t!("calendar-when-are-they-free"),
+                        "calendar",
+                        Action::CheckFreeBusy,
+                        false,
+                        cx,
+                    ))
+                    .children(self.free_busy.clone().map(|text| {
+                        div()
+                            .id("event-free-busy-result")
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(c.ts(11.5))
+                            .text_color(rgb(c.muted))
+                            .child(text)
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(c.ts(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(c.muted))
+                            .child(t!("calendar-remind-me")),
+                    )
+                    .child(
+                        self.segmented(
+                            "event-alarm",
+                            [
+                                (t!("calendar-never"), None),
+                                (t!("calendar-10-minutes-before"), Some(600)),
+                                (t!("calendar-an-hour-before"), Some(3600)),
+                                (t!("calendar-a-day-before"), Some(86_400)),
+                            ]
+                            .into_iter()
+                            .map(|(label, a)| {
+                                (
+                                    label.to_owned(),
+                                    Action::EventAlarm(a),
+                                    self.event_alarm == a,
+                                )
+                            })
+                            .collect(),
                             cx,
-                        )),
-                )
-                .child(labelled(
-                    t!("calendar-title"),
-                    "event-title",
-                    &self.event_title,
-                ))
-                .child(labelled(
-                    t!("calendar-starts-2026-11-24-10-00"),
-                    "event-start",
-                    &self.event_start,
-                ))
-                .children(self.when_hint(
-                    "event-start",
-                    &self.event_start.read(cx).value(),
-                    find_zone(&self.event_zone.read(cx).value()),
-                ))
-                .child(labelled(
-                    t!("calendar-ends-empty-an-hour-later"),
-                    "event-end",
-                    &self.event_end,
-                ))
-                .children(self.when_hint(
-                    "event-end",
-                    &self.event_end.read(cx).value(),
-                    find_zone(&self.event_zone.read(cx).value()),
-                ))
-                .child(labelled(
-                    t!("calendar-time-zone-the-times-above-are"),
-                    "event-zone",
-                    &self.event_zone,
-                ))
-                .children(self.zone_note(cx))
-                .child(labelled(
-                    t!("calendar-where"),
-                    "event-location",
-                    &self.event_location,
-                ))
-                .child(labelled(
-                    t!("calendar-notes"),
-                    "event-notes",
-                    &self.event_notes,
-                ))
-                .child(labelled(
-                    t!("calendar-guests-invited-by-mail-separated-by"),
-                    "event-guests",
-                    &self.event_guests,
-                ))
-                .children(self.undelivered_guests(uid, cx))
-                .children(self.event_attachments(uid, cx))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(self.button(
-                            "event-free-busy",
-                            t!("calendar-when-are-they-free"),
-                            "calendar",
-                            Action::CheckFreeBusy,
-                            false,
-                            cx,
-                        ))
-                        .children(self.free_busy.clone().map(|text| {
-                            div()
-                                .id("event-free-busy-result")
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(c.ts(11.5))
-                                .text_color(rgb(c.muted))
-                                .child(text)
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(c.ts(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(c.muted))
-                                .child(t!("calendar-remind-me")),
-                        )
-                        .child(
-                            self.segmented(
-                                "event-alarm",
-                                [
-                                    (t!("calendar-never"), None),
-                                    (t!("calendar-10-minutes-before"), Some(600)),
-                                    (t!("calendar-an-hour-before"), Some(3600)),
-                                    (t!("calendar-a-day-before"), Some(86_400)),
-                                ]
-                                .into_iter()
-                                .map(|(label, a)| {
-                                    (
-                                        label.to_owned(),
-                                        Action::EventAlarm(a),
-                                        self.event_alarm == a,
-                                    )
-                                })
-                                .collect(),
-                                cx,
-                            ),
                         ),
-                )
-                .when(
-                    self.event_occurrence.is_some() && self.event_repeat != Repeat::Never,
-                    |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_size(c.ts(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(c.muted))
-                                        .child(t!("calendar-this-event-repeats-change")),
-                                )
-                                .child(self.segmented(
-                                    "event-scope",
-                                    vec![
-                                        (
-                                            t!("calendar-only-this-one").into(),
-                                            Action::EventScope(false),
-                                            !self.event_all_repeats,
-                                        ),
-                                        (
-                                            t!("calendar-every-repeat").into(),
-                                            Action::EventScope(true),
-                                            self.event_all_repeats,
-                                        ),
-                                    ],
-                                    cx,
-                                )),
-                        )
-                    },
-                )
-                .when(
-                    self.event_occurrence.is_none()
-                        || self.event_all_repeats
-                        || self.event_repeat == Repeat::Never,
-                    |d| {
-                        let mut choices = vec![
-                            (t!("calendar-never").to_owned(), Repeat::Never),
-                            (t!("calendar-daily").to_owned(), Repeat::Daily),
-                            (t!("calendar-weekly").to_owned(), Repeat::Weekly),
-                            (t!("calendar-monthly").to_owned(), Repeat::Monthly),
-                            (t!("calendar-yearly").to_owned(), Repeat::Yearly),
-                        ];
-                        if let Repeat::Kept(rule) = &self.event_repeat {
-                            let text = ical::Rule::parse(rule)
-                                .map(|r| r.describe())
-                                .unwrap_or_else(|| t!("calendar-as-it-was").into());
-                            choices.push((text, self.event_repeat.clone()));
-                        }
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_size(c.ts(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(c.muted))
-                                        .child(t!("calendar-repeats")),
-                                )
-                                .child(
-                                    self.segmented(
-                                        "event-repeat",
-                                        choices
-                                            .into_iter()
-                                            .map(|(label, r)| {
-                                                let on = self.event_repeat == r;
-                                                (label, Action::EventRepeat(r), on)
-                                            })
-                                            .collect(),
-                                        cx,
-                                    ),
-                                )
-                                .child(self.custom_repeat_form(cx)),
-                        )
-                    },
-                )
-                .child(
-                    div()
-                        .pt_3()
-                        .border_t_1()
-                        .border_color(rgb(c.border))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .when(!uid.is_empty(), |d| {
-                            d.child(
-                                self.button(
-                                    "event-delete",
-                                    t!("calendar-delete"),
-                                    "trash",
-                                    Self::ask(
-                                        t!("calendar-delete-event-title"),
-                                        t!(
-                                            "calendar-delete-event-body",
-                                            name = Self::named(&Self::value(&self.event_title, cx))
-                                        ),
-                                        t!("calendar-delete"),
-                                        Action::DeleteEvent(uid.clone()),
-                                    ),
-                                    false,
-                                    cx,
-                                )
-                                .text_color(rgb(c.danger)),
+                    ),
+            )
+            .when(
+                self.event_occurrence.is_some() && self.event_repeat != Repeat::Never,
+                |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(c.ts(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(c.muted))
+                                    .child(t!("calendar-this-event-repeats-change")),
                             )
-                        })
-                        // Kept by the calendar server (RFC 8607), on
-                        // CalDAV; the server says whether it can.
-                        .when(!uid.is_empty() && !over_jmap, |d| {
-                            d.child(self.button(
-                                "event-attach",
-                                t!("calendar-attach-file"),
-                                "paperclip",
-                                Action::AttachToEvent(uid.clone()),
-                                false,
+                            .child(self.segmented(
+                                "event-scope",
+                                vec![
+                                    (
+                                        t!("calendar-only-this-one").into(),
+                                        Action::EventScope(false),
+                                        !self.event_all_repeats,
+                                    ),
+                                    (
+                                        t!("calendar-every-repeat").into(),
+                                        Action::EventScope(true),
+                                        self.event_all_repeats,
+                                    ),
+                                ],
                                 cx,
-                            ))
-                        })
-                        .child(div().flex_1())
-                        .child(self.button(
-                            "event-cancel",
-                            t!("calendar-cancel"),
-                            "",
-                            Action::CancelEventEdit,
-                            false,
-                            cx,
-                        ))
-                        .child(self.button(
-                            "event-save",
-                            t!("calendar-save"),
-                            "check",
-                            Action::SaveEvent,
-                            true,
-                            cx,
-                        )),
+                            )),
+                    )
+                },
+            )
+            .when(
+                self.event_occurrence.is_none()
+                    || self.event_all_repeats
+                    || self.event_repeat == Repeat::Never,
+                |d| {
+                    let mut choices = vec![
+                        (t!("calendar-never").to_owned(), Repeat::Never),
+                        (t!("calendar-daily").to_owned(), Repeat::Daily),
+                        (t!("calendar-weekly").to_owned(), Repeat::Weekly),
+                        (t!("calendar-monthly").to_owned(), Repeat::Monthly),
+                        (t!("calendar-yearly").to_owned(), Repeat::Yearly),
+                    ];
+                    if let Repeat::Kept(rule) = &self.event_repeat {
+                        let text = ical::Rule::parse(rule)
+                            .map(|r| r.describe())
+                            .unwrap_or_else(|| t!("calendar-as-it-was").into());
+                        choices.push((text, self.event_repeat.clone()));
+                    }
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(c.ts(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(c.muted))
+                                    .child(t!("calendar-repeats")),
+                            )
+                            .child(
+                                self.segmented(
+                                    "event-repeat",
+                                    choices
+                                        .into_iter()
+                                        .map(|(label, r)| {
+                                            let on = self.event_repeat == r;
+                                            (label, Action::EventRepeat(r), on)
+                                        })
+                                        .collect(),
+                                    cx,
+                                ),
+                            )
+                            .child(self.custom_repeat_form(cx)),
+                    )
+                },
+            );
+        let footer = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(!uid.is_empty(), |d| {
+                d.child(
+                    self.button(
+                        "event-delete",
+                        t!("calendar-delete"),
+                        "trash",
+                        Self::ask(
+                            t!("calendar-delete-event-title"),
+                            t!(
+                                "calendar-delete-event-body",
+                                name = Self::named(&Self::value(&self.event_title, cx))
+                            ),
+                            t!("calendar-delete"),
+                            Action::DeleteEvent(uid.clone()),
+                        ),
+                        false,
+                        cx,
+                    )
+                    .text_color(rgb(c.danger)),
                 )
-                .into_any_element(),
-        )
+            })
+            // Kept by the calendar server (RFC 8607), on
+            // CalDAV; the server says whether it can.
+            .when(!uid.is_empty() && !over_jmap, |d| {
+                d.child(self.button(
+                    "event-attach",
+                    t!("calendar-attach-file"),
+                    "paperclip",
+                    Action::AttachToEvent(uid.clone()),
+                    false,
+                    cx,
+                ))
+            })
+            .child(div().flex_1())
+            .child(self.button(
+                "event-cancel",
+                t!("calendar-cancel"),
+                "",
+                Action::CancelEventEdit,
+                false,
+                cx,
+            ))
+            .child(self.button(
+                "event-save",
+                t!("calendar-save"),
+                "check",
+                Action::SaveEvent,
+                true,
+                cx,
+            ));
+        Some(ItemForm {
+            id: "event-editor",
+            label: if uid.is_empty() {
+                t!("calendar-new-event")
+            } else {
+                t!("calendar-edit-event")
+            }
+            .to_owned(),
+            title: title.to_owned(),
+            mark: ItemMark::Icon("calendar"),
+            fields,
+            footer,
+            error: self.calendar_error.clone(),
+        })
     }
 
     /// The calendar's settings: connecting a server, its calendars, other
@@ -3222,18 +3197,22 @@ mod tests {
         view.update_in(cx, |this, w, cx| {
             this.contact_name
                 .update(cx, |i, cx| i.set_text("Rae Park", w, cx));
-            this.contact_emails.update(cx, |i, cx| {
-                i.set_text("rae@example.com, rae@work.example", w, cx)
-            });
+            // A value a field.
+            this.contact_emails.set_values(
+                ["rae@example.com".into(), "rae@work.example".into()],
+                w,
+                cx,
+            );
             this.contact_pronouns
-                .update(cx, |i, cx| i.set_text("they/them", w, cx));
-            this.contact_social.update(cx, |i, cx| {
-                i.set_text(
-                    "Mastodon: @rae@example.social, https://example.org/rae",
-                    w,
-                    cx,
-                )
-            });
+                .set_values(["they/them".into()], w, cx);
+            this.contact_social.set_values(
+                [
+                    "Mastodon: @rae@example.social".into(),
+                    "https://example.org/rae".into(),
+                ],
+                w,
+                cx,
+            );
             // Not one of RFC 9554's: not saved.
             this.contact_gender
                 .update(cx, |i, cx| i.set_text("plural", w, cx));
@@ -3377,8 +3356,8 @@ mod tests {
         frame(cx);
         assert!(cx.debug_bounds("task-editor").is_none());
         act(&view, Action::Close, cx);
-        // The Calendar view: its toolbar, and the event editor with its
-        // time zone (opened here without reading the server).
+        // The Calendar view: its toolbar, and the event editor over it
+        // with its time zone (opened here without reading the server).
         view.update_in(cx, |this, w, cx| {
             this.app_view = Some(super::super::calendar_views::AppView::Calendar);
             this.event_editing = Some(String::new());

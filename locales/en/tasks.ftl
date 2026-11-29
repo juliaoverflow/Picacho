@@ -30,7 +30,6 @@ tasks-due = Due
 tasks-notes = Notes
 tasks-tags = Tags
 tasks-lists = Lists
-tasks-tags-placeholder = Tags, separated by commas
 tasks-list = List
 tasks-write-the-due-date = Write the due date as 2026-11-24 or 2026-11-24 17:00, or in words (“tomorrow 5pm”).
 tasks-deleted = Task deleted

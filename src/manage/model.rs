@@ -270,6 +270,12 @@ pub struct SyncSettings {
     /// Anything else downloads when it is opened.
     #[serde(default = "default_offline_days")]
     pub offline_days: u32,
+    /// Attachments download ahead of time too, with the rest of the
+    /// messages in the offline range. Off by default: the background
+    /// downloads only the text, and a message's attachments download when
+    /// it is opened (`Prefetch`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offline_attachments: bool,
     /// Proton Direct: seconds between asking Proton for changes (new mail,
     /// moves, notices); 0 doesn't ask, leaving new mail to the regular
     /// check (`refresh_minutes`).
@@ -323,6 +329,7 @@ impl Default for SyncSettings {
             refresh_minutes: 5,
             notify: true,
             offline_days: default_offline_days(),
+            offline_attachments: false,
             proton_events_seconds: default_proton_events_seconds(),
             proton_push: false,
             subscribed_only: false,
@@ -2282,6 +2289,8 @@ mod tests {
         .unwrap();
         assert_eq!(old.proton_events_seconds, 30);
         assert_eq!(old, SyncSettings::default());
+        // Attachments aren't downloaded ahead of time unless asked for.
+        assert!(!old.offline_attachments);
     }
 
     #[test]

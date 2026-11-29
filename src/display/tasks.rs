@@ -8,6 +8,8 @@
 //!
 //! What tasks are and where they're kept is the backend's
 //! (`manage::backend::calendar::tasks`).
+use super::item_editors::{ItemForm, ItemKind, ItemMark};
+use super::multi_input::MultiField;
 use super::*;
 use crate::manage::backend::calendar::tasks::{self as model, Due, TaskDraft};
 use crate::sync::caldav::Stored;
@@ -121,7 +123,7 @@ pub(super) struct TasksView {
     pub(super) title: Entity<InputState>,
     pub(super) due: Entity<InputState>,
     pub(super) notes: Entity<InputState>,
-    pub(super) tags: Entity<InputState>,
+    pub(super) tags: super::multi_input::MultiInput,
     pub(super) editing: Option<Editing>,
     pub(super) priority: u8,
     pub(super) target: String,
@@ -147,7 +149,11 @@ impl TasksView {
             title: input(t!("tasks-title"), false, window, cx),
             due: input(t!("tasks-due-placeholder"), false, window, cx),
             notes: input(t!("tasks-notes"), false, window, cx),
-            tags: input(t!("tasks-tags-placeholder"), false, window, cx),
+            tags: super::multi_input::MultiInput::new(
+                t!("multi-input-tag-placeholder"),
+                window,
+                cx,
+            ),
             editing: None,
             priority: 0,
             target: String::new(),
@@ -300,17 +306,12 @@ impl MailApp {
                 });
             }
             TaskAction::New(parent) => {
-                for input in [
-                    &self.tasks.title,
-                    &self.tasks.due,
-                    &self.tasks.notes,
-                    &self.tasks.tags,
-                ] {
+                for input in [&self.tasks.title, &self.tasks.due, &self.tasks.notes] {
                     Self::set_input(input, "", w, cx);
                 }
-                if let Some(tag) = &self.tasks.tag {
-                    Self::set_input(&self.tasks.tags, tag.clone(), w, cx);
-                }
+                // In the tag shown, if one is.
+                let tag = self.tasks.tag.clone();
+                self.tasks.tags.set_values(tag, w, cx);
                 self.tasks.priority = 0;
                 self.tasks.url.clear();
                 // A subtask goes in its parent's list.
@@ -352,7 +353,9 @@ impl MailApp {
                 Self::set_input(&self.tasks.title, t.event.summary.clone(), w, cx);
                 Self::set_input(&self.tasks.due, due, w, cx);
                 Self::set_input(&self.tasks.notes, t.event.description.clone(), w, cx);
-                Self::set_input(&self.tasks.tags, t.event.categories.join(", "), w, cx);
+                self.tasks
+                    .tags
+                    .set_values(t.event.categories.clone(), w, cx);
                 self.tasks.priority = t.event.priority;
                 self.tasks.target = t.calendar.clone();
                 self.tasks.parent = t.event.parent.clone();
@@ -399,7 +402,7 @@ impl MailApp {
                     due,
                     all_day,
                     priority: self.tasks.priority,
-                    tags: TaskDraft::tags_from(&self.tasks.tags.read(cx).value()),
+                    tags: TaskDraft::tags_from_each(self.tasks.tags.values(cx)),
                     parent: self.tasks.parent.clone(),
                     url: self.tasks.url.clone(),
                     list: self.tasks.target.clone(),
@@ -975,21 +978,25 @@ impl MailApp {
             .gap_5()
             .child(header)
             .children(above)
-            .children(self.tasks.error.clone().map(|e| {
-                div()
-                    .id("tasks-error")
-                    .debug_selector(|| "tasks-error".into())
-                    .px_3()
-                    .py_2()
-                    .rounded(px(RADIUS_MD))
-                    .bg(rgb(c.soft))
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.danger))
-                    .child(e)
-            }));
-        if self.tasks.editing.is_some() {
-            main = main.child(self.task_editor(&lists, &list_name, cx));
-        }
+            // An editor shows what went wrong saving itself.
+            .children(
+                self.tasks
+                    .error
+                    .clone()
+                    .filter(|_| !self.item_editing(ItemKind::Task))
+                    .map(|e| {
+                        div()
+                            .id("tasks-error")
+                            .debug_selector(|| "tasks-error".into())
+                            .px_3()
+                            .py_2()
+                            .rounded(px(RADIUS_MD))
+                            .bg(rgb(c.soft))
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.danger))
+                            .child(e)
+                    }),
+            );
         if services && !nowhere {
             main = main.child(self.task_services(cx));
         } else {
@@ -1673,14 +1680,21 @@ impl MailApp {
             .into_any_element()
     }
 
-    /// The task editor: name, due, notes, priority, tags and list.
-    fn task_editor(
-        &self,
-        lists: &[crate::sync::caldav::Calendar],
-        list_name: &dyn Fn(&str) -> String,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    /// The task being added or edited (its name, due, notes, priority, tags
+    /// and list), for its frame (`item_editors.rs`) to show.
+    pub(super) fn task_editor(&self, cx: &Context<Self>) -> Option<ItemForm> {
+        let editing = self.tasks.editing.clone()?;
         let c = self.colors();
+        let lists = self.backend.task_list_choices();
+        let list_name = |href: &str| {
+            self.backend
+                .calendars()
+                .into_iter()
+                .chain(self.backend.task_lists())
+                .find(|l| l.href == href)
+                .map(|l| l.name)
+                .unwrap_or_default()
+        };
         let busy = self.tasks.busy;
         let act = |a: TaskAction| Action::Tasks(a);
         let label = |text: &'static str| {
@@ -1704,9 +1718,8 @@ impl MailApp {
                     busy,
                 )))
         };
-        let editing = self.tasks.editing.clone();
         let title = match (&editing, self.tasks.parent.is_empty()) {
-            (Some(Editing::Task(_)), _) => t!("calendar-edit-task-2").to_owned(),
+            (Editing::Task(_), _) => t!("calendar-edit-task-2").to_owned(),
             (_, false) => t!(
                 "tasks-new-subtask",
                 parent = list_parent_name(&self.backend.calendar_tasks(), &self.tasks.parent)
@@ -1755,15 +1768,8 @@ impl MailApp {
                 cx,
             )
         });
-        let mut buttons = div()
-            .pt_3()
-            .border_t_1()
-            .border_color(rgb(c.border))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2();
-        if let Some(Editing::Task(uid)) = &editing {
+        let mut buttons = div().flex().flex_wrap().items_center().gap_2();
+        if let Editing::Task(uid) = &editing {
             buttons = buttons.child(
                 self.button(
                     "task-delete",
@@ -1802,43 +1808,10 @@ impl MailApp {
                 true,
                 cx,
             ));
-        div()
-            .id("tasks-editor")
-            .debug_selector(|| "tasks-editor".into())
-            .role(Role::Form)
-            .aria_label(title.clone())
-            .p_5()
-            .rounded(px(RADIUS_LG))
-            .border_1()
-            .border_color(rgb(c.border))
-            .bg(rgb(c.raised))
-            .shadow_md()
+        let fields = div()
             .flex()
             .flex_col()
             .gap_4()
-            .max_w(px(680.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(c.ts(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(title),
-                    )
-                    .child(self.icon_action(
-                        "task-editor-close",
-                        t!("calendar-cancel"),
-                        "close",
-                        act(TaskAction::Cancel),
-                        cx,
-                    )),
-            )
             .child(labelled(t!("tasks-title"), "task-title", &self.tasks.title))
             .child(
                 div()
@@ -1850,7 +1823,7 @@ impl MailApp {
                             self.when_hint("task-due", &self.tasks.due.read(cx).value(), None),
                         ),
                     )
-                    .child(labelled(t!("tasks-tags"), "task-tags", &self.tasks.tags)),
+                    .child(self.multi_field(MultiField::TaskTags, t!("tasks-tags"), busy, cx)),
             )
             .child(labelled(t!("tasks-notes"), "task-notes", &self.tasks.notes))
             .child(
@@ -1883,9 +1856,16 @@ impl MailApp {
                             cx,
                         )),
                 )
-            })
-            .child(buttons)
-            .into_any_element()
+            });
+        Some(ItemForm {
+            id: "tasks-editor",
+            label: title.clone(),
+            title,
+            mark: ItemMark::Icon("tasks"),
+            fields,
+            footer: buttons,
+            error: self.tasks.error.clone(),
+        })
     }
 
     /// Task services to add (Microsoft To Do, Google Tasks), and those added.

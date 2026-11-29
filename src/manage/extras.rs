@@ -213,8 +213,9 @@ impl Backend {
     }
     /// The readable source of a message, downloading it first if needed.
     fn readable_source(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+        // Mail whose text alone was read ahead of time downloads whole now.
         ensure!(
-            !(m.partial || m.size as usize > large::MAX_DOWNLOAD),
+            m.size as usize <= large::MAX_DOWNLOAD,
             t!("manage-extras-this-message-is-too-large-to")
         );
         let raw = self.original(a, m)?;

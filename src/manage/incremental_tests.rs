@@ -354,6 +354,8 @@ fn placeholders_fill_on_demand_and_gmail_mail_downloads_once() -> Result<()> {
     a.provider = Provider::Gmail;
     a.incoming_port = port;
     a.sync.offline_days = 0;
+    // Whole sources, attachments too (`Prefetch::Whole`).
+    a.sync.offline_attachments = true;
     let result = (|| -> Result<()> {
         // A sync lists the newest; the rest are placeholders in arrival order.
         let archive: Mailbox = Folder::Archive.into();

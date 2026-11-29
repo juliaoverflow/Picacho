@@ -249,6 +249,10 @@ settings-download-for-offline-reading = Download for offline reading
 
 settings-when-opened = When opened
 
+settings-download-attachments-for-offline = Download attachments too
+
+settings-download-attachments-for-offline-help = Otherwise only the text downloads ahead of time, and attachments when you open the email.
+
 settings-remove-from-the-server = Remove from the server
 
 settings-never = Never

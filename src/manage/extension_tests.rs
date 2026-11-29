@@ -2458,6 +2458,8 @@ fn objectid_copies_download_once() -> Result<()> {
     let (b, mut a, path) = backend(&cert)?;
     a.incoming_port = port;
     a.sync.offline_days = 0;
+    // Whole sources, attachments too (`Prefetch::Whole`).
+    a.sync.offline_attachments = true;
     let copy = |remote: &str, folder: Folder| {
         let mut m = Mail {
             id: format!("{}:{remote}:42:7", a.id),
@@ -3497,6 +3499,156 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
     assert_eq!(kept, ["<here@x>", "<old@x>"]);
     let gone = value("/snoozed-gone").expect("removals beside it");
     assert_eq!(gone[0]["message_id"], "<woken@x>");
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Attachments don't download ahead of time unless asked for: mail
+/// carrying them has its text alone read in the background (its structure
+/// first, then just the text part), mail without them downloads whole, and
+/// opening the first downloads it whole then. Offline, its text still
+/// shows. With Download attachments too, everything downloads whole.
+#[test]
+fn background_downloads_leave_attachments_until_opened() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let with_pdf = "From: Ana <ana@example.com>\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello\r\n--b\r\nContent-Type: application/pdf; name=invoice.pdf\r\nContent-Disposition: attachment; filename=invoice.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--b--\r\n";
+    let plain = "From: Ana <ana@example.com>\r\nSubject: Lunch\r\n\r\nNoon?\r\n";
+    let structure_7 = "(\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 5 1 NIL NIL NIL NIL)(\"application\" \"pdf\" (\"name\" \"invoice.pdf\") NIL NIL \"base64\" 14 NIL (\"attachment\" (\"filename\" \"invoice.pdf\")) NIL NIL) \"mixed\" (\"boundary\" \"b\") NIL NIL NIL";
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut logouts = 0;
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some((tag, command, _)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                seen.push(command.clone());
+                let source = |uid: &str| if uid == "7" { with_pdf } else { plain };
+                if upper.starts_with("LOGIN") {
+                } else if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1\r\n");
+                } else if upper.starts_with("LIST") {
+                    p.send("* LIST () \"/\" INBOX\r\n");
+                } else if upper.starts_with("SELECT") {
+                    p.send("* 2 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n");
+                } else if upper.contains("BODYSTRUCTURE") {
+                    p.send(&format!(
+                        "* 1 FETCH (UID 7 BODYSTRUCTURE ({structure_7}))\r\n"
+                    ));
+                    p.send("* 2 FETCH (UID 8 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 7 1 NIL NIL NIL NIL))\r\n");
+                    p.send("* 3 FETCH (UID 9 BODYSTRUCTURE ((\"text\" \"plain\" NIL NIL NIL \"7bit\" 5 1 NIL NIL NIL NIL)(\"application\" \"pdf\" NIL NIL NIL \"base64\" 14 NIL (\"attachment\" (\"filename\" \"x.pdf\")) NIL NIL) \"mixed\" (\"boundary\" \"b\") NIL NIL NIL))\r\n");
+                } else if upper.contains("BODY.PEEK[HEADER]") {
+                    let header = "From: Ana <ana@example.com>\r\nSubject: Invoice\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n";
+                    p.send(&format!(
+                        "* 1 FETCH (UID 7 BODY[HEADER] {{{}}}\r\n{header})\r\n",
+                        header.len()
+                    ));
+                } else if upper.contains("BODY.PEEK[1]") {
+                    p.send("* 1 FETCH (UID 7 BODY[1] {5}\r\nHello)\r\n");
+                } else if upper.contains("BODY.PEEK[]") {
+                    let uids = command
+                        .split_whitespace()
+                        .nth(2)
+                        .unwrap_or_default()
+                        .to_owned();
+                    for (i, uid) in uids.split(',').enumerate() {
+                        let body = source(uid);
+                        p.send(&format!(
+                            "* {} FETCH (UID {uid} BODY[] {{{}}}\r\n{body})\r\n",
+                            i + 1,
+                            body.len()
+                        ));
+                    }
+                } else if upper == "LOGOUT" {
+                    // Once to go offline, and once at the end.
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    logouts += 1;
+                    if logouts == 2 {
+                        break 'connections;
+                    }
+                    continue 'connections;
+                } else {
+                    panic!("Unexpected IMAP command: {command}");
+                }
+                p.ok(&tag);
+            }
+        }
+        seen
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    a.sync.offline_days = 0;
+    assert_eq!(prefetch_for(&a), Prefetch::Text, "the default");
+    let listed = |uid: u32, size: u32| Mail {
+        id: format!("{}:INBOX:42:{uid}", a.id),
+        account: a.id.clone(),
+        folder: Folder::Inbox,
+        remote_folder: "INBOX".into(),
+        uid,
+        size,
+        date: 1_700_000_000 + i64::from(uid),
+        unread: true,
+        ..Mail::default()
+    };
+    let (invoice, lunch) = (
+        listed(7, with_pdf.len() as u32),
+        listed(8, plain.len() as u32),
+    );
+    b.store.save_messages(&[invoice.clone(), lunch.clone()])?;
+    assert_eq!(b.download_batch(&a, 10)?, 2);
+    assert_eq!(b.download_batch(&a, 10)?, 0, "nothing is read again");
+    // Its text, and what it carries, but not the attachment itself.
+    let kept = b.store.message(&invoice.id)?.unwrap();
+    assert!(b.store.raw(&invoice.id)?.is_none());
+    assert!(kept.partial && kept.unread);
+    assert_eq!(kept.body.as_deref(), Some("Hello"));
+    assert_eq!(kept.attachments().len(), 1);
+    assert_eq!(kept.attachments()[0].name, "invoice.pdf");
+    assert!(b.store.raw(&lunch.id)?.is_some(), "no attachments: whole");
+    let everything = [(a.id.clone(), i64::MIN, Prefetch::Text)];
+    assert_eq!(b.store.download_counts(MAX_MESSAGE, &everything)?, (2, 0));
+    // Offline, opening it shows the text read before.
+    b.disconnect(&a.id);
+    let mut offline = a.clone();
+    offline.incoming_port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let shown = b.read(&offline, &invoice)?;
+    assert_eq!(shown.body.as_deref(), Some("Hello"));
+    assert!(b.store.raw(&invoice.id)?.is_none());
+    // Opened, it downloads whole, its attachment too.
+    let opened = b.read(&a, &kept)?;
+    assert!(!opened.partial);
+    assert!(b.store.raw(&invoice.id)?.is_some());
+    assert!(!b.store.message(&invoice.id)?.unwrap().partial);
+    let pdf = b.attachment(&a, &opened, opened.attachments()[0].part)?;
+    assert!(pdf.starts_with(b"%PDF"));
+    // Asked for ahead of time, attachments download with the rest.
+    a.sync.offline_attachments = true;
+    assert_eq!(prefetch_for(&a), Prefetch::Whole);
+    let receipt = listed(9, 400);
+    b.store.save_messages(std::slice::from_ref(&receipt))?;
+    assert_eq!(b.download_batch(&a, 10)?, 1);
+    assert!(b.store.raw(&receipt.id)?.is_some());
+    b.disconnect(&a.id);
+    let seen = server.join().unwrap();
+    let structures: Vec<&String> = seen
+        .iter()
+        .filter(|c| c.contains("BODYSTRUCTURE"))
+        .collect();
+    assert_eq!(
+        structures.len(),
+        1,
+        "one FETCH for both, none once whole: {seen:?}"
+    );
+    let whole: Vec<&String> = seen.iter().filter(|c| c.contains("BODY.PEEK[]")).collect();
+    assert_eq!(
+        whole
+            .iter()
+            .map(|c| c.split_whitespace().nth(2).unwrap())
+            .collect::<Vec<_>>(),
+        ["8", "7", "9"],
+        "{seen:?}"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

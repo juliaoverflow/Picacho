@@ -3531,19 +3531,22 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    /// Messages dated `since` or later whose full content has not been
-    /// downloaded yet, newest first.
+    /// Messages dated `since` or later still to download in the background
+    /// as `prefetch` says, newest first: those whose source isn't saved,
+    /// less those already read as far as `prefetch` goes.
     pub fn missing(
         &self,
         account: &str,
         max_size: usize,
         limit: usize,
         since: i64,
+        prefetch: Prefetch,
     ) -> Result<Vec<Mail>> {
         let db = self.read();
+        let skipped = prefetch.skipped();
         let mut q = db.prepare(&format!(
             "SELECT {FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND {NOT_DOWNLOADED} AND date >= ?4
-             AND json_extract(data,'$.size') <= ?2 ORDER BY date DESC, id DESC LIMIT ?3"
+             AND json_extract(data,'$.size') <= ?2 {skipped} ORDER BY date DESC, id DESC LIMIT ?3"
         ))?;
         q.query_map(params![account, max_size, limit, since], |r| {
             r.get::<_, String>(0)
@@ -3552,20 +3555,22 @@ impl Store {
         .collect()
     }
     /// Messages that download in the background, and how many of those have
-    /// not yet, across accounts. `since` gives each account's oldest date;
-    /// accounts that download only on open are left out.
+    /// not yet, across accounts. `since` gives each account's oldest date,
+    /// and how far its downloads go (`missing`); accounts that download
+    /// only on open are left out.
     pub fn download_counts(
         &self,
         max_size: usize,
-        since: &[(String, i64)],
+        since: &[(String, i64, Prefetch)],
     ) -> Result<(usize, usize)> {
         let db = self.read();
-        let mut q = db.prepare(&format!(
-            "SELECT COUNT(*), COALESCE(SUM({NOT_DOWNLOADED}),0) FROM messages
-             WHERE account=?1 AND date >= ?3 AND json_extract(data,'$.size') <= ?2"
-        ))?;
         let mut totals = (0, 0);
-        for (account, since) in since {
+        for (account, since, prefetch) in since {
+            let skipped = prefetch.skipped();
+            let mut q = db.prepare_cached(&format!(
+                "SELECT COUNT(*), COALESCE(SUM({NOT_DOWNLOADED} {skipped}),0) FROM messages
+                 WHERE account=?1 AND date >= ?3 AND json_extract(data,'$.size') <= ?2"
+            ))?;
             let (total, missing) = q.query_row(params![account, max_size, since], |r| {
                 Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize))
             })?;
@@ -4218,6 +4223,35 @@ const SAVE_SOURCE: &str =
      ON CONFLICT(id) DO UPDATE SET raw=NULL, source=excluded.source";
 /// The rows whose source has been downloaded.
 const DOWNLOADED: &str = "downloaded<>0";
+/// How far background downloads read a message (`Store::missing`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prefetch {
+    /// Its whole source, attachments and all (Settings → Download
+    /// attachments too). Messages whose text alone was read are downloaded
+    /// whole as well.
+    Whole,
+    /// Its text alone (`Mail::partial`, with its body kept): attachments
+    /// download when it is opened.
+    Text,
+    /// Its whole source, but only where the server listed no attachments:
+    /// the rest download when opened. For servers whose text isn't read
+    /// apart from their attachments here.
+    NoAttachments,
+}
+impl Prefetch {
+    /// The condition (`AND …`, on `messages`' columns) leaving out what
+    /// needs no more downloading this way.
+    fn skipped(self) -> &'static str {
+        match self {
+            Prefetch::Whole => "",
+            Prefetch::Text => "AND NOT coalesce(json_extract(messages.data,'$.partial'),0)",
+            Prefetch::NoAttachments => {
+                "AND NOT coalesce(json_extract(messages.data,'$.partial'),0) \
+                 AND NOT coalesce(json_extract(messages.data,'$.has_attachments'),0)"
+            }
+        }
+    }
+}
 /// How messages are read for parcels (see `Store::parcels`): what was
 /// found by an earlier way is found again. Raise it whenever `parcels`
 /// finds differently, or the Summary keeps the old findings.
@@ -5889,6 +5923,47 @@ mod tests {
         std::fs::remove_dir_all(p)?;
         Ok(())
     }
+    /// Background downloads leave out what they've read as far as they go:
+    /// text read alone (`partial`) unless attachments download too, and
+    /// mail listed with attachments where the text isn't read apart.
+    #[test]
+    fn missing_mail_is_what_the_prefetch_still_reads() -> Result<()> {
+        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let s = Store::open(&p)?;
+        let mut ms = demo_mail();
+        ms.truncate(3);
+        for m in &mut ms {
+            m.has_attachments = false;
+            m.partial = false;
+            m.body = None;
+        }
+        ms[0].partial = true;
+        ms[0].body = Some("Text read alone".into());
+        ms[1].has_attachments = true;
+        s.save_messages(&ms)?;
+        let ids = |prefetch| -> Result<Vec<String>> {
+            let mut ids: Vec<String> = s
+                .missing("demo", 1 << 20, 100, i64::MIN, prefetch)?
+                .into_iter()
+                .map(|m| m.id)
+                .collect();
+            ids.sort();
+            Ok(ids)
+        };
+        let mut all: Vec<String> = ms.iter().map(|m| m.id.clone()).collect();
+        all.sort();
+        assert_eq!(ids(Prefetch::Whole)?, all);
+        let mut text = vec![ms[1].id.clone(), ms[2].id.clone()];
+        text.sort();
+        assert_eq!(ids(Prefetch::Text)?, text);
+        assert_eq!(ids(Prefetch::NoAttachments)?, [ms[2].id.clone()]);
+        let counts = |prefetch| s.download_counts(1 << 20, &[("demo".into(), i64::MIN, prefetch)]);
+        assert_eq!(counts(Prefetch::Whole)?, (3, 3));
+        assert_eq!(counts(Prefetch::Text)?, (3, 2));
+        assert_eq!(counts(Prefetch::NoAttachments)?, (3, 1));
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
     #[test]
     fn cache_roundtrip_and_account_isolation() -> Result<()> {
         let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
@@ -5902,14 +5977,22 @@ mod tests {
         s.save_raw(&ms[0].id, b"raw")?;
         assert_eq!(s.raw(&ms[0].id)?, Some(b"raw".to_vec()));
         assert_eq!(s.messages("demo", Folder::Starred, 300)?.len(), 2);
-        let everything = [("demo".to_owned(), i64::MIN)];
+        let everything = [("demo".to_owned(), i64::MIN, Prefetch::Whole)];
         assert_eq!(s.download_counts(1 << 20, &everything)?, (10, 9));
-        assert_eq!(s.missing("demo", 1 << 20, 100, i64::MIN)?.len(), 9);
+        assert_eq!(
+            s.missing("demo", 1 << 20, 100, i64::MIN, Prefetch::Whole)?
+                .len(),
+            9
+        );
         // Only mail inside an account's offline range downloads ahead.
         let newest = ms.iter().map(|m| m.date).max().unwrap();
-        let recent = [("demo".to_owned(), newest)];
+        let recent = [("demo".to_owned(), newest, Prefetch::Whole)];
         assert!(s.download_counts(1 << 20, &recent)?.0 < 10);
-        assert!(s.missing("demo", 1 << 20, 100, newest)?.len() < 9);
+        assert!(
+            s.missing("demo", 1 << 20, 100, newest, Prefetch::Whole)?
+                .len()
+                < 9
+        );
         assert_eq!(s.download_counts(1 << 20, &[])?, (0, 0));
         assert_eq!(s.unread_counts()?[&("demo".into(), "inbox".into())], 2);
         let mut other = ms[1].clone();
@@ -6293,7 +6376,7 @@ mod snapshot_tests {
             "an older build sees nothing downloaded"
         );
         assert_eq!(
-            store.download_counts(1 << 40, &[(a.id.clone(), 0)])?,
+            store.download_counts(1 << 40, &[(a.id.clone(), 0, Prefetch::Whole)])?,
             (1, 0)
         );
         // Downloaded again by an older build, which knows only `raw`.
@@ -6315,7 +6398,7 @@ mod snapshot_tests {
         assert_eq!(columns(&store, &id)?.0, None);
         assert_eq!(store.raw(&id)?, Some(again));
         assert_eq!(
-            store.download_counts(1 << 40, &[(a.id.clone(), 0)])?,
+            store.download_counts(1 << 40, &[(a.id.clone(), 0, Prefetch::Whole)])?,
             (1, 0)
         );
         let _ = std::fs::remove_dir_all(path);
@@ -6573,8 +6656,15 @@ mod snapshot_tests {
         // The queries themselves, as the store runs them, still answer.
         store.unread_counts()?;
         store.subscriptions(&["a".into()])?;
-        store.download_counts(9, &[("a".into(), 0)])?;
-        store.missing("a", 9, 5, 0)?;
+        for prefetch in [Prefetch::Whole, Prefetch::Text, Prefetch::NoAttachments] {
+            store.download_counts(9, &[("a".into(), 0, prefetch)])?;
+            store.missing("a", 9, 5, 0, prefetch)?;
+            let skipped = prefetch.skipped();
+            let sql = format!(
+                "SELECT data FROM messages WHERE account='a' AND {NOT_DOWNLOADED} AND date >= 0 AND json_extract(data,'$.size') <= 9 {skipped} ORDER BY date DESC, id DESC LIMIT 5"
+            );
+            assert!(plan(&sql)?.contains("INDEX pending"), "{sql}");
+        }
         let _ = std::fs::remove_dir_all(path);
         Ok(())
     }

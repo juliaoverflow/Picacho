@@ -179,6 +179,21 @@ impl Backend {
     /// that download when saved.
     pub(super) fn read_parts(&self, c: &mut Connection, a: &Account, m: &Mail) -> Result<Mail> {
         c.select_for(m)?;
+        let leaves = structure(&mut c.session, m.uid)?;
+        self.read_parts_of(c, a, m, &leaves, true)
+    }
+    /// `read_parts` for a message whose parts (`leaves`) are known, in its
+    /// selected mailbox; with `pictures`, the pictures its HTML shows too.
+    /// The background reads mail's text this way, without its attachments
+    /// or pictures, which download when it is opened.
+    pub(super) fn read_parts_of(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        m: &Mail,
+        leaves: &[Leaf],
+        pictures: bool,
+    ) -> Result<Mail> {
         let ext = c.extensions()?;
         let rows = uid_fetch_rows(
             &mut c.session,
@@ -191,7 +206,6 @@ impl Backend {
             .and_then(|r| r.header)
             .with_context(|| t!("manage-large-message-no-longer-exists-on-the"))?;
         let mut next = parse_message(&header, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
-        let leaves = structure(&mut c.session, m.uid)?;
         let mut body = None;
         let mut html = None;
         let mut attachments = Vec::new();
@@ -228,11 +242,11 @@ impl Backend {
         }
         // The pictures the HTML shows by Content-ID (`cid:`), fetched where
         // it names them, within the inline budget.
-        if let Some(text) = &html {
+        if let Some(text) = html.as_ref().filter(|_| pictures) {
             let lower = text.to_ascii_lowercase();
             let mut inline = crate::manage::model::InlineParts::default();
             let mut any = false;
-            for leaf in &leaves {
+            for leaf in leaves {
                 let Some(id) = &leaf.content_id else { continue };
                 let bare = id
                     .trim()

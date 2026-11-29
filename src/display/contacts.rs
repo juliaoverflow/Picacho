@@ -2,10 +2,13 @@
 //! own (from the sidebar), with its settings in Settings → Contacts. A
 //! CardDAV server (Fastmail, iCloud, Nextcloud, Radicale…) is read from, and
 //! vCard files can be imported and the whole book exported.
+use super::item_editors::{ItemForm, ItemKind, ItemMark};
+use super::multi_input::MultiField;
 use super::*;
 
-/// The narrowest window the Contacts view puts the contact beside the list in.
-const CONTACTS_SPLIT_WINDOW: f32 = 1100.;
+/// The widest the Contacts view's list grows: its people are edited in a
+/// panel or a window, not beside it.
+const CONTACTS_WIDTH: f32 = 760.;
 
 /// The grammatical genders a card can name (GRAMGENDER, RFC 9554 §3.2).
 const GRAMMATICAL_GENDERS: [&str; 6] = [
@@ -93,8 +96,8 @@ impl MailApp {
                 .child(self.contacts_settings_page(cx))
                 .into_any_element();
         }
-        // The workspace's address books.
-        let cards = self.workspace_contacts();
+        // The workspace's address books, or the one chosen.
+        let (cards, labels, filter) = self.contacts_by_book(cx);
         let count = crate::manage::backend::contacts::people(&cards).len();
         let header = div()
             .flex()
@@ -139,78 +142,33 @@ impl MailApp {
                     cx,
                 ))
             });
-        let error = self.contacts_error.clone().map(|e| {
-            div()
-                .id("contacts-view-error")
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_MD))
-                .bg(rgb(c.soft))
-                .text_size(c.ts(12.))
-                .text_color(rgb(c.danger))
-                .child(e)
-        });
-        let page = div()
+        // An editor shows what went wrong saving itself.
+        let error = self
+            .contacts_error
+            .clone()
+            .filter(|_| !self.item_editing(ItemKind::Contact))
+            .map(|e| {
+                div()
+                    .id("contacts-view-error")
+                    .px_3()
+                    .py_2()
+                    .rounded(px(RADIUS_MD))
+                    .bg(rgb(c.soft))
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.danger))
+                    .child(e)
+            });
+        div()
             .w_full()
+            .max_w(px(CONTACTS_WIDTH))
             .flex()
             .flex_col()
             .gap_5()
             .child(header)
-            .children(error);
-        let wide = !self.mobile.on && self.window_width.get() >= CONTACTS_SPLIT_WINDOW;
-        if !wide {
-            return page
-                .children(self.contact_editor(cx))
-                .child(self.people_list(&cards, cx))
-                .into_any_element();
-        }
-        let detail = self.contact_editor(cx).unwrap_or_else(|| {
-            div()
-                .id("contacts-placeholder")
-                .debug_selector(|| "contacts-placeholder".into())
-                .py_16()
-                .px_6()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_3()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(rgb(c.border))
-                .child(
-                    div()
-                        .size(px(44.))
-                        .rounded_full()
-                        .bg(rgb(c.soft))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon_el("contact", 20., c.accent)),
-                )
-                .child(
-                    div()
-                        .max_w(px(320.))
-                        .text_center()
-                        .text_size(c.ts(13.))
-                        .text_color(rgb(c.muted))
-                        .child(t!("contacts-choose-someone")),
-                )
-                .into_any_element()
-        });
-        page.child(
-            div()
-                .flex()
-                .items_start()
-                .gap_6()
-                .child(
-                    div()
-                        .w(px(380.))
-                        .flex_shrink_0()
-                        .child(self.people_list(&cards, cx)),
-                )
-                .child(div().flex_1().min_w_0().child(detail)),
-        )
-        .into_any_element()
+            .children(error)
+            .children(filter)
+            .child(self.people_list(&cards, &labels, cx))
+            .into_any_element()
     }
 
     /// The address books' settings: the CardDAV server, other accounts'
@@ -740,12 +698,6 @@ impl MailApp {
                 };
                 let value =
                     |i: &Entity<InputState>, cx: &Context<Self>| i.read(cx).value().to_string();
-                let list = |text: String| -> Vec<String> {
-                    text.split([',', ';', '\n'])
-                        .map(|p| p.trim().to_owned())
-                        .filter(|p| !p.is_empty())
-                        .collect()
-                };
                 let mut card = self
                     .backend
                     .contacts()
@@ -753,25 +705,21 @@ impl MailApp {
                     .find(|c| !uid.is_empty() && c.uid == uid)
                     .unwrap_or_default();
                 card.name = value(&self.contact_name, cx);
-                card.emails = list(value(&self.contact_emails, cx));
-                card.phones = list(value(&self.contact_phones, cx));
+                // A value a field, as written.
+                card.emails = self.contact_emails.values(cx);
+                card.phones = self.contact_phones.values(cx);
                 card.org = value(&self.contact_org, cx).trim().to_owned();
                 card.note = value(&self.contact_note, cx).trim().to_owned();
-                card.addresses = value(&self.contact_addresses, cx)
-                    .split(['\n', ';'])
-                    .map(|a| a.trim().to_owned())
-                    .filter(|a| !a.is_empty())
-                    .collect();
+                card.addresses = self.contact_addresses.values(cx);
                 card.birthday = value(&self.contact_birthday, cx).trim().to_owned();
                 card.title = value(&self.contact_title, cx).trim().to_owned();
-                card.nicknames = list(value(&self.contact_nicknames, cx));
+                card.nicknames = self.contact_nicknames.values(cx);
                 card.anniversary = value(&self.contact_anniversary, cx).trim().to_owned();
                 // Web pages (http/https) and chat addresses (any other URI).
-                // Split at commas and spaces only: a URL may hold a `;`.
-                let (urls, impps): (Vec<String>, Vec<String>) = value(&self.contact_links, cx)
-                    .split(|c: char| c == ',' || c.is_whitespace())
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
+                let (urls, impps): (Vec<String>, Vec<String>) = self
+                    .contact_links
+                    .values(cx)
+                    .into_iter()
                     .partition(|l| l.starts_with("http://") || l.starts_with("https://"));
                 (card.urls, card.impps) = (urls, impps);
                 // Grammatical gender: one of RFC 9554 §3.2's, or none.
@@ -782,22 +730,20 @@ impl MailApp {
                     return;
                 }
                 card.gram_gender = gender;
-                card.pronouns = list(value(&self.contact_pronouns, cx));
+                card.pronouns = self.contact_pronouns.values(cx);
                 card.language = value(&self.contact_language, cx).trim().to_owned();
-                card.social = value(&self.contact_social, cx)
-                    .split(['\n', ','])
-                    .filter_map(read_social)
+                card.social = self
+                    .contact_social
+                    .values(cx)
+                    .iter()
+                    .filter_map(|s| read_social(s))
                     .collect();
                 card.birth_place = value(&self.contact_birth_place, cx).trim().to_owned();
                 card.death_place = value(&self.contact_death_place, cx).trim().to_owned();
                 card.death_date = value(&self.contact_death_date, cx).trim().to_owned();
-                card.contact_uris = value(&self.contact_uris, cx)
-                    .split(|c: char| c == ',' || c.is_whitespace())
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect();
+                card.contact_uris = self.contact_uris.values(cx);
                 // A group's members, by address: the UIDs of those people.
-                let members = list(value(&self.contact_members, cx));
+                let members = self.contact_members.values(cx);
                 if !members.is_empty() || card.group {
                     let all = self.backend.contacts();
                     card.group = !members.is_empty();
@@ -814,9 +760,16 @@ impl MailApp {
                         .collect();
                 }
                 self.contact_editing = None;
+                // A new one in the address book chosen.
+                let (source, book) = self.item_editors.contact_book.clone();
+                let new = uid.is_empty();
                 self.contacts_run(cx, move |b| {
-                    b.save_contact(card)
-                        .map(|c| t!("contacts-saved", name = c.name))
+                    let saved = if new {
+                        b.save_contact_in(card, &source, &book)
+                    } else {
+                        b.save_contact(card)
+                    };
+                    saved.map(|c| t!("contacts-saved", name = c.name))
                 });
             }
             Action::RemoveContact(uid) => {
@@ -988,59 +941,58 @@ impl MailApp {
         let card = card.unwrap_or_default();
         for (input, text) in [
             (&self.contact_name, card.name.clone()),
-            (&self.contact_emails, card.emails.join(", ")),
-            (&self.contact_phones, card.phones.join(", ")),
             (&self.contact_org, card.org.clone()),
             (&self.contact_note, card.note.clone()),
-            (&self.contact_addresses, card.addresses.join("\n")),
             (&self.contact_birthday, card.birthday.clone()),
             (&self.contact_title, card.title.clone()),
-            (&self.contact_nicknames, card.nicknames.join(", ")),
-            (
-                &self.contact_links,
-                card.urls
-                    .iter()
-                    .chain(&card.impps)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
             (&self.contact_anniversary, card.anniversary.clone()),
-            (&self.contact_pronouns, card.pronouns.join(", ")),
             (&self.contact_gender, card.gram_gender.clone()),
             (&self.contact_language, card.language.clone()),
-            (
-                &self.contact_social,
-                card.social
-                    .iter()
-                    .map(|(service, profile)| write_social(service, profile))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
             (&self.contact_birth_place, card.birth_place.clone()),
             (&self.contact_death_place, card.death_place.clone()),
             (&self.contact_death_date, card.death_date.clone()),
-            (&self.contact_uris, card.contact_uris.join(", ")),
-            (&self.contact_members, {
-                let all = self.backend.contacts();
-                card.members
-                    .iter()
-                    .filter_map(|uid| {
-                        let c = all.iter().find(|c| &c.uid == uid)?;
-                        c.emails.first().cloned().or_else(|| Some(c.name.clone()))
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }),
         ] {
             input.update(cx, |i, cx| i.set_text(text, w, cx));
+        }
+        // A field a value.
+        let members: Vec<String> = {
+            let all = self.backend.contacts();
+            card.members
+                .iter()
+                .filter_map(|uid| {
+                    let c = all.iter().find(|c| &c.uid == uid)?;
+                    c.emails.first().cloned().or_else(|| Some(c.name.clone()))
+                })
+                .collect()
+        };
+        let social = card
+            .social
+            .iter()
+            .map(|(service, profile)| write_social(service, profile));
+        let links = card.urls.iter().chain(&card.impps).cloned();
+        self.contact_emails.set_values(card.emails.clone(), w, cx);
+        self.contact_phones.set_values(card.phones.clone(), w, cx);
+        self.contact_addresses
+            .set_values(card.addresses.clone(), w, cx);
+        self.contact_nicknames
+            .set_values(card.nicknames.clone(), w, cx);
+        self.contact_links.set_values(links, w, cx);
+        self.contact_pronouns
+            .set_values(card.pronouns.clone(), w, cx);
+        self.contact_social.set_values(social, w, cx);
+        self.contact_uris
+            .set_values(card.contact_uris.clone(), w, cx);
+        self.contact_members.set_values(members, w, cx);
+        if card.uid.is_empty() {
+            self.item_editors.contact_book = self.backend.default_address_book();
         }
         self.contacts_error = None;
         self.contact_editing = Some(card.uid);
     }
 
-    /// The contact being added or edited, in a card.
-    fn contact_editor(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The contact being added or edited, for its frame
+    /// (`item_editors.rs`) to show.
+    pub(super) fn contact_editor(&self, cx: &Context<Self>) -> Option<ItemForm> {
         let c = self.colors();
         let busy = self.contacts_busy;
         let uid = self.contact_editing.as_ref()?;
@@ -1075,241 +1027,394 @@ impl MailApp {
             name.trim().to_owned()
         };
         let mark = if uid.is_empty() || name.trim().is_empty() {
-            div()
-                .size(px(44.))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(rgb(c.soft))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon_el("contact", 20., c.accent))
-                .into_any_element()
+            ItemMark::Icon("contact")
         } else {
-            avatar(&initials(&name), 44., name.len(), c).into_any_element()
+            ItemMark::Person(name.clone())
         };
+        // Fields of several values each take the width, as they grow.
+        let multi = |f: MultiField, label: &str| self.multi_field(f, label, busy, cx);
+        let fields = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(labelled(
+                t!("contacts-name"),
+                "contact-name",
+                &self.contact_name,
+            ))
+            .children(self.contact_book_row(uid, cx))
+            .child(multi(
+                MultiField::ContactEmails,
+                t!("contacts-email-addresses"),
+            ))
+            .child(multi(
+                MultiField::ContactPhones,
+                t!("contacts-phone-numbers"),
+            ))
+            .child(pair(
+                labelled(
+                    t!("contacts-organization"),
+                    "contact-org",
+                    &self.contact_org,
+                ),
+                labelled(
+                    t!("contacts-job-title"),
+                    "contact-title",
+                    &self.contact_title,
+                ),
+            ))
+            .child(multi(
+                MultiField::ContactAddresses,
+                t!("contacts-postal-addresses"),
+            ))
+            .child(pair(
+                labelled(
+                    t!("contacts-birthday"),
+                    "contact-birthday",
+                    &self.contact_birthday,
+                ),
+                labelled(
+                    t!("contacts-anniversary"),
+                    "contact-anniversary",
+                    &self.contact_anniversary,
+                ),
+            ))
+            .child(multi(MultiField::ContactLinks, t!("contacts-web-and-chat")))
+            .child(multi(
+                MultiField::ContactSocial,
+                t!("contacts-social-profiles"),
+            ))
+            .child(multi(
+                MultiField::ContactNicknames,
+                t!("contacts-nicknames"),
+            ))
+            .child(multi(MultiField::ContactPronouns, t!("contacts-pronouns")))
+            .child(pair(
+                labelled(
+                    t!("contacts-grammatical-gender"),
+                    "contact-gender",
+                    &self.contact_gender,
+                ),
+                labelled(
+                    t!("contacts-language"),
+                    "contact-language",
+                    &self.contact_language,
+                ),
+            ))
+            .child(multi(MultiField::ContactUris, t!("contacts-contact-uris")))
+            .child(pair(
+                labelled(
+                    t!("contacts-birthplace"),
+                    "contact-birth-place",
+                    &self.contact_birth_place,
+                ),
+                labelled(
+                    t!("contacts-place-of-death"),
+                    "contact-death-place",
+                    &self.contact_death_place,
+                ),
+            ))
+            .child(labelled(
+                t!("contacts-date-of-death"),
+                "contact-death-date",
+                &self.contact_death_date,
+            ))
+            .child(labelled(
+                t!("contacts-note"),
+                "contact-note",
+                &self.contact_note,
+            ))
+            .child(multi(
+                MultiField::ContactMembers,
+                t!("contacts-members-makes-it-a-group"),
+            ));
+        let footer = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(!uid.is_empty(), |d| {
+                d.child(
+                    self.button(
+                        "contact-delete",
+                        t!("contacts-delete"),
+                        "trash",
+                        Self::ask(
+                            t!("contacts-delete-contact-title"),
+                            t!("contacts-delete-contact-body", name = Self::named(&name)),
+                            t!("contacts-delete"),
+                            Action::RemoveContact(uid.clone()),
+                        ),
+                        false,
+                        cx,
+                    )
+                    .text_color(rgb(c.danger)),
+                )
+            })
+            // Where it's kept.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(120.))
+                    .text_size(c.ts(11.5))
+                    .text_color(rgb(c.muted))
+                    .child(if self.backend.contacts_server().is_some() {
+                        t!("contacts-saved-to-your-contacts-server")
+                    } else {
+                        t!("contacts-saved-on-this-computer")
+                    }),
+            )
+            .child(self.button(
+                "contact-cancel",
+                t!("contacts-cancel"),
+                "",
+                Action::CancelContactEdit,
+                false,
+                cx,
+            ))
+            .child(self.button(
+                "contact-save",
+                t!("contacts-save"),
+                "check",
+                Action::SaveContact,
+                true,
+                cx,
+            ));
+        Some(ItemForm {
+            id: "contact-editor",
+            label: if uid.is_empty() {
+                t!("contacts-new-contact")
+            } else {
+                t!("contacts-edit-contact")
+            }
+            .to_owned(),
+            title,
+            mark,
+            fields,
+            footer,
+            error: self.contacts_error.clone(),
+        })
+    }
+
+    /// The cards Contacts lists: the workspace's, of the address book
+    /// chosen if one is; with each card's book's name (by uid) and the
+    /// choice of book, where there's more than one.
+    fn contacts_by_book(
+        &self,
+        cx: &Context<Self>,
+    ) -> (
+        Vec<crate::sync::carddav::Card>,
+        HashMap<String, String>,
+        Option<AnyElement>,
+    ) {
+        use crate::manage::backend::Backend;
+        let workspace = self.workspace().filter(|w| w.contacts.is_some());
+        let shows = |id: &str| workspace.is_none_or(|w| w.shows_contacts(id));
+        let all = self.backend.contacts_by_source(shows);
+        let mut books: Vec<crate::manage::backend::contacts::AddressBook> = Vec::new();
+        for b in self.backend.address_book_list() {
+            if !shows(&b.source) {
+                continue;
+            }
+            // A JMAP server's cards don't say which of its books they're
+            // in: its books are listed as one, the account.
+            if b.href.starts_with("jmap:") {
+                if !books.iter().any(|k| k.source == b.source) {
+                    books.push(crate::manage::backend::contacts::AddressBook {
+                        href: String::new(),
+                        name: if b.account.is_empty() {
+                            t!("manage-contacts-contacts").into()
+                        } else {
+                            b.account.clone()
+                        },
+                        ..b
+                    });
+                }
+                continue;
+            }
+            books.push(b);
+        }
+        if books.len() < 2 {
+            return (
+                all.into_iter().map(|(_, c)| c).collect(),
+                HashMap::new(),
+                None,
+            );
+        }
+        let accounts = books
+            .iter()
+            .map(|b| b.account.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        let name = |b: &crate::manage::backend::contacts::AddressBook| {
+            if accounts > 1 && !b.account.is_empty() {
+                format!("{} · {}", b.name, b.account)
+            } else {
+                b.name.clone()
+            }
+        };
+        // A chosen book no longer there lists every one.
+        let chosen = self
+            .cal
+            .contacts_book
+            .clone()
+            .filter(|(s, h)| books.iter().any(|b| &b.source == s && &b.href == h));
+        let mut labels = HashMap::new();
+        let mut cards = Vec::new();
+        for (source, card) in all {
+            let book = Backend::book_of(&books, &source, &card);
+            if let Some((s, h)) = &chosen
+                && book.is_none_or(|b| &b.source != s || &b.href != h)
+            {
+                continue;
+            }
+            if let Some(book) = book {
+                labels.insert(card.uid.clone(), name(book));
+            }
+            cards.push(card);
+        }
+        let mut row = div()
+            .id("contacts-books")
+            .debug_selector(|| "contacts-books".into())
+            .role(Role::Group)
+            .aria_label(t!("contacts-address-book"))
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(self.choice_chip(
+                "contacts-books-all".into(),
+                t!("contacts-all-address-books").into(),
+                String::new(),
+                None,
+                chosen.is_none(),
+                Action::Calendar(super::calendar_views::CalAction::ContactsBook(None)),
+                cx,
+            ));
+        for (i, b) in books.iter().enumerate() {
+            let on = chosen
+                .as_ref()
+                .is_some_and(|(s, h)| *s == b.source && *h == b.href);
+            row = row.child(self.choice_chip(
+                format!("contacts-books-{i}"),
+                b.name.clone(),
+                if accounts > 1 {
+                    b.account.clone()
+                } else {
+                    String::new()
+                },
+                None,
+                on,
+                Action::Calendar(super::calendar_views::CalAction::ContactsBook(Some((
+                    b.source.clone(),
+                    b.href.clone(),
+                )))),
+                cx,
+            ));
+        }
+        (cards, labels, Some(row.into_any_element()))
+    }
+
+    /// Where the contact is kept, where there's more than one address book:
+    /// a choice of those that take new contacts for a new one, and the book
+    /// it's in for one already kept.
+    fn contact_book_row(&self, uid: &str, cx: &Context<Self>) -> Option<AnyElement> {
+        let c = self.colors();
+        let books = self.backend.address_book_list();
+        if books.len() < 2 {
+            return None;
+        }
+        let accounts = books
+            .iter()
+            .map(|b| b.account.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        let label = div()
+            .text_size(c.ts(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(c.muted))
+            .child(t!("contacts-address-book"));
+        let named = |b: &crate::manage::backend::contacts::AddressBook| {
+            if accounts > 1 && !b.account.is_empty() {
+                (b.name.clone(), b.account.clone())
+            } else {
+                (b.name.clone(), String::new())
+            }
+        };
+        if !uid.is_empty() {
+            // Kept where it is.
+            let (source, card) = self
+                .backend
+                .contacts_by_source(|_| true)
+                .into_iter()
+                .find(|(_, card)| card.uid == uid)?;
+            let book = crate::manage::backend::Backend::book_of(&books, &source, &card)?;
+            let (name, account) = named(book);
+            let text = if account.is_empty() {
+                name
+            } else {
+                format!("{name} · {account}")
+            };
+            return Some(
+                div()
+                    .id("contact-book")
+                    .debug_selector(|| "contact-book".into())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label)
+                    .child(
+                        div()
+                            .text_size(c.ts(13.))
+                            .text_color(rgb(c.text))
+                            .child(text),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let chosen = &self.item_editors.contact_book;
+        let mut row = div()
+            .id("contact-book")
+            .debug_selector(|| "contact-book".into())
+            .role(Role::RadioGroup)
+            .aria_label(t!("contacts-address-book"))
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        for (i, b) in books.iter().filter(|b| b.writable).enumerate() {
+            let on = chosen.0 == b.source && chosen.1 == b.href;
+            let (name, account) = named(b);
+            row = row.child(self.choice_chip(
+                format!("contact-book-{i}"),
+                name,
+                account,
+                None,
+                on,
+                Action::Items(super::item_editors::ItemAction::ContactBook(
+                    b.source.clone(),
+                    b.href.clone(),
+                )),
+                cx,
+            ));
+        }
         Some(
             div()
-                .id("contact-editor")
-                .debug_selector(|| "contact-editor".into())
-                .role(Role::Form)
-                .aria_label(if uid.is_empty() {
-                    t!("contacts-new-contact")
-                } else {
-                    t!("contacts-edit-contact")
-                })
-                .p_5()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(rgb(c.border))
-                .bg(rgb(c.raised))
-                .shadow_md()
                 .flex()
                 .flex_col()
-                .gap_4()
-                .max_w(px(680.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(mark)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(c.ts(17.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(title),
-                        )
-                        .child(self.icon_action(
-                            "contact-editor-close",
-                            t!("contacts-cancel"),
-                            "close",
-                            Action::CancelContactEdit,
-                            cx,
-                        )),
-                )
-                .child(labelled(
-                    t!("contacts-name"),
-                    "contact-name",
-                    &self.contact_name,
-                ))
-                .child(labelled(
-                    t!("contacts-email-addresses-separated-by-commas"),
-                    "contact-emails",
-                    &self.contact_emails,
-                ))
-                .child(pair(
-                    labelled(
-                        t!("contacts-phone-numbers"),
-                        "contact-phones",
-                        &self.contact_phones,
-                    ),
-                    labelled(
-                        t!("contacts-organization"),
-                        "contact-org",
-                        &self.contact_org,
-                    ),
-                ))
-                .child(pair(
-                    labelled(
-                        t!("contacts-job-title"),
-                        "contact-title",
-                        &self.contact_title,
-                    ),
-                    labelled(
-                        t!("contacts-nicknames"),
-                        "contact-nicknames",
-                        &self.contact_nicknames,
-                    ),
-                ))
-                .child(pair(
-                    labelled(
-                        t!("contacts-birthday"),
-                        "contact-birthday",
-                        &self.contact_birthday,
-                    ),
-                    labelled(
-                        t!("contacts-anniversary"),
-                        "contact-anniversary",
-                        &self.contact_anniversary,
-                    ),
-                ))
-                .child(labelled(
-                    t!("contacts-postal-addresses"),
-                    "contact-addresses",
-                    &self.contact_addresses,
-                ))
-                .child(labelled(
-                    t!("contacts-web-and-chat"),
-                    "contact-links",
-                    &self.contact_links,
-                ))
-                .child(pair(
-                    labelled(
-                        t!("contacts-pronouns"),
-                        "contact-pronouns",
-                        &self.contact_pronouns,
-                    ),
-                    labelled(
-                        t!("contacts-grammatical-gender"),
-                        "contact-gender",
-                        &self.contact_gender,
-                    ),
-                ))
-                .child(pair(
-                    labelled(
-                        t!("contacts-language"),
-                        "contact-language",
-                        &self.contact_language,
-                    ),
-                    labelled(
-                        t!("contacts-contact-uris"),
-                        "contact-uris",
-                        &self.contact_uris,
-                    ),
-                ))
-                .child(labelled(
-                    t!("contacts-social-profiles"),
-                    "contact-social",
-                    &self.contact_social,
-                ))
-                .child(pair(
-                    labelled(
-                        t!("contacts-birthplace"),
-                        "contact-birth-place",
-                        &self.contact_birth_place,
-                    ),
-                    labelled(
-                        t!("contacts-place-of-death"),
-                        "contact-death-place",
-                        &self.contact_death_place,
-                    ),
-                ))
-                .child(labelled(
-                    t!("contacts-date-of-death"),
-                    "contact-death-date",
-                    &self.contact_death_date,
-                ))
-                .child(labelled(
-                    t!("contacts-note"),
-                    "contact-note",
-                    &self.contact_note,
-                ))
-                .child(labelled(
-                    t!("contacts-members-makes-it-a-group"),
-                    "contact-members",
-                    &self.contact_members,
-                ))
-                .child(
-                    div()
-                        .pt_3()
-                        .border_t_1()
-                        .border_color(rgb(c.border))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .when(!uid.is_empty(), |d| {
-                            d.child(
-                                self.button(
-                                    "contact-delete",
-                                    t!("contacts-delete"),
-                                    "trash",
-                                    Self::ask(
-                                        t!("contacts-delete-contact-title"),
-                                        t!(
-                                            "contacts-delete-contact-body",
-                                            name = Self::named(&name)
-                                        ),
-                                        t!("contacts-delete"),
-                                        Action::RemoveContact(uid.clone()),
-                                    ),
-                                    false,
-                                    cx,
-                                )
-                                .text_color(rgb(c.danger)),
-                            )
-                        })
-                        // Where it's kept.
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(120.))
-                                .text_size(c.ts(11.5))
-                                .text_color(rgb(c.muted))
-                                .child(if self.backend.contacts_server().is_some() {
-                                    t!("contacts-saved-to-your-contacts-server")
-                                } else {
-                                    t!("contacts-saved-on-this-computer")
-                                }),
-                        )
-                        .child(self.button(
-                            "contact-cancel",
-                            t!("contacts-cancel"),
-                            "",
-                            Action::CancelContactEdit,
-                            false,
-                            cx,
-                        ))
-                        .child(self.button(
-                            "contact-save",
-                            t!("contacts-save"),
-                            "check",
-                            Action::SaveContact,
-                            true,
-                            cx,
-                        )),
-                )
+                .gap_1()
+                .child(label)
+                .child(row)
                 .into_any_element(),
         )
     }
 
     /// The address book: a field to find someone, and the people in it by
     /// the first letter of their names, each opening for editing.
-    fn people_list(&self, cards: &[crate::sync::carddav::Card], cx: &Context<Self>) -> AnyElement {
+    fn people_list(
+        &self,
+        cards: &[crate::sync::carddav::Card],
+        books: &HashMap<String, String>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let busy = self.contacts_busy;
         let filter = self.contact_filter.read(cx).value().trim().to_lowercase();
@@ -1556,6 +1661,16 @@ impl MailApp {
                                     )
                                 }),
                         )
+                        // The address book it's in, where there are several.
+                        .children(books.get(&card.uid).map(|book| {
+                            div()
+                                .flex_shrink_0()
+                                .max_w(px(160.))
+                                .truncate()
+                                .text_size(c.ts(11.))
+                                .text_color(rgb(c.muted))
+                                .child(book.clone())
+                        }))
                         // More addresses than the one shown.
                         .when(more > 0, |d| {
                             d.child(

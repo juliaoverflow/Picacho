@@ -76,13 +76,9 @@ ui-notes-optional = Notes (optional)
 
 ui-europe-berlin = Europe/Berlin
 
-ui-ana-example-com-bo-example-com = ana@example.com, bo@example.com (optional)
-
 ui-their-fingerprint = Their fingerprint
 
 ui-passphrase-only-for-a-protected-secret = Passphrase (only for a protected secret key)
-
-ui-phone-numbers-optional = Phone numbers (optional)
 
 ui-organization-optional = Organization (optional)
 
@@ -114,19 +110,11 @@ ui-replies-come-to-this-address = Replies come to this address
 
 ui-same-as-the-address = Same as the address
 
-ui-street-city-one-a-line-optional = Street, city (one a line; optional)
-
 ui-1990-01-31-or-01-31 = 1990-01-31, or --01-31 without a year (optional)
 
 ui-job-title-optional = Job title (optional)
 
-ui-nicknames-separated-by-commas-optional = Nicknames, separated by commas (optional)
-
-ui-web-pages-and-chat-https-xmpp = Web pages and chat (https://…, xmpp:…; optional)
-
 ui-2010-06-12-or-06-12 = 2010-06-12, or --06-12 without a year (optional)
-
-ui-for-a-group-its-people-by = For a group: its people, by address (optional)
 
 ui-task = Task
 

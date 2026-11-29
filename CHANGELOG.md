@@ -11,6 +11,34 @@ same version in `Cargo.toml`.
 
 ## [Unreleased]
 
+### Changed
+
+- Attachments no longer download ahead of time: mail in an account's
+  offline range downloads its text in the background, and its attachments
+  when you open it. Settings → **Download attachments too**, under
+  Download for offline reading, downloads them ahead of time as before.
+  Accounts using Gmail's or Microsoft's mail APIs, and Exchange (EWS)
+  accounts, download mail with attachments only when it is opened.
+- Adding or editing a contact, task or event opens it in a panel over the
+  window, which moves by its header and can be made full size, or in a
+  window of its own, as Settings → General → **Contacts, tasks and events
+  open** chooses. Each moves to the others from its header, keeping what
+  was written, and its Save button stays in view. The view or message
+  underneath stays, so Add contact in the contact panel no longer leaves
+  the message. On phones the editor covers the screen, and Back closes it.
+- A contact's email addresses, phone numbers, addresses, nicknames, links,
+  social profiles, pronouns, contact forms and group members, an event's
+  guests and a task's tags each get a field per value, with **+** to add
+  another and **−** to remove one, instead of being separated by commas.
+  A value can now hold a comma, as an address does.
+- With several calendars, the event editor chooses which one an event goes
+  in (moving it there when edited), and the Calendar view shows each
+  calendar's events in its colour, with a row of calendars to show or hide
+  (kept between launches).
+- With several address books, the contact editor chooses which one a new
+  contact goes in and says which one a contact is in, and Contacts can list
+  one address book alone and names each person's book.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

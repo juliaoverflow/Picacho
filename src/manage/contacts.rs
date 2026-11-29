@@ -25,6 +25,20 @@ pub fn from_server(card: &Card) -> bool {
     !card.href.is_empty()
 }
 
+/// An address book contacts can be kept in (`Backend::address_book_list`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddressBook {
+    /// The contacts source it's in (`""` for the first).
+    pub source: String,
+    /// The book; `""`: the source's only one, or this computer.
+    pub href: String,
+    pub name: String,
+    /// The account or server it's on; empty for this computer.
+    pub account: String,
+    /// New contacts can go to it.
+    pub writable: bool,
+}
+
 /// Where a JMAP server's ContactCard state is kept in `Server::states`.
 const JMAP_STATE_KEY: &str = "jmap";
 
@@ -470,15 +484,38 @@ impl Backend {
                 true,
             )]);
         }
-        if let Some(a) = self.contacts_jmap(&server)? {
-            return self.with_jmap_contacts(&a, |s| {
+        let books = if let Some(a) = self.contacts_jmap(&server)? {
+            self.with_jmap_contacts(&a, |s| {
                 Ok(crate::sync::jscal::address_books(s)?
                     .into_iter()
                     .map(|b| (format!("jmap:{}", b.id), b.name, b.writable))
-                    .collect())
-            });
+                    .collect::<Vec<_>>())
+            })?
+        } else {
+            carddav::books(&server, &self.contacts_password()?, self.tls_connector()?)?
+        };
+        self.remember_book_names(&books)?;
+        Ok(books)
+    }
+    /// Keeps the address books' names and whether they take new cards
+    /// (`address_book_list`), as just listed: (href, name, writable).
+    fn remember_book_names(&self, books: &[(String, String, bool)]) -> Result<()> {
+        let Some(mut server) = self.contacts_server() else {
+            return Ok(());
+        };
+        let before = server.books.clone();
+        server
+            .books
+            .retain(|href, _| books.iter().any(|(h, ..)| h == href));
+        for (href, name, writable) in books {
+            let b = server.books.entry(href.clone()).or_default();
+            b.name = name.clone();
+            b.writable = *writable;
         }
-        carddav::books(&server, &self.contacts_password()?, self.tls_connector()?)
+        if server.books != before {
+            self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+        }
+        Ok(())
     }
     /// Asks the server for its contacts whose name, nickname or address
     /// contains `text` (RFC 6352 §8.6), at most 50, and adds those not
@@ -730,6 +767,18 @@ impl Backend {
                 entry.sync_token = state;
                 changed = true;
             }
+            // The address books' names, once, for choosing where a new
+            // contact goes (and again whenever they're listed).
+            if !server.books.keys().any(|k| k.starts_with("jmap:"))
+                && let Ok(books) = self.with_jmap_contacts(&a, crate::sync::jscal::address_books)
+            {
+                for b in books {
+                    let entry = server.books.entry(format!("jmap:{}", b.id)).or_default();
+                    entry.name = b.name;
+                    entry.writable = b.writable;
+                }
+                changed = true;
+            }
             if changed {
                 self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
             }
@@ -799,7 +848,21 @@ impl Backend {
     /// Adds a contact, or saves changes to one (found by UID): on the
     /// server when one is set up and can take it, else on this computer.
     /// Returns the card as saved.
-    pub fn save_contact(&self, mut card: Card) -> Result<Card> {
+    pub fn save_contact(&self, card: Card) -> Result<Card> {
+        self.save_contact_to(card, "")
+    }
+    /// `save_contact`, a new card going to address book `book` of contacts
+    /// source `source` (`AddressBook`'s) rather than where new cards go.
+    /// A card already kept somewhere stays there.
+    pub fn save_contact_in(&self, card: Card, source: &str, book: &str) -> Result<Card> {
+        if within_one()
+            || !card.uid.is_empty() && self.route_card(&card.uid).is_some_and(|s| s != source)
+        {
+            return self.save_contact(card);
+        }
+        self.in_contacts_source(source, || self.save_contact_to(card, book))
+    }
+    fn save_contact_to(&self, mut card: Card, book: &str) -> Result<Card> {
         card.name = card.name.trim().to_owned();
         card.emails = card
             .emails
@@ -830,7 +893,15 @@ impl Backend {
             card.uid = uuid::Uuid::new_v4().to_string();
         }
         let card_uid = card.uid.clone();
-        let saved = match self.contacts_server() {
+        // A new card for the book chosen; one already on the server stays
+        // in its own.
+        let server = self.contacts_server().map(|mut s| {
+            if !book.is_empty() && !from_server(&card) {
+                s.book = book.to_owned();
+            }
+            s
+        });
+        let saved = match server {
             // Found in the directory: kept here, not written to it.
             Some(_)
                 if card.href.starts_with("graph-directory:")
@@ -872,6 +943,108 @@ impl Backend {
         all.push(saved.clone());
         self.save_contacts(&all)?;
         Ok(saved)
+    }
+    /// Every address book contacts are kept in, as last read with them:
+    /// each source's books, or the source as one book where its service
+    /// keeps one (Google, Proton, Exchange) or its books' names aren't
+    /// known yet, and this computer where a source has no server.
+    pub fn address_book_list(&self) -> Vec<AddressBook> {
+        let mut out = Vec::new();
+        for id in self.contacts_source_ids() {
+            let account = self.contacts_source_label(&id);
+            self.in_contacts_source(&id, || {
+                let Some(server) = self.contacts_server() else {
+                    out.push(AddressBook {
+                        source: id.clone(),
+                        href: String::new(),
+                        name: t!("manage-contacts-on-this-computer").into(),
+                        account: String::new(),
+                        writable: true,
+                    });
+                    return;
+                };
+                let named: Vec<(&String, &carddav::BookLimits)> = server
+                    .books
+                    .iter()
+                    .filter(|(_, b)| !b.name.is_empty())
+                    .collect();
+                if self.single_book(&server).is_some() || named.is_empty() {
+                    out.push(AddressBook {
+                        source: id.clone(),
+                        href: String::new(),
+                        name: t!("manage-contacts-contacts").into(),
+                        account: account.clone(),
+                        writable: true,
+                    });
+                    return;
+                }
+                out.extend(named.into_iter().map(|(href, b)| AddressBook {
+                    source: id.clone(),
+                    href: href.clone(),
+                    name: b.name.clone(),
+                    account: account.clone(),
+                    writable: b.writable,
+                }));
+            });
+        }
+        out
+    }
+    /// Where a new contact goes unless another book is chosen: the book
+    /// new cards go to in `default_contacts_source` (source, href).
+    pub fn default_address_book(&self) -> (String, String) {
+        let source = self.default_contacts_source();
+        let book = self
+            .in_contacts_source(&source, || self.contacts_server())
+            .map(|s| s.book)
+            .unwrap_or_default();
+        let books = self.address_book_list();
+        let known = books
+            .iter()
+            .any(|b| b.source == source && b.href == book && b.writable);
+        let href = if known {
+            book
+        } else {
+            books
+                .iter()
+                .find(|b| b.source == source && b.writable)
+                .map(|b| b.href.clone())
+                .unwrap_or_default()
+        };
+        (source, href)
+    }
+    /// Every card, with the id of the contacts source it's in, of the
+    /// sources `shown` keeps.
+    pub fn contacts_by_source(&self, shown: impl Fn(&str) -> bool) -> Vec<(String, Card)> {
+        self.contacts_source_ids()
+            .into_iter()
+            .filter(|id| shown(id))
+            .flat_map(|id| {
+                self.in_contacts_source(&id, || self.contacts())
+                    .into_iter()
+                    .map(move |c| (id.clone(), c))
+            })
+            .collect()
+    }
+    /// The address book (of `books`, `address_book_list`'s) card `card` of
+    /// source `source` is in: the book whose address its own is under, or
+    /// the source's only book. `None` where that isn't known (a JMAP
+    /// server's cards, or a card kept here beside a server's).
+    pub fn book_of<'a>(
+        books: &'a [AddressBook],
+        source: &str,
+        card: &Card,
+    ) -> Option<&'a AddressBook> {
+        let mine: Vec<&AddressBook> = books.iter().filter(|b| b.source == source).collect();
+        if let [only] = mine.as_slice()
+            && (only.href.is_empty() && (from_server(card) || only.account.is_empty()))
+        {
+            return Some(only);
+        }
+        mine.into_iter().find(|b| {
+            !b.href.is_empty()
+                && url::Url::parse(&b.href)
+                    .is_ok_and(|u| crate::sync::dav::in_collection(&card.href, &u))
+        })
     }
     /// Removes a contact, from the server too when it's there.
     pub fn delete_contact(&self, uid: &str) -> Result<()> {

@@ -990,12 +990,37 @@ impl Backend {
 
     /// Background downloads: up to `max` messages only listed so far.
     pub(super) fn download_batch_jmap(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
-        let pending = self.store.missing(&a.id, MAX_MESSAGE, max.min(20), since)?;
+        let prefetch = prefetch_for(a);
+        let pending = self
+            .store
+            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?;
         if pending.is_empty() {
             return Ok(0);
         }
-        let blobs = self.with_jmap(a, |s| s.blob_ids(&ids(a, &pending)))?;
+        // Mail the server lists with attachments: its text alone now, the
+        // attachments when it is opened (`Prefetch::Text`).
+        let (mut pending, texts): (Vec<Mail>, Vec<Mail>) = pending
+            .into_iter()
+            .partition(|m| prefetch != Prefetch::Text || !m.has_attachments);
         let mut stored = 0;
+        for m in texts {
+            if stored > 0 && self.someone_waiting(&a.id) {
+                return Ok(stored);
+            }
+            let next = self.read_jmap_parts(a, &m)?;
+            match text_only_row(&m, next) {
+                Some(row) => {
+                    self.store.save_messages(std::slice::from_ref(&row))?;
+                    stored += 1;
+                }
+                // Encrypted: read whole.
+                None => pending.push(m),
+            }
+        }
+        if pending.is_empty() {
+            return Ok(stored);
+        }
+        let blobs = self.with_jmap(a, |s| s.blob_ids(&ids(a, &pending)))?;
         // Saved a few megabytes at a time, each in one transaction.
         let mut saving = self.store.source_batch();
         for m in pending {

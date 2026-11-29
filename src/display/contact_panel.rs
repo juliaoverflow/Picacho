@@ -87,20 +87,17 @@ impl MailApp {
                     );
                 }
             }
+            // Edited in a panel over the message, which stays.
             PanelAction::EditContact(uid) => {
-                use calendar_views::{AppView, CalAction};
                 // Their card is read again once the message shows again.
                 self.forget_contact_panel();
-                self.cal_action(CalAction::Open(AppView::Contacts), w, cx);
                 self.handle(Action::EditContact(uid), w, cx);
             }
             PanelAction::AddContact(name, address) => {
-                use calendar_views::{AppView, CalAction};
                 self.forget_contact_panel();
-                self.cal_action(CalAction::Open(AppView::Contacts), w, cx);
                 self.handle(Action::NewContact, w, cx);
                 Self::set(&self.contact_name, name, w, cx);
-                Self::set(&self.contact_emails, address, w, cx);
+                self.contact_emails.set_values([address], w, cx);
             }
             PanelAction::OpenAttachment(item) => self.library_open_file(item, false, cx),
         }

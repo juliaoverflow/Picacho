@@ -171,7 +171,7 @@ fn the_task_editor_opens_on_a_task_and_for_subtasks(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tasks-editor").is_some());
     view.read_with(cx, |this, cx| {
         assert_eq!(this.tasks.title.read(cx).value().as_ref(), "Rent");
-        assert_eq!(this.tasks.tags.read(cx).value().as_ref(), "home");
+        assert_eq!(this.tasks.tags.values(cx), ["home"]);
         assert_eq!(this.tasks.url, "mid:rent@example.org");
         assert_eq!(
             this.tasks.editing,

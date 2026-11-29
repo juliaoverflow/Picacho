@@ -113,7 +113,7 @@ contacts-edit-contact-2 = Edit Contact
 
 contacts-name = Name
 
-contacts-email-addresses-separated-by-commas = Email addresses (separated by commas)
+contacts-email-addresses = Email addresses
 
 contacts-phone-numbers = Phone numbers
 
@@ -192,13 +192,9 @@ contacts-contact-deleted = Contact deleted
 
 contacts-contacts-settings = Contacts settings
 
-contacts-choose-someone = Choose someone to see and change their details here.
-
 contacts-optional = Optional
 
 contacts-pronouns = Pronouns
-
-contacts-pronouns-placeholder = she/her, they/them (optional)
 
 contacts-grammatical-gender = Grammatical gender
 
@@ -212,14 +208,14 @@ contacts-language-placeholder = en, de-CH… (optional)
 
 contacts-contact-uris = Contact forms
 
-contacts-contact-uris-placeholder = Addresses or forms that reach them (optional)
-
 contacts-social-profiles = Social profiles
-
-contacts-social-placeholder = Mastodon: @name@server, GitHub: name, or links (optional)
 
 contacts-birthplace = Birthplace
 
 contacts-place-of-death = Place of death
 
 contacts-date-of-death = Date of death
+
+contacts-address-book = Address book
+
+contacts-all-address-books = All

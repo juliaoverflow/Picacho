@@ -1271,6 +1271,8 @@ manage-contacts-exchange-contacts-have-one-address-book = Exchange contacts are 
 
 manage-contacts-contacts = Contacts
 
+manage-contacts-on-this-computer = On this computer
+
 manage-backend-it-went-as-inline-pgp = It went as inline PGP, each file protected on its own: Microsoft 365 can't take signed or encrypted mail this large whole.
 
 manage-model-the-exchange-address-must-start-with = The Exchange (EWS) address must start with https://.

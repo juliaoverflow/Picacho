@@ -131,3 +131,5 @@ calendar-views-tomorrow = Tomorrow
 calendar-views-calendar-settings = Calendar settings
 calendar-views-done = Done
 calendar-views-connect-a-calendar = Connect a calendar
+
+calendar-views-calendars-shown = Calendars shown

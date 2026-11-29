@@ -2,7 +2,7 @@
 use crate::manage::status::{AccessFailure, SignInStep};
 use crate::manage::{
     model::*,
-    store::{self, Store},
+    store::{self, Prefetch, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -93,6 +93,68 @@ mod pinal_tests;
 #[cfg(test)]
 #[path = "protocol_tests.rs"]
 mod protocol_tests;
+/// How far an account's background downloads read its mail: whole with
+/// Download attachments too, else its text alone where the server gives it
+/// apart from the attachments (IMAP, JMAP, Proton), else only mail listed
+/// without attachments. Attachments otherwise download when the message is
+/// opened.
+pub(crate) fn prefetch_for(a: &Account) -> Prefetch {
+    if a.sync.offline_attachments {
+        Prefetch::Whole
+    } else if a.gmail_api() || a.graph() || a.ews() {
+        Prefetch::NoAttachments
+    } else {
+        Prefetch::Text
+    }
+}
+/// A message's text read apart from its attachments ahead of time
+/// (`Prefetch::Text`), as the cache keeps it: `partial`, so it downloads
+/// whole when opened, with what only the listing says kept. Its signature
+/// isn't listed as an attachment: it is checked once the message is opened.
+/// None for encrypted mail (OpenPGP ciphertext for text, or encryption's
+/// own parts), whose text is inside and which is read whole instead.
+pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
+    if next
+        .body
+        .as_deref()
+        .is_some_and(|b| b.contains("-----BEGIN PGP MESSAGE-----"))
+        || next
+            .attachments()
+            .iter()
+            .any(|f| encrypted_part(&f.mime, Some(&f.name)))
+    {
+        return None;
+    }
+    let files: Vec<Attachment> = next
+        .attachments()
+        .iter()
+        .filter(|f| !signature_part(&f.mime))
+        .cloned()
+        .collect();
+    next.has_attachments = !files.is_empty();
+    next.set_attachments(files);
+    next.partial = true;
+    if next.body.is_none() {
+        next.body = Some(String::new());
+    }
+    next.unread = listed.unread;
+    next.starred = listed.starred;
+    next.size = listed.size;
+    next.set_labels(listed.labels().to_vec());
+    next.answered = listed.answered;
+    next.forwarded = listed.forwarded;
+    next.mdn_sent = listed.mdn_sent;
+    if !listed.thread_id().is_empty() {
+        next.set_thread_id(listed.thread_id());
+    }
+    if !listed.email_id().is_empty() {
+        next.set_email_id(listed.email_id());
+    }
+    if next.gmail_id == 0 {
+        next.gmail_id = listed.gmail_id;
+    }
+    Some(next)
+}
 /// What signs a POP3 account in: its access token with single sign-on,
 /// else its password (empty with Kerberos).
 fn pop_secret<'a>(a: &Account, s: &'a Secret) -> &'a str {
@@ -2810,10 +2872,34 @@ impl Backend {
             }
         }
         let mut one_by_one: Vec<(&Account, Mail)> = Vec::new();
+        // Without attachments ahead of time, as far as the background
+        // downloads go (`read_ahead`), one at a time.
+        let mut ahead: Vec<(&Account, Mail)> = Vec::new();
         for (a, mails) in by_account {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
+            // IMAP's listing doesn't say which carry attachments; the
+            // others' does, and those without download as before.
+            let mails = match prefetch_for(a) {
+                Prefetch::Whole => mails,
+                Prefetch::Text
+                    if a.provider == Provider::Proton || a.provider == Provider::Jmap =>
+                {
+                    let (files, plain): (Vec<Mail>, Vec<Mail>) =
+                        mails.into_iter().partition(|m| m.has_attachments);
+                    ahead.extend(files.into_iter().map(|m| (a, m)));
+                    plain
+                }
+                Prefetch::Text => {
+                    ahead.extend(mails.into_iter().map(|m| (a, m)));
+                    continue;
+                }
+                // Mail with attachments waits until it is opened.
+                Prefetch::NoAttachments => {
+                    mails.into_iter().filter(|m| !m.has_attachments).collect()
+                }
+            };
             // Larger ones download in parts (IMAP), or only their text.
             let limit = match a.provider {
                 // Read one at a time (`read`), as the APIs give them.
@@ -2838,13 +2924,22 @@ impl Backend {
                 }
             }
         }
-        for (a, m) in one_by_one {
+        let reads = one_by_one
+            .into_iter()
+            .map(|(a, m)| (a, m, false))
+            .chain(ahead.into_iter().map(|(a, m)| (a, m, true)));
+        for (a, m, ahead) in reads {
             if cancel.load(Ordering::Relaxed) || failed >= 5 {
                 break;
             }
-            match self.read(a, &m) {
-                Ok(_) => {
-                    downloaded += 1;
+            let read = if ahead {
+                self.read_ahead(a, &m)
+            } else {
+                self.read(a, &m).map(|_| true)
+            };
+            match read {
+                Ok(kept) => {
+                    downloaded += usize::from(kept);
                     failed = 0;
                 }
                 Err(e) => {
@@ -2860,6 +2955,48 @@ impl Backend {
             Some(e) if downloaded == 0 && failed > 0 => Err(e),
             _ => Ok(downloaded),
         }
+    }
+    /// Reads a message known only by its headers ahead of time, as far as
+    /// the account's background downloads go (`prefetch_for`): its text
+    /// alone where it carries attachments, which download when it is
+    /// opened. Whether anything was kept: nothing for mail listed with
+    /// attachments from a server whose text isn't read apart from them.
+    fn read_ahead(&self, a: &Account, m: &Mail) -> Result<bool> {
+        let prefetch = prefetch_for(a);
+        // Too large to keep, `read` reads its text alone anyway.
+        if prefetch == Prefetch::Whole || m.size as usize > large::MAX_DOWNLOAD {
+            return self.read(a, m).map(|_| true);
+        }
+        let text = {
+            let waiting = self.wait_for(&a.id);
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            drop(waiting);
+            match a.provider {
+                _ if prefetch == Prefetch::NoAttachments => {
+                    if m.has_attachments {
+                        return Ok(false);
+                    }
+                    None
+                }
+                Provider::Proton if m.has_attachments => Some(self.read_proton_parts(a, m)?),
+                Provider::Jmap if m.has_attachments => Some(self.read_jmap_parts(a, m)?),
+                Provider::Proton | Provider::Jmap => None,
+                _ => self.with_imap(a, |c| {
+                    c.select_for(m)?;
+                    let leaves = structure(&mut c.session, m.uid)?;
+                    if !carries_files(&leaves) {
+                        return Ok(None);
+                    }
+                    self.read_parts_of(c, a, m, &leaves, false).map(Some)
+                })?,
+            }
+        };
+        if let Some(row) = text.and_then(|next| text_only_row(m, next)) {
+            self.store.save_messages(std::slice::from_ref(&row))?;
+            return Ok(true);
+        }
+        self.read(a, m).map(|_| true)
     }
     /// Downloads the sources of an IMAP account's messages known only by
     /// their headers, many per FETCH, for `download_for_parcels`. The
@@ -3224,7 +3361,23 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         drop(waiting);
         let latest = self.store.message(&m.id)?.unwrap_or_else(|| m.clone());
-        let m = &latest;
+        // Its text alone was read ahead of time (`Prefetch::Text`): opening
+        // it downloads it whole, attachments too, and where that can't be
+        // done (offline) the text read before is shown.
+        let text_only =
+            latest.partial && latest.body.is_some() && latest.size as usize <= large::MAX_DOWNLOAD;
+        match self.read_from_server(a, &latest) {
+            Err(e) if text_only => {
+                eprintln!("Picacho: showing the text read ahead of time: {e:#}");
+                Ok(latest)
+            }
+            read => read,
+        }
+    }
+    /// `read` for a message whose source isn't saved here: downloaded (or,
+    /// too large to keep, its text read from its parts) and cached. Callers
+    /// hold the account's lock.
+    fn read_from_server(&self, a: &Account, m: &Mail) -> Result<Mail> {
         let raw = if let Some(raw) = self.store.raw(&m.id)? {
             raw
         } else if a.provider == Provider::Proton {
@@ -4369,6 +4522,7 @@ impl Backend {
         let Some(since) = a.sync.offline_since(chrono::Utc::now().timestamp()) else {
             return Ok(0);
         };
+        let prefetch = prefetch_for(a);
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.ensure_background(a)?;
@@ -4395,7 +4549,10 @@ impl Backend {
         };
         let mut budget = 12 * 1024 * 1024usize;
         let mut pending: Vec<Mail> = Vec::new();
-        for m in self.store.missing(&a.id, MAX_MESSAGE, max, since)? {
+        for m in self
+            .store
+            .missing(&a.id, MAX_MESSAGE, max, since, prefetch)?
+        {
             if !pending.is_empty() && m.size as usize > budget {
                 break;
             }
@@ -4441,7 +4598,38 @@ impl Backend {
                     if stored > shared && self.someone_waiting(&a.id) {
                         return Ok(stored);
                     }
-                    let fetched = c.session.uid_fetch(uid_set(chunk), "(UID BODY.PEEK[])")?;
+                    // Without attachments ahead of time, mail carrying any
+                    // has its text alone read now (`Prefetch::Text`), and
+                    // the rest downloads when it is opened.
+                    let mut whole: Vec<u32> = chunk.to_vec();
+                    if prefetch == Prefetch::Text {
+                        let parts = structures(&mut c.session, chunk)?;
+                        whole.clear();
+                        let mut rows = Vec::new();
+                        for &uid in chunk {
+                            let Some(m) = group.iter().find(|m| m.uid == uid) else {
+                                continue;
+                            };
+                            match parts.get(&uid) {
+                                Some(leaves) if carries_files(leaves) => {
+                                    let next = self.read_parts_of(c, a, m, leaves, false)?;
+                                    match text_only_row(m, next) {
+                                        Some(row) => rows.push(row),
+                                        None => whole.push(uid),
+                                    }
+                                }
+                                Some(_) => whole.push(uid),
+                                // Gone from the server meanwhile.
+                                None => {}
+                            }
+                        }
+                        stored += rows.len();
+                        self.store.save_messages(&rows)?;
+                    }
+                    if whole.is_empty() {
+                        continue;
+                    }
+                    let fetched = c.session.uid_fetch(uid_set(&whole), "(UID BODY.PEEK[])")?;
                     // The chunk saved in one transaction, not two for each.
                     let mut saving: Vec<(&str, &[u8], Option<Mail>)> = Vec::new();
                     for f in fetched.iter() {

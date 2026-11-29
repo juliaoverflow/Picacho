@@ -874,12 +874,26 @@ impl Backend {
         since: i64,
     ) -> Result<usize> {
         let mut stored = 0;
+        let prefetch = prefetch_for(a);
         // Saved a few megabytes at a time, each in one transaction.
         let mut saving = self.store.source_batch();
-        for m in self.store.missing(&a.id, MAX_MESSAGE, max.min(20), since)? {
+        for m in self
+            .store
+            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?
+        {
             // Someone is opening a message: let them go first.
             if stored > 0 && self.someone_waiting(&a.id) {
                 break;
+            }
+            // Mail with attachments: its text alone now, the attachments
+            // when it is opened (`Prefetch::Text`).
+            if prefetch == Prefetch::Text && m.has_attachments {
+                let next = self.read_proton_parts(a, &m)?;
+                if let Some(row) = text_only_row(&m, next) {
+                    self.store.save_messages(std::slice::from_ref(&row))?;
+                    stored += 1;
+                    continue;
+                }
             }
             let raw = self.fetch_proton(a, &m)?;
             let row = with_source_headers(a, &m, &raw);
@@ -935,7 +949,10 @@ impl Backend {
             .sync
             .offline_since(chrono::Utc::now().timestamp())
             .is_some();
+        // Not one with attachments, unless they download ahead of time too.
+        let attachments_too = prefetch_for(a) == Prefetch::Whole;
         if offline
+            && (attachments_too || !mail.has_attachments)
             && u64::from(mail.size) <= MAX_MESSAGE as u64
             && let Ok(raw) = self.download_proton(a, &mail)
             && let Some(next) = with_source_headers(a, &mail, &raw)

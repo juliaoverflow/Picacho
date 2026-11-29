@@ -120,6 +120,20 @@ fn within_one() -> bool {
     pim_sources::inside(Pim::Calendar)
 }
 
+/// A calendar, with the account it's on (`Backend::calendar_list`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarEntry {
+    pub href: String,
+    pub name: String,
+    /// `#RRGGBB` where the server keeps a colour; empty where it doesn't.
+    pub color: String,
+    /// The account or server it's on.
+    pub account: String,
+    pub writable: bool,
+    /// It takes events (not only tasks).
+    pub events: bool,
+}
+
 impl Backend {
     fn cal_pref(&self, base: &str) -> Option<String> {
         self.store.preference(&key(base))
@@ -252,6 +266,29 @@ impl Backend {
         self.cal_pref(CALENDARS)
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default()
+    }
+    /// Every source's calendars, each with the account it's on
+    /// (`calendar_source_label`), for choosing one and telling them apart.
+    pub fn calendar_list(&self) -> Vec<CalendarEntry> {
+        let ids = if within_one() {
+            vec![pim_sources::current(Pim::Calendar).unwrap_or_default()]
+        } else {
+            self.calendar_source_ids()
+        };
+        let mut out = Vec::new();
+        for id in ids {
+            let account = self.calendar_source_label(&id);
+            let cals = self.in_calendar_source(&id, || self.calendars());
+            out.extend(cals.into_iter().map(|c| CalendarEntry {
+                events: c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"),
+                href: c.href,
+                name: c.name,
+                color: c.color,
+                account: account.clone(),
+                writable: c.writable,
+            }));
+        }
+        out
     }
     /// Every event known here, soonest first.
     pub fn calendar_events(&self) -> Vec<Stored> {

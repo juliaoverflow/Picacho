@@ -250,7 +250,16 @@ pub(super) enum CalAction {
     NthTarget(NthTarget),
     Ends(Ends),
     ApplyCustom,
+    /// Shows or hides a calendar's events (by href) in the Calendar view.
+    ToggleCalendar(String),
+    /// Lists only one address book's people in Contacts (source, href),
+    /// or every book's.
+    ContactsBook(Option<(String, String)>),
 }
+
+/// The preference keeping the calendars hidden in the Calendar view (a
+/// JSON list of hrefs).
+pub(super) const HIDDEN_CALENDARS: &str = "calendars_hidden";
 
 /// Inputs to `custom_rule`, grouped so tests and UI build the exact same RRULE.
 #[derive(Clone, Debug, Default)]
@@ -291,6 +300,10 @@ pub(super) struct CalViews {
     pub(super) grid_scroll: ScrollHandle,
     /// Whether the time grid has auto-scrolled to business hours yet.
     pub(super) grid_scrolled: bool,
+    /// Calendars whose events the Calendar view leaves out (hrefs).
+    pub(super) hidden: std::collections::BTreeSet<String>,
+    /// The address book Contacts lists alone (source, href), if one.
+    pub(super) contacts_book: Option<(String, String)>,
 }
 impl CalViews {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
@@ -316,7 +329,243 @@ impl CalViews {
             scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
             grid_scrolled: false,
+            hidden: Default::default(),
+            contacts_book: None,
         }
+    }
+
+    /// The calendars hidden when Picacho was last open.
+    pub(super) fn load_hidden(&mut self, store: &crate::manage::store::Store) {
+        self.hidden = store
+            .preference(HIDDEN_CALENDARS)
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default();
+    }
+}
+
+/// Colours for calendars that keep none, by their place in the list, after
+/// the accent: distinct on light and dark backgrounds alike.
+const CALENDAR_PALETTE: [u32; 7] = [
+    0x2e9d6a, 0xd9822b, 0x8b5cf6, 0xe0457b, 0x0ea5e9, 0x9a7b4f, 0x64748b,
+];
+
+/// `#RRGGBB` or `#RRGGBBAA` (the alpha left out) as a colour.
+pub(super) fn parse_color(text: &str) -> Option<u32> {
+    let hex = text.trim().strip_prefix('#')?;
+    let rgb = hex.get(..6).filter(|_| hex.len() == 6 || hex.len() == 8)?;
+    u32::from_str_radix(rgb, 16).ok()
+}
+
+impl MailApp {
+    /// Each calendar's colour (by href): its own, else one of the palette's
+    /// by its place, the first the accent.
+    pub(super) fn calendar_colors(&self) -> HashMap<String, u32> {
+        let c = self.colors();
+        self.backend
+            .calendar_list()
+            .into_iter()
+            .enumerate()
+            .map(|(i, cal)| {
+                let color = parse_color(&cal.color).unwrap_or(if i == 0 {
+                    c.accent
+                } else {
+                    CALENDAR_PALETTE[(i - 1) % CALENDAR_PALETTE.len()]
+                });
+                (cal.href, color)
+            })
+            .collect()
+    }
+
+    /// A choice among calendars or address books: its name, a dot of its
+    /// colour where it has one (hollow while `on` is false, for a calendar
+    /// hidden), and `hint` (its account) spoken and shown on hover.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn choice_chip(
+        &self,
+        id: String,
+        label: String,
+        hint: String,
+        dot: Option<u32>,
+        on: bool,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let selector = id.clone();
+        let spoken = if hint.is_empty() {
+            label.clone()
+        } else {
+            format!("{label}, {hint}")
+        };
+        let tip: SharedString = hint.into();
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector)
+            .role(Role::Button)
+            .aria_label(spoken)
+            .aria_selected(on)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+            .h(px(if self.mobile.on {
+                super::mobile::TOUCH
+            } else {
+                28.
+            }))
+            .px_2p5()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded_full()
+            .border_1()
+            .cursor_pointer()
+            .text_size(c.ts(12.))
+            .when(on, |d| {
+                d.border_color(rgb(if dot.is_some() { c.border } else { c.accent }))
+                    .bg(rgb(if dot.is_some() { c.raised } else { c.soft }))
+                    .text_color(rgb(c.text))
+            })
+            .when(!on, |d| {
+                d.border_color(rgb(c.border)).text_color(rgb(c.muted))
+            })
+            .hover(move |s| s.bg(rgb(c.soft)))
+            .when_some(dot, |d, color| {
+                d.child(
+                    div()
+                        .size(px(9.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(color))
+                        .when(on, |d| d.bg(rgb(color))),
+                )
+            })
+            .child(div().max_w(px(200.)).truncate().child(label))
+            .when(!tip.is_empty(), |d| {
+                d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            })
+            .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
+    }
+
+    /// The calendars whose events the view shows, each turned off and on
+    /// by a press: shown where there's more than one.
+    pub(super) fn calendar_filter_row(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let cals: Vec<_> = self
+            .backend
+            .calendar_list()
+            .into_iter()
+            .filter(|cal| cal.events && self.shows_calendar(&cal.href))
+            .collect();
+        if cals.len() < 2 {
+            return None;
+        }
+        let accounts = cals
+            .iter()
+            .map(|cal| cal.account.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        let colors = self.calendar_colors();
+        let mut row = div()
+            .id("calendar-filter")
+            .debug_selector(|| "calendar-filter".into())
+            .role(Role::Group)
+            .aria_label(t!("calendar-views-calendars-shown"))
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        for (i, cal) in cals.into_iter().enumerate() {
+            let on = !self.cal.hidden.contains(&cal.href);
+            row = row.child(self.choice_chip(
+                format!("calendar-filter-{i}"),
+                cal.name.clone(),
+                if accounts > 1 {
+                    cal.account.clone()
+                } else {
+                    String::new()
+                },
+                colors.get(&cal.href).copied(),
+                on,
+                Action::Calendar(CalAction::ToggleCalendar(cal.href.clone())),
+                cx,
+            ));
+        }
+        Some(row.into_any_element())
+    }
+
+    /// The event editor's choice of calendar: those it can be saved in,
+    /// with the one it's in. `None` where there's only one.
+    pub(super) fn event_calendar_choice(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let chosen = &self.item_editors.event_calendar;
+        let cals: Vec<_> = self
+            .backend
+            .calendar_list()
+            .into_iter()
+            .filter(|cal| (cal.events && cal.writable) || &cal.href == chosen)
+            .collect();
+        if cals.len() < 2 {
+            return None;
+        }
+        let accounts = cals
+            .iter()
+            .map(|cal| cal.account.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        let colors = self.calendar_colors();
+        let c = self.colors();
+        let mut row = div()
+            .id("event-calendar")
+            .debug_selector(|| "event-calendar".into())
+            .role(Role::RadioGroup)
+            .aria_label(t!("calendar-views-calendar"))
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        for (i, cal) in cals.into_iter().enumerate() {
+            let on = &cal.href == chosen;
+            row = row.child(
+                self.choice_chip(
+                    format!("event-calendar-{i}"),
+                    cal.name.clone(),
+                    if accounts > 1 {
+                        cal.account.clone()
+                    } else {
+                        String::new()
+                    },
+                    colors.get(&cal.href).copied(),
+                    true,
+                    Action::Items(super::item_editors::ItemAction::EventCalendar(
+                        cal.href.clone(),
+                    )),
+                    cx,
+                )
+                .when(on, |d| d.border_color(rgb(c.accent)).bg(rgb(c.soft))),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(c.muted))
+                        .child(t!("calendar-views-calendar")),
+                )
+                .child(row)
+                .into_any_element(),
+        )
+    }
+
+    /// Each event's colour (by uid): its calendar's.
+    pub(super) fn event_colors(&self) -> HashMap<String, u32> {
+        let colors = self.calendar_colors();
+        self.backend
+            .event_calendars()
+            .into_iter()
+            .filter_map(|(uid, href)| Some((uid, *colors.get(&href)?)))
+            .collect()
     }
 }
 
@@ -702,6 +951,17 @@ impl MailApp {
                 self.cal.manage = false;
             }
             CalAction::Manage(on) => self.cal.manage = on,
+            CalAction::ToggleCalendar(href) => {
+                if !self.cal.hidden.remove(&href) {
+                    self.cal.hidden.insert(href);
+                }
+                if let Ok(json) = serde_json::to_string(&self.cal.hidden) {
+                    self.backend
+                        .store
+                        .set_preference_soon(HIDDEN_CALENDARS, &json);
+                }
+            }
+            CalAction::ContactsBook(book) => self.cal.contacts_book = book,
             CalAction::View(v) => {
                 if matches!(v, CalendarView::Day | CalendarView::Week) && !self.cal.grid_scrolled {
                     self.cal.grid_scrolled = true;
@@ -1054,10 +1314,15 @@ impl MailApp {
             day_start(from) - 86_400,
             day_start(from + Days::days(days as i64)) + 86_400,
         );
+        // Each in its calendar's colour.
+        let event_colors = self.event_colors();
+        let color_of =
+            |e: &crate::sync::ical::Event| event_colors.get(&e.uid).copied().unwrap_or(c.accent);
         let now = Local::now();
         let today = now.date_naive();
         let now_y = (now.hour() as f32 + now.minute() as f32 / 60.) * HOUR_HEIGHT;
         let chip = |e: &crate::sync::ical::Event, i: String| {
+            let color = color_of(e);
             let uid = e.uid.clone();
             let occurrence = e.recurrence_id;
             let label = if e.all_day {
@@ -1070,6 +1335,8 @@ impl MailApp {
                 .px_1()
                 .rounded(px(RADIUS_XS))
                 .bg(rgb(c.soft))
+                .border_l_2()
+                .border_color(rgb(color))
                 .text_size(c.ts(11.))
                 .truncate()
                 .cursor_pointer()
@@ -1175,7 +1442,7 @@ impl MailApp {
                                     .child(div().h(px(6.)).flex().gap(px(3.)).children(
                                         todays.iter().take(3).map(|e| {
                                             div().size(px(6.)).rounded_full().bg(rgb(
-                                                if e.cancelled { c.muted } else { c.accent },
+                                                if e.cancelled { c.muted } else { color_of(e) },
                                             ))
                                         }),
                                     )),
@@ -1386,7 +1653,7 @@ impl MailApp {
                                         .rounded(px(RADIUS_XS))
                                         .bg(rgb(c.soft))
                                         .border_l_2()
-                                        .border_color(rgb(c.accent))
+                                        .border_color(rgb(color_of(e)))
                                         .overflow_hidden()
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(rgb(c.border)))
@@ -1644,6 +1911,7 @@ impl MailApp {
             .into_iter()
             .take(60)
             .collect();
+        let event_colors = self.event_colors();
         let list = div()
             .id("calendar-events")
             .debug_selector(|| "calendar-events".into())
@@ -1790,7 +2058,7 @@ impl MailApp {
                                 .h(px(30.))
                                 .flex_shrink_0()
                                 .rounded_full()
-                                .bg(rgb(c.accent)),
+                                .bg(rgb(event_colors.get(&e.uid).copied().unwrap_or(c.accent))),
                         )
                         .child(
                             div()

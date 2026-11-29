@@ -208,6 +208,8 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
     // Every message downloads in the background, however old the fixed
     // dates below are by the time this runs (the default is 30 days).
     a.sync.offline_days = 0;
+    // Whole sources, attachments too (`Prefetch::Whole`).
+    a.sync.offline_attachments = true;
     let result = (|| -> Result<()> {
         let messages = b.sync(&a, Folder::Inbox, 300)?;
         assert_eq!(messages.len(), 1);
@@ -249,7 +251,7 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
         assert_eq!(in_project.len(), 1);
         assert_eq!(in_project[0].folder, Folder::Other);
         assert_eq!(in_project[0].mailbox(), project);
-        let everything = [(a.id.clone(), i64::MIN)];
+        let everything = [(a.id.clone(), i64::MIN, prefetch_for(&a))];
         assert_eq!(b.store.download_counts(MAX_MESSAGE, &everything)?, (2, 1));
         assert_eq!(b.download_batch(&a, 25)?, 1);
         assert_eq!(b.store.download_counts(MAX_MESSAGE, &everything)?, (2, 0));

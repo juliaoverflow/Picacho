@@ -26,6 +26,7 @@ use super::*;
 
 mod chrome;
 mod compose;
+mod items;
 mod list;
 mod mailboxes;
 mod platform;
@@ -506,6 +507,7 @@ impl MailApp {
             .children(beneath)
             .child(slide)
             .children(self.mobile_composers(insets, cx))
+            .children(self.mobile_item_editor(insets, cx))
             .when(
                 self.modal.is_some() && self.modal != Some(Modal::Settings),
                 |d| d.child(self.modal(window, cx)),
@@ -546,6 +548,11 @@ impl MailApp {
         // The warning before a link: Back is Go Back.
         if self.links.confirm.take().is_some() {
             cx.notify();
+            return true;
+        }
+        // An open contact, task or event editor closes without saving, as
+        // its X does (a question over it, such as Delete?, closes first).
+        if self.modal.is_none() && self.mobile_close_item(cx) {
             return true;
         }
         // An open full-screen composer closes, keeping its draft.
@@ -699,6 +706,7 @@ impl MailApp {
             || self.palette.open
             || self.links.confirm.is_some()
             || self.mobile_composer(cx).is_some()
+            || self.mobile_item_editor_kind().is_some()
             || self.menu.is_some()
             || self.presets_for.is_some()
             || self.model_confirm.is_some()
@@ -788,6 +796,7 @@ impl MailApp {
             && !self.palette.open
             && (self.modal.is_none() || self.modal == Some(Modal::Settings))
             && self.mobile_composer(cx).is_none()
+            && self.mobile_item_editor_kind().is_none()
             && self.mobile.back_release.is_none()
             && self.links.confirm.is_none()
             && !self.selecting
@@ -1177,24 +1186,16 @@ impl MailApp {
             &self.event_notes,
             &self.event_zone,
             &self.contact_name,
-            &self.contact_phones,
             &self.contact_org,
             &self.contact_note,
-            &self.contact_addresses,
             &self.contact_birthday,
             &self.contact_title,
-            &self.contact_nicknames,
-            &self.contact_links,
             &self.contact_anniversary,
-            &self.contact_members,
-            &self.contact_pronouns,
             &self.contact_gender,
             &self.contact_language,
-            &self.contact_social,
             &self.contact_birth_place,
             &self.contact_death_place,
             &self.contact_death_date,
-            &self.contact_uris,
             &self.share_search,
             &self.working_from,
             &self.working_until,
@@ -1204,8 +1205,29 @@ impl MailApp {
         ] {
             add(state, Keys::Text);
         }
-        for state in [&self.event_guests, &self.contact_emails] {
-            add(state, Keys::Email);
+        // Fields of several values: a field each.
+        for multi in [
+            &self.contact_phones,
+            &self.contact_addresses,
+            &self.contact_nicknames,
+            &self.contact_members,
+            &self.contact_pronouns,
+            &self.contact_social,
+            &self.tasks.tags,
+        ] {
+            for state in multi.rows() {
+                add(state, Keys::Text);
+            }
+        }
+        for multi in [&self.contact_links, &self.contact_uris] {
+            for state in multi.rows() {
+                add(state, Keys::Url);
+            }
+        }
+        for multi in [&self.event_guests, &self.contact_emails] {
+            for state in multi.rows() {
+                add(state, Keys::Email);
+            }
         }
         add(&self.contact_filter, Keys::Search);
         out.push((self.signature_input.read(cx).focus_handle(cx), Keys::Text));
@@ -1351,6 +1373,7 @@ impl MailApp {
             && !self.palette.open
             && (self.modal.is_none() || self.modal == Some(Modal::Settings))
             && self.mobile_composer(cx).is_none()
+            && self.mobile_item_editor_kind().is_none()
             && self.links.confirm.is_none()
             && !self.selecting
             && !self.search_open

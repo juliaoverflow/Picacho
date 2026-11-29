@@ -313,7 +313,7 @@ calendar-ends-empty-an-hour-later = Ends (empty: an hour later)
 
 calendar-time-zone-the-times-above-are = Time zone (the times above are in it)
 
-calendar-guests-invited-by-mail-separated-by = Guests (invited by mail; separated by commas)
+calendar-guests-invited-by-mail = Guests (invited by mail)
 
 calendar-when-are-they-free = When Are They Free?
 

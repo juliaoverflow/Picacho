@@ -358,7 +358,7 @@ fn tasks_stand_by_their_due_day_and_order_with_their_subtasks() {
 #[test]
 fn tasks_from_email_and_tags_as_typed() {
     assert_eq!(
-        TaskDraft::tags_from(" #home, Work;home ,, #"),
+        TaskDraft::tags_from_each([" #home", "Work", "home ", "", "#"].map(String::from)),
         ["home", "Work"]
     );
     assert_eq!(mail_link("<a b/c@x>"), "mid:a%20b%2Fc@x");

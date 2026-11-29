@@ -424,6 +424,37 @@ fn settings_list_pages_then_open_one_full_screen(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_contact_editor_covers_the_screen_and_back_closes_it(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    act(&view, Action::NewContact, cx);
+    settle(cx);
+    let (w, h) = PHONE;
+    assert_eq!(bounds(cx, "contact-editor-panel").size, size(px(w), px(h)));
+    assert!(bounds(cx, "contact-editor-header").top() >= px(NOTCH.top));
+    // Only its X: no panel, full size or window on a phone.
+    assert!(shown(cx, "contact-editor-close"));
+    assert!(!shown(cx, "contact-editor-to-window"));
+    view.update(cx, |this, cx| {
+        this.mobile.fake_insets = Some(Insets {
+            keyboard: 300.,
+            ..NOTCH
+        });
+        cx.notify();
+    });
+    let save = bounds(cx, "contact-save");
+    assert!(
+        save.bottom() <= px(h - 300.),
+        "Save is under the keyboard: {save:?}"
+    );
+    // Back closes it, without saving.
+    view.update(cx, |this, _| this.mobile.keyboard_for = None);
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    settle(cx);
+    view.read_with(cx, |this, _| assert!(this.contact_editing.is_none()));
+    assert!(!shown(cx, "contact-editor-panel"));
+}
+
+#[gpui::test]
 fn the_composer_covers_the_screen_with_send_above_the_keyboard(cx: &mut TestAppContext) {
     let (view, cx) = phone(PHONE, cx);
     act(&view, Action::Compose, cx);
