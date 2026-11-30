@@ -80,6 +80,8 @@ pub(super) struct Library {
     focused: Option<Item>,
     preview: Preview,
     saving: bool,
+    /// Picked attachments are being deleted from their messages.
+    removing: bool,
     pub(super) search: Entity<InputState>,
     scroll: UniformListScrollHandle,
 }
@@ -106,10 +108,24 @@ impl Library {
             focused: None,
             preview: Preview::None,
             saving: false,
+            removing: false,
             search: input(t!("attachments-search"), false, window, cx),
             scroll: UniformListScrollHandle::new(),
         }
     }
+}
+
+/// What deleting picked attachments did.
+#[derive(Default)]
+struct Removed {
+    /// How many attachments went, and how many bytes their messages shrank.
+    attachments: usize,
+    freed: u64,
+    /// Each message rewritten: its old id, and its new id and row where
+    /// listed.
+    rewritten: Vec<(String, Option<String>, Option<Mail>)>,
+    /// Messages whose attachments couldn't be deleted: subject, why.
+    failed: Vec<(String, String)>,
 }
 
 /// What the browser does.
@@ -139,6 +155,11 @@ pub(super) enum LibAction {
     PickNone,
     /// Saves the picked attachments into a folder chosen.
     SavePicked,
+    /// Asks before deleting the picked attachments from their messages,
+    /// on their servers too, to free room.
+    DeletePicked,
+    /// Confirmed: deletes them.
+    DeletePickedNow,
     /// One attachment: saved where chosen, opened with its app, shown in
     /// its folder, or its message opened.
     Save(Item),
@@ -226,6 +247,11 @@ impl MailApp {
             }
             LibAction::PickNone => self.library.picked.clear(),
             LibAction::SavePicked => self.library_save_picked(cx),
+            LibAction::DeletePicked => {
+                self.library_ask_delete_picked(w, cx);
+                return;
+            }
+            LibAction::DeletePickedNow => self.library_delete_picked(cx),
             LibAction::Save(item) => self.library_save(item, cx),
             LibAction::OpenFile(item) => self.library_open_file(item, false, cx),
             LibAction::Reveal(item) => self.library_open_file(item, true, cx),
@@ -604,14 +630,9 @@ impl MailApp {
         .detach();
     }
 
-    /// Saves the picked attachments into a folder chosen, each under its
-    /// own name, numbered where names repeat.
-    fn library_save_picked(&mut self, cx: &mut Context<Self>) {
-        if self.library.saving {
-            return;
-        }
-        let todo: Vec<(Account, Item)> = self
-            .library
+    /// The picked attachments still shown, each with its account.
+    fn library_picked_items(&self) -> Vec<(Account, Item)> {
+        self.library
             .shown
             .iter()
             .map(|&i| &self.library.items[i])
@@ -625,7 +646,112 @@ impl MailApp {
                     i.clone(),
                 ))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Asks before deleting the picked attachments from their messages.
+    fn library_ask_delete_picked(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.library.removing {
+            return;
+        }
+        let todo = self.library_picked_items();
+        if todo.is_empty() {
+            return;
+        }
+        let count = todo.len();
+        let messages: HashSet<&str> = todo.iter().map(|(_, i)| i.mail.id.as_str()).collect();
+        let size: u64 = todo.iter().map(|(_, i)| i.attachment().size as u64).sum();
+        let ask = Self::ask(
+            &t!(
+                "attachments-delete-picked-title",
+                count = count,
+                shown = fmt_count(count)
+            ),
+            t!(
+                "attachments-delete-picked-body",
+                count = messages.len(),
+                shown = fmt_count(messages.len()),
+                size = human_size(size)
+            ),
+            t!("attachments-delete-picked-button"),
+            Action::Attachments(LibAction::DeletePickedNow),
+        );
+        self.handle(ask, w, cx);
+    }
+
+    /// Deletes the picked attachments from their messages, a message at a
+    /// time (each rewritten once for all its picked attachments); one that
+    /// fails leaves the others to be done.
+    fn library_delete_picked(&mut self, cx: &mut Context<Self>) {
+        if self.library.removing {
+            return;
+        }
+        let mut groups: Vec<(Account, Arc<Mail>, Vec<Attachment>)> = Vec::new();
+        for (account, item) in self.library_picked_items() {
+            match groups.iter_mut().find(|(_, m, _)| m.id == item.mail.id) {
+                Some((_, _, list)) => list.push(item.attachment().clone()),
+                None => groups.push((account, item.mail.clone(), vec![item.attachment().clone()])),
+            }
+        }
+        if groups.is_empty() {
+            return;
+        }
+        self.library.removing = true;
+        self.notice(t!("ui-removing-attachments"), false, cx);
+        self.task(
+            cx,
+            move |b| {
+                let mut out = Removed::default();
+                for (account, m, list) in &groups {
+                    match b.delete_attachments(account, m, list) {
+                        Ok(done) => {
+                            out.attachments += done.names.len();
+                            out.freed += done.freed;
+                            let row = done
+                                .id
+                                .as_deref()
+                                .and_then(|id| b.store.message(id).ok().flatten());
+                            out.rewritten.push((m.id.clone(), done.id, row));
+                        }
+                        Err(e) => out.failed.push((m.subject.clone(), format!("{e:#}"))),
+                    }
+                }
+                Ok(out)
+            },
+            move |this, result: anyhow::Result<Removed>, cx| {
+                this.library.removing = false;
+                this.library.picked.clear();
+                let Ok(out) = result else { return };
+                for (old, new, row) in out.rewritten {
+                    this.after_removing_attachments(&old, new, row, cx);
+                }
+                match out.failed.first() {
+                    None => this.notice(deleted_text(out.attachments, out.freed), false, cx),
+                    Some((subject, why)) => this.notice(
+                        t!(
+                            "attachments-deleted-some",
+                            count = out.failed.len(),
+                            shown = fmt_count(out.failed.len()),
+                            subject = subject.clone(),
+                            e = why.clone()
+                        ),
+                        true,
+                        cx,
+                    ),
+                }
+                this.load_library(cx);
+                this.refresh_counts(cx);
+            },
+        );
+    }
+
+    /// Saves the picked attachments into a folder chosen, each under its
+    /// own name, numbered where names repeat.
+    fn library_save_picked(&mut self, cx: &mut Context<Self>) {
+        if self.library.saving {
+            return;
+        }
+        let todo = self.library_picked_items();
         if todo.is_empty() {
             return;
         }
@@ -920,7 +1046,7 @@ impl MailApp {
                 .max_w_full()
                 .items_center()
                 .gap_1()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .cursor_pointer()
@@ -1067,6 +1193,22 @@ impl MailApp {
                                     "save-all",
                                     Action::Attachments(LibAction::SavePicked),
                                     true,
+                                    cx,
+                                )
+                                .h(px(28.))
+                                .text_size(c.ts(12.)),
+                            )
+                            .child(
+                                self.button(
+                                    "attachments-delete-picked",
+                                    if lib_state.removing {
+                                        t!("attachments-deleting-short")
+                                    } else {
+                                        t!("attachments-delete-picked")
+                                    },
+                                    "trash",
+                                    Action::Attachments(LibAction::DeletePicked),
+                                    false,
                                     cx,
                                 )
                                 .h(px(28.))
@@ -1226,7 +1368,7 @@ impl MailApp {
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon_el(
                         if picked { "square-check" } else { "square" },
@@ -1318,7 +1460,7 @@ impl MailApp {
                 .id("attachment-preview-text")
                 .debug_selector(|| "attachment-preview-text".into())
                 .p_3()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .bg(rgb(c.raised))
                 .text_size(c.ts(12.))
                 .line_height(relative(1.5))

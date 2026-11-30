@@ -37,7 +37,9 @@ impl Backend {
             .with_guessed_format()
             .with_context(|| t!("manage-avatar-this-image-could-not-be-read"))?;
         reader.limits(limits);
-        let image = reader.decode().with_context(|| t!("manage-avatar-this-image-could-not-be-read"))?;
+        let image = reader
+            .decode()
+            .with_context(|| t!("manage-avatar-this-image-could-not-be-read"))?;
         let square = image.resize_to_fill(SIZE, SIZE, image::imageops::FilterType::Lanczos3);
         let dir = self.store.path.join("avatars");
         std::fs::create_dir_all(&dir)?;

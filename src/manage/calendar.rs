@@ -177,7 +177,7 @@ impl Backend {
         })
     }
     /// The source that has calendar (or task list) `href`, if any does.
-    fn calendar_source_of(&self, href: &str) -> Option<String> {
+    pub(super) fn calendar_source_of(&self, href: &str) -> Option<String> {
         self.calendar_source_ids().into_iter().find(|id| {
             self.in_calendar_source(id, || {
                 self.calendars()
@@ -332,7 +332,7 @@ impl Backend {
         cache.by_key.insert(at, (text.into(), events.clone()));
         events
     }
-    fn save_events(&self, mut events: Vec<Stored>) -> Result<()> {
+    pub(super) fn save_events(&self, mut events: Vec<Stored>) -> Result<()> {
         // Outside any source, every source's events would be read together
         // and written into the first.
         ensure!(
@@ -1185,7 +1185,7 @@ impl Backend {
         read
     }
     /// Saves an event where the calendars are: CalDAV, or a JMAP server.
-    fn calendar_save(
+    pub(super) fn calendar_save(
         &self,
         server: &caldav::Server,
         calendar: &str,

@@ -210,6 +210,10 @@ impl Backend {
         let mut html = None;
         let mut attachments = Vec::new();
         for (index, leaf) in leaves.iter().enumerate() {
+            // A note left where an attachment was removed: neither.
+            if crate::sync::mime::strip::is_removed(&leaf.mime) {
+                continue;
+            }
             let text = !leaf.attachment && leaf.filename.is_none();
             if text && leaf.mime == "text/plain" && body.is_none() {
                 body = Some(decode_text(

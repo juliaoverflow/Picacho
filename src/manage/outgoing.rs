@@ -248,17 +248,14 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
-/// Lists `shared` with their links in `d`'s text, before its signature and
-/// any quoted message: in its HTML, its text, or its Markdown.
+/// Lists `shared` with their links in `d`'s text, after what was written
+/// (above the quote, or below it) and before the signature and any quoted
+/// message after it: in its HTML, its text, or its Markdown.
 pub fn add_links(d: &mut Draft, shared: &[Shared]) {
     let heading = crate::i18n::in_outgoing(|| t!("outgoing-cloud-shared-as-links").to_owned());
     if d.formatted && !d.html.is_empty() {
         let mut doc = rhtml::parse(&d.html, true);
-        let at = doc
-            .signature_range()
-            .map(|r| r.start)
-            .or(doc.quote_start())
-            .unwrap_or(doc.blocks.len());
+        let at = doc.written_range().end;
         let mut html = format!("<p>{}</p><ul>", escape(&heading));
         for s in shared {
             html.push_str(&format!(
@@ -296,25 +293,15 @@ pub fn add_links(d: &mut Draft, shared: &[Shared]) {
         })
         .collect();
     let section = format!("{heading}\n{}", lines.join("\n"));
-    d.body = insert_before_tail(&d.body, &section);
+    d.body = insert_before_tail(&d.body, &d.signature, &section);
 }
 
-/// `body` with `section` before its signature or quoted message (or at its
-/// end), a blank line around it.
-fn insert_before_tail(body: &str, section: &str) -> String {
-    let mut at = None;
-    let mut offset = 0;
-    for line in body.split_inclusive('\n') {
-        let text = line.trim_end_matches(['\n', '\r']);
-        if text == "-- "
-            || crate::manage::composing::introduces_quote(text)
-            || crate::manage::composing::starts_forward(text)
-        {
-            at = Some(offset);
-            break;
-        }
-        offset += line.len();
-    }
+/// `body` with `section` after what was written, before the signature
+/// (`signature`, the draft's, is found without its `-- ` line too) or the
+/// quoted message after it (or at its end), a blank line around it.
+fn insert_before_tail(body: &str, signature: &str, section: &str) -> String {
+    let at = Some(crate::manage::composing::written_range_signed(body, signature).end)
+        .filter(|&at| at < body.len());
     match at {
         Some(at) => {
             let before = body[..at].trim_end();
@@ -347,8 +334,7 @@ impl Cloud {
         tls: native_tls::TlsConnector,
     ) -> Result<Self> {
         ensure!(storage.configured(), t!("manage-outgoing-cloud-not-set-up"));
-        let http = reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(tls)
+        let http = crate::sync::trust::http_client(tls)
             .timeout(Duration::from_secs(600))
             .connect_timeout(Duration::from_secs(15))
             // Redirects only on the same server, so the password stays there.
@@ -586,8 +572,7 @@ impl AccountCloud {
             storage.kind.uses_account() && !token.is_empty(),
             t!("manage-outgoing-cloud-not-set-up")
         );
-        let http = reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(tls)
+        let http = crate::sync::trust::http_client_public(tls)
             .timeout(Duration::from_secs(600))
             .connect_timeout(Duration::from_secs(15))
             .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
@@ -962,6 +947,22 @@ pub(crate) fn test_server(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn links_go_above_a_signature_without_its_line() {
+        let body = "Here you go.\n\nSam\nAcme\n\nOn Mon, Nov 23, Ana wrote:\n> send it";
+        let out = super::insert_before_tail(body, "Sam\nAcme", "Links:\n- a");
+        assert_eq!(
+            out,
+            "Here you go.\n\nLinks:\n- a\n\nSam\nAcme\n\nOn Mon, Nov 23, Ana wrote:\n> send it"
+        );
+        // Below the quote too.
+        let below = "On Mon, Nov 23, Ana wrote:\n> send it\n\nHere.\n\nSam";
+        assert_eq!(
+            super::insert_before_tail(below, "Sam", "Links"),
+            "On Mon, Nov 23, Ana wrote:\n> send it\n\nHere.\n\nLinks\n\nSam"
+        );
+    }
+
     use super::*;
 
     fn photo(w: u32, h: u32) -> Vec<u8> {

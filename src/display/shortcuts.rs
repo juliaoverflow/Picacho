@@ -29,8 +29,8 @@ pub(super) fn file_path() -> std::path::PathBuf {
         .join(format!("picacho-test-shortcuts-{}", std::process::id()))
         .join(FILE);
     #[allow(unreachable_code)]
-    directories::ProjectDirs::from("tech", "pinal", "picacho")
-        .map(|p| p.config_dir().join(FILE))
+    crate::manage::paths::config_dir()
+        .map(|dir| dir.join(FILE))
         .unwrap_or_else(|| std::env::temp_dir().join(FILE))
 }
 
@@ -141,10 +141,31 @@ pub(super) fn bindable() -> Vec<Bindable> {
         ),
         b(
             Messages,
+            "reply-list",
+            t!("shortcuts-reply-list"),
+            "secondary-alt-p",
+            ReplyList,
+        ),
+        b(
+            Messages,
             "forward",
             t!("shortcuts-forward"),
             "secondary-shift-f",
             ForwardMail,
+        ),
+        b(
+            Messages,
+            "redirect",
+            t!("shortcuts-redirect"),
+            "secondary-alt-e",
+            RedirectMail,
+        ),
+        b(
+            Messages,
+            "edit-as-new",
+            t!("shortcuts-edit-as-new"),
+            "secondary-shift-e",
+            EditAsNew,
         ),
         b(
             Messages,
@@ -236,6 +257,13 @@ pub(super) fn bindable() -> Vec<Bindable> {
             t!("shortcuts-search-mailbox"),
             "secondary-alt-f",
             Search,
+        ),
+        b(
+            Mailbox,
+            "quick-filter",
+            t!("shortcuts-quick-filter"),
+            "secondary-shift-k",
+            ToggleQuickFilter,
         ),
         b(
             Mailbox,
@@ -1265,7 +1293,7 @@ impl MailApp {
             div()
                 .px_2()
                 .py(px(3.))
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .bg(rgb(c.bg))
                 .border_1()
                 .border_color(rgb(c.border))
@@ -1287,7 +1315,7 @@ impl MailApp {
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon_el(icon, 13., c.muted))
@@ -1309,7 +1337,7 @@ impl MailApp {
                 .flex_col()
                 .px_4()
                 .py_2()
-                .rounded(px(RADIUS_LG))
+                .rounded(px(radius_lg()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised));
@@ -1336,7 +1364,7 @@ impl MailApp {
                     .items_center()
                     .justify_end()
                     .gap_1()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .border_1()
                     .cursor_pointer()
                     .map(|d| {

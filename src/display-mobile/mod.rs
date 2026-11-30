@@ -497,7 +497,7 @@ impl MailApp {
             .overflow_hidden()
             .bg(rgb(c.bg))
             .text_color(rgb(c.text))
-            .font_family(".SystemUIFont")
+            .font_family(theme::ui_font())
             .text_size(px(16.))
             .map(|d| self.app_actions(d, cx))
             .on_back_gesture(
@@ -560,7 +560,11 @@ impl MailApp {
             composer.update(cx, |_, cx| cx.emit(composer::ComposerEvent::Close));
             return true;
         }
-        if self.menu.is_some() || self.presets_for.is_some() || self.model_confirm.is_some() {
+        if self.menu.is_some()
+            || self.presets_for.is_some()
+            || self.model_confirm.is_some()
+            || self.theme_editor.is_some()
+        {
             return false;
         }
         // Settings: a page goes back to the list of pages.
@@ -1130,11 +1134,13 @@ impl MailApp {
         add(&self.search, Keys::Search);
         add(&self.login_input, Keys::Email);
         add(&self.reply_to_input, Keys::Email);
+        add(&self.auto_cc_input, Keys::Email);
+        add(&self.auto_bcc_input, Keys::Email);
         for (i, state) in self.identity_inputs.iter().enumerate() {
             add(
                 state,
                 match i {
-                    0 | 2 => Keys::Email,
+                    0 | 2 | 7 | 8 => Keys::Email,
                     3 => Keys::Url,
                     4 => Keys::Number,
                     _ => Keys::Text,
@@ -1157,6 +1163,22 @@ impl MailApp {
         }
         for state in self.lock.fields() {
             add(state, Keys::Password);
+        }
+        // Settings → Network: servers' names, ports, and the password.
+        for (state, kind) in self.network.fields() {
+            add(
+                state,
+                match kind {
+                    Some(false) => Keys::Url,
+                    Some(true) => Keys::Number,
+                    None if state == self.network.password_field() => Keys::Password,
+                    None => Keys::Text,
+                },
+            );
+        }
+        // Settings → Network → Certificates: a server's name and port.
+        for (state, port) in self.certificates.fields() {
+            add(state, if port { Keys::Number } else { Keys::Url });
         }
         add(&self.fwd_server, Keys::Url);
         add(&self.fwd_contact_new, Keys::Email);

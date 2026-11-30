@@ -18,8 +18,6 @@ tools-couldnt-print-the-message = Couldn't print the message: { $e }
 
 tools-opened-the-message-as-a-pdf = Opened the message as a PDF: print it from there.
 
-tools-message = Message
-
 tools-saving-pdf = Saving PDF…
 
 tools-saved-as-pdf = Saved as PDF
@@ -72,6 +70,13 @@ tools-quick-look = Quick Look
 tools-open-with = Open With…
 
 tools-save = Save…
+
+# Saves the attachment, then removes it from the message (on the server
+# too), leaving a note saying where it was saved.
+tools-detach = Detach…
+
+# Removes the attachment from the message for good (on the server too).
+tools-delete-attachment = Delete Attachment…
 
 tools-more = More
 

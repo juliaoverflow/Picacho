@@ -138,8 +138,13 @@ pub(crate) fn system_conf() -> Option<(
 }
 
 /// The resolver and its runtime; None when the system's DNS settings can't
-/// be read.
+/// be read, or names mustn't be looked up here (Tor: each lookup would tell
+/// the network which senders and servers are involved;
+/// `proxy::local_dns_allowed`). Every DNS check here goes through this.
 fn checker() -> Option<&'static Checker> {
+    if !crate::sync::proxy::local_dns_allowed() {
+        return None;
+    }
     static CHECKER: OnceLock<Option<Checker>> = OnceLock::new();
     CHECKER
         .get_or_init(|| {

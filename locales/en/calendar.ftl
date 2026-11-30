@@ -251,6 +251,25 @@ calendar-the-server-keeps-mb-of-yours = { $used } MB used, { $left } MB left.
 
 calendar-calendars = Calendars
 
+calendar-files = Calendar files
+calendar-files-hint = Import adds the events in iCalendar (.ics) files to where new events go, or to a calendar below. Export writes events to one .ics file.
+calendar-import = Import…
+calendar-import-prompt = Import
+calendar-export = Export…
+calendar-export-all = Export All…
+calendar-imported-events = { $n ->
+        [one] Imported 1 event
+       *[other] Imported { $n } events
+    }
+calendar-imported-some-failed = { $n ->
+        [one] 1 event couldn't be saved: { $e }
+       *[other] { $n } events couldn't be saved. The first: { $e }
+    }
+calendar-exported-events = { $n ->
+        [one] Exported 1 event
+       *[other] Exported { $n } events
+    }
+
 calendar-rename-uses-the-name-written-in = Rename uses the name in the field above.
 
 calendar-tasks = Tasks

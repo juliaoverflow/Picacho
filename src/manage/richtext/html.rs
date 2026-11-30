@@ -302,6 +302,152 @@ pub fn sanitize_fragment(html: &str) -> String {
     out
 }
 
+/// What becomes of a picture in hand-written HTML (`rewrite_source`).
+pub enum SourceImage {
+    /// Left as it is.
+    Keep,
+    /// Shown from this address instead.
+    Src(String),
+    /// Replaced by its description (`alt`), as text.
+    Alt,
+}
+
+/// The deepest element `rewrite_source` looks into; the HTML parser keeps
+/// no limit of its own.
+const SOURCE_DEPTH: usize = 512;
+
+/// Elements of hand-written HTML that never go out: no mail app runs or
+/// loads them, and filters take them for an attack.
+fn source_dropped(tag: &str) -> bool {
+    matches!(
+        tag,
+        "script" | "iframe" | "frame" | "frameset" | "object" | "embed" | "applet" | "base"
+    )
+}
+
+/// Hand-written HTML (the composer's Edit HTML), parsed as a browser
+/// would and written back whole, style sheets and all, as a document:
+/// each picture changed as `change` says (by its `src`), and, with
+/// `strip`, without scripts, frames, plugins, event handlers, script
+/// addresses or refreshes.
+pub fn rewrite_source(html: &str, strip: bool, change: &dyn Fn(&str) -> SourceImage) -> String {
+    use html5ever::{serialize, serialize::SerializeOpts};
+    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    walk_source(&dom, strip, change);
+    let mut out = Vec::with_capacity(html.len() + 64);
+    let document: markup5ever_rcdom::SerializableHandle = dom.document.clone().into();
+    // Writing to memory doesn't fail; the tree is the parser's, so whole.
+    if serialize(&mut out, &document, SerializeOpts::default()).is_err() {
+        return String::new();
+    }
+    let mut text = String::from_utf8(out).unwrap_or_default();
+    // The parser keeps a doctype only where one was written.
+    if !text
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("<!doctype")
+    {
+        text.insert_str(0, "<!DOCTYPE html>");
+    }
+    text
+}
+
+/// `rewrite_source`'s changes, made to the parsed document.
+fn walk_source(dom: &RcDom, strip: bool, change: &dyn Fn(&str) -> SourceImage) {
+    use html5ever::ns;
+    // An explicit stack: hand-written HTML may nest as deep as it likes.
+    let mut stack: Vec<(Handle, usize)> = vec![(dom.document.clone(), 0)];
+    while let Some((node, depth)) = stack.pop() {
+        let mut children = node.children.borrow_mut();
+        let mut kept = Vec::with_capacity(children.len());
+        for child in children.drain(..) {
+            let NodeData::Element { name, attrs, .. } = &child.data else {
+                kept.push(child);
+                continue;
+            };
+            // The parser writes HTML's names in lowercase.
+            let tag: &str = &name.local;
+            if depth >= SOURCE_DEPTH || (strip && source_dropped(tag)) {
+                continue;
+            }
+            if strip {
+                let mut attrs = attrs.borrow_mut();
+                // `<meta http-equiv=refresh>` sends the reader elsewhere.
+                let refresh = tag == "meta"
+                    && attrs.iter().any(|a| {
+                        &*a.name.local == "http-equiv"
+                            && a.value.trim().eq_ignore_ascii_case("refresh")
+                    });
+                if refresh {
+                    continue;
+                }
+                attrs.retain(|a| !a.name.local.starts_with("on") && !css::unsafe_value(&a.value));
+            }
+            if tag == "img" && name.ns == ns!(html) {
+                let src = attrs
+                    .borrow()
+                    .iter()
+                    .find(|a| &*a.name.local == "src")
+                    .map(|a| a.value.to_string());
+                if let Some(src) = src {
+                    match change(&src) {
+                        SourceImage::Keep => {}
+                        SourceImage::Src(new) => {
+                            for a in attrs.borrow_mut().iter_mut() {
+                                if &*a.name.local == "src" {
+                                    a.value = new.as_str().into();
+                                }
+                            }
+                        }
+                        SourceImage::Alt => {
+                            let alt = attrs
+                                .borrow()
+                                .iter()
+                                .find(|a| &*a.name.local == "alt")
+                                .map(|a| a.value.trim().to_owned())
+                                .unwrap_or_default();
+                            if !alt.is_empty() {
+                                kept.push(markup5ever_rcdom::Node::new(NodeData::Text {
+                                    contents: std::cell::RefCell::new(alt.into()),
+                                }));
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+            stack.push((child.clone(), depth + 1));
+            kept.push(child);
+        }
+        *children = kept;
+    }
+}
+
+/// The `file:` pictures hand-written HTML shows, by attachment name.
+pub fn source_file_images(html: &str) -> Vec<String> {
+    let names = std::cell::RefCell::new(Vec::<String>::new());
+    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    walk_source(&dom, false, &|src| {
+        if let Some(name) = file_image_name(src) {
+            let mut names = names.borrow_mut();
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_owned());
+            }
+        }
+        SourceImage::Keep
+    });
+    names.into_inner()
+}
+
+/// The attachment a `file:` picture address names.
+pub fn file_image_name(src: &str) -> Option<&str> {
+    let src = src.trim();
+    src.get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+        .then(|| &src[5..])
+        .filter(|name| !name.is_empty())
+}
+
 struct Builder {
     blocks: Vec<Rc<Block>>,
     /// The block being filled, and whether a `<br>` was in it.

@@ -65,7 +65,7 @@ fn key(id: &str, part: usize) -> String {
 impl Backend {
     /// The folder of Picacho's own copies of opened attachments.
     pub fn opened_attachments(&self) -> PathBuf {
-        self.store.path.join("attachments")
+        self.store.cache_path.join("attachments")
     }
 
     /// A file holding `m`'s attachment `part`, to hand to another app: the

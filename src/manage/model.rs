@@ -377,6 +377,14 @@ pub struct Account {
     /// the sending address.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reply_to: String,
+    /// Addresses put in Cc of each message written from the account's own
+    /// address (comma-separated, as a recipient field); see
+    /// `manage::auto_copies`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub auto_cc: String,
+    /// Addresses put in Bcc of each message written from its own address.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub auto_bcc: String,
     /// Ask recipients' mail apps to confirm when a message is read
     /// (Disposition-Notification-To, RFC 8098).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -481,6 +489,12 @@ pub struct Identity {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reply_to: String,
+    /// Addresses put in Cc of each message written as it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub auto_cc: String,
+    /// Addresses put in Bcc of each message written as it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub auto_bcc: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smtp: Option<OutgoingServer>,
 }
@@ -525,6 +539,10 @@ impl Identity {
         );
         crate::sync::smtp::recipients(&self.reply_to)
             .map_err(|_| anyhow::anyhow!(t!("manage-model-enter-a-valid-reply-to-address")))?;
+        crate::manage::auto_copies::validate(&self.auto_cc)
+            .map_err(|_| anyhow::anyhow!(t!("manage-model-enter-valid-automatic-cc-addresses")))?;
+        crate::manage::auto_copies::validate(&self.auto_bcc)
+            .map_err(|_| anyhow::anyhow!(t!("manage-model-enter-valid-automatic-bcc-addresses")))?;
         if let Some(s) = &self.smtp {
             anyhow::ensure!(
                 !s.host.is_empty() && !s.host.contains(['\r', '\n', ' ', '/', ':']),
@@ -596,6 +614,8 @@ impl Account {
             sync: SyncSettings::default(),
             username: String::new(),
             reply_to: String::new(),
+            auto_cc: String::new(),
+            auto_bcc: String::new(),
             read_receipts: false,
             delivery_receipts: false,
             dsn: DsnOptions::default(),
@@ -831,6 +851,14 @@ impl Account {
                 || crate::sync::smtp::recipients(&self.reply_to).is_ok_and(|r| !r.is_empty()),
             t!("manage-model-enter-a-valid-reply-to-address")
         );
+        anyhow::ensure!(
+            crate::manage::auto_copies::validate(&self.auto_cc).is_ok(),
+            t!("manage-model-enter-valid-automatic-cc-addresses")
+        );
+        anyhow::ensure!(
+            crate::manage::auto_copies::validate(&self.auto_bcc).is_ok(),
+            t!("manage-model-enter-valid-automatic-bcc-addresses")
+        );
         Ok(())
     }
 }
@@ -1051,6 +1079,12 @@ pub struct MailExtra {
     /// `smimeStatus`: `signed/verified`, `signed/failed`…), where the
     /// server checks them.
     smime_status: String,
+    /// What the receiving server's spam filter wrote in its headers
+    /// (SpamAssassin, Rspamd, Microsoft's SCL), where it did.
+    spam_report: Option<crate::manage::junk::ServerVerdict>,
+    /// How urgent its sender marked it (X-Priority, Importance, Priority;
+    /// Exchange's and Graph's importance); normal where it doesn't say.
+    priority: Priority,
 }
 impl MailExtra {
     fn is_empty(&self) -> bool {
@@ -1068,6 +1102,8 @@ impl MailExtra {
             && !self.automatic
             && self.delivered_to.is_empty()
             && self.smime_status.is_empty()
+            && self.spam_report.is_none()
+            && self.priority.is_normal()
     }
 }
 
@@ -1114,6 +1150,14 @@ impl Mail {
     pub fn set_smime_status(&mut self, status: impl Into<String>) {
         let status = status.into();
         self.change_extra(status.is_empty(), |e| e.smime_status = status);
+    }
+    /// The receiving server's spam filter's verdict, from its headers.
+    pub fn spam_report(&self) -> Option<crate::manage::junk::ServerVerdict> {
+        self.extra.as_ref().and_then(|e| e.spam_report)
+    }
+    pub fn set_spam_report(&mut self, report: Option<crate::manage::junk::ServerVerdict>) {
+        let report = report.and_then(crate::manage::junk::ServerVerdict::sanitized);
+        self.change_extra(report.is_none(), |e| e.spam_report = report);
     }
     pub fn set_cc(&mut self, cc: impl Into<String>) {
         let cc = cc.into();
@@ -1178,6 +1222,13 @@ impl Mail {
     }
     pub fn set_automatic(&mut self, automatic: bool) {
         self.change_extra(!automatic, |e| e.automatic = automatic);
+    }
+    /// How urgent its sender marked it (see `MailExtra::priority`).
+    pub fn priority(&self) -> Priority {
+        self.extra.as_ref().map_or(Priority::Normal, |e| e.priority)
+    }
+    pub fn set_priority(&mut self, priority: Priority) {
+        self.change_extra(priority.is_normal(), |e| e.priority = priority);
     }
     /// Takes the attachments out, leaving none.
     pub fn take_attachments(&mut self) -> Vec<Attachment> {
@@ -1274,6 +1325,41 @@ struct MailRecord {
     delivered_to: String,
     #[serde(default)]
     smime_status: String,
+    #[serde(default, deserialize_with = "lenient_spam_report")]
+    spam_report: Option<crate::manage::junk::ServerVerdict>,
+    #[serde(default, deserialize_with = "lenient_priority")]
+    priority: Priority,
+}
+/// A saved priority, or normal where what was saved can't be read (a
+/// later version's level, a damaged row): a message's row is never lost
+/// over it.
+fn lenient_priority<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Priority, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lenient {
+        Read(Priority),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Option::<Lenient>::deserialize(d)? {
+        Some(Lenient::Read(p)) => p,
+        _ => Priority::Normal,
+    })
+}
+/// A saved spam verdict, or none where what was saved can't be read: a
+/// message's row is never lost over it.
+fn lenient_spam_report<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::manage::junk::ServerVerdict>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lenient {
+        Read(crate::manage::junk::ServerVerdict),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Option::<Lenient>::deserialize(d)? {
+        Some(Lenient::Read(v)) => Some(v),
+        _ => None,
+    })
 }
 #[derive(Serialize)]
 struct MailRecordRef<'a> {
@@ -1337,6 +1423,10 @@ struct MailRecordRef<'a> {
     delivered_to: &'a str,
     #[serde(skip_serializing_if = "no_text")]
     smime_status: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spam_report: Option<crate::manage::junk::ServerVerdict>,
+    #[serde(skip_serializing_if = "Priority::is_normal")]
+    priority: Priority,
 }
 fn no_text(s: &&str) -> bool {
     s.is_empty()
@@ -1361,6 +1451,10 @@ impl From<MailRecord> for Mail {
             automatic: r.automatic,
             delivered_to: r.delivered_to,
             smime_status: r.smime_status,
+            spam_report: r
+                .spam_report
+                .and_then(crate::manage::junk::ServerVerdict::sanitized),
+            priority: r.priority,
         };
         Mail {
             id: r.id,
@@ -1438,6 +1532,8 @@ impl Serialize for Mail {
             partial: self.partial,
             delivered_to: self.delivered_to(),
             smime_status: self.smime_status(),
+            spam_report: self.spam_report(),
+            priority: self.priority(),
         }
         .serialize(serializer)
     }
@@ -1743,6 +1839,14 @@ pub struct Draft {
     /// Where replies go, for this message; empty for the account's own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reply_to: String,
+    /// The Cc and Bcc addresses its sender's automatic copies put in (and
+    /// that weren't there already), so choosing another sender takes them
+    /// out again (`manage::auto_copies::apply`).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::manage::auto_copies::AutoCopies::is_empty"
+    )]
+    pub auto_copies: crate::manage::auto_copies::AutoCopies,
     /// Its copy in the server's Drafts folder, once uploaded or found there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemoteDraft>,
@@ -1783,6 +1887,11 @@ pub struct Draft {
     /// that text is there unchanged.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signature_html: String,
+    /// The signature's text as it was put in the body
+    /// (`composing::Signature::text`), so it is found there without its
+    /// `-- ` line (Settings → Composing → Signature separator off).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub signature: String,
     /// How large its attached pictures are sent, when chosen for it;
     /// otherwise as Settings → Composing says (`ComposeOptions::image_size`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1792,6 +1901,33 @@ pub struct Draft {
     /// hasn't changed owner since (RRVS, RFC 7293). Filled as it is sent.
     #[serde(skip)]
     pub valid_since: Vec<(String, i64)>,
+    /// Set only for mail a rule sends on its own (RFC 3834 §5's
+    /// Auto-Submitted: `auto-replied`, `auto-generated`): said in the
+    /// message so other systems don't answer it, and no after-sending rule
+    /// applies to it, so rules can't set each other off.
+    #[serde(skip)]
+    pub auto_submitted: String,
+    /// Ask for a read receipt with this message (Disposition-Notification-To,
+    /// RFC 8098), or not; `None` as the account says (`Account::read_receipts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_receipt: Option<bool>,
+    /// Ask for delivery reports for this message (SMTP DSN, RFC 3461), or
+    /// not; `None` as the account says (`Account::delivery_receipts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_receipt: Option<bool>,
+    /// Headers of the sender's own it is sent with (`X-…`), checked by
+    /// `custom_headers::check` before it is built.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<crate::manage::custom_headers::CustomHeader>,
+    /// With `formatted`: `html` was written by hand (Edit HTML) and is sent
+    /// as written, rather than as the formatted editor writes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub html_source: bool,
+    /// The language its spelling is checked in, as the spellchecker names
+    /// it (`en_US`); empty for the languages in use (the interface's and
+    /// the system's). Only the composer reads it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spell_language: String,
 }
 /// Delivery report options (RFC 3461 §4.1, §4.3). The defaults ask for
 /// every report and only the headers back, as Picacho always did.
@@ -1891,6 +2027,16 @@ impl Draft {
             && self.body.trim().is_empty()
             && self.attachments.is_empty()
     }
+    /// Whether a read receipt is asked for: as chosen for this message,
+    /// else as its account says.
+    pub fn asks_read_receipt(&self, a: &Account) -> bool {
+        self.read_receipt.unwrap_or(a.read_receipts)
+    }
+    /// Whether delivery reports are asked for: as chosen for this message,
+    /// else as its account says.
+    pub fn asks_delivery_receipt(&self, a: &Account) -> bool {
+        self.delivery_receipt.unwrap_or(a.delivery_receipts)
+    }
     /// What the message says, to tell whether the server's copy is current.
     pub fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};
@@ -1924,6 +2070,30 @@ impl Draft {
         if !self.html.is_empty() {
             h.update(b"html\0");
             h.update(self.html.as_bytes());
+        }
+        // Added later, likewise: what the draft's copy says of them.
+        if self.read_receipt.is_some() || self.delivery_receipt.is_some() {
+            h.update(b"receipts\0");
+            for choice in [self.read_receipt, self.delivery_receipt] {
+                h.update([choice.map_or(0, |on| 1 + u8::from(on))]);
+            }
+        }
+        if !self.headers.is_empty() {
+            h.update(b"headers\0");
+            for header in &self.headers {
+                h.update(header.name.as_bytes());
+                h.update([0]);
+                h.update(header.value.as_bytes());
+                h.update([0]);
+            }
+        }
+        if self.html_source {
+            h.update(b"html-source\0");
+        }
+        // Added later, likewise: the draft's copy names it.
+        if !self.spell_language.is_empty() {
+            h.update(b"spelling\0");
+            h.update(self.spell_language.as_bytes());
         }
         // Added later, likewise: how it is protected changes what's uploaded.
         if self.encrypt || self.sign || self.smime || self.encrypt_subject {

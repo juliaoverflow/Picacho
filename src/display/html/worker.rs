@@ -414,6 +414,8 @@ fn run(
                     };
                     doc.doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
                         delta: BlitzWheelDelta::Pixels((dx / zoom) as f64, (dy / zoom) as f64),
+                        phase: Default::default(),
+                        source: Default::default(),
                         coords,
                         buttons: MouseEventButtons::None,
                         mods: Default::default(),

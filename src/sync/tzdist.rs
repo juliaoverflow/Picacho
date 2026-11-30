@@ -73,8 +73,7 @@ impl Service {
         } else if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
-        let http = reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(tls)
+        let http = crate::sync::trust::http_client(tls)
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))

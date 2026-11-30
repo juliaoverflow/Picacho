@@ -381,6 +381,7 @@ impl Session {
         if saved.uid.is_empty() || saved.refresh_token.is_empty() {
             return Err(sign_in_needed());
         }
+        crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
         let api = ApiClient::new(config).passed()?;
         let slot = self.pass_tokens.clone();
         block_on(async {

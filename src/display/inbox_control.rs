@@ -6,6 +6,7 @@
 use super::*;
 use crate::manage::categories::Category;
 use crate::manage::inbox_control::{EVERY_DAY, NotifyMode, QuietWindow, WEEKDAYS, WEEKEND};
+use crate::manage::sounds::{Builtin, Sound};
 
 /// How the inbox is looked at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +55,16 @@ pub(super) enum ControlAction {
     /// morning).
     Pause(i64),
     Resume,
+    /// Lists the sounds to choose from for an account (its id), or for
+    /// every notification (`None`).
+    SoundMenu(Option<String>),
+    /// Chooses the sound for an account, or every notification; `None`
+    /// gives an account the default sound again.
+    SetSound(Option<String>, Option<Sound>),
+    /// Asks for a sound file for an account, or every notification.
+    ChooseSoundFile(Option<String>),
+    /// Plays the sound an account, or every notification, makes.
+    PreviewSound(Option<String>),
 }
 
 /// Settings' fields for inbox control.
@@ -186,9 +197,14 @@ impl MailApp {
     /// Whether new mail `m` is announced: to an account the workspace on
     /// lets speak up, not filed away or silenced by a rule, not waiting in
     /// the Screener, and as the notification settings and quiet hours say.
+    /// Mail in a watched conversation is announced as a VIP's is, whatever
+    /// rules, the Screener and the notification mode say.
     pub(super) fn announces(&self, m: &Mail) -> bool {
         if !self.workspace_announces(&m.account) {
             return false;
+        }
+        if self.org.forces(m) {
+            return self.control.announces_forced(&chrono::Local::now());
         }
         let category = |m: &Mail| self.announced_tab(m);
         let facts = crate::manage::organize::Facts {
@@ -566,7 +582,181 @@ impl MailApp {
                 self.control.notifications.quiet.paused_until = 0;
                 self.save_control(cx);
             }
+            ControlAction::SoundMenu(account) => {
+                let entries = self.sound_entries(account.as_deref());
+                self.open_menu_here(entries, w, cx);
+            }
+            ControlAction::SetSound(account, sound) => self.set_sound(account, sound, cx),
+            ControlAction::ChooseSoundFile(account) => self.choose_sound_file(account, cx),
+            ControlAction::PreviewSound(account) => {
+                let sound = self
+                    .control
+                    .notifications
+                    .sounds
+                    .for_account(account.as_deref());
+                crate::manage::sounds::play(&sound, true);
+            }
         }
+    }
+
+    /// Saves the sound chosen for `account` (or every notification), and
+    /// plays it.
+    fn set_sound(&mut self, account: Option<String>, sound: Option<Sound>, cx: &mut Context<Self>) {
+        let sounds = &mut self.control.notifications.sounds;
+        match &account {
+            Some(id) => sounds.set_account(id, sound),
+            None => sounds.default = sound.unwrap_or_default(),
+        }
+        // Accounts removed since keep no sound.
+        let accounts = &self.accounts;
+        sounds.retain_accounts(|id| accounts.iter().any(|a| a.id == id));
+        let now = sounds.for_account(account.as_deref());
+        crate::manage::sounds::play(&now, true);
+        self.save_control(cx);
+    }
+
+    /// Asks for a sound file, copies it into the sounds folder and makes it
+    /// `account`'s sound (or every notification's).
+    fn choose_sound_file(&mut self, account: Option<String>, cx: &mut Context<Self>) {
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t!("sounds-choose").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.task(
+                    cx,
+                    move |b| {
+                        crate::manage::sounds::adopt(
+                            &path,
+                            &crate::manage::sounds::dir_for(&b.store.path),
+                        )
+                    },
+                    move |this, result, cx| match result {
+                        Ok(copy) => this.set_sound(account, Some(Sound::File(copy)), cx),
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    },
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// The sounds to choose from for `account` (or every notification),
+    /// the chosen one checked.
+    fn sound_entries(&self, account: Option<&str>) -> Vec<Entry> {
+        let sounds = &self.control.notifications.sounds;
+        let chosen = match account {
+            Some(id) => sounds.accounts.get(id).cloned(),
+            None => Some(sounds.default.clone()),
+        };
+        let owner = account.map(str::to_owned);
+        let set =
+            |sound: Option<Sound>| Action::Control(ControlAction::SetSound(owner.clone(), sound));
+        let mut entries = Vec::new();
+        if account.is_some() {
+            entries.push(checked(
+                t!("sounds-same-as-default", sound = sounds.default.label()),
+                chosen.is_none(),
+                set(None),
+            ));
+            entries.push(Entry::Separator);
+        }
+        for sound in [Sound::System, Sound::Silent] {
+            entries.push(checked(
+                sound.label(),
+                chosen.as_ref() == Some(&sound),
+                set(Some(sound.clone())),
+            ));
+        }
+        entries.push(Entry::Separator);
+        for b in Builtin::ALL {
+            let sound = Sound::Builtin(b);
+            entries.push(checked(
+                sound.label(),
+                chosen.as_ref() == Some(&sound),
+                set(Some(sound.clone())),
+            ));
+        }
+        // Files chosen before, for this or any other account, then a new one.
+        let mut files: Vec<Sound> = std::iter::once(&sounds.default)
+            .chain(sounds.accounts.values())
+            .filter(|s| matches!(s, Sound::File(_)))
+            .cloned()
+            .collect();
+        files.sort_by_key(|s| s.label());
+        files.dedup();
+        if !files.is_empty() {
+            entries.push(Entry::Separator);
+        }
+        for sound in files {
+            entries.push(checked(
+                sound.label(),
+                chosen.as_ref() == Some(&sound),
+                set(Some(sound.clone())),
+            ));
+        }
+        entries.push(Entry::Separator);
+        entries.push(entry(
+            t!("sounds-choose-file"),
+            "music",
+            Action::Control(ControlAction::ChooseSoundFile(owner.clone())),
+        ));
+        entries
+    }
+
+    /// A button naming the sound of `account` (or every notification) that
+    /// lists the others, with one that plays it beside it.
+    pub(super) fn sound_picker(&self, account: Option<&str>, cx: &Context<Self>) -> Div {
+        let sounds = &self.control.notifications.sounds;
+        let (label, sound) = match account.map(|id| sounds.accounts.get(id)) {
+            Some(None) => (
+                t!("sounds-same-as-default", sound = sounds.default.label()),
+                sounds.default.clone(),
+            ),
+            Some(Some(s)) => (s.label(), s.clone()),
+            None => (sounds.default.label(), sounds.default.clone()),
+        };
+        let key = account.unwrap_or("default");
+        let owner = account.map(str::to_owned);
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                self.button(
+                    SharedString::from(format!("sound-{key}")),
+                    &label,
+                    if sound == Sound::Silent {
+                        "volume-x"
+                    } else {
+                        "volume-2"
+                    },
+                    Action::Control(ControlAction::SoundMenu(owner.clone())),
+                    false,
+                    cx,
+                )
+                .max_w(px(260.))
+                .overflow_hidden(),
+            )
+            .when(sound.played_here(), |d| {
+                d.child(self.button(
+                    SharedString::from(format!("sound-play-{key}")),
+                    &format!("@{}", t!("sounds-play")),
+                    "play",
+                    Action::Control(ControlAction::PreviewSound(owner)),
+                    false,
+                    cx,
+                ))
+            })
     }
 
     /// Links to the inbox's VIPs and Screener under the sidebar's
@@ -589,7 +779,7 @@ impl MailApp {
                 .aria_label(label)
                 .h(px(30.))
                 .px_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -680,7 +870,7 @@ impl MailApp {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -918,6 +1108,24 @@ impl MailApp {
             t!("inbox-control-alert-for-caption"),
             modes,
         ));
+        // What they sound like: every notification, then any account that
+        // makes a sound of its own. Phones leave it to the system.
+        if !cfg!(any(target_os = "android", target_os = "ios")) {
+            notifications = notifications.row(self.setting_row(
+                t!("sounds-sound"),
+                t!("sounds-sound-caption"),
+                self.sound_picker(None, cx),
+            ));
+            if self.accounts.len() > 1 {
+                for a in &self.accounts {
+                    notifications = notifications.row(self.setting_row(
+                        &a.email,
+                        "",
+                        self.sound_picker(Some(&a.id), cx),
+                    ));
+                }
+            }
+        }
         if control.notifications.mode == NotifyMode::Everything && self.sorting.prefs().sorting() {
             for category in self.sorting.prefs().tabs() {
                 notifications = notifications.row(self.switch_setting(

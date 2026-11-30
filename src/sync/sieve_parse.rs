@@ -19,13 +19,35 @@ enum Token {
     Semicolon,
 }
 
-/// The script's tokens.
-fn tokenize(text: &str) -> Result<Vec<Token>> {
-    let mut out = Vec::new();
+/// The script's tokens, each with the line it starts on (from 1).
+fn tokenize(text: &str) -> Result<(Vec<Token>, Vec<usize>)> {
+    let mut start = 0;
     let chars: Vec<char> = text.chars().collect();
+    tokens_of(&chars, &mut start).map_err(|e| {
+        let line = 1 + chars[..start.min(chars.len())]
+            .iter()
+            .filter(|c| **c == '\n')
+            .count();
+        e.context(t!("sync-sieve-parse-line", line = line))
+    })
+}
+
+/// `tokenize`'s work; `start` is where the token being read starts, so
+/// an error can say which line it's on.
+fn tokens_of(chars: &[char], start: &mut usize) -> Result<(Vec<Token>, Vec<usize>)> {
+    let mut out = Vec::new();
+    let mut lines = Vec::new();
+    // The line `i` is on, counted as `i` moves forward.
+    let (mut line, mut counted) = (1, 0);
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        *start = i;
+        line += chars[counted..i].iter().filter(|c| **c == '\n').count();
+        counted = i;
+        if !c.is_whitespace() && c != '#' && !(c == '/' && chars.get(i + 1) == Some(&'*')) {
+            lines.push(line);
+        }
         match c {
             c if c.is_whitespace() => i += 1,
             '#' => {
@@ -160,7 +182,8 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
             )),
         }
     }
-    Ok(out)
+    debug_assert_eq!(out.len(), lines.len());
+    Ok((out, lines))
 }
 
 /// An argument of a command or test.
@@ -186,13 +209,25 @@ struct Command {
     args: Vec<Arg>,
     tests: Vec<Test>,
     block: Option<Vec<Command>>,
+    /// The line it starts on (from 1).
+    line: usize,
 }
 
 struct Parser {
     tokens: Vec<Token>,
+    /// The line each token starts on.
+    lines: Vec<usize>,
     at: usize,
 }
 impl Parser {
+    /// The line token `at` is on (the last token's past the end).
+    fn line_at(&self, at: usize) -> usize {
+        self.lines
+            .get(at)
+            .or(self.lines.last())
+            .copied()
+            .unwrap_or(1)
+    }
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.at)
     }
@@ -216,6 +251,7 @@ impl Parser {
         Ok(out)
     }
     fn command(&mut self, depth: usize) -> Result<Command> {
+        let line = self.line_at(self.at);
         let Some(Token::Identifier(name)) = self.next() else {
             bail!(t!("sync-sieve-parse-the-script-has-something-where-a"));
         };
@@ -243,6 +279,7 @@ impl Parser {
             args,
             tests,
             block,
+            line,
         })
     }
     fn arguments(&mut self) -> Result<Vec<Arg>> {
@@ -323,15 +360,133 @@ pub struct Read {
     pub left_out: usize,
 }
 
+/// The script's commands; an error says on which line it is.
+fn parse(text: &str) -> Result<Vec<Command>> {
+    let (tokens, lines) = tokenize(text)?;
+    let mut parser = Parser {
+        tokens,
+        lines,
+        at: 0,
+    };
+    let at_line =
+        |e: anyhow::Error, line: usize| e.context(t!("sync-sieve-parse-line", line = line));
+    let commands = match parser.commands(0) {
+        Ok(commands) => commands,
+        // The token that didn't fit is the one just read.
+        Err(e) => return Err(at_line(e, parser.line_at(parser.at.saturating_sub(1)))),
+    };
+    if parser.peek().is_some() {
+        return Err(at_line(
+            anyhow::anyhow!(t!("sync-sieve-parse-the-script-has-an-unmatched-closing")),
+            parser.line_at(parser.at),
+        ));
+    }
+    Ok(commands)
+}
+
+/// What checking a script written by hand found: the extensions it
+/// requires.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub requires: Vec<String>,
+}
+
+/// The comparators every Sieve server has (RFC 5228 §2.7.3), which a
+/// script may require though no server lists them.
+const BUILT_IN: [&str; 2] = ["comparator-i;octet", "comparator-i;ascii-casemap"];
+
+/// Checks a Sieve script written by hand before it goes to the server:
+/// its grammar, `require` before every other command and outside blocks
+/// (RFC 5228 §3.2), `elsif` and `else` right after an `if` or `elsif`,
+/// control commands with their test and block, and each extension it
+/// requires being one the server has (`extensions`; not checked when the
+/// server didn't say). Errors name the line. The server checks the rest
+/// (CHECKSCRIPT, SieveScript/validate).
+pub fn check(text: &str, extensions: &[String]) -> Result<Checked> {
+    let commands = parse(text)?;
+    let mut out = Checked::default();
+    check_block(&commands, true, extensions, &mut out)?;
+    Ok(out)
+}
+
+fn check_block(
+    commands: &[Command],
+    top: bool,
+    extensions: &[String],
+    out: &mut Checked,
+) -> Result<()> {
+    let mut past_require = !top;
+    // Whether the command before was an `if` or `elsif`.
+    let mut after_if = false;
+    for c in commands {
+        let fail =
+            |e: String| Err(anyhow::anyhow!(e).context(t!("sync-sieve-parse-line", line = c.line)));
+        let name = c.name.as_str();
+        if name == "require" {
+            if past_require {
+                return fail(t!("sync-sieve-parse-require-comes-first").to_owned());
+            }
+            let names: Vec<&String> = c
+                .args
+                .iter()
+                .filter_map(|a| match a {
+                    Arg::Strings(list) => Some(list.iter()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            if names.is_empty() || c.block.is_some() || !c.tests.is_empty() {
+                return fail(t!("sync-sieve-parse-require-names-extensions").to_owned());
+            }
+            for name in names {
+                let known = extensions.is_empty()
+                    || BUILT_IN.iter().any(|b| b.eq_ignore_ascii_case(name))
+                    || extensions.iter().any(|e| e.eq_ignore_ascii_case(name));
+                if !known {
+                    let shown: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+                    return fail(t!(
+                        "sync-sieve-parse-this-server-doesnt-have",
+                        extension = shown
+                    ));
+                }
+                if !out.requires.iter().any(|r| r.eq_ignore_ascii_case(name)) {
+                    out.requires.push(name.clone());
+                }
+            }
+            continue;
+        }
+        past_require = true;
+        if matches!(name, "elsif" | "else") && !after_if {
+            return fail(t!(
+                "sync-sieve-parse-comes-only-after-an-if",
+                command = name
+            ));
+        }
+        after_if = matches!(name, "if" | "elsif");
+        // `if`, `elsif` and `else` take a block, and `if` and `elsif` a
+        // test (RFC 5228 §3.1).
+        let control = matches!(name, "if" | "elsif" | "else");
+        if control && (c.block.is_none() || (name != "else") == c.tests.is_empty()) {
+            return fail(t!(
+                "sync-sieve-parse-needs-a-test-and-a-block",
+                command = name
+            ));
+        }
+        // No other command takes a test (RFC 5228 and its extensions):
+        // one that seems to is usually missing its `;`.
+        if !control && !c.tests.is_empty() {
+            return fail(t!("sync-sieve-parse-takes-no-test", command = name));
+        }
+        if let Some(block) = &c.block {
+            check_block(block, false, extensions, out)?;
+        }
+    }
+    Ok(())
+}
+
 /// Reads a Sieve script, taking what Picacho's rules can say from it.
 pub fn read(text: &str) -> Result<Read> {
-    let tokens = tokenize(text)?;
-    let mut parser = Parser { tokens, at: 0 };
-    let commands = parser.commands(0)?;
-    ensure!(
-        parser.peek().is_none(),
-        t!("sync-sieve-parse-the-script-has-an-unmatched-closing")
-    );
+    let commands = parse(text)?;
     let mut out = Read::default();
     for c in &commands {
         match c.name.as_str() {
@@ -675,6 +830,75 @@ mod tests {
     const FASTMAIL: &str = include_str!("../../tests/fixtures/sieve/fastmail.sieve");
     const DOVECOT: &str = include_str!("../../tests/fixtures/sieve/dovecot.sieve");
 
+    /// Real scripts pass the check written-by-hand scripts get.
+    #[test]
+    fn real_scripts_pass_the_check() {
+        for script in [ROUNDCUBE, FASTMAIL, DOVECOT] {
+            check(script, &[]).unwrap();
+        }
+        let checked = check(DOVECOT, &[]).unwrap();
+        assert!(!checked.requires.is_empty());
+    }
+
+    /// Mistakes in a script written by hand, each with its line.
+    #[test]
+    fn checks_name_the_line() {
+        let ext: Vec<String> = ["fileinto", "variables"].map(String::from).to_vec();
+        let error = |text: &str| format!("{:#}", check(text, &ext).unwrap_err());
+        // Grammar: an unclosed string is where it starts.
+        let e = error("keep;\n\nfileinto \"Bills;\nkeep;\n");
+        assert!(e.starts_with("Line 3: "), "{e}");
+        // A missing semicolon: the command it's missing from.
+        let e = error("require \"fileinto\";\nfileinto \"A\"\nkeep;");
+        assert!(e.starts_with("Line 2: ") && e.contains(";"), "{e}");
+        let e = error("keep\n");
+        assert!(e.starts_with("Line 1: "), "{e}");
+        // Lines inside `text:` and bracketed comments count.
+        let e = error("/* one\ntwo */\nset \"a\" \"b\" text:\nx\n.\n;\nif true {\n}\n}");
+        assert!(e.starts_with("Line 9: ") && e.contains("closing"), "{e}");
+        // `require` after another command, or inside a block.
+        let e = error("keep;\nrequire \"fileinto\";");
+        assert!(e.starts_with("Line 2: ") && e.contains("require"), "{e}");
+        let e = error("if true {\n  require \"fileinto\";\n}");
+        assert!(e.starts_with("Line 2: "), "{e}");
+        let e = error("require;");
+        assert!(e.starts_with("Line 1: "), "{e}");
+        // What the server lacks; case doesn't matter, the built-in
+        // comparators needn't be listed.
+        let e = error("require [\"FileInto\", \"editheader\"];");
+        assert!(e.contains("editheader"), "{e}");
+        assert!(check("require [\"FILEINTO\", \"comparator-i;octet\"];", &ext).is_ok());
+        // `elsif`/`else` only after `if`, nested too; tests and blocks.
+        let e = error("keep;\nelse {\n  keep;\n}");
+        assert!(e.starts_with("Line 2: ") && e.contains("else"), "{e}");
+        let e = error("if true {\n  keep;\n  elsif false {\n  }\n}");
+        assert!(e.starts_with("Line 3: "), "{e}");
+        let e = error("if {\n}");
+        assert!(e.starts_with("Line 1: "), "{e}");
+        let e = error("if true;");
+        assert!(e.starts_with("Line 1: "), "{e}");
+        let e = error("if true {\n} else false {\n}");
+        assert!(
+            e.starts_with("Line 2: ") || e.starts_with("Line 1: "),
+            "{e}"
+        );
+        assert!(
+            check(
+                "require [\"fileinto\"];\r\nif false {\r\n} elsif true {\r\n  fileinto \"A\";\r\n} else {\r\n  keep;\r\n}\r\n",
+                &ext
+            )
+            .is_ok()
+        );
+        // A character Sieve doesn't have.
+        let e = error("keep;\n@");
+        assert!(e.starts_with("Line 2: "), "{e}");
+        // Deep nesting is refused, not overflowing the stack.
+        let deep = format!("{}{}", "if true {".repeat(200), "}".repeat(200));
+        assert!(check(&deep, &ext).is_err());
+        let deep_test = format!("if {} true{} {{}}", "not ".repeat(5000), "");
+        assert!(check(&deep_test, &ext).is_err());
+    }
+
     #[test]
     fn roundcube_scripts_are_read() {
         let read = read(ROUNDCUBE).unwrap();
@@ -888,6 +1112,7 @@ mod tests {
                 ..Default::default()
             },
             include: None,
+            raw: None,
         };
         let ext: Vec<String> = ["vacation", "date", "relational", "vacation-seconds", "fcc"]
             .iter()

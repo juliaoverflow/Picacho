@@ -427,6 +427,7 @@ pub(super) fn gmail_state(
                 ..Default::default()
             },
             include: None,
+            raw: None,
         },
         extensions: GMAIL_FEATURES.iter().map(|s| s.to_string()).collect(),
         active: true,
@@ -835,6 +836,7 @@ pub(super) fn graph_state(
                 ..Default::default()
             },
             include: None,
+            raw: None,
         },
         extensions: GRAPH_FEATURES.iter().map(|s| s.to_string()).collect(),
         active: true,

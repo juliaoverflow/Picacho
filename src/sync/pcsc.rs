@@ -135,7 +135,7 @@ fn library() -> Result<&'static Library, String> {
         for name in LIBRARIES {
             // SAFETY: loading the system's PC/SC library runs its
             // initializers, which have no requirements of the caller.
-            match unsafe { libloading::Library::new(name) } {
+            match unsafe { libloading::Library::new(*name) } {
                 Ok(lib) => {
                     // SAFETY: the symbols are PC/SC's, declared with the
                     // platform's types above; the library is kept with them.

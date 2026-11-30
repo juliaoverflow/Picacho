@@ -91,7 +91,7 @@ impl Backend {
             .set_preference(AUTO_PREFERENCE, if on { "true" } else { "false" })
     }
     fn brand_folder(&self) -> PathBuf {
-        self.store.path.join("bimi")
+        self.store.cache_path.join("bimi")
     }
     fn brand_logos(&self) -> HashMap<String, Logo> {
         self.store
@@ -219,7 +219,7 @@ impl Backend {
         if let Ok(fetcher) = crate::manage::smime::revocation::HttpFetcher::new() {
             use crate::manage::smime::revocation::{CrlCache, Status, status};
             let cache = CrlCache {
-                folder: self.store.path.join("crls-fetched"),
+                folder: self.store.cache_path.join("crls-fetched"),
             };
             if status(&mark.leaf, &mark.issuer, &cache, Some(&fetcher), now) == Status::Revoked {
                 return Err(Missing::Invalid(

@@ -61,6 +61,13 @@ impl Backend {
                     continue;
                 }
                 let target = match &m.change {
+                    // Archived into a folder by date, where the account files so.
+                    Change::Move(Folder::Archive) => {
+                        match self.dated_archive_target(a, &names, &m.before, gmail) {
+                            Some(dated) => dated,
+                            None => resolve_in(&names, a.provider, Folder::Archive)?,
+                        }
+                    }
                     Change::Move(folder) => resolve_in(&names, a.provider, *folder)?,
                     Change::MoveTo(name) => name.clone(),
                     _ => continue,
@@ -103,7 +110,12 @@ impl Backend {
                 let gone: Vec<String> = uids.iter().map(|u| format!("{prefix}{u}")).collect();
                 self.store.delete_ids(&a.id, &gone)?;
                 let to = match &m.change {
-                    Change::Move(folder) => Mailbox::Standard(*folder),
+                    Change::Move(folder)
+                        if resolve_in(&names, a.provider, *folder).ok().as_ref()
+                            == Some(&target) =>
+                    {
+                        Mailbox::Standard(*folder)
+                    }
                     _ => Mailbox::Remote(target.clone()),
                 };
                 self.extend_layout(a, &to, selected.validity, std::iter::empty(), &uids);
@@ -141,9 +153,15 @@ impl Backend {
             if home.moved_already(&now) {
                 continue;
             }
-            // Where the move put it, if the cache hasn't caught up.
-            m.change.apply(&mut now);
-            self.change_many(a, &[now], home)?;
+            // Where the move put it, if the cache hasn't caught up (an
+            // archive filed by date is where the cache says, not in the
+            // Archive folder).
+            if now.folder == m.before.folder && now.remote_folder == m.before.remote_folder {
+                m.change.apply(&mut now);
+            }
+            // Exactly where it was: an archive undone from elsewhere goes
+            // back to the Archive folder itself, not to one by date.
+            self.change_many_now(a, &[now], home)?;
             back += 1;
         }
         Ok(back)

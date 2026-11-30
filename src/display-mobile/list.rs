@@ -195,6 +195,15 @@ impl MailApp {
                             .map(|bar| div().px(px(insets.left + GUTTER)).child(bar)),
                     )
                     .child(self.mobile_filter_chips(insets, cx))
+                    // Tags on: the tags to pick from.
+                    .when(self.quick.criteria.is_on(Filter::Tags), |d| {
+                        d.child(
+                            div()
+                                .pt_2()
+                                .px(px(insets.left + GUTTER))
+                                .child(self.quick_tags(cx)),
+                        )
+                    })
             })
             .when(self.search_open, |d| {
                 d.child(
@@ -281,13 +290,15 @@ impl MailApp {
     /// edge with chips scrolled past it fades out, showing there are more.
     fn mobile_filter_chips(&self, insets: Insets, cx: &Context<Self>) -> impl IntoElement {
         let c = self.colors();
+        // The Quick Filter's toggles: each on or off, together.
         let chip = |id: &'static str, filter: Filter, label: &'static str| {
-            let on = self.filter_by == filter;
             self.chip(
                 id,
                 label,
-                on,
-                act(Action::SetFilter(if on { Filter::All } else { filter })),
+                self.quick.criteria.is_on(filter),
+                act(Action::QuickFilter(quick_filter::QuickAction::Toggle(
+                    filter,
+                ))),
                 cx,
             )
         };
@@ -317,15 +328,34 @@ impl MailApp {
                 t!("mobile-list-starred"),
             ))
             .child(chip(
+                "mobile-filter-contacts",
+                Filter::Contacts,
+                t!("quick-filter-contacts"),
+            ))
+            .child(chip(
                 "mobile-filter-attachments",
                 Filter::Attachments,
                 t!("mobile-list-attachments"),
             ))
+            .child(chip(
+                "mobile-filter-tags",
+                Filter::Tags,
+                t!("quick-filter-tags"),
+            ))
+            // The order: Sort while newest first, as the list comes;
+            // otherwise what it's sorted by. Every choice is a tap away,
+            // in a sheet.
             .child(self.chip(
-                "mobile-filter-oldest",
-                t!("mobile-list-oldest-first"),
-                self.oldest_first,
-                act(Action::OldestFirst(!self.oldest_first)),
+                "mobile-filter-sort",
+                if self.list_sort.is_default() {
+                    t!("mobile-list-sort")
+                } else if self.list_sort.field == list_sort::SortField::Date {
+                    self.list_sort.direction_label()
+                } else {
+                    self.list_sort.field.label()
+                },
+                !self.list_sort.is_default(),
+                act(Action::SortMenu),
                 cx,
             ));
         div()
@@ -466,9 +496,14 @@ impl MailApp {
             .flex()
             .items_start()
             .gap(px(12.))
-            .bg(rgb(if open || checked { c.soft } else { c.surface }))
+            // Tinted with its first colored label's color, as on the desktop.
+            .bg(rgb(self.row_fill(m, open || checked).0))
             .border_b_1()
             .border_color(rgb(c.border))
+            // A watched conversation's rows stand out, as on the desktop,
+            // over a colored label's stripe.
+            .children(self.label_stripe(m))
+            .children(self.watch_stripe(m))
             .child(
                 div()
                     .relative()
@@ -543,10 +578,11 @@ impl MailApp {
                                     .font_weight(weight)
                                     .child(self.hide_codes(m, &m.subject).into_owned()),
                             )
+                            .children(self.row_labels(m, 12., 2))
                             .children(self.row_category(m, 12.))
-                            // Pinned, muted and the conversation's length,
-                            // as on the desktop: Pin and Mute are in the
-                            // row's menu here too.
+                            // Pinned, muted or watched and the conversation's
+                            // length, as on the desktop: Pin, Mute and Watch
+                            // are in the row's menu here too.
                             .child(self.row_marks(index, m))
                             .when(m.answered, |d| d.child(icon_el("answered", 14., c.muted)))
                             .when(m.forwarded, |d| d.child(icon_el("forwarded", 14., c.muted)))
@@ -1124,7 +1160,7 @@ impl MailApp {
                                 .prefix(icon_el("search", 18., c.muted))
                                 .h(px(TOUCH))
                                 .text_size(px(17.))
-                                .rounded(px(RADIUS_LG)),
+                                .rounded(px(radius_lg())),
                         )
                         .into_any_element(),
                     button.into_any_element(),

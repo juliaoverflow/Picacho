@@ -10,6 +10,8 @@
 use crate::sync::{dav, jcal};
 use anyhow::{Result, bail, ensure};
 
+/// Address books as CSV and LDIF files.
+pub mod files;
 mod share;
 pub use share::{book_shares, find_people, share_book};
 
@@ -1178,6 +1180,11 @@ pub struct Server {
     /// mail account's session and keys: that account's id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub proton_account: String,
+    /// An LDAP directory (`url` is its `ldap://` or `ldaps://` address,
+    /// `user` the DN it signs in as): read-only, searched, and its people
+    /// kept for offline use (`sync::ldap`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ldap: Option<super::ldap::Directory>,
 }
 
 impl Server {

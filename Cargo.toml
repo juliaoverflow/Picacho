@@ -28,12 +28,12 @@ base64 = "0.23"
 # `complex-scripts`: word and line breaks for Chinese, Japanese, Thai, Khmer,
 # Lao and Burmese (ICU4X's dictionaries and models), without which a long
 # press selected whole lines of Japanese and Thai text didn't wrap.
-blitz-dom = { version = "=0.3.0-beta.4", default-features = false, features = ["system-fonts", "svg", "woff", "floats", "complex-scripts"] }
-blitz-html = { version = "=0.3.0-beta.4", default-features = false }
-blitz-paint = { version = "=0.3.0-beta.4", default-features = false, features = ["svg"] }
-blitz-traits = "=0.3.0-beta.4"
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["system-fonts", "svg", "woff", "floats", "complex-scripts"] }
+blitz-html = { version = "=0.3.0-beta.6", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.6"
 # Computed styles of the email's elements (positions, overflow, backgrounds).
-style = { package = "stylo", version = "=0.22.0" }
+style = { package = "stylo", version = "=0.24.0" }
 percent-encoding = "2"
 encoding_rs = "0.8"
 idna = "1"
@@ -41,7 +41,7 @@ rustls-native-certs = "0.8"
 # Words of Chinese, Japanese, Thai and other scripts written without spaces,
 # for the reader's word selection (the same dictionaries Blitz's text uses).
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
-anyrender = "0.14"
+anyrender = "0.15"
 # Print and Save as PDF (display/html/print.rs): the email, laid out and
 # painted by Blitz as the reader shows it, written as vector PDF pages with
 # its fonts (subset) and images.
@@ -49,11 +49,11 @@ krilla = { version = "0.8", default-features = false, features = ["raster-images
 # Fonts' character maps, so text in those PDFs can be copied and searched;
 # the version krilla uses.
 skrifa = "0.42"
-anyrender_vello_cpu = { version = "0.18", default-features = false }
+anyrender_vello_cpu = { version = "0.19", default-features = false }
 peniko = "0.6"
 # The font collection the HTML reader shares across emails (see
 # display/html/document.rs); blitz's `system-fonts` already builds its backends.
-fontique = { version = "0.12", default-features = false }
+fontique = { version = "0.13", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "pnm", "qoi", "hdr"] }
 # Previewing SVG attachments in the reader (display/tools.rs).
 resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts"] }
@@ -74,13 +74,13 @@ data-url = "0.3"
 keyboard-types = "0.8"
 kurbo = "0.13"
 # GPUI from the gpui-pre snapshots of Zed; its platforms are separate crates
-# (gpui-platform on desktop, gpui-mobile on Android). gpui-component 0.9.1
-# pins gpui-pre =0.3.12.
-gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui-component = "=0.9.1"
+# (gpui-platform on desktop, gpui-mobile on Android). gpui-component 0.11.0
+# pins gpui-pre =0.3.14.
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui-component = "=0.11.0"
 # Names the input state shared by single- and multi-line fields.
-gpui-base = "=0.9.1"
-gpui-component-assets = { package = "gpui-kit-assets", version = "=0.9.1" }
+gpui-base = "=0.11.0"
+gpui-component-assets = { package = "gpui-kit-assets", version = "=0.11.0" }
 hkdf = "0.13"
 # SASL sign-in: HMAC for SCRAM and CRAM-MD5, and their hashes.
 hmac = "0.13"
@@ -96,23 +96,26 @@ keyring = "4"
 # Builds messages (MIME); Picacho speaks SMTP itself (sync/smtp.rs).
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname"] }
 # Checks DKIM, SPF and DMARC. Pure-Rust crypto, without aws-lc's C build.
-mail-auth = { version = "0.15", default-features = false, features = ["rust-crypto", "dns-hickory", "arc"] }
+mail-auth = { version = "0.16", default-features = false, features = ["rust-crypto", "dns-hickory", "arc"] }
 # mail-auth's resolver, with DNSSEC validation (ring, already linked) for the
 # separate resolver that checks TLSA, OPENPGPKEY and SMIMEA (sync/auth.rs).
-hickory-resolver = { version = "=0.26.3", features = ["dnssec-ring"] }
+hickory-resolver = { version = "=0.26.4", features = ["dnssec-ring"] }
 # 0.17 and later limit MIME nesting; deeply nested parts used to overflow the stack.
-mailparse = "0.18"
+mailparse = "0.19"
 markdown = "1.0.0"
 # Pasting with formatting: copied HTML becomes the composer's Markdown.
-htmd = "0.5"
+htmd = "0.6"
 # The formatted composer's document read from HTML (manage/richtext): drafts
 # written in other apps, pasted formatting, signatures. The versions htmd
 # already links.
-html5ever = "0.38"
-markup5ever_rcdom = "0.38"
+html5ever = "0.40"
+markup5ever_rcdom = "0.40"
 # Moving by characters and words in the formatted composer.
 unicode-segmentation = "1"
 md-5 = "0.11"
+# Importing from Outlook (manage/importers/outlook.rs): its PST files,
+# Unicode and ANSI, read with Microsoft's own reader.
+outlook-pst = "1.2"
 # Finding a forwarded original in an outgoing message (already a
 # dependency of several crates here).
 memchr = "2"
@@ -139,7 +142,7 @@ openpgp-card-rpgp = "0.9"
 card-backend = "0.2"
 cryptoki = "0.12"
 secrecy = "0.10"
-libloading = "0.8"
+libloading = "0.9"
 # Reading a CRL's extensions (its scope: issuing distribution point, delta
 # indicator) and a certificate's distribution points, which the openssl
 # crate doesn't expose (manage/smime/revocation.rs).
@@ -149,7 +152,7 @@ x509-parser = "0.18"
 protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "24cf050968d127b29f35ffcc3d759a702ee3bd77" }
 webauthn-rs-proto = "=0.6.2"
 # The QR code a phone scans to sign in with its passkey.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 rand = "0.10"
 # The rand pgp takes, for signing and encrypting outgoing mail (manage/openpgp.rs).
 rand08 = { package = "rand", version = "0.8" }
@@ -157,11 +160,22 @@ rand08 = { package = "rand", version = "0.8" }
 roxmltree = "0.21"
 # Finds candidate sign-in codes for the local model (Local AI).
 regex = "1"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "native-tls", "system-proxy"] }
+# `socks`: SOCKS4a/5 proxies (Settings → Network), through hyper-util's own
+# tunnel; no extra crates.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "native-tls", "system-proxy", "socks"] }
+# Proxy auto-configuration (PAC) files (sync/proxy/pac.rs): JavaScript, run
+# in a pure-Rust engine on a thread of its own, with loop and recursion
+# limits. No Intl or Temporal: PAC files use neither.
+boa_engine = { version = "0.22", default-features = false }
 # The proxy settings reqwest follows (`system-proxy`), read the same way, so
 # email images can tell a corporate proxy from a local address
 # (display/html/resources.rs).
-hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system", "client-legacy"] }
+# The connector layer that checks web connections against Settings →
+# Network → Certificates' exceptions (sync/trust/http.rs): the traits
+# reqwest's `connector_layer` takes, the versions it already links.
+tower-layer = "0.3"
+tower-service = "0.3"
 http = "1"
 # fallible_uint: sizes and counts bind as integers, failing rather than wrapping when too large.
 # SQLCipher rather than plain SQLite, for the optional encrypted database
@@ -169,7 +183,7 @@ http = "1"
 # ordinary SQLite files, so unencrypted databases are unchanged. Its crypto is
 # the system's: OpenSSL's libcrypto on Linux, CommonCrypto on macOS and iOS;
 # Android and Windows build OpenSSL in (below).
-rusqlite = { version = "0.42", features = ["bundled-sqlcipher", "fallible_uint", "functions"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher", "fallible_uint", "functions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.11"
@@ -191,10 +205,12 @@ url-sanitize-core = "2.4"
 tracking-numbers = "0.1.2"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
-icu_calendar = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# 2.3, not 2.4: parley 0.13 (Blitz) holds ICU4X at ~2.3, and the components
+# share their data crates.
+icu_calendar = { version = "2.3", default-features = false, features = ["compiled_data"] }
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
 # The i18n tests read the message files' syntax (src/i18n/tests.rs).
 fluent-syntax = "0.12"
 
@@ -320,17 +336,21 @@ embed-resource = "3.0.12"
 # Unlike gpui 0.2, the platforms leave text and Linux windowing to features:
 # without `font-kit` macOS draws no text, and without `wayland` or `x11`
 # Linux opens no window.
-gpui-platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit", "wayland", "x11"] }
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
 # Proton's human verification (CAPTCHA) in the system's own webview
 # (WKWebView, WebView2, WebKitGTK), in a window of its own; see display/verify.rs.
-tao = "0.34"
-wry = "0.53"
+tao = "0.38"
+wry = "0.58"
 # Proton sign-in with a security key or passkey (WebAuthn/FIDO2): USB keys,
 # and a phone's passkey by QR code and Bluetooth (caBLE); Windows Hello below.
 webauthn-authenticator-rs = { version = "0.6.2", features = ["usb", "cable"] }
 # The clipboard's HTML, for pasting with formatting: GPUI reads only its text.
 # Wayland's data-control protocol where the compositor has it, else X11.
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+# Notification sounds Picacho plays itself (manage/sounds.rs): its built-in
+# tones and chosen sound files. Already built for Proton's push receiver,
+# with these formats; phones leave notification sounds to the system.
+rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac", "mp4"] }
 
 # Kerberos sign-in (sync/gss.rs) loads the system's GSS-API library with
 # libloading (above) when first used, so builds need no Kerberos headers and
@@ -346,7 +366,7 @@ spellbook = "0.4"
 [target.'cfg(target_os = "android")'.dependencies]
 # GPUI's Android platform: the window, input, text and wgpu renderer.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122", default-features = false, features = ["vibration"] }
+gpui-mobile = { path = "../Picacho-Patches/gpui-mobile/crate", default-features = false, features = ["vibration"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
 log = "0.4"
@@ -355,7 +375,7 @@ libc = "0.2"
 # Android has no system OpenSSL; build it into the app.
 native-tls = { version = "0.2", features = ["vendored"] }
 # SQLCipher's crypto from that same built-in OpenSSL.
-rusqlite = { version = "0.42", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 # keyring's own Entry has no Android store; credentials go to the app's
 # SharedPreferences, encrypted with an Android Keystore key, through
 # keyring-core directly (manage/store.rs).
@@ -376,7 +396,7 @@ async-trait = "0.1"
 # GPUI's iOS platform: the UIKit window, touch and keyboard input, Core Text
 # and the wgpu (Metal) renderer. The Xcode host app is packaging/ios.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122", default-features = false, features = ["vibration"] }
+gpui-mobile = { path = "../Picacho-Patches/gpui-mobile/crate", default-features = false, features = ["vibration"] }
 log = "0.4"
 # keyring's own Entry has no iOS store; credentials go to the app's
 # Keychain (Protected Data) through keyring-core directly (manage/store.rs).
@@ -414,6 +434,8 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSPrintInfo", "NSPrintOperation", "NSView", "NSResponder", "NSGraphicsContext", "NSSpellChecker"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSRange", "NSBundle", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSString", "NSURL", "NSValue", "NSObject"] }
 objc2-core-ml = { version = "0.3", default-features = false, features = ["std", "MLModel", "MLModel_MLModelCompilation", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLMultiArray", "MLFeatureValue", "MLModelConfiguration"] }
+# Standard error into the log file (manage/paths.rs).
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Hello: the system's own passkeys and security keys.
@@ -422,7 +444,7 @@ webauthn-authenticator-rs = { version = "0.6.2", features = ["win10"] }
 # it): build it into the app, as on Android.
 openssl = { version = "0.10", features = ["vendored"] }
 # SQLCipher's crypto from that same built-in OpenSSL.
-rusqlite = { version = "0.42", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 # display/windows.rs: the AppUserModelID, the delay-loaded DLLs' checks,
 # the animations setting and the data directory's access list. The
 # versions GPUI and keyring already use.
@@ -433,6 +455,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authentication_Identity",
     "Win32_Security_Credentials",
     "Win32_Security_Authorization",
+    # Standard error into the log file (manage/paths.rs).
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -478,11 +502,11 @@ raw-window-handle = "0.6"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # The tray (menu bar) icon while Picacho runs in the background (display/tray.rs).
-tray-icon = { version = "0.26", default-features = false }
+tray-icon = { version = "0.27", default-features = false }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 # GPUI enables Fontconfig's dlopen API; select the matching API in Blitz's font backend.
-fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
 # The tray icon while Picacho runs in the background (display/tray.rs):
 # a StatusNotifierItem over D-Bus, without GTK.
 ksni = { version = "0.3", features = ["blocking"] }
@@ -518,28 +542,28 @@ futures-lite = "2"
 # (`scripts/check-patches.sh`, which also refuses a git dependency
 # without a `rev`).
 # The HTML reader needs blitz-dom's `set_media_device_pixel_ratio` (0007).
-blitz-dom =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+blitz-dom =  { path = "../Picacho-Patches/blitz-dom/crate" }
 # Inline boxes paint gradient backgrounds (emails' dark styles); SVG images
 # are drawn in layers the dark recoloring recognizes (`is_image_layer`).
-blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+blitz-paint = { path = "../Picacho-Patches/blitz-paint/crate" }
 # prefers-reduced-motion and prefers-contrast media queries (Media Queries 5
 # §11.3, §11.4), which blitz-dom's `set_media_preferences` sets.
 # TEMPORARY, as blitz-dom above: the fix/blitz-table-block-children
 # branch, pinned, until it is merged; then the git dependency like stylo_derive's.
-stylo = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
-stylo_atoms =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+stylo = { path = "../Picacho-Patches/stylo/crate" }
+stylo_atoms =  { path = "../Picacho-Patches/stylo_atoms/crate" }
 # ToCss error inference with GPUI's log/serde feature.
-stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+stylo_derive = { path = "../Picacho-Patches/stylo_derive/crate" }
 # Parses Gmail's X-GM-MSGID and thread ids, OBJECTID, PREVIEW, SAVEDATE,
 # BINARY, ESEARCH, SORT, THREAD and QRESYNC's VANISHED (its patch 0004).
-imap-proto = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+imap-proto = { path = "../Picacho-Patches/imap-proto/crate" }
 # Maximized windows' content is no longer a resize edge.
-gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+gpui-component = { path = "../Picacho-Patches/gpui-component/crate" }
 # Backdrop blur (`Window::paint_backdrop_blur`), drawn by the wgpu renderer
 # (Linux), for the closing cover. TEMPORARY, as blitz-dom above: the
 # fix/blitz-table-block-children branch, pinned, until it is merged.
-gpui-pre =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
-gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+gpui-pre =  { path = "../Picacho-Patches/gpui-pre/crate" }
+gpui-pre-wgpu =  { path = "../Picacho-Patches/gpui-pre-wgpu/crate" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only
@@ -547,4 +571,4 @@ gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "
 # protected_email_bridge.
 
 [patch."https://github.com/agusibrahim/fcm_receiver.rs"]
-fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "0db0bb86e8c667d132e30c2f986ea5791d929122" }
+fcm_receiver_rs = { path = "../Picacho-Patches/fcm_receiver_rs/crate" }

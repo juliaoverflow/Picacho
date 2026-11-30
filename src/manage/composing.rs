@@ -26,6 +26,29 @@ pub enum ComposeOpen {
     Window,
 }
 
+/// Where a reply is written: above the quoted message (top-posting) or
+/// below it (bottom-posting, as many mailing lists ask).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyStyle {
+    #[default]
+    AboveQuote,
+    BelowQuote,
+}
+
+/// Where the signature goes in a reply or forward written above the quoted
+/// or forwarded message. Replies written below the quote are always signed
+/// below what was written, at the end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignaturePlacement {
+    /// Below what was written, above the quote.
+    #[default]
+    AboveQuote,
+    /// At the very end, below the quote.
+    BelowQuote,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ComposeOptions {
@@ -50,6 +73,13 @@ pub struct ComposeOptions {
     pub snippets: Vec<Snippet>,
     /// Add the signature to replies and forwards, not only new messages.
     pub signature_on_replies: bool,
+    /// Replies are written above the quoted message, or below it.
+    pub reply_style: ReplyStyle,
+    /// Where the signature goes in what is written above a quote.
+    pub signature_placement: SignaturePlacement,
+    /// The signature follows a "-- " line (RFC 3676 §4.3), which lets
+    /// mail apps tell it from the message (and leave it out of quotes).
+    pub signature_delimiter: bool,
     /// Seconds a sent message waits, with an Undo, before it leaves. 0 sends
     /// at once.
     pub undo_send_seconds: u32,
@@ -57,6 +87,16 @@ pub struct ComposeOptions {
     pub attachment_reminder: bool,
     /// Ask before sending a message without a subject.
     pub warn_empty_subject: bool,
+    /// Ask before sending to anyone outside the organization: addresses
+    /// not at `internal_domains`, or, with none set, not at the sending
+    /// address's domain (never for public services like Gmail).
+    pub warn_external_recipients: bool,
+    /// The organization's domains (lowercase ASCII, as
+    /// `send_checks::parse_domains` keeps them); their subdomains count.
+    pub internal_domains: Vec<String>,
+    /// Ask before a reply goes to this many people or more (a Reply All
+    /// to a crowd); 0 never asks.
+    pub confirm_reply_to: u32,
     /// Pasting copied rich text keeps its formatting; otherwise it pastes as
     /// plain text. Either way the composer offers the other just after.
     pub paste_formatted: bool,
@@ -191,9 +231,15 @@ impl Default for ComposeOptions {
             templates: Vec::new(),
             snippets: Vec::new(),
             signature_on_replies: true,
+            reply_style: ReplyStyle::AboveQuote,
+            signature_placement: SignaturePlacement::AboveQuote,
+            signature_delimiter: true,
             undo_send_seconds: 5,
             attachment_reminder: true,
             warn_empty_subject: true,
+            warn_external_recipients: false,
+            internal_domains: Vec::new(),
+            confirm_reply_to: 10,
             paste_formatted: false,
             spellcheck: true,
             markdown_shortcuts: true,
@@ -229,15 +275,146 @@ impl Signature {
             }
         }
     }
-    /// What the body gets for it: the `-- ` line (RFC 3676 §4.3) and the
-    /// text, after a blank line; nothing for no signature.
-    pub fn block(&self) -> String {
+    /// What the body gets for it: the `-- ` line (RFC 3676 §4.3), when
+    /// `delimited`, and the text, after a blank line; nothing for no
+    /// signature.
+    pub fn block(&self, delimited: bool) -> String {
         if self.text.is_empty() {
             String::new()
         } else {
-            format!("\n\n{DELIMITER}{}", self.text)
+            format!("\n\n{}", self.part(delimited))
         }
     }
+    /// The signature as a part of the body: its text, after the `-- `
+    /// line when `delimited`.
+    pub fn part(&self, delimited: bool) -> String {
+        if delimited {
+            format!("{DELIMITER}{}", self.text)
+        } else {
+            self.text.clone()
+        }
+    }
+}
+
+/// A part of a new message's body, in the order the body has them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Where the writer writes, with any text already written in (a
+    /// suggested reply).
+    Written(String),
+    /// The quoted message, or the forwarded one with its header, starting
+    /// at its first line.
+    Quote(String),
+    /// The signature.
+    Signature,
+}
+
+/// The parts of an answer's body, in order: what is written, the
+/// signature and the quote (`quote` empty for none), as `options` place
+/// them. Forwards are always written above the forwarded message.
+pub fn arrange(
+    options: &ComposeOptions,
+    written: String,
+    quote: String,
+    signed: bool,
+    forward: bool,
+) -> Vec<Part> {
+    let quote = (!quote.is_empty()).then_some(Part::Quote(quote));
+    let signature = signed.then_some(Part::Signature);
+    let written = Some(Part::Written(written));
+    let order = if quote.is_none() {
+        [written, signature, None]
+    } else if options.writes_below_quote(forward) {
+        [quote, written, signature]
+    } else if options.signature_below_quote(forward) {
+        [written, quote, signature]
+    } else {
+        [written, signature, quote]
+    };
+    order.into_iter().flatten().collect()
+}
+
+/// The text (or Markdown) of `parts`, a blank line between each.
+pub fn render_parts(parts: &[Part], signature: &Signature, delimited: bool) -> String {
+    parts
+        .iter()
+        .map(|p| match p {
+            Part::Written(text) | Part::Quote(text) => text.clone(),
+            Part::Signature => signature.part(delimited),
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Where the writer writes in `body`: after a reply's quote when the body
+/// starts with one (written below the quote), past the blank line after
+/// it; otherwise at the start.
+pub fn writing_offset(body: &str) -> usize {
+    let mut lines = body.split_inclusive('\n').peekable();
+    let Some(first) = lines.next() else { return 0 };
+    if !introduces_quote(first) {
+        return 0;
+    }
+    let mut at = first.len();
+    let mut quoted = false;
+    while let Some(line) = lines.next_if(|l| l.starts_with('>')) {
+        at += line.len();
+        quoted = true;
+    }
+    if !quoted {
+        return 0;
+    }
+    // The blank line between the quote and what is written below it.
+    if let Some(blank) = lines.next_if(|l| l.trim_end_matches(['\r', '\n']).is_empty()) {
+        at += blank.len();
+    }
+    at.min(body.len())
+}
+
+/// The part of `body` the writer wrote: from `writing_offset` to the
+/// signature's `-- ` line, a quote or a forwarded message after it, or the
+/// end.
+#[cfg(test)]
+pub fn written_range(body: &str) -> std::ops::Range<usize> {
+    written_range_signed(body, "")
+}
+
+/// `written_range`, stopping too at `signature` (the draft's signature
+/// text), where it is in the body without its `-- ` line.
+pub fn written_range_signed(body: &str, signature: &str) -> std::ops::Range<usize> {
+    let start = writing_offset(body);
+    let mut end = body.len();
+    let mut offset = start;
+    for line in body[start..].split_inclusive('\n') {
+        let text = line.trim_end_matches(['\n', '\r']);
+        if text == DELIMITER.trim_end_matches('\n')
+            || introduces_quote(text)
+            || starts_forward(text)
+        {
+            end = offset;
+            break;
+        }
+        offset += line.len();
+    }
+    if let Some(at) = signature_text_at(&body[start..end], signature) {
+        end = start + at;
+    }
+    start..end
+}
+
+/// Where `signature` (its text, not empty) starts in `body` as lines of
+/// their own, after a blank line or at the start: the first such.
+pub fn signature_text_at(body: &str, signature: &str) -> Option<usize> {
+    let signature = signature.trim();
+    if signature.is_empty() {
+        return None;
+    }
+    body.match_indices(signature).map(|(i, _)| i).find(|&i| {
+        let before = &body[..i];
+        let after = &body[i + signature.len()..];
+        (before.trim().is_empty() || before.ends_with("\n\n"))
+            && (after.is_empty() || after.starts_with('\n'))
+    })
 }
 
 /// The line that starts a signature (RFC 3676 §4.3).
@@ -279,17 +456,24 @@ pub fn signature_text(html: &str) -> String {
 /// `body` with signature `old` (a `Signature::block`) swapped for `new`,
 /// after the sender changed: where `old` is in the body unchanged, it is
 /// replaced; where there was none, `new` goes above the quoted or
-/// forwarded message, or at the end. `None` when the signature there was
-/// changed by hand, which stays.
-pub fn swap_signature(body: &str, old: &str, new: &str) -> Option<String> {
+/// forwarded message (`below_quote` false), or at the end. `None` when the
+/// signature there was changed by hand, which stays.
+pub fn swap_signature(body: &str, old: &str, new: &str, below_quote: bool) -> Option<String> {
     if old == new {
         return None;
     }
     if !old.is_empty() {
-        // The whole signature, to its line's end.
-        let at = body.match_indices(old).map(|(i, _)| i).find(|&i| {
+        // The whole signature, to its line's end: the last such when it
+        // goes at the end, below any copy in a forwarded message.
+        let whole = |&i: &usize| {
             body[i + old.len()..].is_empty() || body[i + old.len()..].starts_with('\n')
-        })?;
+        };
+        let mut found = body.match_indices(old).map(|(i, _)| i).filter(whole);
+        let at = if below_quote {
+            found.last()
+        } else {
+            found.next()
+        }?;
         let mut out = body.to_owned();
         out.replace_range(at..at + old.len(), new);
         return Some(out);
@@ -301,7 +485,17 @@ pub fn swap_signature(body: &str, old: &str, new: &str) -> Option<String> {
     if body.contains(&format!("\n{DELIMITER}")) || body.starts_with(DELIMITER) {
         return None;
     }
-    let at = quote_start(body).unwrap_or(body.trim_end().len());
+    let end = body.trim_end().len();
+    let at = if below_quote {
+        end
+    } else {
+        // Above a quote below what was written; a body that starts with
+        // the quote is written below it, and signed at the end.
+        match writing_offset(body) {
+            0 => quote_start(body).unwrap_or(end),
+            _ => end,
+        }
+    };
     let mut out = body.to_owned();
     out.insert_str(at, new);
     Some(out)
@@ -512,6 +706,17 @@ impl ComposeOptions {
     pub fn signature(&self, account: &str, address: &str) -> Signature {
         Signature::from_setting(self.signature_for(account, address))
     }
+    /// Whether an answer (a forward when `forward`) is written below the
+    /// quote: replies written so; forwards never.
+    pub fn writes_below_quote(&self, forward: bool) -> bool {
+        !forward && self.reply_style == ReplyStyle::BelowQuote
+    }
+    /// Whether an answer's signature goes at the end, below the quote: as
+    /// chosen, and always for replies written below the quote.
+    pub fn signature_below_quote(&self, forward: bool) -> bool {
+        self.writes_below_quote(forward)
+            || self.signature_placement == SignaturePlacement::BelowQuote
+    }
 }
 
 #[cfg(test)]
@@ -524,10 +729,12 @@ fn html_signatures_are_told_from_markdown() {
     let s = Signature::from_setting("<div><b>Sam Lee</b><br>Acme Inc.</div>");
     assert_eq!(s.text, "Sam Lee\nAcme Inc.");
     assert!(s.html.starts_with("<div>"));
-    assert_eq!(s.block(), "\n\n-- \nSam Lee\nAcme Inc.");
+    assert_eq!(s.block(true), "\n\n-- \nSam Lee\nAcme Inc.");
+    assert_eq!(s.block(false), "\n\nSam Lee\nAcme Inc.");
     let md = Signature::from_setting("**Sam**");
     assert!(md.html.is_empty());
-    assert_eq!(Signature::default().block(), "");
+    assert_eq!(Signature::default().block(true), "");
+    assert_eq!(Signature::default().block(false), "");
 }
 
 #[cfg(test)]
@@ -537,20 +744,127 @@ fn signatures_swap_when_the_sender_changes() {
     let home = "\n\n-- \nHome";
     let body = format!("Hi{work}\n\nOn Monday, Ana wrote:\n> hello");
     assert_eq!(
-        swap_signature(&body, work, home).unwrap(),
+        swap_signature(&body, work, home, false).unwrap(),
         "Hi\n\n-- \nHome\n\nOn Monday, Ana wrote:\n> hello"
     );
     // To none, and back above the quote.
-    let none = swap_signature(&body, work, "").unwrap();
+    let none = swap_signature(&body, work, "", false).unwrap();
     assert_eq!(none, "Hi\n\nOn Monday, Ana wrote:\n> hello");
     assert_eq!(
-        swap_signature(&none, "", home).unwrap(),
+        swap_signature(&none, "", home, false).unwrap(),
         "Hi\n\n-- \nHome\n\nOn Monday, Ana wrote:\n> hello"
     );
-    assert_eq!(swap_signature("Hi ", "", home).unwrap(), "Hi\n\n-- \nHome ");
+    // Or back at the end, below it.
+    assert_eq!(
+        swap_signature(&none, "", home, true).unwrap(),
+        "Hi\n\nOn Monday, Ana wrote:\n> hello\n\n-- \nHome"
+    );
+    assert_eq!(
+        swap_signature("Hi ", "", home, false).unwrap(),
+        "Hi\n\n-- \nHome "
+    );
     // Changed by hand: left alone.
-    assert_eq!(swap_signature("Hi\n\n-- \nWork, at home", work, home), None);
-    assert_eq!(swap_signature("Hi\n\n-- \nMine", "", home), None);
+    assert_eq!(
+        swap_signature("Hi\n\n-- \nWork, at home", work, home, false),
+        None
+    );
+    assert_eq!(swap_signature("Hi\n\n-- \nMine", "", home, false), None);
+    // Written below the quote: signed at the end, even when asked above.
+    let below = "On Monday, Ana wrote:\n> hello\n\nHi";
+    assert_eq!(
+        swap_signature(below, "", home, false).unwrap(),
+        "On Monday, Ana wrote:\n> hello\n\nHi\n\n-- \nHome"
+    );
+    // Without the "-- " line.
+    assert_eq!(
+        swap_signature("Hi\n\nWork", "\n\nWork", "\n\nHome", false).unwrap(),
+        "Hi\n\nHome"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn answers_are_arranged_as_chosen() {
+    let sig = Signature::from_setting("Sam");
+    let quote = "On Monday, Ana wrote:\n> hello".to_owned();
+    let body = |o: &ComposeOptions, forward: bool, delimited: bool| {
+        render_parts(
+            &arrange(o, String::new(), quote.clone(), true, forward),
+            &sig,
+            delimited,
+        )
+    };
+    let mut o = ComposeOptions::default();
+    // Above the quote, signed above it: as Picacho always wrote them.
+    assert_eq!(
+        body(&o, false, true),
+        "\n\n-- \nSam\n\nOn Monday, Ana wrote:\n> hello"
+    );
+    assert_eq!(
+        body(&o, false, false),
+        "\n\nSam\n\nOn Monday, Ana wrote:\n> hello"
+    );
+    o.signature_placement = SignaturePlacement::BelowQuote;
+    assert_eq!(
+        body(&o, false, true),
+        "\n\nOn Monday, Ana wrote:\n> hello\n\n-- \nSam"
+    );
+    o.signature_placement = SignaturePlacement::AboveQuote;
+    o.reply_style = ReplyStyle::BelowQuote;
+    let below = body(&o, false, true);
+    assert_eq!(below, "On Monday, Ana wrote:\n> hello\n\n\n\n-- \nSam");
+    // The writer starts on the line after the blank one below the quote.
+    let at = writing_offset(&below);
+    assert_eq!(&below[..at], "On Monday, Ana wrote:\n> hello\n\n");
+    assert_eq!(written_range(&below), at..at + 2);
+    // Unsigned, the body ends where the writer writes.
+    let unsigned = render_parts(
+        &arrange(&o, String::new(), quote.clone(), false, false),
+        &sig,
+        true,
+    );
+    assert_eq!(writing_offset(&unsigned), unsigned.len());
+    // Forwards are written above the forwarded message.
+    assert!(body(&o, true, true).starts_with("\n\n-- \nSam\n\nOn Monday"));
+    // New messages: a blank line to write on, then the signature.
+    assert_eq!(
+        render_parts(
+            &arrange(&o, String::new(), String::new(), true, false),
+            &sig,
+            true
+        ),
+        "\n\n-- \nSam"
+    );
+    assert_eq!(writing_offset("\n\n-- \nSam"), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn the_written_part_stops_at_signature_and_quote() {
+    let top = "Hi there\n\n-- \nSam\n\nOn Monday, Ana wrote:\n> hello";
+    assert_eq!(&top[written_range(top)], "Hi there\n\n");
+    let top_below = "Hi\n\nOn Monday, Ana wrote:\n> hello\n\n-- \nSam";
+    assert_eq!(&top_below[written_range(top_below)], "Hi\n\n");
+    let bottom = "On Monday, Ana wrote:\n> hello\n> again\n\nHi\nthere\n\n-- \nSam";
+    assert_eq!(&bottom[written_range(bottom)], "Hi\nthere\n\n");
+    // Without its "-- " line, the draft's signature is found by its text.
+    let bare = "Hi there\n\nSam\nAcme\n\nOn Monday, Ana wrote:\n> hello";
+    assert_eq!(&bare[written_range(bare)], "Hi there\n\nSam\nAcme\n\n");
+    assert_eq!(
+        &bare[written_range_signed(bare, "Sam\nAcme")],
+        "Hi there\n\n"
+    );
+    let bottom_bare = "On Monday, Ana wrote:\n> hello\n\nHi\n\nSam";
+    assert_eq!(
+        &bottom_bare[written_range_signed(bottom_bare, "Sam")],
+        "Hi\n\n"
+    );
+    // Only as lines of their own, after a blank line.
+    assert_eq!(signature_text_at("Thanks, Sam", "Sam"), None);
+    assert_eq!(signature_text_at("Hi\nSam\n", "Sam"), None);
+    assert_eq!(signature_text_at("Sam", "Sam"), Some(0));
+    // A first line that only reads like an introduction isn't one.
+    assert_eq!(writing_offset("On my way, I wrote:\nno quote"), 0);
 }
 
 #[cfg(test)]
@@ -600,10 +914,12 @@ fn signatures_go_by_address_then_account() {
 /// Words that suggest the writer meant to attach something.
 pub fn mentions_attachment(body: &str) -> bool {
     // Quoted text is someone else's; only what was written now counts.
+    // Lines quoted, and their introductions, are skipped wherever they
+    // are (a reply may be written below them); a forwarded message ends it.
     let written: String = body
         .lines()
-        .take_while(|l| !introduces_quote(l))
-        .filter(|l| !l.trim_start().starts_with('>'))
+        .take_while(|l| !starts_forward(l))
+        .filter(|l| !introduces_quote(l) && !l.trim_start().starts_with('>'))
         .collect::<Vec<_>>()
         .join("\n")
         .to_lowercase();
@@ -780,6 +1096,20 @@ mod tests {
         assert_eq!(o.signature, "— Sam");
         assert_eq!(o.reply_placement, ReplyPlacement::Inline);
         assert_eq!(o.undo_send_seconds, 5);
+        assert_eq!(o.reply_style, ReplyStyle::AboveQuote);
+        assert_eq!(o.signature_placement, SignaturePlacement::AboveQuote);
+        assert!(o.signature_delimiter);
+        // Send-time guardrails added later take their defaults.
+        assert!(!o.warn_external_recipients);
+        assert!(o.internal_domains.is_empty());
+        assert_eq!(o.confirm_reply_to, 10);
+        let o: ComposeOptions = serde_json::from_str(
+            r#"{"reply_style":"below_quote","signature_placement":"below_quote","signature_delimiter":false}"#,
+        )
+        .unwrap();
+        assert_eq!(o.reply_style, ReplyStyle::BelowQuote);
+        assert_eq!(o.signature_placement, SignaturePlacement::BelowQuote);
+        assert!(!o.signature_delimiter);
         // Lists saved by builds that had quick replies are still read.
         let o: ComposeOptions =
             serde_json::from_str(r#"{"quick_replies":["Thanks!"],"signature":"x"}"#).unwrap();
@@ -793,5 +1123,12 @@ mod tests {
             "Thanks!\n\nOn Mon, Ana wrote:\n> see the attached file"
         ));
         assert!(!mentions_attachment("Thanks!\n> attachment below"));
+        // Written below the quote, it counts; the quote still doesn't.
+        assert!(mentions_attachment(
+            "On Mon, Ana wrote:\n> hi\n\nThe file is attached."
+        ));
+        assert!(!mentions_attachment(
+            "On Mon, Ana wrote:\n> see attached\n\nThanks!"
+        ));
     }
 }

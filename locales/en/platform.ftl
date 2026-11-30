@@ -71,3 +71,4 @@ ios-sign-in-cancelled = Sign-in cancelled.
 main-cannot-find-the-application-data-directory = Cannot find the application data directory
 
 main-picacho-is-already-running-but-isnt = Picacho is already running but isn't responding. Quit it, then open Picacho again.
+main-no-such-profile = There is no profile called “{ $name }”. The profiles are: { $profiles }.

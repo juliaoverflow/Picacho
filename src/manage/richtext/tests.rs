@@ -317,3 +317,120 @@ fn pasted_html_loads_nothing_from_elsewhere() {
     let kept = to_html(&parse(html, false));
     assert!(kept.contains("track.example"), "{kept}");
 }
+
+#[test]
+fn signatures_are_found_with_or_without_their_line() {
+    // Marked by Picacho, with its "-- " line or without it.
+    let marked = parse(
+        "<p>Hi</p><p>--&nbsp;</p><div class=\"picacho-signature\"><p>Sam</p><p>Acme</p></div><p>On Mon, Nov 23, Ana wrote:</p><blockquote><p>q</p></blockquote>",
+        false,
+    );
+    assert_eq!(marked.signature_range(), Some(1..4));
+    assert_eq!(marked.signature_text(1..4), "Sam\nAcme");
+    let bare = parse(
+        "<p>Hi</p><div class=\"picacho-signature\"><p>Sam</p></div>",
+        false,
+    );
+    assert_eq!(bare.signature_range(), Some(1..2));
+    assert_eq!(bare.signature_text(1..2), "Sam");
+    // A Markdown signature's line and text in one paragraph.
+    let markdown = html::from_markdown("Hi\n\n-- \nSam", "");
+    let range = markdown.signature_range().unwrap();
+    assert_eq!(markdown.signature_text(range), "Sam");
+    // A quoted "--" isn't the writer's.
+    let quoted = parse(
+        "<p>Hi</p><blockquote><p>--</p><p>Ana</p></blockquote>",
+        false,
+    );
+    assert_eq!(quoted.signature_range(), None);
+}
+
+#[test]
+fn replies_below_the_quote_are_written_after_it() {
+    let below = parse(
+        "<p>On Mon, Nov 23, Ana wrote:</p><blockquote><p>a</p><p>b</p></blockquote><div><br></div><p>--&nbsp;</p><div class=\"picacho-signature\"><p>Sam</p></div>",
+        false,
+    );
+    assert_eq!(below.writing_block(), 3);
+    assert_eq!(below.written_range(), 3..4);
+    // The empty line to write on survives the document's HTML.
+    let kept = parse(&to_html(&below), true);
+    assert_eq!(kept.blocks.len(), below.blocks.len());
+    assert_eq!(kept.writing_block(), 3);
+    let above = parse(
+        "<div><br></div><p>--&nbsp;</p><div class=\"picacho-signature\"><p>Sam</p></div><p>On Mon, Nov 23, Ana wrote:</p><blockquote><p>a</p></blockquote>",
+        false,
+    );
+    assert_eq!(above.writing_block(), 0);
+    assert_eq!(above.written_range(), 0..1);
+    // Signed below the quote, written above it.
+    let signed_below = parse(
+        "<p>Hi</p><p>On Mon, Nov 23, Ana wrote:</p><blockquote><p>a</p></blockquote><p>--&nbsp;</p><div class=\"picacho-signature\"><p>Sam</p></div>",
+        false,
+    );
+    assert_eq!(signed_below.writing_block(), 0);
+    assert_eq!(signed_below.written_range(), 0..1);
+    assert_eq!(signed_below.signature_range(), Some(3..5));
+}
+
+#[test]
+fn quotes_are_stripped_wherever_they_are() {
+    let mut doc = parse(
+        "<p>On Mon, Nov 23, Ana wrote:</p><blockquote><p>secret</p></blockquote><p>Yes.</p><blockquote><p>more secret</p></blockquote><p>No.</p><p>--&nbsp;</p><p>Sam</p>",
+        false,
+    );
+    assert!(doc.strip_quotes());
+    assert_eq!(doc.to_plain(), "Yes.\n\nNo.\n\n-- \nSam");
+    let mut forward = parse(
+        "<p>FYI</p><p>---------- Forwarded message ----------</p><p>secret</p>",
+        false,
+    );
+    assert!(forward.strip_quotes());
+    assert_eq!(forward.to_plain(), "FYI");
+    let mut plain = parse("<p>Just this.</p>", false);
+    assert!(!plain.strip_quotes());
+}
+
+/// Hand-written HTML however deeply nested is rewritten without running
+/// out of stack, and what's past `SOURCE_DEPTH` is left out.
+#[test]
+fn hand_written_html_nested_deep_is_rewritten() {
+    use super::html::{SourceImage, rewrite_source, source_file_images};
+    let depth = 20_000;
+    let html = format!(
+        "{}<img src=\"file:deep.png\">{}<img src=\"file:top.png\">",
+        "<span>".repeat(depth),
+        "</span>".repeat(depth)
+    );
+    let out = rewrite_source(&html, true, &|_| SourceImage::Keep);
+    assert!(out.starts_with("<!DOCTYPE html>"));
+    assert!(out.contains("file:top.png"));
+    assert!(!out.contains("file:deep.png"));
+    assert_eq!(source_file_images(&html), ["top.png"]);
+    // A file's picture named in any case is still one.
+    assert_eq!(source_file_images("<img src=\" FILE:a.png\">"), ["a.png"]);
+    assert!(source_file_images("<img src=\"file:\">").is_empty());
+}
+
+#[test]
+fn plain_signatures_are_found_by_their_text() {
+    let lines = |t: &str| Doc::from_text(t);
+    // With its line, and without it.
+    let doc = lines("Hi\n\n-- \nSam\nAcme\n\nOn Mon, Nov 23, Ana wrote:\n> q");
+    assert_eq!(doc.signature_lines("Sam\nAcme"), Some((2..5, true)));
+    let doc = lines("Hi\n\nSam\nAcme\n\nOn Mon, Nov 23, Ana wrote:\n> q");
+    assert_eq!(doc.signature_lines("Sam\nAcme"), Some((2..4, false)));
+    // Not inside another line or paragraph, nor quoted.
+    assert_eq!(lines("Hi\nSam").signature_lines("Sam"), None);
+    assert_eq!(lines("Thanks, Sam").signature_lines("Sam"), None);
+    let quoted = parse("<p>Hi</p><blockquote><p>Sam</p></blockquote>", false);
+    assert_eq!(quoted.signature_lines("Sam"), None);
+    // Above a forwarded message holding the same one.
+    let fwd =
+        lines("FYI\n\nSam\n\n---------- Forwarded message ----------\nFrom: Sam\n\nHi\n\nSam");
+    assert_eq!(fwd.signature_lines("Sam"), Some((2..3, false)));
+    // Signed below a quote: the last.
+    let end = lines("Hi\n\nOn Mon, Nov 23, Ana wrote:\n> q\n\nSam");
+    assert_eq!(end.signature_lines("Sam"), Some((5..6, false)));
+    assert_eq!(end.signature_lines(""), None);
+}

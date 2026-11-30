@@ -63,6 +63,7 @@ impl MailApp {
     fn page_title(&self, page: &Page) -> String {
         match page {
             Page::General => t!("settings-general").into(),
+            Page::Appearance => t!("settings-appearance").into(),
             Page::Reading => t!("settings-reading").into(),
             Page::Composing => t!("settings-composing").into(),
             Page::Forwarding => t!("settings-forwarding").into(),
@@ -70,6 +71,7 @@ impl MailApp {
             Page::Calendar => t!("settings-calendar").into(),
             Page::Encryption => t!("settings-encryption").into(),
             Page::Privacy => t!("settings-privacy").into(),
+            Page::Network => t!("settings-network").into(),
             Page::LocalAi => t!("settings-local-ai").into(),
             Page::Organizing => t!("settings-rules-layout").into(),
             Page::InboxControl => t!("settings-inbox-control").into(),
@@ -80,6 +82,7 @@ impl MailApp {
                 .map(|w| w.name.clone())
                 .unwrap_or_else(|| t!("settings-workspaces").into()),
             Page::Shortcuts => t!("settings-keyboard-shortcuts").into(),
+            Page::Backup => t!("settings-backup-sync").into(),
             Page::About => t!("settings-about-picacho").into(),
             Page::Account(id) => self
                 .accounts
@@ -179,6 +182,7 @@ impl MailApp {
             .flex_col()
             .child(self.group(vec![
                 row("mobile-settings-general", "settings", Page::General),
+                row("mobile-settings-appearance", "palette", Page::Appearance),
                 row("mobile-settings-reading", "mail", Page::Reading),
                 row("mobile-settings-composing", "compose", Page::Composing),
                 row("mobile-settings-forwarding", "alias", Page::Forwarding),
@@ -186,10 +190,12 @@ impl MailApp {
                 row("mobile-settings-calendar", "calendar", Page::Calendar),
                 row("mobile-settings-encryption", "lock", Page::Encryption),
                 row("mobile-settings-privacy", "shield", Page::Privacy),
+                row("mobile-settings-network", "globe", Page::Network),
                 row("mobile-settings-local-ai", "sparkle", Page::LocalAi),
                 row("mobile-settings-organizing", "filter", Page::Organizing),
                 row("mobile-settings-inbox-control", "vip", Page::InboxControl),
                 row("mobile-settings-workspaces", "workspace", Page::Workspaces),
+                row("mobile-settings-backup", "cloud", Page::Backup),
             ]))
             .child(self.group_label(t!("settings-mailboxes")))
             .child(self.group(mailboxes))
@@ -284,6 +290,9 @@ impl MailApp {
             })
             .when_some(self.model_confirm.as_deref(), |d, id| {
                 d.child(self.delete_model_sheet(id, cx))
+            })
+            .when(self.theme_editor.is_some(), |d| {
+                d.child(self.theme_editor_sheet(cx))
             })
             .into_any_element()
     }
@@ -420,6 +429,36 @@ impl MailApp {
     ) -> AnyElement {
         let c = self.colors();
         let back = self.back_icon("mobile-app-view-back", cx);
+        if view == calendar_views::AppView::LocalFolders {
+            // Its panes scroll themselves, under the bar.
+            return div()
+                .id("mobile-local-folders")
+                .debug_selector(|| "mobile-local-folders".into())
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(c.surface))
+                .child(self.nav_bar(
+                    "mobile-app-view-bar",
+                    insets,
+                    Some(back),
+                    t!("local-folders-title").to_owned(),
+                    None,
+                    vec![],
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .pl(px(insets.left))
+                        .pr(px(insets.right))
+                        .pb(px(insets.below()))
+                        .child(self.local_folders_page(Corners::default(), true, cx)),
+                )
+                .into_any_element();
+        }
         if view == calendar_views::AppView::Attachments {
             // Its list scrolls itself, under the bar.
             return div()
@@ -465,7 +504,9 @@ impl MailApp {
                 t!("calendar-views-tasks"),
                 self.tasks_page(cx),
             ),
-            calendar_views::AppView::Attachments => unreachable!("drawn above"),
+            calendar_views::AppView::Attachments | calendar_views::AppView::LocalFolders => {
+                unreachable!("drawn above")
+            }
         };
         div()
             .id(id)

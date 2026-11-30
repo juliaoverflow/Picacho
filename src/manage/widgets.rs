@@ -383,9 +383,25 @@ impl WidgetAction {
     }
 }
 
+/// The accent the app works out from the chosen theme, when the theme
+/// changes it (`display::theme::WIDGET_ACCENT_PREFERENCE`), for widgets
+/// built without the theme's file or GPUI. Not a setting: written again
+/// whenever the theme or the theme color changes, so kept with the window's
+/// state (`settings_file::STATE`).
+pub const THEME_ACCENT_PREFERENCE: &str = "widget_accent";
+
+/// The theme's accent as the app writes it: light, dark, soft light and
+/// soft dark, as `#rrggbb` separated by commas. None when there is none.
+fn theme_accent(value: &str) -> Option<[u32; 4]> {
+    let colors: Vec<u32> = value
+        .split(',')
+        .map(|c| u32::from_str_radix(c.trim().strip_prefix('#')?, 16).ok())
+        .collect::<Option<_>>()?;
+    colors.try_into().ok()
+}
+
 /// Picacho's accent palette (`display::ui::Accent`), mirrored here so widgets
-/// match the user's chosen theme color in both light and dark modes without
-/// depending on GPUI.
+/// match the chosen theme color in light and dark without depending on GPUI.
 fn accent_palette(key: &str) -> (&'static str, u32, u32, u32, u32) {
     match key {
         "teal" => ("teal", 0x0b6b70, 0x7fd0d0, 0xd6ecec, 0x2b4647),
@@ -401,8 +417,26 @@ fn accent_palette(key: &str) -> (&'static str, u32, u32, u32, u32) {
 /// Builds a widget snapshot from `store` as of Unix timestamp `now`.
 pub fn snapshot(store: &Store, now: i64) -> Snapshot {
     let accent_pref = store.preference("accent").unwrap_or_default();
-    let (accent_key, accent_light, accent_dark, accent_soft_light, accent_soft_dark) =
-        accent_palette(&accent_pref);
+    let (
+        accent_key,
+        mut accent_light,
+        mut accent_dark,
+        mut accent_soft_light,
+        mut accent_soft_dark,
+    ) = accent_palette(&accent_pref);
+    // A theme with its own accent (Settings → Theme) outranks the theme color.
+    if let Some([light, dark, soft_light, soft_dark]) = theme_accent(
+        &store
+            .preference(THEME_ACCENT_PREFERENCE)
+            .unwrap_or_default(),
+    ) {
+        (
+            accent_light,
+            accent_dark,
+            accent_soft_light,
+            accent_soft_dark,
+        ) = (light, dark, soft_light, soft_dark);
+    }
 
     let accounts = store.accounts().unwrap_or_default();
     let unread_map = store.unread_counts().unwrap_or_default();
@@ -1616,6 +1650,33 @@ mod tests {
             None
         );
         assert_eq!(WidgetAction::parse("picacho://widget/inbox\n"), None);
+    }
+
+    #[test]
+    fn a_themes_accent_outranks_the_theme_color() {
+        assert_eq!(
+            theme_accent("#1f6f8b,#7cc4dc,#dde9ee,#22343b"),
+            Some([0x1f6f8b, 0x7cc4dc, 0xdde9ee, 0x22343b])
+        );
+        for none in ["", "#1f6f8b", "#1f6f8b,#7cc4dc,#dde9ee,blue"] {
+            assert_eq!(theme_accent(none), None, "{none}");
+        }
+        let (store, _dir) = temp_store();
+        store.set_preference("accent", "blue").unwrap();
+        store
+            .set_preference(THEME_ACCENT_PREFERENCE, "#1f6f8b,#7cc4dc,#dde9ee,#22343b")
+            .unwrap();
+        let snap = snapshot(&store, 0);
+        assert_eq!(snap.accent_key, "blue");
+        assert_eq!(
+            (
+                snap.accent_light,
+                snap.accent_dark,
+                snap.accent_soft_light,
+                snap.accent_soft_dark
+            ),
+            (0x1f6f8b, 0x7cc4dc, 0xdde9ee, 0x22343b)
+        );
     }
 
     #[test]

@@ -37,6 +37,8 @@ reader-move-to-trash = Move to trash
 
 reader-move-to-folder = Move to folder…
 
+reader-copy-to-folder = Copy to folder…
+
 reader-clear-selection = Clear selection
 
 reader-no-message-selected = No message selected
@@ -50,6 +52,28 @@ reader-reply = Reply
 reader-reply-all = @Reply all
 
 reader-reply-all-2 = Reply all
+
+reader-reply-list = @Reply to list
+
+reader-reply-list-2 = Reply to list
+
+reader-mailing-list = Mailing list
+
+reader-list-help = Help
+
+reader-list-subscribe = Subscribe
+
+reader-list-unsubscribe = Unsubscribe
+
+reader-list-post = Post
+
+reader-list-owner = Owner
+
+reader-list-archive = Archive
+
+reader-list-on-the-web = { $kind } (web)
+
+reader-list-by-email = { $kind } (email)
 
 reader-forward = Forward
 

@@ -11,8 +11,384 @@ same version in `Cargo.toml`.
 
 ## [Unreleased]
 
+### Added
+
+- **Favorite folders**: **Add to Favorites** in any folder's menu (an
+  account's, All Accounts' or an alias's) pins it in a **Favorites** section
+  atop the sidebar (and the phone's Mailboxes, and the collapsed sidebar's
+  buttons), with its unread count and whose it is; synced or restored to
+  another computer, they find its accounts by address. Favorites open, take dropped messages, open in a new tab with
+  ⌘/Ctrl-click, move up and down from their menu and from Settings → Rules &
+  Layout → Favorite folders, follow folders renamed on the server and go
+  with folders deleted.
+- **Virtual folders**: saved searches that look only in chosen folders, of
+  one account or several ("Unread in these 3 folders"). **New Virtual
+  Folder…** in the sidebar's Add menu, in a folder's menu (with that folder
+  chosen) or in Settings → Rules & Layout → Saved searches opens an editor:
+  a name, a search (or none, for everything in the folders) and the folders,
+  each account's as chips. They read and refresh only their folders, not
+  every account's mail. They're listed under **Saved Searches** with their
+  unread count when they find unread mail, open as results titled by their
+  name, keep their folders when searched in further (and in **Save Search**),
+  come back in tabs after a restart, and follow renamed folders. Any saved
+  search can now be edited and reordered from its menu.
+- **Local Folders**: a tree of mail folders on this computer that belongs to
+  no account, as a view of its own in the sidebar (Mailboxes on phones, or
+  the command palette). Archive a mailbox there from its menu (**Archive to
+  Local Folders…**: all of it or only mail older than a month to 2 years,
+  optionally removing each message from the server once it's saved, 50 at a
+  time, never twice), or copy and move messages there from a message's or
+  a selection's menu. Folders nest, are renamed, moved, imported into from
+  mbox/`.eml`/Maildir files, exported as mbox, shown in the file manager and
+  deleted; messages are previewed, opened in a window, marked, moved or
+  copied between folders, saved as `.eml`, moved or copied back into any
+  account's mailbox, and deleted. Each folder is a plain Maildir directory
+  (one file per message as delivered, marks in file names) in Picacho's
+  data folder or a location chosen, readable by mutt, notmuch, Thunderbird
+  or a backup tool; large folders list from an index kept in the database.
+  Archiving lists the whole mailbox on the server first, so mail never
+  downloaded here is archived too. Deleting goes through Local Folders'
+  Trash. The preview draws formatted mail (remote content blocked until
+  allowed) and saves attachments, on phones too. With the database
+  encrypted, Local Folders' files are encrypted as well (and converted when
+  that's turned on or off); Pinal Mail kept there always is.
+- **Quick Filter bar** above the message list (the header's button, View →
+  Quick Filter Bar, or ⌘⇧K/Ctrl+Shift+K): one-click toggles for Unread,
+  Starred, Contacts (senders in the address book), Attachments and Tags
+  (any tag, or those picked from the listed mail's), combined, and a text
+  filter matched in the sender, recipients, subject and text, each scope
+  turned on or off (the text of downloaded mail through the full-text
+  index). A pin keeps the filters from one mailbox to the next; the bar's
+  being shown, pinned and its scopes are kept, and each tab keeps its
+  filters. Phones gain Contacts and Tags chips, and their filter chips now
+  combine too.
+- **Label colors**: give labels and keywords (IMAP keywords, Gmail's labels,
+  Outlook's and Exchange's categories, JMAP keywords) one of twelve colors
+  or any color typed as hex, in Settings → Rules & Layout → **Labels**, from
+  **Label Colors…** in the label menu, or by right-clicking a label under
+  the reader's subject. Rows of messages with a colored label are tinted
+  and striped with its color (the first in Settings' order when there are
+  several, reordered with the arrows), and rows show their labels as chips
+  after the subject, colored ones first; the table view gains a **Labels**
+  column, the label menu shows each label's color, and the reader's chips
+  take their colors. Both can be turned off. Labels are matched by name in
+  every account, case aside; Thunderbird's tags (`$label1`–`$label5`) come
+  colored as Thunderbird colors them and are shown as Important, Work,
+  Personal, To Do and Later. Colors are shared by Settings Sync.
+- **Table view of the message list** (desktop): the filter menu's **Table
+  with Columns**, or Settings → Rules & Layout → Rows → **Table**, lists a
+  row per message across columns — Select, Star, Unread, Attachments,
+  Priority, From, To, Subject, Date, Size, Account and Folder. Click a
+  column's header to sort by it (again for the other way), drag the header
+  onto another to move it, and drag its edge to resize it; right-click the
+  headers (or **Columns…** in the filter menu) to show or hide columns,
+  move one, or reset them. The subject takes the room the others leave, and
+  a table wider than the list scrolls sideways. The columns' order and
+  widths are kept, and shared by Settings Sync; phones keep the cards.
+- **Sort the message list** by sender, recipient, subject, size, unread,
+  starred, attachments or priority, as well as by date, either way round
+  (the filter menu's **Sort By…**, or the **Sort** chip on phones). Ties stay
+  newest first. Incoming mail's priority is now read from its X-Priority,
+  Importance, Priority, X-MSMail-Priority and MT-Priority headers (and
+  Exchange's and Microsoft Graph's importance) as it is listed.
+- **Watch Conversation**, the inverse of Mute Conversation, in a message's
+  menu (desktop and phone): rows of a watched conversation are highlighted
+  (an accent stripe and a ringing bell), and its new mail is always
+  announced, as a VIP's is — whatever the notification mode, silent
+  categories, the Screener or a rule that silences, marks read or files it
+  away (the rule's changes still apply). Quiet hours hold it back unless
+  VIPs break through; a pause by hand, a workspace keeping the account
+  quiet, blocked senders and junk still win. Replies are recognized as
+  muted ones are (the server's thread, or what they refer to), by the
+  window, the background monitor, and for Proton's pushes once the pushed
+  message is fetched. Watching a conversation unmutes it and muting stops
+  watching it.
+- **Delete and Detach Attachments** of mail already received, to free room
+  on the server and here: **Detach…** and **Delete Attachment…** in an
+  attachment's ⋯ menu, **Detach Attachments…** and **Delete
+  Attachments…** in a message's menu, and **Delete from Messages…** for
+  the attachments checked in the Attachments view. Picacho asks first;
+  detaching saves each attachment (a file, or a folder for several) and
+  removes nothing unless all were saved. A short note stays in each
+  attachment's place (Thunderbird's `text/x-moz-deleted`, so Thunderbird
+  shows it too); the message keeps its headers, text, marks, labels and
+  date. The rewritten copy is added before the original goes, so a failure
+  leaves both: REPLACE (RFC 8508) or APPEND and UID EXPUNGE on IMAP, Trash
+  then delete on Gmail, Email/import then destroy on JMAP, import then
+  delete through Gmail's and Microsoft's APIs, Exchange and Proton, and in
+  place for POP3. Encrypted mail, drafts and messages over 200 MB are
+  refused; a signed message's signature goes with the attachments.
+  Thunderbird's notes for removed attachments are no longer listed as
+  attachments.
+- **Copy to Folder…**, beside Move to Folder… in a message's and a
+  selection's menu and the selection summary, and **Copy to…** in the
+  command palette: puts a copy of the messages in one of the account's own
+  server folders and leaves them where they are (UID COPY on IMAP, a label
+  on Gmail, an upload elsewhere). Only folders the account is known to
+  have are accepted, never the one the mail is already in.
+- **Reply to List**, from the Message menu, a message's menu, the reader's
+  toolbar and the buttons under the message, the message window, the Reply
+  menu on phones or ⌘⌥P / Ctrl+Alt+P: answers a mailing list's mail at its
+  List-Post address (RFC 2369 §3.4), only the list, in the thread. It shows
+  only for mail from a list that takes posts by email. A message's details
+  now show its mailing list (List-Id) with its Help, Subscribe, Post, Owner
+  and Archive addresses: email ones write a message in Picacho, web ones
+  open as the email's links do, and each can be copied. A message keeps at
+  most 16 list addresses, each up to 2 KB.
+- **Redirect** (also called Bounce or Resend), from a message's menu, the
+  Message menu, a toolbar button (Settings → Appearance → Toolbars) or
+  ⌘⌥E / Ctrl+Alt+E: sends a message on as it is, from its original sender,
+  with its headers, text and attachments unchanged (its DKIM signature still
+  holds), and Resent-From, Resent-To, Resent-Date and Resent-Message-ID
+  fields saying you redirected it (RFC 5322 §3.6.6). Addresses are
+  suggested from your contacts, and it waits out the composer's Undo delay
+  before it goes. It goes through SMTP, or JMAP with an envelope of its own;
+  its delivery's Return-Path and any Bcc are left out, and no copy goes to
+  Sent. Gmail's and Microsoft's APIs, Exchange and Proton take recipients
+  from a message's headers, so there it is sent as an attachment instead,
+  and the dialog says so.
+- **Edit as New Message**, from a message's menu, the Message menu, the
+  message window, a toolbar button (Settings → Appearance → Toolbars) or
+  ⌘⇧E / Ctrl+Shift+E: opens a received or sent message as a new draft with
+  its recipients, subject, text (formatted as it was, inline pictures
+  included) and attachments, to change and send again. Your own mail is
+  sent again from the address it came from; someone else's, from the
+  address of yours it was sent to, without their Reply-To or Bcc.
+- More send-time checks (Settings → Composing → Sending): **Warn about
+  recipients outside your organization** (the domains listed, or the one you
+  send from unless it's a public service like Gmail), naming who is outside
+  it; and **Confirm replies to many people**, which asks before a reply
+  (such as an accidental Reply All) goes to 10 or more people (5, 20, 50 or
+  Off). Answers to encrypted mail sent in the clear are checked too.
+- **Spelling language** for each message, from the composer's footer:
+  **Automatic** (the app's and the system's languages) or any language with
+  a dictionary installed (Hunspell on Linux, the system's on macOS and
+  Windows). The draft keeps it, through the server's Drafts folder too.
+- Spelling in plain text messages: misspelled words are underlined once
+  typing pauses (not in quoted lines), with spellings, Learn and Ignore on
+  a right click, as in formatted ones.
+- **Automatic Cc** and **Automatic Bcc** for each sending address (the
+  mailbox's own and its other addresses, Settings → account → Sending):
+  put in the composer's Cc and Bcc as a message is started, and swapped for
+  the new sender's when From changes.
+- Per-message sending options in the composer's **More** menu: **Ask for a
+  read receipt** and **Ask for delivery reports** for this message, starting
+  from the mailbox's settings; **Custom headers** (`X-Name: value`, one a
+  line, checked as they're typed); and **Edit HTML**, which sends a
+  formatted message's HTML as written (pictures of the draft inline, no
+  scripts or event handlers). Drafts keep all three through the server's
+  Drafts folder.
+- Reply and signature placement (Settings → Composing): **Write replies**
+  above the quoted message or below it (bottom-posting), with the cursor,
+  suggested replies and templates placed where the reply is written;
+  **Signature in replies and forwards** above the quote or at the end; and
+  **Signature separator** to turn the `-- ` line before the signature off.
+- Archives by year or month (Settings → Rules & Layout → **Archiving**):
+  archived mail is filed into folders for its year or month, inside the
+  server's Archive folder on IMAP (as Thunderbird does:
+  `Archives/2026/2026-11`) and JMAP, and in a folder of the account's own
+  called `Archives` on Gmail, Proton, Outlook and Exchange. Folders are made
+  as needed; Undo brings mail back from them.
+- Folder cleanup rules (Settings → Rules & Layout → **Folder Cleanup**, or
+  **Cleanup Rule…** in a folder's menu): remove a folder's mail older than
+  so many days, or all but its newest so many messages, to Trash or for
+  good, sparing starred (and optionally unread) mail. They run every few
+  hours, in the window or the background, asking the server for all of the
+  folder's mail; **Clean Up Now** runs them at once.
+- Trash and Spam can be emptied as Picacho closes, per account (Settings →
+  Rules & Layout → **When Picacho Closes**), within 15 seconds.
+
+- Server filters can be written as a Sieve script by hand (Settings →
+  account → Filters & vacation → **Write filters as: Script**), for
+  ManageSieve and JMAP servers: for variables, notifications, spam scores
+  and the server's other extensions. It starts from the Sieve the rules
+  make, or from another app's active script; Picacho checks its grammar
+  and the extensions it requires, naming the line, **Check Script** has
+  the server check it without saving, and Save shows the server's
+  warnings. Switching back to rules says first what would be lost.
+- Rules on this computer do more (Settings → Rules & Layout): **Forward**,
+  **Redirect** (sent on unchanged, with Resent- fields), **Reply with
+  template** (an automatic reply, once a week per sender, never to lists,
+  automatic mail or no-reply addresses), **Copy to folder**, **Delete
+  permanently**, **Play sound** and, on desktops, **Run command** (without
+  a shell, the message on its input and its details in the environment;
+  a command runs only on computers where it was allowed). Rules can also
+  apply **After sending**, to each message as it is sent and to its copy
+  in Sent. Each forward, reply, copy and command is done once per message,
+  mail rules send is marked as automatic so rules can't loop, and rules
+  send at most 100 messages an hour from an account.
+- A junk filter on this computer, beside the server's (Settings → Rules &
+  Layout → Junk Mail). It learns from the mail you move into and out of
+  Spam (undoing a move forgets it) and, once taught at least ten messages
+  each way, moves new inbox mail it's sure is junk to Spam before any rule
+  runs and without announcing it, in the window and in the background.
+  Sensitivity is Cautious, Balanced or Aggressive; people in the address
+  book or written to are spared; junk can be marked read; accounts can be
+  left out. **Learn from Mail Here** teaches it from each account's Spam
+  and read inbox mail, **Check Inboxes Now** moves the junk already there,
+  and **Forget What It Learned** starts over. What it learns stays on this
+  computer as salted fingerprints of words, never the words, and is
+  bounded in size. **Servers' Spam Headers** believe an account's
+  server's spam filter (SpamAssassin's `X-Spam-Status`, Rspamd's
+  `X-Spamd-Result`, Microsoft 365's spam confidence level, bare
+  `X-Spam-Flag`s), per filter and optionally from a score of your own; a
+  server saying mail isn't spam never keeps it out of Spam, and only the
+  topmost header, the receiving server's, counts. The reader says when a
+  server's spam filter called a message spam, with its score.
+
+- Certificates trusted in Picacho, without changing the system's trust
+  store (Settings → Network → Certificates). **Certificate authorities**
+  such as a company's root (PEM, DER or PKCS#7 files) are trusted for
+  connections, for S/MIME signatures, or both. **Server exceptions**
+  accept one server's exact certificate (self-signed, expired, for another
+  name) by its SHA-256 fingerprint, and refuse any other certificate from
+  it. **Examine** shows the certificate a server presents (STARTTLS
+  included), what's wrong with it and whether Picacho accepts it, with
+  one-click trust from there; connections lately refused for their
+  certificate are listed to examine, and their error points there.
+
+- LDAP and LDAPS directories as an address book: Active Directory,
+  OpenLDAP, 389 Directory Server, FreeIPA and the like. Settings → Contacts
+  takes an `ldaps://` address (or `ldap://`, which requires StartTLS),
+  optionally with a base DN, scope and filter (RFC 4516), or one without a
+  host (`ldap:///dc=example,dc=com`) whose servers are found in DNS. It
+  signs in as a DN or `user@domain`, with Kerberos (this computer's ticket,
+  bound to the TLS connection), or reads without signing in. People with an
+  address are kept for suggestions as you type (search only, 1000, 5000 or
+  10,000 of them), the directory is asked as you type a recipient (**Look
+  up as you type**), and **Search the server** finds anyone else. A
+  directory is read-only: editing one of its people keeps a copy on this
+  device.
+
+- Profiles: separate sets of accounts, settings and mail on one computer.
+  `picacho --profile Work` opens one by name, `--profile-manager` (or
+  `-P`) shows the **Profile Manager** to choose, make, rename and remove
+  profiles before Picacho opens (and **Ask which profile to open when
+  Picacho starts** shows it every time), and Settings → **Backup & Sync**
+  does the same from inside Picacho, opening another profile as a Picacho
+  of its own.
+- Backups: Settings → Backup & Sync → **Back Up…** writes settings, rules,
+  signatures, contacts and calendars kept here, accounts, keyboard
+  shortcuts and themes to one `.picacho-backup` file, encrypted with a
+  passphrase, optionally with passwords and keys; **Restore…** brings them
+  into this or another profile or computer.
+- Moving from another mail app: Settings → Backup & Sync → **Import from
+  Another App** finds Thunderbird, Apple Mail and Outlook (PST files, and
+  Outlook's accounts on Windows), sets up their accounts through the usual
+  setup with the servers filled in, imports the mail they keep on this
+  computer into an account's folders, and adds their address books to
+  Contacts. Mail imports also take Maildir folders and Apple Mail `.emlx`
+  messages and mailboxes.
+- Settings Sync: Picacho's appearance, reading and privacy settings, rules
+  and inbox control can be kept the same on each computer through one of
+  your accounts' servers, as snoozes and follow-up reminders already were.
+- Maildir storage: Settings → Backup & Sync → Storage keeps downloaded
+  mail as Maildir files (readable by mutt, notmuch and backup tools) rather
+  than inside the database, moving what's downloaded already either way.
+- Search understands `OR` (or `|`), `NOT` and parentheses —
+  `(from:ana OR from:bo) -is:read`, `from:(ana OR bo)` — absolute dates
+  (`after:2026-03-01`, `before:2026-04-01`, `on:2026-03-05`), sizes
+  (`larger:5M`, `smaller:200K`, `size:`) and where mail is (`folder:`,
+  `in:sent`, `account:work@example.com`), in the list and in server
+  searches, which are written in each server's own syntax (IMAP SEARCH,
+  JMAP filters, Gmail's, KQL for Microsoft and Exchange) and narrowed down
+  here where a server can't be asked. Words in an `OR` or a group are
+  found in messages' text too, and a search naming another folder
+  (`in:sent` in the Inbox) offers to search there.
+
+- Calendar files: Settings → Calendar → **Calendar files** imports `.ics`
+  files into a calendar (events already there are replaced, repeating
+  events keep their changed repeats) and exports a calendar, or every one,
+  to a single `.ics` file.
+- The calendar can be printed: the printer button in its toolbar prints the
+  month, weeks, year, day, week or agenda shown.
+- Print preview: **Print…** (⌘P) now shows the message laid out on pages
+  as it prints, beside the layout's choices: paper (Automatic, A4, A5,
+  Letter, Legal), portrait or landscape, margins, scale (50–200%), the
+  headers (full, compact or none, and which of From, To, Cc, Date and
+  Attachments show), page numbers and a title with the date at the foot of
+  each page. The choices are kept for next time. From the preview the
+  message is printed through the system's print dialog or saved as a PDF,
+  an HTML page or plain text.
+- Several messages print together: select them and press ⌘P, the
+  selection bar's printer button, or Print… in one of their menus (up to 50
+  at once, one after another or each on a page of its own).
+- **Save as HTML…** and **Save as Text…** in a message's menu. The HTML
+  page is self-contained (inline pictures embedded), with scripts, frames,
+  forms and remote content (where the reader blocks it) taken out, and a
+  Content Security Policy against the rest.
+- The calendar has **4 Weeks** and **Year** views beside Agenda, Day, Week
+  and Month.
+- With a mouse, events are dragged to another time on the Day and Week
+  grids, their bottom edge dragged to change when they end, and dropped on
+  another day in the 4 Weeks and Month grids; guests of events you organize
+  are sent the new time.
+- Contacts import CSV (Google Contacts, Outlook, Thunderbird) and LDIF files
+  beside vCard, and export to CSV and LDIF.
+- **Find Duplicates** in Settings → Contacts lists people kept more than
+  once across your address books and merges each into one card.
+- Settings has an **Appearance** page: light or dark, the theme, the accent
+  color, and motion and contrast in emails, moved from General.
+- Custom themes: Settings → Appearance shows Picacho's own look and the
+  themes in the `themes` folder of Picacho's settings folder as a gallery,
+  each drawn in its own colors and corners, and **New Theme**,
+  **Edit** and **Duplicate** open an editor with a color picker for each of
+  the interface's colors (light and dark separately), its corner sizes and
+  its fonts (chosen from searchable lists of the installed fonts, or
+  typed), showing every change across the app as it is made. Themes are
+  JSON files that give only what they change; colors that go together are
+  worked out from the ones given. Editing a theme file applies it as soon as
+  it is saved, and Settings says when a file can't be read, a font isn't
+  installed or two colors read poorly together.
+- Toolbars can be laid out: Settings → Appearance → **Toolbars** chooses
+  the buttons above an open message and their order (Star, Move to Spam,
+  Move to folder, Show original, a **More** menu, flexible spaces and
+  separators are new among them), and whether buttons show their names;
+  on a phone, the bar below the message. What is left off stays in the
+  message's menu.
+- Notification sounds: Settings → Inbox Control → Notifications →
+  **Sound** chooses the system's sound, none, one of Picacho's five, or a
+  sound file of your own, and each account can have its own (also on the
+  account's page), so you can tell whose mail arrived by ear. Computers
+  only; phones keep using the system's settings for the app.
+- Proxies: Settings → **Network** chooses the proxy Picacho's connections
+  go through: the system's (as before), **No proxy**, one given by hand
+  (HTTP with CONNECT, or SOCKS5, with an optional user name and a password
+  kept in the keychain, names looked up through the proxy, and servers to
+  reach directly), **Tor** (its SOCKS port; every connection on a circuit
+  of its own per server, nothing going around it, and Picacho's own DNS
+  checks left out), or **Automatic (PAC)** from a proxy auto-configuration
+  file. Mail servers (IMAP, POP3, SMTP, ManageSieve), JMAP's WebSocket
+  pushes, message tracking and settings discovery now go through the proxy
+  too (**Use for mail servers**, on by default); with the system's
+  settings, mail uses `ALL_PROXY`. **Test** connects to your first
+  account's server through the settings before they're saved. PAC files
+  run in a process of their own, stopped if they run too long or use too
+  much memory. With Tor, Kerberos sign-in and Proton Mail accounts don't
+  connect, as their connections would go around it.
+
 ### Changed
 
+- On macOS and Windows, notifications make the system's notification sound
+  (they were silent), and on Linux they ask for the sound theme's new-mail
+  sound; choose **None** under Settings → Inbox Control → Sound to keep
+  them quiet. The Flatpak can now play sound (`--socket=pulseaudio`).
+- On Linux, Picacho follows the XDG base directories: what can be fetched
+  again (opened attachments' copies, senders' logos, revocation lists)
+  moves from its data folder to `~/.cache/picacho`, and it writes logs
+  (`picacho.log` and `background.log`, new) to `~/.local/state/picacho`;
+  the Flatpak uses the same folders in its sandbox.
+- Settings (theme, language, toggles) are kept in `settings.json` in
+  Picacho's settings folder, and the window's layout in `state.json`,
+  rather than in the database: they can be read and edited, and Start Over
+  keeps them. Contacts, events, tasks and OpenPGP keys are kept a row each
+  in the database, so a change writes only what changed.
+- On macOS and Windows, Picacho keeps everything in one folder,
+  `~/Library/Application Support/Picacho` or `%LOCALAPPDATA%\Picacho`, with
+  `data/`, `config/` (keyboard shortcuts and themes) and `models/` (Local
+  AI models), moved there from where earlier versions kept them on first
+  launch, and writes logs to `Picacho` in the temporary folder.
+  `PICACHO_HOME` chooses such a folder on any system.
 - Attachments no longer download ahead of time: mail in an account's
   offline range downloads its text in the background, and its attachments
   when you open it. Settings → **Download attachments too**, under

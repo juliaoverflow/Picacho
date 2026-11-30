@@ -79,21 +79,54 @@ pub fn request(arg: &str) -> Option<String> {
     })
 }
 
-/// Parses OS command-line arguments (after argv[0]), extracting an optional
-/// `--data-dir <dir>` without feeding the flag or directory path into
-/// [`request`], and safely skipping non-UTF-8 arguments instead of panicking.
+/// What the command line asked to open: a data directory (`--data-dir`),
+/// a profile or the Profile Manager (`--profile <name>`,
+/// `--profile-manager`), and the requests (`request`).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn parse_args(
-    args: impl IntoIterator<Item = std::ffi::OsString>,
-) -> (Option<PathBuf>, Vec<String>) {
+#[derive(Debug, Default)]
+pub struct Args {
+    pub data_dir: Option<PathBuf>,
+    pub profiles: crate::manage::profiles::Asked,
+    pub requests: Vec<String>,
+}
+
+/// Parses OS command-line arguments (after argv[0]), extracting an optional
+/// `--data-dir <dir>` and `--profile <name>` without feeding the flags or
+/// their values into [`request`], and safely skipping non-UTF-8 arguments
+/// instead of panicking.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Args {
+    use crate::manage::profiles::{MANAGER_FLAG, PROFILE_FLAG};
     let mut data_dir = None;
+    let mut profiles = crate::manage::profiles::Asked::default();
     let mut requests = Vec::new();
-    let mut iter = args.into_iter();
+    let mut iter = args.into_iter().peekable();
     while let Some(arg) = iter.next() {
         if arg == std::ffi::OsStr::new(super::resident::DATA_DIR_FLAG) {
             if let Some(dir) = iter.next() {
                 data_dir = Some(PathBuf::from(dir));
             }
+            continue;
+        }
+        if arg == std::ffi::OsStr::new(PROFILE_FLAG) || arg == std::ffi::OsStr::new("-P") {
+            let name = iter
+                // A name, not another flag nor something to open.
+                .next_if(|next| {
+                    next.to_str()
+                        .is_some_and(|n| !n.starts_with('-') && request(n).is_none())
+                })
+                .and_then(|n| n.into_string().ok())
+                .map(|n| n.trim().to_owned())
+                .filter(|n| !n.is_empty());
+            match name {
+                Some(name) => profiles.profile = Some(name),
+                // `-P` alone, as other mail apps take it: the manager.
+                None => profiles.manager = true,
+            }
+            continue;
+        }
+        if arg == std::ffi::OsStr::new(MANAGER_FLAG) {
+            profiles.manager = true;
             continue;
         }
         if arg == std::ffi::OsStr::new("--widget") {
@@ -106,7 +139,11 @@ pub fn parse_args(
             requests.push(req);
         }
     }
-    (data_dir, requests)
+    Args {
+        data_dir,
+        profiles,
+        requests,
+    }
 }
 
 /// Persists queued launch requests into a private file inside `dir`
@@ -289,8 +326,23 @@ mod tests {
             msg.as_os_str().to_owned(),
             std::ffi::OsString::from("--widget"),
             std::ffi::OsString::from("--ignored"),
+            std::ffi::OsString::from("--profile"),
+            std::ffi::OsString::from("Work"),
         ];
-        let (chosen, reqs) = parse_args(args);
+        let parsed = parse_args(args);
+        let (chosen, reqs) = (parsed.data_dir, parsed.requests);
+        assert_eq!(parsed.profiles.profile.as_deref(), Some("Work"));
+        assert!(!parsed.profiles.manager);
+        assert!(
+            parse_args(vec![std::ffi::OsString::from("-P")])
+                .profiles
+                .manager
+        );
+        assert!(
+            parse_args(vec![std::ffi::OsString::from("--profile-manager")])
+                .profiles
+                .manager
+        );
         assert_eq!(chosen.as_deref(), Some(dir.as_path()));
         assert_eq!(reqs.len(), 3);
         assert_eq!(reqs[0], "mailto:bo@example.com");

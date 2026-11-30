@@ -158,7 +158,7 @@ fn fetch(domain: &str) -> Result<Policy> {
     let client = match CLIENT.get() {
         Some(client) => client,
         None => {
-            let built = reqwest::blocking::Client::builder()
+            let built = crate::sync::proxy::http_client()
                 .min_tls_version(reqwest::tls::Version::TLS_1_2)
                 .timeout(Duration::from_secs(10))
                 .https_only(true)

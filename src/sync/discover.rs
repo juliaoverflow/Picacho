@@ -11,11 +11,7 @@
 //! a certificate of its own; a target in the domain must still show the
 //! domain's certificate.
 use crate::manage::model::{Account, Provider};
-use std::{
-    io::Read,
-    net::{TcpStream, ToSocketAddrs},
-    time::Duration,
-};
+use std::{io::Read, time::Duration};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -236,7 +232,7 @@ fn mail_srv(domain: &str) -> Option<Settings> {
 /// or Bearer challenge), or a redirect to one on another host (Fastmail's
 /// sends `fastmail.com` on to `api.fastmail.com`).
 fn jmap_well_known(domain: &str) -> Option<Settings> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
@@ -356,7 +352,7 @@ fn base_domains(host: &str) -> Vec<String> {
 }
 
 fn fetch_config(url: &str, email: &str) -> Option<Settings> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(5))
         // Never to this computer or its network, by name, address or
@@ -583,7 +579,7 @@ fn substitute(text: &str, email: &str) -> String {
 /// to another host followed: the answer names the servers the password
 /// goes to, and a redirect would let a network or a lookalike name them.
 fn autodiscover(email: &str, domain: &str) -> Option<Settings> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
@@ -746,13 +742,15 @@ fn parse_mx(output: &str) -> Option<String> {
         .map(|(_, host)| host.to_ascii_lowercase())
 }
 
+/// Whether `host` takes connections at `port`, through the proxy Settings
+/// → Network names (a probe straight there would go around it).
 fn open(host: &str, port: u16) -> bool {
-    let Ok(addrs) = (host, port).to_socket_addrs() else {
-        return false;
+    use crate::sync::proxy::{self, Patience, Service};
+    let patience = Patience {
+        total: Duration::from_secs(6),
+        each: Duration::from_secs(3),
     };
-    addrs
-        .take(2)
-        .any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok())
+    proxy::connect(Service::for_port(port), host, port, patience).is_ok()
 }
 
 fn probe(domain: &str) -> Option<Settings> {

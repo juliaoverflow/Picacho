@@ -187,7 +187,7 @@ impl MailApp {
             .child(self.section(t!("security-keys-title")))
             .child(
                 div()
-                    .rounded(px(RADIUS_LG))
+                    .rounded(px(radius_lg()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -312,7 +312,7 @@ impl MailApp {
                 .debug_selector(|| "security-key-needed".into())
                 .mb_4()
                 .p_3()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))

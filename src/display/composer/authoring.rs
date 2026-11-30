@@ -94,7 +94,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.preview = false;
-        if self.draft.formatted {
+        if self.rich_on() {
             self.rich.update(cx, |r, cx| {
                 r.insert_text(text, Some(window), cx);
                 r.focus(window, cx);
@@ -117,7 +117,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.preview = false;
-        let selected = if self.draft.formatted {
+        let selected = if self.rich_on() {
             self.rich.read(cx).selected_text()
         } else {
             let (text, range) = self.selection(window, cx);
@@ -181,7 +181,7 @@ impl Composer {
         }
         self.rich.update(cx, |r, cx| r.set_highlights(vec![], cx));
         self.body.update(cx, |s, cx| s.close_search(cx));
-        if self.draft.formatted {
+        if self.rich_on() {
             self.rich.update(cx, |r, cx| r.focus(window, cx));
         } else {
             self.body.update(cx, |s, cx| s.focus(window, cx));
@@ -194,7 +194,7 @@ impl Composer {
             return Found::Plain(vec![]);
         };
         let query = find.query.read(cx).value().to_string();
-        if self.draft.formatted {
+        if self.rich_on() {
             Found::Rich(self.rich.read(cx).find(&query, find.match_case))
         } else {
             let text = self.body.read(cx).value().to_string();
@@ -377,7 +377,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .flex_shrink_0()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .text_size(px(12.))
@@ -395,7 +395,7 @@ impl Composer {
                 .px_2()
                 .flex()
                 .items_center()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.surface))
@@ -572,7 +572,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .text_size(px(20.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.soft)))
@@ -603,7 +603,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.surface))
@@ -652,7 +652,7 @@ impl Composer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(RADIUS_SM))
+                        .rounded(px(radius_sm()))
                         .text_size(px(17.))
                         .cursor_pointer()
                         .when(on, |d| d.bg(rgb(c.soft)))
@@ -731,7 +731,7 @@ impl Composer {
                 .px_3()
                 .pt_3()
                 .pb_5()
-                .rounded_t(px(RADIUS_XL))
+                .rounded_t(px(radius_xl()))
                 .border_b_0()
                 .text_size(px(17.));
         }
@@ -740,7 +740,7 @@ impl Composer {
             .w(px(width))
             .max_w(relative(0.95))
             .p_2()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
     }
 
     /// A menu below the toolbar.
@@ -781,7 +781,7 @@ impl Composer {
                 .debug_selector(move || selector.clone())
                 .size(px(24.))
                 .flex_shrink_0()
-                .rounded(px(RADIUS_XS))
+                .rounded(px(radius_xs()))
                 .border_1()
                 .border_color(rgb(if on { c.accent } else { c.border }))
                 .when(on, |d| d.border_2())
@@ -842,7 +842,7 @@ impl Composer {
                 .px_2()
                 .flex()
                 .items_center()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .text_size(px(13.))
                 .cursor_pointer()
                 .when(on, |d| d.bg(rgb(c.soft)).text_color(rgb(c.accent)))
@@ -930,7 +930,7 @@ impl Composer {
                             .id(SharedString::from(selector.clone()))
                             .debug_selector(move || selector.clone())
                             .size(px(18.))
-                            .rounded(px(RADIUS_XS))
+                            .rounded(px(radius_xs()))
                             .border_1()
                             .border_color(rgb(if on { c.accent } else { c.border }))
                             .when(on, |d| d.bg(rgb(c.soft)))
@@ -984,7 +984,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .text_size(px(13.))
                 .cursor_pointer()
                 .when(danger, |d| d.text_color(rgb(c.danger)))
@@ -1140,6 +1140,11 @@ impl Composer {
         };
         let text =
             crate::manage::composing::fill_placeholders(&snippet.body, &self.placeholders(cx));
+        if self.editing_source() {
+            // Its Markdown, as HTML where the caret is.
+            let html = rhtml::to_html(&rhtml::from_markdown(&text, ""));
+            return self.type_at_caret(&html, window, cx);
+        }
         if !self.draft.formatted {
             return self.type_at_caret(&text, window, cx);
         }
@@ -1157,7 +1162,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let body = if self.draft.formatted {
+        let body = if self.rich_on() {
             let r = self.rich.read(cx);
             if r.sel.is_empty() {
                 String::new()
@@ -1271,7 +1276,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .text_size(px(12.))
@@ -1481,7 +1486,7 @@ impl Composer {
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
@@ -1610,7 +1615,7 @@ impl Composer {
                     .px_2()
                     .flex()
                     .items_center()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .bg(rgb(c.soft))
                     .text_size(px(12.))
                     .text_color(rgb(c.accent))
@@ -1639,7 +1644,7 @@ impl Composer {
             menu = menu.child(
                 div()
                     .p_2()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.surface))
@@ -1757,7 +1762,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .cursor_pointer()
                 .text_size(px(if self.mobile { 17. } else { 13. }))
                 .hover(move |s| s.bg(rgb(c.soft)))
@@ -1806,7 +1811,81 @@ impl Composer {
                 t.save_selection_as_snippet(w, cx);
             })),
         )
+        // This message's own sending options.
+        .child(div().my_1().h(px(1.)).bg(rgb(c.border)))
+        .child(
+            row(
+                "more-read-receipt",
+                "mail-open",
+                t!("composer-ask-for-read-receipt").to_owned(),
+            )
+            .role(Role::MenuItemCheckBox)
+            .aria_toggled(toggled(self.asks_read_receipt()))
+            .when(self.asks_read_receipt(), |d| d.child(check(c)))
+            .on_click(cx.listener(|t, _, _, cx| {
+                t.more_open = false;
+                t.toggle_read_receipt(cx);
+            })),
+        )
+        .child(
+            row(
+                "more-delivery-receipt",
+                "package-check",
+                t!("composer-ask-for-delivery-receipt").to_owned(),
+            )
+            .role(Role::MenuItemCheckBox)
+            .aria_toggled(toggled(self.asks_delivery_receipt()))
+            .when(self.asks_delivery_receipt(), |d| d.child(check(c)))
+            .on_click(cx.listener(|t, _, _, cx| {
+                t.more_open = false;
+                t.toggle_delivery_receipt(cx);
+            })),
+        )
+        .child(
+            row(
+                "more-headers",
+                "list",
+                if self.draft.headers.is_empty() {
+                    t!("composer-custom-headers-add").to_owned()
+                } else {
+                    t!(
+                        "composer-custom-headers-edit",
+                        count = self.draft.headers.len()
+                    )
+                },
+            )
+            .on_click(cx.listener(|t, _, w, cx| {
+                t.more_open = false;
+                t.open_headers(w, cx);
+            })),
+        )
+        .child(
+            row(
+                "more-html-source",
+                "code",
+                if self.editing_source() {
+                    t!("composer-html-source-back").to_owned()
+                } else {
+                    t!("composer-edit-html").to_owned()
+                },
+            )
+            .on_click(cx.listener(|t, _, w, cx| {
+                t.more_open = false;
+                let on = !t.editing_source();
+                t.set_html_source(on, w, cx);
+            })),
+        )
     }
+}
+
+/// A menu item's check mark, for an option that's on.
+fn check(c: Colors) -> Div {
+    icon_el("check", 13., c.accent)
+}
+
+/// A check box menu item's state, for assistive technology.
+fn toggled(on: bool) -> Toggled {
+    if on { Toggled::True } else { Toggled::False }
 }
 
 #[cfg(test)]
@@ -1880,5 +1959,8 @@ impl Composer {
     }
     pub(in crate::display::ui) fn style_open_for_test(&mut self) {
         self.style_open = true;
+    }
+    pub(in crate::display::ui) fn more_open_for_test(&mut self) {
+        self.more_open = true;
     }
 }

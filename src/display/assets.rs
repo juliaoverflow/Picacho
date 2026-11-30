@@ -1,6 +1,96 @@
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
 
+/// The icons drawn here (`mail/<name>.svg`, shapes in `Assets::load`)
+/// rather than taken from the Lucide catalog: `icon_el` asks for these by
+/// that path.
+pub const DRAWN: &[&str] = &[
+    "logo",
+    "mail",
+    "compose",
+    "send",
+    "clock",
+    "archive",
+    "trash",
+    "reply",
+    "reply-all",
+    "reply-list",
+    "forward",
+    "refresh",
+    "paperclip",
+    "shield",
+    "spam",
+    "download",
+    "filter",
+    "star-filled",
+    "mail-open",
+    "select",
+    "monitor",
+    "lock",
+    "warning",
+    "image",
+    "image-off",
+    "code",
+    "text",
+    "formatted",
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "list",
+    "list-ordered",
+    "quote",
+    "link",
+    "heading",
+    "save",
+    "popout",
+    "expand",
+    "shrink",
+    "dock",
+    "undock",
+    "preview",
+    "format",
+    "contact",
+    "thread",
+    "upload",
+    "cloud",
+    "grid",
+    "alias",
+    "inboxes",
+    "all-mail",
+    "sparkle",
+    "pin",
+    "ban",
+    "subscriptions",
+    "summary",
+    "package",
+    "package-check",
+    "receipt",
+    "tag",
+    "snooze",
+    "waiting",
+    "answered",
+    "forwarded",
+    "keyboard",
+    "grip",
+    "bell-off",
+    "bell-ring",
+    "vip",
+    "screener",
+    "workspace",
+    "print",
+    "external",
+    "template",
+    "fingerprint",
+    "face-id",
+    "people",
+    "plane",
+    "bank",
+    "table",
+    "smile",
+    "tasks",
+];
+
 pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
@@ -43,6 +133,10 @@ impl AssetSource for Assets {
             "mail/reply.svg" => Some("<path d='m9 5-7 7 7 7M2 12h12a7 7 0 0 1 7 7'/>"),
             "mail/reply-all.svg" => {
                 Some("<path d='m7 5-6 7 6 7M13 5l-6 7 6 7M7 12h8a7 7 0 0 1 7 7'/>")
+            }
+            // Reply to a mailing list: the reply arrow under a list's lines.
+            "mail/reply-list.svg" => {
+                Some("<path d='m8 7-6 6 6 6M2 13h10a7 7 0 0 1 7 7M12 3h10M15 7h7'/>")
             }
             "mail/forward.svg" => Some("<path d='m15 5 7 7-7 7M22 12H10a7 7 0 0 0-7 7'/>"),
             "mail/refresh.svg" => Some(
@@ -185,6 +279,10 @@ impl AssetSource for Assets {
             "mail/bell-off.svg" => Some(
                 "<path d='M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5M17 17H3s3-2 3-9a4.7 4.7 0 0 1 .3-1.7M10.3 21a1.9 1.9 0 0 0 3.4 0M2 2l20 20'/>",
             ),
+            // Watched conversations: a ringing bell.
+            "mail/bell-ring.svg" => Some(
+                "<path d='M10.3 21a1.9 1.9 0 0 0 3.4 0M22 8c0-2.3-.8-4.3-2-6M3.3 17a1 1 0 0 0 .7 1.7h16a1 1 0 0 0 .7-1.7C19.4 15.6 18 14.2 18 9.5a6 6 0 0 0-12 0c0 4.7-1.4 6.1-2.7 7.5ZM4 2C2.8 3.7 2 5.7 2 8'/>",
+            ),
             "mail/print.svg" => Some(
                 "<path d='M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2'/><rect x='6' y='14' width='12' height='8'/>",
             ),
@@ -235,12 +333,68 @@ impl AssetSource for Assets {
         if let Some(shape) = shape {
             return Ok(Some(Cow::Owned(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'>{shape}</svg>").into_bytes())));
         }
+        if let Some(svg) = ExtraIcons.load(path)? {
+            return Ok(Some(svg));
+        }
         gpui_component_assets::Assets.load(path)
     }
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        gpui_component_assets::Assets.list(path)
+        let mut paths = gpui_component_assets::Assets.list(path)?;
+        paths.extend(ExtraIcons.list(path)?);
+        Ok(paths)
     }
 }
+
+// The Lucide icons the interface draws beyond those the component bundle
+// (`gpui_component_assets::Assets`) embeds: without them an icon is drawn
+// as nothing (the attachments' checkboxes, Copy to Local Folder…). Only
+// these are embedded, not the whole catalog. `tests::every_icon_named_loads`
+// fails when one used isn't here.
+gpui_component_assets::icon_assets!(
+    ExtraIcons,
+    [
+        ArchiveRestore,
+        ArrowUpDown,
+        AtSign,
+        Building,
+        Cake,
+        CalendarSync,
+        CloudCheck,
+        CornerUpRight,
+        FolderInput,
+        FolderPlus,
+        FolderSearch,
+        FolderTree,
+        HardDriveDownload,
+        KeyRound,
+        ListFilter,
+        Music,
+        Pencil,
+        Phone,
+        Presentation,
+        RemoveFormatting,
+        ReplaceAll,
+        RotateCcw,
+        SaveAll,
+        ScrollText,
+        ShieldCheck,
+        SpellCheck,
+        SquareCheck,
+        Strikethrough,
+        Tags,
+        TextAlignCenter,
+        TextAlignEnd,
+        TextAlignJustify,
+        TextAlignStart,
+        UserPen,
+        UserPlus,
+        Video,
+        Volume2,
+        VolumeX,
+        ZoomIn,
+        ZoomOut
+    ]
+);
 
 /// Full-color marks drawn with `img`: the Picacho and Pinal logos and tiles for
 /// each mail service in the provider list.
@@ -344,3 +498,101 @@ pub fn preset(name: &str) -> Option<&'static [u8]> {
 const PLANE: &str = "<path d='M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2Z'/>";
 /// Finance's icon: a bank.
 const BANK: &str = "<path d='M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18M3 18h18'/>";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::prelude::v1::test;
+
+    /// Strings in the interface's code that name a catalog icon but are
+    /// something else: keys, tags, test data, avatar photos.
+    const NOT_ICONS: &[&str] = &[
+        "ad",
+        "box",
+        "calendars",
+        "cat",
+        "dog",
+        "folders",
+        "guitar",
+        "leaf",
+        "mailbox",
+        "mouse",
+        "move",
+        "radius",
+        "regex",
+        "scroll",
+        "section",
+        "server",
+        "signature",
+        "space",
+        "type",
+        "x",
+    ];
+
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Every string literal in the interface's code that names a Lucide
+    /// icon is one the app's assets load, as `icon_el` asks for it
+    /// (`icons/<name>.svg`). An icon missing from the bundle is drawn as
+    /// empty space, with no error.
+    #[test]
+    fn every_icon_named_loads() {
+        let catalog: BTreeSet<String> = gpui_component_assets::IconName::ALL
+            .iter()
+            .map(|i| {
+                let path = i.path().to_string();
+                path.trim_start_matches("icons/")
+                    .trim_end_matches(".svg")
+                    .to_owned()
+            })
+            .collect();
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root.join("display"), &mut files);
+        sources(&root.join("display-mobile"), &mut files);
+        let quoted = regex::Regex::new(r#""([a-z][a-z0-9-]*)""#).unwrap();
+        let mut missing = BTreeSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for name in quoted.captures_iter(&text).map(|c| c[1].to_owned()) {
+                if !catalog.contains(&name) || NOT_ICONS.contains(&name.as_str()) {
+                    continue;
+                }
+                let path = if DRAWN.contains(&name.as_str()) {
+                    format!("mail/{name}.svg")
+                } else {
+                    format!("icons/{name}.svg")
+                };
+                if !matches!(Assets.load(&path), Ok(Some(_))) {
+                    missing.insert(format!("{name} ({})", file.display()));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "icons named but not embedded (add them to ExtraIcons): {missing:#?}"
+        );
+        // Every drawn icon has its shape.
+        for name in DRAWN {
+            let path = format!("mail/{name}.svg");
+            assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
+        }
+        // And those the bundle has are loaded from it as before.
+        assert!(matches!(Assets.load("icons/check.svg"), Ok(Some(_))));
+        assert!(matches!(Assets.load("icons/square-check.svg"), Ok(Some(_))));
+        assert!(matches!(
+            Assets.load("icons/hard-drive-download.svg"),
+            Ok(Some(_))
+        ));
+    }
+}

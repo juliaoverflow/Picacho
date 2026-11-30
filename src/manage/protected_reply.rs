@@ -75,9 +75,7 @@ pub struct Cleartext {
 pub const WARNING: &str = "This replies to an encrypted message. Sending it unencrypted would reveal its text and subject, so Picacho will leave out the quoted text and send the subject as \u{201c}...\u{201d}.";
 
 /// RFC 9788 §6.1 for an answer sent in the clear: the hidden subject is
-/// obscured, and the quote of the original is left out. `quote` is the
-/// quoted part as the composer wrote it (see `quote_start`); `None` when
-/// there is nothing to remove.
+/// obscured, and the quote of the original is left out (`without_quote`).
 pub fn cleartext(original: &Original, subject: &str, body: &str) -> Cleartext {
     let subject = if original.hidden_subject {
         "...".to_owned()
@@ -85,25 +83,65 @@ pub fn cleartext(original: &Original, subject: &str, body: &str) -> Cleartext {
         subject.to_owned()
     };
     let body = match quote_start(body) {
-        Some(at) => body[..at].trim_end().to_owned(),
+        Some(_) => without_quote(body),
         None => body.to_owned(),
     };
     Cleartext { subject, body }
 }
 
+/// `body` without the original's text: a forwarded message from its
+/// header on, and every quoted line (and the "… wrote:" line introducing
+/// it) wherever it is, so what was written above the quote, below it
+/// (bottom-posting) or between its parts stays and none of the original
+/// does. Runs of blank lines left behind become one.
+pub fn without_quote(body: &str) -> String {
+    use crate::manage::composing::introduces_quote;
+    let body = match forward_start(body) {
+        Some(at) => &body[..at],
+        None => body,
+    };
+    let lines: Vec<&str> = body.lines().collect();
+    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        let quoted = |l: &str| l.starts_with('>');
+        let introduces =
+            introduces_quote(line) && lines.get(i + 1).is_some_and(|next| quoted(next));
+        if quoted(line) || introduces {
+            continue;
+        }
+        let blank = line.trim().is_empty();
+        if blank && out.last().is_none_or(|l| l.trim().is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// Where a forwarded message's header starts (the line break before it),
+/// past the first line.
+fn forward_start(body: &str) -> Option<usize> {
+    let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    let i = lines
+        .iter()
+        .skip(1)
+        .position(|l| crate::manage::composing::starts_forward(l))?;
+    Some(lines[..=i].iter().map(|l| l.len()).sum::<usize>() - 1)
+}
+
 /// Where the composer's quote of the original begins in `body`, if it
 /// does: a reply's "On <date>, <name> wrote:" line followed by quoted
 /// lines, or a forward's "---------- Forwarded message ----------".
-/// Anything written below the quote (bottom-posting) is left out with it:
-/// it is past the point where the original's text starts.
 pub fn quote_start(body: &str) -> Option<usize> {
-    use crate::manage::composing::{introduces_quote, starts_forward};
+    use crate::manage::composing::introduces_quote;
+    if let Some(at) = forward_start(body) {
+        return Some(at);
+    }
     let mut offset = 0;
     let lines: Vec<&str> = body.split_inclusive('\n').collect();
-    if let Some(i) = lines.iter().skip(1).position(|l| starts_forward(l)) {
-        // From the line break before it.
-        return Some(lines[..=i].iter().map(|l| l.len()).sum::<usize>() - 1);
-    }
     for (i, line) in lines.iter().enumerate() {
         let introduces = introduces_quote(line);
         let quoted_next = lines.get(i + 1).is_some_and(|next| next.starts_with('>'));
@@ -185,6 +223,16 @@ mod tests {
         let forward = "FYI\n\n---------- Forwarded message ----------\nFrom: Ana\nSubject: Plans\n\nMeet at noon.";
         let sent = cleartext(&original, "Fwd: Plans", forward);
         assert_eq!((sent.subject.as_str(), sent.body.as_str()), ("...", "FYI"));
+        // Written below the quote (or between its parts): what was written
+        // stays, none of the original does.
+        let below = "On Mon, 23 Nov 2026, Ana wrote:\n> Meet at noon.\n\nSounds good.\n\n> At the usual place.\n\nSee you.\n\n-- \nBo";
+        let sent = cleartext(&original, "Re: Plans", below);
+        assert_eq!(sent.body, "Sounds good.\n\nSee you.\n\n-- \nBo");
+        // Signed below the quote: the signature stays.
+        let signed_below =
+            "Sounds good.\n\nOn Mon, 23 Nov 2026, Ana wrote:\n> Meet at noon.\n\n-- \nBo";
+        let sent = cleartext(&original, "Re: Plans", signed_below);
+        assert_eq!(sent.body, "Sounds good.\n\n-- \nBo");
         // A subject that wasn't hidden stays; there is nothing to remove.
         let sent = cleartext(&Original::of(SMIME_SHOWN), "Re: Plans", "Thanks!");
         assert_eq!(

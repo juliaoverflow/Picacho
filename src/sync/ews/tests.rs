@@ -538,7 +538,9 @@ impl Fake {
                 let mut found: Vec<&FakeItem> = self
                     .items
                     .iter()
-                    .filter(|i| i.folder == folder || folder == "root")
+                    // The root holds no mail of its own: only a search
+                    // (AQS) finds mail under it.
+                    .filter(|i| i.folder == folder || (folder == "root" && query.is_some()))
                     .filter(|i| !unread_only || !i.read)
                     .filter(|i| {
                         query
@@ -1375,25 +1377,64 @@ fn autodiscover_keeps_the_password_in_the_domain() -> Result<()> {
 
 #[test]
 fn autodiscover_signs_in_nowhere_at_the_bare_domain() -> Result<()> {
-    assert!(autodiscover_reach("https://corp.example/autodiscover/autodiscover.xml", "corp.example") == Reach::Anonymous);
-    assert!(autodiscover_reach("https://WWW.Corp.Example./autodiscover/autodiscover.xml", "corp.example") == Reach::Anonymous);
-    assert!(autodiscover_reach("https://autodiscover.corp.example/autodiscover/autodiscover.xml", "corp.example") == Reach::Autodiscover);
-    assert!(autodiscover_reach("https://mail.corp.example:444/autodiscover/autodiscover.xml", "corp.example") == Reach::Autodiscover);
+    assert!(
+        autodiscover_reach(
+            "https://corp.example/autodiscover/autodiscover.xml",
+            "corp.example"
+        ) == Reach::Anonymous
+    );
+    assert!(
+        autodiscover_reach(
+            "https://WWW.Corp.Example./autodiscover/autodiscover.xml",
+            "corp.example"
+        ) == Reach::Anonymous
+    );
+    assert!(
+        autodiscover_reach(
+            "https://autodiscover.corp.example/autodiscover/autodiscover.xml",
+            "corp.example"
+        ) == Reach::Autodiscover
+    );
+    assert!(
+        autodiscover_reach(
+            "https://mail.corp.example:444/autodiscover/autodiscover.xml",
+            "corp.example"
+        ) == Reach::Autodiscover
+    );
     // The address's domain is this test server's: nothing it is sent
     // carries a sign-in, whatever the account's, and its 401s aren't the
     // account's sign-in failing.
     let server = test_server::start_raw(|_: &Request| -> FullAnswer {
-        (401, "text/plain".into(), Vec::new(), vec![("WWW-Authenticate".into(), "NTLM".into())])
+        (
+            401,
+            "text/plain".into(),
+            Vec::new(),
+            vec![("WWW-Authenticate".into(), "NTLM".into())],
+        )
     });
     let base = server.base.clone();
     let well_known = move |_: &str| vec![format!("{base}/autodiscover/autodiscover.xml")];
-    for auth in [Auth::Bearer("entra-token".into()), Auth::Ntlm(ntlm::Identity::new("CORP\\qa", "secret"))] {
-        let found = autodiscover_with("ana@127.0.0.1", &auth, tls(), &Places { well_known: &well_known, fallbacks: &|_, _| Vec::new() })?;
+    for auth in [
+        Auth::Bearer("entra-token".into()),
+        Auth::Ntlm(ntlm::Identity::new("CORP\\qa", "secret")),
+    ] {
+        let found = autodiscover_with(
+            "ana@127.0.0.1",
+            &auth,
+            tls(),
+            &Places {
+                well_known: &well_known,
+                fallbacks: &|_, _| Vec::new(),
+            },
+        )?;
         assert_eq!(found, None);
     }
     let seen = server.seen.lock().unwrap();
     assert!(!seen.is_empty());
-    assert!(seen.iter().all(|r| r.authorization.is_empty()), "a sign-in went to the bare domain");
+    assert!(
+        seen.iter().all(|r| r.authorization.is_empty()),
+        "a sign-in went to the bare domain"
+    );
     Ok(())
 }
 

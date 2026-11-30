@@ -1049,7 +1049,7 @@ impl MailApp {
                             .debug_selector(|| "local-ai-models".into())
                             .flex()
                             .flex_col()
-                            .rounded(px(RADIUS_LG))
+                            .rounded(px(radius_lg()))
                             .border_1()
                             .border_color(rgb(c.border))
                             .bg(rgb(c.raised))

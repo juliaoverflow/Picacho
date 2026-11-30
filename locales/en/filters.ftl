@@ -218,3 +218,48 @@ filters-two-redirects = sending mail on to two addresses
 filters-these-tests-together = these tests together
 
 filters-any-of-these-tests = any one of these tests
+
+filters-write-filters-as = Write filters as
+
+filters-write-filters-as-caption = Rules are made here. A script is Sieve written by hand, for what rules can't say: variables, notifications, spam scores and the server's other extensions.
+
+filters-mode-rules = Rules
+
+filters-mode-script = Script
+
+filters-script = Script
+
+filters-script-caption = Sieve (RFC 5228). Picacho checks its grammar and the extensions it requires; the server checks the rest when it's checked or saved.
+
+filters-script-placeholder = require "fileinto";
+
+filters-server-extensions = This server's Sieve extensions: { $list }
+
+filters-server-didnt-list-extensions = This server didn't say which Sieve extensions it has.
+
+filters-script-replaces-other = “{ $other }” is on. Saving this script turns it off, unless the script includes it.
+
+filters-start-from = Start from “{ $other }”
+
+filters-check-script = Check Script
+
+filters-checking-script = Checking…
+
+filters-script-checked = The server found no errors in the script.
+
+filters-script-checked-with-warnings = The server found no errors in the script, with warnings: { $warnings }
+
+filters-script-checked-here = Picacho found no errors in the script. This server can't check scripts itself; saving shows what it makes of it.
+
+filters-script-saved-with-warnings = The server saved the script, with warnings: { $warnings }
+
+filters-script-cant-be-read-as-rules = The script can't be read as rules. Switching to rules starts with none.
+
+filters-script-parts-would-be-lost = { $n ->
+        [one] One part of the script can't be shown as a rule and will be lost.
+       *[other] { $n } parts of the script can't be shown as rules and will be lost.
+    }
+
+filters-keep-the-script = Keep the Script
+
+filters-switch-anyway = Switch Anyway

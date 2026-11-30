@@ -244,13 +244,21 @@ handles), taps place the caret and pans scroll. Spelling
 (`manage/spelling.rs`) is the system's checker on macOS and Windows and
 Hunspell dictionaries (`spellbook`) on Linux; misspelled words are cut into
 runs of their own with a wavy underline, and right click opens the edit
-menu with spellings. Copying puts HTML on the system clipboard (arboard),
+menu with spellings. The plain text editor is checked off the main
+thread once typing pauses (`composer/spelling.rs`), its misspelled words
+underlined as the text field's decorations, which follow edits until the
+next check; its right-click menu adds the spellings. A message can be
+checked in one chosen language (`Draft::spell_language`), whose checker is
+made on first use off the main thread; until then nothing is underlined.
+Copying puts HTML on the system clipboard (arboard),
 the draft's pictures in it as `data:`. Files can be dropped on the editor;
 pictures dropped on formatted text go in it. Drafts save on their own
 after a pause, off the main thread, and at once on ⌘S, close and quit.
 
-Sending checks recipients, then optionally asks about a missing subject or
-an attachment the text mentions. The message then waits out the Undo delay
+Sending checks recipients, then optionally asks about a missing subject,
+an attachment the text mentions, recipients outside the organization, or a
+reply going to many people (`manage::send_checks`, gathered by
+`Composer::send_doubts` into one dialog). The message then waits out the Undo delay
 (Composing settings) in the outbox with a "Sending… Undo" toast; Undo or a
 failure brings the editor back with its draft.
 

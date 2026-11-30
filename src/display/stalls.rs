@@ -4,9 +4,9 @@
 //! The window's thread notes the time every 25 ms; a watchdog thread that
 //! sees no note for 250 ms runs `eu-stack` (elfutils) on the window's
 //! thread, then again each second it stays stuck, and notes how long the
-//! stall lasted once it ends. Everything goes to `/tmp/picacho-stalls.txt`
-//! (or `PICACHO_STALLS_FILE`). Picacho lets `eu-stack` look at it
-//! (`PR_SET_PTRACER`) only while this is on, which lets any process of the
+//! stall lasted once it ends. Everything goes to `stalls.txt` in Picacho's
+//! logs folder (`~/.local/state/picacho`), or `PICACHO_STALLS_FILE`.
+//! Picacho lets `eu-stack` look at it (`PR_SET_PTRACER`) only while this is on, which lets any process of the
 //! user read its memory: so it is built only with the `stalls` feature, never
 //! into releases. Build with symbols to read the stacks:
 //! `CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
@@ -38,8 +38,9 @@ pub(super) fn start(cx: &mut App) {
     }
     let path = std::env::var_os("PICACHO_STALLS_FILE")
         .map(std::path::PathBuf::from)
+        .or_else(|| Some(crate::manage::paths::logs_dir()?.join("stalls.txt")))
         .unwrap_or_else(|| std::env::temp_dir().join("picacho-stalls.txt"));
-    // Not through a link someone else left at that shared path, and
+    // Not through a link someone else left at a shared path, and
     // readable only by this user.
     use std::os::unix::fs::OpenOptionsExt;
     let file = match std::fs::OpenOptions::new()

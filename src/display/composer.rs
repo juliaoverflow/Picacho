@@ -10,6 +10,11 @@ use gpui_component::input::RopeExt as _;
 
 #[path = "composer/authoring.rs"]
 mod authoring;
+#[path = "composer/message_options.rs"]
+mod message_options;
+#[path = "composer/spelling.rs"]
+mod spelling;
+pub(super) use spelling::{IgnoreSpelling, LearnSpelling, UseSpelling};
 
 actions!(
     composer,
@@ -88,7 +93,7 @@ fn service_badge(service: fwd::ForwardingService, c: Colors) -> Div {
         .flex_shrink_0()
         .px(px(5.))
         .py(px(1.))
-        .rounded(px(RADIUS_XS))
+        .rounded(px(radius_xs()))
         .bg(rgb(c.soft))
         .text_size(px(10.))
         .font_weight(FontWeight::MEDIUM)
@@ -159,8 +164,8 @@ pub(super) struct Composer {
     /// The address being written for a link (⌘K) in the formatted editor.
     link_input: Option<Entity<InputState>>,
     rich_paste: Option<RichPaste>,
-    show_cc: bool,
-    show_bcc: bool,
+    pub(super) show_cc: bool,
+    pub(super) show_bcc: bool,
     show_reply_to: bool,
     preview: bool,
     /// The last paste's other version, offered until the body changes.
@@ -177,6 +182,12 @@ pub(super) struct Composer {
     templates_open: bool,
     /// The "Remind me if no reply" menu is open.
     follow_up_open: bool,
+    /// The spelling language menu is open.
+    language_open: bool,
+    /// The chosen spelling language whose checker is being made.
+    spell_loading: Option<String>,
+    /// The plain text editor's spelling.
+    plain_spelling: spelling::PlainSpelling,
     /// Send Later's date and time picker, while its menu is open.
     later_picker: Option<Entity<DateTimePicker>>,
     later_subscription: Option<Subscription>,
@@ -193,6 +204,12 @@ pub(super) struct Composer {
     /// Known people (name, address) offered while typing a recipient.
     contacts: Rc<Vec<(String, String)>>,
     suggestions: Vec<(String, String)>,
+    /// The contacts sources whose directories are asked for people as a
+    /// recipient is typed (the workspace's, that are set to be); none:
+    /// nothing is asked.
+    pub(super) directories: Vec<String>,
+    /// Counts what was typed, so only the latest lookup's people show.
+    lookup: u64,
     suggest_field: usize,
     pub(super) options: ComposeOptions,
     pub(super) colors: Colors,
@@ -216,6 +233,14 @@ pub(super) struct Composer {
     merge: Option<authoring::MergePanel>,
     /// A mail merge being sent: how many went, of how many.
     pub(super) merge_progress: Option<(usize, usize)>,
+    /// The custom headers' editor, while open.
+    headers: Option<message_options::HeadersEditor>,
+    /// While the HTML is edited by hand: the pictures it shows from the
+    /// draft's files, by name (read as it changes, not each frame).
+    source_files: Vec<String>,
+    /// The preview of hand-written HTML, made once for each version of it
+    /// (`message_options::source_preview`): a hash of the HTML, and it.
+    source_preview: std::cell::RefCell<(u64, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -232,15 +257,25 @@ impl Composer {
         for (state, value) in self.recipients.iter().zip(values) {
             state.update(cx, |s, cx| s.set_text(value, window, cx));
         }
+        // Fields given addresses show, as when the draft opened with them.
+        self.show_cc |= !self.draft.cc.is_empty();
+        self.show_bcc |= !self.draft.bcc.is_empty();
+        self.show_reply_to |= !self.draft.reply_to.is_empty();
         let subject = self.draft.subject.clone();
         self.subject
             .update(cx, |s, cx| s.set_text(subject, window, cx));
-        let body = self.draft.body.clone();
+        // Hand-written HTML is edited as text, in the body's field.
+        let body = if self.editing_source() {
+            self.draft.html.clone()
+        } else {
+            self.draft.body.clone()
+        };
         self.body.update(cx, |s, cx| s.set_text(body, window, cx));
         if self.draft.formatted {
             let doc = rich_doc(&mut self.draft);
             self.rich.update(cx, |r, cx| r.set_doc(doc, cx));
         }
+        self.refresh_source_files(cx);
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
@@ -291,7 +326,14 @@ impl Composer {
             state.update(cx, |s, cx| s.set_text(value, window, cx));
         }
         subject.update(cx, |s, cx| s.set_text(draft.subject.clone(), window, cx));
-        body.update(cx, |s, cx| s.set_text(draft.body.clone(), window, cx));
+        // Hand-written HTML is edited as text, in the body's field.
+        draft.html_source &= draft.formatted && !draft.html.is_empty();
+        let text = if draft.html_source {
+            draft.html.clone()
+        } else {
+            draft.body.clone()
+        };
+        body.update(cx, |s, cx| s.set_text(text, window, cx));
         let doc = if draft.formatted {
             rich_doc(&mut draft)
         } else {
@@ -332,6 +374,7 @@ impl Composer {
                 match e {
                     InputEvent::Change => {
                         this.suggest(i, cx);
+                        this.look_up(i, cx);
                         this.changed(cx);
                     }
                     InputEvent::PressEnter { .. } => this.accept_suggestion(0, w, cx),
@@ -343,6 +386,8 @@ impl Composer {
                                 .await;
                             let _ = this.update(cx, |this, cx| {
                                 if this.suggest_field == i {
+                                    // A lookup answering later isn't shown.
+                                    this.lookup += 1;
                                     this.suggestions.clear();
                                     cx.notify();
                                 }
@@ -375,6 +420,11 @@ impl Composer {
                 this.changed(cx);
             }
         }));
+        let source_files = if draft.html_source {
+            rhtml::source_file_images(&draft.html)
+        } else {
+            vec![]
+        };
         let show_cc = !draft.cc.is_empty();
         let show_bcc = !draft.bcc.is_empty();
         let show_reply_to = !draft.reply_to.is_empty();
@@ -407,6 +457,9 @@ impl Composer {
             later_open: false,
             templates_open: false,
             follow_up_open: false,
+            language_open: false,
+            spell_loading: None,
+            plain_spelling: Default::default(),
             later_picker: None,
             later_subscription: None,
             when: None,
@@ -416,6 +469,8 @@ impl Composer {
             alias_only: HashSet::new(),
             contacts,
             suggestions: vec![],
+            directories: Vec::new(),
+            lookup: 0,
             suggest_field: TO,
             options,
             colors,
@@ -431,6 +486,9 @@ impl Composer {
             more_open: false,
             merge: None,
             merge_progress: None,
+            headers: None,
+            source_files,
+            source_preview: Default::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -450,13 +508,16 @@ impl Composer {
         };
         match target {
             Some(target) => target.update(cx, |s, cx| s.focus(window, cx)),
-            None if self.draft.formatted => self
+            None if self.rich_on() => self
                 .rich
-                .update(cx, |r, cx| r.put_caret_at_start(window, cx)),
+                .update(cx, |r, cx| r.put_caret_where_written(window, cx)),
             None => self.body.update(cx, |s, cx| {
                 s.focus(window, cx);
-                // Replies start writing above the quoted message.
-                s.set_cursor_position(gpui_component::input::Position::new(0, 0), window, cx);
+                // Above the quoted message, or below it, as replies are
+                // written.
+                let at = crate::manage::composing::writing_offset(&s.value());
+                let position = s.text().offset_to_position(at);
+                s.set_cursor_position(position, window, cx);
             }),
         }
     }
@@ -512,7 +573,14 @@ impl Composer {
         self.draft.bcc = value(&self.recipients[BCC]);
         self.draft.reply_to = value(&self.recipients[REPLY_TO]).trim().to_owned();
         self.draft.subject = value(&self.subject);
-        if self.draft.formatted {
+        if self.editing_source() {
+            // The HTML as written by hand; its text goes with it.
+            self.draft.html = self.body.read(cx).value().to_string();
+            self.draft.body = rhtml::parse(&self.draft.html, true).to_plain();
+            // The pictures it shows, left out of the attachments' list:
+            // read here, as it's kept, rather than at each key.
+            self.source_files = rhtml::source_file_images(&self.draft.html);
+        } else if self.draft.formatted {
             // The HTML is the message; its text goes with it.
             let rich = self.rich.read(cx);
             self.draft.html = rich.html();
@@ -646,6 +714,65 @@ impl Composer {
         };
     }
 
+    /// After a pause in typing, asks the directories (`directories`) for
+    /// people matching what's typed in field `field`, where the address
+    /// book doesn't fill the suggestions; theirs join them below.
+    fn look_up(&mut self, field: usize, cx: &mut Context<Self>) {
+        self.lookup += 1;
+        let generation = self.lookup;
+        let value = self.recipients[field].read(cx).value().to_string();
+        let token = value.rsplit(',').next().unwrap_or("").trim().to_owned();
+        if self.directories.is_empty() || token.chars().count() < 3 || self.suggestions.len() >= 6 {
+            return;
+        }
+        let backend = self.backend.clone();
+        let sources = self.directories.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            if this
+                .update(cx, |this, _| this.lookup != generation)
+                .unwrap_or(true)
+            {
+                return;
+            }
+            // Quietly: a directory that can't be reached only suggests nothing.
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backend.directory_suggestions(&token, |id| sources.iter().any(|s| s == id))
+                    }))
+                    .ok()
+                    .and_then(Result::ok)
+                })
+                .await;
+            let Some(found) = found else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.lookup != generation || this.suggest_field != field {
+                    return;
+                }
+                let chosen = this.recipients[field].read(cx).value().to_lowercase();
+                for (name, email) in found {
+                    if this.suggestions.len() >= 6 {
+                        break;
+                    }
+                    if !chosen.contains(&email.to_lowercase())
+                        && !this
+                            .suggestions
+                            .iter()
+                            .any(|(_, e)| e.eq_ignore_ascii_case(&email))
+                    {
+                        this.suggestions.push((name, email));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn accept_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, email)) = self.suggestions.get(index).cloned() else {
             return;
@@ -667,6 +794,7 @@ impl Composer {
         };
         kept.push(&entry);
         let next = format!("{}, ", kept.join(", "));
+        self.lookup += 1;
         self.suggestions.clear();
         self.recipients[field].update(cx, |s, cx| {
             s.set_text(next.clone(), window, cx);
@@ -732,27 +860,37 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.editing_source() {
+            // A paragraph of HTML where the caret is.
+            let html = rhtml::to_html(&rt::Doc::from_text(text));
+            return self.type_at_caret(&html, window, cx);
+        }
         if self.draft.formatted {
             let fragment = rt::Doc::from_text(text);
-            self.rich
-                .update(cx, |r, cx| r.insert_at_start(&fragment, Some(window), cx));
-            self.rich.update(cx, |r, cx| r.focus(window, cx));
+            self.rich.update(cx, |r, cx| {
+                let at = r.doc.writing_block();
+                r.insert_at_block(at, &fragment, Some(window), cx);
+                r.focus(window, cx);
+            });
             return;
         }
         let body = self.body.read(cx).value().to_string();
-        // What was written already stays; the reply goes before it.
-        let with = if body.trim().is_empty() || body.starts_with('\n') {
+        // Where the writer writes: above the quote, or below it. What was
+        // written already stays; the reply goes before it.
+        let at = crate::manage::composing::writing_offset(&body);
+        let rest = &body[at..];
+        let with = if rest.trim().is_empty() || rest.starts_with('\n') {
             text.to_owned()
         } else {
             format!("{text}\n\n")
         };
-        self.edit(0..0, &with, text.len(), window, cx);
-        self.put_cursor(text.len(), window, cx);
+        self.edit(at..at, &with, text.len(), window, cx);
+        self.put_cursor(at + text.len(), window, cx);
     }
 
     /// Focuses the body with the cursor at byte `offset` of its text.
     pub(super) fn put_cursor(&self, offset: usize, window: &mut Window, cx: &mut App) {
-        if self.draft.formatted {
+        if self.rich_on() {
             self.rich
                 .update(cx, |r, cx| r.put_caret_near(offset, window, cx));
             return;
@@ -767,6 +905,10 @@ impl Composer {
     /// Turns a format on or off for the selection (or what's typed next),
     /// making the draft formatted first if it isn't.
     pub(super) fn format(&mut self, mark: Mark, window: &mut Window, cx: &mut Context<Self>) {
+        // Hand-written HTML is formatted by writing it.
+        if self.editing_source() {
+            return;
+        }
         if !self.draft.formatted {
             self.set_formatted(true, window, cx);
         }
@@ -783,6 +925,9 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.editing_source() {
+            return;
+        }
         if !self.draft.formatted {
             self.set_formatted(true, window, cx);
         }
@@ -797,6 +942,9 @@ impl Composer {
     }
 
     fn insert_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_source() {
+            return;
+        }
         if !self.draft.formatted {
             self.set_formatted(true, window, cx);
         }
@@ -900,6 +1048,10 @@ impl Composer {
                 return true;
             }
         }
+        // Hand-written HTML takes the clipboard's text, as the field pastes it.
+        if self.editing_source() {
+            return false;
+        }
         let Some(plain) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return false;
         };
@@ -926,6 +1078,9 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.editing_source() && !pictures.is_empty() {
+            return self.place_source_pictures(pictures, window, cx);
+        }
         if !self.draft.formatted || pictures.is_empty() {
             return;
         }
@@ -1155,7 +1310,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.surface))
@@ -1181,13 +1336,18 @@ impl Composer {
         if on == self.draft.formatted {
             return;
         }
+        // Hand-written HTML goes back to the formatted editor first, whose
+        // text the plain draft then takes.
+        if !on && self.editing_source() {
+            self.set_html_source(false, window, cx);
+        }
         if on {
             let text = self.body.read(cx).value().to_string();
             let focused = self.body.read(cx).focus_handle(cx).is_focused(window);
             let (_, range) = self.selection(window, cx);
             let doc = match self.unformatted.take() {
                 Some((plain, html)) if plain == text => rhtml::parse(&html, true),
-                _ => rt::Doc::from_text(&text),
+                _ => self.doc_from_text(&text),
             };
             // The caret stays where it was: a line of text is a block.
             let at = |byte: usize| {
@@ -1250,10 +1410,6 @@ impl Composer {
             cx.notify();
             return;
         }
-        let event = move || match at {
-            Some(t) => ComposerEvent::Schedule(t),
-            None => ComposerEvent::Send,
-        };
         if self.needs_alias() {
             let email = self
                 .accounts
@@ -1273,6 +1429,18 @@ impl Composer {
         if !any {
             self.error = Some(t!("composer-add-at-least-one-recipient").into());
             self.recipients[TO].update(cx, |s, cx| s.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        // Custom headers being written that can't go: said before sending,
+        // not sent without them.
+        if let Some(problem) = self.headers_problem() {
+            self.error = Some(problem);
+            cx.notify();
+            return;
+        }
+        if let Err(e) = crate::manage::custom_headers::check(&d.headers) {
+            self.error = Some(format!("{e:#}"));
             cx.notify();
             return;
         }
@@ -1306,23 +1474,26 @@ impl Composer {
                 if let Ok(0) = answer.await {
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.send_in_clear(window, cx);
-                        cx.emit(event());
+                        // What goes now is still checked like any other.
+                        this.confirm_send(at, window, cx);
                     });
                 }
             })
             .detach();
             return;
         }
-        let mut doubts = vec![];
-        if self.options.warn_empty_subject && d.subject.trim().is_empty() {
-            doubts.push(t!("composer-this-message-has-no-subject"));
-        }
-        if self.options.attachment_reminder
-            && d.attachments.is_empty()
-            && mentions_attachment(&d.body)
-        {
-            doubts.push(t!("composer-the-message-mentions-an-attachment-but"));
-        }
+        self.confirm_send(at, window, cx);
+    }
+
+    /// Sends (or schedules, `at`) the draft, after asking whether to when
+    /// something about it looks like a mistake (`send_doubts`).
+    fn confirm_send(&mut self, at: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        let event = move || match at {
+            Some(t) => ComposerEvent::Schedule(t),
+            None => ComposerEvent::Send,
+        };
+        let d = self.snapshot(cx);
+        let doubts = self.send_doubts(&d);
         if doubts.is_empty() {
             cx.emit(event());
             return;
@@ -1334,7 +1505,7 @@ impl Composer {
             } else {
                 t!("composer-send-anyway")
             },
-            Some(&doubts.join("\n")),
+            Some(&doubts.join("\n\n")),
             &[
                 if at.is_some() {
                     t!("composer-schedule")
@@ -1351,6 +1522,66 @@ impl Composer {
             }
         })
         .detach();
+    }
+
+    /// What about `d` may be a mistake, as Settings → Composing → Sending
+    /// asks to be told before it goes: no subject, an attachment mentioned
+    /// but missing, recipients outside the organization, a reply to many.
+    pub(super) fn send_doubts(&self, d: &Draft) -> Vec<String> {
+        use crate::manage::send_checks;
+        let o = &self.options;
+        let mut doubts = vec![];
+        if o.warn_empty_subject && d.subject.trim().is_empty() {
+            doubts.push(t!("composer-this-message-has-no-subject").to_owned());
+        }
+        if o.attachment_reminder && d.attachments.is_empty() && mentions_attachment(&d.body) {
+            doubts.push(t!("composer-the-message-mentions-an-attachment-but").to_owned());
+        }
+        let answering = !d.forwarding && !(d.original.is_empty() && d.reply_id.is_empty());
+        let large = answering && o.confirm_reply_to > 0;
+        if !o.warn_external_recipients && !large {
+            return doubts;
+        }
+        let from = self.from_address();
+        let own = self.own_addresses(&from);
+        let own: Vec<&str> = own.iter().map(String::as_str).collect();
+        let recipients = send_checks::distinct_recipients(&[&d.to, &d.cc, &d.bcc], &own);
+        if o.warn_external_recipients {
+            let internal = send_checks::internal_domains(&from, &o.internal_domains);
+            let outside = send_checks::external(&recipients, &internal);
+            if !outside.is_empty() {
+                let (names, more) = send_checks::named(&outside);
+                doubts.push(if more == 0 {
+                    t!(
+                        "composer-recipients-outside-organization",
+                        count = outside.len(),
+                        names = names
+                    )
+                } else {
+                    t!(
+                        "composer-recipients-outside-organization-more",
+                        count = outside.len(),
+                        names = names,
+                        more = more
+                    )
+                });
+            }
+        }
+        if large && send_checks::large_reply(recipients.len(), o.confirm_reply_to) {
+            doubts.push(t!("composer-reply-goes-to-many", count = recipients.len()));
+        }
+        doubts
+    }
+
+    /// The sender's own addresses (`from`, the account's and its other
+    /// ones), which aren't other people when copied in.
+    fn own_addresses(&self, from: &str) -> Vec<String> {
+        let mut own = vec![from.to_owned()];
+        if let Some(a) = self.accounts.iter().find(|a| a.id == self.draft.account) {
+            own.push(a.email.clone());
+            own.extend(a.identities.iter().map(|i| i.email.clone()));
+        }
+        own
     }
 
     /// Whether `d` answers a message that came encrypted (RFC 9788 §6.1).
@@ -1378,17 +1609,17 @@ impl Composer {
         self.draft.subject = clear.subject;
         self.draft.encrypt = false;
         self.draft.encrypt_subject = false;
+        // Hand-written HTML can't be told apart from its quote: it goes
+        // back to the formatted editor, which can.
+        if self.editing_source() && clear.body != d.body {
+            self.set_html_source(false, window, cx);
+        }
         if self.draft.formatted {
-            // The quote's blocks go: from its introduction, or the first
-            // quoted line.
-            let doc = &self.rich.read(cx).doc;
-            let from = doc.quote_start().or_else(|| {
-                doc.blocks
-                    .iter()
-                    .position(|b| b.path.iter().any(|e| e.is("blockquote")))
-            });
-            if let Some(from) = from.filter(|_| clear.body != d.body) {
-                self.rich.update(cx, |r, cx| r.truncate_blocks(from, cx));
+            // The quote's blocks go (a forwarded message from its header
+            // on, every introduction and quoted block); what was written
+            // above or below them stays.
+            if clear.body != d.body {
+                self.rich.update(cx, |r, cx| r.strip_quotes(cx));
             }
             let subject = self.draft.subject.clone();
             self.subject
@@ -1487,7 +1718,7 @@ impl Composer {
                         .debug_selector(|| "compose-unschedule".into())
                         .px_2()
                         .py(px(3.))
-                        .rounded(px(RADIUS_XS))
+                        .rounded(px(radius_xs()))
                         .flex_shrink_0()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(c.accent))
@@ -1609,7 +1840,7 @@ impl Composer {
             .left(px(12.))
             .w(px(520.))
             .p_3()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -1657,7 +1888,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .cursor_pointer()
                 .text_size(px(if self.mobile { 17. } else { 13. }))
                 .when(on, |d| {
@@ -1730,7 +1961,7 @@ impl Composer {
                         .debug_selector(|| "compose-no-follow-up".into())
                         .px_2()
                         .py(px(3.))
-                        .rounded(px(RADIUS_XS))
+                        .rounded(px(radius_xs()))
                         .flex_shrink_0()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(c.accent))
@@ -1752,7 +1983,7 @@ impl Composer {
                 .px_2()
                 .flex()
                 .items_center()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .cursor_pointer()
                 .text_size(px(13.))
                 .hover(move |s| s.bg(rgb(c.soft)))
@@ -1768,7 +1999,7 @@ impl Composer {
             .max_h(px(360.))
             .overflow_y_scroll()
             .p_2()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -1839,17 +2070,18 @@ impl Composer {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.templates_open = false;
                 let subject = this.subject.read(cx).value().to_string();
+                // Hand-written HTML is kept as the editor would read it.
+                if this.editing_source() {
+                    let html = this.body.read(cx).value().to_string();
+                    this.rich
+                        .update(cx, |r, cx| r.set_doc(rhtml::parse(&html, true), cx));
+                }
                 let body = if this.draft.formatted {
                     // Templates are Markdown: the formatting as that,
                     // without the signature and quote below.
                     let doc = &this.rich.read(cx).doc;
-                    let end = doc
-                        .signature_range()
-                        .map(|r| r.start)
-                        .or(doc.quote_start())
-                        .unwrap_or(doc.blocks.len());
                     let kept = rt::Doc {
-                        blocks: doc.blocks[..end].to_vec(),
+                        blocks: doc.blocks[doc.written_range()].to_vec(),
                         sheets: vec![],
                     };
                     super::paste::html_to_markdown(&rhtml::to_html(&kept))
@@ -1857,13 +2089,17 @@ impl Composer {
                 } else {
                     this.body.read(cx).value().to_string()
                 };
-                // Without the signature and quoted history below it.
-                let body = body
-                    .split("\n-- \n")
-                    .next()
-                    .unwrap_or("")
-                    .trim_end()
-                    .to_owned();
+                // Without the signature and quoted history around it.
+                let body = if this.draft.formatted {
+                    body.trim_end().to_owned()
+                } else {
+                    body[crate::manage::composing::written_range_signed(
+                        &body,
+                        &this.draft.signature,
+                    )]
+                    .trim()
+                    .to_owned()
+                };
                 if body.trim().is_empty() && subject.trim().is_empty() {
                     this.error = Some(t!("composer-write-something-first-then-save-it").into());
                     cx.notify();
@@ -1908,11 +2144,17 @@ impl Composer {
                 .update(cx, |s, cx| s.set_text(subject, window, cx));
         }
         let text = fill_placeholders(&t.body, &values);
+        if self.editing_source() {
+            // A template's Markdown, as HTML where the caret is.
+            let html = rhtml::to_html(&rhtml::from_markdown(&text, ""));
+            return self.type_at_caret(&html, window, cx);
+        }
         if self.draft.formatted {
             // A template's Markdown, formatted.
             let fragment = rhtml::from_markdown(&text, "");
             self.rich.update(cx, |r, cx| {
-                r.insert_at_start(&fragment, Some(window), cx);
+                let at = r.doc.writing_block();
+                r.insert_at_block(at, &fragment, Some(window), cx);
                 r.focus(window, cx);
             });
             return;
@@ -2030,9 +2272,13 @@ fn look_of(c: Colors, mobile: bool) -> Look {
     }
 }
 
-/// The blocks a signature adds to a formatted message: the "-- " line and
-/// the signature, its HTML or its Markdown.
-fn signature_blocks(sig: &crate::manage::composing::Signature) -> Vec<Rc<rt::Block>> {
+/// The blocks a signature adds to a formatted message: the "-- " line
+/// (when `delimited`) and the signature, its HTML or its Markdown, in the
+/// element that marks it as the signature.
+pub(super) fn signature_blocks(
+    sig: &crate::manage::composing::Signature,
+    delimited: bool,
+) -> Vec<Rc<rt::Block>> {
     if sig.text.trim().is_empty() && sig.html.trim().is_empty() {
         return vec![];
     }
@@ -2041,11 +2287,41 @@ fn signature_blocks(sig: &crate::manage::composing::Signature) -> Vec<Rc<rt::Blo
     } else {
         sig.html.clone()
     };
+    let delimiter = if delimited { "<p>--&nbsp;</p>" } else { "" };
     rhtml::parse(
-        &format!("<p>--&nbsp;</p><div class=\"picacho-signature\">{inner}</div>"),
+        &format!("{delimiter}<div class=\"picacho-signature\">{inner}</div>"),
         false,
     )
     .blocks
+}
+
+/// The formatted document of a new message's `parts`: an empty line to
+/// write on (or what is written there), the signature's blocks and the
+/// quote, as Markdown.
+pub(super) fn arranged_doc(
+    parts: &[crate::manage::composing::Part],
+    signature: &crate::manage::composing::Signature,
+    delimited: bool,
+) -> rt::Doc {
+    use crate::manage::composing::Part;
+    let mut blocks: Vec<Rc<rt::Block>> = Vec::new();
+    for part in parts {
+        match part {
+            Part::Written(text) if text.trim().is_empty() => {
+                blocks.push(Rc::new(rt::Block::paragraph("div", "")))
+            }
+            Part::Written(text) | Part::Quote(text) => {
+                blocks.extend(rhtml::from_markdown(text, "").blocks)
+            }
+            Part::Signature => blocks.extend(signature_blocks(signature, delimited)),
+        }
+    }
+    let mut doc = rt::Doc {
+        blocks,
+        sheets: vec![],
+    };
+    doc.ensure_block();
+    doc
 }
 
 /// Block formats applied by `prefix_lines`.
@@ -2090,7 +2366,7 @@ impl Composer {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .cursor_pointer()
             .when(on, |d| d.bg(rgb(c.soft)))
             .hover(move |s| s.bg(rgb(c.border)))
@@ -2420,7 +2696,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(RADIUS_XS))
+                .rounded(px(radius_xs()))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.soft)))
                 .child(icon_el("alias", 14., c.muted))
@@ -2460,7 +2736,7 @@ impl Composer {
     /// through `account`, or as one of the account's other addresses.
     /// The signature goes with it: the previous sender's, where the body
     /// still has it as it was put there, becomes the new sender's.
-    fn choose_sender(
+    pub(super) fn choose_sender(
         &mut self,
         account: String,
         alias: Option<String>,
@@ -2474,7 +2750,41 @@ impl Composer {
         self.draft.identity = identity.unwrap_or_default();
         self.from_open = false;
         self.swap_signature(before, window, cx);
+        self.swap_auto_copies(window, cx);
         self.changed(cx);
+    }
+
+    /// Puts the draft's sender's automatic Cc and Bcc in the draft
+    /// (`auto_copies::apply`), in place of the previous sender's. Returns
+    /// whether Cc or Bcc changed; the fields show it once reloaded.
+    pub(super) fn apply_auto_copies(&mut self) -> bool {
+        let account = self.accounts.iter().find(|a| a.id == self.draft.account);
+        let (cc, bcc) = crate::manage::auto_copies::of_sender(account, &self.draft);
+        let (cc, bcc) = (cc.to_owned(), bcc.to_owned());
+        crate::manage::auto_copies::apply(&mut self.draft, &cc, &bcc)
+    }
+
+    /// `apply_auto_copies` with the fields as typed, shown in them after.
+    fn swap_auto_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft.to = self.recipients[TO].read(cx).value().to_string();
+        self.draft.cc = self.recipients[CC].read(cx).value().to_string();
+        self.draft.bcc = self.recipients[BCC].read(cx).value().to_string();
+        if !self.apply_auto_copies() {
+            return;
+        }
+        for field in [CC, BCC] {
+            let text = if field == CC {
+                self.show_cc |= !self.draft.cc.is_empty();
+                self.draft.cc.clone()
+            } else {
+                self.show_bcc |= !self.draft.bcc.is_empty();
+                self.draft.bcc.clone()
+            };
+            let state = self.recipients[field].clone();
+            if state.read(cx).value() != text.as_str() {
+                state.update(cx, |s, cx| s.set_text(text, window, cx));
+            }
+        }
     }
 
     /// The address the draft goes from: its alias, the account's other
@@ -2497,12 +2807,38 @@ impl Composer {
     /// The signature the draft's sender gets; none for replies and
     /// forwards when they get none.
     fn signature(&self) -> crate::manage::composing::Signature {
-        let answering = !self.draft.original.is_empty() || !self.draft.reply_id.is_empty();
+        let answering = self.answering();
         if answering && !self.options.signature_on_replies {
             return Default::default();
         }
         self.options
             .signature(&self.draft.account, &self.from_address())
+    }
+
+    /// The formatted document of plain `text`, the draft's signature in it
+    /// made the signature again (marked, and its HTML where it has one),
+    /// with or without its "-- " line, so it is still found and swapped.
+    fn doc_from_text(&self, text: &str) -> rt::Doc {
+        let mut doc = rt::Doc::from_text(text);
+        let signature = crate::manage::composing::Signature {
+            text: self.draft.signature.clone(),
+            html: self.draft.signature_html.clone(),
+        };
+        if let Some((range, delimited)) = doc.signature_lines(&signature.text) {
+            let blocks = signature_blocks(&signature, delimited);
+            doc.blocks.splice(range, blocks);
+        }
+        doc
+    }
+
+    /// Whether the draft replies to or forwards a message.
+    fn answering(&self) -> bool {
+        !self.draft.original.is_empty() || !self.draft.reply_id.is_empty()
+    }
+
+    /// Whether a signature put in now goes at the end, below the quote.
+    fn signs_below_quote(&self) -> bool {
+        self.answering() && self.options.signature_below_quote(self.draft.forwarding)
     }
 
     /// Replaces signature `before` in the body with the sender's own
@@ -2514,17 +2850,26 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let after = self.signature();
+        // Hand-written HTML keeps the signature written in it.
+        if self.editing_source() {
+            return;
+        }
         if self.draft.formatted {
             return self.swap_rich_signature(before, after, cx);
         }
         let body = self.body.read(cx).value().to_string();
-        let Some(swapped) =
-            crate::manage::composing::swap_signature(&body, &before.block(), &after.block())
-        else {
+        let delimited = self.options.signature_delimiter;
+        let Some(swapped) = crate::manage::composing::swap_signature(
+            &body,
+            &before.block(delimited),
+            &after.block(delimited),
+            self.signs_below_quote(),
+        ) else {
             return;
         };
         self.draft.body = swapped.clone();
         self.draft.signature_html = after.html;
+        self.draft.signature = after.text;
         self.body
             .update(cx, |s, cx| s.set_text(swapped, window, cx));
     }
@@ -2542,24 +2887,24 @@ impl Composer {
         }
         let same = |a: &str, b: &str| a.split_whitespace().eq(b.split_whitespace());
         let doc = self.rich.read(cx).doc.clone();
-        let new = signature_blocks(&after);
+        let new = signature_blocks(&after, self.options.signature_delimiter);
         match doc.signature_range() {
             Some(range) => {
-                let written: Vec<String> = doc.blocks[range.start + 1..range.end]
-                    .iter()
-                    .map(|b| b.text())
-                    .collect();
                 // Changed by hand: it stays.
-                if !same(&written.join("\n"), &before.text) {
+                if !same(&doc.signature_text(range.clone()), &before.text) {
                     return;
                 }
                 self.rich
                     .update(cx, |r, cx| r.replace_blocks(range, new, cx));
             }
             None if before.text.trim().is_empty() && !new.is_empty() => {
-                // Above the quote or forwarded message, or at the end,
-                // after a blank line.
-                let at = doc.quote_start().unwrap_or(doc.blocks.len());
+                // Above the quote or forwarded message (when it goes there
+                // and is written above it), or at the end, after a blank
+                // line.
+                let at = match doc.quote_start() {
+                    Some(q) if !self.signs_below_quote() && doc.writing_block() == 0 => q,
+                    _ => doc.blocks.len(),
+                };
                 let mut blocks = vec![Rc::new(rt::Block::paragraph("div", ""))];
                 blocks.extend(new);
                 self.rich
@@ -2568,6 +2913,7 @@ impl Composer {
             None => return,
         }
         self.draft.signature_html = after.html;
+        self.draft.signature = after.text;
     }
 
     fn sender_row(&self, cx: &Context<Self>) -> Option<Div> {
@@ -2677,7 +3023,7 @@ impl Composer {
                 .cursor_pointer()
                 .px_1()
                 .ml(px(-4.))
-                .rounded(px(RADIUS_XS))
+                .rounded(px(radius_xs()))
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon_el("chevron-down", 12., c.muted))
                 .on_click(cx.listener(|this, _, w, cx| this.toggle_from(w, cx)));
@@ -2720,7 +3066,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.soft)))
                 .child(
@@ -2872,7 +3218,7 @@ impl Composer {
             .right(px(12.))
             .max_w(px(440.))
             .p_1()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -2971,7 +3317,7 @@ impl Composer {
                 .right_0()
                 .max_w(px(340.))
                 .p_1()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -2988,7 +3334,7 @@ impl Composer {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .rounded(px(RADIUS_SM))
+                        .rounded(px(radius_sm()))
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(c.soft)))
                         .when(i == 0, |d| d.bg(rgb(c.surface)))
@@ -3266,7 +3612,7 @@ impl Composer {
                         .h(px(24.))
                         .flex()
                         .items_center()
-                        .rounded(px(RADIUS_SM))
+                        .rounded(px(radius_sm()))
                         .text_size(px(12.))
                         .text_color(rgb(c.muted))
                         .cursor_pointer()
@@ -3289,7 +3635,11 @@ impl Composer {
         let c = self.colors;
         let inline = self.placement == Placement::Inline;
         if self.preview && self.draft.formatted {
-            let html = self.rich.read(cx).html();
+            let html: SharedString = if self.editing_source() {
+                self.source_preview(cx)
+            } else {
+                self.rich.read(cx).html().into()
+            };
             return div()
                 .id("compose-preview")
                 .debug_selector(|| "compose-preview".into())
@@ -3319,17 +3669,37 @@ impl Composer {
                     }
                 }),
             );
-        let body = if self.draft.formatted {
+        let source = self.editing_source();
+        // Checked text gets spellings on a right click; hand-written HTML
+        // isn't checked.
+        let spelling_menu = (self.plain_spelling_on() && !source)
+            .then(|| (self.body.clone(), self.spell_language().map(str::to_owned)));
+        let body = if self.rich_on() {
             body.px_1().child(self.rich.clone())
         } else {
-            body.px_2().py_1().child(
-                Textarea::new(&self.body)
-                    .appearance(false)
-                    .disabled(self.sending)
-                    .h_full()
-                    // Phones read body text at their system size (17pt).
-                    .text_size(px(if self.mobile { 17. } else { 14. })),
-            )
+            body.px_2()
+                .py_1()
+                // Hand-written HTML reads as code.
+                .when(source, |d| {
+                    d.font_family(theme::mono_font().unwrap_or_else(|| "monospace".into()))
+                })
+                .child(
+                    Textarea::new(&self.body)
+                        .appearance(false)
+                        .disabled(self.sending)
+                        .when_some(spelling_menu, |t, (body, language)| {
+                            t.context_menu(move |menu, _, cx| {
+                                Self::plain_text_menu(menu, &body, language.as_deref(), cx)
+                            })
+                        })
+                        .h_full()
+                        // Phones read body text at their system size (17pt).
+                        .text_size(px(match (self.mobile, source) {
+                            (true, _) => 17.,
+                            (false, true) => 13.,
+                            (false, false) => 14.,
+                        })),
+                )
         };
         body
             // Over the text, so it comes after.
@@ -3340,7 +3710,9 @@ impl Composer {
 
     fn attachments(&self, cx: &Context<Self>) -> Option<Div> {
         // Pictures shown in the formatted text are there, not here.
-        let shown: Vec<String> = if self.draft.formatted {
+        let shown: Vec<String> = if self.editing_source() {
+            self.source_files.clone()
+        } else if self.draft.formatted {
             self.rich.read(cx).doc.file_images()
         } else {
             vec![]
@@ -3380,7 +3752,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.bg))
@@ -3407,7 +3779,7 @@ impl Composer {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(RADIUS_XS))
+                            .rounded(px(radius_xs()))
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(c.border)))
                             .child(icon_el("close", 11., c.muted))
@@ -3438,7 +3810,7 @@ impl Composer {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .bg(rgb(c.accent))
             .text_color(rgb(c.on_accent))
             .text_size(px(13.))
@@ -3573,6 +3945,7 @@ impl Composer {
                             cx.notify();
                         },
                     ))
+                    .children(self.language_button(cx))
                     .child(if self.mobile {
                         self.rich_text_toggle(cx)
                     } else {
@@ -3744,6 +4117,9 @@ impl Composer {
             .when(self.follow_up_open, |d| {
                 d.child(deferred(self.follow_up_menu(cx)).with_priority(2))
             })
+            .when(self.language_open && self.spelling_on(), |d| {
+                d.child(deferred(self.language_menu(cx)).with_priority(2))
+            })
             .when(self.more_open, |d| {
                 d.child(deferred(self.more_menu(cx)).with_priority(2))
             })
@@ -3803,6 +4179,9 @@ impl Render for Composer {
             .on_action(cx.listener(|t, _: &SendDraft, w, cx| t.request_send(w, cx)))
             .on_action(cx.listener(|t, _: &TogglePreview, _, cx| t.toggle_preview(cx)))
             .on_action(cx.listener(|t, _: &FindInDraft, w, cx| t.open_find(false, w, cx)))
+            .on_action(cx.listener(|t, a: &UseSpelling, w, cx| t.use_spelling(a, w, cx)))
+            .on_action(cx.listener(|t, a: &LearnSpelling, _, cx| t.learn_spelling(&a.word, cx)))
+            .on_action(cx.listener(|t, a: &IgnoreSpelling, _, cx| t.ignore_spelling(&a.word, cx)))
             // The text fields' own find keys (⌘F, ⌘⇧F / Ctrl+H).
             .on_action(
                 cx.listener(|t, _: &gpui_component::input::Search, w, cx| {
@@ -3839,6 +4218,7 @@ impl Render for Composer {
         if self.minimized {
             return root;
         }
+        self.sync_spelling(cx);
         root = root.children(self.schedule_banner(cx));
         root = root.children(self.follow_up_banner(cx));
         root = root.children(self.sender_row(cx));
@@ -3861,21 +4241,22 @@ impl Render for Composer {
                 self.sending,
                 self.draft.attachments.clone(),
             );
-            // Phones' keyboards check spelling themselves.
-            let spellcheck = self.options.spellcheck && !self.mobile;
             let markdown = self.options.markdown_shortcuts;
             let slash = self.slash_items();
             self.rich.update(cx, |r, _| {
                 r.look = look;
-                r.spellcheck = spellcheck;
                 r.disabled = sending;
                 r.markdown = markdown;
                 r.slash_extra = slash;
                 r.set_files(&files);
             });
-            root = root.child(self.toolbar_with_menus(cx));
-            root = root.children(self.link_bar(cx));
+            if self.rich_on() {
+                root = root.child(self.toolbar_with_menus(cx));
+                root = root.children(self.link_bar(cx));
+            }
         }
+        root = root.children(self.source_notice(cx));
+        root = root.children(self.headers_bar(cx));
         root = root.children(self.find_bar(cx));
         let merge = self.merge_panel(cx);
         root.child(self.body_view(cx))
@@ -3912,7 +4293,7 @@ impl Render for ComposeWindow {
             .on_action(move |_: &CloseWindow, _, cx| {
                 composer.update(cx, |_, cx| cx.emit(ComposerEvent::Close))
             })
-            .font_family(".SystemUIFont")
+            .font_family(theme::ui_font())
             .text_size(px(14.))
             .child(self.composer.clone())
             .into_any_element()

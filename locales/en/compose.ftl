@@ -2,6 +2,8 @@
 
 compose-that-email-link-isnt-valid = That email link isn't valid.
 
+compose-no-list-to-reply-to = This message isn't from a mailing list that takes replies by email.
+
 compose-this-scheduled-message-is-being-sent = This scheduled message is being sent now.
 
 compose-new-message = New Message
@@ -52,3 +54,5 @@ compose-merge-resuming = { $count ->
     }
 
 compose-saved-to-drafts = Saved to Drafts
+compose-this-message-cant-be-edited-as-new = This message's account isn't set up here, so it can't be edited as a new message.
+compose-the-message-couldnt-be-opened-as-new = The message couldn't be opened as a new message: { $e }

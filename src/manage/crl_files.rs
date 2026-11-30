@@ -146,7 +146,7 @@ impl Backend {
             .collect();
         let known = self.certificates().known();
         let cache = CrlCache {
-            folder: self.store.path.join("crls-fetched"),
+            folder: self.store.cache_path.join("crls-fetched"),
         };
         let now = chrono::Utc::now().timestamp();
         let (mut revoked, mut unknown) = (Vec::new(), Vec::new());

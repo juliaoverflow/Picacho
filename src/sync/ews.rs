@@ -38,7 +38,7 @@ const MOST: u64 = 160 * 1024 * 1024;
 /// Items asked about in one request.
 const BATCH: usize = 100;
 /// What the message list shows of a message.
-const ITEM_PROPERTIES: &str = r#"<t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="message:From"/><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURI FieldURI="message:IsRead"/><t:FieldURI FieldURI="item:Size"/><t:FieldURI FieldURI="item:HasAttachments"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="item:DisplayTo"/><t:FieldURI FieldURI="item:DisplayCc"/><t:FieldURI FieldURI="item:ParentFolderId"/><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="item:ConversationId"/><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x1081" PropertyType="Integer"/>"#;
+const ITEM_PROPERTIES: &str = r#"<t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="message:From"/><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURI FieldURI="message:IsRead"/><t:FieldURI FieldURI="item:Size"/><t:FieldURI FieldURI="item:HasAttachments"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="item:DisplayTo"/><t:FieldURI FieldURI="item:DisplayCc"/><t:FieldURI FieldURI="item:ParentFolderId"/><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="item:Importance"/><t:FieldURI FieldURI="item:ConversationId"/><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x1081" PropertyType="Integer"/>"#;
 
 /// How the server is signed in to.
 #[derive(Clone)]
@@ -182,6 +182,8 @@ pub struct Message {
     pub last_verb: Option<i64>,
     /// Its message class ("IPM.Note", "IPM.Note.Rules.OofTemplate.Microsoft"…).
     pub item_class: String,
+    /// How urgent its sender marked it: "Low", "Normal" or "High".
+    pub importance: String,
 }
 impl Message {
     fn of(n: Node) -> Self {
@@ -199,6 +201,7 @@ impl Message {
             has_attachments: text(n, "HasAttachments") == "true",
             message_id: text(n, "InternetMessageId"),
             item_class: text(n, "ItemClass"),
+            importance: text(n, "Importance"),
             conversation_id: child(n, "ConversationId")
                 .and_then(|c| c.attribute("Id"))
                 .unwrap_or_default()
@@ -537,8 +540,7 @@ fn client_timing(
     tls: native_tls::TlsConnector,
     timeout: Duration,
 ) -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
-        .use_preconfigured_tls(tls)
+    Ok(crate::sync::trust::http_client(tls)
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(12))
         .pool_max_idle_per_host(1)
@@ -663,7 +665,10 @@ fn autodiscover_reach(url: &str, domain: &str) -> Reach {
     let domain = domain.trim_end_matches('.').to_ascii_lowercase();
     let host = url::Url::parse(url)
         .ok()
-        .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()))
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+        })
         .unwrap_or_default();
     if host.is_empty() || host == domain || host == format!("www.{domain}") {
         Reach::Anonymous
@@ -763,7 +768,10 @@ fn send(
         // No sign-in at all, and a refusal isn't an error of the account's.
         return request(None, true);
     }
-    let host = url::Url::parse(url)?.host_str().unwrap_or_default().to_owned();
+    let host = url::Url::parse(url)?
+        .host_str()
+        .unwrap_or_default()
+        .to_owned();
     match auth {
         Auth::Basic { user, password } => {
             // Only to the account's own server, and only over TLS.
@@ -2172,8 +2180,7 @@ fn autodiscover_with(
     // are checked as they are looked up, which `reaches_inside` (for IP
     // addresses and proxies) doesn't: a name leading to this computer or
     // its network would otherwise get the password.
-    let outside = reqwest::blocking::Client::builder()
-        .use_preconfigured_tls(tls)
+    let outside = crate::sync::trust::http_client_public(tls)
         .timeout(REQUEST_TIMEOUT)
         .connect_timeout(Duration::from_secs(12))
         .pool_max_idle_per_host(1)
@@ -2231,9 +2238,19 @@ fn autodiscover_with(
             // A connection's binding is its own server's.
             let binding = Binding::default();
             let reach = autodiscover_reach(&url, &domain);
-            let found = match post(http, &url, auth, "text/xml; charset=utf-8", pox_request(&address).as_bytes(), &binding, reach) {
+            let found = match post(
+                http,
+                &url,
+                auth,
+                "text/xml; charset=utf-8",
+                pox_request(&address).as_bytes(),
+                &binding,
+                reach,
+            ) {
                 Ok((200, body)) => match pox_answer(&String::from_utf8_lossy(&body)) {
-                    Found::Nothing => soap_autodiscover(http, &url, auth, &address, &binding, reach),
+                    Found::Nothing => {
+                        soap_autodiscover(http, &url, auth, &address, &binding, reach)
+                    }
                     found => found,
                 },
                 Ok(_) => soap_autodiscover(http, &url, auth, &address, &binding, reach),
@@ -2342,15 +2359,32 @@ fn pox_answer(xml: &str) -> Found {
     }
 }
 /// SOAP Autodiscover (GetUserSettings) at the server POX was asked of.
-fn soap_autodiscover(http: &reqwest::blocking::Client, pox_url: &str, auth: &Auth, address: &str, binding: &Binding, reach: Reach) -> Found {
-    let Some(base) = pox_url.strip_suffix("autodiscover.xml") else { return Found::Nothing };
+fn soap_autodiscover(
+    http: &reqwest::blocking::Client,
+    pox_url: &str,
+    auth: &Auth,
+    address: &str,
+    binding: &Binding,
+    reach: Reach,
+) -> Found {
+    let Some(base) = pox_url.strip_suffix("autodiscover.xml") else {
+        return Found::Nothing;
+    };
     let url = format!("{base}autodiscover.svc");
     let request = format!(
         r#"<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="{SOAP}" xmlns:a="http://schemas.microsoft.com/exchange/2010/Autodiscover" xmlns:wsa="http://www.w3.org/2005/08/addressing"><soap:Header><a:RequestedServerVersion>Exchange2010</a:RequestedServerVersion><wsa:Action>http://schemas.microsoft.com/exchange/2010/Autodiscover/Autodiscover/GetUserSettings</wsa:Action><wsa:To>{}</wsa:To></soap:Header><soap:Body><a:GetUserSettingsRequestMessage><a:Request><a:Users><a:User><a:Mailbox>{}</a:Mailbox></a:User></a:Users><a:RequestedSettings><a:Setting>InternalEwsUrl</a:Setting><a:Setting>ExternalEwsUrl</a:Setting></a:RequestedSettings></a:Request></a:GetUserSettingsRequestMessage></soap:Body></soap:Envelope>"#,
         esc(&url),
         esc(address)
     );
-    match post(http, &url, auth, "text/xml; charset=utf-8", request.as_bytes(), binding, reach) {
+    match post(
+        http,
+        &url,
+        auth,
+        "text/xml; charset=utf-8",
+        request.as_bytes(),
+        binding,
+        reach,
+    ) {
         Ok((200, body)) => soap_answer(&String::from_utf8_lossy(&body)),
         _ => Found::Nothing,
     }

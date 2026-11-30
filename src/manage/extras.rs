@@ -257,15 +257,40 @@ impl Backend {
             return Ok(out);
         }
         let plain = self.readable_source(a, m)?;
-        let parsed = mailparse::parse_mail(&plain)?;
-        let listed = parse_message(&plain, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
+        drop(save);
+        self.source_files(a, &plain, m, draft)
+    }
+    /// Saves the attachments of `plain`, the readable source of `m`, as
+    /// files for draft `draft` (`forward_files`, and rules forwarding mail
+    /// just sent).
+    pub(super) fn source_files(
+        &self,
+        a: &Account,
+        plain: &[u8],
+        m: &Mail,
+        draft: &str,
+    ) -> Result<Vec<std::path::PathBuf>> {
+        let dir = self.draft_files(draft);
+        let mut used = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        let parsed = mailparse::parse_mail(plain)?;
+        let listed = parse_message(plain, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
         let mut leaves = Vec::new();
         collect_leaves(&parsed, &mut leaves);
         for (i, attachment) in listed.attachments().iter().enumerate() {
             let Some(leaf) = leaves.get(attachment.part) else {
                 continue;
             };
-            save(&attachment.name, &leaf.get_body_raw()?, i)?;
+            std::fs::create_dir_all(&dir)?;
+            let name: String = std::path::Path::new(&attachment.name)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty() && n != "." && n != "..")
+                .unwrap_or_else(|| format!("attachment-{}", i + 1));
+            let path = dir.join(distinct_name(&name, &mut used));
+            // Sealed while the database is encrypted (`sealed_files`).
+            crate::manage::sealed_files::write(&path, &leaf.get_body_raw()?)?;
+            out.push(path);
         }
         Ok(out)
     }
@@ -302,6 +327,125 @@ impl Backend {
         let path = dir.join(format!("{stem}.eml"));
         crate::manage::sealed_files::write(&path, &plain)?;
         Ok(path)
+    }
+    /// `m` as a new draft `id` (Edit as New): its recipients (To, Cc, and
+    /// Bcc where its copy kept them), subject, text and formatting, with
+    /// its attachments and the pictures its HTML shows as the draft's
+    /// files. The draft answers and forwards nothing (no In-Reply-To or
+    /// References, and `m` isn't marked once it is sent). `m` may come from
+    /// anyone, so only what it shows is taken (`draft_parts`). Downloads
+    /// the message (or, when it is too large to keep, each attachment) as
+    /// needed. `id` must be new: should reading fail, its files' folder
+    /// is removed.
+    pub fn draft_as_new(&self, a: &Account, m: &Mail, id: &str) -> Result<Draft> {
+        let made = self.made_as_new(a, m, id);
+        if made.is_err() {
+            // Files saved before it failed belong to no draft.
+            let _ = std::fs::remove_dir_all(self.draft_files(id));
+        }
+        made
+    }
+    fn made_as_new(&self, a: &Account, m: &Mail, id: &str) -> Result<Draft> {
+        let mut d = if m.partial || m.size as usize > large::MAX_DOWNLOAD {
+            self.large_draft_as_new(a, m, id)?
+        } else {
+            let plain = self.readable_source(a, m)?;
+            // Mail this app can't open stays sealed: there'd be nothing of
+            // it to write but its encrypted part.
+            ensure!(
+                crate::manage::crypto::encrypted_part(&plain).is_none()
+                    && !crate::manage::crypto::sender_encrypted(&plain),
+                t!("manage-extras-this-message-couldnt-be-decrypted-to")
+            );
+            self.draft_parts(a, id, &plain, false)?
+        };
+        // RFC 9788 §6.1: the real subject, not a hidden one's "...".
+        if d.subject.trim() == crate::manage::openpgp::HIDDEN_SUBJECT {
+            d.subject = self.real_subject(m);
+        }
+        // A new message of its own, in no thread.
+        d.id = id.to_owned();
+        d.account = a.id.clone();
+        d.reply_id.clear();
+        d.references.clear();
+        d.original.clear();
+        d.forwarding = false;
+        d.remote = None;
+        d.uploaded.clear();
+        d.send_at = None;
+        d.send_error.clear();
+        Ok(d)
+    }
+    /// `draft_as_new` of mail too large to download whole: its text and
+    /// HTML as read from its parts, the pictures its HTML shows that were
+    /// found with it, and each attachment downloaded by itself.
+    fn large_draft_as_new(&self, a: &Account, m: &Mail, id: &str) -> Result<Draft> {
+        let current = self.read(a, m)?;
+        let mut d = Draft {
+            id: id.to_owned(),
+            account: a.id.clone(),
+            to: current.to.clone(),
+            cc: current.cc().to_owned(),
+            subject: current.subject.clone(),
+            body: current.body.clone().unwrap_or_default(),
+            ..Draft::default()
+        };
+        d.attachments = self.forward_files(a, &current, id)?;
+        let Some(html) = current.html.as_deref().filter(|h| !h.trim().is_empty()) else {
+            return Ok(d);
+        };
+        // Its `cid:` pictures, as files of the draft.
+        let mut pictures: Vec<(String, String)> = Vec::new();
+        let mut used: std::collections::HashSet<String> = d
+            .attachments
+            .iter()
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .collect();
+        let doc = crate::manage::richtext::html::parse(html, false);
+        let dir = self.draft_files(id);
+        for block in &doc.blocks {
+            for (_, image) in block.images() {
+                let src = image.src.trim();
+                let Some(cid) = src
+                    .get(..4)
+                    .filter(|p| p.eq_ignore_ascii_case("cid:"))
+                    .map(|_| &src[4..])
+                else {
+                    continue;
+                };
+                let cid = percent_encoding::percent_decode_str(cid)
+                    .decode_utf8_lossy()
+                    .trim()
+                    .to_lowercase();
+                if cid.is_empty() || pictures.iter().any(|(c, _)| *c == cid) {
+                    continue;
+                }
+                let Some(bytes) = current.inline.get(&format!("cid:{cid}")) else {
+                    continue;
+                };
+                // Pictures only: a part that isn't one is left as it was.
+                let Ok(format) = image::guess_format(&bytes) else {
+                    continue;
+                };
+                let extension = format.extensions_str().first().copied().unwrap_or("png");
+                let name = distinct_name(
+                    &format!("image-{}.{extension}", pictures.len() + 1),
+                    &mut used,
+                );
+                std::fs::create_dir_all(&dir)?;
+                let path = dir.join(&name);
+                // Sealed while the database is encrypted (`sealed_files`).
+                crate::manage::sealed_files::write(&path, &bytes)?;
+                d.attachments.push(path);
+                pictures.push((cid, name));
+            }
+        }
+        let (html, text) = super::draft_html(html, &pictures);
+        d.formatted = true;
+        d.html = html;
+        d.body = text;
+        Ok(d)
     }
     /// Where the account's filter server is: ManageSieve on the incoming
     /// server's host.
@@ -385,11 +529,15 @@ impl Backend {
         );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
-        let mut addresses = vec![a.email.clone()];
-        addresses.extend(a.identities.iter().map(|i| i.email.trim().to_owned()));
+        let addresses = Self::filter_addresses(a);
         if a.provider == Provider::Jmap {
             return self.save_filters_jmap(a, filters, &addresses);
         }
+        // Gmail's filters and Microsoft's inbox rules aren't Sieve.
+        ensure!(
+            filters.raw.is_none() || a.imap(),
+            t!("manage-extras-this-server-runs-no-sieve-scripts")
+        );
         if a.gmail_api() {
             return self.save_filters_gmail(a, filters);
         }
@@ -402,6 +550,41 @@ impl Backend {
         let s = self.credentials(a)?;
         let secret = if a.oauth { s.access_token } else { s.password };
         sieve::save(
+            &self.sieve_endpoint(a),
+            &secret,
+            &self.tls_connector()?,
+            filters,
+            &addresses,
+        )
+    }
+    /// The addresses the vacation reply answers for: the account's and its
+    /// identities'.
+    pub fn filter_addresses(a: &Account) -> Vec<String> {
+        let mut addresses = vec![a.email.clone()];
+        for i in &a.identities {
+            let email = i.email.trim();
+            if !email.is_empty() && !addresses.iter().any(|x| x.eq_ignore_ascii_case(email)) {
+                addresses.push(email.to_owned());
+            }
+        }
+        addresses
+    }
+    /// Has the account's filter server check Picacho's script for
+    /// `filters` without saving it: for a script written by hand.
+    pub fn check_filters(&self, a: &Account, filters: &sieve::Filters) -> Result<sieve::Checked> {
+        ensure!(
+            Self::may_filter(a) && (a.provider == Provider::Jmap || a.imap()),
+            t!("manage-extras-this-server-runs-no-sieve-scripts")
+        );
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        let addresses = Self::filter_addresses(a);
+        if a.provider == Provider::Jmap {
+            return self.check_filters_jmap(a, filters, &addresses);
+        }
+        let s = self.credentials(a)?;
+        let secret = if a.oauth { s.access_token } else { s.password };
+        sieve::check(
             &self.sieve_endpoint(a),
             &secret,
             &self.tls_connector()?,

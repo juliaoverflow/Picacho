@@ -30,6 +30,8 @@ pub use snooze::Snoozed;
 pub mod follow_up;
 #[path = "notes.rs"]
 pub(crate) mod notes;
+#[path = "settings_sync.rs"]
+pub mod settings_sync;
 #[path = "shared.rs"]
 pub(crate) mod shared;
 pub use follow_up::FollowUp;
@@ -38,23 +40,43 @@ mod undo;
 pub use undo::Moved;
 #[path = "remote_search.rs"]
 mod remote_search;
+#[path = "retention.rs"]
+pub mod retention;
 pub use remote_search::ServerResults;
 #[path = "archive.rs"]
 pub mod archive;
+#[path = "backup.rs"]
+pub mod backup;
 #[path = "calendar.rs"]
 pub mod calendar;
+#[path = "calendar_files.rs"]
+pub mod calendar_files;
+#[path = "contact_merge.rs"]
+pub mod contact_merge;
 #[path = "contacts.rs"]
 pub mod contacts;
 #[path = "crl_files.rs"]
 pub mod crl_files;
 #[path = "dav_accounts.rs"]
 pub mod dav_accounts;
+#[path = "detach.rs"]
+pub mod detach;
+#[path = "local_folders.rs"]
+pub mod local_folders;
+pub use detach::DetachTo;
 #[path = "extras.rs"]
 mod extras;
+#[path = "rule_ops.rs"]
+mod rule_ops;
+pub(crate) use rule_ops::own_addresses;
 #[path = "google_pim.rs"]
 mod google_pim;
+#[path = "importers/mod.rs"]
+pub mod importers;
 #[path = "large.rs"]
 mod large;
+#[path = "mail_files.rs"]
+pub mod mail_files;
 #[path = "opened.rs"]
 pub mod opened;
 #[path = "pim_sources.rs"]
@@ -63,6 +85,8 @@ pub mod pim_sources;
 mod proton;
 #[path = "proton_push.rs"]
 mod proton_push;
+#[path = "redirect.rs"]
+pub mod redirect;
 pub use proton_push::ProtonPushed;
 #[path = "api_filters.rs"]
 mod api_filters;
@@ -170,6 +194,9 @@ pub(crate) fn protocol_tests_tls() -> Result<(Vec<u8>, native_tls::TlsAcceptor)>
     protocol_tests::tls_fixture()
 }
 #[cfg(test)]
+#[path = "detach_tests.rs"]
+mod detach_tests;
+#[cfg(test)]
 #[path = "ews_tests.rs"]
 mod ews_tests;
 #[cfg(test)]
@@ -188,11 +215,20 @@ mod jmap_tests;
 #[path = "kerberos_tests.rs"]
 mod kerberos_tests;
 #[cfg(test)]
+#[path = "ldap_tests.rs"]
+mod ldap_tests;
+#[cfg(test)]
 #[path = "pim_tests.rs"]
 mod pim_tests;
 #[cfg(test)]
+#[path = "redirect_tests.rs"]
+mod redirect_tests;
+#[cfg(test)]
 #[path = "reliability_tests.rs"]
 mod reliability_tests;
+#[cfg(test)]
+#[path = "rule_effects_tests.rs"]
+mod rule_effects_tests;
 #[cfg(test)]
 #[path = "smtp_tests.rs"]
 mod smtp_tests;
@@ -600,19 +636,29 @@ impl Backend {
                 .add_root_certificate(native_tls::Certificate::from_pem(cert)?)
                 .build()?);
         }
-        // Built once: each build loads the system's root certificates again
-        // (milliseconds of CPU, for every connection and retry). TLS 1.2 at
-        // least: native-tls would otherwise accept 1.0 and 1.1, which no
-        // mail server needs and RFC 8996 retired.
-        static CONNECTOR: std::sync::OnceLock<native_tls::TlsConnector> =
-            std::sync::OnceLock::new();
-        if let Some(connector) = CONNECTOR.get() {
-            return Ok(connector.clone());
+        // The system's roots and the authorities Settings → Network →
+        // Certificates trusts, TLS 1.2 at least; kept until those change.
+        crate::sync::trust::connector()
+    }
+    /// What Settings → Network → Certificates trusts, as saved.
+    pub fn trust(&self) -> crate::sync::trust::Settings {
+        crate::sync::trust::saved(&self.store)
+    }
+    /// Saves and applies what Settings → Network → Certificates trusts.
+    /// S/MIME signatures already checked are checked again, and kept
+    /// connections and web sessions are let go: made under the trust
+    /// before, they could outlive an exception or authority just removed,
+    /// or keep failing for one just added.
+    pub fn set_trust(&self, settings: &crate::sync::trust::Settings) -> Result<()> {
+        crate::sync::trust::save(&self.store, settings)?;
+        self.smime_verdicts.lock().unwrap().clear();
+        let mut ids: HashSet<String> = self.connections.lock().unwrap().keys().cloned().collect();
+        ids.extend(self.jmap.lock().unwrap().keys().cloned());
+        ids.extend(self.ews.lock().unwrap().keys().cloned());
+        for id in ids {
+            self.disconnect(&id);
         }
-        let connector = native_tls::TlsConnector::builder()
-            .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
-            .build()?;
-        Ok(CONNECTOR.get_or_init(|| connector).clone())
+        Ok(())
     }
     /// The TLS settings network lookups outside an account use.
     pub fn tls_connector_pub(&self) -> Result<native_tls::TlsConnector> {
@@ -1719,7 +1765,7 @@ impl Backend {
         self.plaintext_of(a, None, raw)
     }
     /// `plaintext`, noting what OpenPGP found for message `id`.
-    fn plaintext_of(
+    pub(super) fn plaintext_of(
         &self,
         a: &Account,
         id: Option<&str>,
@@ -1765,14 +1811,20 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         drop(waiting);
-        match self.sync_once(a, &mailbox, limit) {
+        let result = match self.sync_once(a, &mailbox, limit) {
             Err(error) if crate::sync::retry::transient(&error) => {
                 // Only downloads/snapshots are replayed, never MOVE or SMTP.
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 self.sync_once(a, &mailbox, limit)
             }
             result => result,
+        };
+        drop(_operation);
+        // What after-sending rules do to a sent copy, once it is listed.
+        if result.is_ok() {
+            crate::manage::rule_effects::apply_pending_sent(self, a);
         }
+        result
     }
     fn sync_once(&self, a: &Account, mailbox: &Mailbox, limit: usize) -> Result<Vec<Mail>> {
         let folder = mailbox.folder();
@@ -3133,6 +3185,9 @@ impl Backend {
             if parsed.automatic() {
                 next.set_automatic(true);
             }
+            if next.priority().is_normal() {
+                next.set_priority(parsed.priority());
+            }
             if next.receipt_to().is_empty() {
                 next.set_receipt_to(parsed.receipt_to());
             }
@@ -3570,8 +3625,14 @@ impl Backend {
     }
     pub fn change(&self, a: &Account, m: &Mail, change: Change) -> Result<Mail> {
         self.change_many(a, std::slice::from_ref(m), change.clone())?;
-        let mut next = self.store.message(&m.id)?.unwrap_or_else(|| m.clone());
-        if change.moves() {
+        let found = self.store.message(&m.id)?;
+        // A row that moved already says where (an archive filed by date
+        // went to its dated folder, not the Archive folder).
+        let moved_here = found
+            .as_ref()
+            .is_some_and(|n| n.folder != m.folder || n.remote_folder != m.remote_folder);
+        let mut next = found.unwrap_or_else(|| m.clone());
+        if change.moves() && !moved_here {
             change.apply(&mut next);
         }
         Ok(next)
@@ -3641,6 +3702,20 @@ impl Backend {
     /// cached mail is forgotten, since its identity names the old folder,
     /// and syncs again from the new one.
     pub fn rename_remote_folder(
+        &self,
+        a: &Account,
+        name: &str,
+        leaf: &str,
+    ) -> Result<FolderChange> {
+        let change = self.rename_remote_folder_now(a, name, leaf)?;
+        // Cleanup rules follow their folders.
+        let mut retention = retention::RetentionSettings::load(&self.store);
+        if retention.follow_renames(&a.id, &change.moved) {
+            retention.save(&self.store)?;
+        }
+        Ok(change)
+    }
+    fn rename_remote_folder_now(
         &self,
         a: &Account,
         name: &str,
@@ -3726,6 +3801,15 @@ impl Backend {
     /// say: DELETE is refused (NO) without the right, changing nothing.
     /// Returns the folders left.
     pub fn delete_remote_folder(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {
+        let folders = self.delete_remote_folder_now(a, name)?;
+        // Its cleanup rule goes with it.
+        let mut retention = retention::RetentionSettings::load(&self.store);
+        if retention.forget_folder(&a.id, name) {
+            retention.save(&self.store)?;
+        }
+        Ok(folders)
+    }
+    fn delete_remote_folder_now(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {
         ensure!(
             Self::can_manage_folders(a),
             t!("manage-backend-this-accounts-folders-arent-kept-on")
@@ -4084,8 +4168,17 @@ impl Backend {
             jmap_access(&mut c.session)
         })
     }
-    /// Applies one change to several messages, with one IMAP command per mailbox.
+    /// Applies one change to several messages, with one IMAP command per
+    /// mailbox. Archiving files mail by date where the account does
+    /// (`retention::ArchiveLayout`).
     pub fn change_many(&self, a: &Account, mails: &[Mail], change: Change) -> Result<()> {
+        if change == Change::Move(Folder::Archive) && self.archive_dated(a, mails)? {
+            return Ok(());
+        }
+        self.change_many_now(a, mails, change)
+    }
+    /// `change_many`, archives going to the Archive folder itself.
+    fn change_many_now(&self, a: &Account, mails: &[Mail], change: Change) -> Result<()> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let mut current = Vec::new();
@@ -5085,7 +5178,7 @@ impl Backend {
             {
                 let options = crate::sync::jmap::SendOptions {
                     require_tls: a.require_tls,
-                    receipts: a.delivery_receipts.then(|| d.id.clone()),
+                    receipts: d.asks_delivery_receipt(a).then(|| d.id.clone()),
                     hold_until,
                     deliver_by: crate::sync::smtp::DeliverBy::of(a),
                     ..Default::default()
@@ -5101,7 +5194,7 @@ impl Backend {
                 filed_already = true;
                 crate::sync::smtp::Delivered {
                     raw,
-                    receipts_unsupported: a.delivery_receipts && !receipts,
+                    receipts_unsupported: d.asks_delivery_receipt(a) && !receipts,
                     tracking: Vec::new(),
                     etrn: false,
                     atrn: false,
@@ -5144,7 +5237,7 @@ impl Backend {
                     // asks for them, where the JMAP server can.
                     let options = crate::sync::jmap::SendOptions {
                         require_tls: a.require_tls,
-                        receipts: a.delivery_receipts.then(|| d.id.clone()),
+                        receipts: d.asks_delivery_receipt(a).then(|| d.id.clone()),
                         hold_until,
                         deliver_by: crate::sync::smtp::DeliverBy::of(a),
                         ..Default::default()
@@ -5176,7 +5269,7 @@ impl Backend {
                 };
                 crate::sync::smtp::Delivered {
                     raw,
-                    receipts_unsupported: a.delivery_receipts && !receipts,
+                    receipts_unsupported: d.asks_delivery_receipt(a) && !receipts,
                     tracking: Vec::new(),
                     etrn: false,
                     atrn: false,
@@ -5317,12 +5410,11 @@ impl Backend {
             }
         }
         if a.provider == Provider::Pop3 {
-            let raw = sent_raw;
             let id = format!("{}:sent:{}", a.id, d.id);
-            if let Ok(mut sent) = parse_message(&raw, a, &id, Folder::Sent, "Sent", 0) {
+            if let Ok(mut sent) = parse_message(&sent_raw, a, &id, Folder::Sent, "Sent", 0) {
                 sent.unread = false;
                 let _ = self.store.save_messages(&[sent]);
-                let _ = self.store.save_raw(&id, &raw);
+                let _ = self.store.save_raw(&id, &sent_raw);
             }
         }
         let _ = self.discard_draft(&d.id);
@@ -5330,6 +5422,10 @@ impl Backend {
         // The message it answers or forwards says so, here and in other
         // mail apps (\\Answered, $Forwarded); offline, that waits.
         self.mark_original(a, d);
+        // Rules applied after sending; what they couldn't do is a note.
+        notes.extend(crate::manage::rule_effects::after_sending(
+            self, a, d, &sent_raw,
+        ));
         Ok(notes)
     }
     /// Saves a sent message in the account's Sent folder, unless a copy
@@ -5990,7 +6086,7 @@ impl Backend {
                 // no moment has two copies or none; else append, then remove.
                 let previous = d.remote.as_ref().filter(|r| here(r)).map(|r| r.uid);
                 let replaced = match previous {
-                    Some(old) => c.replace(old, &wire, &raw, &flags).unwrap_or(None),
+                    Some(old) => c.replace(old, &wire, &raw, &flags, None).unwrap_or(None),
                     None => None,
                 };
                 let given = replaced
@@ -6080,6 +6176,21 @@ impl Backend {
             });
             return Ok(d);
         }
+        self.draft_parts(a, id, raw, true)
+    }
+    /// A draft `id` from `raw`, a message already decrypted. `own` says it
+    /// is one of the person's drafts, so what only Picacho's drafts carry
+    /// is read: their format (Markdown, hand-written HTML) and options
+    /// (receipts, custom headers, spelling). Other mail (Edit as New, of
+    /// mail from anyone) gives only what it shows: its recipients, subject,
+    /// text, HTML and attachments.
+    pub(super) fn draft_parts(
+        &self,
+        a: &Account,
+        id: &str,
+        raw: &[u8],
+        own: bool,
+    ) -> Result<Draft> {
         use mailparse::MailHeaderMap;
         let parsed = mailparse::parse_mail(raw)?;
         let header = |name: &str| parsed.headers.get_first_value(name).unwrap_or_default();
@@ -6100,15 +6211,32 @@ impl Backend {
         // Its HTML, formatting and all: Picacho's own formatted drafts, and
         // those written in other apps. Picacho's older drafts kept their
         // formatting as Markdown text instead.
-        let format = header(crate::sync::smtp::FORMAT_HEADER)
-            .trim()
-            .to_ascii_lowercase();
+        let format = if own {
+            header(crate::sync::smtp::FORMAT_HEADER)
+                .trim()
+                .to_ascii_lowercase()
+        } else {
+            String::new()
+        };
         let html = if format == "markdown" {
             None
         } else {
             m.html.clone().filter(|h| !h.trim().is_empty())
         };
         d.formatted = format == "markdown" || html.is_some();
+        // What the message doesn't show: receipts chosen for it, and which
+        // of its headers are the sender's own (checked as they're read).
+        if own {
+            let options = header(crate::sync::smtp::OPTIONS_HEADER);
+            let (read, delivery, names) = crate::sync::smtp::read_draft_options(&options);
+            d.spell_language = crate::sync::smtp::read_draft_spelling(&options);
+            d.read_receipt = read;
+            d.delivery_receipt = delivery;
+            d.headers = crate::manage::custom_headers::kept(names.into_iter().filter_map(|name| {
+                let value = parsed.headers.get_first_value(&name)?;
+                Some(crate::manage::custom_headers::CustomHeader { name, value })
+            }));
+        }
         let mut leaves = Vec::new();
         collect_leaves(&parsed, &mut leaves);
         // The pictures its HTML shows by Content-ID, as the draft's files.
@@ -6174,7 +6302,12 @@ impl Backend {
             }
         }
         if let Some(html) = html {
-            let (content, text) = draft_html(&html, &pictures);
+            let (content, text) = if format == "html-source" {
+                d.html_source = true;
+                draft_source_html(&html, &pictures)
+            } else {
+                draft_html(&html, &pictures)
+            };
             d.html = content;
             d.body = text;
         }
@@ -6261,6 +6394,35 @@ fn draft_html(html: &str, pictures: &[(String, String)]) -> (String, String) {
         }
     }
     (html::to_html(&doc), doc.to_plain())
+}
+
+/// Hand-written HTML (Edit HTML) of a draft, as written, and its text:
+/// what `pictures` (Content-ID, the draft's file it was saved as) name by
+/// `cid:` shown from those files.
+fn draft_source_html(html: &str, pictures: &[(String, String)]) -> (String, String) {
+    use crate::manage::richtext::html::{self, SourceImage};
+    let source = html::rewrite_source(html, false, &|src| {
+        let src = src.trim();
+        let Some(id) = src
+            .get(..4)
+            .filter(|p| p.eq_ignore_ascii_case("cid:"))
+            .map(|_| &src[4..])
+        else {
+            return SourceImage::Keep;
+        };
+        let id = percent_encoding::percent_decode_str(id)
+            .decode_utf8_lossy()
+            .trim()
+            .to_lowercase();
+        pictures
+            .iter()
+            .find(|(cid, _)| *cid == id)
+            .map_or(SourceImage::Keep, |(_, name)| {
+                SourceImage::Src(format!("file:{name}"))
+            })
+    });
+    let text = html::parse(&source, true).to_plain();
+    (source, text)
 }
 
 /// The folder name of draft `id`'s files: the id itself when it is safe as

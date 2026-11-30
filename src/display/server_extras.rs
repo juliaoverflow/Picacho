@@ -220,7 +220,7 @@ impl MailApp {
                 .into_any_element(),
             );
         }
-        if notes.server_searches && !self.org.saved_searches.is_empty() {
+        if notes.server_searches && self.org.saved_searches.iter().any(|s| !s.scoped()) {
             rows.push(
                 self.setting_row(
                     t!("server-extras-saved-searches-on-the-server"),
@@ -456,7 +456,7 @@ impl MailApp {
                 .mt_3()
                 .px_3()
                 .py_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .bg(rgb(c.raised))
                 .flex()
                 .items_start()
@@ -586,7 +586,15 @@ impl MailApp {
                 );
             }
             ExtraAction::CopySearches(id) => {
-                let searches = self.org.saved_searches.clone();
+                // A virtual folder's folders are this device's to know: a
+                // server's search would look in every one of its folders.
+                let searches: Vec<_> = self
+                    .org
+                    .saved_searches
+                    .iter()
+                    .filter(|s| !s.scoped() && !s.query.is_empty())
+                    .cloned()
+                    .collect();
                 self.extras_job(
                     &id,
                     cx,

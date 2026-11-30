@@ -72,6 +72,10 @@ calendar-views-week = Week
 
 calendar-views-month = Month
 
+calendar-views-multi-week = 4 Weeks
+
+calendar-views-year = Year
+
 calendar-views-today = Today
 
 calendar-views-more = { $more } more
@@ -133,3 +137,12 @@ calendar-views-done = Done
 calendar-views-connect-a-calendar = Connect a calendar
 
 calendar-views-calendars-shown = Calendars shown
+calendar-views-print = Print
+
+## Events dragged to another time or day.
+
+calendar-views-event-moved = Event moved
+calendar-views-event-moved-and-told = { $n ->
+        [one] Event moved, and 1 guest was told
+       *[other] Event moved, and { $n } guests were told
+    }

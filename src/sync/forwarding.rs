@@ -77,7 +77,7 @@ impl Client {
             service,
             server: server_url(service, server)?,
             key: key.to_owned(),
-            http: reqwest::blocking::Client::builder()
+            http: crate::sync::proxy::http_client()
                 .min_tls_version(reqwest::tls::Version::TLS_1_2)
                 .timeout(Duration::from_secs(20))
                 .redirect(reqwest::redirect::Policy::none())

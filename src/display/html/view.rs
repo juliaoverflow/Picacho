@@ -458,7 +458,7 @@ impl HtmlView {
         }
         let (x, y) = self.local(position);
         let event = BlitzPointerEvent {
-            id: BlitzPointerId::Mouse,
+            id: BlitzPointerId::MOUSE,
             is_primary: true,
             coords: PointerCoords {
                 page_x: x,

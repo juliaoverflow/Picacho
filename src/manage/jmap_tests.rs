@@ -590,7 +590,10 @@ impl Server {
                             .collect(),
                         keywords: e["keywords"].as_object().unwrap().keys().cloned().collect(),
                         subject: "Imported".into(),
-                        received: "2026-10-25T10:00:00Z".into(),
+                        received: e["receivedAt"]
+                            .as_str()
+                            .unwrap_or("2026-10-25T10:00:00Z")
+                            .into(),
                     });
                     self.touch(&id, false);
                     created.insert(key.clone(), json!({ "id": id, "blobId": e["blobId"] }));
@@ -2033,6 +2036,82 @@ fn jmap_sieve_filters_and_vacation() -> Result<()> {
     assert!(!off.active);
     let s = server.lock().unwrap();
     assert!(s.scripts.iter().find(|x| x.1 == "vendor").unwrap().3);
+    Ok(())
+}
+
+/// A script written by hand: the other app's text to start from, checked
+/// and saved as written, read back as written, and refused here (with its
+/// line) when it requires what the server lacks.
+#[test]
+fn jmap_sieve_script_written_by_hand() -> Result<()> {
+    let mut fixture = Server::default();
+    fixture.blobs.insert(
+        "B-vendor".into(),
+        b"require \"fileinto\";\r\nkeep;\r\n".to_vec(),
+    );
+    fixture
+        .scripts
+        .push(("V".into(), "vendor".into(), "B-vendor".into(), true));
+    let (cert, port, server, _running) = start(fixture)?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+
+    let state = b.filters(&a)?;
+    assert!(state.scripted);
+    assert_eq!(
+        state.other_text.as_deref(),
+        Some("require \"fileinto\";\r\nkeep;\r\n")
+    );
+
+    let text = "require [\"fileinto\", \"imap4flags\"];\n# Bills\nif header :contains \"subject\" \"invoice\" {\n  addflag \"$bill\";\n  fileinto \"Bills\";\n}\n";
+    let filters = crate::sync::sieve::Filters {
+        raw: Some(text.into()),
+        ..Default::default()
+    };
+    let checked = b.check_filters(&a, &filters)?;
+    assert!(checked.by_server);
+    let saved = b.save_filters(&a, &filters)?;
+    assert!(saved.active && saved.scripted);
+    {
+        let s = server.lock().unwrap();
+        let ours = s.scripts.iter().find(|x| x.1 == "picacho").unwrap();
+        assert!(ours.3, "Picacho's script is the active one");
+        let uploaded = String::from_utf8_lossy(&s.blobs[&ours.2]).into_owned();
+        // As written, its lines where they were (the server's errors name
+        // the editor's lines), CRLF.
+        assert!(
+            uploaded.starts_with("require [\"fileinto\", \"imap4flags\"];\r\n# Bills\r\n"),
+            "{uploaded}"
+        );
+        assert!(!uploaded.contains("Picacho filters: "), "no JSON line");
+    }
+    let again = b.filters(&a)?;
+    assert_eq!(again.filters.raw.as_deref(), Some(text));
+    assert!(again.filters.rules.is_empty() && again.filters.include.is_none());
+
+    // `variables` isn't among the server's extensions: refused before
+    // anything is uploaded, naming the line.
+    let blobs = server.lock().unwrap().blobs.len();
+    let bad = crate::sync::sieve::Filters {
+        raw: Some("# mine\nrequire \"variables\";\n".into()),
+        ..Default::default()
+    };
+    let error = format!("{:#}", b.save_filters(&a, &bad).unwrap_err());
+    assert!(
+        error.starts_with("Line 2: ") && error.contains("variables"),
+        "{error}"
+    );
+    assert!(b.check_filters(&a, &bad).is_err());
+    assert_eq!(server.lock().unwrap().blobs.len(), blobs);
+
+    // Nothing but comments: Picacho's script is turned off.
+    let none = crate::sync::sieve::Filters {
+        raw: Some("# nothing yet\n".into()),
+        ..Default::default()
+    };
+    assert!(!b.save_filters(&a, &none)?.active);
     Ok(())
 }
 
@@ -4556,4 +4635,298 @@ fn jmap_background_downloads_leave_attachments_until_opened() -> Result<()> {
     stop.store(true, Ordering::Relaxed);
     thread.join().unwrap();
     result
+}
+
+/// Archives by date go into folders made inside the archive mailbox, and
+/// Undo brings them back from there; a cleanup rule asks the server for
+/// old mail in Trash and deletes it.
+#[test]
+fn jmap_dated_archives_and_cleanup_rules() -> Result<()> {
+    use super::retention::{Granularity, Policy, RetentionSettings};
+    let mut fixture = Server {
+        state: 1,
+        ..Default::default()
+    };
+    let mut boxes = Server::mailboxes().as_array().unwrap().clone();
+    boxes.push(json!({ "id": "a", "name": "Archive", "role": "archive", "parentId": null }));
+    fixture.boxes = Some(boxes);
+    fixture.blobs.insert("B0".into(), MESSAGE.to_vec());
+    for (id, mailbox, received) in [
+        ("M1", "i", "2026-10-24T10:00:00Z"),
+        ("T1", "t", "2020-01-02T10:00:00Z"),
+    ] {
+        fixture.emails.push(Message {
+            id: id.into(),
+            blob: "B0".into(),
+            mailboxes: vec![mailbox.into()],
+            keywords: vec!["$seen".into()],
+            subject: format!("Message {id}"),
+            received: received.into(),
+        });
+    }
+    let (cert, port, server, _running) = start(fixture)?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let mut settings = RetentionSettings::default();
+    settings.archive.granularity = Granularity::Monthly;
+    settings.save(&b.store)?;
+
+    let inbox = b.sync(&a, Folder::Inbox, 50)?;
+    let m = inbox[0].clone();
+    b.change_many(&a, std::slice::from_ref(&m), Change::Move(Folder::Archive))?;
+    let segments = Granularity::Monthly.segments(m.date, 0);
+    let want = format!("Archive/{}/{}", segments[0], segments[1]);
+    let moved = b.store.message(&m.id)?.unwrap();
+    assert_eq!(
+        (moved.folder, moved.remote_folder.as_str()),
+        (Folder::Other, want.as_str())
+    );
+    assert!(b.store.folders(&a.id).iter().any(|f| f.name == want));
+    {
+        let s = server.lock().unwrap();
+        let boxes = s.boxes.as_ref().unwrap();
+        let year = boxes
+            .iter()
+            .find(|x| x["name"] == segments[0].as_str())
+            .unwrap();
+        assert_eq!(year["parentId"], "a", "inside the archive mailbox");
+        let month = boxes
+            .iter()
+            .find(|x| x["name"] == segments[1].as_str())
+            .unwrap();
+        assert_eq!(month["parentId"], year["id"]);
+        let filed = s.emails.iter().find(|e| e.id == "M1").unwrap();
+        assert_eq!(filed.mailboxes, [month["id"].as_str().unwrap()]);
+    }
+    // Archiving again files to the same folder: nothing new is made.
+    let made = server.lock().unwrap().boxes.as_ref().unwrap().len();
+    b.change_many(
+        &a,
+        std::slice::from_ref(&moved),
+        Change::Move(Folder::Archive),
+    )?;
+    assert_eq!(server.lock().unwrap().boxes.as_ref().unwrap().len(), made);
+    // Undo: back to the inbox from the dated folder.
+    let back = b.undo_move(
+        &a,
+        &[super::Moved {
+            before: m.clone(),
+            change: Change::Move(Folder::Archive),
+        }],
+    )?;
+    assert_eq!(back, 1);
+    {
+        let s = server.lock().unwrap();
+        let filed = s.emails.iter().find(|e| e.id == "M1").unwrap();
+        assert_eq!(filed.mailboxes, ["i"]);
+    }
+
+    // Trash's mail older than a year is asked of the server and deleted.
+    let mut p = Policy::new(&a.id, Mailbox::Standard(Folder::Trash));
+    p.older_than_days = Some(365);
+    let applied = b.apply_policy(&a, &p, chrono::Utc::now().timestamp())?;
+    assert_eq!(applied.removed, 1);
+    assert!(!server.lock().unwrap().emails.iter().any(|e| e.id == "T1"));
+    Ok(())
+}
+
+/// Redirect through JMAP: the message as it is, Resent- fields in front,
+/// submitted with an envelope naming only the new recipients, and no copy
+/// left behind (RFC 8621 §7.5's onSuccessDestroyEmail).
+#[test]
+fn jmap_redirect_sends_the_message_as_it_is_with_its_own_envelope() -> Result<()> {
+    let raw = b"Return-Path: <ann@example.net>\r\nFrom: Ann <ann@example.net>\r\nTo: qa@example.com\r\nSubject: Plans\r\nMessage-ID: <plans@example.net>\r\n\r\nThe plans.\r\n";
+    let mut server = Server::default();
+    server.blobs.insert("B-plans".into(), raw.to_vec());
+    server.emails.push(Message {
+        id: "plans".into(),
+        blob: "B-plans".into(),
+        mailboxes: vec!["i".into()],
+        keywords: vec![],
+        subject: "Plans".into(),
+        received: "2026-11-29T10:00:00Z".into(),
+    });
+    let (cert, port, server, _running) = start(server)?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    let id = format!("{}:jmap:plans", a.id);
+    let m = parse_message(raw, &a, &id, Folder::Inbox, "", 0)?;
+    b.store.save_messages(std::slice::from_ref(&m))?;
+    b.store.save_raw(&id, raw)?;
+    let before = server.lock().unwrap().emails.len();
+    let sent = b.redirect(&a, &m, "Bo <bo@example.org>")?;
+    assert!(!sent.attached);
+    let server = server.lock().unwrap();
+    assert_eq!(
+        server
+            .sent
+            .last()
+            .map(|(_, from, to)| (from.clone(), to.clone())),
+        Some((
+            "qa@example.com".to_owned(),
+            vec!["bo@example.org".to_owned()]
+        ))
+    );
+    // What was uploaded: the original after the Resent- fields, without
+    // its delivery's Return-Path.
+    let uploaded = server
+        .blobs
+        .values()
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .find(|b| b.contains("Resent-To:"))
+        .expect("the redirected message was uploaded");
+    assert!(
+        uploaded.starts_with("Resent-From: <qa@example.com>\r\n"),
+        "{uploaded}"
+    );
+    assert!(uploaded.contains("Resent-To: <bo@example.org>\r\n"));
+    assert!(uploaded.ends_with("From: Ann <ann@example.net>\r\nTo: qa@example.com\r\nSubject: Plans\r\nMessage-ID: <plans@example.net>\r\n\r\nThe plans.\r\n"));
+    // The copy imported to submit it is gone again; the original is
+    // marked forwarded.
+    assert_eq!(server.emails.len(), before);
+    let original = server.emails.iter().find(|m| m.id == "plans").unwrap();
+    assert!(
+        original.keywords.contains(&"$forwarded".to_owned()),
+        "{:?}",
+        original.keywords
+    );
+    Ok(())
+}
+
+/// Delete Attachment over JMAP: the copy without the attachment is
+/// imported into every mailbox the original is in, with its keywords and
+/// its arrival date, and only then is the original destroyed. The copy is
+/// listed here at once with its source.
+#[test]
+fn jmap_attachments_are_deleted_by_importing_a_copy_then_destroying_the_original() -> Result<()> {
+    const RAW: &[u8] = b"From: Ana <ana@example.org>\r\nTo: qa@example.com\r\nSubject: The plan\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\nMessage-ID: <plan@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nThe plan is attached.\r\n--b\r\nContent-Type: application/pdf; name=plan.pdf\r\nContent-Disposition: attachment; filename=plan.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQKJcfsj6IK\r\n--b--\r\n";
+    let mut fixture = Server::default();
+    fixture.blobs.insert("B-plan".into(), RAW.to_vec());
+    fixture.emails.push(Message {
+        id: "plan".into(),
+        blob: "B-plan".into(),
+        mailboxes: vec!["i".into(), "w".into()],
+        keywords: vec!["$seen".into(), "$flagged".into()],
+        subject: "The plan".into(),
+        received: "2026-10-24T10:05:00Z".into(),
+    });
+    let (cert, port, server, _running) = start(fixture)?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path.clone());
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    let old = format!("{}:jmap:plan", a.id);
+    let mut m = parse_message(RAW, &a, &old, Folder::Inbox, "", 0)?;
+    m.unread = false;
+    m.starred = true;
+    b.store.save_messages(std::slice::from_ref(&m))?;
+    b.store.save_raw(&old, RAW)?;
+    let done = b.delete_attachments(&a, &m, &[])?;
+    assert_eq!(done.names, ["plan.pdf"]);
+    let new = done.id.clone().expect("listed at once");
+    let s = server.lock().unwrap();
+    let import = s
+        .calls
+        .iter()
+        .position(|c| c == "Email/import")
+        .expect("imported");
+    let destroy = s
+        .calls
+        .iter()
+        .rposition(|c| c == "Email/set")
+        .expect("destroyed");
+    assert!(import < destroy, "{:?}", s.calls);
+    assert!(!s.emails.iter().any(|e| e.id == "plan"));
+    let copy = s
+        .emails
+        .iter()
+        .find(|e| new.ends_with(&format!(":jmap:{}", e.id)))
+        .expect("the copy is on the server");
+    let mut boxes = copy.mailboxes.clone();
+    boxes.sort();
+    assert_eq!(boxes, ["i", "w"]);
+    let mut keywords = copy.keywords.clone();
+    keywords.sort();
+    assert_eq!(keywords, ["$flagged", "$seen"]);
+    assert_eq!(copy.received, "2026-10-24T10:05:00Z");
+    let uploaded = String::from_utf8(s.blobs[&copy.blob].clone())?;
+    assert!(uploaded.contains("text/x-moz-deleted"));
+    assert!(!uploaded.contains("JVBERi0x"));
+    drop(s);
+    assert!(b.store.message(&old)?.is_none());
+    let row = b.store.message(&new)?.expect("the copy's row");
+    assert!(row.attachments().is_empty());
+    assert!(row.starred && !row.unread);
+    assert_eq!(b.store.raw(&new)?.as_deref(), Some(uploaded.as_bytes()));
+    Ok(())
+}
+
+/// Archiving a mailbox to Local Folders lists it whole on the server
+/// first: mail never listed here is archived too, older mail alone where
+/// asked, and removed from the server once kept.
+#[test]
+fn jmap_mailboxes_archive_to_local_folders_whole() -> Result<()> {
+    use super::local_folders::FolderPath;
+    let mut fixture = Server {
+        state: 1,
+        ..Default::default()
+    };
+    for (i, date, received) in [
+        (1, "Mon, 1 Jan 2024 10:00:00 +0000", "2024-01-01T10:00:00Z"),
+        (2, "Thu, 1 Feb 2024 10:00:00 +0000", "2024-02-01T10:00:00Z"),
+        (3, "Wed, 1 Jan 2025 10:00:00 +0000", "2025-01-01T10:00:00Z"),
+    ] {
+        let raw = format!(
+            "From: Ann <ann@example.net>\r\nTo: qa@example.com\r\nSubject: Note {i}\r\nDate: {date}\r\nMessage-ID: <note-{i}@example.net>\r\n\r\nText {i}\r\n"
+        );
+        fixture.blobs.insert(format!("B{i}"), raw.into_bytes());
+        fixture.emails.push(Message {
+            id: format!("M{i}"),
+            blob: format!("B{i}"),
+            mailboxes: vec!["i".into()],
+            keywords: vec!["$seen".into()],
+            subject: format!("Note {i}"),
+            received: received.into(),
+        });
+    }
+    let (cert, port, server, _running) = start(fixture)?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let inbox = Mailbox::Standard(Folder::Inbox);
+    assert!(
+        b.store.summaries(&a.id, inbox.clone())?.is_empty(),
+        "none listed here"
+    );
+    let folder = FolderPath::new(&["Kept"])?;
+    let stop = AtomicBool::new(false);
+
+    // Mail older than mid-2024, kept on the server too.
+    let cutoff = chrono::DateTime::parse_from_rfc3339("2024-06-01T00:00:00Z")?.timestamp();
+    let older = b.archive_to_local(&a, &inbox, &folder, Some(cutoff), false, &stop)?;
+    assert_eq!((older.done, older.unlisted, older.offline), (2, 0, false));
+    assert!(older.removed.is_empty());
+    assert_eq!(server.lock().unwrap().emails.len(), 3);
+
+    // All of it, removed once kept: the two already there aren't copied
+    // again.
+    let all = b.archive_to_local(&a, &inbox, &folder, None, true, &stop)?;
+    assert_eq!((all.done, all.already, all.removed.len()), (1, 2, 3));
+    assert!(server.lock().unwrap().emails.is_empty());
+    let kept = b.local_messages(&folder)?;
+    let mut subjects: Vec<&str> = kept.iter().map(|m| m.summary.subject.as_str()).collect();
+    subjects.sort();
+    assert_eq!(subjects, ["Note 1", "Note 2", "Note 3"]);
+    assert!(
+        b.local_source(&folder, &kept[0].unique)?
+            .starts_with(b"From: Ann")
+    );
+    Ok(())
 }

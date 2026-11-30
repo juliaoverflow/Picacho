@@ -1306,14 +1306,16 @@ fn the_filter_chips_fade_where_more_are_scrolled_past(cx: &mut TestAppContext) {
     let (filter, chip) = [
         (Filter::Unread, "mobile-filter-unread"),
         (Filter::Starred, "mobile-filter-starred"),
+        (Filter::Contacts, "mobile-filter-contacts"),
         (Filter::Attachments, "mobile-filter-attachments"),
+        (Filter::Tags, "mobile-filter-tags"),
     ]
     .into_iter()
     .find(|(_, chip)| cx.debug_bounds(chip).is_some_and(|b| b.contains(&at)))
     .expect("a chip under the fade");
     cx.simulate_click(at, Modifiers::none());
     assert!(
-        view.read_with(cx, |this, _| this.filter_by == filter),
+        view.read_with(cx, |this, _| this.quick.criteria.is_on(filter)),
         "{chip} under the fade didn't turn on"
     );
 }

@@ -560,25 +560,83 @@ fn format_mailbox(name: &str, email: &str) -> String {
     }
 }
 
-fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Result<ParsedMsg> {
+/// A MAPI object's properties (a message, a recipient, an attachment), as
+/// `.msg` files and Outlook's PST stores keep them: strings (Unicode or
+/// 8-bit, read as text), binaries, and fixed-size values (integers, times,
+/// booleans) by property tag.
+#[derive(Debug, Default)]
+pub(crate) struct MapiProps {
+    pub strings: HashMap<u16, String>,
+    pub binaries: HashMap<u16, Vec<u8>>,
+    pub fixed: HashMap<u16, u64>,
+}
+
+/// A MAPI message: its properties, recipients and attachments.
+#[derive(Debug, Default)]
+pub(crate) struct MapiMessage {
+    pub props: MapiProps,
+    pub recipients: Vec<MapiProps>,
+    pub attachments: Vec<MapiAttachment>,
+}
+
+/// An attachment: its properties (its data in `PR_ATTACH_DATA_BIN`,
+/// 0x3701), or a message attached whole.
+#[derive(Debug)]
+pub(crate) enum MapiAttachment {
+    Data(MapiProps),
+    Embedded(MapiProps, Box<MapiMessage>),
+}
+
+/// A MAPI message (from Outlook's PST stores, `importers::outlook`) as an
+/// RFC 5322 message, refusing one that would come to more than `limit`
+/// bytes. Untrusted, as `to_eml` is: a panic reading it is an error.
+pub(crate) fn eml_from_mapi(msg: &MapiMessage, limit: usize) -> Result<Vec<u8>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let parsed = parsed_from_mapi(msg, 0);
+        ensure!(
+            eml_size_at_most(&parsed) <= limit,
+            t!("sync-msg-this-msg-file-is-too-large")
+        );
+        Ok(build_eml(&parsed))
+    }))
+    .unwrap_or_else(|_| bail!(t!("sync-msg-this-msg-file-couldnt-be-read")))
+}
+
+/// A storage's fixed-size properties, without their types.
+fn fixed_of(cf: &CompoundFile<'_>, storage_idx: usize, header_len: usize) -> HashMap<u16, u64> {
+    for c in cf.children(storage_idx) {
+        let e = &cf.entries[c];
+        if e.obj_type == 2
+            && e.name.eq_ignore_ascii_case("__properties_version1.0")
+            && let Ok(bytes) = cf.read_stream(c)
+        {
+            return parse_fixed_props(&bytes, header_len)
+                .into_iter()
+                .map(|(tag, (_, value))| (tag, value))
+                .collect();
+        }
+    }
+    HashMap::new()
+}
+
+/// The message in a `.msg` file's storage, as MAPI properties.
+fn mapi_from_storage(
+    cf: &CompoundFile<'_>,
+    storage_idx: usize,
+    depth: usize,
+) -> Result<MapiMessage> {
     ensure!(
         cf.parsed.borrow_mut().insert(storage_idx),
         t!("sync-msg-an-embedded-message-in-this-msg")
     );
     let (strings, binaries) = read_props(cf, storage_idx);
+    let fixed = fixed_of(cf, storage_idx, if storage_idx == 0 { 32 } else { 24 });
 
-    let mut fixed = HashMap::new();
     let mut recip_storages = Vec::new();
     let mut attach_storages = Vec::new();
-
     for child in cf.children(storage_idx) {
         let e = &cf.entries[child];
-        if e.obj_type == 2 && e.name.eq_ignore_ascii_case("__properties_version1.0") {
-            if let Ok(bytes) = cf.read_stream(child) {
-                let header_len = if storage_idx == 0 { 32 } else { 24 };
-                fixed = parse_fixed_props(&bytes, header_len);
-            }
-        } else if e.obj_type == 1 {
+        if e.obj_type == 1 {
             let lower = e.name.to_ascii_lowercase();
             if lower.starts_with("__recip_version1.0_#") {
                 recip_storages.push((e.name.clone(), child));
@@ -592,6 +650,67 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
     recip_storages.truncate(MAX_PARTS);
     attach_storages.truncate(MAX_PARTS);
 
+    let recipients = recip_storages
+        .into_iter()
+        .map(|(_, ridx)| {
+            let (strings, binaries) = read_props(cf, ridx);
+            MapiProps {
+                strings,
+                binaries,
+                fixed: fixed_of(cf, ridx, 8),
+            }
+        })
+        .collect();
+
+    let mut attachments = Vec::new();
+    for (_, aidx) in attach_storages {
+        let (strings, binaries) = read_props(cf, aidx);
+        let props = MapiProps {
+            strings,
+            binaries,
+            fixed: fixed_of(cf, aidx, 8),
+        };
+        if props.binaries.contains_key(&0x3701) {
+            attachments.push(MapiAttachment::Data(props));
+            continue;
+        }
+        // Embedded .msg attachment (__substg1.0_3701000D storage).
+        let embedded = cf.children(aidx).into_iter().find(|&c| {
+            let ce = &cf.entries[c];
+            ce.obj_type == 1 && ce.name.eq_ignore_ascii_case("__substg1.0_3701000D")
+        });
+        if let Some(c) = embedded
+            && depth < MAX_DEPTH
+            && let Ok(nested) = mapi_from_storage(cf, c, depth + 1)
+        {
+            attachments.push(MapiAttachment::Embedded(props, Box::new(nested)));
+        }
+    }
+
+    Ok(MapiMessage {
+        props: MapiProps {
+            strings,
+            binaries,
+            fixed,
+        },
+        recipients,
+        attachments,
+    })
+}
+
+fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Result<ParsedMsg> {
+    Ok(parsed_from_mapi(
+        &mapi_from_storage(cf, storage_idx, depth)?,
+        depth,
+    ))
+}
+
+/// What a MAPI message says, as the parts of the RFC 5322 message made of
+/// it.
+fn parsed_from_mapi(msg: &MapiMessage, depth: usize) -> ParsedMsg {
+    let strings = &msg.props.strings;
+    let binaries = &msg.props.binaries;
+    let fixed = &msg.props.fixed;
     let get_str = |tag: u16| {
         strings
             .get(&tag)
@@ -647,23 +766,12 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
         format_mailbox(&sender_name, &sender_email)
     };
 
-    // Recipients from __recip_version1.0 storages, grouped by PR_RECIPIENT_TYPE (0x0C15).
+    // Recipients, grouped by PR_RECIPIENT_TYPE (0x0C15).
     let mut to_list = Vec::new();
     let mut cc_list = Vec::new();
     let mut bcc_list = Vec::new();
-    for (_, ridx) in recip_storages {
-        let (rstr, _) = read_props(cf, ridx);
-        let mut rfixed = HashMap::new();
-        for c in cf.children(ridx) {
-            if cf.entries[c].obj_type == 2
-                && cf.entries[c]
-                    .name
-                    .eq_ignore_ascii_case("__properties_version1.0")
-                && let Ok(b) = cf.read_stream(c)
-            {
-                rfixed = parse_fixed_props(&b, 8);
-            }
-        }
+    for r in msg.recipients.iter().take(MAX_PARTS) {
+        let rstr = &r.strings;
         let rname = rstr.get(&0x3001).map(String::as_str).unwrap_or("");
         let remail = [0x39FE, 0x5D01, 0x3003]
             .into_iter()
@@ -676,7 +784,7 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
         if formatted.is_empty() {
             continue;
         }
-        let rtype = rfixed.get(&0x0C15).map(|(_, v)| *v as u32).unwrap_or(1);
+        let rtype = r.fixed.get(&0x0C15).map(|v| *v as u32).unwrap_or(1);
         match rtype {
             2 => cc_list.push(formatted),
             3 => bcc_list.push(formatted),
@@ -709,7 +817,7 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
         fixed
             .get(&0x0039)
             .or_else(|| fixed.get(&0x0E06))
-            .and_then(|(_, ft)| filetime_to_rfc2822(*ft))
+            .and_then(|ft| filetime_to_rfc2822(*ft))
     });
 
     let message_id = {
@@ -738,8 +846,11 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
 
     // Attachments.
     let mut attachments = Vec::new();
-    for (_, aidx) in attach_storages {
-        let (astr, abin) = read_props(cf, aidx);
+    for attachment in msg.attachments.iter().take(MAX_PARTS) {
+        let props = match attachment {
+            MapiAttachment::Data(props) | MapiAttachment::Embedded(props, _) => props,
+        };
+        let astr = &props.strings;
         let name = [0x3707, 0x3704, 0x3001]
             .into_iter()
             .filter_map(|t| astr.get(&t))
@@ -751,53 +862,49 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
             .get(&0x3712)
             .map(|s| s.trim().trim_matches(['<', '>']).to_owned())
             .unwrap_or_default();
-
-        if let Some(data) = abin.get(&0x3701) {
-            let mime = astr
-                .get(&0x370E)
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| {
-                    mime_guess::from_path(&name)
-                        .first_or_octet_stream()
-                        .essence_str()
-                        .to_owned()
-                });
-            attachments.push(MsgAttachment {
-                name,
-                mime,
-                content_id,
-                data: data.clone(),
-            });
-            continue;
-        }
-
-        // Embedded .msg attachment (__substg1.0_3701000D storage).
-        for c in cf.children(aidx) {
-            let ce = &cf.entries[c];
-            if ce.obj_type == 1 && ce.name.eq_ignore_ascii_case("__substg1.0_3701000D") {
-                if depth < MAX_DEPTH
-                    && let Ok(nested) = parse_storage(cf, c, depth + 1)
-                {
-                    let eml = build_eml(&nested);
-                    let eml_name = if name.to_ascii_lowercase().ends_with(".eml") {
-                        name
-                    } else {
-                        format!("{name}.eml")
-                    };
-                    attachments.push(MsgAttachment {
-                        name: eml_name,
-                        mime: "message/rfc822".into(),
-                        content_id: String::new(),
-                        data: eml,
+        match attachment {
+            MapiAttachment::Data(props) => {
+                let Some(data) = props.binaries.get(&0x3701) else {
+                    continue;
+                };
+                let mime = astr
+                    .get(&0x370E)
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        mime_guess::from_path(&name)
+                            .first_or_octet_stream()
+                            .essence_str()
+                            .to_owned()
                     });
+                attachments.push(MsgAttachment {
+                    name,
+                    mime,
+                    content_id,
+                    data: data.clone(),
+                });
+            }
+            MapiAttachment::Embedded(_, nested) => {
+                if depth >= MAX_DEPTH {
+                    continue;
                 }
-                break;
+                let eml = build_eml(&parsed_from_mapi(nested, depth + 1));
+                let eml_name = if name.to_ascii_lowercase().ends_with(".eml") {
+                    name
+                } else {
+                    format!("{name}.eml")
+                };
+                attachments.push(MsgAttachment {
+                    name: eml_name,
+                    mime: "message/rfc822".into(),
+                    content_id: String::new(),
+                    data: eml,
+                });
             }
         }
     }
 
-    Ok(ParsedMsg {
+    ParsedMsg {
         subject,
         from,
         to,
@@ -810,7 +917,7 @@ fn parse_storage(cf: &CompoundFile<'_>, storage_idx: usize, depth: usize) -> Res
         plain,
         html,
         attachments,
-    })
+    }
 }
 
 /// Decompresses Outlook's LZFu-compressed RTF (`PR_RTF_COMPRESSED`, MS-OXRTFCP).

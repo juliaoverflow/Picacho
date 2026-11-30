@@ -249,6 +249,9 @@ pub struct Notifications {
     /// VIPs'.
     pub silent: BTreeSet<Category>,
     pub quiet: QuietHours,
+    /// What they sound like, for every account and each's own
+    /// (`manage::sounds`).
+    pub sounds: super::sounds::SoundSettings,
 }
 
 /// VIPs, the Screener and notification policy, kept together.
@@ -280,6 +283,9 @@ impl InboxControl {
         control
     }
     pub fn save(&self, store: &Store) {
+        // This process's notifications sound as chosen at once; the
+        // background ones read it before their next check.
+        super::sounds::set(&self.notifications.sounds);
         if let Ok(json) = serde_json::to_string(self) {
             store.set_preference_soon(PREFERENCE, &json);
         }
@@ -369,21 +375,27 @@ impl InboxControl {
         if screened {
             return false;
         }
-        let n = &self.notifications;
-        let vip = self.is_vip(&m.from);
-        if n.quiet.quiet_at(now)
-            && !(vip && n.quiet.vips_break_through && !n.quiet.paused(now.timestamp()))
-        {
-            return false;
+        if self.is_vip(&m.from) {
+            return self.announces_forced(now);
         }
-        if vip {
-            return true;
+        let n = &self.notifications;
+        if n.quiet.quiet_at(now) {
+            return false;
         }
         match n.mode {
             NotifyMode::VipsOnly => false,
             NotifyMode::PrimaryAndVips => category() == Category::Primary,
             NotifyMode::Everything => n.silent.is_empty() || !n.silent.contains(&category()),
         }
+    }
+    /// Whether mail that is announced whatever the notification mode,
+    /// silent categories and the Screener say (a VIP's, or a watched
+    /// conversation's) is announced at `now`: outside quiet hours, or
+    /// during them when VIPs break through and notifications weren't
+    /// paused by hand.
+    pub fn announces_forced<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> bool {
+        let quiet = &self.notifications.quiet;
+        !quiet.quiet_at(now) || (quiet.vips_break_through && !quiet.paused(now.timestamp()))
     }
     /// Whether deciding what's announced needs the mail's category.
     pub fn wants_category(&self) -> bool {
@@ -439,9 +451,22 @@ impl Gate {
         m: &Mail,
         content: impl FnOnce() -> super::categories::Content,
     ) -> bool {
+        self.announces_with(m, false, content)
+    }
+    /// `announces`; `forced` for mail in a watched conversation
+    /// (`Organizing::forces`), announced as a VIP's is.
+    pub fn announces_with(
+        &self,
+        m: &Mail,
+        forced: bool,
+        content: impl FnOnce() -> super::categories::Content,
+    ) -> bool {
         // Mail to an account the workspace on keeps quiet.
         if !self.workspaces.announces_account(&m.account, &Local::now()) {
             return false;
+        }
+        if forced {
+            return self.control.announces_forced(&Local::now());
         }
         let screened = self.screens(m);
         let categories = &self.categories;
@@ -625,6 +650,23 @@ mod tests {
         c.notifications.quiet.paused_until = noon.timestamp() + 3600;
         assert!(!c.announces(&boss, false, promo, &noon));
         assert!(c.announces(&boss, false, promo, &at(2026, 11, 27, 14, 0)));
+    }
+
+    #[test]
+    fn forced_announcements_follow_quiet_hours_as_vips_do() {
+        let mut c = InboxControl::default();
+        let noon = at(2026, 11, 27, 12, 0);
+        let late = at(2026, 11, 27, 23, 0);
+        c.notifications.mode = NotifyMode::VipsOnly;
+        assert!(c.announces_forced(&noon), "whatever the mode");
+        c.notifications.quiet.enabled = true;
+        assert!(c.announces_forced(&late));
+        c.notifications.quiet.vips_break_through = false;
+        assert!(!c.announces_forced(&late));
+        assert!(c.announces_forced(&noon));
+        c.notifications.quiet.vips_break_through = true;
+        c.notifications.quiet.paused_until = noon.timestamp() + 3600;
+        assert!(!c.announces_forced(&noon), "a pause silences everything");
     }
 
     #[test]

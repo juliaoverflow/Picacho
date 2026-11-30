@@ -799,7 +799,9 @@ impl EmailDocument {
             let Some(element) = node.element_data() else {
                 continue;
             };
-            let position = node.primary_styles().map(|s| s.get_box().clone_position());
+            let position = node
+                .primary_styles()
+                .map(|s| s.get_box().slow_clone_position());
             let marker = match position {
                 Some(Position::Fixed) => "data-picacho-fixed",
                 Some(Position::Sticky) => "data-picacho-sticky",
@@ -953,11 +955,14 @@ impl EmailDocument {
         use style::computed_values::visibility::T as Visibility;
         let root = self.doc.root_element();
         let layout = root.final_layout();
-        let mut right = layout.size.width.max(layout.scrollable_overflow_rect.right);
+        let mut right = layout
+            .size
+            .width
+            .max(layout.scrollable_overflow_rect.right());
         let mut bottom = layout
             .size
             .height
-            .max(layout.scrollable_overflow_rect.bottom);
+            .max(layout.scrollable_overflow_rect.bottom());
         let unclipped = kurbo::Rect::new(f64::MIN, f64::MIN, f64::MAX, f64::MAX);
         let mut stack = vec![(root.id, unclipped)];
         while let Some((id, clip)) = stack.pop() {
@@ -980,18 +985,17 @@ impl EmailDocument {
                 && size.height > 0.
                 && shown.width() > 0.
                 && shown.height() > 0.
-                && styles.get_inherited_box().clone_visibility() == Visibility::Visible
+                && styles.get_inherited_box().slow_clone_visibility() == Visibility::Visible
             {
                 right = right.max(shown.x1 as f32);
                 bottom = bottom.max(shown.y1 as f32);
             }
-            let style_box = styles.get_box();
             let mut inner = clip;
-            if style_box.clone_overflow_x() != Overflow::Visible {
+            if styles.get_box().slow_clone_overflow_x() != Overflow::Visible {
                 inner.x0 = inner.x0.max(rect.x0);
                 inner.x1 = inner.x1.min(rect.x1);
             }
-            if style_box.clone_overflow_y() != Overflow::Visible {
+            if styles.get_box().slow_clone_overflow_y() != Overflow::Visible {
                 inner.y0 = inner.y0.max(rect.y0);
                 inner.y1 = inner.y1.min(rect.y1);
             }
@@ -1037,9 +1041,10 @@ impl EmailDocument {
     fn canvas_background(&self) -> Option<[f32; 4]> {
         let color = |node: &blitz_dom::Node| {
             let styles = node.primary_styles()?;
-            let current = styles.clone_color();
+            let current = styles.get_inherited_text().slow_clone_color();
             let color = styles
-                .clone_background_color()
+                .get_background()
+                .slow_clone_background_color()
                 .resolve_to_absolute(&current)
                 .to_color_space(style::color::ColorSpace::Srgb);
             let [r, g, b, a] = *color.raw_components();
@@ -1115,6 +1120,7 @@ impl EmailDocument {
             peniko::Color::from_rgb8((page >> 16) as u8, (page >> 8) as u8, page as u8),
             None,
             &kurbo::Rect::new(0., 0., paint_width as f64, paint_height as f64),
+            anyrender::AntiAliasing::Enabled,
         );
         blitz_paint::paint_scene(
             &mut scene,
@@ -1353,7 +1359,7 @@ fn darken_scene(scene: &mut anyrender::Scene) {
                 }
             }
             RenderCommand::BoxShadow(shadow) => {
-                shadow.brush.components = dark_color(shadow.brush.components, Role::Surface)
+                shadow.color.components = dark_color(shadow.color.components, Role::Surface)
             }
             _ => {}
         }
@@ -1475,7 +1481,7 @@ pub(super) fn dark_color([r, g, b, alpha]: [f32; 4], role: Role) -> [f32; 4] {
 /// Converts premultiplied RGBA to straight BGRA in place. Email backgrounds
 /// are opaque almost everywhere, so those pixels only swap two channels,
 /// a word at a time.
-fn to_straight_bgra(pixels: &mut [u8]) {
+pub(super) fn to_straight_bgra(pixels: &mut [u8]) {
     let (head, words, tail) = bytemuck::pod_align_to_mut::<u8, u32>(pixels);
     if !head.is_empty() || !tail.is_empty() {
         for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -1804,8 +1810,8 @@ impl EmailDocument {
                 continue;
             };
             let (sx, sy) = (
-                scrolls(styles.get_box().clone_overflow_x()),
-                scrolls(styles.get_box().clone_overflow_y()),
+                scrolls(styles.get_box().slow_clone_overflow_x()),
+                scrolls(styles.get_box().slow_clone_overflow_y()),
             );
             drop(styles);
             if !sx && !sy {

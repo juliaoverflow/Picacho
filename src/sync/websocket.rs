@@ -162,13 +162,14 @@ pub(crate) fn connect(
     // Reads wait this long for the server before coming back `Idle`.
     tcp.set_read_timeout(Some(timeout))?;
     tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
-    let stream = tls.connect(host, tcp).map_err(|e| {
-        anyhow::anyhow!(t!(
-            "sync-websocket-tls-with-failed",
-            host = host,
-            error = e.to_string()
-        ))
-    })?;
+    let stream =
+        super::trust::connect(tls, host, port, super::trust::Upgrade::None, tcp).map_err(|e| {
+            anyhow::anyhow!(t!(
+                "sync-websocket-tls-with-failed",
+                host = host,
+                error = e.to_string()
+            ))
+        })?;
     let mut path = parsed.path().to_owned();
     if let Some(q) = parsed.query() {
         path.push('?');
@@ -181,29 +182,15 @@ pub(crate) fn connect(
     handshake(stream, &authority, &path, protocol, authorization)
 }
 
-/// A TCP connection to the first of `host`'s addresses that answers.
+/// A TCP connection to `host`, through the proxy Settings → Network names
+/// for web requests (the WebSocket is HTTPS's).
 fn open(host: &str, port: u16) -> Result<std::net::TcpStream> {
-    use std::net::ToSocketAddrs;
-    let mut last = None;
-    for addr in (host, port)
-        .to_socket_addrs()
-        .context(crate::sync::retry::Unreachable(t!(
-            "sync-websocket-could-not-be-resolved",
-            host = host
-        )))?
-    {
-        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
-            Ok(s) => return Ok(s),
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(crate::sync::retry::Unreachable(t!(
-        "sync-websocket-could-not-connect-to",
-        host = host,
-        port = port,
-        error = last.map(|e| e.to_string()).unwrap_or_default()
-    ))
-    .into())
+    use crate::sync::proxy::{self, Patience, Service};
+    let patience = Patience {
+        total: Duration::from_secs(20),
+        each: Duration::from_secs(10),
+    };
+    proxy::connect(Service::Web, host, port, patience).map_err(proxy::ConnectError::into_anyhow)
 }
 
 /// The opening handshake over `stream`.

@@ -30,6 +30,8 @@ settings-encryption = Encryption
 
 settings-privacy = Privacy
 
+settings-network = Network
+
 settings-local-ai = Local AI
 
 settings-rules-layout = Rules & Layout
@@ -48,7 +50,13 @@ settings-appearance = Appearance
 
 settings-theme = Theme
 
-settings-theme-color = Theme color
+settings-appearance-mode = Light or dark
+
+settings-accent-color = Accent color
+
+settings-accessibility = Motion and contrast
+
+settings-theme-color-overridden = The theme sets its own accent color, so these don’t apply.
 
 settings-reduce-motion = Reduce motion
 
@@ -107,6 +115,8 @@ settings-proxy-blocks-local-network-explained = Turn on only if your proxy refus
 
 settings-proxy-blocks-local-network-set-by-environment = Set for this computer by PICACHO_PROXY_BLOCKS_LOCAL_NETWORK.
 
+settings-proxy-blocks-local-network-tor = Tor refuses requests to your own network itself (Settings → Network).
+
 settings-remove-tracking-from-links = Remove tracking from links
 
 settings-take-campaign-and-click-identifiers-such = Strip tracking parameters and known redirects.
@@ -145,6 +155,14 @@ settings-reply-to-everyone-by-default = Reply to everyone by default
 
 settings-include-the-original-message = Include the original message
 
+settings-write-replies = Write replies
+
+settings-write-replies-caption = Above the quoted message, or below it, as many mailing lists ask
+
+settings-above-the-quote = Above the quote
+
+settings-below-the-quote = Below the quote
+
 settings-paste-with-formatting = Paste with formatting
 
 settings-check-spelling = Check spelling
@@ -157,11 +175,31 @@ settings-attachment-reminder = Attachment reminder
 
 settings-missing-subject-warning = Missing subject warning
 
+settings-external-recipients-warning = Warn about recipients outside your organization
+
+settings-organization-domains = Organization domains
+
+settings-organization-domains-caption = Separated by commas; their subdomains count too. Left empty, it’s the domain you send from, except for public services like Gmail.
+
+settings-organization-domains-placeholder = example.com, example.org
+
+settings-confirm-large-replies = Confirm replies to many people
+
+settings-confirm-large-replies-caption = Asks before a reply (such as Reply All) goes to this many people or more.
+
 settings-signature = Signature
 
 settings-markdown-bold-links-https-pictures-https = Markdown or HTML.
 
 settings-sign-replies-and-forwards = Sign replies and forwards
+
+settings-signature-in-replies = Signature in replies and forwards
+
+settings-signature-in-replies-caption = Replies written below the quote are always signed at the end
+
+settings-signature-separator = Signature separator
+
+settings-signature-separator-caption = Starts the signature with a “-- ” line, so mail apps can tell it from the message
 
 settings-signed-in-with-pinal = Signed in with Pinal
 
@@ -175,9 +213,19 @@ settings-reply-to = Reply-To
 
 settings-this-isnt-a-valid-address-messages = Not a valid address; messages can't be sent until it's fixed.
 
+settings-automatic-cc = Automatic Cc
+
+settings-automatic-bcc = Automatic Bcc
+
+settings-added-to-each-message-written-from = Put in each new message from this address, where they can be taken out
+
+settings-these-arent-valid-addresses-automatic = Not valid addresses (up to 20, separated by commas); none are added until it's fixed.
+
 settings-ask-for-read-receipts = Ask for read receipts
 
 settings-ask-for-delivery-receipts = Ask for delivery receipts
+
+settings-receipts-each-message = What new messages ask for: each message can ask otherwise, from the composer’s More menu.
 
 settings-report-delivery = Report delivery
 
@@ -402,3 +450,4 @@ settings-send-pictures-at = Send pictures at
 settings-send-pictures-at-caption = Photos larger than this are made smaller as they’re sent, without where they were taken. Each message can choose otherwise.
 
 settings-large-attachments = Large attachments
+settings-backup-sync = Backup & Sync

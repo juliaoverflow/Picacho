@@ -1,12 +1,14 @@
 //! Calendar and Contacts as views of their own beside the mail (from the
 //! sidebar on desktop and from Mailboxes on phones), the calendar's Day and
-//! Week hour-by-hour time grids and Month grid beside its agenda, and a full
-//! custom repeat rule editor for Daily, Weekly, Monthly and Yearly events.
+//! Week hour-by-hour time grids, its Multi-week and Month grids and Year of
+//! months beside its agenda, events dragged to another time or day (or
+//! their end dragged) on desktops, and a full custom repeat rule editor for
+//! Daily, Weekly, Monthly and Yearly events.
 use super::*;
 use chrono::{Datelike, Duration as Days, Local, NaiveDate, TimeZone, Timelike};
 
 /// Height of one hour in the Day and Week time grids, in logical pixels.
-const HOUR_HEIGHT: f32 = 52.;
+pub(super) const HOUR_HEIGHT: f32 = 52.;
 /// Width of the left hour-label gutter in the Day and Week time grids.
 const GUTTER_WIDTH: f32 = 52.;
 /// Minimum visual height of a timed event block so short events stay readable.
@@ -15,6 +17,10 @@ const MIN_EVENT_HEIGHT: f32 = 22.;
 const GRID_VIEWPORT_HEIGHT: f32 = 560.;
 /// A day's column in a phone's Week view, which scrolls sideways.
 const PHONE_DAY_WIDTH: f32 = 96.;
+/// How many weeks the Multi-week view shows.
+const MULTI_WEEKS: usize = 4;
+/// What a dragged event's times snap to, in seconds.
+const SNAP: i64 = 15 * 60;
 
 /// A view in place of the message list and reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +30,8 @@ pub(super) enum AppView {
     Tasks,
     /// The attachment browser (`attachments.rs`).
     Attachments,
+    /// Local Folders, mail kept on this computer (`local_folders.rs`).
+    LocalFolders,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,7 +40,172 @@ pub(super) enum CalendarView {
     Agenda,
     Day,
     Week,
+    /// Several weeks (`MULTI_WEEKS`) from the anchor's, a week a step.
+    MultiWeek,
     Month,
+    /// The anchor's year, its twelve months.
+    Year,
+}
+
+/// The days a view shows: its first and how many. The agenda's is the
+/// anchor alone (it lists what's coming up instead), the year's every day
+/// of the year.
+pub(super) fn period(view: CalendarView, anchor: NaiveDate) -> (NaiveDate, usize) {
+    let week_of = |d: NaiveDate| d - Days::days(d.weekday().num_days_from_monday() as i64);
+    match view {
+        CalendarView::Day | CalendarView::Agenda => (anchor, 1),
+        CalendarView::Week => (week_of(anchor), 7),
+        CalendarView::MultiWeek => (week_of(anchor), 7 * MULTI_WEEKS),
+        CalendarView::Month => (week_of(anchor.with_day(1).unwrap_or(anchor)), 42),
+        CalendarView::Year => {
+            let first = NaiveDate::from_ymd_opt(anchor.year(), 1, 1).unwrap_or(anchor);
+            let next = NaiveDate::from_ymd_opt(anchor.year() + 1, 1, 1).unwrap_or(anchor);
+            (first, (next - first).num_days().max(1) as usize)
+        }
+    }
+}
+
+/// An event being dragged in the calendar: on the time grid to another
+/// time (or, `resize`, its end to another), onto another day's cell in the
+/// grids of days.
+#[derive(Clone)]
+pub(super) struct EventDrag {
+    /// Which drag this is: the grid's preview (`GridDrag`) is of one.
+    key: u64,
+    uid: String,
+    occurrence: Option<i64>,
+    start: i64,
+    end: i64,
+    all_day: bool,
+    resize: bool,
+    /// The day it was taken from (its cell's, or its column's).
+    from_day: NaiveDate,
+    /// When the top of its block on the time grid is: its start, or the
+    /// column's midnight for one that started the day before.
+    top: i64,
+    /// Where in its block it was taken, below its top (pixels): set as the
+    /// drag starts.
+    grab: Rc<std::cell::Cell<f32>>,
+    label: String,
+}
+
+/// Each `EventDrag` made while drawing gets a key of its own.
+static DRAG_KEYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Where the event being dragged on the time grid would go, as the pointer
+/// is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct GridDrag {
+    key: u64,
+    uid: String,
+    occurrence: Option<i64>,
+    label: String,
+    day: NaiveDate,
+    pub(super) start: i64,
+    pub(super) end: i64,
+}
+
+/// An event dropped somewhere else, shown there until it is saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Moving {
+    uid: String,
+    occurrence: Option<i64>,
+    start: i64,
+    end: i64,
+}
+
+/// What follows the pointer while an event is dragged between days (on
+/// the time grid the event's place in the grid shows it instead).
+pub(super) struct EventDragPreview {
+    label: SharedString,
+    c: Colors,
+    offset: Point<Pixels>,
+    shown: bool,
+}
+impl Render for EventDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let c = self.c;
+        if !self.shown {
+            return div();
+        }
+        div()
+            .pl(px((f32::from(self.offset.x) - 12.).max(0.)))
+            .pt(px((f32::from(self.offset.y) - 10.).max(0.)))
+            .child(
+                div()
+                    .h(px(26.))
+                    .max_w(px(240.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(radius_sm()))
+                    .bg(rgb(c.raised))
+                    .border_1()
+                    .border_color(rgb(c.accent))
+                    .shadow_md()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.text))
+                    .child(icon_el("calendar", 13., c.accent))
+                    .child(div().min_w_0().truncate().child(self.label.clone())),
+            )
+    }
+}
+
+/// `ts` moved by `days` whole days of the local calendar, keeping its
+/// time of day (across a daylight saving change too). All-day events'
+/// midnights (UTC) move by whole days of 24 hours.
+fn shift_days(ts: i64, days: i64, all_day: bool) -> i64 {
+    if all_day {
+        return ts + days * 86_400;
+    }
+    Local
+        .timestamp_opt(ts, 0)
+        .single()
+        .and_then(|t| {
+            Local
+                .from_local_datetime(&(t.naive_local() + Days::days(days)))
+                .earliest()
+        })
+        .map_or(ts + days * 86_400, |t| t.timestamp())
+}
+
+/// The day `e` is drawn from in a grid of days: its start's (local, or
+/// its date for an all-day event).
+fn start_day(e: &crate::sync::ical::Event) -> Option<NaiveDate> {
+    if e.all_day {
+        chrono::DateTime::from_timestamp(e.start, 0).map(|t| t.date_naive())
+    } else {
+        Local
+            .timestamp_opt(e.start, 0)
+            .single()
+            .map(|t| t.date_naive())
+    }
+}
+
+/// The time at `y` pixels down day `day`'s column of the time grid.
+fn time_at(day: NaiveDate, y: f32) -> i64 {
+    let from = day_start(day);
+    let span = (day_start(day + Days::days(1)) - from).max(1) as f32;
+    from + ((y / (24. * HOUR_HEIGHT)).clamp(0., 1.) * span) as i64
+}
+
+/// `ts` to the nearest `SNAP`.
+fn snapped(ts: i64) -> i64 {
+    (ts + SNAP / 2).div_euclid(SNAP) * SNAP
+}
+
+/// Where dragging `d` with the pointer at `y` pixels down `day`'s column
+/// puts it: moved so the place it was taken stays under the pointer, or
+/// (resizing) ending at the pointer, at least `SNAP` after its start.
+fn dragged_to(d: &EventDrag, day: NaiveDate, y: f32) -> (i64, i64) {
+    let at = time_at(day, y);
+    if d.resize {
+        return (d.start, snapped(at).max(d.start + SNAP));
+    }
+    let grabbed = d.top + (d.grab.get() / HOUR_HEIGHT * 3600.) as i64;
+    let start = snapped(d.start + (at - grabbed));
+    (start, start + (d.end - d.start))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -197,7 +370,7 @@ pub(super) enum Ends {
 }
 
 /// The days of the week, Monday first: their RFC 5545 codes and short names.
-fn weekday_names() -> [(&'static str, &'static str); 7] {
+pub(super) fn weekday_names() -> [(&'static str, &'static str); 7] {
     [
         ("MO", t!("calendar-views-mon")),
         ("TU", t!("calendar-views-tue")),
@@ -237,6 +410,18 @@ pub(super) enum CalAction {
     Today,
     /// Shows this day (from the month grid).
     OpenDay(NaiveDate),
+    /// Shows this day's month (from the year).
+    OpenMonth(NaiveDate),
+    /// Prints the period shown.
+    Print,
+    /// Moves an event (its UID, and the repeat's original start for one
+    /// repeat of a repeating event) to start and end at these times.
+    MoveEvent {
+        uid: String,
+        occurrence: Option<i64>,
+        start: i64,
+        end: i64,
+    },
     /// Shows the view's settings (Calendar's or Contacts') in place of
     /// the view, or hides them.
     Manage(bool),
@@ -304,6 +489,10 @@ pub(super) struct CalViews {
     pub(super) hidden: std::collections::BTreeSet<String>,
     /// The address book Contacts lists alone (source, href), if one.
     pub(super) contacts_book: Option<(String, String)>,
+    /// Where the event dragged on the time grid would go.
+    pub(super) drag: Option<GridDrag>,
+    /// An event dropped elsewhere, until it is saved there.
+    pub(super) moving: Option<Moving>,
 }
 impl CalViews {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
@@ -331,6 +520,8 @@ impl CalViews {
             grid_scrolled: false,
             hidden: Default::default(),
             contacts_book: None,
+            drag: None,
+            moving: None,
         }
     }
 
@@ -680,7 +871,7 @@ pub(super) fn custom_rule(spec: &CustomRuleSpec) -> String {
 }
 
 /// Local midnight of `day`, in Unix seconds.
-fn day_start(day: NaiveDate) -> i64 {
+pub(super) fn day_start(day: NaiveDate) -> i64 {
     Local
         .from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap_or_default())
         .earliest()
@@ -689,7 +880,7 @@ fn day_start(day: NaiveDate) -> i64 {
 }
 
 /// Whether `e` falls on `day` (local time; all-day events by their date).
-fn on_day(e: &crate::sync::ical::Event, day: NaiveDate) -> bool {
+pub(super) fn on_day(e: &crate::sync::ical::Event, day: NaiveDate) -> bool {
     if e.all_day {
         let start = chrono::DateTime::from_timestamp(e.start, 0).map(|t| t.date_naive());
         let end =
@@ -700,7 +891,7 @@ fn on_day(e: &crate::sync::ical::Event, day: NaiveDate) -> bool {
     e.start < to && e.end.max(e.start + 1) > from
 }
 
-fn time_of(ts: i64) -> String {
+pub(super) fn time_of(ts: i64) -> String {
     Local
         .timestamp_opt(ts, 0)
         .single()
@@ -922,11 +1113,14 @@ impl MailApp {
     pub(super) fn cal_action(&mut self, action: CalAction, w: &mut Window, cx: &mut Context<Self>) {
         let step = |view: CalendarView, d: NaiveDate, by: i64| match view {
             CalendarView::Day | CalendarView::Agenda => d + Days::days(by),
-            CalendarView::Week => d + Days::days(7 * by),
+            CalendarView::Week | CalendarView::MultiWeek => d + Days::days(7 * by),
             CalendarView::Month => {
                 let months = d.year() * 12 + d.month0() as i32 + by as i32;
                 NaiveDate::from_ymd_opt(months.div_euclid(12), months.rem_euclid(12) as u32 + 1, 1)
                     .unwrap_or(d)
+            }
+            CalendarView::Year => {
+                NaiveDate::from_ymd_opt(d.year() + by as i32, d.month(), 1).unwrap_or(d)
             }
         };
         match action {
@@ -944,6 +1138,9 @@ impl MailApp {
                 }
                 if view == AppView::Attachments {
                     self.load_library(cx);
+                }
+                if view == AppView::LocalFolders {
+                    self.load_local(cx);
                 }
             }
             CalAction::Close => {
@@ -984,6 +1181,17 @@ impl MailApp {
                 }
                 self.cal.view = CalendarView::Day;
             }
+            CalAction::OpenMonth(d) => {
+                self.cal.anchor = d;
+                self.cal.view = CalendarView::Month;
+            }
+            CalAction::Print => self.print_calendar(w, cx),
+            CalAction::MoveEvent {
+                uid,
+                occurrence,
+                start,
+                end,
+            } => self.move_event(uid, occurrence, start, end, cx),
             CalAction::Custom(open) => {
                 if open && !self.cal.custom_open {
                     self.populate_custom_repeat(w, cx);
@@ -1084,7 +1292,7 @@ impl MailApp {
                 .h(px(28.))
                 .flex()
                 .items_center()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .cursor_pointer()
                 .text_size(c.ts(12.))
                 .border_1()
@@ -1193,7 +1401,7 @@ impl MailApp {
         div()
             .id("custom-repeat-form")
             .p_3()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .border_1()
             .border_color(rgb(c.border))
             .flex()
@@ -1295,33 +1503,80 @@ impl MailApp {
         if view == CalendarView::Agenda {
             return None;
         }
+        if view == CalendarView::Year {
+            return Some(self.year_grid(cx));
+        }
         let anchor = self.cal.anchor;
-        let (from, days): (NaiveDate, usize) = match view {
-            CalendarView::Day | CalendarView::Agenda => (anchor, 1),
-            CalendarView::Week => (
-                anchor - Days::days(anchor.weekday().num_days_from_monday() as i64),
-                7,
-            ),
-            CalendarView::Month => {
-                let first = anchor.with_day(1).unwrap_or(anchor);
-                (
-                    first - Days::days(first.weekday().num_days_from_monday() as i64),
-                    42,
-                )
-            }
-        };
-        let events = self.workspace_agenda(
+        let (from, days) = period(view, anchor);
+        let mut events = self.workspace_agenda(
             day_start(from) - 86_400,
             day_start(from + Days::days(days as i64)) + 86_400,
         );
+        // One dropped elsewhere shows there while it is saved.
+        if let Some(m) = &self.cal.moving {
+            for e in events
+                .iter_mut()
+                .filter(|e| e.uid == m.uid && e.recurrence_id == m.occurrence)
+            {
+                e.start = m.start;
+                e.end = m.end;
+            }
+        }
         // Each in its calendar's colour.
         let event_colors = self.event_colors();
         let color_of =
             |e: &crate::sync::ical::Event| event_colors.get(&e.uid).copied().unwrap_or(c.accent);
+        // What can be dragged elsewhere: with a mouse, events of calendars
+        // that can be written to, other than invitations from others.
+        let phone = self.mobile.on;
+        let writable: HashSet<String> = self
+            .backend
+            .calendar_list()
+            .into_iter()
+            .filter(|cal| cal.writable)
+            .map(|cal| cal.href)
+            .collect();
+        let calendar_of = self.backend.event_calendars();
+        let movable = |e: &crate::sync::ical::Event| {
+            !phone
+                && !e.cancelled
+                && calendar_of
+                    .get(&e.uid)
+                    .is_some_and(|href| writable.contains(href))
+                && (e.organizer.is_none() || self.organizer_account(e).is_some())
+        };
+        let drag_of = |e: &crate::sync::ical::Event, from_day: NaiveDate, resize: bool| EventDrag {
+            key: DRAG_KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            uid: e.uid.clone(),
+            occurrence: e.recurrence_id,
+            start: e.start,
+            end: e.end.max(e.start),
+            all_day: e.all_day,
+            resize,
+            from_day,
+            top: e.start.max(day_start(from_day)),
+            grab: Rc::new(std::cell::Cell::new(0.)),
+            label: e.summary.clone(),
+        };
+        // The pointer's preview: a chip between days, nothing on the time
+        // grid (where the event's new place shows instead).
+        let preview = move |shown: bool| {
+            move |d: &EventDrag, offset: Point<Pixels>, _: &mut Window, cx: &mut App| {
+                d.grab.set(f32::from(offset.y));
+                cx.new(|_| EventDragPreview {
+                    label: d.label.clone().into(),
+                    c,
+                    offset,
+                    shown,
+                })
+            }
+        };
+        let dragging = cx.has_active_drag();
+        let grid_drag = self.cal.drag.as_ref().filter(|_| dragging);
         let now = Local::now();
         let today = now.date_naive();
         let now_y = (now.hour() as f32 + now.minute() as f32 / 60.) * HOUR_HEIGHT;
-        let chip = |e: &crate::sync::ical::Event, i: String| {
+        let chip = |e: &crate::sync::ical::Event, i: String, day: NaiveDate| {
             let color = color_of(e);
             let uid = e.uid.clone();
             let occurrence = e.recurrence_id;
@@ -1330,10 +1585,10 @@ impl MailApp {
             } else {
                 format!("{} {}", time_of(e.start), e.summary)
             };
-            div()
+            let chip = div()
                 .id(SharedString::from(i))
                 .px_1()
-                .rounded(px(RADIUS_XS))
+                .rounded(px(radius_xs()))
                 .bg(rgb(c.soft))
                 .border_l_2()
                 .border_color(rgb(color))
@@ -1344,16 +1599,33 @@ impl MailApp {
                 .child(label)
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.handle(Action::EditEvent(uid.clone(), occurrence), w, cx)
-                }))
+                }));
+            if movable(e) {
+                chip.on_drag(drag_of(e, day, false), preview(true))
+            } else {
+                chip
+            }
+        };
+        // A day's cell takes an event dropped on it, moved by as many days.
+        let day_target = |cell: Stateful<Div>, day: NaiveDate| {
+            if phone {
+                return cell;
+            }
+            cell.drag_over::<EventDrag>(move |s, _, _, _| s.bg(rgb(c.soft)))
+                .on_drop(
+                    cx.listener(move |this, d: &EventDrag, w, cx| this.drop_on_day(d, day, w, cx)),
+                )
         };
         let grid = match view {
-            CalendarView::Month => {
+            CalendarView::Month | CalendarView::MultiWeek => {
+                let month = view == CalendarView::Month;
+                let (cell_h, shown) = if month { (96., 3) } else { (124., 4) };
                 let mut grid = div()
                     .flex()
                     .flex_col()
                     .border_1()
                     .border_color(rgb(c.border))
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .overflow_hidden();
                 let mut names = div().flex().bg(rgb(c.bg));
                 for (_, n) in weekday_names() {
@@ -1364,26 +1636,26 @@ impl MailApp {
                             .px_2()
                             .py_1()
                             // Over a phone's centered day numbers.
-                            .when(self.mobile.on, |d| d.px_0().text_center().truncate())
+                            .when(phone, |d| d.px_0().text_center().truncate())
                             .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(n),
                     );
                 }
                 grid = grid.child(names);
-                for week in 0..6 {
+                for week in 0..days / 7 {
                     let mut row = div().flex().border_t_1().border_color(rgb(c.border));
                     for wd in 0..7 {
                         let day = from + Days::days((week * 7 + wd) as i64);
-                        let inside = day.month() == anchor.month();
+                        let inside = !month || day.month() == anchor.month();
                         let todays: Vec<&crate::sync::ical::Event> =
                             events.iter().filter(|e| on_day(e, day)).collect();
-                        let more = todays.len().saturating_sub(3);
+                        let more = todays.len().saturating_sub(shown);
                         // A phone's month is seven narrow columns: each day
                         // is its number (today's circled) over a dot for
                         // each event, up to three; tapping it opens the day
                         // with its events, as a click on a cell does.
-                        if self.mobile.on {
+                        if phone {
                             let spoken = if todays.is_empty() {
                                 day.local(t!("dates-long-date"))
                             } else {
@@ -1449,11 +1721,18 @@ impl MailApp {
                             );
                             continue;
                         }
+                        // Several weeks name the month where one starts.
+                        let number = if !month && (day.day() == 1 || week + wd == 0) {
+                            day.local(t!("dates-month-day"))
+                        } else {
+                            day.day().to_string()
+                        };
                         let mut cell = div()
                             .id(SharedString::from(format!("month-{day}")))
+                            .debug_selector(move || format!("month-{day}"))
                             .flex_1()
                             .min_w_0()
-                            .h(px(96.))
+                            .h(px(cell_h))
                             .p_1()
                             .flex()
                             .flex_col()
@@ -1482,10 +1761,10 @@ impl MailApp {
                                     } else {
                                         c.muted
                                     }))
-                                    .child(day.day().to_string()),
+                                    .child(number),
                             );
-                        for (k, e) in todays.iter().take(3).enumerate() {
-                            cell = cell.child(chip(e, format!("month-event-{day}-{k}")));
+                        for (k, e) in todays.iter().take(shown).enumerate() {
+                            cell = cell.child(chip(e, format!("month-event-{day}-{k}"), day));
                         }
                         if more > 0 {
                             cell = cell.child(
@@ -1495,7 +1774,7 @@ impl MailApp {
                                     .child(t!("calendar-views-more", more = more)),
                             );
                         }
-                        row = row.child(cell);
+                        row = row.child(day_target(cell, day));
                     }
                     grid = grid.child(row);
                 }
@@ -1541,7 +1820,10 @@ impl MailApp {
                     );
                 }
 
-                let all_day_row = has_all_day.then(|| {
+                // The all-day strip; with a mouse always there, to drop an
+                // event on a day (and so the grid doesn't move as a drag
+                // starts).
+                let all_day_row = (has_all_day || !phone).then(|| {
                     let mut row = div()
                         .flex()
                         .border_b_1()
@@ -1560,8 +1842,10 @@ impl MailApp {
                     for (i, all_day) in all_day_by_day.iter().enumerate() {
                         let day = day_list[i];
                         let mut cell = div()
+                            .id(SharedString::from(format!("allday-cell-{day}")))
                             .flex_1()
                             .min_w_0()
+                            .min_h(px(24.))
                             .p_1()
                             .flex()
                             .flex_col()
@@ -1569,9 +1853,9 @@ impl MailApp {
                             .border_l_1()
                             .border_color(rgb(c.border));
                         for (k, e) in all_day.iter().enumerate() {
-                            cell = cell.child(chip(e, format!("allday-{day}-{k}")));
+                            cell = cell.child(chip(e, format!("allday-{day}-{k}"), day));
                         }
-                        row = row.child(cell);
+                        row = row.child(day_target(cell, day));
                     }
                     row
                 });
@@ -1607,12 +1891,63 @@ impl MailApp {
                     let placed = layout_day_events(&todays, day);
                     let mut col = div()
                         .id(SharedString::from(format!("time-col-{day}")))
+                        .debug_selector(move || format!("time-col-{day}"))
                         .flex_1()
                         .min_w_0()
                         .h(px(total_h))
                         .relative()
                         .border_l_1()
                         .border_color(rgb(c.border));
+                    if !phone {
+                        // Where the event dragged would go, as the pointer
+                        // moves over the column; saved there when dropped.
+                        col = col
+                            .on_drag_move(cx.listener(
+                                move |this, e: &DragMoveEvent<EventDrag>, _, cx| {
+                                    if !e.bounds.contains(&e.event.position) {
+                                        return;
+                                    }
+                                    let d = e.drag(cx).clone();
+                                    if d.all_day {
+                                        return;
+                                    }
+                                    let y = f32::from(e.event.position.y - e.bounds.top());
+                                    let (start, end) = dragged_to(&d, day, y);
+                                    let next = GridDrag {
+                                        key: d.key,
+                                        uid: d.uid.clone(),
+                                        occurrence: d.occurrence,
+                                        label: d.label.clone(),
+                                        day,
+                                        start,
+                                        end,
+                                    };
+                                    if this.cal.drag.as_ref() != Some(&next) {
+                                        this.cal.drag = Some(next);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .on_drop(cx.listener(move |this, d: &EventDrag, w, cx| {
+                                let to = this.cal.drag.take().filter(|g| g.key == d.key);
+                                if d.all_day {
+                                    return this.drop_on_day(d, day, w, cx);
+                                }
+                                match to {
+                                    Some(g) if (g.start, g.end) != (d.start, d.end) => this.handle(
+                                        Action::Calendar(CalAction::MoveEvent {
+                                            uid: d.uid.clone(),
+                                            occurrence: d.occurrence,
+                                            start: g.start,
+                                            end: g.end,
+                                        }),
+                                        w,
+                                        cx,
+                                    ),
+                                    _ => cx.notify(),
+                                }
+                            }));
+                    }
 
                     // Hour gridlines (0..24) across the column.
                     for hour in 0..24u32 {
@@ -1627,6 +1962,7 @@ impl MailApp {
                         );
                     }
 
+                    let column_end = day_start(day + Days::days(1));
                     // Positioned timed events, placed side-by-side when overlapping.
                     for (k, p) in placed.iter().enumerate() {
                         let e = p.event;
@@ -1636,51 +1972,117 @@ impl MailApp {
                         let left_frac = p.col as f32 / p.cols as f32;
                         let width_frac = 1. / p.cols as f32;
                         let tall = p.height >= 36.;
+                        let can_move = movable(e);
+                        let mut block = div()
+                            .id(SharedString::from(format!("grid-event-{day}-{k}")))
+                            .debug_selector(move || format!("grid-event-{day}-{k}"))
+                            .absolute()
+                            .top(px(p.top + 1.))
+                            .h(px((p.height - 2.).max(18.)))
+                            .left(relative(left_frac))
+                            .w(relative(width_frac))
+                            .px(px(2.))
+                            .child(
+                                div()
+                                    .size_full()
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .rounded(px(radius_xs()))
+                                    .bg(rgb(c.soft))
+                                    .border_l_2()
+                                    .border_color(rgb(color_of(e)))
+                                    .overflow_hidden()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(c.border)))
+                                    .child(
+                                        div()
+                                            .text_size(c.ts(11.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .truncate()
+                                            .child(e.summary.clone()),
+                                    )
+                                    .when(tall, |d| {
+                                        d.child(
+                                            div()
+                                                .text_size(c.ts(10.))
+                                                .text_color(rgb(c.muted))
+                                                .truncate()
+                                                .child(if e.location.is_empty() {
+                                                    when
+                                                } else {
+                                                    format!("{when} · {}", e.location)
+                                                }),
+                                        )
+                                    }),
+                            )
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.handle(Action::EditEvent(uid.clone(), occurrence), w, cx)
+                            }));
+                        if can_move {
+                            let value = drag_of(e, day, false);
+                            // Where it was, dimmed while it's dragged.
+                            let this_one = grid_drag
+                                .is_some_and(|g| g.uid == e.uid && g.occurrence == e.recurrence_id);
+                            block = block
+                                .when(this_one, |d| d.opacity(0.35))
+                                .on_drag(value, preview(false));
+                            // Its end, dragged to make it longer or shorter,
+                            // in the column it ends in.
+                            if e.end <= column_end {
+                                block = block.child(
+                                    div()
+                                        .id(SharedString::from(format!("grid-resize-{day}-{k}")))
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(6.))
+                                        .cursor(CursorStyle::ResizeUpDown)
+                                        .on_drag(drag_of(e, day, true), preview(false)),
+                                );
+                            }
+                        }
+                        col = col.child(block);
+                    }
+
+                    // The event dragged, where it would go.
+                    if let Some(g) = grid_drag.filter(|g| g.day == day) {
+                        let from = day_start(day);
+                        let span = (column_end - from).max(1) as f32;
+                        let day_px = 24. * HOUR_HEIGHT;
+                        let top = ((g.start.max(from) - from) as f32 / span * day_px).max(0.);
+                        let bottom =
+                            ((g.end.min(column_end) - from) as f32 / span * day_px).min(day_px);
+                        let label = g.label.clone();
                         col = col.child(
                             div()
-                                .id(SharedString::from(format!("grid-event-{day}-{k}")))
+                                .id("grid-drag-ghost")
+                                .debug_selector(|| "grid-drag-ghost".into())
                                 .absolute()
-                                .top(px(p.top + 1.))
-                                .h(px((p.height - 2.).max(18.)))
-                                .left(relative(left_frac))
-                                .w(relative(width_frac))
-                                .px(px(2.))
+                                .top(px(top + 1.))
+                                .h(px((bottom - top - 2.).max(MIN_EVENT_HEIGHT)))
+                                .left(px(2.))
+                                .right(px(2.))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(radius_xs()))
+                                .bg(rgb(c.raised))
+                                .border_2()
+                                .border_color(rgb(c.accent))
+                                .shadow_md()
+                                .overflow_hidden()
                                 .child(
                                     div()
-                                        .size_full()
-                                        .px(px(6.))
-                                        .py(px(2.))
-                                        .rounded(px(RADIUS_XS))
-                                        .bg(rgb(c.soft))
-                                        .border_l_2()
-                                        .border_color(rgb(color_of(e)))
-                                        .overflow_hidden()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(rgb(c.border)))
-                                        .child(
-                                            div()
-                                                .text_size(c.ts(11.))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .truncate()
-                                                .child(e.summary.clone()),
-                                        )
-                                        .when(tall, |d| {
-                                            d.child(
-                                                div()
-                                                    .text_size(c.ts(10.))
-                                                    .text_color(rgb(c.muted))
-                                                    .truncate()
-                                                    .child(if e.location.is_empty() {
-                                                        when
-                                                    } else {
-                                                        format!("{when} · {}", e.location)
-                                                    }),
-                                            )
-                                        }),
+                                        .text_size(c.ts(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(label),
                                 )
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    this.handle(Action::EditEvent(uid.clone(), occurrence), w, cx)
-                                })),
+                                .child(
+                                    div().text_size(c.ts(10.)).text_color(rgb(c.accent)).child(
+                                        format!("{} – {}", time_of(g.start), time_of(g.end)),
+                                    ),
+                                ),
                         );
                     }
 
@@ -1714,7 +2116,6 @@ impl MailApp {
                 // around it can be scrolled; and a week keeps columns wide
                 // enough to read, scrolling sideways, rather than seven of
                 // a phone's width.
-                let phone = self.mobile.on;
                 let grid_h = if phone {
                     (self.window_height.get() - 300.).clamp(280., GRID_VIEWPORT_HEIGHT)
                 } else {
@@ -1727,7 +2128,7 @@ impl MailApp {
                     .flex_col()
                     .border_1()
                     .border_color(rgb(c.border))
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .overflow_hidden()
                     .when(phone && days > 1, |d| {
                         d.min_w(px(GUTTER_WIDTH + days as f32 * PHONE_DAY_WIDTH))
@@ -1758,42 +2159,307 @@ impl MailApp {
         Some(grid)
     }
 
+    /// The year: its twelve months, each day with events marked (more
+    /// strongly the more it has); a day opens it, a month's name the month.
+    fn year_grid(&self, cx: &Context<Self>) -> AnyElement {
+        let c = self.colors();
+        let phone = self.mobile.on;
+        let (first, days) = period(CalendarView::Year, self.cal.anchor);
+        let today = Local::now().date_naive();
+        let mut busy: HashMap<NaiveDate, usize> = HashMap::new();
+        for e in self.workspace_agenda(day_start(first), day_start(first + Days::days(days as i64)))
+        {
+            let (Some(from), last) = (
+                start_day(&e),
+                if e.all_day {
+                    chrono::DateTime::from_timestamp(e.end.max(e.start + 1) - 1, 0)
+                        .map(|t| t.date_naive())
+                } else {
+                    Local
+                        .timestamp_opt(e.end.max(e.start + 1) - 1, 0)
+                        .single()
+                        .map(|t| t.date_naive())
+                },
+            ) else {
+                continue;
+            };
+            let last = last.unwrap_or(from).min(from + Days::days(366));
+            let mut day = from.max(first);
+            while day <= last {
+                *busy.entry(day).or_default() += 1;
+                day += Days::days(1);
+            }
+        }
+        let names = weekday_names();
+        let mut months = div()
+            .id("calendar-year")
+            .debug_selector(|| "calendar-year".into())
+            .flex()
+            .flex_wrap()
+            .gap_4();
+        for m in 1..=12u32 {
+            let Some(start) = NaiveDate::from_ymd_opt(first.year(), m, 1) else {
+                continue;
+            };
+            let lead = start.weekday().num_days_from_monday() as i64;
+            let mut table = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().flex().children(names.iter().map(|(_, n)| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_center()
+                        .truncate()
+                        .text_size(c.ts(9.5))
+                        .text_color(rgb(c.muted))
+                        .child(n.chars().take(2).collect::<String>())
+                })));
+            for week in 0..6i64 {
+                let mut row = div().flex();
+                for wd in 0..7i64 {
+                    let day = start + Days::days(week * 7 + wd - lead);
+                    if day.month() != m {
+                        row = row.child(div().flex_1().h(px(24.)));
+                        continue;
+                    }
+                    let count = busy.get(&day).copied().unwrap_or(0);
+                    let spoken = if count == 0 {
+                        day.local(t!("dates-long-date"))
+                    } else {
+                        t!(
+                            "calendar-views-day-with-events",
+                            day = day.local(t!("dates-long-date")),
+                            count = count
+                        )
+                    };
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!("year-{day}")))
+                            .debug_selector(move || format!("year-{day}"))
+                            .role(Role::Button)
+                            .aria_label(spoken)
+                            .flex_1()
+                            .h(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(c.soft)))
+                            .rounded_full()
+                            .text_size(c.ts(11.))
+                            .when(count > 0 && day != today, |d| {
+                                d.font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(c.accent))
+                                    .bg(rgba((c.accent << 8) | if count > 2 { 0x40 } else { 0x1f }))
+                            })
+                            .when(day == today, |d| {
+                                d.bg(rgb(c.accent))
+                                    .text_color(rgb(c.on_accent))
+                                    .font_weight(FontWeight::BOLD)
+                            })
+                            .child(day.day().to_string())
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.handle(Action::Calendar(CalAction::OpenDay(day)), w, cx)
+                            })),
+                    );
+                }
+                table = table.child(row);
+            }
+            months = months.child(
+                div()
+                    .when(!phone, |d| d.w(px(244.)))
+                    .when(phone, |d| d.w(relative(0.46)))
+                    .flex_shrink_0()
+                    .p_2()
+                    .rounded(px(radius_md()))
+                    .border_1()
+                    .border_color(rgb(c.border))
+                    .bg(rgb(c.raised))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("year-month-{m}")))
+                            .debug_selector(move || format!("year-month-{m}"))
+                            .role(Role::Button)
+                            .px_1()
+                            .text_size(c.ts(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(
+                                if today.year() == first.year() && today.month() == m {
+                                    c.accent
+                                } else {
+                                    c.text
+                                },
+                            ))
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child(start.local(t!("dates-month-year")))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.handle(Action::Calendar(CalAction::OpenMonth(start)), w, cx)
+                            })),
+                    )
+                    .child(table),
+            );
+        }
+        months.into_any_element()
+    }
+
+    /// The period the calendar shows, as its toolbar names it.
+    fn period_title(&self) -> String {
+        let anchor = self.cal.anchor;
+        let span = |from: NaiveDate, days: i64| {
+            format!(
+                "{} – {}",
+                from.local(t!("dates-month-day")),
+                (from + Days::days(days - 1)).local(t!("dates-month-day-year"))
+            )
+        };
+        match self.cal.view {
+            CalendarView::Agenda => t!("calendar-coming-up").to_owned(),
+            CalendarView::Month => anchor.local(t!("dates-month-year")),
+            CalendarView::Week | CalendarView::MultiWeek => {
+                let (from, days) = period(self.cal.view, anchor);
+                span(from, days as i64)
+            }
+            CalendarView::Day => anchor.local(t!("dates-long-date")),
+            CalendarView::Year => anchor.year().to_string(),
+        }
+    }
+
+    /// An event dropped on another day: moved there by as many days,
+    /// keeping its time.
+    fn drop_on_day(
+        &mut self,
+        d: &EventDrag,
+        day: NaiveDate,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cal.drag = None;
+        let days = (day - d.from_day).num_days();
+        if days == 0 {
+            cx.notify();
+            return;
+        }
+        self.handle(
+            Action::Calendar(CalAction::MoveEvent {
+                uid: d.uid.clone(),
+                occurrence: d.occurrence,
+                start: shift_days(d.start, days, d.all_day),
+                end: shift_days(d.end, days, d.all_day),
+            }),
+            w,
+            cx,
+        );
+    }
+
+    /// Saves an event dragged to another time or day (one repeat of a
+    /// repeating event alone), showing it there meanwhile; the guests of
+    /// one you organize are sent the new time.
+    fn move_event(
+        &mut self,
+        uid: String,
+        occurrence: Option<i64>,
+        start: i64,
+        end: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(stored) = self.backend.stored_event(&uid) else {
+            return;
+        };
+        let organizer = (!stored.event.attendees.is_empty())
+            .then(|| self.organizer_account(&stored.event))
+            .flatten();
+        self.cal.moving = Some(Moving {
+            uid: uid.clone(),
+            occurrence,
+            start,
+            end,
+        });
+        self.task(
+            cx,
+            move |b| {
+                let saved = b.move_event(&uid, occurrence, start, end)?;
+                Ok(match organizer {
+                    Some(a) => b.send_invitations(&a, &saved.event.uid)?,
+                    None => 0,
+                })
+            },
+            |this, told, cx| {
+                this.cal.moving = None;
+                match told {
+                    Ok(0) => this.notice(t!("calendar-views-event-moved"), false, cx),
+                    Ok(n) => {
+                        this.notice(t!("calendar-views-event-moved-and-told", n = n), false, cx)
+                    }
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Prints the period the calendar shows (the agenda: what's coming up)
+    /// through the system's print dialog.
+    fn print_calendar(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let view = self.cal.view;
+        let (from, days) = period(view, self.cal.anchor);
+        let events = if view == CalendarView::Agenda {
+            let now = chrono::Utc::now().timestamp();
+            self.workspace_agenda(now, now + 366 * 86_400)
+                .into_iter()
+                .take(200)
+                .collect()
+        } else {
+            self.workspace_agenda(
+                day_start(from) - 86_400,
+                day_start(from + Days::days(days as i64)) + 86_400,
+            )
+        };
+        let html = super::calendar_print::calendar_html(
+            view,
+            from,
+            days,
+            self.cal.anchor,
+            Local::now().date_naive(),
+            &events,
+            &self.event_colors(),
+        );
+        self.print_document(self.period_title(), html, w, cx);
+    }
+
     /// The calendar's toolbar: the period shown with buttons to step
     /// through it, the views, the calendar's settings and a new event.
     pub(super) fn calendar_toolbar(&self, can_add: bool, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let act = |a: CalAction| Action::Calendar(a);
         let view = self.cal.view;
-        let anchor = self.cal.anchor;
         let phone = self.mobile.on;
-        let title = match view {
-            CalendarView::Agenda => t!("calendar-coming-up").to_owned(),
-            CalendarView::Month => anchor.local(t!("dates-month-year")),
-            CalendarView::Week => {
-                let from = anchor - Days::days(anchor.weekday().num_days_from_monday() as i64);
-                format!(
-                    "{} – {}",
-                    from.local(t!("dates-month-day")),
-                    (from + Days::days(6)).local(t!("dates-month-day-year"))
-                )
-            }
-            CalendarView::Day => anchor.local(t!("dates-long-date")),
-        };
+        let title = self.period_title();
+        // Several weeks are a grid too narrow to read on a phone.
+        let views = [
+            (t!("calendar-views-agenda"), CalendarView::Agenda),
+            (t!("calendar-views-day"), CalendarView::Day),
+            (t!("calendar-views-week"), CalendarView::Week),
+            (t!("calendar-views-multi-week"), CalendarView::MultiWeek),
+            (t!("calendar-views-month"), CalendarView::Month),
+            (t!("calendar-views-year"), CalendarView::Year),
+        ];
         let switcher = div()
-            .when(!phone, |d| d.w(px(340.)))
+            .when(!phone, |d| d.w(px(500.)))
             .when(phone, |d| d.w_full())
             .child(
                 self.segmented(
                     "calendar-view",
-                    [
-                        (t!("calendar-views-agenda"), CalendarView::Agenda),
-                        (t!("calendar-views-day"), CalendarView::Day),
-                        (t!("calendar-views-week"), CalendarView::Week),
-                        (t!("calendar-views-month"), CalendarView::Month),
-                    ]
-                    .into_iter()
-                    .map(|(label, v)| (label.to_owned(), act(CalAction::View(v)), view == v))
-                    .collect(),
+                    views
+                        .into_iter()
+                        .filter(|(_, v)| !phone || *v != CalendarView::MultiWeek)
+                        .map(|(label, v)| (label.to_owned(), act(CalAction::View(v)), view == v))
+                        .collect(),
                     cx,
                 ),
             );
@@ -1805,7 +2471,7 @@ impl MailApp {
                 .items_center()
                 .p(px(2.))
                 .gap(px(2.))
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -1829,7 +2495,7 @@ impl MailApp {
                         .px_3()
                         .flex()
                         .items_center()
-                        .rounded(px(RADIUS_SM))
+                        .rounded(px(radius_sm()))
                         .cursor_pointer()
                         .text_size(c.ts(12.5))
                         .font_weight(FontWeight::MEDIUM)
@@ -1873,6 +2539,16 @@ impl MailApp {
             )
             .children(stepper)
             .children(inline)
+            // Phones have no printing.
+            .when(!phone, |d| {
+                d.child(self.icon_action(
+                    "calendar-print",
+                    t!("calendar-views-print"),
+                    "print",
+                    act(CalAction::Print),
+                    cx,
+                ))
+            })
             .child(self.icon_action(
                 "calendar-manage",
                 t!("calendar-views-calendar-settings"),
@@ -1930,7 +2606,7 @@ impl MailApp {
                         .flex_col()
                         .items_center()
                         .gap_3()
-                        .rounded(px(RADIUS_LG))
+                        .rounded(px(radius_lg()))
                         .border_1()
                         .border_color(rgb(c.border))
                         .child(
@@ -1990,7 +2666,7 @@ impl MailApp {
                 (date, None)
             };
             let mut card = div()
-                .rounded(px(RADIUS_LG))
+                .rounded(px(radius_lg()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -2135,6 +2811,7 @@ impl MailApp {
             AppView::Tasks => (t!("calendar-views-tasks"), self.tasks_page(cx)),
             // A list and a preview of its own, which scroll themselves.
             AppView::Attachments => return self.attachments_page(corners, false, cx),
+            AppView::LocalFolders => return self.local_folders_page(corners, false, cx),
         };
         div()
             .id("app-view")
@@ -2189,7 +2866,8 @@ impl MailApp {
             .into_any_element()
     }
 
-    /// The sidebar's Calendar, Tasks, Contacts and Attachments entries
+    /// The sidebar's Calendar, Tasks, Contacts, Attachments and Local
+    /// Folders entries
     /// (Tasks with how many are due today or overdue).
     pub(super) fn app_view_links(&self, collapsed: bool, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
@@ -2214,7 +2892,7 @@ impl MailApp {
                 .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
                 .h(px(30.))
                 .px_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -2283,6 +2961,12 @@ impl MailApp {
                 t!("attachments-attachments"),
                 "paperclip",
                 AppView::Attachments,
+            ))
+            .child(item(
+                "open-local-folders",
+                t!("local-folders-title"),
+                "hard-drive",
+                AppView::LocalFolders,
             ))
             .into_any_element()
     }
@@ -2409,5 +3093,59 @@ mod tests {
         // `c` is alone -> full width (1 column).
         assert_eq!((placed[2].col, placed[2].cols), (0, 1));
         assert!((placed[2].top - 14. * HOUR_HEIGHT).abs() < 1.);
+    }
+
+    fn local(day: NaiveDate, h: u32, m: u32) -> i64 {
+        Local
+            .from_local_datetime(&day.and_hms_opt(h, m, 0).unwrap())
+            .earliest()
+            .unwrap()
+            .timestamp()
+    }
+
+    #[test]
+    fn dragged_events_keep_their_length_and_snap_to_quarters() {
+        let day = NaiveDate::from_ymd_opt(2027, 3, 10).unwrap();
+        let drag = |resize: bool, grab: f32| EventDrag {
+            key: 1,
+            uid: "e".into(),
+            occurrence: None,
+            start: local(day, 9, 0),
+            end: local(day, 10, 30),
+            all_day: false,
+            resize,
+            from_day: day,
+            top: local(day, 9, 0),
+            grab: Rc::new(std::cell::Cell::new(grab)),
+            label: String::new(),
+        };
+        // Taken half an hour into it, dropped with the pointer at 14:07
+        // the next day: it starts at 13:30 (13:37, snapped), as long.
+        let next = day + Days::days(1);
+        let y = (14. + 7. / 60.) * HOUR_HEIGHT;
+        assert_eq!(
+            dragged_to(&drag(false, HOUR_HEIGHT / 2.), next, y),
+            (local(next, 13, 30), local(next, 15, 0))
+        );
+        // Its end to 12:52, snapped to 12:45; never before a quarter after
+        // its start.
+        let y = (12. + 52. / 60.) * HOUR_HEIGHT;
+        assert_eq!(
+            dragged_to(&drag(true, 0.), day, y),
+            (local(day, 9, 0), local(day, 12, 45))
+        );
+        assert_eq!(
+            dragged_to(&drag(true, 0.), day, 2. * HOUR_HEIGHT),
+            (local(day, 9, 0), local(day, 9, 15))
+        );
+        // Moved by days: the same time of day, all-day events by dates.
+        assert_eq!(
+            shift_days(local(day, 9, 0), 3, false),
+            local(day + Days::days(3), 9, 0)
+        );
+        assert_eq!(
+            shift_days(1_800_000_000, -2, true),
+            1_800_000_000 - 2 * 86_400
+        );
     }
 }

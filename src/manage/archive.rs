@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 /// Messages larger than this are left out of an import.
-const MAX_IMPORT: usize = 40 * 1024 * 1024;
+pub(crate) const MAX_IMPORT: usize = 40 * 1024 * 1024;
 
 /// How an export or import went.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,6 +104,10 @@ pub struct MboxMessage {
     /// When its `From ` line says it arrived (asctime, UTC unless the line
     /// gives a zone), for messages without a usable Date header.
     pub received: Option<i64>,
+    /// Its marks, where the file keeps them apart from the message (a
+    /// Maildir file's name, Apple Mail's property list, a PST's flags);
+    /// otherwise its Status headers say.
+    pub status: Option<MboxStatus>,
 }
 
 /// What mail apps note about a message in mbox's Status and X-Status
@@ -278,6 +282,7 @@ impl Reading {
             each(Some(MboxMessage {
                 raw: message,
                 received: self.received,
+                status: None,
             }))?;
         }
         Ok(())
@@ -439,6 +444,65 @@ fn is_mbox(path: &Path) -> Result<bool> {
     Ok(read == 5 && &start == b"From ")
 }
 
+/// Where each message read from files goes (`None` for one left out).
+pub(crate) type AddMessage<'a> = dyn FnMut(Option<MboxMessage>) -> Result<()> + 'a;
+/// What hands messages to an import: called once with where each goes.
+pub(crate) type Feed<'a> = dyn FnMut(&mut AddMessage<'_>) -> Result<()> + 'a;
+
+/// Hands each message in the file or folder `path` to `add`: an mbox file,
+/// one message (`.eml`, Outlook's `.msg`, Apple Mail's `.emlx`), a
+/// Maildir folder (`cur` and `new`), or an Apple Mail mailbox folder
+/// (`.mbox` with `.emlx` files inside). Returns how many files were left
+/// out unread for their size.
+pub(crate) fn read_mail_path(
+    path: &Path,
+    add: &mut dyn FnMut(Option<MboxMessage>) -> Result<()>,
+) -> Result<usize> {
+    if path.is_dir() {
+        return if super::mail_files::is_maildir(path) {
+            super::mail_files::read_maildir(path, MAX_IMPORT, add)
+        } else {
+            super::mail_files::read_emlx_folder(path, MAX_IMPORT, add)
+        };
+    }
+    if is_mbox(path)? {
+        read_mbox(std::fs::File::open(path)?, add)?;
+        return Ok(0);
+    }
+    // Not read at all when it is larger than an import may be.
+    if std::fs::metadata(path)?.len() > MAX_IMPORT as u64 + 64 * 1024 {
+        return Ok(1);
+    }
+    let raw = std::fs::read(path)?;
+    let ext = |e: &str| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
+    if ext("emlx") || super::mail_files::is_emlx(&raw) {
+        match super::mail_files::parse_emlx(&raw) {
+            Some((raw, status)) => add(Some(MboxMessage {
+                raw: crlf(&raw),
+                received: None,
+                status: Some(status),
+            }))?,
+            None => add(None)?,
+        }
+        return Ok(0);
+    }
+    let raw = if crate::sync::msg::is_msg(&raw) || ext("msg") {
+        crate::sync::msg::to_eml(&raw)?
+    } else {
+        raw
+    };
+    if raw.len() > MAX_IMPORT {
+        return Ok(1);
+    }
+    // Mail travels with CRLF; files saved elsewhere may use LF.
+    add(Some(MboxMessage {
+        raw: crlf(&raw),
+        received: None,
+        status: None,
+    }))?;
+    Ok(0)
+}
+
 impl Backend {
     /// Writes every message of `mailbox` to `path` as one mbox file, oldest
     /// first. Messages only known by their headers are downloaded first.
@@ -499,14 +563,36 @@ impl Backend {
         Ok(moved)
     }
 
-    /// Adds the messages in `paths` (mbox files, or single `.eml` messages)
-    /// to `mailbox` on the account's server, read.
+    /// Adds the messages in `paths` (mbox files, single `.eml`, `.msg` or
+    /// Apple Mail `.emlx` messages, Maildir folders and Apple Mail mailbox
+    /// folders) to `mailbox` on the account's server, read unless the file
+    /// says otherwise.
     pub fn import_messages(
         &self,
         a: &Account,
         mailbox: &Mailbox,
         paths: &[std::path::PathBuf],
         cancel: &AtomicBool,
+    ) -> Result<Moved> {
+        let mut too_large = 0;
+        let mut moved = self.import_stream(a, mailbox, cancel, &mut |add| {
+            for path in paths {
+                too_large += read_mail_path(path, add)?;
+            }
+            Ok(())
+        })?;
+        moved.skipped += too_large;
+        Ok(moved)
+    }
+
+    /// Adds the messages `feed` hands over (each through the function it is
+    /// given; `None` for one left out) to `mailbox` on the account's server.
+    pub(crate) fn import_stream(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        cancel: &AtomicBool,
+        feed: &mut Feed<'_>,
     ) -> Result<Moved> {
         ensure!(
             !mailbox.folder().is_virtual() && mailbox.folder() != Folder::Drafts,
@@ -572,40 +658,13 @@ impl Backend {
             }
             Ok(())
         };
-        let mut too_large = 0;
-        for path in paths {
-            if is_mbox(path)? {
-                read_mbox(std::fs::File::open(path)?, &mut add)?;
-            } else {
-                // Not read at all when it is larger than an import may be.
-                if std::fs::metadata(path)?.len() > MAX_IMPORT as u64 {
-                    too_large += 1;
-                    continue;
-                }
-                let raw = std::fs::read(path)?;
-                let raw = if crate::sync::msg::is_msg(&raw)
-                    || path
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("msg"))
-                {
-                    crate::sync::msg::to_eml(&raw)?
-                } else {
-                    raw
-                };
-                // Mail travels with CRLF; files saved elsewhere may use LF.
-                add(Some(MboxMessage {
-                    raw: crlf(&raw),
-                    received: None,
-                }))?;
-            }
-        }
+        feed(&mut add)?;
         drop(add);
         flush(&mut batch, &mut moved)?;
-        moved.skipped += too_large;
         Ok(moved)
     }
 
-    fn import_one(&self, a: &Account, mailbox: &Mailbox, item: &Imported) -> Result<()> {
+    pub(super) fn import_one(&self, a: &Account, mailbox: &Mailbox, item: &Imported) -> Result<()> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let raw = &item.raw[..];
@@ -668,7 +727,7 @@ impl Backend {
     /// The source of `m` to hand to another account or a draft: Pinal
     /// Mail's own encryption opened, as exports are, since nothing else
     /// can read it; any other message exactly as delivered.
-    fn portable(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+    pub(super) fn portable(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
         let raw = self.original(a, m)?;
         if a.service != Service::Pinal {
             return Ok(raw);
@@ -733,18 +792,28 @@ impl Backend {
         {
             return Err(e);
         }
-        if !added.is_empty() {
-            if from.provider == Provider::Gmail {
-                let (trash, elsewhere): (Vec<Mail>, Vec<Mail>) = added
-                    .into_iter()
-                    .partition(|m| matches!(m.folder, Folder::Trash | Folder::Junk));
-                self.change_many(from, &elsewhere, Change::Move(Folder::Trash))?;
-                self.delete_forever(from, &trash)?;
-            } else {
-                self.delete_forever(from, &added)?;
-            }
-        }
+        self.remove_copied(from, added)?;
         Ok(moved)
+    }
+
+    /// Removes messages of `from` once copies of them are kept elsewhere
+    /// (another account, Local Folders): deleted for good, or on Gmail
+    /// (which deletes only from Trash) moved to its Trash.
+    pub(super) fn remove_copied(&self, from: &Account, copied: Vec<Mail>) -> Result<()> {
+        if copied.is_empty() {
+            return Ok(());
+        }
+        if from.provider == Provider::Gmail {
+            let (trash, elsewhere): (Vec<Mail>, Vec<Mail>) = copied
+                .into_iter()
+                .partition(|m| matches!(m.folder, Folder::Trash | Folder::Junk));
+            if !elsewhere.is_empty() {
+                self.change_many(from, &elsewhere, Change::Move(Folder::Trash))?;
+            }
+            self.delete_forever(from, &trash)
+        } else {
+            self.delete_forever(from, &copied)
+        }
     }
 
     /// Starts a new draft in account `to` from each of `mails` (of account
@@ -832,7 +901,7 @@ impl Backend {
 }
 
 /// A message to import, with the marks its mbox file gave it.
-struct Imported {
+pub(super) struct Imported {
     raw: Vec<u8>,
     status: MboxStatus,
     /// When it arrived, from its `From ` line, for an APPEND date where
@@ -842,7 +911,7 @@ struct Imported {
 impl From<MboxMessage> for Imported {
     fn from(m: MboxMessage) -> Self {
         Self {
-            status: MboxStatus::of(&m.raw),
+            status: m.status.unwrap_or_else(|| MboxStatus::of(&m.raw)),
             raw: m.raw,
             received: m.received,
         }
@@ -850,7 +919,7 @@ impl From<MboxMessage> for Imported {
 }
 impl Imported {
     /// A message moving from another account, with its marks there.
-    fn of_mail(m: &Mail, raw: Vec<u8>, star: bool) -> Self {
+    pub(super) fn of_mail(m: &Mail, raw: Vec<u8>, star: bool) -> Self {
         Self {
             raw,
             status: MboxStatus {
@@ -910,7 +979,7 @@ const BATCH_MESSAGES: usize = 50;
 const BATCH_BYTES: usize = 4 * 1024 * 1024;
 
 /// `raw` with every bare LF made CRLF.
-fn crlf(raw: &[u8]) -> Vec<u8> {
+pub(crate) fn crlf(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() + raw.len() / 40);
     let mut previous = 0u8;
     for &b in raw {
@@ -1146,6 +1215,7 @@ mod tests {
             Imported::from(MboxMessage {
                 raw: format!("{headers}Subject: x\r\n\r\nx\r\n").into_bytes(),
                 received: None,
+                status: None,
             })
         };
         assert_eq!(item("").flags(), [Flag::Seen], "no Status: read, as before");

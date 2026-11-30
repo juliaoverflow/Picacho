@@ -421,6 +421,8 @@ pub fn start(
         return Ok(());
     }
     let config = firebase().with_context(|| t!("sync-proton-push-this-copy-of-picacho-has-no"))?;
+    // Firebase's and Proton's connections are their own, around Tor.
+    crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
     let runtime = super::proton::runtime();
     let _entered = runtime.enter();
     // Made (and kept) before anything registers, so the device key is the

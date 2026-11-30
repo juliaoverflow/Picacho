@@ -522,6 +522,7 @@ impl Login {
         verifying: &dyn Fn(),
     ) -> Result<Self> {
         block_on(async {
+            crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
             let client = ApiClient::new(config).explained()?;
             let mut hv = None;
             let mut checks = 0;
@@ -767,6 +768,10 @@ pub struct Events {
 
 /// Ends a saved session at Proton (removing the account here).
 pub fn sign_out(saved: &Saved) {
+    // Not through Tor: the session is only forgotten here.
+    if crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton).is_err() {
+        return;
+    }
     block_on(async {
         if let Ok(client) = ApiClient::new(config()) {
             client.set_tokens(saved.tokens()).await;
@@ -851,6 +856,7 @@ impl Session {
             })?;
         let renewed = Arc::new(Mutex::new(None));
         let ctx = block_on(async {
+            crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
             let client = ApiClient::new(config()).explained()?;
             client.set_tokens(saved.tokens()).await;
             let slot = renewed.clone();

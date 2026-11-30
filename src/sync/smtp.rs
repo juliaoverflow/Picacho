@@ -17,9 +17,88 @@ pub(crate) const DEFAULT_LIMIT: usize = crate::sync::transport::MAX_MESSAGE;
 pub(crate) const DRAFT_HEADER: &str = "X-Picacho-Draft";
 /// Marks a draft written in Markdown, whose text part is its source.
 pub(crate) const FORMAT_HEADER: &str = "X-Picacho-Format";
+/// A draft's choices that the message itself doesn't show (read and
+/// delivery receipts chosen for it, which of its headers are the sender's
+/// own, the language its spelling is checked in), so another device opens
+/// it as it was left.
+pub(crate) const OPTIONS_HEADER: &str = "X-Picacho-Options";
+
+/// A draft's `OPTIONS_HEADER`: `read-receipt=yes; delivery-receipt=no;
+/// headers=X-A, X-B; spelling=en_GB`, only what was chosen.
+fn draft_options(d: &Draft, headers: &[crate::manage::custom_headers::CustomHeader]) -> String {
+    let yes = |on: bool| if on { "yes" } else { "no" };
+    let mut parts = Vec::new();
+    if let Some(on) = d.read_receipt {
+        parts.push(format!("read-receipt={}", yes(on)));
+    }
+    if let Some(on) = d.delivery_receipt {
+        parts.push(format!("delivery-receipt={}", yes(on)));
+    }
+    if !headers.is_empty() {
+        let names: Vec<&str> = headers.iter().map(|h| h.name.as_str()).collect();
+        parts.push(format!("headers={}", names.join(", ")));
+    }
+    // Only a language tag (letters, digits, `_`, `-`) goes in the header.
+    if crate::manage::spelling::valid_tag(&d.spell_language) {
+        parts.push(format!("spelling={}", d.spell_language));
+    }
+    parts.join("; ")
+}
+
+/// The spelling language a draft's `OPTIONS_HEADER` names, if one that
+/// reads as a language tag; empty otherwise.
+pub(crate) fn read_draft_spelling(value: &str) -> String {
+    value
+        .split(';')
+        .filter_map(|part| part.split_once('='))
+        .find(|(key, _)| key.trim().eq_ignore_ascii_case("spelling"))
+        .map(|(_, tag)| tag.trim())
+        .filter(|tag| crate::manage::spelling::valid_tag(tag))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// What a draft's `OPTIONS_HEADER` says: its read and delivery receipt
+/// choices and the names of its own headers. Anything else is ignored.
+pub(crate) fn read_draft_options(value: &str) -> (Option<bool>, Option<bool>, Vec<String>) {
+    let (mut read, mut delivery, mut names) = (None, None, Vec::new());
+    for part in value.split(';') {
+        let Some((key, v)) = part.split_once('=') else {
+            continue;
+        };
+        let v = v.trim();
+        let choice = match v.to_ascii_lowercase().as_str() {
+            "yes" => Some(true),
+            "no" => Some(false),
+            _ => None,
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "read-receipt" => read = choice,
+            "delivery-receipt" => delivery = choice,
+            "headers" => {
+                names = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .take(crate::manage::custom_headers::MAX_HEADERS)
+                    .map(str::to_owned)
+                    .collect()
+            }
+            _ => {}
+        }
+    }
+    (read, delivery, names)
+}
 
 fn raw_header(name: &'static str, value: String) -> header::HeaderValue {
     header::HeaderValue::new(header::HeaderName::new_from_ascii_str(name), value)
+}
+/// One of the sender's own headers (checked by `custom_headers`): the
+/// value is encoded (RFC 2047) and folded as lettre does for any header.
+fn custom_header(h: &crate::manage::custom_headers::CustomHeader) -> Result<header::HeaderValue> {
+    let name = header::HeaderName::new_from_ascii(h.name.clone())
+        .map_err(|_| anyhow::anyhow!(t!("manage-custom-headers-name-invalid", name = h.name)))?;
+    Ok(header::HeaderValue::new(name, h.value.clone()))
 }
 /// Whom a draft is from: one of the mailbox's other addresses (unless
 /// sent as an alias), else the account, with the name to show.
@@ -124,10 +203,13 @@ pub(crate) fn build_to(
             )?)
             .raw_header(raw_header(DRAFT_HEADER, d.id.clone()));
         if d.formatted {
-            // How the draft is read back: its HTML part, or (as Picacho
+            // How the draft is read back: its HTML part (as written by
+            // hand, or as the formatted editor wrote it), or (as Picacho
             // wrote them before) its text as Markdown.
             let format = if d.html.is_empty() {
                 "markdown"
+            } else if d.html_source {
+                "html-source"
             } else {
                 "html"
             };
@@ -167,7 +249,24 @@ pub(crate) fn build_to(
     {
         builder = builder.reply_to(Mailbox::new(name, address.parse()?));
     }
-    if a.read_receipts && !draft {
+    // The sender's own headers. A draft's copy keeps those that pass the
+    // checks (and says which they are); a message sent must pass them all.
+    let own_headers = if draft {
+        crate::manage::custom_headers::kept(d.headers.iter().cloned())
+    } else {
+        crate::manage::custom_headers::check(&d.headers)?;
+        d.headers.clone()
+    };
+    for h in &own_headers {
+        builder = builder.raw_header(custom_header(h)?);
+    }
+    if draft {
+        let options = draft_options(d, &own_headers);
+        if !options.is_empty() {
+            builder = builder.raw_header(raw_header(OPTIONS_HEADER, options));
+        }
+    }
+    if d.asks_read_receipt(a) && !draft {
         // RFC 8098: the recipient's app may offer to say it was read.
         builder = builder.raw_header(raw_header(
             "Disposition-Notification-To",
@@ -193,6 +292,14 @@ pub(crate) fn build_to(
             .raw_header(raw_header("Importance", i.into()))
             .raw_header(raw_header("X-Priority", x.into()));
     }
+    // Sent by a rule on its own (RFC 3834 §5): only its registered values.
+    if !draft && matches!(d.auto_submitted.as_str(), "auto-replied" | "auto-generated") {
+        builder = builder.raw_header(raw_header("Auto-Submitted", d.auto_submitted.clone()));
+        if d.auto_submitted == "auto-replied" {
+            // Exchange's own: no out-of-office or other automatic answer to it.
+            builder = builder.raw_header(raw_header("X-Auto-Response-Suppress", "All".into()));
+        }
+    }
     if !d.reply_id.is_empty() {
         // Both come from the message replied to, written by its sender:
         // kept to one line so they can't add headers of their own.
@@ -212,6 +319,8 @@ pub(crate) fn build_to(
     // Drafts keeps its source, which is how it's read back (FORMAT_HEADER).
     // The formatted composer's HTML: its text version is the body.
     let rich = d.formatted && !d.html.is_empty();
+    // HTML written by hand (Edit HTML) goes as written.
+    let source = rich && d.html_source;
     let text_body = if rich {
         d.body.clone()
     } else if !draft && d.formatted && !file_images(&d.body).is_empty() {
@@ -229,7 +338,10 @@ pub(crate) fn build_to(
     };
     // Pictures placed in a formatted body (`![…](file:<attachment name>)`)
     // go beside its HTML, named by Content-ID (RFC 2387, RFC 2392).
-    let inline = if rich {
+    let inline = if source {
+        let names = crate::manage::richtext::html::source_file_images(&d.html);
+        inline_images_named(names, &d.attachments, &from_address(a, d)?)
+    } else if rich {
         let names = crate::manage::richtext::html::parse(&d.html, true).file_images();
         inline_images_named(names, &d.attachments, &from_address(a, d)?)
     } else if d.formatted {
@@ -238,7 +350,9 @@ pub(crate) fn build_to(
         InlineImages::default()
     };
     let html = || {
-        SinglePart::html(if rich {
+        SinglePart::html(if source {
+            source_html_body(&d.html, &inline)
+        } else if rich {
             rich_html_body(&d.html, &inline)
         } else {
             html_body_signed(&d.body, &d.signature_html, &inline)
@@ -1263,9 +1377,20 @@ fn open(
     secret: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<(Session<native_tls::TlsStream<Wire>>, ServerLimits)> {
-    let socket = crate::sync::transport::tcp(&endpoint.host, endpoint.port)?;
+    let socket = crate::sync::transport::tcp(
+        crate::sync::proxy::Service::Smtp,
+        &endpoint.host,
+        endpoint.port,
+    )?;
     let mut session = if endpoint.implicit_tls {
-        let stream = tls.connect(&endpoint.host, socket).map_err(|e| {
+        let stream = crate::sync::trust::connect(
+            tls,
+            &endpoint.host,
+            endpoint.port,
+            crate::sync::trust::Upgrade::None,
+            socket,
+        )
+        .map_err(|e| {
             anyhow::anyhow!(t!(
                 "sync-smtp-tls-with-failed",
                 host = endpoint.host,
@@ -1321,15 +1446,20 @@ fn open(
                 host = endpoint.host
             )
         );
-        let stream = tls
-            .connect(&endpoint.host, plain.reader.into_inner())
-            .map_err(|e| {
-                anyhow::anyhow!(t!(
-                    "sync-smtp-tls-with-failed",
-                    host = endpoint.host,
-                    error = e.to_string()
-                ))
-            })?;
+        let stream = crate::sync::trust::connect(
+            tls,
+            &endpoint.host,
+            endpoint.port,
+            crate::sync::trust::Upgrade::Smtp,
+            plain.reader.into_inner(),
+        )
+        .map_err(|e| {
+            anyhow::anyhow!(t!(
+                "sync-smtp-tls-with-failed",
+                host = endpoint.host,
+                error = e.to_string()
+            ))
+        })?;
         Session::new(stream)
     };
     let limits = session.ehlo()?;
@@ -1597,7 +1727,7 @@ pub(crate) fn deliver_bytes(
     } else if !bytes.is_ascii() && limits.eight_bit {
         mail.push_str(" BODY=8BITMIME");
     }
-    let receipts = a.delivery_receipts && limits.dsn;
+    let receipts = d.asks_delivery_receipt(a) && limits.dsn;
     // RFC 3885: with receipts, the message is tracked where the server
     // keeps tracking data; its ENVID is then unique (§3.2: `local@host`).
     let tracking = (receipts && limits.mtrk).then(|| tracking_secret(&d.id, &from));
@@ -1791,7 +1921,7 @@ pub(crate) fn deliver_bytes(
     let _ = session.command("QUIT");
     Ok(Delivered {
         raw: bytes,
-        receipts_unsupported: a.delivery_receipts && !limits.dsn,
+        receipts_unsupported: d.asks_delivery_receipt(a) && !limits.dsn,
         tracking: tracking
             .map(|(envid, secret)| Tracking {
                 envid,
@@ -2534,26 +2664,11 @@ fn html_body_signed(markdown: &str, signature_html: &str, inline: &InlineImages)
                 .map(placeholder)
         })
     };
-    let signed = (!signature_html.trim().is_empty())
-        .then(|| {
-            let block = format!(
-                "{}{}",
-                crate::manage::composing::DELIMITER,
-                crate::manage::composing::signature_text(signature_html)
-            );
-            let at = markdown
-                .match_indices(&block)
-                .map(|(i, _)| i)
-                .find(|&i| i == 0 || markdown[..i].ends_with('\n'))?;
-            let after = &markdown[at + block.len()..];
-            // The whole text, to its line's end.
-            (after.is_empty() || after.starts_with('\n')).then_some((at, after))
-        })
-        .flatten();
-    let mut html = match signed {
-        Some((at, after)) => html_document(&format!(
-            "{}<div class=\"picacho-signature\">-- <br>{}</div>{}",
+    let mut html = match signed_at(markdown, signature_html) {
+        Some((at, after, delimited)) => html_document(&format!(
+            "{}<div class=\"picacho-signature\">{}{}</div>{}",
             html_content(&rewrite(&markdown[..at])),
+            if delimited { "-- <br>" } else { "" },
             safe_signature_html(signature_html),
             html_content(&rewrite(after)),
         )),
@@ -2583,6 +2698,23 @@ fn rich_html_body(html: &str, inline: &InlineImages) -> String {
         })
     });
     html_document(&content)
+}
+/// Hand-written HTML (Edit HTML) as sent: as written, each `file:`
+/// picture shown from its part by `cid:` or, not among them, replaced by
+/// its alt text, so no local file name goes out; without scripts, frames
+/// or event handlers (`richtext::html::rewrite_source`).
+fn source_html_body(html: &str, inline: &InlineImages) -> String {
+    use crate::manage::richtext::html::{SourceImage, file_image_name, rewrite_source};
+    rewrite_source(html, true, &|src| match file_image_name(src) {
+        None => SourceImage::Keep,
+        Some(name) => inline
+            .images
+            .iter()
+            .find(|i| i.name == name)
+            .map_or(SourceImage::Alt, |i| {
+                SourceImage::Src(format!("cid:{}", i.content_id))
+            }),
+    })
 }
 /// `markdown` with each `file:` image either pointed at what `resolve`
 /// gives for its name, or replaced by its alt text where it gives nothing:
@@ -2673,6 +2805,31 @@ fn html_document(content: &str) -> String {
 font-size:14px;line-height:1.5\">{content}</div></body></html>"
     )
 }
+/// Where a Markdown body has an HTML signature's text unchanged, whole
+/// lines of its own: after its `-- ` line, or (the separator off) after a
+/// blank line or at the start. Where it starts (its `-- ` line, if it has
+/// one), the text after it, and whether it has the line.
+fn signed_at<'a>(markdown: &'a str, signature_html: &str) -> Option<(usize, &'a str, bool)> {
+    if signature_html.trim().is_empty() {
+        return None;
+    }
+    let text = crate::manage::composing::signature_text(signature_html);
+    let block = format!("{}{text}", crate::manage::composing::DELIMITER);
+    let whole = |at: usize, len: usize| {
+        let after = &markdown[at + len..];
+        (after.is_empty() || after.starts_with('\n')).then_some(after)
+    };
+    let delimited = markdown
+        .match_indices(&block)
+        .map(|(i, _)| i)
+        .filter(|&i| i == 0 || markdown[..i].ends_with('\n'))
+        .find_map(|i| whole(i, block.len()).map(|after| (i, after, true)));
+    delimited.or_else(|| {
+        let at = crate::manage::composing::signature_text_at(markdown, &text)?;
+        whole(at, text.trim().len()).map(|after| (at, after, false))
+    })
+}
+
 /// `html_document`, for the formatted composer's HTML.
 #[cfg(test)]
 pub(crate) fn html_document_for(content: &str) -> String {
@@ -2698,25 +2855,11 @@ pub(crate) fn markdown_fragment(markdown: &str, signature_html: &str) -> String 
             Some(placeholder(i))
         })
     };
-    let signed = (!signature_html.trim().is_empty())
-        .then(|| {
-            let block = format!(
-                "{}{}",
-                crate::manage::composing::DELIMITER,
-                crate::manage::composing::signature_text(signature_html)
-            );
-            let at = markdown
-                .match_indices(&block)
-                .map(|(i, _)| i)
-                .find(|&i| i == 0 || markdown[..i].ends_with('\n'))?;
-            let after = &markdown[at + block.len()..];
-            (after.is_empty() || after.starts_with('\n')).then_some((at, after))
-        })
-        .flatten();
-    let mut html = match signed {
-        Some((at, after)) => format!(
-            "{}<p>--&nbsp;</p><div class=\"picacho-signature\">{}</div>{}",
+    let mut html = match signed_at(markdown, signature_html) {
+        Some((at, after, delimited)) => format!(
+            "{}{}<div class=\"picacho-signature\">{}</div>{}",
             html_content(&rewrite(&markdown[..at])),
+            if delimited { "<p>--&nbsp;</p>" } else { "" },
             safe_signature_html(signature_html),
             html_content(&rewrite(after)),
         ),
@@ -2844,6 +2987,18 @@ mod tests {
         let edited = body.replace("Acme", "Acme Ltd");
         let html = html_body_signed(&edited, sig, &InlineImages::default());
         assert!(!html.contains("<b>Sam Lee</b>") && html.contains("Acme Ltd"));
+        // Without its "-- " line (Settings: separator off), after a blank
+        // line, it goes as its HTML too, without the line.
+        let bare = format!("**Hi**\n\n{text}\n\nOn Monday, Ana wrote:\n> hello");
+        let html = html_body_signed(&bare, sig, &InlineImages::default());
+        assert!(
+            html.contains(
+                "<div class=\"picacho-signature\"><div style=\"color:#336\"><b>Sam Lee</b>"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("-- <br>"));
+        assert_eq!(html.matches("Sam Lee").count(), 1);
         assert_eq!(
             safe_signature_html("<a href=\"javascript:alert(1)\">x</a>"),
             "<a>x</a>"
@@ -3306,6 +3461,177 @@ mod tests {
         Ok(())
     }
 
+    /// A message's custom headers go with it, encoded where they aren't
+    /// ASCII; none can break a line to add a header of its own, or stand
+    /// in for one of Picacho's.
+    #[test]
+    fn custom_headers_go_as_written_and_no_further() -> Result<()> {
+        use crate::manage::custom_headers::CustomHeader;
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        a.name = "Me".into();
+        let header = |name: &str, value: &str| CustomHeader {
+            name: name.into(),
+            value: value.into(),
+        };
+        let d = Draft {
+            to: "ana@example.com".into(),
+            subject: "Hi".into(),
+            body: "Hello".into(),
+            headers: vec![header("X-Ticket", "T-42"), header("X-Note", "Café")],
+            ..Draft::default()
+        };
+        let text = String::from_utf8(build(&a, &d, false)?.formatted())?;
+        let head = text.split("\r\n\r\n").next().unwrap_or_default();
+        assert!(head.contains("\r\nX-Ticket: T-42\r\n"), "{head}");
+        assert!(head.contains("X-Note: =?utf-8?b?"), "{head}");
+        for bad in [
+            header("X-Evil", "a\r\nBcc: spy@example.com"),
+            header("Bcc", "spy@example.com"),
+            header("X-Picacho-Draft", "other"),
+        ] {
+            let d = Draft {
+                headers: vec![bad],
+                ..d.clone()
+            };
+            assert!(build(&a, &d, false).is_err());
+            // A draft's copy leaves out what can't be sent, rather than
+            // failing to be kept.
+            let copy = String::from_utf8(build(&a, &d, true)?.formatted())?;
+            assert!(!copy.contains("spy@"), "{copy}");
+            assert!(!copy.contains("X-Evil"), "{copy}");
+        }
+        Ok(())
+    }
+
+    /// A draft's copy notes what the message doesn't show (its receipts
+    /// and which headers are the sender's own), read back as it was.
+    #[test]
+    fn draft_copies_keep_the_messages_own_options() -> Result<()> {
+        use crate::manage::custom_headers::CustomHeader;
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        a.name = "Me".into();
+        a.read_receipts = true;
+        let d = Draft {
+            id: "d1".into(),
+            subject: "Hi".into(),
+            body: "Hello".into(),
+            read_receipt: Some(false),
+            delivery_receipt: Some(true),
+            headers: vec![CustomHeader {
+                name: "X-Ticket".into(),
+                value: "T-42".into(),
+            }],
+            spell_language: "fr_FR".into(),
+            ..Draft::default()
+        };
+        let copy = String::from_utf8(build(&a, &d, true)?.formatted())?;
+        // Read back as another device would, the header unfolded.
+        let (parsed, _) = mailparse::parse_headers(copy.as_bytes())?;
+        let options = mailparse::MailHeaderMap::get_first_value(parsed.as_slice(), OPTIONS_HEADER)
+            .unwrap_or_default();
+        assert_eq!(
+            read_draft_options(&options),
+            (Some(false), Some(true), vec!["X-Ticket".into()]),
+            "{copy}"
+        );
+        assert_eq!(read_draft_spelling(&options), "fr_FR", "{copy}");
+        assert_eq!(
+            read_draft_spelling("headers=X-A; spelling = fr_FR"),
+            "fr_FR"
+        );
+        assert_eq!(read_draft_spelling("spelling=../x"), "");
+        assert_eq!(read_draft_spelling("read-receipt=no"), "");
+        // A draft asks no one for a receipt.
+        assert!(!copy.contains("Disposition-Notification-To"), "{copy}");
+        assert_eq!(
+            read_draft_options("read-receipt=no; delivery-receipt=yes; headers=X-Ticket, X-B"),
+            (
+                Some(false),
+                Some(true),
+                vec!["X-Ticket".into(), "X-B".into()]
+            )
+        );
+        assert_eq!(read_draft_options(""), (None, None, vec![]));
+        assert_eq!(
+            read_draft_options("read-receipt=maybe; junk; =; headers="),
+            (None, None, vec![])
+        );
+        // Following the account: nothing noted.
+        let plain = Draft {
+            read_receipt: None,
+            delivery_receipt: None,
+            headers: vec![],
+            spell_language: String::new(),
+            ..d
+        };
+        let copy = String::from_utf8(build(&a, &plain, true)?.formatted())?;
+        assert!(!copy.contains("X-Picacho-Options"), "{copy}");
+        Ok(())
+    }
+
+    /// HTML written by hand goes as written, style sheets and all, with
+    /// its pictures from the draft's files by Content-ID; scripts and
+    /// event handlers, and the names of files it doesn't have, don't go.
+    #[test]
+    fn hand_written_html_is_sent_as_written() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("picacho-source-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let picture = dir.join("logo.png");
+        std::fs::write(&picture, b"\x89PNG\r\n\x1a\nnot really")?;
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        a.name = "Me".into();
+        let html = "<style>.big{font-size:30px}</style>\
+<table><tr><td class=\"big\" onclick=\"steal()\">Sale</td></tr></table>\
+<script>alert(1)</script><img src=\"file:logo.png\" alt=\"Logo\">\
+<img src=\"file:secret-plans.png\" alt=\"Plans\"><a href=\"javascript:go()\">x</a>";
+        let d = Draft {
+            to: "ana@example.com".into(),
+            subject: "Hi".into(),
+            body: "Sale".into(),
+            formatted: true,
+            html: html.into(),
+            html_source: true,
+            attachments: vec![picture],
+            ..Draft::default()
+        };
+        let raw = build(&a, &d, false)?.formatted();
+        let parsed = mailparse::parse_mail(&raw)?;
+        let mut html_part = None;
+        let mut picture_part = false;
+        let mut walk = vec![&parsed];
+        while let Some(p) = walk.pop() {
+            if p.ctype.mimetype == "text/html" {
+                html_part = Some(p.get_body()?);
+            }
+            if p.ctype.mimetype == "image/png" {
+                picture_part = true;
+            }
+            walk.extend(p.subparts.iter());
+        }
+        let sent = html_part.expect("an HTML part");
+        assert!(
+            sent.contains("<style>.big{font-size:30px}</style>"),
+            "{sent}"
+        );
+        assert!(sent.contains("<td class=\"big\">Sale</td>"), "{sent}");
+        assert!(sent.contains("src=\"cid:"), "{sent}");
+        assert!(!sent.contains("file:"), "{sent}");
+        assert!(sent.contains("Plans"), "{sent}");
+        assert!(!sent.contains("secret-plans"), "{sent}");
+        for gone in ["<script", "onclick", "javascript:", "alert(1)"] {
+            assert!(!sent.contains(gone), "{gone} in {sent}");
+        }
+        assert!(picture_part);
+        // Its draft copy says so, to be read back as hand-written HTML.
+        let copy = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()).into_owned();
+        assert!(copy.contains("X-Picacho-Format: html-source"), "{copy}");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     /// Sent as one of the account's other addresses: it is in From, its
     /// own Reply-To is used (not the account's), and read receipts come
     /// back to it.
@@ -3323,6 +3649,7 @@ mod tests {
             name: "Shop Desk".into(),
             reply_to: "help@shop.example".into(),
             smtp: None,
+            ..Default::default()
         }];
         let d = Draft {
             to: "ana@example.com".into(),

@@ -1272,34 +1272,186 @@ impl Doc {
         out
     }
 
-    /// The blocks of the signature: after a line that reads just "--".
+    /// The blocks of the signature: the one Picacho put there (its
+    /// `picacho-signature` element, with the "-- " line before it), or
+    /// from a line that reads just "--" (outside quotes) on.
     pub fn signature_range(&self) -> Option<std::ops::Range<usize>> {
-        let start = self
-            .blocks
-            .iter()
-            .position(|b| b.text().trim_end() == "--")?;
+        let delimiter = |b: &Block| {
+            !b.quoted()
+                && b.text()
+                    .lines()
+                    .next()
+                    .is_some_and(|l| l.trim_end() == "--")
+        };
+        let start = match self.blocks.iter().position(|b| b.in_signature()) {
+            Some(i) if i > 0 && delimiter(&self.blocks[i - 1]) => i - 1,
+            Some(i) => i,
+            None => self.blocks.iter().position(|b| delimiter(b))?,
+        };
         // To the quote or forwarded message after it, or the end.
         let end = self.blocks[start + 1..]
             .iter()
-            .position(|b| {
-                let text = b.text();
-                let first = text.lines().next().unwrap_or("");
-                crate::manage::composing::introduces_quote(first)
-                    || crate::manage::composing::starts_forward(first)
-                    || b.path.iter().any(|e| e.is("blockquote"))
-            })
+            .position(|b| b.starts_quote() || b.quoted())
             .map_or(self.blocks.len(), |i| start + 1 + i);
         Some(start..end)
     }
 
+    /// The signature's text in `range` (a `signature_range`), without its
+    /// "-- " line or the blank lines after it.
+    pub fn signature_text(&self, range: std::ops::Range<usize>) -> String {
+        let text = self.blocks[range]
+            .iter()
+            .map(|b| b.text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        // The blank lines before what follows aren't its own.
+        let text = text.trim_end();
+        match text.split_once('\n') {
+            Some((first, rest)) if first.trim_end() == "--" => rest.to_owned(),
+            None if text == "--" => String::new(),
+            _ => text.to_owned(),
+        }
+    }
+
+    /// The blocks holding `signature` (its text, a line a block, as plain
+    /// text becomes a document) outside quotes, after a blank line or the
+    /// start, with the "--" line before them when there is one, and
+    /// whether there is: the one above the quote or forwarded message (a
+    /// forwarded message may hold the same signature), or the last.
+    /// `None` for none, or an empty signature.
+    pub fn signature_lines(&self, signature: &str) -> Option<(std::ops::Range<usize>, bool)> {
+        let lines: Vec<&str> = signature.trim().lines().map(str::trim_end).collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let n = lines.len();
+        let delimiter = |i: usize| self.blocks[i].text().trim_end() == "--";
+        let fits = |&i: &usize| {
+            self.blocks[i..i + n]
+                .iter()
+                .zip(&lines)
+                .all(|(b, l)| !b.quoted() && b.text().trim_end() == *l)
+                && (i == 0 || self.blocks[i - 1].text().trim().is_empty() || delimiter(i - 1))
+        };
+        let found: Vec<usize> = (0..=self.blocks.len().checked_sub(n)?)
+            .filter(fits)
+            .collect();
+        let quote = self.quote_start().unwrap_or(usize::MAX);
+        let start = found
+            .iter()
+            .copied()
+            .find(|&i| i < quote)
+            .or(found.last().copied())?;
+        let delimited = start > 0 && delimiter(start - 1);
+        let from = if delimited { start - 1 } else { start };
+        Some((from..start + n, delimited))
+    }
+
     /// Where a reply's quote or forwarded message starts, if it has one.
     pub fn quote_start(&self) -> Option<usize> {
-        self.blocks.iter().position(|b| {
+        self.blocks.iter().position(|b| b.starts_quote())
+    }
+
+    /// The block the writer writes in: after a reply's quote when the
+    /// document starts with one (written below it), otherwise the first.
+    /// It may be `blocks.len()`, past the end.
+    pub fn writing_block(&self) -> usize {
+        let Some(first) = self.blocks.first() else {
+            return 0;
+        };
+        let text = first.text();
+        let intro = text.lines().next().unwrap_or("");
+        if first.quoted() || !crate::manage::composing::introduces_quote(intro) {
+            return 0;
+        }
+        let quoted = self.blocks[1..].iter().take_while(|b| b.quoted()).count();
+        if quoted == 0 { 0 } else { 1 + quoted }
+    }
+
+    /// The blocks the writer wrote: from `writing_block` to the signature,
+    /// a quote or forwarded message after it, or the end.
+    pub fn written_range(&self) -> std::ops::Range<usize> {
+        let start = self.writing_block().min(self.blocks.len());
+        let signature = self
+            .signature_range()
+            .map(|r| r.start)
+            .filter(|&s| s >= start);
+        let quote = self.blocks[start..]
+            .iter()
+            .position(|b| b.starts_quote() || b.quoted())
+            .map(|i| start + i);
+        let end = [signature, quote]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(self.blocks.len());
+        start..end
+    }
+
+    /// Leaves out the quoted original: a forwarded message (from its header
+    /// on), every reply quote's introduction and every quoted block,
+    /// wherever they are; what was written around them stays. Runs of
+    /// blank lines left behind become one. Whether anything went.
+    pub fn strip_quotes(&mut self) -> bool {
+        let before = self.blocks.len();
+        if let Some(at) = self.blocks.iter().position(|b| {
             let text = b.text();
-            let first = text.lines().next().unwrap_or("");
-            crate::manage::composing::introduces_quote(first)
-                || crate::manage::composing::starts_forward(first)
+            crate::manage::composing::starts_forward(text.lines().next().unwrap_or(""))
+        }) {
+            self.blocks.truncate(at);
+        }
+        let n = self.blocks.len();
+        let mut keep = vec![true; n];
+        for i in 0..n {
+            let b = &self.blocks[i];
+            let text = b.text();
+            let intro =
+                crate::manage::composing::introduces_quote(text.lines().next().unwrap_or(""))
+                    && self.blocks.get(i + 1).is_some_and(|next| next.quoted());
+            if b.quoted() || intro {
+                keep[i] = false;
+            }
+        }
+        let mut kept = 0;
+        let mut out: Vec<Rc<Block>> = Vec::with_capacity(n);
+        for (b, keep) in std::mem::take(&mut self.blocks).into_iter().zip(keep) {
+            if !keep {
+                continue;
+            }
+            kept += 1;
+            let blank = b.is_empty() && !b.is_rule();
+            if blank && out.last().is_none_or(|l| l.is_empty() && !l.is_rule()) {
+                continue;
+            }
+            out.push(b);
+        }
+        while out.last().is_some_and(|l| l.is_empty() && !l.is_rule()) {
+            out.pop();
+        }
+        self.blocks = out;
+        self.ensure_block();
+        kept != before
+    }
+}
+
+impl Block {
+    /// Inside a blockquote: quoted.
+    pub fn quoted(&self) -> bool {
+        self.path.iter().any(|e| e.is("blockquote"))
+    }
+    /// Inside the signature element Picacho puts signatures in.
+    pub fn in_signature(&self) -> bool {
+        self.path.iter().any(|e| {
+            e.attr("class")
+                .is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "picacho-signature"))
         })
+    }
+    /// Its first line introduces a reply's quote or a forwarded message.
+    pub fn starts_quote(&self) -> bool {
+        let text = self.text();
+        let first = text.lines().next().unwrap_or("");
+        crate::manage::composing::introduces_quote(first)
+            || crate::manage::composing::starts_forward(first)
     }
 }
 

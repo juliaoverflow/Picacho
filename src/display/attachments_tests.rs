@@ -545,3 +545,90 @@ fn a_shortcut_opens_the_attachment_browser(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |this, _| assert!(this.app_view.is_none()));
 }
+
+/// The labels of a menu's entries.
+fn entry_labels(entries: Vec<Entry>) -> Vec<String> {
+    entries
+        .into_iter()
+        .filter_map(|e| match e {
+            Entry::Item { label, .. } => Some(label.to_string()),
+            Entry::Separator => None,
+        })
+        .collect()
+}
+
+/// Delete Attachment: offered for received mail with attachments (not
+/// drafts), asked first, naming what goes; then the message is shown
+/// again without it, and the room it freed said.
+#[gpui::test]
+fn deleting_an_attachment_asks_then_shows_the_message_without_it(cx: &mut TestAppContext) {
+    const RAW: &[u8] = b"From: Ana <ana@example.org>\r\nTo: home@example.com\r\nSubject: The plan\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\nMessage-ID: <plan@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nThe plan is attached.\r\n--b\r\nContent-Type: application/pdf; name=plan.pdf\r\nContent-Disposition: attachment; filename=plan.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQKJcfsj6IKUExBTkRBVEFQTEFOREFUQVBMQU5EQVRBUExBTkRBVEFQTEFO\r\n--b\r\nContent-Type: image/png; name=photo.png\r\nContent-Disposition: attachment; filename=photo.png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ\r\n--b--\r\n";
+    let store = super::tests::store();
+    let mut a = Account::new(Provider::Pop3);
+    a.name = "Home".into();
+    a.email = "home@example.com".into();
+    store.save_account(&a).unwrap();
+    let id = format!("{}:pop:u1", a.id);
+    let m = crate::sync::mime::parse_message(RAW, &a, &id, Folder::Inbox, "INBOX", 0).unwrap();
+    assert_eq!(m.attachments().len(), 2);
+    store.save_messages(std::slice::from_ref(&m)).unwrap();
+    store.save_raw(&id, RAW).unwrap();
+    let mut draft = m.clone();
+    draft.id = format!("{}:pop:d1", a.id);
+    draft.folder = Folder::Drafts;
+    store.save_messages(std::slice::from_ref(&draft)).unwrap();
+    let (view, cx) = super::tests::open(store.clone(), cx);
+    view.update(cx, |this, cx| {
+        this.load_generation += 1;
+        this.messages = vec![m.clone(), draft.clone()];
+        this.filter(cx);
+    });
+    view.read_with(cx, |this, _| {
+        let offered = entry_labels(this.mail_entries(&id));
+        assert!(
+            offered.contains(&"Delete Attachments…".to_owned()),
+            "{offered:?}"
+        );
+        assert!(
+            offered.contains(&"Detach Attachments…".to_owned()),
+            "{offered:?}"
+        );
+        let offered = entry_labels(this.mail_entries(&draft.id));
+        assert!(
+            !offered.contains(&"Delete Attachments…".to_owned()),
+            "{offered:?}"
+        );
+    });
+    // Asked first, naming the attachment; nothing changes until confirmed.
+    act(&view, Action::DeleteAttachments(id.clone(), Some(0)), cx);
+    view.read_with(cx, |this, _| match &this.modal {
+        Some(Modal::Confirm(confirm)) => {
+            assert_eq!(confirm.title, "Delete this attachment?");
+            assert!(confirm.body.contains("“plan.pdf”"), "{}", confirm.body);
+            assert!(!confirm.body.contains("photo.png"), "{}", confirm.body);
+        }
+        _ => panic!("not asked"),
+    });
+    assert_eq!(store.raw(&id).unwrap().as_deref(), Some(RAW));
+    act(&view, Action::Confirmed, cx);
+    view.read_with(cx, |this, _| {
+        assert!(!this.error, "{}", this.status);
+        // Smaller than the note left in its place: no room to speak of.
+        assert_eq!(this.status, "Deleted 1 attachment");
+    });
+    let row = store.message(&id).unwrap().expect("kept, rewritten");
+    let names: Vec<&str> = row.attachments().iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["photo.png"]);
+    let raw = store.raw(&id).unwrap().unwrap();
+    assert!(!String::from_utf8_lossy(&raw).contains("JVBERi0x"));
+    // A draft's are changed in the composer: refused, and said why.
+    act(&view, Action::DeleteAttachments(draft.id.clone(), None), cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.modal.is_none());
+        assert!(
+            this.error && this.status.contains("composer"),
+            "{}",
+            this.status
+        );
+    });
+}

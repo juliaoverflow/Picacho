@@ -14,7 +14,7 @@ use std::{
 
 fn mouse(x: f32, y: f32, pressed: bool) -> BlitzPointerEvent {
     BlitzPointerEvent {
-        id: BlitzPointerId::Mouse,
+        id: BlitzPointerId::MOUSE,
         is_primary: true,
         coords: PointerCoords {
             page_x: x,
@@ -424,7 +424,8 @@ fn legacy_presentation_attributes_apply() {
             .unwrap()
             .primary_styles()
             .unwrap()
-            .clone_text_align(),
+            .get_inherited_text()
+            .slow_clone_text_align(),
         style::computed_values::text_align::T::Start,
         "and its cells' text is not"
     );
@@ -453,12 +454,17 @@ fn legacy_presentation_attributes_apply() {
         .unwrap();
     let styles = font.primary_styles().unwrap();
     assert_eq!(
-        styles.get_font().clone_font_size().computed_size().px(),
+        styles
+            .get_font()
+            .slow_clone_font_size()
+            .computed_size()
+            .px(),
         48.,
         "size=7 is xxx-large"
     );
     let color = styles
-        .clone_color()
+        .get_inherited_text()
+        .slow_clone_color()
         .to_color_space(style::color::ColorSpace::Srgb);
     assert_eq!(color.raw_components()[..3], [1., 0., 0.]);
 }
@@ -598,6 +604,8 @@ fn the_emails_own_scrollable_boxes_scroll() {
         .handle_ui_event(UiEvent::PointerMove(mouse(50., 50., false)));
     email.doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
         delta: BlitzWheelDelta::Pixels(0., -60.),
+        phase: Default::default(),
+        source: Default::default(),
         coords: mouse(50., 50., false).coords,
         buttons: MouseEventButtons::None,
         mods: Default::default(),

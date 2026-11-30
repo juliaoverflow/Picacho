@@ -216,6 +216,14 @@ manage-backend-cant-request-delivery-receipts = { $host } can't request delivery
 
 manage-background-its-account-was-removed = Its account was removed.
 
+# src/manage/calendar_files.rs
+
+manage-calendar-files-is-read-only = { $name } is read-only.
+
+manage-calendar-files-too-large = { $path } is too large to be a calendar.
+
+manage-calendar-files-no-events = No events were found in that file.
+
 # src/manage/calendar.rs
 
 manage-calendar-the-calendar-servers-password-is-missing = The calendar server's password is missing. Set it up again.
@@ -365,6 +373,26 @@ manage-composing-at = { $day } at { $time }
 
 manage-composing-later = later
 
+# src/manage/custom_headers.rs
+
+manage-custom-headers-name-missing = A custom header needs a name before its colon.
+
+manage-custom-headers-name-invalid = “{ $name }” isn’t a header name: use letters, digits and dashes, with no spaces.
+
+manage-custom-headers-name-not-x = “{ $name }” isn’t a custom header: custom headers start with “X-”.
+
+manage-custom-headers-name-reserved = “{ $name }” is a header Picacho sets itself.
+
+manage-custom-headers-name-twice = “{ $name }” is there more than once.
+
+manage-custom-headers-value-control = The value of “{ $name }” can’t have line breaks or tabs.
+
+manage-custom-headers-value-too-long = The value of “{ $name }” is longer than { $limit } characters.
+
+manage-custom-headers-too-many = A message can have at most { $limit } custom headers.
+
+manage-custom-headers-line-without-colon = “{ $line }” needs a colon between the header’s name and its value.
+
 # src/manage/connection.rs
 
 manage-connection-this-connection-cant-send-messages-that = This connection can't send messages that way.
@@ -419,6 +447,8 @@ manage-contacts-is-too-large-to-be-an = { $path } is too large to be an address 
 
 manage-contacts-no-contacts-were-found-in-that = No contacts were found in that file.
 
+manage-contacts-merge-choose-two-or-more = Choose two or more contacts to merge.
+
 # src/manage/crl_files.rs
 
 manage-crl-files-that-isnt-a-certificate-revocation-list = That isn't a certificate revocation list (.crl or .pem).
@@ -465,6 +495,34 @@ manage-dav-accounts-this-accounts-provider-doesnt-offer-contacts = This account'
 
 manage-dav-accounts-this-accounts-address-has-no-domain = This account's address has no domain to find a server by.
 
+# src/manage/detach.rs: Delete and Detach Attachment
+
+manage-detach-this-message-has-no-attachments = This message has no attachments.
+
+manage-detach-drafts-attachments-are-changed-in-the = A draft's attachments are changed in the composer. Open the draft to remove them.
+
+manage-detach-this-message-is-too-large-to = This message is too large (over 200 MB) for Picacho to rewrite without its attachments.
+
+manage-detach-attachments-cant-be-removed-from-encrypted = Attachments can't be removed from an encrypted message: they're sealed inside its encryption, and taking them out would mean keeping the message decrypted.
+
+manage-detach-choose-a-folder-for-several-attachments = Choose a folder to detach several attachments into.
+
+manage-detach-the-folder-isnt-there = The folder chosen isn't there any more. Choose another.
+
+manage-detach-couldnt-save-nothing-was-removed = “{ $name }” couldn't be saved, so nothing was removed from the message.
+
+manage-detach-remove-attachments = remove attachments
+
+manage-detach-the-server-kept-the-original-message = The server kept the original message instead of the copy without attachments, so nothing was removed.
+
+manage-detach-the-copy-without-attachments-was-added = The copy without attachments was added, but the original couldn't be removed: both are on the server now. Delete the original yourself.
+
+manage-detach-the-original-message-was-put-back = The copy without attachments couldn't be added; the original message was put back as it was.
+
+manage-detach-the-original-couldnt-be-put-back = The copy without attachments couldn't be added, and the original couldn't be put back. It's still in this computer's copy of the message, if it was downloaded: save its attachments from there.
+
+manage-detach-this-message-isnt-from-this-account = This message isn't from this account. Check the account again and try again.
+
 # src/manage/extras.rs
 
 manage-extras-the-sender-didnt-ask-for-a = The sender didn't ask for a read receipt.
@@ -476,8 +534,11 @@ manage-extras-message-belongs-to-another-account = Message belongs to another ac
 manage-extras-this-account-has-no-domain = This account's address has no domain.
 
 manage-extras-this-message-is-too-large-to = This message is too large to forward whole. Forward it inline, with its attachments.
+manage-extras-this-message-couldnt-be-decrypted-to = This message couldn't be decrypted, so it can't be edited as a new message.
 
 manage-extras-this-mail-service-doesnt-offer-server = This mail service doesn't offer server filters (ManageSieve).
+
+manage-extras-this-server-runs-no-sieve-scripts = This account's filters aren't Sieve scripts, so they can't be written by hand.
 
 manage-extras-only-imap-mailboxes-have-access-lists = Only IMAP mailboxes have access lists here.
 
@@ -656,6 +717,10 @@ manage-model-enter-a-valid-email-address = Enter a valid email address.
 manage-model-enter-a-name-without-line-breaks = Enter a name without line breaks.
 
 manage-model-enter-a-valid-reply-to-address = Enter a valid Reply-To address.
+
+manage-model-enter-valid-automatic-cc-addresses = Enter up to 20 valid automatic Cc addresses, separated by commas.
+
+manage-model-enter-valid-automatic-bcc-addresses = Enter up to 20 valid automatic Bcc addresses, separated by commas.
 
 manage-model-enter-a-valid-outgoing-server-hostname = Enter a valid outgoing server hostname.
 
@@ -1359,6 +1424,40 @@ manage-organize-add-an-action = Add an action to the rule
 
 manage-organize-a-rule-moves-mail-once = A rule can move mail to one place only
 
+# A rule's action. $to: the addresses it forwards to
+manage-organize-forward-to = Forward to { $to }
+
+# A rule's action: sent on unchanged. $to: the addresses
+manage-organize-redirect-to = Redirect to { $to }
+
+# A rule's action. $template: a template's name (Settings → Composing)
+manage-organize-auto-reply = Reply with “{ $template }”
+
+manage-organize-copy-to = Copy to “{ $folder }”
+
+manage-organize-delete-forever = Delete permanently
+
+# $sound: the sound's name
+manage-organize-play-sound = Play “{ $sound }”
+
+# $command: the command, shortened when long
+manage-organize-run-command = Run “{ $command }”
+
+manage-organize-choose-a-template = Choose the template to reply with
+
+manage-organize-commands-arent-run-here = Rules can't run commands on this device
+
+manage-organize-the-command-isnt-valid = The command isn't complete: check its quotes
+
+manage-organize-type-valid-addresses = Type the addresses to send to, separated by commas
+
+manage-organize-too-many-addresses = A rule sends to 10 addresses at most
+
+manage-organize-not-after-sending = After sending, a rule can't reply, use Spam or Don't notify, or look at categories
+
+# A rule applied to mail just sent
+manage-organize-rule-sent = After sending, when { $conditions } → { $actions }
+
 manage-composing-image-size-actual = Actual size
 
 manage-composing-image-size-large = Large (2048 px)
@@ -1444,3 +1543,19 @@ manage-extras-relayed-mail-goes-to-an-imap = Relayed mail goes to an IMAP accoun
 manage-calendar-only-caldav-servers-keep-working-hours = Only CalDAV calendar servers keep working hours here.
 manage-calendar-only-caldav-calendars-are-shared-here = Only CalDAV calendars are shared from here.
 manage-contacts-only-carddav-address-books-are-shared = Only CardDAV address books are shared from here.
+
+manage-contacts-a-directory-is-read-only = A directory is read-only: its address books can't be made, renamed or deleted here.
+
+manage-contacts-directory = Directory
+
+manage-contacts-no-directory-is-set-up = No directory is set up for these contacts.
+
+manage-redirect-type-valid-addresses = Type the addresses to redirect to, separated by commas
+
+manage-redirect-isnt-a-valid-address = “{ $address }” isn't a valid address
+
+manage-redirect-too-many-addresses = A message can be redirected to { $count } addresses at most
+
+manage-redirect-not-a-message = This message's source couldn't be read, so it can't be redirected
+
+manage-redirect-cant-redirect-a-draft = A draft can't be redirected: open it and send it instead

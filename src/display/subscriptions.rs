@@ -425,7 +425,9 @@ impl MailApp {
                 .collect();
                 let count = subs::one_copy_each(todo.clone()).len();
                 if !todo.is_empty() {
-                    b.change_many(&a, &todo, change)?;
+                    b.change_many(&a, &todo, change.clone())?;
+                    // Moved into Spam by hand: the junk filter learns from it.
+                    crate::manage::junk::learn_from_change(&b.store, &todo, &change);
                 }
                 Ok(count)
             },
@@ -721,7 +723,7 @@ impl MailApp {
             .h(px(30.))
             .pl(px(if self.sidebar_collapsed { 10. } else { 30. }))
             .pr_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .flex()
             .items_center()
             .gap_2()

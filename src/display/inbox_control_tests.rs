@@ -378,3 +378,176 @@ fn a_rule_of_several_conditions_and_actions_is_put_together(cx: &mut TestAppCont
         view.read_with(cx, |this, _| this.org.rules.clone())
     );
 }
+
+#[gpui::test]
+fn rules_forward_run_commands_and_apply_after_sending(cx: &mut TestAppContext) {
+    use crate::manage::organize::RuleWhen;
+    use crate::manage::rule_effects::commands;
+    let (store, _) = inbox();
+    let (view, cx) = open(store.clone(), cx);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Organizing), cx);
+    use organize::OrgAction as O;
+    // After sending: replying with a template isn't offered there.
+    act(&view, Action::Organize(O::RuleWhen(RuleWhen::Sent)), cx);
+    act(
+        &view,
+        Action::Organize(O::RuleKind(organize::RuleKind::AutoReply)),
+        cx,
+    );
+    act(&view, Action::Organize(O::AddAction), cx);
+    view.read_with(cx, |this, _| assert!(this.org_ui.draft.actions.is_empty()));
+    act(&view, Action::Organize(O::RuleField(RuleField::To)), cx);
+    type_in(&view, |this| &this.org_ui.rule_text, "client.example", cx);
+    act(&view, Action::Organize(O::AddCondition), cx);
+    // Addresses that aren't are refused; good ones are kept as checked.
+    act(
+        &view,
+        Action::Organize(O::RuleKind(organize::RuleKind::Forward)),
+        cx,
+    );
+    type_in(&view, |this| &this.org_ui.rule_to, "not an address", cx);
+    act(&view, Action::Organize(O::AddAction), cx);
+    view.read_with(cx, |this, _| assert!(this.org_ui.draft.actions.is_empty()));
+    type_in(
+        &view,
+        |this| &this.org_ui.rule_to,
+        "CRM <crm@example.org>, crm@example.org",
+        cx,
+    );
+    act(&view, Action::Organize(O::AddAction), cx);
+    act(
+        &view,
+        Action::Organize(O::RuleKind(organize::RuleKind::CopyTo)),
+        cx,
+    );
+    type_in(&view, |this| &this.org_ui.rule_name, "Clients", cx);
+    act(&view, Action::Organize(O::AddAction), cx);
+    if commands::AVAILABLE {
+        act(
+            &view,
+            Action::Organize(O::RuleKind(organize::RuleKind::RunCommand)),
+            cx,
+        );
+        type_in(
+            &view,
+            |this| &this.org_ui.rule_command,
+            "notify-send 'Sent to a client'",
+            cx,
+        );
+    }
+    frame(cx);
+    act(&view, Action::Organize(O::SaveRule), cx);
+    let rule = view.read_with(cx, |this, _| this.org.rules[0].clone());
+    assert_eq!(rule.when, RuleWhen::Sent);
+    assert_eq!(
+        rule.actions[0],
+        RuleAction::Forward("crm@example.org".into())
+    );
+    assert_eq!(rule.actions[1], RuleAction::CopyTo("Clients".into()));
+    if commands::AVAILABLE {
+        assert_eq!(
+            rule.actions[2],
+            RuleAction::RunCommand("notify-send 'Sent to a client'".into())
+        );
+        // Put together here: allowed here.
+        assert!(commands::approved(&store, "notify-send 'Sent to a client'"));
+        // A rule from another computer asks first.
+        view.update(cx, |this, _| {
+            this.org.rules.push(crate::manage::organize::Rule {
+                actions: vec![RuleAction::RunCommand("rm -rf ~/elsewhere".into())],
+                ..rule.clone()
+            })
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("allow-commands-1").is_some());
+        assert!(cx.debug_bounds("allow-commands-0").is_none());
+        act(&view, Action::Organize(O::AllowCommands(1)), cx);
+        assert!(commands::approved(&store, "rm -rf ~/elsewhere"));
+        // Removed, it's forgotten.
+        act(&view, Action::Organize(O::RemoveRule(1)), cx);
+        assert!(!commands::approved(&store, "rm -rf ~/elsewhere"));
+    }
+    let saved = crate::manage::organize::Organizing::load(&store);
+    assert_eq!(saved.rules[0], rule);
+}
+
+#[gpui::test]
+fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext) {
+    use super::organize::OrgAction;
+    let (store, id) = inbox();
+    let (view, cx) = open(store.clone(), cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    act(
+        &view,
+        Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
+        cx,
+    );
+    let linear = view.read_with(cx, |this, _| id_of(this, "Linear"));
+    // Only VIPs announced, and a rule silencing Linear: kept quiet.
+    view.update(cx, |this, _| {
+        this.control.notifications.mode = crate::manage::inbox_control::NotifyMode::VipsOnly;
+        this.org.rules.push(crate::manage::organize::Rule::simple(
+            RuleField::From,
+            "linear",
+            RuleAction::Silence,
+        ));
+        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        assert!(!this.announces(m));
+        let entries = this.org_entries(m);
+        assert!(entries.iter().any(|e| matches!(
+            e,
+            Entry::Item { action: Action::Organize(OrgAction::ToggleWatch(x)), .. } if *x == linear
+        )));
+    });
+    act(
+        &view,
+        Action::Organize(OrgAction::ToggleWatch(linear.clone())),
+        cx,
+    );
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        assert!(this.org.is_watched(m));
+        assert!(this.announces(m), "watching overrides the mode and rules");
+    });
+    let mark: &'static str = Box::leak(format!("watch-mark-{linear}").into_boxed_str());
+    assert!(
+        cx.debug_bounds(mark).is_some(),
+        "the bell beside a watched row"
+    );
+    // Saved for the background and the next launch.
+    let saved = crate::manage::organize::Organizing::load(&store);
+    assert_eq!(saved.watched.len(), 1);
+    // Paused by hand: not even watched conversations.
+    view.update(cx, |this, _| {
+        this.control.notifications.quiet.paused_until = chrono::Utc::now().timestamp() + 600;
+        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        assert!(!this.announces(m));
+        this.control.notifications.quiet.paused_until = 0;
+    });
+    // Muting stops watching.
+    act(
+        &view,
+        Action::Organize(OrgAction::ToggleMute(linear.clone())),
+        cx,
+    );
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        assert!(this.org.is_muted(m) && !this.org.is_watched(m));
+        assert!(!this.announces(m));
+    });
+    assert!(cx.debug_bounds(mark).is_none());
+    // And watching again unmutes.
+    act(
+        &view,
+        Action::Organize(OrgAction::ToggleWatch(linear.clone())),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        assert!(this.org.is_watched(m) && !this.org.is_muted(m));
+    });
+}

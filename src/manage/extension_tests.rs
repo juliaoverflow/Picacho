@@ -11,13 +11,16 @@ use std::{
 
 /// The server side of one fixture connection: TLS, optionally compressed
 /// once COMPRESS is accepted, reading IMAP commands with their literals.
-struct Peer {
+pub(super) struct Peer {
     tls: native_tls::TlsStream<TcpStream>,
     plain: Vec<u8>,
     deflate: Option<(Compress, Decompress)>,
 }
 impl Peer {
-    fn accept(listener: &TcpListener, acceptor: &native_tls::TlsAcceptor) -> Option<Self> {
+    pub(super) fn accept(
+        listener: &TcpListener,
+        acceptor: &native_tls::TlsAcceptor,
+    ) -> Option<Self> {
         let (socket, _) = listener.accept().ok()?;
         socket.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
         let tls = acceptor.accept(socket).ok()?;
@@ -73,7 +76,7 @@ impl Peer {
         let n = n.min(self.plain.len());
         self.plain.drain(..n).collect()
     }
-    fn send(&mut self, text: &str) {
+    pub(super) fn send(&mut self, text: &str) {
         self.send_bytes(text.as_bytes());
     }
     fn send_bytes(&mut self, data: &[u8]) {
@@ -105,7 +108,7 @@ impl Peer {
     }
     /// The next command as (tag, command); a trailing literal (`{n}`) is
     /// accepted with a continuation and returned too.
-    fn command(&mut self) -> Option<(String, String, Vec<u8>)> {
+    pub(super) fn command(&mut self) -> Option<(String, String, Vec<u8>)> {
         let line = self.line()?;
         let line = line.trim_end();
         let (tag, command) = line.split_once(' ')?;
@@ -124,7 +127,7 @@ impl Peer {
         }
         Some((tag, command, literal))
     }
-    fn ok(&mut self, tag: &str) {
+    pub(super) fn ok(&mut self, tag: &str) {
         self.send(&format!("{tag} OK done\r\n"));
     }
 }
@@ -1331,6 +1334,7 @@ fn other_addresses_send_through_their_own_server() -> Result<()> {
                     username: "desk-login".into(),
                     tls: None,
                 }),
+                ..Default::default()
             }];
             // Nothing listens here: the mailbox's server mustn't be used.
             a.smtp_port = 1;
@@ -1747,7 +1751,7 @@ fn scheduled_mail_is_handed_to_a_server_that_holds_it() -> Result<()> {
 
 /// The server's answers, written and read whole: commands with any number
 /// of literals (`{n}` at a line's end), each given a go-ahead.
-fn command_with_literals(p: &mut Peer) -> Option<(String, String, Vec<Vec<u8>>)> {
+pub(super) fn command_with_literals(p: &mut Peer) -> Option<(String, String, Vec<Vec<u8>>)> {
     let first = p.line()?;
     let (tag, rest) = first.trim_end().split_once(' ')?;
     let tag = tag.to_owned();

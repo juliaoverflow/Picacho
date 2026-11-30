@@ -42,10 +42,10 @@ pub(super) struct TabPlace {
     /// The tab shows Search All Mail on This Computer's results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<LocalPlace>,
-    /// The list's filter, the inbox's category and how the inbox is looked
-    /// at: kept this session only.
+    /// The list's Quick Filter, the inbox's category and how the inbox is
+    /// looked at: kept this session only.
     #[serde(skip)]
-    pub view: Option<(Filter, categories::Tab, inbox_control::Lens)>,
+    pub view: Option<(quick_filter::Criteria, categories::Tab, inbox_control::Lens)>,
 }
 impl TabPlace {
     fn blank() -> Self {
@@ -83,6 +83,16 @@ pub(super) struct FoundOnServer {
 pub(super) struct LocalPlace {
     #[serde(default)]
     pub back: Option<(String, Mailbox)>,
+    /// A saved search's results: its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// And the folders it looks in (none: every account's mail).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::manage::organize::lenient_refs"
+    )]
+    pub folders: Vec<crate::manage::organize::FolderRef>,
 }
 
 /// What's left to restore of a tab once its mailbox is listed (by the
@@ -282,10 +292,16 @@ impl MailApp {
             server_found,
             local: self.local_results.as_ref().map(|r| LocalPlace {
                 back: r.back.clone(),
+                name: r.saved.as_ref().map(|s| s.name.clone()),
+                folders: r
+                    .saved
+                    .as_ref()
+                    .map(|s| s.folders.to_vec())
+                    .unwrap_or_default(),
             }),
             query,
             selected: self.selected.clone().filter(|_| plain),
-            view: Some((self.filter_by, self.sorting.tab, self.lens)),
+            view: Some((self.quick.criteria.clone(), self.sorting.tab, self.lens)),
         }
     }
 
@@ -468,17 +484,17 @@ impl MailApp {
         // Search All Mail on This Computer's results: every account's mail,
         // as that search lists it (All Accounts whether or not the sidebar
         // shows it).
+        // A virtual folder's: only the folders it looks in, those still here.
         if let Some(local) = tab.local.clone()
-            && !tab.query.trim().is_empty()
+            && (!tab.query.trim().is_empty() || !local.folders.is_empty())
         {
-            let account = if self.accounts.len() > 1 {
-                Some(ALL_MAIL.to_owned())
-            } else {
-                self.accounts.first().map(|a| a.id.clone())
-            };
-            if let Some(account) = account {
-                self.open_mailbox(Some(account), Folder::All.into(), w, cx);
-                self.local_results = Some(organize::LocalResults { back: local.back });
+            let folders = self.present_folders(&local.folders);
+            let gone = !local.folders.is_empty() && folders.is_empty();
+            let saved = local.name.map(|name| organize::SavedOpen {
+                name,
+                folders: folders.into(),
+            });
+            if !gone && self.show_local_results(local.back, saved, w, cx) {
                 self.restore_tab_view(tab, w, cx);
                 return;
             }
@@ -517,8 +533,8 @@ impl MailApp {
     /// Puts back what a tab showed in its mailbox, just opened: its filter,
     /// its search (and the server's results for it), its open message.
     fn restore_tab_view(&mut self, tab: TabPlace, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some((filter, category, lens)) = tab.view {
-            self.filter_by = filter;
+        if let Some((criteria, category, lens)) = tab.view {
+            self.restore_quick(criteria, w, cx);
             if self.sorting.tabs().contains(&category) {
                 self.sorting.tab = category;
             }
@@ -743,7 +759,7 @@ impl MailApp {
             )
             .h(px(28.))
             .w(px(28.))
-            .rounded(px(RADIUS_SM)),
+            .rounded(px(radius_sm())),
         );
         if self.mobile.on {
             return div().flex_1().into_any_element();
@@ -907,7 +923,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(rgb(if active { c.border } else { c.bg }))
                 .text_size(px(12.))
@@ -945,7 +961,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(RADIUS_XS))
+                        .rounded(px(radius_xs()))
                         .hover(move |s| s.bg(rgb(c.border)))
                         .child(icon_el("close", 10., c.muted))
                         .tooltip(move |w, cx| Tooltip::new(close_label).build(w, cx))

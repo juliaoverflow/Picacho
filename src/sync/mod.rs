@@ -26,6 +26,7 @@ pub mod jcal;
 pub(crate) mod jmap;
 pub(crate) mod jscal;
 pub mod keys;
+pub mod ldap;
 pub(crate) mod masked_email;
 pub mod mime;
 pub mod models;
@@ -37,6 +38,8 @@ pub(crate) mod pcsc;
 mod pop;
 pub(crate) mod proton;
 pub(crate) mod proton_push;
+/// The proxy connections go through (Settings → Network).
+pub mod proxy;
 pub(crate) mod public_net;
 pub(crate) mod rest;
 pub(crate) mod retry;
@@ -48,6 +51,9 @@ pub(crate) mod stream;
 pub(crate) mod tasks;
 pub(crate) mod tls_rpt;
 pub(crate) mod transport;
+/// Certificate authorities and server exceptions trusted beyond the
+/// system's (Settings → Network → Certificates).
+pub mod trust;
 pub(crate) mod tzdist;
 pub(crate) mod webpush;
 pub(crate) mod websocket;

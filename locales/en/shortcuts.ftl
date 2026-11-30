@@ -14,7 +14,10 @@ shortcuts-reply = Reply
 
 shortcuts-reply-all = Reply All
 
+shortcuts-reply-list = Reply to List
+
 shortcuts-forward = Forward
+shortcuts-edit-as-new = Edit as New Message
 
 shortcuts-archive = Archive
 
@@ -45,6 +48,8 @@ shortcuts-refresh = Refresh
 shortcuts-search-mailbox = Search Mailbox
 
 shortcuts-select-all-messages = Select All Messages
+
+shortcuts-quick-filter = Show/Hide Quick Filter Bar
 
 shortcuts-group-by-conversation = Group by Conversation
 
@@ -183,3 +188,5 @@ shortcuts-edit-as-text = Edit as Text
 shortcuts-reset-all-shortcuts = Reset All Shortcuts
 
 shortcuts-find-in-draft = Find and Replace in Message
+
+shortcuts-redirect = Redirect

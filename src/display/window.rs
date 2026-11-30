@@ -240,7 +240,7 @@ fn control(id: &'static str, icon: &str, label: &'static str, c: Colors) -> Stat
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(super::RADIUS_SM))
+            .rounded(px(super::radius_sm()))
             .cursor_pointer()
             .hover(move |s| s.bg(rgb(c.raised)))
             .active(|s| s.opacity(0.75))

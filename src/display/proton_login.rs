@@ -401,7 +401,7 @@ impl MailApp {
                 .child(
                     div()
                         .p(px(10.))
-                        .rounded(px(RADIUS_SM))
+                        .rounded(px(radius_sm()))
                         .bg(rgb(0xffffff))
                         .child(qr_code(url, 200.)),
                 )

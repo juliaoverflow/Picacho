@@ -46,7 +46,7 @@ impl MailApp {
                         .gap_3()
                         .px_3()
                         .py_2()
-                        .rounded(px(RADIUS_MD))
+                        .rounded(px(radius_md()))
                         .border_1()
                         .border_color(rgb(c.border))
                         .child(

@@ -5,6 +5,7 @@
 use super::tree::Dragged;
 use super::*;
 use crate::manage::backend::Layout;
+use crate::manage::organize::FolderRef;
 
 /// Where the person was: the open mailbox (an account's, All Accounts' or an
 /// alias's), and whether its subscriptions (and one sender's mail) were
@@ -58,6 +59,33 @@ fn merge_newest_first(base: Vec<Mail>, parts: impl IntoIterator<Item = Vec<Mail>
     }
     out.sort_by(Mail::newest_first);
     out
+}
+
+/// One account's part of a virtual folder: the mail of each of its
+/// folders of `id`'s, each message once (its newest copy among them, as
+/// `Store::unread_in` counts it), newest first. Only those folders are
+/// read, not the account's whole cache.
+fn listed_within(b: &Backend, id: &str, within: &[FolderRef]) -> anyhow::Result<Vec<Mail>> {
+    let mut out: Vec<Mail> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
+    for f in within.iter().filter(|f| f.account == id) {
+        let key = f.mailbox.key();
+        if read.contains(&key) {
+            continue;
+        }
+        read.push(key);
+        out.extend(b.store.summaries(id, f.mailbox.clone())?);
+    }
+    out.sort_by(Mail::newest_first);
+    let mut seen = HashSet::with_capacity(out.len());
+    out.retain(|m| {
+        seen.insert(if m.message_id.is_empty() {
+            m.id.clone()
+        } else {
+            m.message_id.clone()
+        })
+    });
+    Ok(out)
 }
 
 /// The newest view generation a list was asked for (see `on_list_thread_for`).
@@ -195,6 +223,20 @@ impl MailApp {
     }
     /// Works out what the open view lists; call when it or its aliases change.
     pub(super) fn update_scope(&mut self) {
+        // A virtual folder draws on the accounts of its folders, whichever
+        // the workspace shows: they were chosen.
+        if let (Some(_), Some(within)) = (&self.account, &self.within) {
+            self.scope = fwd::Scope {
+                accounts: self
+                    .accounts
+                    .iter()
+                    .filter(|a| within.iter().any(|f| f.account == a.id))
+                    .map(|a| a.id.clone())
+                    .collect(),
+                ..fwd::Scope::default()
+            };
+            return;
+        }
         self.scope = match &self.account {
             // All Accounts (and aliases delivered anywhere) draw only on the
             // workspace's accounts.
@@ -408,6 +450,7 @@ impl MailApp {
         let generation = self.load_generation;
         let key = mailbox.key();
         let waiting = self.waiting_open;
+        let within = self.within.clone();
         move |b| {
             // Read first: a change committed while listing makes the key
             // stale, so the next check builds the list again.
@@ -420,6 +463,14 @@ impl MailApp {
             // Waiting For: only the sent mail waited on.
             if waiting {
                 return Ok((super::follow_up::waiting_list(&b, &accounts)?, None, key));
+            }
+            // A virtual folder: its folders' mail alone.
+            if let Some(within) = &within {
+                let lists = accounts
+                    .iter()
+                    .map(|id| listed_within(&b, id, within))
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+                return Ok((merge_newest_first(Vec::new(), lists), None, key));
             }
             if let [id] = accounts.as_slice() {
                 let (messages, layout) = b.listed(id, &mailbox)?;
@@ -468,13 +519,17 @@ impl MailApp {
     pub(super) fn account_lists_job(
         accounts: Vec<String>,
         mailbox: Mailbox,
+        within: Option<Arc<[FolderRef]>>,
     ) -> impl FnOnce(Arc<Backend>) -> anyhow::Result<Vec<AccountList>> + Send + 'static {
         move |b| {
             accounts
                 .into_iter()
                 .map(|id| {
                     let revision = b.list_revision(&id);
-                    let (messages, _) = b.listed(&id, &mailbox)?;
+                    let messages = match &within {
+                        Some(within) => listed_within(&b, &id, within)?,
+                        None => b.listed(&id, &mailbox)?.0,
+                    };
                     let mut messages: Vec<Mail> =
                         messages.into_iter().filter(|m| !m.pending).collect();
                     messages.sort_by(Mail::newest_first);
@@ -722,7 +777,7 @@ impl MailApp {
             .relative()
             .h(px(34.))
             .px_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .flex()
             .items_center()
             .gap_2()

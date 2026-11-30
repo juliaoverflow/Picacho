@@ -1,0 +1,987 @@
+//! A small directory on loopback (`fake`), speaking LDAP as servers do:
+//! binds, the root DSE, searches evaluated against its entries with
+//! paging, size limits and search references, StartTLS and LDAPS.
+use super::*;
+
+pub(crate) mod fake {
+    use super::super::{ber, *};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    pub(crate) const BASE: &str = "dc=example,dc=org";
+    pub(crate) const READER: &str = "cn=reader,dc=example,dc=org";
+
+    /// How the fake protects its connections.
+    pub(crate) enum Protection {
+        None,
+        Implicit(native_tls::TlsAcceptor),
+        StartTls(native_tls::TlsAcceptor),
+    }
+
+    /// What the fake was asked, for tests to look at.
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct Seen {
+        pub binds: Vec<(String, String)>,
+        pub searches: Vec<(String, i64, Vec<u8>)>,
+        pub cookies: Vec<Vec<u8>>,
+        pub unbinds: usize,
+        pub start_tls: usize,
+        /// The tokens of SASL GSSAPI binds, as received.
+        pub sasl: Vec<Vec<u8>>,
+    }
+
+    pub(crate) struct Fake {
+        pub port: u16,
+        pub seen: Arc<Mutex<Seen>>,
+    }
+
+    /// One person in the fake directory, by attribute.
+    pub(crate) type Person = (String, Vec<(&'static str, Vec<Vec<u8>>)>);
+
+    /// A person named `cn` with address `mail`, under `BASE`.
+    pub(crate) fn person(cn: &str, mail: &str) -> Person {
+        (
+            format!(
+                "uid={},ou=People,{BASE}",
+                cn.to_lowercase().replace(' ', ".")
+            ),
+            vec![
+                (
+                    "objectClass",
+                    vec![b"inetOrgPerson".to_vec(), b"person".to_vec()],
+                ),
+                ("cn", vec![cn.as_bytes().to_vec()]),
+                ("mail", vec![mail.as_bytes().to_vec()]),
+                (
+                    "sn",
+                    vec![cn.rsplit(' ').next().unwrap_or(cn).as_bytes().to_vec()],
+                ),
+            ],
+        )
+    }
+
+    /// Starts the fake with `people`, accepting `password` for `READER`.
+    /// With `anonymous`, searching needs no sign-in.
+    pub(crate) fn start(
+        tls: Protection,
+        people: Vec<Person>,
+        password: &str,
+        anonymous: bool,
+    ) -> Fake {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let state = Arc::new((people, password.to_owned(), anonymous, tls));
+        let kept = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                let state = state.clone();
+                let seen = kept.clone();
+                std::thread::spawn(move || {
+                    let _ = serve(stream, &state, &seen);
+                });
+            }
+        });
+        Fake { port, seen }
+    }
+
+    type State = (Vec<Person>, String, bool, Protection);
+
+    enum Stream {
+        Plain(std::net::TcpStream),
+        Tls(Box<native_tls::TlsStream<std::net::TcpStream>>),
+    }
+    impl Read for Stream {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            match self {
+                Self::Plain(s) => s.read(b),
+                Self::Tls(s) => s.read(b),
+            }
+        }
+    }
+    impl Write for Stream {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            match self {
+                Self::Plain(s) => s.write(b),
+                Self::Tls(s) => s.write(b),
+            }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            match self {
+                Self::Plain(s) => s.flush(),
+                Self::Tls(s) => s.flush(),
+            }
+        }
+    }
+
+    pub(crate) fn result(tag: u8, code: i64, message: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        ber::constructed(&mut out, tag, |c| {
+            ber::integer(c, ber::ENUMERATED, code);
+            ber::tlv(c, ber::OCTET_STRING, b"");
+            ber::tlv(c, ber::OCTET_STRING, message.as_bytes());
+        });
+        out
+    }
+
+    fn entry(dn: &str, attributes: &[(&str, Vec<Vec<u8>>)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        ber::constructed(&mut out, SEARCH_ENTRY, |c| {
+            ber::tlv(c, ber::OCTET_STRING, dn.as_bytes());
+            ber::constructed(c, ber::SEQUENCE, |list| {
+                for (name, values) in attributes {
+                    ber::constructed(list, ber::SEQUENCE, |a| {
+                        ber::tlv(a, ber::OCTET_STRING, name.as_bytes());
+                        ber::constructed(a, ber::SET, |set| {
+                            for v in values {
+                                ber::tlv(set, ber::OCTET_STRING, v);
+                            }
+                        });
+                    });
+                }
+            });
+        });
+        out
+    }
+
+    fn paged(cookie: &[u8]) -> Vec<u8> {
+        let mut controls = Vec::new();
+        ber::constructed(&mut controls, ber::SEQUENCE, |c| {
+            ber::tlv(c, ber::OCTET_STRING, PAGED_RESULTS.as_bytes());
+            let mut value = Vec::new();
+            ber::constructed(&mut value, ber::SEQUENCE, |v| {
+                ber::integer(v, ber::INTEGER, 0);
+                ber::tlv(v, ber::OCTET_STRING, cookie);
+            });
+            ber::tlv(c, ber::OCTET_STRING, &value);
+        });
+        controls
+    }
+
+    /// Whether `person` matches `filter` (BER), as a server would decide,
+    /// ignoring case.
+    fn matches(filter: ber::Element<'_>, person: &Person) -> bool {
+        let values = |name: &[u8]| -> Vec<String> {
+            let name = String::from_utf8_lossy(name);
+            person
+                .1
+                .iter()
+                .filter(|(n, _)| n.eq_ignore_ascii_case(&name))
+                .flat_map(|(_, v)| v.iter().map(|v| String::from_utf8_lossy(v).to_lowercase()))
+                .collect()
+        };
+        let mut r = filter.children();
+        match filter.tag {
+            0xa0 => {
+                let mut all = true;
+                while let Ok(Some(f)) = r.next() {
+                    all &= matches(f, person);
+                }
+                all
+            }
+            0xa1 => {
+                let mut any = false;
+                while let Ok(Some(f)) = r.next() {
+                    any |= matches(f, person);
+                }
+                any
+            }
+            0xa2 => r.next().ok().flatten().is_some_and(|f| !matches(f, person)),
+            0x87 => !values(filter.body).is_empty(),
+            0xa3 | 0xa8 => {
+                let name = r.next().unwrap().unwrap();
+                let want = r.next().unwrap().unwrap().text().to_lowercase();
+                values(name.body).contains(&want)
+            }
+            0xa4 => {
+                let name = r.next().unwrap().unwrap();
+                let parts = r.next().unwrap().unwrap();
+                values(name.body).iter().any(|v| {
+                    let mut p = parts.children();
+                    let mut at = 0;
+                    while let Ok(Some(part)) = p.next() {
+                        let s = part.text().to_lowercase();
+                        match part.tag {
+                            0x80 if !v.starts_with(&s) => return false,
+                            0x80 => at = s.len(),
+                            0x81 => match v[at..].find(&s) {
+                                Some(i) => at += i + s.len(),
+                                None => return false,
+                            },
+                            _ if !v[at..].ends_with(&s) => return false,
+                            _ => {}
+                        }
+                    }
+                    true
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn serve(socket: std::net::TcpStream, state: &State, seen: &Mutex<Seen>) -> Result<()> {
+        let (people, password, anonymous, tls) = state;
+        let mut stream = match tls {
+            Protection::Implicit(acceptor) => Stream::Tls(Box::new(acceptor.accept(socket)?)),
+            _ => Stream::Plain(socket),
+        };
+        let mut bound = *anonymous;
+        // How far a SASL GSSAPI bind has come (see `FakeKerberos`).
+        let mut sasl_step = 0;
+        loop {
+            let m = match Message::read(&mut stream) {
+                Ok(m) => m,
+                Err(_) => return Ok(()),
+            };
+            let mut out = Vec::new();
+            let mut r = ber::Reader::new(&m.body);
+            match m.op {
+                UNBIND_REQUEST => {
+                    seen.lock().unwrap().unbinds += 1;
+                    return Ok(());
+                }
+                EXTENDED_REQUEST => {
+                    let name = r.expect(0x80)?.text();
+                    match tls {
+                        Protection::StartTls(acceptor) if name == START_TLS => {
+                            seen.lock().unwrap().start_tls += 1;
+                            send(&mut stream, m.id, &result(EXTENDED_RESPONSE, 0, ""), &[])?;
+                            let Stream::Plain(plain) = stream else {
+                                bail!("StartTLS twice")
+                            };
+                            stream = Stream::Tls(Box::new(acceptor.accept(plain)?));
+                            continue;
+                        }
+                        _ => send(
+                            &mut stream,
+                            m.id,
+                            &result(EXTENDED_RESPONSE, 2, "unsupported extended operation"),
+                            &[],
+                        )?,
+                    }
+                }
+                BIND_REQUEST => {
+                    let _version = r.expect(ber::INTEGER)?;
+                    let dn = r.expect(ber::OCTET_STRING)?.text();
+                    if let Some(sasl) = r.optional(SASL_CREDENTIALS)? {
+                        let mut c = sasl.children();
+                        ensure!(c.expect(ber::OCTET_STRING)?.text() == "GSSAPI");
+                        let token = c
+                            .optional(ber::OCTET_STRING)?
+                            .map(|t| t.body.to_vec())
+                            .unwrap_or_default();
+                        seen.lock().unwrap().sasl.push(token.clone());
+                        // The context ("t1" → "s1"), an empty answer, the
+                        // wrapped offer and the wrapped choice; or, for
+                        // "early", success without the server proving itself.
+                        let (code, creds): (i64, Option<Vec<u8>>) = match (sasl_step, &token[..]) {
+                            (0, b"early") => (0, None),
+                            (0, b"t1") => (14, Some(b"s1".to_vec())),
+                            (1, b"") => (14, Some(b"W:\x01\x00\x10\x00".to_vec())),
+                            (2, t) if t.starts_with(b"W:\x01") => {
+                                bound = true;
+                                (0, None)
+                            }
+                            _ => (49, None),
+                        };
+                        sasl_step += 1;
+                        let mut op = result(BIND_RESPONSE, code, "");
+                        // The answer's own content, with serverSaslCreds after it.
+                        if let Some(creds) = creds {
+                            let mut body =
+                                ber::Reader::new(&op).expect(BIND_RESPONSE)?.body.to_vec();
+                            ber::tlv(&mut body, SERVER_SASL_CREDS, &creds);
+                            op.clear();
+                            ber::tlv(&mut op, BIND_RESPONSE, &body);
+                        }
+                        send(&mut stream, m.id, &op, &[])?;
+                        continue;
+                    }
+                    let pw = r.expect(0x80)?.text();
+                    seen.lock().unwrap().binds.push((dn.clone(), pw.clone()));
+                    let ok = dn == READER && pw == *password;
+                    bound = ok;
+                    let code = if ok { 0 } else { 49 };
+                    send(
+                        &mut stream,
+                        m.id,
+                        &result(BIND_RESPONSE, code, "80090308: LdapErr"),
+                        &[],
+                    )?;
+                }
+                SEARCH_REQUEST => {
+                    let base = r.expect(ber::OCTET_STRING)?.text();
+                    let scope = r.expect(ber::ENUMERATED)?.integer()?;
+                    let _deref = r.expect(ber::ENUMERATED)?;
+                    let size = r.expect(ber::INTEGER)?.integer()? as usize;
+                    let _time = r.expect(ber::INTEGER)?;
+                    let _types = r.expect(ber::BOOLEAN)?;
+                    let filter = r.next()?.unwrap();
+                    seen.lock().unwrap().searches.push((base.clone(), scope, {
+                        let mut f = Vec::new();
+                        ber::tlv(&mut f, filter.tag, filter.body);
+                        f
+                    }));
+                    let page = m
+                        .controls
+                        .iter()
+                        .find(|(k, _)| k == PAGED_RESULTS)
+                        .map(|(_, v)| {
+                            let mut r = ber::Reader::new(v);
+                            let seq = r.expect(ber::SEQUENCE).unwrap();
+                            let mut s = seq.children();
+                            let n = s.expect(ber::INTEGER).unwrap().integer().unwrap();
+                            let cookie = s.expect(ber::OCTET_STRING).unwrap().body.to_vec();
+                            (n as usize, cookie)
+                        });
+                    if base.is_empty() && scope == 0 {
+                        out.push(entry(
+                            "",
+                            &[
+                                ("namingContexts", vec![BASE.as_bytes().to_vec()]),
+                                ("supportedLDAPVersion", vec![b"3".to_vec()]),
+                            ],
+                        ));
+                        out.push(result(SEARCH_DONE, 0, ""));
+                    } else if !bound {
+                        out.push(result(SEARCH_DONE, 50, "bind first"));
+                    } else if !base.eq_ignore_ascii_case(BASE) {
+                        out.push(result(SEARCH_DONE, 32, "no such object"));
+                    } else if scope == 0 {
+                        out.push(entry(BASE, &[]));
+                        out.push(result(SEARCH_DONE, 0, ""));
+                    } else {
+                        let found: Vec<&Person> =
+                            people.iter().filter(|p| matches(filter, p)).collect();
+                        // A reference to another server, not to be followed.
+                        let mut reference = Vec::new();
+                        ber::constructed(&mut reference, SEARCH_REFERENCE, |c| {
+                            ber::tlv(c, ber::OCTET_STRING, b"ldap://elsewhere.example/dc=x");
+                        });
+                        out.push(reference);
+                        match page {
+                            Some((n, cookie)) => {
+                                seen.lock().unwrap().cookies.push(cookie.clone());
+                                let from: usize =
+                                    String::from_utf8_lossy(&cookie).parse().unwrap_or(0);
+                                let to = (from + n).min(found.len());
+                                for p in &found[from..to] {
+                                    out.push(entry(&p.0, &p.1));
+                                }
+                                let next = if to < found.len() {
+                                    to.to_string().into_bytes()
+                                } else {
+                                    Vec::new()
+                                };
+                                for message in out.drain(..) {
+                                    send(&mut stream, m.id, &message, &[])?;
+                                }
+                                send(
+                                    &mut stream,
+                                    m.id,
+                                    &result(SEARCH_DONE, 0, ""),
+                                    &paged(&next),
+                                )?;
+                                continue;
+                            }
+                            None => {
+                                let limit = if size == 0 { usize::MAX } else { size };
+                                for p in found.iter().take(limit) {
+                                    out.push(entry(&p.0, &p.1));
+                                }
+                                let code = if found.len() > limit { 4 } else { 0 };
+                                out.push(result(SEARCH_DONE, code, ""));
+                            }
+                        }
+                    }
+                }
+                _ => bail!("unexpected operation {:#x}", m.op),
+            }
+            for message in out {
+                send(&mut stream, m.id, &message, &[])?;
+            }
+        }
+    }
+}
+
+use fake::{BASE, Protection, READER, person, start};
+
+fn tls() -> native_tls::TlsConnector {
+    native_tls::TlsConnector::new().unwrap()
+}
+
+fn login(user: &'static str, password: &'static str) -> Login<'static> {
+    Login {
+        user,
+        password,
+        kerberos: false,
+    }
+}
+
+/// A Kerberos context as the fake directory expects it: `first`, then
+/// established on the server's "s1"; wrapping is a `W:` prefix.
+pub(crate) struct FakeKerberos(pub(crate) &'static [u8]);
+impl crate::sync::gss::Context for FakeKerberos {
+    fn step(&mut self, input: &[u8]) -> Result<(Vec<u8>, bool)> {
+        match input {
+            b"" => Ok((self.0.to_vec(), false)),
+            b"s1" => Ok((Vec::new(), true)),
+            _ => bail!("unexpected token"),
+        }
+    }
+    fn unwrap(&mut self, message: &[u8]) -> Result<Vec<u8>> {
+        Ok(message.strip_prefix(b"W:").context("not wrapped")?.to_vec())
+    }
+    fn wrap(&mut self, message: &[u8]) -> Result<Vec<u8>> {
+        Ok([b"W:".as_slice(), message].concat())
+    }
+}
+
+#[test]
+fn kerberos_binds_with_sasl_gssapi_and_the_server_must_prove_itself() {
+    let f = start(
+        Protection::None,
+        vec![person("Ana Silva", "ana@example.org")],
+        "pw",
+        false,
+    );
+    let target = url::parse(&format!("ldap://127.0.0.1:{}", f.port)).unwrap();
+    let mut session = Session::open(&target, &tls()).unwrap();
+    session
+        .bind_kerberos(Some(Box::new(FakeKerberos(b"t1"))))
+        .unwrap();
+    // Signed in: the directory's people can be read.
+    let filter = filter::encode("(mail=*)").unwrap();
+    let (found, _) = session
+        .search(&Query {
+            base: BASE,
+            scope: Scope::Sub,
+            filter: &filter,
+            attributes: ATTRIBUTES,
+            limit: 10,
+            page: 0,
+            seconds: TIME_LIMIT,
+        })
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    session.close();
+    {
+        let seen = f.seen.lock().unwrap();
+        // No password and no DN went anywhere; no security layer was chosen.
+        assert!(seen.binds.is_empty());
+        assert_eq!(seen.sasl[..2], [b"t1".to_vec(), Vec::new()]);
+        assert_eq!(seen.sasl[2], b"W:\x01\x00\x00\x00");
+    }
+    // Plain to this computer: nothing to bind the ticket to.
+    let session = Session::open(&target, &tls()).unwrap();
+    assert!(session.binding.is_empty());
+    // A server saying yes before proving it's the service is refused.
+    let mut session = Session::open(&target, &tls()).unwrap();
+    let early = session.bind_kerberos(Some(Box::new(FakeKerberos(b"early"))));
+    assert!(early.is_err());
+}
+
+#[test]
+fn directories_without_a_host_are_found_in_dns_within_their_domain() {
+    let target = url::parse("ldap:///ou=People,dc=Corp,dc=example").unwrap();
+    let asked = std::cell::RefCell::new(Vec::new());
+    let srv = |name: &str| -> Result<Vec<(String, u16)>> {
+        asked.borrow_mut().push(name.to_owned());
+        Ok(vec![
+            ("dc2.corp.example".into(), 389),
+            ("evil.example.net".into(), 389),
+            ("dc1.corp.example".into(), 3268),
+            ("dc2.corp.example".into(), 389),
+            ("notcorp.example".into(), 389),
+        ])
+    };
+    let found = discover(&target, "", srv).unwrap();
+    assert_eq!(asked.borrow().as_slice(), ["_ldap._tcp.corp.example"]);
+    let hosts: Vec<(&str, u16)> = found.iter().map(|t| (t.host.as_str(), t.port)).collect();
+    assert_eq!(
+        hosts,
+        [("dc2.corp.example", 389), ("dc1.corp.example", 3268)]
+    );
+    assert!(found.iter().all(|t| t.security == Security::StartTls));
+    assert_eq!(found[0].base, "ou=People,dc=Corp,dc=example");
+    // LDAPS: the records' hosts, on LDAPS's port.
+    let ldaps = url::parse("ldaps:///dc=corp,dc=example").unwrap();
+    let found = discover(&ldaps, "", srv).unwrap();
+    assert!(
+        found
+            .iter()
+            .all(|t| t.port == 636 && t.security == Security::Tls)
+    );
+    // No records, or DNS failing: the domain's own name (Active Directory's
+    // domain controllers answer to it), here from the sign-in name.
+    let bare = url::parse("ldaps://").unwrap();
+    let found = discover(&bare, "ana@AD.Example.org", |_| Ok(vec![])).unwrap();
+    assert_eq!(
+        (found[0].host.as_str(), found[0].port),
+        ("ad.example.org", 636)
+    );
+    let found = discover(&bare, "ana@ad.example.org", |_| bail!("no DNS")).unwrap();
+    assert_eq!(found.len(), 1);
+    // Nothing to go by.
+    assert!(discover(&bare, "cn=ana", |_| Ok(vec![])).is_err());
+    assert!(discover(&url::parse("ldap:///o=x").unwrap(), "", |_| Ok(vec![])).is_err());
+    // A host given is used as given, DNS not asked.
+    let named = url::parse("ldap://ldap.example.com").unwrap();
+    assert_eq!(
+        discover(&named, "", |_| bail!("not asked")).unwrap(),
+        [named]
+    );
+    assert_eq!(dn_domain("cn=x,dc=a,dc=b"), Some("a.b".into()));
+    assert_eq!(dn_domain("dc=a"), None);
+    assert_eq!(dn_domain("dc=a b,dc=c"), None);
+}
+
+#[test]
+fn a_directory_found_in_dns_is_tried_server_by_server() {
+    let f = start(
+        Protection::None,
+        vec![person("Ana Silva", "ana@example.org")],
+        "pw",
+        false,
+    );
+    // The first server doesn't answer; the second does.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead = closed.local_addr().unwrap().port();
+    drop(closed);
+    let targets: Vec<Target> = [dead, f.port]
+        .into_iter()
+        .map(|port| Target {
+            host: "127.0.0.1".into(),
+            port,
+            security: Security::Plain,
+            base: String::new(),
+            scope: None,
+            filter: String::new(),
+        })
+        .collect();
+    let mut session = Session::open_any(&targets, &tls()).unwrap();
+    session.bind(READER, "pw").unwrap();
+    assert!(Session::open_any(&targets[..1], &tls()).is_err());
+    assert!(Session::open_any(&[], &tls()).is_err());
+}
+
+#[test]
+fn connecting_signs_in_finds_the_base_and_refuses_bad_passwords() {
+    let f = start(
+        Protection::None,
+        vec![person("Ana Silva", "ana@example.org")],
+        "pw",
+        false,
+    );
+    let url = format!("ldap://127.0.0.1:{}", f.port);
+    let dir = connect(&url, &login(READER, "pw"), &tls()).unwrap();
+    assert_eq!(dir.base, BASE);
+    assert_eq!(dir.scope, Scope::Sub);
+    assert_eq!(dir.offline, DEFAULT_OFFLINE);
+    {
+        let seen = f.seen.lock().unwrap();
+        assert_eq!(seen.binds, [(READER.to_owned(), "pw".to_owned())]);
+        // The root DSE, then the base itself.
+        assert_eq!(seen.searches[0].0, "");
+        assert_eq!((seen.searches[1].0.as_str(), seen.searches[1].1), (BASE, 0));
+        assert_eq!(seen.unbinds, 1);
+        assert_eq!(seen.start_tls, 0);
+    }
+    let wrong = connect(&url, &login(READER, "nope"), &tls()).unwrap_err();
+    assert_eq!(
+        wrong.to_string(),
+        t!("sync-ldap-the-directory-didnt-accept-the-user")
+    );
+    // A base the URL names, which isn't there.
+    let missing = connect(&format!("{url}/dc=other"), &login(READER, "pw"), &tls()).unwrap_err();
+    assert!(missing.to_string().contains("dc=other"), "{missing}");
+    // The URL's scope and filter are kept.
+    let dir = connect(
+        &format!("{url}/{BASE}?mail?one?(objectClass=inetOrgPerson)"),
+        &login(READER, "pw"),
+        &tls(),
+    )
+    .unwrap();
+    assert_eq!(dir.scope, Scope::One);
+    assert_eq!(dir.filter, "(objectClass=inetOrgPerson)");
+    // A filter that doesn't read is refused before connecting.
+    assert!(
+        connect(
+            &format!("{url}/{BASE}???(cn=a"),
+            &login(READER, "pw"),
+            &tls()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_dn_without_a_password_is_refused_before_it_is_sent() {
+    let f = start(Protection::None, vec![], "pw", true);
+    let url = format!("ldap://127.0.0.1:{}", f.port);
+    assert!(connect(&url, &login(READER, ""), &tls()).is_err());
+    assert!(f.seen.lock().unwrap().binds.is_empty());
+    // Anonymous: no bind at all.
+    let dir = connect(&url, &login("", ""), &tls()).unwrap();
+    assert_eq!(dir.base, BASE);
+    assert!(f.seen.lock().unwrap().binds.is_empty());
+}
+
+#[test]
+fn people_are_read_a_page_at_a_time_up_to_the_limit() {
+    let everyone: Vec<_> = (0..600)
+        .map(|i| person(&format!("Person {i:03}"), &format!("p{i}@example.org")))
+        .collect();
+    let f = start(Protection::None, everyone, "pw", false);
+    let url = format!("ldap://127.0.0.1:{}", f.port);
+    let mut dir = connect(&url, &login(READER, "pw"), &tls()).unwrap();
+    let (cards, more) = people(&url, &dir, &login(READER, "pw"), &tls()).unwrap();
+    assert_eq!(cards.len(), 600);
+    assert!(!more);
+    {
+        let seen = f.seen.lock().unwrap();
+        // Three pages, each asking with the cookie the last gave.
+        assert_eq!(
+            seen.cookies,
+            [b"".to_vec(), b"250".to_vec(), b"500".to_vec()]
+        );
+    }
+    let ana = &cards[0];
+    assert_eq!(ana.name, "Person 000");
+    assert_eq!(ana.emails, ["p0@example.org"]);
+    assert!(ana.href.starts_with("ldap:uid=person.000,") && ana.uid.starts_with("ldap-"));
+    // A smaller limit stops early, saying there were more.
+    dir.offline = 300;
+    let (cards, more) = people(&url, &dir, &login(READER, "pw"), &tls()).unwrap();
+    assert_eq!(cards.len(), 300);
+    assert!(more);
+    // A search past its size limit keeps what came.
+    let some = search(&url, &dir, &login(READER, "pw"), &tls(), "person", 2).unwrap();
+    assert_eq!(some.len(), 2);
+    // Search only.
+    dir.offline = 0;
+    assert!(
+        people(&url, &dir, &login(READER, "pw"), &tls())
+            .unwrap()
+            .0
+            .is_empty()
+    );
+}
+
+#[test]
+fn searching_matches_each_word_and_escapes_what_was_typed() {
+    let mut cy = person("Cy Twombly", "cy@example.org");
+    cy.1.push((
+        "jpegPhoto;binary",
+        vec![vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]],
+    ));
+    cy.1.push((
+        "proxyAddresses",
+        vec![
+            b"smtp:cy.alias@example.org".to_vec(),
+            b"SMTP:Cy.Twombly@example.org".to_vec(),
+            b"X500:/o=Org".to_vec(),
+        ],
+    ));
+    cy.1.push((
+        "postalAddress",
+        vec![b"1 Main St$Springfield\\24$USA".to_vec()],
+    ));
+    cy.1.push(("labeledURI", vec![b"https://cy.example Home page".to_vec()]));
+    let f = start(
+        Protection::None,
+        vec![
+            person("Ana Silva", "ana@example.org"),
+            person("Bo Ek", "bo@example.org"),
+            cy,
+        ],
+        "pw",
+        false,
+    );
+    let url = format!("ldap://127.0.0.1:{}", f.port);
+    let dir = connect(&url, &login(READER, "pw"), &tls()).unwrap();
+    let found = search(&url, &dir, &login(READER, "pw"), &tls(), "cy", 50).unwrap();
+    assert_eq!(found.len(), 1);
+    let cy = &found[0];
+    assert_eq!(cy.name, "Cy Twombly");
+    assert_eq!(
+        cy.emails,
+        [
+            "cy@example.org",
+            "Cy.Twombly@example.org",
+            "cy.alias@example.org"
+        ]
+    );
+    assert!(cy.photo.starts_with("data:image/jpeg;base64,"));
+    assert_eq!(cy.addresses, ["1 Main St, Springfield$, USA"]);
+    assert_eq!(cy.urls, ["https://cy.example"]);
+    // Every word must match.
+    assert_eq!(
+        search(&url, &dir, &login(READER, "pw"), &tls(), "ana silva", 50)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        search(&url, &dir, &login(READER, "pw"), &tls(), "ana ek", 50)
+            .unwrap()
+            .is_empty()
+    );
+    // What's typed is matched as typed, not read as filter syntax.
+    assert!(
+        search(&url, &dir, &login(READER, "pw"), &tls(), "*", 50)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        search(&url, &dir, &login(READER, "pw"), &tls(), "*)(mail=*", 50)
+            .unwrap()
+            .is_empty()
+    );
+    let last = f.seen.lock().unwrap().searches.last().unwrap().2.clone();
+    assert!(last.windows(9).any(|w| w == b"*)(mail=*"));
+    assert!(search(&url, &dir, &login(READER, "pw"), &tls(), "  ", 50).is_err());
+}
+
+#[test]
+fn a_server_that_hangs_up_says_why() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let _ = Message::read(&mut s);
+        let mut op = Vec::new();
+        ber::constructed(&mut op, EXTENDED_RESPONSE, |c| {
+            ber::integer(c, ber::ENUMERATED, 52);
+            ber::tlv(c, ber::OCTET_STRING, b"");
+            ber::tlv(c, ber::OCTET_STRING, b"shutting\x07 down");
+            ber::tlv(c, 0x8a, b"1.3.6.1.4.1.1466.20036");
+        });
+        send(&mut s, 0, &op, &[]).unwrap();
+    });
+    let e = connect(
+        &format!("ldap://127.0.0.1:{port}"),
+        &login(READER, "pw"),
+        &tls(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("shutting  down"), "{e}");
+}
+
+#[test]
+fn a_server_paging_forever_is_stopped() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let pages = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = pages.clone();
+    std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        while let Ok(m) = Message::read(&mut s) {
+            if m.op != SEARCH_REQUEST {
+                break;
+            }
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut controls = Vec::new();
+            ber::constructed(&mut controls, ber::SEQUENCE, |c| {
+                ber::tlv(c, ber::OCTET_STRING, PAGED_RESULTS.as_bytes());
+                ber::tlv(c, ber::OCTET_STRING, &[0x30, 0x06, 2, 1, 0, 4, 1, b'x']);
+            });
+            send(&mut s, m.id, &fake::result(SEARCH_DONE, 0, ""), &controls).unwrap();
+        }
+    });
+    let target = url::parse(&format!("ldap://127.0.0.1:{port}")).unwrap();
+    let mut session = Session::open(&target, &tls()).unwrap();
+    let filter = filter::encode("(mail=*)").unwrap();
+    let (found, more) = session
+        .search(&Query {
+            base: BASE,
+            scope: Scope::Sub,
+            filter: &filter,
+            attributes: ATTRIBUTES,
+            limit: 500,
+            page: 250,
+            seconds: TIME_LIMIT,
+        })
+        .unwrap();
+    assert!(found.is_empty() && more);
+    assert_eq!(pages.load(std::sync::atomic::Ordering::SeqCst), 6);
+    assert_eq!(shown("a\u{202e}b\nc"), "a b c");
+}
+
+#[test]
+fn entries_become_cards() {
+    let entry = Entry {
+        dn: "CN=Dee Jones,OU=Staff,DC=corp,DC=example".into(),
+        attributes: vec![
+            ("givenName".into(), vec![b"Dee".to_vec()]),
+            ("sn".into(), vec![b"Jones".to_vec()]),
+            (
+                "MAIL".into(),
+                vec![b"dee@corp.example".to_vec(), b"not an address".to_vec()],
+            ),
+            ("telephoneNumber".into(), vec![b"+1 555 0100".to_vec()]),
+            (
+                "mobile".into(),
+                vec![b"+1 555 0100".to_vec(), b"+1 555 0199".to_vec()],
+            ),
+            ("company".into(), vec![b"Corp".to_vec()]),
+            ("title".into(), vec![b"Engineer".to_vec()]),
+            ("street".into(), vec![b"2 Side St".to_vec()]),
+            ("l".into(), vec![b"Austin".to_vec()]),
+            ("st".into(), vec![b"TX".to_vec()]),
+            ("postalCode".into(), vec![b"78701".to_vec()]),
+            ("wWWHomePage".into(), vec![b"javascript:alert(1)".to_vec()]),
+            (
+                "thumbnailPhoto".into(),
+                vec![b"\x89PNG\r\n\x1a\nrest".to_vec()],
+            ),
+        ],
+    };
+    let c = card(&entry, false).unwrap();
+    assert_eq!(c.name, "Dee Jones");
+    assert_eq!(c.emails, ["dee@corp.example"]);
+    assert_eq!(c.phones, ["+1 555 0100", "+1 555 0199"]);
+    assert_eq!((c.org.as_str(), c.title.as_str()), ("Corp", "Engineer"));
+    assert_eq!(c.addresses, ["2 Side St, Austin, TX 78701"]);
+    assert!(c.urls.is_empty() && c.photo.is_empty());
+    assert!(
+        card(&entry, true)
+            .unwrap()
+            .photo
+            .starts_with("data:image/png;base64,")
+    );
+    // The same entry, its DN in another case: the same card.
+    let mut again = entry.clone();
+    again.dn = again.dn.to_lowercase();
+    assert_eq!(card(&again, false).unwrap().uid, c.uid);
+    // No way to reach them: not a card.
+    let nobody = Entry {
+        dn: "cn=x".into(),
+        attributes: vec![("cn".into(), vec![b"X".to_vec()])],
+    };
+    assert!(card(&nobody, false).is_none());
+    for bad in ["a@", "@b", "a b@c", "a@b@c", "<a@b>", "a,b@c"] {
+        assert!(!plausible_email(bad), "{bad}");
+    }
+    assert!(plausible_email("a.b+c@d.example"));
+    assert_eq!(postal(r"a$b\5Cc$ $d"), r"a, b\c, d");
+}
+
+#[test]
+fn malformed_answers_are_refused() {
+    // An entry whose attribute list isn't a sequence.
+    let mut body = Vec::new();
+    ber::tlv(&mut body, ber::OCTET_STRING, b"cn=x");
+    ber::tlv(&mut body, ber::OCTET_STRING, b"oops");
+    assert!(Entry::read(&body).is_err());
+    // Values beyond the limits are dropped, not kept.
+    let mut body = Vec::new();
+    ber::tlv(&mut body, ber::OCTET_STRING, b"cn=x");
+    ber::constructed(&mut body, ber::SEQUENCE, |l| {
+        ber::constructed(l, ber::SEQUENCE, |a| {
+            ber::tlv(a, ber::OCTET_STRING, b"mail");
+            ber::constructed(a, ber::SET, |s| {
+                for i in 0..100 {
+                    ber::tlv(s, ber::OCTET_STRING, format!("m{i}@x.example").as_bytes());
+                }
+            });
+        });
+    });
+    let e = Entry::read(&body).unwrap();
+    assert_eq!(e.values("mail").count(), MAX_VALUES);
+    assert!(paged_cookie(&[0x30, 0x03, 0x02, 0x01, 0x00]).is_err());
+}
+
+/// Kerberos end to end: a throwaway realm (MIT krb5kdc, `ldap/localhost`
+/// in its keytab) and a directory over LDAPS that accepts the ticket
+/// through the real GSS-API, requiring it bound to its own certificate.
+/// Opt-in: `cargo test -- --ignored kerberos`.
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+#[test]
+#[ignore = "starts a Kerberos KDC; needs MIT krb5's server tools"]
+fn kerberos_signs_in_to_a_directory_bound_to_its_tls_channel() -> Result<()> {
+    use crate::sync::gss::imp::acceptor::Acceptor;
+    let _realm = crate::sync::gss::tests::realm()?;
+    let (cert, acceptor) = crate::manage::backend::protocol_tests_tls()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || -> Result<bool> {
+        let (socket, _) = listener.accept()?;
+        let mut tls = acceptor.accept(socket)?;
+        let mut kerberos = Acceptor::new()?;
+        kerberos.bindings = Some(
+            [
+                b"tls-server-end-point:".as_slice(),
+                &crate::sync::sasl::binding(&tls),
+            ]
+            .concat(),
+        );
+        // RFC 4752 from the server's side: the context, then the offer (no
+        // layer, 64 KiB) and the client's choice.
+        let reply = |tls: &mut native_tls::TlsStream<_>, id, code, creds: Option<&[u8]>| {
+            let mut body = Vec::new();
+            ber::integer(&mut body, ber::ENUMERATED, code);
+            ber::tlv(&mut body, ber::OCTET_STRING, b"");
+            ber::tlv(&mut body, ber::OCTET_STRING, b"");
+            if let Some(creds) = creds {
+                ber::tlv(&mut body, SERVER_SASL_CREDS, creds);
+            }
+            let mut op = Vec::new();
+            ber::tlv(&mut op, BIND_RESPONSE, &body);
+            send(tls, id, &op, &[])
+        };
+        let token = |m: &Message| -> Result<Vec<u8>> {
+            let mut r = ber::Reader::new(&m.body);
+            r.expect(ber::INTEGER)?;
+            r.expect(ber::OCTET_STRING)?;
+            let mut c = r.expect(SASL_CREDENTIALS)?.children();
+            ensure!(c.expect(ber::OCTET_STRING)?.text() == "GSSAPI");
+            Ok(c.optional(ber::OCTET_STRING)?
+                .map(|t| t.body.to_vec())
+                .unwrap_or_default())
+        };
+        let mut m = Message::read(&mut tls)?;
+        let mut input = token(&m)?;
+        loop {
+            let (out, done) = kerberos.step(&input)?;
+            if done {
+                if !out.is_empty() {
+                    reply(&mut tls, m.id, 14, Some(&out))?;
+                    m = Message::read(&mut tls)?;
+                    ensure!(token(&m)?.is_empty());
+                }
+                break;
+            }
+            reply(&mut tls, m.id, 14, Some(&out))?;
+            m = Message::read(&mut tls)?;
+            input = token(&m)?;
+        }
+        let offer = kerberos.wrap(&[0x01, 0x00, 0x10, 0x00])?;
+        reply(&mut tls, m.id, 14, Some(&offer))?;
+        m = Message::read(&mut tls)?;
+        let choice = kerberos.unwrap(&token(&m)?)?;
+        ensure!(choice.first() == Some(&0x01), "no security layer chosen");
+        reply(&mut tls, m.id, 0, None)?;
+        Ok(Message::read(&mut tls)?.op == UNBIND_REQUEST)
+    });
+    let trusted = native_tls::TlsConnector::builder()
+        .add_root_certificate(native_tls::Certificate::from_pem(&cert)?)
+        .build()?;
+    let target = Target {
+        host: "localhost".into(),
+        port,
+        security: Security::Tls,
+        base: String::new(),
+        scope: None,
+        filter: String::new(),
+    };
+    let mut session = Session::open(&target, &trusted)?;
+    session.sign_in(&Login {
+        kerberos: true,
+        ..Default::default()
+    })?;
+    session.close();
+    assert!(server.join().unwrap()?);
+    Ok(())
+}

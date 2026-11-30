@@ -412,9 +412,15 @@ public sealed class WidgetProvider : IWidgetProvider
     {
         var custom = Environment.GetEnvironmentVariable("PICACHO_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(custom)) return custom;
-        // Matches directories::ProjectDirs::from("tech", "pinal", "picacho").data_dir() on Windows.
-        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        return Path.Combine(roaming, "pinal", "picacho", "data");
+        // Matches manage::paths::default_data_dir() on Windows:
+        // %LOCALAPPDATA%\Picacho\data, or data in PICACHO_HOME.
+        var home = Environment.GetEnvironmentVariable("PICACHO_HOME");
+        if (string.IsNullOrWhiteSpace(home))
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            home = Path.Combine(local, "Picacho");
+        }
+        return Path.Combine(home, "data");
     }
 
     private static WidgetSnapshot LoadSnapshot()

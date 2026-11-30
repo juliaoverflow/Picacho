@@ -99,8 +99,23 @@ pub const LIST_PROPERTIES: &[&str] = &[
     "header:List-Unsubscribe-Post:asText",
     "header:Disposition-Notification-To:asText",
     "header:Auto-Submitted:asText",
+    // How urgent it is (`mime::PRIORITY_HEADERS`), for sorting by priority.
+    "header:X-Priority:asText",
+    "header:Importance:asText",
+    "header:Priority:asText",
+    "header:X-MSMail-Priority:asText",
+    "header:MT-Priority:asText",
     // RFC 9228: the address it was delivered to (the newest, first).
     "header:Delivered-To:asText",
+    // The receiving server's spam filter's verdict (`junk::headers`):
+    // every instance (`:all`), as without it a server gives the last, the
+    // oldest, which the sender may have written; the first is the server's.
+    "header:X-Spam-Status:asText:all",
+    "header:X-Spam-Flag:asText:all",
+    "header:X-Spam-Score:asText:all",
+    "header:X-Spamd-Result:asText:all",
+    "header:X-Rspamd-Score:asText:all",
+    "header:X-Spam:asText:all",
 ];
 
 /// What a listing asks besides, where the server checks S/MIME
@@ -257,8 +272,30 @@ pub struct Email {
     pub receipt_to: Option<String>,
     #[serde(default, rename = "header:Auto-Submitted:asText")]
     pub auto_submitted: Option<String>,
+    #[serde(default, rename = "header:X-Priority:asText")]
+    pub x_priority: Option<String>,
+    #[serde(default, rename = "header:Importance:asText")]
+    pub importance: Option<String>,
+    #[serde(default, rename = "header:Priority:asText")]
+    pub priority: Option<String>,
+    #[serde(default, rename = "header:X-MSMail-Priority:asText")]
+    pub x_msmail_priority: Option<String>,
+    #[serde(default, rename = "header:MT-Priority:asText")]
+    pub mt_priority: Option<String>,
     #[serde(default, rename = "header:Delivered-To:asText")]
     pub delivered_to: Option<String>,
+    #[serde(default, rename = "header:X-Spam-Status:asText:all")]
+    pub x_spam_status: Option<Vec<String>>,
+    #[serde(default, rename = "header:X-Spam-Flag:asText:all")]
+    pub x_spam_flag: Option<Vec<String>>,
+    #[serde(default, rename = "header:X-Spam-Score:asText:all")]
+    pub x_spam_score: Option<Vec<String>>,
+    #[serde(default, rename = "header:X-Spamd-Result:asText:all")]
+    pub x_spamd_result: Option<Vec<String>>,
+    #[serde(default, rename = "header:X-Rspamd-Score:asText:all")]
+    pub x_rspamd_score: Option<Vec<String>>,
+    #[serde(default, rename = "header:X-Spam:asText:all")]
+    pub x_spam: Option<Vec<String>>,
     /// RFC 9219 §4.1: the server's verdict on its S/MIME signature
     /// (`signed/verified`, `signed/failed`, `signed`, `unknown`…), where
     /// it checks them; `None` unsigned or not asked.
@@ -269,6 +306,33 @@ pub struct Email {
     pub smime_errors: Option<Vec<String>>,
 }
 impl Email {
+    /// A priority header asked for in a listing, by name; empty where the
+    /// message has none.
+    pub fn priority_header(&self, name: &str) -> String {
+        let value = match name.to_ascii_lowercase().as_str() {
+            "x-priority" => &self.x_priority,
+            "importance" => &self.importance,
+            "priority" => &self.priority,
+            "x-msmail-priority" => &self.x_msmail_priority,
+            "mt-priority" => &self.mt_priority,
+            _ => &None,
+        };
+        value.clone().unwrap_or_default()
+    }
+    /// The first (topmost) instance of a spam filter's header asked for
+    /// in a listing, by name.
+    pub fn spam_header(&self, name: &str) -> Option<String> {
+        let all = match name.to_ascii_lowercase().as_str() {
+            "x-spam-status" => &self.x_spam_status,
+            "x-spam-flag" => &self.x_spam_flag,
+            "x-spam-score" => &self.x_spam_score,
+            "x-spamd-result" => &self.x_spamd_result,
+            "x-rspamd-score" => &self.x_rspamd_score,
+            "x-spam" => &self.x_spam,
+            _ => return None,
+        };
+        all.as_ref()?.first().cloned()
+    }
     /// The List-Unsubscribe header as mail carries it: each address in
     /// angle brackets.
     pub fn unsubscribe(&self) -> String {
@@ -707,8 +771,7 @@ impl Session {
         order: &[Auth],
         tls: native_tls::TlsConnector,
     ) -> Result<Self> {
-        let http = reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(tls.clone())
+        let http = crate::sync::trust::http_client(tls.clone())
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(12))
             // Redirects are followed here, keeping credentials on one host.
@@ -1959,8 +2022,7 @@ impl Session {
                 let client = match &elsewhere {
                     Some(client) => client,
                     None => elsewhere.insert(
-                        reqwest::blocking::Client::builder()
-                            .use_preconfigured_tls(self.tls.clone())
+                        crate::sync::trust::http_client_public(self.tls.clone())
                             .connect_timeout(Duration::from_secs(12))
                             .redirect(reqwest::redirect::Policy::none())
                             .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
@@ -2034,13 +2096,32 @@ impl Session {
         imported(&v, "m")
     }
     pub fn import(&self, raw: &[u8], mailboxes: &[&str], keywords: &[&str]) -> Result<String> {
+        self.import_received(raw, mailboxes, keywords, None)
+    }
+    /// `import`, dated as having arrived at `received` (an RFC 3339 UTC
+    /// date, as `Email::received_at` gives it) rather than now: a message
+    /// rewritten in place (attachments removed) keeps its place in lists.
+    pub fn import_received(
+        &self,
+        raw: &[u8],
+        mailboxes: &[&str],
+        keywords: &[&str],
+        received: Option<&str>,
+    ) -> Result<String> {
         self.check_mailbox_count(mailboxes.len())?;
         let blob = self.upload(raw, "message/rfc822")?;
+        let mut args = import_args(&blob, mailboxes, keywords);
+        // RFC 8621 §4.8: a UTCDate; anything else is left to the server.
+        if let Some(at) = received
+            .filter(|at| at.ends_with('Z') && chrono::DateTime::parse_from_rfc3339(at).is_ok())
+        {
+            args["receivedAt"] = Value::String(at.to_owned());
+        }
         let v = self.one(
             "Email/import",
             json!({
                 "accountId": self.account_id,
-                "emails": { "m": import_args(&blob, mailboxes, keywords) },
+                "emails": { "m": args },
             }),
         )?;
         imported(&v, "m")

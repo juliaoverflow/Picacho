@@ -282,9 +282,10 @@ pub fn local_dir(model: &Model) -> PathBuf {
     }
 }
 
-/// The directory the models are kept in.
+/// The directory the models are kept in: `models/` in Picacho's folder
+/// on computers, else inside the data directory (see `paths`).
 pub fn models_dir(store: &Store) -> PathBuf {
-    store.path.join("models")
+    crate::manage::paths::models_dir_for(&store.path)
 }
 
 impl Model {
@@ -628,7 +629,9 @@ pub(crate) fn test_model(file: &str) -> PathBuf {
         tries += 1;
         match crate::sync::models::download(&url, model.size, &AtomicU64::new(0)) {
             Ok(bytes) => break bytes,
-            Err(e) if tries >= 4 => panic!("couldn't download {url} for the tests ({tries} tries): {e:#}"),
+            Err(e) if tries >= 4 => {
+                panic!("couldn't download {url} for the tests ({tries} tries): {e:#}")
+            }
             Err(_) => std::thread::sleep(std::time::Duration::from_secs(2 * tries)),
         }
     };

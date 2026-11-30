@@ -40,6 +40,9 @@ finish-args:
   # then, desktops without a Secret portal also keep using the host's.
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
+  # Notification sounds Picacho plays itself: its built-in sounds and sound
+  # files chosen in Settings (manage/sounds.rs).
+  - --socket=pulseaudio
   # The tray icon while Picacho runs in the background (StatusNotifierItem).
   - --talk-name=org.kde.StatusNotifierWatcher
 modules:

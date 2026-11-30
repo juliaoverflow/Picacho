@@ -2,6 +2,11 @@
 // window. Debug builds keep the console for their output.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+/// The system's allocator, which in a PAC file's own process (see below)
+/// is held to a memory limit; elsewhere it only passes calls on.
+#[global_allocator]
+static ALLOCATOR: sync::proxy::LimitedAllocator = sync::proxy::LimitedAllocator;
+
 // First: `t!` (the interface's text) is for every module after it.
 #[macro_use]
 mod i18n;
@@ -21,6 +26,12 @@ fn main() -> anyhow::Result<()> {
     // Started by a Proton sign-in to show its human verification page.
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    // Started by Settings → Network's proxy auto-configuration, to run a
+    // PAC file in a process of its own (`sync::proxy`).
+    if first.as_deref() == Some(std::ffi::OsStr::new(sync::proxy::PAC_WORKER_FLAG)) {
+        sync::proxy::pac_worker();
+        return Ok(());
+    }
     if first.as_deref() == Some(std::ffi::OsStr::new(sync::proton::VERIFY_FLAG)) {
         // On standard input, not in the arguments (see `proton::verify_human`).
         let mut url = String::new();
@@ -31,6 +42,7 @@ fn main() -> anyhow::Result<()> {
     // background with a small process of its own (`display::resident`).
     if first.as_deref() == Some(std::ffi::OsStr::new(display::resident::FLAG)) {
         if let Some(dir) = args.next() {
+            manage::paths::start_log("background");
             return display::resident::run(std::path::Path::new(&dir));
         }
         return Ok(());
@@ -40,14 +52,9 @@ fn main() -> anyhow::Result<()> {
     let widget_json_flag = first.as_deref() == Some(std::ffi::OsStr::new("--widget-json"));
     let widget_waybar_flag = first.as_deref() == Some(std::ffi::OsStr::new("--widget-waybar"));
     if widget_json_flag || widget_waybar_flag {
-        let project =
-            directories::ProjectDirs::from("tech", "pinal", "picacho").ok_or_else(|| {
-                anyhow::anyhow!(t!("main-cannot-find-the-application-data-directory"))
-            })?;
-        let path = std::env::var_os("PICACHO_DATA_DIR")
-            .or_else(|| std::env::var_os("PINAL_MAIL_DATA_DIR"))
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| project.data_dir().to_owned());
+        let path = manage::paths::start_data_dir().ok_or_else(|| {
+            anyhow::anyhow!(t!("main-cannot-find-the-application-data-directory"))
+        })?;
         // The snapshot the app (or its background process) keeps up to date.
         // The mail store isn't opened here: Picacho may be running, and only
         // one process opens it (see `display::instance`). Before the first
@@ -62,31 +69,52 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    let project = directories::ProjectDirs::from("tech", "pinal", "picacho")
-        .ok_or_else(|| anyhow::anyhow!(t!("main-cannot-find-the-application-data-directory")))?;
+    // Picacho's folder (`~/.picacho` on Linux; see `manage::paths`), with
+    // what earlier versions kept elsewhere moved into it.
+    manage::paths::prepare();
+    manage::paths::start_log("picacho");
     // The background process opens the window on the directory it used, and
-    // direct launches may pass `mailto:` links or `.eml`/`.msg` files.
-    let (chosen, requests) = display::launch::parse_args(std::env::args_os().skip(1));
-    let path = chosen
-        .or_else(|| {
-            std::env::var_os("PICACHO_DATA_DIR")
-                .or_else(|| std::env::var_os("PINAL_MAIL_DATA_DIR"))
-                .map(std::path::PathBuf::from)
-        })
-        .unwrap_or_else(|| {
-            let path = project.data_dir().to_owned();
-            // Keep accounts and mail from earlier identifiers: com.pinal.Picacho,
-            // and before that, when the app was called Pinal Mail.
-            for name in ["Picacho", "PinalMail"] {
-                if let Some(old) = directories::ProjectDirs::from("com", "pinal", name)
-                    && !path.exists()
-                    && old.data_dir().exists()
-                {
-                    let _ = std::fs::rename(old.data_dir(), &path);
+    // direct launches may pass `mailto:` links or `.eml`/`.msg` files, and
+    // name a profile (`--profile`) or ask for the Profile Manager.
+    let args = display::launch::parse_args(std::env::args_os().skip(1));
+    let requests = args.requests;
+    let mut registry = manage::profiles::Registry::load();
+    let path = match args.data_dir.or_else(manage::paths::data_dir_from_env) {
+        Some(path) => path,
+        None => {
+            let asked = args.profiles.with_environment();
+            match &registry {
+                Some(registry) if asked.profile.is_some() => {
+                    let name = asked.profile.unwrap_or_default();
+                    match registry.find(&name) {
+                        Some(profile) => profile.path,
+                        None => {
+                            let known: Vec<String> =
+                                registry.list().into_iter().map(|p| p.name).collect();
+                            anyhow::bail!(t!(
+                                "main-no-such-profile",
+                                name = name,
+                                profiles = known.join(", ")
+                            ));
+                        }
+                    }
                 }
+                Some(chosen) if asked.manager || chosen.ask_at_start => {
+                    if let Some(registry) = registry.take() {
+                        display::run_profile_manager(registry, requests);
+                    }
+                    return Ok(());
+                }
+                Some(registry) => registry.start_profile().path,
+                None => manage::paths::data_dir().ok_or_else(|| {
+                    anyhow::anyhow!(t!("main-cannot-find-the-application-data-directory"))
+                })?,
             }
-            path
-        });
+        }
+    };
+    if let Some(registry) = registry.as_mut() {
+        registry.touch(&path);
+    }
     // Picacho may be running already, perhaps with no window (in the
     // background): show that one rather than open the cache twice.
     let listener = match display::instance::claim(&path, &requests) {

@@ -40,6 +40,12 @@ const LIST_HEADERS: &[&str] = &[
     "X-Autoreply",
     "X-Autorespond",
     "Precedence",
+    // How urgent it is (`mime::PRIORITY_HEADERS`), for sorting by priority.
+    "X-Priority",
+    "Importance",
+    "Priority",
+    "X-MSMail-Priority",
+    "MT-Priority",
     "Content-Type",
 ];
 

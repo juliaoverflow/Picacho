@@ -199,6 +199,19 @@ fn exchange_accounts_read_change_and_send_through_ews() -> Result<()> {
             .total,
         1
     );
+    // Nothing Exchange's AQS can be asked, across All Mail: each standard
+    // folder is listed, newest first, and narrowed down here.
+    fake.lock().unwrap().add("Sent one", "f-sent", 2);
+    fake.lock().unwrap().add("New one", "f-inbox", 3);
+    let unread = b.search_server(&a, &Folder::All.into(), "is:unread larger:1", 50)?;
+    assert!(!unread.mails.is_empty() && unread.mails.iter().all(|m| m.unread));
+    assert!(unread.mails.iter().any(|m| m.folder == Folder::Sent));
+    assert!(unread.mails.iter().any(|m| m.folder == Folder::Inbox));
+    assert!(
+        b.search_server(&a, &Folder::All.into(), "is:unread before:2000-01-01", 50)?
+            .mails
+            .is_empty()
+    );
     fake.lock().unwrap().add("Unread", "f-inbox", 1);
     b.mark_all_read(&a, &Folder::Inbox.into())?;
     assert!(
@@ -264,6 +277,7 @@ fn exchange_accounts_read_change_and_send_through_ews() -> Result<()> {
             ..Default::default()
         },
         include: None,
+        raw: None,
     };
     let saved = b.save_filters(&a, &wanted)?;
     assert_eq!(saved.filters.rules, wanted.rules);

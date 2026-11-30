@@ -82,6 +82,9 @@ fn with_source_headers(a: &Account, m: &Mail, raw: &[u8]) -> Option<Mail> {
     if parsed.automatic() {
         next.set_automatic(true);
     }
+    if next.priority().is_normal() {
+        next.set_priority(parsed.priority());
+    }
     if next.receipt_to().is_empty() {
         next.set_receipt_to(parsed.receipt_to());
     }
@@ -835,6 +838,8 @@ impl Backend {
             attachments
                 .into_iter()
                 .enumerate()
+                // Notes left where attachments were removed aren't ones.
+                .filter(|(_, (_, _, _, mime))| !crate::sync::mime::strip::is_removed(mime))
                 .map(|(i, (id, name, size, mime))| Attachment {
                     name,
                     size,
@@ -1060,7 +1065,8 @@ impl Backend {
         query: &str,
         limit: usize,
     ) -> Result<ServerResults> {
-        let search = crate::manage::search::Search::parse(query);
+        let search =
+            crate::manage::search::Search::parse(query).with_accounts(std::slice::from_ref(a));
         self.with_proton(a, |s| {
             let folders = s.folders();
             let label = label_for(&folders, mailbox)?;

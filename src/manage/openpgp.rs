@@ -2196,24 +2196,42 @@ mod tests {
     fn a_key_that_came_only_in_mail_doesnt_make_a_signature_good() {
         let forger = key("Ana <ana@example.org>", "");
         let mut forgers = Keyring::default();
-        forgers.import(&forger.to_armored_string(ArmorOptions::default()).unwrap(), "").unwrap();
+        forgers
+            .import(
+                &forger.to_armored_string(ArmorOptions::default()).unwrap(),
+                "",
+            )
+            .unwrap();
         let signed = protect(
             MESSAGE,
             "ana@example.org",
             &[],
-            Protect { sign: true, encrypt: false, ..Default::default() },
+            Protect {
+                sign: true,
+                encrypt: false,
+                ..Default::default()
+            },
             &forgers,
         )
         .unwrap();
         let mut bos = Keyring::default();
         let public = armored_public(&forger);
-        assert!(bos.add_autocrypt("ana@example.org", public.as_bytes()).unwrap());
+        assert!(
+            bos.add_autocrypt("ana@example.org", public.as_bytes())
+                .unwrap()
+        );
         let (_, verdict) = open(&signed, &bos).unwrap();
-        assert_eq!(verdict.signature, Signature::Unconfirmed("Ana <ana@example.org>".into()));
+        assert_eq!(
+            verdict.signature,
+            Signature::Unconfirmed("Ana <ana@example.org>".into())
+        );
         assert!(!verdict.signature_line().unwrap().1, "not shown as good");
         // Checked by hand: good.
         bos.verify(&autocrypt::key_fingerprint(public.as_bytes()).unwrap());
-        assert_eq!(open(&signed, &bos).unwrap().1.signature, Signature::Good("Ana <ana@example.org>".into()));
+        assert_eq!(
+            open(&signed, &bos).unwrap().1.signature,
+            Signature::Good("Ana <ana@example.org>".into())
+        );
     }
 
     #[test]

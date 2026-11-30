@@ -13,9 +13,8 @@
 use super::xtext;
 use crate::sync::dsn::{self, Action, DeliveryReport};
 use crate::sync::wire::Wire;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 /// MTQP's port (RFC 3887 §10).
@@ -205,30 +204,29 @@ fn statuses(entity: &str) -> Vec<DeliveryReport> {
     out
 }
 
-/// Connects to `host` at `port`; to an address on the internet only, when
-/// `public_only` (a server another server named).
+/// Connects to `host` at `port`, through the proxy Settings → Network
+/// names; to an address on the internet only, when `public_only` (a
+/// server another server named; see `proxy::connect_public`).
 fn connect(host: &str, port: u16, public_only: bool) -> Result<Wire> {
-    let addrs: Vec<_> = (host, port)
-        .to_socket_addrs()
-        .with_context(|| t!("sync-smtp-mtqp-couldnt-find", host = host))?
-        .filter(|a| !public_only || crate::sync::public_net::public_ip(a.ip()))
-        .collect();
-    ensure!(
-        !addrs.is_empty(),
-        t!("sync-smtp-mtqp-couldnt-find", host = host)
-    );
-    let mut last = None;
-    for addr in addrs.iter().take(4) {
-        match TcpStream::connect_timeout(addr, Duration::from_secs(5)) {
-            Ok(s) => return Ok(Wire::new(s)),
-            Err(e) => last = Some(e),
-        }
+    use crate::sync::proxy::{self, Patience, Service};
+    let patience = Patience {
+        total: Duration::from_secs(20),
+        each: Duration::from_secs(5),
+    };
+    let opened = if public_only {
+        proxy::connect_public(Service::Mtqp, host, port, patience)
+    } else {
+        proxy::connect(Service::Mtqp, host, port, patience)
+    };
+    match opened {
+        Ok(s) => Ok(Wire::new(s)),
+        Err(e) if e.not_found() => bail!(t!("sync-smtp-mtqp-couldnt-find", host = host)),
+        Err(e) => bail!(t!(
+            "sync-smtp-mtqp-couldnt-connect",
+            host = host,
+            error = e.cause()
+        )),
     }
-    bail!(t!(
-        "sync-smtp-mtqp-couldnt-connect",
-        host = host,
-        error = last.map(|e| e.to_string()).unwrap_or_default()
-    ))
 }
 
 /// Asks the tracking server at `host`:`port` about `envid`.
@@ -270,7 +268,14 @@ fn ask(
         plain.reader.buffer().is_empty(),
         t!("sync-smtp-mtqp-data-before-encryption", host = host)
     );
-    let stream = tls.connect(host, plain.reader.into_inner()).map_err(|e| {
+    let stream = crate::sync::trust::connect(
+        tls,
+        host,
+        port,
+        crate::sync::trust::Upgrade::None,
+        plain.reader.into_inner(),
+    )
+    .map_err(|e| {
         anyhow::anyhow!(t!(
             "sync-smtp-tls-with-failed",
             host = host,

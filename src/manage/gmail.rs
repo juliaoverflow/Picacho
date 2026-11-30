@@ -665,9 +665,11 @@ impl Backend {
         Ok(count)
     }
 
-    /// Server search: Gmail's own, with Gmail's search words (`from:`,
-    /// `has:attachment`, `older_than:`…), within the mailbox. Matches not
-    /// yet listed here are kept like any other listed mail.
+    /// Server search: Gmail's own, the search written in Gmail's syntax
+    /// (`Search::gmail_raw`: `from:`, `has:attachment`, `OR`, words Gmail
+    /// knows that this search doesn't…), within the mailbox; what Gmail
+    /// can't be asked is checked on what it found (`Search::keeps`).
+    /// Matches not yet listed here are kept like any other listed mail.
     pub(super) fn search_gmail(
         &self,
         a: &Account,
@@ -675,25 +677,44 @@ impl Backend {
         query: &str,
         limit: usize,
     ) -> Result<ServerResults> {
+        use crate::manage::search::{Dialect, Search};
+        let search = Search::parse(query).with_accounts(std::slice::from_ref(a));
+        let raw = search.gmail_raw().unwrap_or_default();
+        let narrows = search.narrows(Dialect::Gmail);
         self.with_gmail(a, |s| {
             let labels = s.labels()?;
             let (label, scope) = listing(&labels, mailbox, 0)?;
-            let q = if scope.is_empty() {
-                query.trim().to_owned()
-            } else {
-                format!("{} {scope}", query.trim())
-            };
+            let q = [raw.as_str(), scope.as_str()]
+                .into_iter()
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
             let found = s.list_all(label.as_deref(), &q, SEARCH_MOST)?;
             let mut out = ServerResults {
                 total: found.len(),
                 ..Default::default()
             };
-            let page = s.metadata(&found[..found.len().min(limit)])?;
-            let pre =
-                Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
-            for m in &page {
-                out.mails.push(self.gmail_mail(a, &labels, m, Some(&pre))?);
+            // Narrowed down here: further pages are read until enough are
+            // kept.
+            let mut dropped = 0;
+            for chunk in found.chunks(limit.max(1)) {
+                let page = s.metadata(chunk)?;
+                let pre =
+                    Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
+                for m in &page {
+                    let mail = self.gmail_mail(a, &labels, m, Some(&pre))?;
+                    if search.keeps(&mail, Dialect::Gmail) {
+                        out.mails.push(mail);
+                    } else {
+                        dropped += 1;
+                    }
+                }
+                if !narrows || out.mails.len() >= limit {
+                    break;
+                }
             }
+            out.mails.truncate(limit);
+            out.total = out.total.saturating_sub(dropped);
             self.store.save_messages(&out.mails)?;
             out.mails.sort_by(Mail::newest_first);
             Ok(out)

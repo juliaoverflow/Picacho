@@ -1,22 +1,29 @@
-//! Vector PDF export and native system printing of messages.
+//! Vector PDF export, print previews and native system printing of messages.
 //!
-//! Both Print and Save as PDF lay out the message with Blitz (the same
-//! HTML/CSS engine and system fonts the reader uses) and paint it into a
-//! multi-page PDF through `PdfScene` (krilla): every script the system has
-//! fonts for is embedded (subset, copyable and searchable), formatting and
-//! inline/allowed images are kept, and pages break between lines of text
-//! where possible.
+//! Print, the print preview and Save as PDF lay messages out with Blitz
+//! (the same HTML/CSS engine and system fonts the reader uses) and place
+//! them on pages (`Laid`): each message's headers as the print options lay
+//! them out, then its body, broken between lines of text where possible,
+//! one message after another (or each on a page of its own), with page
+//! numbers and a title at the foot of each page when chosen. The pages are
+//! painted into a multi-page PDF through `PdfScene` (krilla), where every
+//! script the system has fonts for is embedded (subset, copyable and
+//! searchable) and formatting and inline/allowed images are kept, or into
+//! pictures for the print preview.
 use super::{
-    document::{EmailDocument, Tone},
+    document::{EmailDocument, Tone, to_straight_bgra},
     pdf_scene::{PdfScene, Resources},
 };
+#[cfg(test)]
 use crate::manage::model::Mail;
+use crate::manage::printing::{HeaderStyle, PrintItem, PrintOptions, escape_html};
 #[cfg_attr(
     any(target_os = "android", target_os = "ios", windows),
     allow(unused_imports)
 )]
 use anyhow::{Context as _, Result};
-use anyrender::recording::RenderCommand;
+use anyrender::{ImageRenderer as _, PaintScene as _, recording::RenderCommand};
+use anyrender_vello_cpu::VelloCpuImageRenderer;
 use krilla::{
     Document,
     geom::{PathBuilder, Transform},
@@ -24,14 +31,29 @@ use krilla::{
     page::PageSettings,
     paint::FillRule,
 };
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// 1 CSS pixel at 96 DPI in PDF points (72 pt/in).
 const CSS_TO_PT: f32 = 0.75;
-/// Page margin on every side, in PDF points (0.5 in).
-const MARGIN: f32 = 36.;
-/// Safety cap on pages for degenerate/malformed emails.
+/// Safety cap on pages per message, for degenerate/malformed emails.
 const MAX_PAGES: usize = 200;
+/// Safety cap on pages altogether, however many messages are printed.
+const MAX_TOTAL_PAGES: usize = 1000;
+/// The footer's height and the space above it, in PDF points.
+const FOOTER_PT: f32 = 12.;
+const FOOTER_GAP: f32 = 8.;
+/// Space between a message's headers and its body, and between messages
+/// sharing a page, in PDF points.
+const HEADER_GAP: f32 = 12.;
+const MESSAGE_GAP: f32 = 22.;
+/// The least of a body worth starting on a page below its headers, and the
+/// least room a slice of a body is placed in, in PDF points.
+const MIN_BODY_START: f32 = 40.;
+const MIN_SLICE: f32 = 24.;
+/// How long all messages together wait for their pictures to load: inline
+/// ones, and remote ones where shown.
+const PICTURE_WAIT: Duration = Duration::from_secs(15);
 
 /// Standard paper size in PDF points: US Letter for North America, A4 elsewhere.
 fn page_size() -> (f32, f32) {
@@ -51,60 +73,66 @@ fn page_size() -> (f32, f32) {
     }
 }
 
-fn escape_html(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 16);
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+/// The smallest and largest paper laid out on, in PDF points (2 in, 200 in).
+const PAPER_RANGE: std::ops::RangeInclusive<f32> = 144.0..=14_400.0;
+
+/// The page laid out on, in PDF points: the paper chosen, or else the
+/// printer's (`printer`, when it says and its size can be laid out on),
+/// or else this locale's; turned as the options say.
+fn paper_for(options: &PrintOptions, printer: Option<(f32, f32)>) -> (f32, f32) {
+    let valid = |p: &(f32, f32)| PAPER_RANGE.contains(&p.0) && PAPER_RANGE.contains(&p.1);
+    let chosen = options.paper.size();
+    let (w, h) = chosen.unwrap_or_else(|| printer.filter(valid).unwrap_or_else(page_size));
+    // Turned for landscape; a paper chosen by name stands upright otherwise
+    // (a printer's paper stays as the printer has it).
+    let turn = if options.landscape {
+        w < h
+    } else {
+        chosen.is_some() && w > h
+    };
+    if turn { (h, w) } else { (w, h) }
 }
 
-/// The message's header block rendered as its own clean HTML document so the
-/// email's CSS never leaks into or hides the headers.
-fn header_html(m: &Mail, from: &str, date: &str) -> String {
-    let subject = if m.subject.trim().is_empty() {
-        t!("html-print-no-subject")
-    } else {
-        m.subject.trim()
-    };
-    let mut rows = String::new();
-    let mut add = |label: &str, value: &str| {
-        if !value.trim().is_empty() {
-            rows.push_str(&format!(
-                "<div class=\"row\"><span class=\"k\">{label}:</span> <span class=\"v\">{}</span></div>",
-                escape_html(value)
-            ));
+/// A message's headers rendered as their own clean HTML document, so the
+/// email's CSS never leaks into or hides them; `None` when the options
+/// show no headers. `rule` draws a line above them, apart from the
+/// message before on the same page.
+fn header_html(item: &PrintItem, options: &PrintOptions, rule: bool) -> Option<String> {
+    let rows = item.header_rows(&options.fields);
+    let subject = escape_html(item.subject(), false);
+    let content = match options.header {
+        HeaderStyle::None => return None,
+        HeaderStyle::Full => {
+            let mut rows_html = String::new();
+            for (label, value) in rows {
+                rows_html.push_str(&format!(
+                    "<div class=\"row\"><span class=\"k\">{}:</span> <span class=\"v\">{}</span></div>",
+                    escape_html(label, false),
+                    escape_html(&value, false)
+                ));
+            }
+            format!("<h1>{subject}</h1>{rows_html}")
+        }
+        HeaderStyle::Compact => {
+            let line: Vec<String> = rows.iter().map(|(_, v)| escape_html(v, false)).collect();
+            format!(
+                "<h1 class=\"small\">{subject}</h1><div class=\"row\">{}</div>",
+                line.join(" · ")
+            )
         }
     };
-    add(t!("html-print-from"), from);
-    add(t!("html-print-to"), &m.to);
-    add(t!("html-print-cc"), m.cc());
-    add(t!("html-print-date"), date);
-    let attachments: Vec<String> = m
-        .attachments()
-        .iter()
-        .map(|a| a.name.clone())
-        .filter(|n| !n.is_empty())
-        .collect();
-    if !attachments.is_empty() {
-        add(t!("html-print-attachments"), &attachments.join(", "));
-    }
-    format!(
+    Some(format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>\
 html,body{{margin:0;padding:0;background:#fff;color:#111;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}}\
-.hdr{{padding:0 0 12px 0;border-bottom:1px solid #d0d4da}}\
+.hdr{{padding:0 0 10px 0;border-bottom:1px solid #d0d4da}}\
+.rule{{border-top:1px solid #9aa0a6;padding-top:12px}}\
 h1{{margin:0 0 8px 0;font-size:18px;line-height:1.3;font-weight:600;color:#111}}\
-.row{{font-size:12px;line-height:1.5;color:#222}}\
+h1.small{{font-size:15px;margin:0 0 4px 0}}\
+.row{{font-size:12px;line-height:1.5;color:#222;overflow-wrap:anywhere}}\
 .k{{font-weight:600;color:#555}}\
-</style></head><body><div class=\"hdr\"><h1>{}</h1>{rows}</div></body></html>",
-        escape_html(subject)
-    )
+</style></head><body><div class=\"hdr{}\">{content}</div></body></html>",
+        if rule { " rule" } else { "" }
+    ))
 }
 
 /// Plain-text email wrapped in HTML so Blitz lays it out with system font
@@ -116,7 +144,32 @@ html,body{{margin:0;padding:0;background:#fff;color:#111;\
 font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:13px;line-height:1.55}}\
 .plain{{white-space:pre-wrap;overflow-wrap:break-word}}\
 </style></head><body><div class=\"plain\">{}</div></body></html>",
-        escape_html(text)
+        escape_html(text, false)
+    )
+}
+
+/// Height of a footer row, in CSS pixels.
+const FOOTER_ROW: f32 = FOOTER_PT / CSS_TO_PT;
+
+/// Every page's footer as one document, a row each (`FOOTER_ROW` tall):
+/// (left, right) text.
+fn footer_html(rows: &[(String, String)]) -> String {
+    let mut body = String::with_capacity(rows.len() * 96);
+    for (left, right) in rows {
+        body.push_str(&format!(
+            "<div class=\"r\"><span class=\"l\">{}</span><span class=\"p\">{}</span></div>",
+            escape_html(left, false),
+            escape_html(right, false)
+        ));
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><style>\
+html,body{{margin:0;padding:0;background:#fff;color:#5f6368;\
+font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:10px}}\
+.r{{height:{FOOTER_ROW}px;line-height:{FOOTER_ROW}px;overflow:hidden;display:flex;gap:12px;white-space:nowrap}}\
+.l{{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}}\
+.p{{flex:0 0 auto}}\
+</style></head><body>{body}</body></html>"
     )
 }
 
@@ -161,18 +214,410 @@ fn choose_break(scene: &anyrender::Scene, max_slice_h: f32) -> f32 {
     cut.max(1.)
 }
 
+/// A slice of a laid-out document placed on a page.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    /// Which document (`Laid::docs`).
+    doc: usize,
+    /// The slice's top and height in the document, in CSS pixels.
+    y: f32,
+    h: f32,
+    /// Where its top left goes on the page, in PDF points.
+    x: f32,
+    top: f32,
+    /// PDF points per CSS pixel.
+    scale: f32,
+    /// What of it shows, in PDF points from (`x`, `top`).
+    clip_w: f32,
+    clip_h: f32,
+}
+
+/// A document laid out for printing.
+struct Doc {
+    doc: EmailDocument,
+    /// The width it was laid out at, in CSS pixels.
+    width: u32,
+}
+
+/// Messages laid out on pages, ready to be written as a PDF or drawn as
+/// pictures for the print preview.
+pub struct Laid {
+    page: (f32, f32),
+    docs: Vec<Doc>,
+    pages: Vec<Vec<Placed>>,
+    title: String,
+    /// Some messages were left out or cut short: too many pages.
+    truncated: bool,
+}
+
+/// The error a layout stopped by its `cancel` flag returns.
+#[derive(Debug)]
+pub struct Cancelled;
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cancelled")
+    }
+}
+impl std::error::Error for Cancelled {}
+
+impl Laid {
+    /// Lays `items` out as `options` say, on the paper chosen there, else
+    /// `printer`'s (the printer's paper, in PDF points), else this
+    /// locale's. Stops with `Cancelled` as soon as `cancel` is set.
+    pub fn new(
+        items: &[PrintItem],
+        options: &PrintOptions,
+        printer: Option<(f32, f32)>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Self> {
+        anyhow::ensure!(!items.is_empty(), t!("print-nothing-to-print"));
+        let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+        let options = options.normalized();
+        let (page_w, page_h) = paper_for(&options, printer);
+        // At least an inch of either side is printed on.
+        let margin = options
+            .margins
+            .points()
+            .min((page_w.min(page_h) - 72.) / 2.)
+            .max(0.);
+        let print_w = page_w - 2. * margin;
+        let print_h = page_h - 2. * margin;
+        let footer_space = if options.has_footer() {
+            FOOTER_PT + FOOTER_GAP
+        } else {
+            0.
+        };
+        let content_h = (print_h - footer_space).max(MIN_SLICE * 2.);
+        let zoom = options.scale as f32 / 100.;
+        let unit = CSS_TO_PT * zoom;
+        let css_width = (print_w / unit).round().max(160.) as u32;
+        let screen = (content_h / unit).round().max(1.) as u32;
+        let deadline = Instant::now() + PICTURE_WAIT;
+
+        let mut docs: Vec<Doc> = Vec::new();
+        let mut pages: Vec<Vec<Placed>> = vec![Vec::new()];
+        let mut truncated = false;
+        // From the top of the current page's printed area, in PDF points.
+        let mut cursor = 0.0_f32;
+        fn new_page(pages: &mut Vec<Vec<Placed>>, cursor: &mut f32) {
+            if pages.last().is_some_and(|p| !p.is_empty()) {
+                pages.push(Vec::new());
+            }
+            *cursor = 0.;
+        }
+        'messages: for (i, item) in items.iter().enumerate() {
+            if cancelled() {
+                return Err(Cancelled.into());
+            }
+            if pages.len() >= MAX_TOTAL_PAGES {
+                truncated = true;
+                break;
+            }
+            if i > 0 {
+                if options.new_page_each {
+                    new_page(&mut pages, &mut cursor);
+                } else {
+                    cursor += MESSAGE_GAP;
+                }
+            }
+
+            // The body, laid out first: whether its start fits below the
+            // headers decides where they go.
+            let m = &item.mail;
+            let (body_html, inline) = match (&m.html, &m.body) {
+                (Some(html), _) if !html.trim().is_empty() => (html.clone(), m.inline.clone()),
+                (_, Some(text)) => (plain_body_html(text), Default::default()),
+                _ => (plain_body_html(&m.snippet), Default::default()),
+            };
+            let mut body = EmailDocument::with_parts(&body_html, inline, !item.remote, Tone::Light);
+            body.set_screen(screen, 1.);
+            body.layout(css_width);
+            // Let inline images (cid:/data:) decode, and remote images
+            // arrive when allowed, within what's left of the wait.
+            let wait = if item.remote {
+                Duration::from_secs(5)
+            } else {
+                Duration::from_millis(500)
+            }
+            .min(deadline.saturating_duration_since(Instant::now()));
+            body.wait_settled(css_width, wait);
+            let body_h = body.layout(css_width).max(1.);
+            let body_w = body.laid_width();
+            let body_scale = (print_w / body_w as f32).min(unit);
+            if cancelled() {
+                return Err(Cancelled.into());
+            }
+
+            let rule = i > 0 && !options.new_page_each;
+            if let Some(html) = header_html(item, &options, rule) {
+                let mut header =
+                    EmailDocument::with_parts(&html, Default::default(), true, Tone::Light);
+                header.set_screen(screen, 1.);
+                let header_h = header.layout(css_width);
+                let header_w = header.laid_width();
+                let scale = (print_w / header_w as f32).min(unit);
+                let pt_h = (header_h * scale).min(content_h * 0.45);
+                let start = (body_h * body_scale).min(MIN_BODY_START);
+                if cursor > 0. && cursor + pt_h + start > content_h {
+                    new_page(&mut pages, &mut cursor);
+                }
+                docs.push(Doc {
+                    doc: header,
+                    width: header_w,
+                });
+                if let Some(page) = pages.last_mut() {
+                    page.push(Placed {
+                        doc: docs.len() - 1,
+                        y: 0.,
+                        h: pt_h / scale,
+                        x: margin,
+                        top: margin + cursor,
+                        scale,
+                        clip_w: print_w,
+                        clip_h: pt_h,
+                    });
+                }
+                cursor += pt_h + HEADER_GAP;
+            } else if cursor > 0. && cursor + (body_h * body_scale).min(MIN_BODY_START) > content_h
+            {
+                new_page(&mut pages, &mut cursor);
+            }
+
+            docs.push(Doc {
+                doc: body,
+                width: body_w,
+            });
+            let index = docs.len() - 1;
+            let mut y = 0.0_f32;
+            let mut own_pages = 0usize;
+            while body_h - y > 0.5 {
+                let avail = content_h - cursor;
+                if avail < MIN_SLICE {
+                    new_page(&mut pages, &mut cursor);
+                    continue;
+                }
+                let remaining = body_h - y;
+                let max_slice = avail / body_scale;
+                let slice = if remaining > max_slice + 1. {
+                    let mut probe = anyrender::Scene::new();
+                    docs[index].doc.paint_into(
+                        &mut probe,
+                        body_w,
+                        max_slice.ceil().max(1.) as u32,
+                        y,
+                    );
+                    choose_break(&probe, max_slice)
+                } else {
+                    remaining
+                };
+                if let Some(page) = pages.last_mut() {
+                    page.push(Placed {
+                        doc: index,
+                        y,
+                        h: slice,
+                        x: margin,
+                        top: margin + cursor,
+                        scale: body_scale,
+                        clip_w: print_w,
+                        clip_h: (slice * body_scale).min(avail),
+                    });
+                }
+                y += slice;
+                cursor += slice * body_scale;
+                if body_h - y > 0.5 {
+                    own_pages += 1;
+                    if own_pages >= MAX_PAGES || pages.len() >= MAX_TOTAL_PAGES {
+                        truncated = true;
+                        if pages.len() >= MAX_TOTAL_PAGES {
+                            break 'messages;
+                        }
+                        break;
+                    }
+                    new_page(&mut pages, &mut cursor);
+                }
+            }
+        }
+        if pages.last().is_some_and(Vec::is_empty) && pages.len() > 1 {
+            pages.pop();
+        }
+
+        let title = crate::manage::printing::title(items);
+        if options.has_footer() {
+            let count = pages.len();
+            let printed = chrono::Local::now();
+            let left = if options.footer_title {
+                format!(
+                    "{title} · {}",
+                    crate::i18n::dates::format(&printed, t!("dates-full"))
+                )
+            } else {
+                String::new()
+            };
+            let rows: Vec<(String, String)> = (1..=count)
+                .map(|page| {
+                    let right = if options.page_numbers {
+                        t!("print-page-of", page = page, count = count)
+                    } else {
+                        String::new()
+                    };
+                    (left.clone(), right)
+                })
+                .collect();
+            let footer_width = (print_w / CSS_TO_PT).round().max(160.) as u32;
+            let mut footer = EmailDocument::with_parts(
+                &footer_html(&rows),
+                Default::default(),
+                true,
+                Tone::Light,
+            );
+            footer.set_screen(FOOTER_ROW.ceil() as u32, 1.);
+            footer.layout(footer_width);
+            let width = footer.laid_width();
+            let scale = (print_w / width as f32).min(CSS_TO_PT);
+            docs.push(Doc { doc: footer, width });
+            let index = docs.len() - 1;
+            for (i, page) in pages.iter_mut().enumerate() {
+                page.push(Placed {
+                    doc: index,
+                    y: i as f32 * FOOTER_ROW,
+                    h: FOOTER_ROW,
+                    x: margin,
+                    top: page_h - margin - FOOTER_PT,
+                    scale,
+                    clip_w: print_w,
+                    clip_h: FOOTER_PT,
+                });
+            }
+        }
+        Ok(Self {
+            page: (page_w, page_h),
+            docs,
+            pages,
+            title,
+            truncated,
+        })
+    }
+
+    /// How many pages there are.
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// The page's size, in PDF points.
+    pub fn page_size(&self) -> (f32, f32) {
+        self.page
+    }
+
+    /// Whether messages were left out or cut short, past the most pages
+    /// printed at once.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// The pages as a vector PDF.
+    pub fn pdf(&mut self) -> Result<Vec<u8>> {
+        let mut pdf = Document::new();
+        let metadata = Metadata::new()
+            .title(self.title.clone())
+            .creator("Picacho".to_owned());
+        pdf.set_metadata(metadata);
+        let page_settings = PageSettings::from_wh(self.page.0, self.page.1)
+            .ok_or_else(|| anyhow::anyhow!(t!("html-print-invalid-pdf-page-size")))?;
+        let mut resources = Resources::default();
+        for placed in &self.pages {
+            let mut page = pdf.start_page_with(page_settings.clone());
+            let mut surface = page.surface();
+            for p in placed {
+                let Some(clip) = clip_rect(p.x, p.top, p.clip_w, p.clip_h) else {
+                    continue;
+                };
+                let doc = &mut self.docs[p.doc];
+                surface.push_clip_path(&clip, &FillRule::NonZero);
+                surface.push_transform(&Transform::from_translate(p.x, p.top));
+                surface.push_transform(&Transform::from_scale(p.scale, p.scale));
+                let mut scene = PdfScene::new(&mut surface, &mut resources);
+                doc.doc
+                    .paint_into(&mut scene, doc.width, p.h.ceil().max(1.) as u32, p.y);
+                scene.finish();
+                surface.pop();
+                surface.pop();
+                surface.pop();
+            }
+            surface.finish();
+            page.finish();
+        }
+        pdf.finish().map_err(|e| {
+            anyhow::anyhow!(t!("html-print-couldnt-build-pdf", e = format!("{:?}", e)))
+        })
+    }
+
+    /// Page `index` drawn as a picture `px_per_pt` pixels per PDF point:
+    /// (width, height, straight BGRA pixels). `None` past the last page.
+    pub fn picture(&mut self, index: usize, px_per_pt: f32) -> Option<(u32, u32, Vec<u8>)> {
+        let placed = self.pages.get(index)?.clone();
+        let px_per_pt = px_per_pt.clamp(0.05, 8.);
+        let width = (self.page.0 * px_per_pt).ceil().max(1.) as u32;
+        let height = (self.page.1 * px_per_pt).ceil().max(1.) as u32;
+        let mut scene = anyrender::Scene::new();
+        scene.fill(
+            peniko::Fill::NonZero,
+            kurbo::Affine::IDENTITY,
+            peniko::Color::WHITE,
+            None,
+            &kurbo::Rect::new(0., 0., self.page.0 as f64, self.page.1 as f64),
+            anyrender::AntiAliasing::Enabled,
+        );
+        for p in placed {
+            let doc = &mut self.docs[p.doc];
+            let mut slice = anyrender::Scene::new();
+            doc.doc
+                .paint_into(&mut slice, doc.width, p.h.ceil().max(1.) as u32, p.y);
+            let clip = kurbo::Rect::new(
+                p.x as f64,
+                p.top as f64,
+                (p.x + p.clip_w) as f64,
+                (p.top + p.clip_h) as f64,
+            );
+            scene.push_clip_layer(peniko::Fill::NonZero, kurbo::Affine::IDENTITY, &clip);
+            scene.append_scene(
+                slice,
+                kurbo::Affine::translate((p.x as f64, p.top as f64))
+                    * kurbo::Affine::scale(p.scale as f64),
+            );
+            scene.pop_layer();
+        }
+        let mut renderer = VelloCpuImageRenderer::new(width, height);
+        let mut pixels = Vec::new();
+        renderer.render_to_vec(
+            |painter| painter.append_scene(scene, kurbo::Affine::scale(px_per_pt as f64)),
+            &mut pixels,
+        );
+        to_straight_bgra(&mut pixels);
+        Some((width, height, pixels))
+    }
+}
+
+/// Renders `items` as `options` say into a multi-page vector PDF, on the
+/// paper chosen there, else `printer`'s, else this locale's.
+pub fn messages_pdf(
+    items: &[PrintItem],
+    options: &PrintOptions,
+    printer: Option<(f32, f32)>,
+) -> Result<Vec<u8>> {
+    Laid::new(items, options, printer, None)?.pdf()
+}
+
 /// Renders `m` (its headers, HTML or plain-text body, inline images, and
-/// remote images when `remote` is true) into a multi-page vector PDF, on
-/// this locale's paper (US Letter or A4).
+/// remote images when `remote` is true) into a multi-page vector PDF with
+/// the default print options, on this locale's paper (US Letter or A4).
+#[cfg(test)]
 pub fn message_pdf(m: &Mail, from: &str, date: &str, remote: bool) -> Result<Vec<u8>> {
     message_pdf_on(m, from, date, remote, page_size())
 }
 
-/// The smallest and largest paper laid out on, in PDF points (2 in, 200 in).
-const PAPER_RANGE: std::ops::RangeInclusive<f32> = 144.0..=14_400.0;
-
 /// `message_pdf` on paper of `paper` (width, height) in PDF points, as a
 /// printer has it: this locale's paper when that size can't be laid out on.
+#[cfg(test)]
 pub fn message_pdf_on(
     m: &Mail,
     from: &str,
@@ -180,138 +625,13 @@ pub fn message_pdf_on(
     remote: bool,
     paper: (f32, f32),
 ) -> Result<Vec<u8>> {
-    let (page_w, page_h) = if PAPER_RANGE.contains(&paper.0) && PAPER_RANGE.contains(&paper.1) {
-        paper
-    } else {
-        page_size()
+    let item = PrintItem {
+        mail: m.clone(),
+        from: from.to_owned(),
+        date: date.to_owned(),
+        remote,
     };
-    let print_w = page_w - 2. * MARGIN;
-    let print_h = page_h - 2. * MARGIN;
-    let css_width = (print_w / CSS_TO_PT).round().max(320.) as u32;
-
-    // Lay out the header block independently so the email's styles can't affect it.
-    let mut header_doc = EmailDocument::with_parts(
-        &header_html(m, from, date),
-        Default::default(),
-        true,
-        Tone::Light,
-    );
-    header_doc.set_screen((print_h / CSS_TO_PT).round() as u32, 1.);
-    let header_css_h = header_doc.layout(css_width);
-    let header_scale = (print_w / header_doc.laid_width() as f32).min(CSS_TO_PT);
-    let header_pt_h = (header_css_h * header_scale).min(print_h * 0.45);
-    let header_gap = 12.0_f32;
-
-    // Lay out the message body.
-    let (body_html, inline) = match (&m.html, &m.body) {
-        (Some(html), _) if !html.trim().is_empty() => (html.clone(), m.inline.clone()),
-        (_, Some(text)) => (plain_body_html(text), Default::default()),
-        _ => (plain_body_html(&m.snippet), Default::default()),
-    };
-    let mut body_doc = EmailDocument::with_parts(&body_html, inline, !remote, Tone::Light);
-    body_doc.set_screen((print_h / CSS_TO_PT).round() as u32, 1.);
-    body_doc.layout(css_width);
-    // Let inline images (cid:/data:) decode, and remote images arrive when allowed.
-    let wait = if remote {
-        Duration::from_secs(5)
-    } else {
-        Duration::from_millis(500)
-    };
-    body_doc.wait_settled(css_width, wait);
-    let total_body_h = body_doc.layout(css_width).max(1.);
-    let body_laid_w = body_doc.laid_width();
-    let body_scale = (print_w / body_laid_w as f32).min(CSS_TO_PT);
-
-    let mut pdf = Document::new();
-    let metadata = Metadata::new()
-        .title(if m.subject.trim().is_empty() {
-            t!("html-print-message").to_owned()
-        } else {
-            m.subject.clone()
-        })
-        .creator("Picacho".to_owned());
-    pdf.set_metadata(metadata);
-
-    let page_settings = PageSettings::from_wh(page_w, page_h)
-        .ok_or_else(|| anyhow::anyhow!(t!("html-print-invalid-pdf-page-size")))?;
-    let mut resources = Resources::default();
-
-    let mut scroll_y = 0.0_f32;
-    let mut page_index = 0usize;
-    while page_index < MAX_PAGES && (page_index == 0 || scroll_y < total_body_h - 0.5) {
-        let mut page = pdf.start_page_with(page_settings.clone());
-        let mut surface = page.surface();
-
-        let body_top_offset = if page_index == 0 {
-            if let Some(clip) = clip_rect(MARGIN, MARGIN, print_w, header_pt_h) {
-                surface.push_clip_path(&clip, &FillRule::NonZero);
-                surface.push_transform(&Transform::from_translate(MARGIN, MARGIN));
-                surface.push_transform(&Transform::from_scale(header_scale, header_scale));
-                let mut scene = PdfScene::new(&mut surface, &mut resources);
-                header_doc.paint_into(
-                    &mut scene,
-                    header_doc.laid_width(),
-                    header_css_h.ceil().max(1.) as u32,
-                    0.,
-                );
-                scene.finish();
-                surface.pop();
-                surface.pop();
-                surface.pop();
-            }
-            header_pt_h + header_gap
-        } else {
-            0.
-        };
-
-        let avail_pt_h = (print_h - body_top_offset).max(1.);
-        let max_slice_css_h = avail_pt_h / body_scale;
-        let remaining_css_h = (total_body_h - scroll_y).max(0.);
-
-        if remaining_css_h > 0.5 {
-            let slice_h = if remaining_css_h > max_slice_css_h + 1. {
-                let mut probe = anyrender::Scene::new();
-                body_doc.paint_into(
-                    &mut probe,
-                    body_laid_w,
-                    max_slice_css_h.ceil().max(1.) as u32,
-                    scroll_y,
-                );
-                choose_break(&probe, max_slice_css_h)
-            } else {
-                remaining_css_h
-            };
-
-            let clip_h = (slice_h * body_scale).min(avail_pt_h);
-            if let Some(clip) = clip_rect(MARGIN, MARGIN + body_top_offset, print_w, clip_h) {
-                surface.push_clip_path(&clip, &FillRule::NonZero);
-                surface
-                    .push_transform(&Transform::from_translate(MARGIN, MARGIN + body_top_offset));
-                surface.push_transform(&Transform::from_scale(body_scale, body_scale));
-                let mut scene = PdfScene::new(&mut surface, &mut resources);
-                body_doc.paint_into(
-                    &mut scene,
-                    body_laid_w,
-                    slice_h.ceil().max(1.) as u32,
-                    scroll_y,
-                );
-                scene.finish();
-                surface.pop();
-                surface.pop();
-                surface.pop();
-            }
-            scroll_y += slice_h;
-        } else {
-            scroll_y = total_body_h;
-        }
-
-        surface.finish();
-        page.finish();
-        page_index += 1;
-    }
-
-    pdf.finish()
-        .map_err(|e| anyhow::anyhow!(t!("html-print-couldnt-build-pdf", e = format!("{:?}", e))))
+    messages_pdf(&[item], &PrintOptions::default(), Some(paper))
 }
 
 /// How long a PDF written for printing is kept: long enough for a print
@@ -405,7 +725,10 @@ fn private_dir(dir: &std::path::Path) -> bool {
 /// How a message was handed over for printing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // macOS prints through `print_pdf_macos`, without these.
-#[cfg_attr(any(target_os = "android", target_os = "ios", target_os = "macos", windows), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", target_os = "macos", windows),
+    allow(dead_code)
+)]
 pub enum Printed {
     /// The system's print dialog was shown (and printed, or was cancelled).
     Dialog,
@@ -663,6 +986,95 @@ mod tests {
             "{b:?}"
         );
         Ok(())
+    }
+
+    fn short(subject: &str) -> PrintItem {
+        PrintItem {
+            mail: Mail {
+                subject: subject.into(),
+                to: "bo@example.org".into(),
+                body: Some("A short note.".into()),
+                ..Mail::default()
+            },
+            from: "ana@example.org".into(),
+            date: "Nov 24, 2026".into(),
+            remote: false,
+        }
+    }
+
+    /// Short messages share a page, or start one each when chosen.
+    #[test]
+    fn several_messages_share_pages_or_start_their_own() -> Result<()> {
+        let items = [short("One"), short("Two"), short("Three")];
+        let together = Laid::new(&items, &PrintOptions::default(), None, None)?;
+        assert_eq!(together.page_count(), 1);
+        let apart = PrintOptions {
+            new_page_each: true,
+            ..PrintOptions::default()
+        };
+        let mut laid = Laid::new(&items, &apart, None, None)?;
+        assert_eq!(laid.page_count(), 3);
+        assert!(!laid.truncated());
+        let pdf = laid.pdf()?;
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(Laid::new(&[], &apart, None, None).is_err());
+        Ok(())
+    }
+
+    /// Paper chosen by name, turned for landscape, whatever the printer has.
+    #[test]
+    fn chosen_paper_and_orientation_win() {
+        let legal = PrintOptions {
+            paper: crate::manage::printing::Paper::Legal,
+            ..PrintOptions::default()
+        };
+        assert_eq!(paper_for(&legal, Some((841.89, 595.28))), (612., 1008.));
+        let turned = PrintOptions {
+            landscape: true,
+            ..legal
+        };
+        assert_eq!(paper_for(&turned, None), (1008., 612.));
+        let auto = PrintOptions::default();
+        assert_eq!(paper_for(&auto, Some((841.89, 595.28))), (841.89, 595.28));
+        let auto_turned = PrintOptions {
+            landscape: true,
+            ..auto
+        };
+        assert_eq!(
+            paper_for(&auto_turned, Some((595.28, 841.89))),
+            (841.89, 595.28)
+        );
+    }
+
+    /// The preview's pictures are the page's size and show the message.
+    #[test]
+    fn pages_draw_as_pictures() -> Result<()> {
+        let options = PrintOptions {
+            paper: crate::manage::printing::Paper::A5,
+            ..PrintOptions::default()
+        };
+        let mut laid = Laid::new(&[short("Picture")], &options, None, None)?;
+        let (w, h, pixels) = laid.picture(0, 0.5).expect("a page");
+        assert_eq!(
+            (w, h),
+            (
+                (419.53_f32 * 0.5).ceil() as u32,
+                (595.28_f32 * 0.5).ceil() as u32
+            )
+        );
+        assert_eq!(pixels.len(), (w * h * 4) as usize);
+        // Text is drawn: not every pixel is white.
+        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] < 128));
+        assert!(laid.picture(1, 0.5).is_none());
+        Ok(())
+    }
+
+    /// A layout made stale stops as soon as it's told to.
+    #[test]
+    fn a_cancelled_layout_stops() {
+        let cancel = AtomicBool::new(true);
+        let result = Laid::new(&[short("x")], &PrintOptions::default(), None, Some(&cancel));
+        assert!(result.is_err_and(|e| e.is::<Cancelled>()));
     }
 
     #[test]

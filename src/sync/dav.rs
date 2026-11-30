@@ -664,8 +664,7 @@ fn parse(text: &str) -> Result<roxmltree::Document<'_>> {
 impl Client {
     pub fn new(user: &str, password: &str, tls: native_tls::TlsConnector) -> Result<Self> {
         Ok(Self {
-            http: reqwest::blocking::Client::builder()
-                .use_preconfigured_tls(tls)
+            http: crate::sync::trust::http_client(tls)
                 .timeout(Duration::from_secs(60))
                 .connect_timeout(Duration::from_secs(12))
                 // Same-host redirects only, so the password stays with this

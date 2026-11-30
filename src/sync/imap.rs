@@ -6,39 +6,16 @@ use super::{
 };
 use crate::manage::model::*;
 use anyhow::{Context, Result, bail, ensure};
-use std::{
-    net::{TcpStream, ToSocketAddrs},
-    time::{Duration, Instant},
-};
+use std::{net::TcpStream, time::Duration};
 pub(crate) type ImapSession = imap::Session<ImapStream>;
-pub(crate) fn tcp(host: &str, port: u16) -> Result<Wire> {
-    let addrs = (host, port)
-        .to_socket_addrs()
-        .context(super::retry::Unreachable(
-            t!("sync-imap-server-hostname-could-not-be-resolved").into(),
-        ))?;
-    let mut last = None;
-    let deadline = Instant::now() + Duration::from_secs(12);
-    for addr in addrs {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-        match TcpStream::connect_timeout(&addr, remaining.min(Duration::from_secs(3))) {
-            Ok(s) => {
-                s.set_read_timeout(Some(Duration::from_secs(30)))?;
-                s.set_write_timeout(Some(Duration::from_secs(30)))?;
-                return Ok(Wire::new(s));
-            }
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(super::retry::Unreachable(t!(
-        "sync-imap-could-not-connect-to",
-        host = host,
-        port = port,
-        error = last.map(|e| e.to_string()).unwrap_or_default()
-    ))
-    .into())
+/// A mail server's connection (`service` on `host`:`port`), through the
+/// proxy Settings → Network names for it, under the bounded `Wire`.
+pub(crate) fn tcp(service: super::proxy::Service, host: &str, port: u16) -> Result<Wire> {
+    let s = super::proxy::connect(service, host, port, super::proxy::Patience::MAIL)
+        .map_err(super::proxy::ConnectError::into_anyhow)?;
+    s.set_read_timeout(Some(Duration::from_secs(30)))?;
+    s.set_write_timeout(Some(Duration::from_secs(30)))?;
+    Ok(Wire::new(s))
 }
 pub(crate) fn imap_login(
     a: &Account,
@@ -124,13 +101,23 @@ pub(crate) fn imap_login_interruptible(
     s: &Secret,
     tls: &native_tls::TlsConnector,
 ) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
-    let mut socket = tcp(&a.incoming_host, a.incoming_port)?;
+    let mut socket = tcp(
+        super::proxy::Service::Imap,
+        &a.incoming_host,
+        a.incoming_port,
+    )?;
     if a.incoming_starttls {
         // The imap crate's secure() only accepts TcpStream. Perform the small
         // plaintext upgrade here so bounded I/O also covers STARTTLS sessions.
         starttls(&mut socket)?;
     }
-    let mut stream = ImapStream::new(tls.connect(&a.incoming_host, socket).map_err(|e| {
+    let upgrade = if a.incoming_starttls {
+        super::trust::Upgrade::Imap
+    } else {
+        super::trust::Upgrade::None
+    };
+    let secured = super::trust::connect(tls, &a.incoming_host, a.incoming_port, upgrade, socket);
+    let mut stream = ImapStream::new(secured.map_err(|e| {
         anyhow::anyhow!(t!(
             "sync-imap-imap-tls-handshake-failed",
             error = e.to_string()
@@ -935,6 +922,48 @@ pub(crate) fn new_folder_name(
     let top = at_top(&prefix, namespace);
     check_new_name(names, provider, &prefix, &leaf, top)
 }
+/// The server name of folder `leaf` inside `parent`, which may be one of
+/// the standard mailboxes (the Archive folder holds dated archives, as
+/// other mail apps file them), or at the top level. Unlike
+/// `new_folder_name`, a name the server already has is no error: it is
+/// the folder wanted.
+pub(crate) fn child_folder_name(
+    names: &[Name],
+    parent: Option<&str>,
+    leaf: &str,
+    namespace: Option<&str>,
+) -> Result<String> {
+    let (prefix, delimiter) = match parent {
+        None => (
+            namespace.map_or_else(|| top_prefix(names), str::to_owned),
+            hierarchy(names),
+        ),
+        Some(parent) => {
+            let Some(folder) = names.iter().find(|n| n.name == parent) else {
+                bail!(t!(
+                    "sync-imap-is-no-longer-on-the-server-2",
+                    folder = decode_name(parent)
+                ));
+            };
+            ensure!(
+                !gmail_system(parent) && !parent.eq_ignore_ascii_case("INBOX"),
+                t!(
+                    "sync-imap-folders-cant-be-made-inside",
+                    folder = decode_name(parent)
+                )
+            );
+            let Some(d) = folder.delimiter().filter(|_| folder.nestable()) else {
+                bail!(t!(
+                    "sync-imap-the-server-doesnt-allow-folders-inside",
+                    folder = decode_name(parent)
+                ));
+            };
+            (format!("{parent}{d}"), Some(d))
+        }
+    };
+    let leaf = leaf_name(leaf, delimiter)?;
+    Ok(format!("{prefix}{leaf}"))
+}
 /// The server name a folder would have as `leaf`, in the same parent, if
 /// it may be renamed: one of the account's own folders, as for deleting.
 /// The folder's own subfolders move with it.
@@ -1167,7 +1196,11 @@ fn starttls(socket: &mut Wire) -> Result<()> {
 /// and Disposition-Notification-To says the sender asks for a read receipt.
 /// Auto-Submitted, X-Autoreply, X-Autorespond and Precedence tell automatic
 /// answers from people's (a follow-up reminder waits on a person's).
-pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES)]";
+/// X-Priority, Importance, Priority, X-MSMail-Priority and MT-Priority say
+/// how urgent it is (`mime::PRIORITY_HEADERS`), for sorting by priority.
+/// The spam filter's headers (`junk::headers::NAMES`) give the server's
+/// verdict, for the junk filter's trust rules, before the body downloads.
+pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT)]";
 
 /// Extensions beyond IMAP4rev1 that the app uses where a server has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2406,6 +2439,25 @@ pub(crate) fn throttled(error: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod extension_tests {
     use super::*;
+    #[test]
+    fn the_listing_asks_for_every_priority_header() {
+        for name in crate::sync::mime::PRIORITY_HEADERS {
+            assert!(
+                LIST_HEADERS.contains(&format!(" {} ", name.to_ascii_uppercase())),
+                "{name}"
+            );
+        }
+    }
+    #[test]
+    fn the_listing_asks_for_every_spam_header() {
+        for name in crate::manage::junk::headers::NAMES {
+            assert!(
+                LIST_HEADERS.contains(&format!(" {} ", name.to_ascii_uppercase()))
+                    || LIST_HEADERS.contains(&format!(" {})", name.to_ascii_uppercase())),
+                "{name}"
+            );
+        }
+    }
     #[test]
     fn parses_condstore_and_gmail_fetch_rows() {
         let data = b"* 3 FETCH (X-GM-MSGID 1278455344230334865 UID 77 MODSEQ (12) FLAGS (\\Seen \\Flagged) RFC822.SIZE 420 INTERNALDATE \" 7-Jul-2026 02:44:25 -0700\" BODY[HEADER.FIELDS (SUBJECT)] {15}\r\nSubject: Hi\r\n\r\n)\r\n";

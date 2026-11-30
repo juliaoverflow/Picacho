@@ -302,7 +302,7 @@ impl Render for DragPreview {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .bg(rgb(c.raised))
                     .border_1()
                     .border_color(rgb(c.accent))
@@ -339,6 +339,9 @@ impl MailApp {
     }
     /// Brings the arrangement up to date after accounts are added or removed.
     pub(super) fn sync_tree(&mut self) {
+        // Accounts came or went: favorites and virtual folders of another
+        // device's accounts may be this one's now.
+        self.org.adopt_accounts(&self.accounts);
         if reconcile(
             &mut self.tree,
             &Self::tree_ids(&self.accounts, &self.forwarding),
@@ -376,7 +379,8 @@ impl MailApp {
 
     /// Adding: an account, a folder or a separator, inside `parent` or at the end.
     pub(super) fn create_entries(&self, parent: Option<String>) -> Vec<Entry> {
-        vec![
+        let top = parent.is_none();
+        let mut entries = vec![
             entry(t!("tree-add-account"), "user", Action::Connect),
             Entry::Separator,
             entry(
@@ -389,7 +393,16 @@ impl MailApp {
                 "minus",
                 Action::NewSeparator(parent),
             ),
-        ]
+        ];
+        // A saved search of some folders, listed under Saved Searches.
+        if top && !self.accounts.is_empty() {
+            entries.push(entry(
+                t!("organize-new-virtual-folder"),
+                "folder-search",
+                Action::Organize(organize::OrgAction::NewVirtualFolder(None)),
+            ));
+        }
+        entries
     }
     pub(super) fn folder_entries(&self, id: &str) -> Vec<Entry> {
         let id = id.to_owned();
@@ -833,7 +846,7 @@ impl MailApp {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(radius_md()))
                     .bg(rgba((c.accent << 8) | 0x1a))
                     .border_1()
                     .border_color(rgb(c.accent))
@@ -851,7 +864,7 @@ impl MailApp {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(RADIUS_MD))
+                        .rounded(px(radius_md()))
                         .bg(rgba((c.accent << 8) | 0x30))
                         .with_animation(
                             ElementId::NamedInteger(format!("landed-{k}").into(), *n),
@@ -992,7 +1005,7 @@ impl MailApp {
             .relative()
             .h(px(34.))
             .px_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .flex()
             .items_center()
             .gap_2()
@@ -1110,7 +1123,7 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(RADIUS_XS))
+                        .rounded(px(radius_xs()))
                         .hover(move |s| s.bg(rgb(c.border)))
                         .child(icon_el(
                             if sub_open {
@@ -1204,7 +1217,7 @@ impl MailApp {
             })
             .h(px(32.))
             .px_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .flex()
             .items_center()
             .gap_2()
@@ -1315,7 +1328,7 @@ impl MailApp {
             .flex_1()
             .min_w_0()
             .h(px(24.))
-            .rounded(px(RADIUS_XS))
+            .rounded(px(radius_xs()))
             .border_1()
             .border_color(rgb(c.accent))
             .bg(rgb(c.bg))
@@ -1638,7 +1651,7 @@ impl MailApp {
                         let mut frame = div()
                             .mt(px(2.))
                             .p(px(3.))
-                            .rounded(px(RADIUS_LG))
+                            .rounded(px(radius_lg()))
                             .border_1()
                             .border_color(rgb(c.border))
                             .flex()
@@ -1734,7 +1747,7 @@ impl MailApp {
                 .h(px(30.))
                 .pl(px(30. + indent))
                 .pr_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .flex()
                 .items_center()
                 .gap_2()

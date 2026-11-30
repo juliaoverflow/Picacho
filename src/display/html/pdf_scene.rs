@@ -7,7 +7,10 @@
 //! (pushed first, popped last) maps them to the page. Each command's own
 //! transform is applied to its geometry, so clips, which krilla keeps until
 //! popped, need no transform of their own on the stack.
-use anyrender::{Glyph, NormalizedCoord, Paint, PaintRef, PaintScene, RenderContext};
+use anyrender::{
+    AntiAliasing, BoxShadowGeometry, BoxShadowKind, Glyph, MaskMode, NonUniformRoundedRect,
+    NormalizedCoord, Paint, PaintRef, PaintScene, RenderContext,
+};
 use krilla::color::rgb;
 use krilla::geom::{Path, PathBuilder, Size, Transform};
 use krilla::num::NormalizedF32;
@@ -350,6 +353,9 @@ pub(super) struct PdfScene<'s, 'p> {
     pub(super) resources: &'s mut Resources,
     /// How many of krilla's pushes each open layer made.
     layers: Vec<usize>,
+    /// Which open layers are mask layers. PDF masks aren't drawn: their
+    /// content is left out, and the clip that bounds them kept.
+    masks: Vec<bool>,
 }
 
 impl<'s, 'p> PdfScene<'s, 'p> {
@@ -358,7 +364,13 @@ impl<'s, 'p> PdfScene<'s, 'p> {
             surface,
             resources,
             layers: Vec::new(),
+            masks: Vec::new(),
         }
+    }
+
+    /// Whether drawing is inside a mask layer, so left out.
+    fn masked(&self) -> bool {
+        self.masks.iter().any(|m| *m)
     }
 
     /// Pops what layers left open.
@@ -467,6 +479,20 @@ impl PaintScene for PdfScene<'_, '_> {
             pushed += 1;
         }
         self.layers.push(pushed);
+        self.masks.push(false);
+    }
+
+    fn push_mask_layer(
+        &mut self,
+        fill: peniko::Fill,
+        _mode: MaskMode,
+        transform: Affine,
+        clip: &impl Shape,
+    ) {
+        self.push_clip_layer(fill, transform, clip);
+        if let Some(mask) = self.masks.last_mut() {
+            *mask = true;
+        }
     }
 
     fn push_clip_layer(&mut self, fill: peniko::Fill, transform: Affine, clip: &impl Shape) {
@@ -485,9 +511,11 @@ impl PaintScene for PdfScene<'_, '_> {
             },
         };
         self.layers.push(pushed);
+        self.masks.push(false);
     }
 
     fn pop_layer(&mut self) {
+        self.masks.pop();
         if let Some(n) = self.layers.pop() {
             for _ in 0..n {
                 self.surface.pop();
@@ -502,7 +530,11 @@ impl PaintScene for PdfScene<'_, '_> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        _anti_aliasing: AntiAliasing,
     ) {
+        if self.masked() {
+            return;
+        }
         let brush = brush.into();
         let Some((paint, opacity)) = paint(&brush, brush_transform, 1.) else {
             return;
@@ -526,7 +558,11 @@ impl PaintScene for PdfScene<'_, '_> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        _anti_aliasing: AntiAliasing,
     ) {
+        if self.masked() {
+            return;
+        }
         let brush = brush.into();
         if let Paint::Image(image) = brush {
             self.draw_image(image, transform, brush_transform, shape);
@@ -566,7 +602,11 @@ impl PaintScene for PdfScene<'_, '_> {
         transform: Affine,
         glyph_transform: Option<Affine>,
         glyphs: impl Iterator<Item = Glyph> + Clone,
+        _anti_aliasing: AntiAliasing,
     ) {
+        if self.masked() {
+            return;
+        }
         let glyphs: Vec<Glyph> = glyphs.collect();
         let (Some(first), true) = (glyphs.first().copied(), font_size > 0.) else {
             return;
@@ -644,31 +684,25 @@ impl PaintScene for PdfScene<'_, '_> {
     fn draw_box_shadow(
         &mut self,
         transform: Affine,
-        rect: Rect,
-        brush: Color,
-        radius: f64,
+        box_shape: &NonUniformRoundedRect,
+        offset: kurbo::Vec2,
+        spread: f64,
         std_dev: f64,
+        brush: Color,
+        kind: BoxShadowKind,
     ) {
-        // No blur in PDF: rings fading out over the blur's reach.
-        let (c, a) = color(brush);
+        if self.masked() {
+            return;
+        }
+        // No blur in PDF: rings fading out over the blur's reach, each the
+        // shadow spread further, clipped as the shadow is.
         let steps = if std_dev > 0.5 { 6 } else { 1 };
         let reach = std_dev * 2.;
+        let ring = brush.multiply_alpha(1. / steps as f32);
         for i in 0..steps {
             let grow = reach * (1. - i as f64 / steps as f64);
-            let shape = rect.inflate(grow, grow).to_rounded_rect(radius + grow);
-            let Some(p) = path(&shape, Affine::IDENTITY) else {
-                continue;
-            };
-            self.surface.push_transform(&transform_of(transform));
-            self.surface.set_stroke(None);
-            self.surface.set_fill(Some(Fill {
-                paint: c.into(),
-                opacity: unit(a / steps as f32),
-                rule: FillRule::NonZero,
-            }));
-            self.surface.draw_path(&p);
-            self.surface.set_fill(None);
-            self.surface.pop();
+            BoxShadowGeometry::new(box_shape, offset, spread + grow, 0., kind)
+                .draw_unblurred(self, transform, ring);
         }
     }
 }

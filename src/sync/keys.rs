@@ -58,8 +58,7 @@ pub fn wkd_urls(email: &str) -> Option<[String; 2]> {
 /// domains, anyone's to choose: only servers on the internet
 /// (`public_net::PublicOnly`), redirected only there, over https.
 fn http(tls: native_tls::TlsConnector) -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
-        .use_preconfigured_tls(tls)
+    Ok(crate::sync::trust::http_client_public(tls)
         .timeout(Duration::from_secs(10))
         .connect_timeout(Duration::from_secs(6))
         .https_only(true)

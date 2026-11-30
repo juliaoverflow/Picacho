@@ -28,6 +28,8 @@ pub(super) enum Mode {
     All,
     /// The folders the messages can be moved to.
     MoveTo,
+    /// The folders copies of the messages can be put in.
+    CopyTo,
     /// When to bring the messages back.
     Snooze,
     /// Labels to add to the messages or take off them.
@@ -295,6 +297,7 @@ impl MailApp {
                 match mode {
                     Mode::All => t!("palette-type-a-command-or-search"),
                     Mode::MoveTo => t!("palette-find-a-folder"),
+                    Mode::CopyTo => t!("palette-find-a-folder-to-copy-to"),
                     Mode::Snooze => t!("palette-snooze-until-when"),
                     Mode::Label => t!("palette-find-a-label"),
                 },
@@ -455,6 +458,7 @@ impl MailApp {
         match mode {
             Mode::All => self.everything(cx),
             Mode::MoveTo => self.move_choices(),
+            Mode::CopyTo => self.copy_choices(),
             Mode::Snooze => self.snooze_choices(),
             Mode::Label => self.label_choices(),
         }
@@ -485,6 +489,18 @@ impl MailApp {
                     )
                     .detail(detail.clone())
                     .keywords(t!("palette-move-to-keywords")),
+                );
+            }
+            if !self.copy_choices().is_empty() {
+                items.push(
+                    Item::new(
+                        Kind::Quick,
+                        t!("palette-copy-to"),
+                        "copy",
+                        Run::Mode(Mode::CopyTo),
+                    )
+                    .detail(detail.clone())
+                    .keywords(t!("palette-copy-to-keywords")),
                 );
             }
             if !self.palette_snoozable(target).is_empty() {
@@ -674,7 +690,7 @@ impl MailApp {
             item.keys = shortcuts::current(b.name, cx);
             items.push(item);
         }
-        let more: [(&'static str, &'static str, Run); 11] = [
+        let more: [(&'static str, &'static str, Run); 12] = [
             (
                 t!("palette-mark-all-as-read"),
                 "mail-open",
@@ -719,6 +735,11 @@ impl MailApp {
                 t!("palette-open-tasks"),
                 "tasks",
                 Run::action(Action::Calendar(CalAction::Open(AppView::Tasks))),
+            ),
+            (
+                t!("palette-open-local-folders"),
+                "hard-drive",
+                Run::action(Action::Calendar(CalAction::Open(AppView::LocalFolders))),
             ),
             (
                 t!("palette-add-account"),
@@ -773,17 +794,41 @@ impl MailApp {
             .and_then(|id| self.accounts.iter().find(|a| &a.id == id))
             .map(|a| a.email.clone())
             .unwrap_or_default();
-        for e in self.move_folder_entries(target) {
-            if let Entry::Item { label, action, .. } = e {
-                // The menu indents subfolders with em spaces.
-                let label = label.trim_start_matches('\u{2003}').to_owned();
-                items.push(
-                    Item::new(Kind::Choice, label, "folder", Run::action(action))
-                        .detail(email.clone()),
-                );
-            }
-        }
+        items.extend(self.folder_choices(self.move_folder_entries(target), &email));
         items
+    }
+
+    /// Copy to…: their account's own server folders, but the one the
+    /// messages are all in.
+    fn copy_choices(&self) -> Vec<Item> {
+        let Some(target) = &self.palette.target else {
+            return vec![];
+        };
+        let email = self
+            .move_account(target)
+            .and_then(|(id, _)| self.accounts.iter().find(|a| a.id == id))
+            .map(|a| a.email.clone())
+            .unwrap_or_default();
+        self.folder_choices(self.copy_folder_entries(target), &email)
+    }
+
+    /// A folder picker's entries as the palette's choices, with the
+    /// account's address beside each.
+    fn folder_choices(&self, entries: Vec<Entry>, email: &str) -> Vec<Item> {
+        entries
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, action, .. } => {
+                    // The menu indents subfolders with em spaces.
+                    let label = label.trim_start_matches('\u{2003}').to_owned();
+                    Some(
+                        Item::new(Kind::Choice, label, "folder", Run::action(action))
+                            .detail(email.to_owned()),
+                    )
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Snooze until…: the snooze dialog's choices, and the dialog itself
@@ -905,7 +950,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_1()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .bg(rgb(c.soft))
                 .text_size(px(12.))
                 .text_color(rgb(c.accent))
@@ -913,6 +958,7 @@ impl MailApp {
                 .child(icon_el("chevron-left", 12., c.accent))
                 .child(match mode {
                     Mode::MoveTo => t!("palette-move-to"),
+                    Mode::CopyTo => t!("palette-copy-to"),
                     Mode::Snooze => t!("palette-snooze-until"),
                     Mode::Label | Mode::All => t!("palette-apply-label"),
                 })
@@ -928,7 +974,7 @@ impl MailApp {
                 .child(
                     div()
                         .px_1()
-                        .rounded(px(RADIUS_XS))
+                        .rounded(px(radius_xs()))
                         .border_1()
                         .border_color(rgb(c.border))
                         .child(keys),
@@ -945,7 +991,7 @@ impl MailApp {
             .w(width)
             .flex()
             .flex_col()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.surface))
@@ -1089,7 +1135,7 @@ impl MailApp {
             div()
                 .flex_shrink_0()
                 .px_1()
-                .rounded(px(RADIUS_XS))
+                .rounded(px(radius_xs()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .text_size(px(11.))
@@ -1125,7 +1171,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .cursor_pointer()
             .text_size(px(13.))
             .when(chosen, |d| d.bg(rgb(c.soft)))
@@ -1194,7 +1240,10 @@ fn command_icon(name: &str) -> &'static str {
     match name {
         "reply" => "reply",
         "reply-all" => "reply-all",
+        "reply-list" => "reply-list",
         "forward" => "forward",
+        "redirect" => "corner-up-right",
+        "edit-as-new" => "compose",
         "archive" | "go-archive" => "archive",
         "delete" | "go-trash" => "trash",
         "move-to-spam" | "go-spam" => "spam",
@@ -1206,6 +1255,7 @@ fn command_icon(name: &str) -> &'static str {
         "toggle-contact-panel" => "contact",
         "refresh" => "refresh",
         "select-all" => "select",
+        "quick-filter" => "list-filter",
         "attachments" => "paperclip",
         "group-by-conversation" => "thread",
         "go-inbox" => "inbox",

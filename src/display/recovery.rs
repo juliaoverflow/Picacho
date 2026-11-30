@@ -127,7 +127,7 @@ impl Recovery {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .cursor_pointer()
             .bg(rgb(bg))
             .text_color(rgb(fg))
@@ -212,7 +212,7 @@ impl Render for Recovery {
             .flex_col()
             .bg(rgb(c.bg))
             .text_color(rgb(c.text))
-            .font_family(".SystemUIFont")
+            .font_family(theme::ui_font())
             .text_size(px(14.))
             .when(!phone, |d| d.child(bar))
             .child(

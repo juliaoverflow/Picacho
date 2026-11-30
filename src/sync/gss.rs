@@ -27,12 +27,15 @@ pub(crate) trait Context: Send {
 /// Starts a context with `service@host` (a host-based service name) using
 /// the system's Kerberos ticket.
 pub(crate) fn start(target: &str) -> Result<Box<dyn Context>> {
+    // The system's Kerberos asks its realm's servers itself, around Tor.
+    crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Kerberos)?;
     imp::start(target, None)
 }
 /// As `start`, with channel bindings (RFC 2744 §3.11): their application
 /// data only, no addresses, as RFC 5801 §5 has GS2 send its header and the
 /// TLS channel's binding data in. The server must have the same to accept.
 pub(crate) fn start_bound(target: &str, application_data: Vec<u8>) -> Result<Box<dyn Context>> {
+    crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Kerberos)?;
     imp::start(target, Some(application_data))
 }
 
@@ -216,7 +219,7 @@ pub(crate) mod imp {
         for name in CANDIDATES {
             // SAFETY: loading the system's GSS-API library runs only its
             // own initializers.
-            match unsafe { libloading::Library::new(name) } {
+            match unsafe { libloading::Library::new(*name) } {
                 Ok(library) => return bind(library),
                 Err(e) => last = Some(e),
             }
@@ -1082,7 +1085,7 @@ pub(crate) mod tests {
             &["kadmin.local", "-q", "addprinc -pw user-password ana"],
             None,
         )?;
-        for service in ["imap", "pop", "smtp", "sieve"] {
+        for service in ["imap", "pop", "smtp", "sieve", "ldap"] {
             run(
                 &[
                     "kadmin.local",

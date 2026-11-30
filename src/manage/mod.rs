@@ -9,6 +9,8 @@ pub mod attachment_text;
 pub mod attachments;
 /// Writing aids: finding text, Markdown shortcuts, emoji and mail merge.
 pub mod authoring;
+/// Automatic Cc and Bcc of each sending address.
+pub mod auto_copies;
 pub mod avatar;
 pub mod backend;
 /// Checking for new mail without a window (desktop background, Android's
@@ -22,17 +24,27 @@ pub mod bimi;
 pub mod categories;
 pub mod composing;
 pub mod crypto;
+pub mod custom_headers;
 pub mod forwarding;
 /// Security keys: OpenPGP cards and PKCS#11 tokens, and their PINs.
 pub mod hardware;
 /// VIPs, the first-time sender Screener, and which new mail is announced
 /// when (quiet hours, per-category notifications).
 pub mod inbox_control;
+/// The junk filter on this computer: learned from the mail moved into and
+/// out of Spam, and which servers' spam headers to believe.
+pub mod junk;
+/// Colors for labels and keywords, which the message list tints rows with.
+pub mod label_colors;
+/// The message list's table view: its columns, their order and widths.
+pub mod list_columns;
 /// Mailing lists' List-Help, -Subscribe, -Post, -Owner, -Archive and
 /// List-Id headers (RFC 2369, RFC 2919).
 pub mod list_headers;
 pub mod local_ai;
 pub mod mail_kinds;
+/// Downloaded messages kept as Maildir files rather than in the database.
+pub mod maildir;
 /// Keeping memory small in the background (desktop).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod memory;
@@ -45,17 +57,36 @@ pub mod organize;
 pub mod outgoing;
 /// Tracking numbers in mail, for the reader and each account's Summary.
 pub mod parcels;
+/// Picacho's folder on computers: its data, settings, models and logs.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub mod paths;
 /// Credentials inside Flatpak, through the Secret portal.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod portal_keyring;
+/// Print options, and messages saved as HTML and plain text.
+pub mod printing;
+/// Profiles: separate data directories on one computer, and which starts.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub mod profiles;
 pub mod protected_reply;
 pub mod receipts;
 /// The formatted composer's document, read from and written as HTML.
 pub mod richtext;
+/// What rules do beyond marks and moves: forwarding, redirecting,
+/// automatic replies, copies, deleting for good, sounds and commands; and
+/// the rules applied after sending.
+pub mod rule_effects;
 /// Files beside the database kept encrypted while it is (drafts' attachments).
 pub mod sealed_files;
 pub mod search;
+/// Send-time guardrails: recipients outside the organization, and replies
+/// to many people.
+pub mod send_checks;
+/// Settings and window state kept in files of their own.
+pub mod settings_file;
 pub mod smime;
+/// Notification sounds: the default one, accounts' own, and playing them.
+pub mod sounds;
 /// Spelling for the formatted composer.
 pub mod spelling;
 pub mod status;
@@ -64,6 +95,8 @@ pub mod subscriptions;
 /// Mail in the system's search: Spotlight (macOS) and Windows Search.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod system_search;
+/// Which of a message's actions each toolbar shows, and in what order.
+pub mod toolbar;
 pub mod tracking;
 /// The optional encrypted database: its key and the keychain entry it's in.
 pub mod vault;

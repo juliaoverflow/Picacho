@@ -1,0 +1,340 @@
+//! Exceptions for web clients (CalDAV, CardDAV, JMAP, Exchange, WebDAV
+//! storage, feeds, time zones).
+//!
+//! reqwest verifies certificates in its TLS connector, which can't take
+//! one server's certificate on its own terms. So while there are
+//! exceptions, a client for the account's servers (`http_client`) is
+//! built with a connector that doesn't verify, and a connector layer
+//! checks every new connection before reqwest sends anything on it:
+//!
+//! - to a server with an exception, its certificate must be that one;
+//! - to any other, its certificate must be one that verifies as usual:
+//!   a connection made with the usual TLS settings (system roots and the
+//!   authorities trusted) must show the same certificate. A server proves
+//!   it holds a certificate's key in each handshake, and only a
+//!   certificate that verifies can make the second one succeed. That is
+//!   remembered for an hour, so only the first connection to a server
+//!   costs a second handshake.
+//!
+//! Without exceptions, clients keep the usual connector; the layer then
+//! only notes certificate problems for Settings.
+use super::{Active, TlsError, Upgrade, cert, current, normalize_host, note_rejection};
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// How long a certificate shown to verify is taken as verifying.
+const VERIFIED_FOR: Duration = Duration::from_secs(60 * 60);
+/// The most servers remembered so.
+const MAX_VERIFIED: usize = 256;
+
+/// A web client's builder for the account's own servers, through the
+/// proxy, with `tls` and the exceptions Settings has.
+pub(crate) fn http_client(tls: native_tls::TlsConnector) -> reqwest::blocking::ClientBuilder {
+    build(tls, Source::Global, true)
+}
+
+/// A web client's builder for servers others name (key lookups, uploads
+/// to where a service said): `tls` as it is, exceptions not applied.
+pub(crate) fn http_client_public(
+    tls: native_tls::TlsConnector,
+) -> reqwest::blocking::ClientBuilder {
+    build(tls, Source::Global, false)
+}
+
+fn build(
+    tls: native_tls::TlsConnector,
+    source: Source,
+    exceptions: bool,
+) -> reqwest::blocking::ClientBuilder {
+    let base = crate::sync::proxy::http_client();
+    if exceptions
+        && source.get().has_exceptions()
+        && let Ok(unverified) = super::unverified()
+    {
+        return base
+            .use_preconfigured_tls(unverified)
+            .tls_info(true)
+            .connector_layer(TrustLayer {
+                verifier: Some(Arc::new(Verifier { usual: tls, source })),
+            });
+    }
+    base.use_preconfigured_tls(tls)
+        .connector_layer(TrustLayer { verifier: None })
+}
+
+/// Where the settings come from: the process's, or (tests) fixed ones.
+#[derive(Clone)]
+enum Source {
+    Global,
+    #[cfg(test)]
+    Fixed(Arc<Active>),
+}
+impl Source {
+    fn get(&self) -> Arc<Active> {
+        match self {
+            Self::Global => current(),
+            #[cfg(test)]
+            Self::Fixed(active) => active.clone(),
+        }
+    }
+}
+
+struct Verifier {
+    /// The usual TLS settings, for verifying servers without exceptions.
+    usual: native_tls::TlsConnector,
+    source: Source,
+}
+
+/// Servers whose certificate was lately shown to verify: by settings'
+/// generation (the authorities trusted then) and server, the fingerprint
+/// and when.
+type Verified = HashMap<(u64, String, u16), ([u8; 32], Instant)>;
+static VERIFIED: Mutex<Option<Verified>> = Mutex::new(None);
+
+fn verified_lately(generation: u64, host: &str, port: u16, found: &[u8; 32]) -> bool {
+    let kept = VERIFIED.lock().unwrap_or_else(|e| e.into_inner());
+    kept.as_ref()
+        .and_then(|map| map.get(&(generation, host.to_owned(), port)))
+        .is_some_and(|(fp, at)| fp == found && at.elapsed() < VERIFIED_FOR)
+}
+
+fn remember_verified(generation: u64, host: &str, port: u16, found: [u8; 32]) {
+    let mut kept = VERIFIED.lock().unwrap_or_else(|e| e.into_inner());
+    let map = kept.get_or_insert_with(HashMap::new);
+    if map.len() >= MAX_VERIFIED {
+        map.retain(|(g, ..), (_, at)| *g == generation && at.elapsed() < VERIFIED_FOR);
+        if map.len() >= MAX_VERIFIED {
+            map.clear();
+        }
+    }
+    map.insert((generation, host.to_owned(), port), (found, Instant::now()));
+}
+
+impl Verifier {
+    /// Whether a connection to `host`:`port` that showed `found` may be used.
+    async fn check(
+        self: Arc<Self>,
+        host: String,
+        port: u16,
+        found: [u8; 32],
+    ) -> Result<(), BoxError> {
+        let active = self.source.get();
+        let normalized = normalize_host(&host);
+        if let Some(pin) = active.pin(&normalized, port) {
+            if pin == found {
+                return Ok(());
+            }
+            let error = TlsError::Mismatch {
+                host: normalized.clone(),
+                port,
+                found: cert::colon_hex(&found),
+            };
+            note_rejection(&normalized, port, Upgrade::None, &error.to_string());
+            return Err(error.into());
+        }
+        if verified_lately(active.generation, &normalized, port, &found) {
+            return Ok(());
+        }
+        let verifier = self.clone();
+        let blocking_host = host.clone();
+        let shown =
+            tokio::task::spawn_blocking(move || verifier.usual_certificate(&blocking_host, port))
+                .await
+                .map_err(|e| BoxError::from(e.to_string()))??;
+        if shown != found {
+            // The server showed another certificate the second time: one
+            // of the two connections wasn't to the real server (or it
+            // has several certificates, which a retry sorts out).
+            return Err(BoxError::from(t!(
+                "trust-certificate-changed",
+                host = normalized.as_str()
+            )));
+        }
+        remember_verified(active.generation, &normalized, port, found);
+        Ok(())
+    }
+
+    /// The certificate `host`:`port` shows to a connection that verifies
+    /// it as usual. Blocks.
+    fn usual_certificate(&self, host: &str, port: u16) -> Result<[u8; 32], BoxError> {
+        let wire = crate::sync::imap::tcp(crate::sync::proxy::Service::Web, host, port)
+            .map_err(|e| BoxError::from(format!("{e:#}")))?;
+        let name = host.trim_matches(['[', ']']);
+        let secured = self.usual.connect(name, wire).map_err(|e| {
+            let error = e.to_string();
+            let certificate = super::about_certificate(&error);
+            if certificate {
+                note_rejection(&normalize_host(name), port, Upgrade::None, &error);
+            }
+            BoxError::from(TlsError::Handshake { error, certificate })
+        })?;
+        let der = secured
+            .peer_certificate()
+            .ok()
+            .flatten()
+            .and_then(|c| c.to_der().ok())
+            .ok_or_else(|| BoxError::from(TlsError::NoCertificate))?;
+        Ok(cert::sha256(&der))
+    }
+}
+
+/// Where a connection request goes: scheme, host and port. reqwest's
+/// request type is sealed; its debug form is the destination's URI.
+fn destination<R: std::fmt::Debug>(request: &R) -> Option<(String, String, u16)> {
+    let text = format!("{request:?}");
+    let start = text.find('(')? + 1;
+    let end = text.rfind(')')?;
+    let uri: http::Uri = text.get(start..end)?.parse().ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let host = uri.host()?.trim_matches(['[', ']']).to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if scheme == "https" { 443 } else { 80 });
+    Some((scheme, host, port))
+}
+
+/// The text of `error` and what caused it.
+fn chain_text(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    let mut depth = 0;
+    while let Some(e) = source {
+        text.push_str(": ");
+        text.push_str(&e.to_string());
+        source = e.source();
+        depth += 1;
+        if depth > 8 {
+            break;
+        }
+    }
+    text
+}
+
+#[derive(Clone)]
+struct TrustLayer {
+    verifier: Option<Arc<Verifier>>,
+}
+
+impl<S> tower_layer::Layer<S> for TrustLayer {
+    type Service = TrustService<S>;
+    fn layer(&self, inner: S) -> Self::Service {
+        TrustService {
+            inner,
+            verifier: self.verifier.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct TrustService<S> {
+    inner: S,
+    verifier: Option<Arc<Verifier>>,
+}
+
+impl<S, R> tower_service::Service<R> for TrustService<S>
+where
+    S: tower_service::Service<R, Error = BoxError>,
+    S::Future: Send + 'static,
+    S::Response: hyper_util::client::legacy::connect::Connection + Send + 'static,
+    R: std::fmt::Debug,
+{
+    type Response = S::Response;
+    type Error = BoxError;
+    type Future = Pin<Box<dyn Future<Output = Result<S::Response, BoxError>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), BoxError>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: R) -> Self::Future {
+        let target = destination(&request);
+        let connecting = self.inner.call(request);
+        let verifier = self.verifier.clone();
+        Box::pin(async move {
+            let conn = match connecting.await {
+                Ok(conn) => conn,
+                Err(e) => {
+                    if let Some((_, host, port)) = &target {
+                        let text = chain_text(&*e);
+                        if super::about_certificate(&text) {
+                            note_rejection(&normalize_host(host), *port, Upgrade::None, &text);
+                        }
+                    }
+                    return Err(e);
+                }
+            };
+            let Some(verifier) = verifier else {
+                return Ok(conn);
+            };
+            // Unchecked connections are never handed on.
+            let Some((scheme, host, port)) = target else {
+                return Err(BoxError::from(t!("trust-unknown-destination")));
+            };
+            if scheme != "https" {
+                return Ok(conn);
+            }
+            let mut extras = http::Extensions::new();
+            hyper_util::client::legacy::connect::Connection::connected(&conn)
+                .get_extras(&mut extras);
+            let found = extras
+                .get::<reqwest::tls::TlsInfo>()
+                .and_then(|info| info.peer_certificate())
+                .map(cert::sha256)
+                .ok_or_else(|| BoxError::from(TlsError::NoCertificate))?;
+            verifier.check(host, port, found).await?;
+            Ok(conn)
+        })
+    }
+}
+
+#[cfg(test)]
+pub(super) fn chain_text_for_tests(error: &reqwest::Error) -> String {
+    chain_text(error)
+}
+
+#[cfg(test)]
+pub(super) fn client_with(
+    tls: native_tls::TlsConnector,
+    active: Arc<Active>,
+) -> reqwest::blocking::ClientBuilder {
+    build(tls, Source::Fixed(active), true)
+}
+
+#[cfg(test)]
+mod http_tests {
+    use super::*;
+
+    #[test]
+    fn destinations_are_read_from_requests() {
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        struct Unnameable(http::Uri);
+        let uri: http::Uri = "https://dav.example.com:8443/x".parse().unwrap();
+        assert_eq!(
+            destination(&Unnameable(uri)),
+            Some(("https".into(), "dav.example.com".into(), 8443))
+        );
+        let uri: http::Uri = "https://[::1]/".parse().unwrap();
+        assert_eq!(
+            destination(&Unnameable(uri)),
+            Some(("https".into(), "::1".into(), 443))
+        );
+        assert_eq!(destination(&"no uri here"), None);
+    }
+
+    #[test]
+    fn verified_servers_are_remembered_per_generation() {
+        let fp = [7u8; 32];
+        assert!(!verified_lately(u64::MAX - 1, "a.test", 443, &fp));
+        remember_verified(u64::MAX - 1, "a.test", 443, fp);
+        assert!(verified_lately(u64::MAX - 1, "a.test", 443, &fp));
+        assert!(!verified_lately(u64::MAX - 1, "a.test", 443, &[8; 32]));
+        assert!(!verified_lately(u64::MAX - 2, "a.test", 443, &fp));
+    }
+}

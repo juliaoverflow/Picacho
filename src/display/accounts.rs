@@ -198,7 +198,7 @@ impl MailApp {
             .debug_selector(move || selector)
             .size(px(22.))
             .flex_shrink_0()
-            .rounded(px(RADIUS_XS))
+            .rounded(px(radius_xs()))
             .bg(rgb(c.bg))
             .flex()
             .items_center()

@@ -255,6 +255,24 @@ impl MailApp {
                                 .bg(rgb(c.bg)),
                             )
                         },
+                    )
+                    .when(
+                        self.copy_folder_entry("", MoveTarget::Selection).is_some(),
+                        |d| {
+                            d.child(
+                                self.button(
+                                    "summary-copy-folder",
+                                    t!("reader-copy-to-folder"),
+                                    "copy",
+                                    Action::CopyMenu(MoveTarget::Selection),
+                                    false,
+                                    cx,
+                                )
+                                .w(px(220.))
+                                .justify_start()
+                                .bg(rgb(c.bg)),
+                            )
+                        },
                     ),
             )
             .child(
@@ -419,136 +437,8 @@ impl MailApp {
                     cx,
                 ))
             })
-            .child(self.button(
-                "reply",
-                &if compact {
-                    shortcuts::tip("@Reply", "reply", cx)
-                } else {
-                    t!("reader-reply").into()
-                },
-                "reply",
-                Action::Reply(false),
-                false,
-                cx,
-            ))
-            .child(self.button(
-                "reply-all",
-                &if compact {
-                    shortcuts::tip(t!("reader-reply-all"), "reply-all", cx)
-                } else {
-                    t!("reader-reply-all-2").into()
-                },
-                "reply-all",
-                Action::Reply(true),
-                false,
-                cx,
-            ))
-            .child(self.button(
-                "forward",
-                &if compact {
-                    shortcuts::tip("@Forward", "forward", cx)
-                } else {
-                    t!("reader-forward").into()
-                },
-                "forward",
-                Action::Forward,
-                false,
-                cx,
-            ))
-            .child(div().flex_1())
-            .child(self.button(
-                "print",
-                &shortcuts::tip("@Print", "print", cx),
-                "print",
-                Action::Tools(super::tools::ToolAction::Print(m.id.clone())),
-                false,
-                cx,
-            ))
-            .child(self.button(
-                "open-window",
-                &shortcuts::tip(t!("reader-open-in-new-window"), "open-in-window", cx),
-                "popout",
-                Action::OpenWindow(m.id.clone()),
-                false,
-                cx,
-            ))
-            // Archived mail has nowhere to be archived to.
-            .when(m.folder != Folder::Archive, |d| {
-                d.child(self.button(
-                    "archive",
-                    &shortcuts::tip(t!("reader-archive-message"), "archive", cx),
-                    "archive",
-                    Action::Move(Folder::Archive),
-                    false,
-                    cx,
-                ))
-            })
-            .when(
-                self.account_of(m)
-                    .is_some_and(|a| a.provider != Provider::Pop3)
-                    && !matches!(m.folder, Folder::Drafts | Folder::Sent),
-                |d| {
-                    d.child(self.button(
-                        "snooze",
-                        t!("reader-snooze-until"),
-                        "snooze",
-                        Action::SnoozeMenu(vec![m.id.clone()]),
-                        false,
-                        cx,
-                    ))
-                },
-            )
-            // Sent mail: be reminded if nobody replies.
-            .when(
-                m.folder == Folder::Sent && !m.message_id.trim().is_empty(),
-                |d| {
-                    d.child(self.button(
-                        "follow-up",
-                        t!("reader-remind-me-if-no-reply"),
-                        "waiting",
-                        Action::FollowUpMenu(m.id.clone()),
-                        false,
-                        cx,
-                    ))
-                },
-            )
-            .child(self.button(
-                "add-to-tasks",
-                t!("tasks-add-to-tasks-button"),
-                "tasks",
-                Action::Tasks(super::tasks::TaskAction::FromMail(m.id.clone(), None)),
-                false,
-                cx,
-            ))
-            .child(self.button(
-                "read",
-                &shortcuts::tip(t!("reader-mark-read-unread"), "toggle-read", cx),
-                "mail",
-                Action::Read(m.id.clone()),
-                false,
-                cx,
-            ))
-            // In the Trash or Spam, as the message's menu does: delete it
-            // for good (after asking) rather than move it where it is.
-            .child(if matches!(m.folder, Folder::Trash | Folder::Junk) {
-                self.button(
-                    "delete-forever",
-                    t!("reader-delete-permanently"),
-                    "trash",
-                    Action::DeleteForever(vec![m.id.clone()]),
-                    false,
-                    cx,
-                )
-            } else {
-                self.button(
-                    "trash",
-                    &shortcuts::tip(t!("reader-move-to-trash-2"), "delete", cx),
-                    "trash",
-                    Action::Move(Folder::Trash),
-                    false,
-                    cx,
-                )
-            })
+            // Its buttons, as laid out in Settings → Appearance → Toolbars.
+            .children(self.reader_tools(m, compact, cx))
             // The contact panel's button, at the edge it opens from.
             .when(!self.mobile.on && !single, |d| {
                 d.child(div().w(px(1.)).h(px(20.)).mx_1().bg(rgb(c.border)))
@@ -772,6 +662,7 @@ impl MailApp {
                     ),
             )
             .when(self.details_open, |d| d.child(self.details_panel(m, cx)))
+            .children(self.server_spam_banner(m, cx))
             .children(self.snooze_banner(m, cx))
             .children(self.follow_up_banner(m, cx))
             .children(self.receipt_banner(m, cx))
@@ -997,7 +888,7 @@ impl MailApp {
                                 .when_some(page, |d, (bg, fg)| {
                                     d.bg(rgb(bg))
                                         .text_color(rgb(fg))
-                                        .rounded(px(RADIUS_SM))
+                                        .rounded(px(radius_sm()))
                                         .px_5()
                                         .py_4()
                                 })
@@ -1046,7 +937,7 @@ impl MailApp {
                         .mt_3()
                         .border_1()
                         .border_color(rgb(c.border))
-                        .rounded(px(RADIUS_SM))
+                        .rounded(px(radius_sm()))
                         .p_3()
                         .flex()
                         .items_center()
@@ -1087,7 +978,7 @@ impl MailApp {
                             .id(SharedString::from(format!("attachment-preview-text-{i}")))
                             .mt_1()
                             .p_3()
-                            .rounded(px(RADIUS_SM))
+                            .rounded(px(radius_sm()))
                             .bg(rgb(c.raised))
                             .text_size(c.ts(12.))
                             .whitespace_normal()
@@ -1116,7 +1007,7 @@ impl MailApp {
                         .id("inline-reply")
                         .debug_selector(|| "inline-reply".into())
                         .mt_8()
-                        .rounded(px(RADIUS_LG))
+                        .rounded(px(radius_lg()))
                         .border_1()
                         .border_color(rgb(c.border))
                         .shadow_sm()
@@ -1158,6 +1049,24 @@ impl MailApp {
                             )
                             .border_1()
                             .border_color(rgb(c.border)),
+                        )
+                        // Mail from a mailing list that takes posts by mail.
+                        .when(
+                            crate::manage::list_headers::post_address(m.list_links()).is_some(),
+                            |d| {
+                                d.child(
+                                    self.button(
+                                        "reply-list-bottom",
+                                        t!("reader-reply-list-2"),
+                                        "reply-list",
+                                        Action::ReplyTo(m.id.clone(), super::compose::REPLY_LIST),
+                                        false,
+                                        cx,
+                                    )
+                                    .border_1()
+                                    .border_color(rgb(c.border)),
+                                )
+                            },
                         )
                         .child(
                             self.button(
@@ -1317,7 +1226,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -1399,7 +1308,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -1433,7 +1342,7 @@ impl MailApp {
                 div()
                     .size(px(52.))
                     .flex_shrink_0()
-                    .rounded(px(RADIUS_XL))
+                    .rounded(px(radius_xl()))
                     .bg(rgb(c.soft))
                     .flex()
                     .items_center()
@@ -1548,7 +1457,7 @@ impl MailApp {
             .mb_4()
             .px_3()
             .py_2()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .map(|d| match style {
                 BannerStyle::Filled => d.bg(rgb(c.soft)),
                 BannerStyle::Outlined => d.border_1().border_color(rgb(c.border)),
@@ -1610,7 +1519,7 @@ impl MailApp {
             .max_w_full()
             .px_1()
             .ml(px(-4.))
-            .rounded(px(RADIUS_XS))
+            .rounded(px(radius_xs()))
             .cursor_pointer()
             .text_size(c.ts(11.))
             .text_color(rgb(c.muted))
@@ -1684,6 +1593,144 @@ impl MailApp {
             .into_any_element()
     }
 
+    /// The mailing list a message came through (RFC 2919 List-Id, RFC 2369
+    /// headers): its name, then a link for each of its addresses: Reply to
+    /// list (List-Post), and its help, subscribing, owner and archive. An
+    /// email address writes a message in Picacho; a web one opens as the
+    /// email's links do. Each can be copied from its right-click menu.
+    /// None for mail from no list.
+    fn mailing_list_row(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
+        use crate::manage::list_headers::{ListLinkKind, MOST_LINKS, is_mailto, post_address};
+        let c = self.colors();
+        // Mail kept before links were bounded may hold more.
+        let links = &m.list_links()[..m.list_links().len().min(MOST_LINKS)];
+        if m.list_id().is_empty() && links.is_empty() {
+            return None;
+        }
+        let chip = |id: SharedString, label: String, icon: &'static str, tip: String| {
+            div()
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
+                .role(Role::Link)
+                .aria_label(label.clone())
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(22.))
+                .px_2()
+                .rounded(px(radius_xs()))
+                .border_1()
+                .border_color(rgb(c.border))
+                .cursor_pointer()
+                .text_color(rgb(c.text))
+                .hover(move |s| s.bg(rgb(c.raised)))
+                .child(icon_el(icon, 12., c.muted))
+                .child(label)
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        };
+        let mut chips: Vec<AnyElement> = Vec::new();
+        if post_address(links).is_some() {
+            chips.push(
+                chip(
+                    "list-reply".into(),
+                    t!("reader-reply-list-2").to_owned(),
+                    "reply-list",
+                    t!("reader-reply-list").trim_start_matches('@').to_owned(),
+                )
+                .on_click({
+                    let id = m.id.clone();
+                    cx.listener(move |this, _, w, cx| {
+                        this.handle(
+                            Action::ReplyTo(id.clone(), super::compose::REPLY_LIST),
+                            w,
+                            cx,
+                        )
+                    })
+                })
+                .into_any_element(),
+            );
+        }
+        for (i, link) in links.iter().enumerate() {
+            let kind = link.kind;
+            if kind == ListLinkKind::Unsubscribe {
+                continue;
+            }
+            let mail = is_mailto(&link.uri);
+            // A kind given both ways says which each is.
+            let twice = links
+                .iter()
+                .filter(|l| l.kind == kind)
+                .any(|l| is_mailto(&l.uri) != mail);
+            let label = match (twice, mail) {
+                (false, _) => kind.label().to_owned(),
+                (true, true) => t!("reader-list-by-email", kind = kind.label()),
+                (true, false) => t!("reader-list-on-the-web", kind = kind.label()),
+            };
+            let icon = if mail { "mail" } else { "external" };
+            let uri = link.uri.clone();
+            // Where it goes, before it's followed.
+            let shown = uri.clone();
+            chips.push(
+                chip(
+                    SharedString::from(format!("list-link-{i}")),
+                    label,
+                    icon,
+                    shown,
+                )
+                .on_click({
+                    let uri = uri.clone();
+                    cx.listener(move |this, _, w, cx| {
+                        this.handle(Action::OpenEmailLink(uri.clone()), w, cx)
+                    })
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let copied = if is_mailto(&uri) {
+                            uri[7..].split('?').next().unwrap_or_default().to_owned()
+                        } else {
+                            uri.clone()
+                        };
+                        let entries = vec![entry(
+                            t!("ui-copy-address"),
+                            "copy",
+                            Action::CopyText(crate::manage::subscriptions::percent_decoded(
+                                &copied,
+                            )),
+                        )];
+                        this.open_menu(e.position, entries, cx)
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        Some(
+            div()
+                .id("details-list")
+                .debug_selector(|| "details-list".into())
+                .role(Role::Group)
+                .aria_label(t!("reader-mailing-list"))
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .when(!m.list_id().is_empty(), |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_color(rgb(c.text))
+                            .child(m.list_id().to_owned()),
+                    )
+                })
+                .when(!chips.is_empty(), |d| {
+                    d.child(div().flex().flex_wrap().gap_1().children(chips))
+                })
+                .into_any_element(),
+        )
+    }
+
     fn details_panel(&self, m: &Mail, cx: &Context<Self>) -> AnyElement {
         use crate::sync::mime::Security;
         let c = self.colors();
@@ -1718,7 +1765,7 @@ impl MailApp {
             .debug_selector(|| "message-details".into())
             .mb_5()
             .p_4()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.bg))
@@ -1780,6 +1827,9 @@ impl MailApp {
             panel_rows.push(row("cc:", cc).into_any_element());
         }
         panel_rows.push(row("date:", text(date_full(m.date))).into_any_element());
+        if let Some(list) = self.mailing_list_row(m, cx) {
+            panel_rows.push(row("list:", list).into_any_element());
+        }
         panel_rows.push(
             row(
                 "subject:",
@@ -2174,7 +2224,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .text_size(c.ts(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
@@ -2205,7 +2255,7 @@ impl MailApp {
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(2.))
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
         };
@@ -2277,7 +2327,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(radius_md()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .cursor_pointer()
@@ -2459,7 +2509,7 @@ impl MailApp {
                             .when(self.mobile.on, |d| d.flex_1().justify_center())
                             .flex()
                             .items_center()
-                            .rounded(px(RADIUS_SM))
+                            .rounded(px(radius_sm()))
                             .cursor_pointer()
                             .text_size(c.ts(12.))
                             .font_weight(FontWeight::MEDIUM)
@@ -2606,8 +2656,14 @@ impl MailApp {
                                                         .overflow_hidden()
                                                         // Phones resolve no monospace
                                                         // family; GPUI panics on a
-                                                        // font it can't find.
-                                                        .when(!phone, |d| d.font_family("Menlo"))
+                                                        // font it can't find. A theme's
+                                                        // is used only when installed.
+                                                        .when_some(
+                                                            theme::mono_font().or_else(|| {
+                                                                (!phone).then(|| "Menlo".into())
+                                                            }),
+                                                            |d, f| d.font_family(f),
+                                                        )
                                                         .text_size(c.ts(11.5))
                                                         .text_color(rgb(mono.text))
                                                         .child(lines[i].clone())
@@ -2804,7 +2860,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(radius_md()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.bg))
@@ -2882,7 +2938,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(radius_md()))
                     .border_1()
                     .border_dashed()
                     .border_color(rgb(c.border))
@@ -3013,7 +3069,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .bg(rgb(c.raised))
             .border_1()
             .border_color(rgb(c.border))
@@ -3033,16 +3089,13 @@ impl MailApp {
 }
 
 impl MailApp {
-    /// A message's labels, each removable; choosing one shows the mail
-    /// that has it.
+    /// A message's labels, each removable and in its color; choosing one
+    /// shows the mail that has it, right-clicking it offers its colors.
     fn label_chips(&self, m: &Mail, cx: &Context<Self>) -> Option<Stateful<Div>> {
         if m.labels().is_empty() {
             return None;
         }
         let c = self.colors();
-        let gmail = self
-            .account_of(m)
-            .is_some_and(|a| a.provider == Provider::Gmail);
         let mut row = div()
             .id("reader-labels")
             .debug_selector(|| "reader-labels".into())
@@ -3050,16 +3103,17 @@ impl MailApp {
             .flex_wrap()
             .gap_1();
         for (i, label) in m.labels().iter().enumerate() {
-            let shown = if gmail {
-                crate::sync::transport::decode_name(label)
-            } else {
-                label.clone()
-            };
+            let shown = self.shown_label(m, label).into_owned();
+            let name = label_colors::label_name(&shown).into_owned();
+            let color = self.labels.color_of(&shown);
+            let (bg, fg, dot) = self.chip_colors(color);
             let search = Action::SearchFor(search_term("label", &shown));
+            let colors = Action::Labels(label_colors::LabelAction::ColorMenu(shown));
             let remove = Action::Apply(vec![m.id.clone()], Change::Label(label.clone(), false));
             row = row.child(
                 div()
                     .id(("reader-label", i))
+                    .debug_selector(move || format!("reader-label-{i}"))
                     .max_w_full()
                     .min_w_0()
                     .flex()
@@ -3069,16 +3123,23 @@ impl MailApp {
                     .pr_1()
                     .h(px(22.))
                     .rounded_full()
-                    .bg(rgb(c.soft))
+                    .bg(rgb(if dot.is_some() { bg } else { c.soft }))
                     .text_size(c.ts(11.))
-                    .text_color(rgb(c.accent))
+                    .text_color(rgb(if dot.is_some() { fg } else { c.accent }))
                     .cursor_pointer()
-                    .child(icon_el("tag", 11., c.accent))
-                    .child(div().min_w_0().truncate().child(shown.clone()))
+                    .child(icon_el("tag", 11., dot.unwrap_or(c.accent)))
+                    .child(div().min_w_0().truncate().child(name.clone()))
                     .tooltip(move |w, cx| {
-                        Tooltip::new(t!("reader-show-mail-labeled", shown = shown)).build(w, cx)
+                        Tooltip::new(t!("reader-show-mail-labeled", shown = name)).build(w, cx)
                     })
                     .on_click(cx.listener(move |this, _, w, cx| this.handle(search.clone(), w, cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.handle(colors.clone(), w, cx)
+                        }),
+                    )
                     .child(
                         div()
                             .id(("reader-label-remove", i))

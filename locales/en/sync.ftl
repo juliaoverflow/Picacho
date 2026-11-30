@@ -586,10 +586,6 @@ sync-imap-invalid-imap-fetch = Invalid IMAP FETCH
 
 sync-imap-invalid-imap-response = Invalid IMAP response
 
-sync-imap-server-hostname-could-not-be-resolved = Server hostname could not be resolved
-
-sync-imap-could-not-connect-to = Could not connect to { $host }:{ $port }: { $error }
-
 sync-imap-the-message-is-too-large-for = The message is too large for this server.
 
 sync-imap-a-folder-with-that-name-already = A folder with that name already exists.
@@ -1056,6 +1052,22 @@ sync-mime-standard-encryption-tls = Standard encryption (TLS)
 sync-mime-not-encrypted-in-transit = Not encrypted in transit
 
 sync-mime-not-recorded = Not recorded
+
+# src/sync/mime/strip.rs: Delete and Detach Attachment. The two notes are
+# written into the message itself, in place of the attachment removed, in
+# the language of outgoing mail.
+
+sync-mime-attachment-deleted-note = The attachment "{ $name }" ({ $size }, { $kind }) was deleted from this message on { $date }.
+
+sync-mime-attachment-detached-note = The attachment "{ $name }" ({ $size }, { $kind }) was detached from this message on { $date } and saved as: { $path }
+
+sync-mime-choose-attachments-to-remove = Choose the attachments to remove.
+
+sync-mime-the-attachment-is-no-longer-in = The attachment is no longer in this message. Open the message again and try again.
+
+sync-mime-only-attachments-can-be-removed = Only attachments can be removed from a message, not its text.
+
+sync-mime-the-message-couldnt-be-rewritten = The message couldn't be rewritten without its attachments; it was left as it was.
 
 # src/sync/models.rs
 
@@ -1602,6 +1614,24 @@ sync-sieve-parse-the-script-has-a-character-sieve = The script has a character S
 
 sync-sieve-parse-the-script-nests-too-deeply = The script nests too deeply.
 
+sync-sieve-parse-line = Line { $line }
+
+sync-sieve-parse-require-comes-first = “require” comes before every other command, outside any block.
+
+sync-sieve-parse-require-names-extensions = “require” takes the names of the extensions the script uses, as a string or a list of strings.
+
+sync-sieve-parse-this-server-doesnt-have = This server doesn't have the “{ $extension }” extension.
+
+sync-sieve-parse-comes-only-after-an-if = “{ $command }” comes only right after an “if” or “elsif”.
+
+sync-sieve-parse-needs-a-test-and-a-block = “{ $command }” isn't written as Sieve has it: “if” and “elsif” take a test and a block, “else” a block alone.
+
+sync-sieve-parse-takes-no-test = “{ $command }” takes no test: is a “;” missing at its end?
+
+sync-sieve-the-script-is-too-long = The script is too long: Picacho uploads scripts of up to { $kb } KB.
+
+sync-sieve-the-script-has-a-control-character = The script has a control character, which Sieve doesn't allow.
+
 sync-sieve-parse-the-script-has-something-where-a = The script has something where a command should be.
 
 sync-sieve-parse-a-block-in-the-script-isnt = A block in the script isn't closed.
@@ -1816,10 +1846,6 @@ sync-websocket-the-jmap-server-sent-a-binary = The JMAP server sent a binary Web
 sync-websocket-the-jmap-server-sent-text-that = The JMAP server sent text that isn't UTF-8.
 
 sync-websocket-the-jmap-server-sent-an-unknown = The JMAP server sent an unknown WebSocket frame.
-
-sync-websocket-could-not-be-resolved = { $host } could not be resolved
-
-sync-websocket-could-not-connect-to = Could not connect to { $host }:{ $port }: { $error }
 
 # src/sync/wire.rs
 
@@ -2062,3 +2088,53 @@ sync-smtp-mtqp-couldnt-find = Couldn't find the tracking server { $host }.
 sync-smtp-mtqp-couldnt-connect = Couldn't connect to the tracking server { $host }: { $error }
 
 sync-smtp-mtqp-not-tracked = This message wasn't sent with tracking.
+
+sync-ldap-the-directory-sent-an-answer = The directory sent an answer that couldn't be read.
+
+sync-ldap-an-answer-from-the-directory-was-too-large = An answer from the directory was too large to read.
+
+# $filter: the search filter as written
+sync-ldap-isnt-a-search-filter = “{ $filter }” isn't a search filter, such as (objectClass=person).
+
+# $url: the address as written
+sync-ldap-isnt-an-ldap-address = “{ $url }” isn't a directory address, such as ldaps://ldap.example.com/dc=example,dc=com.
+
+# $name: the extension the address names
+sync-ldap-the-address-asks-for-an-extension = The directory address requires the extension { $name }, which Picacho doesn't support.
+
+sync-ldap-the-directory-didnt-accept-the-user = The directory didn't accept the user name or password.
+
+sync-ldap-the-directory-wants-a-stronger-sign = The directory requires a stronger sign-in than a password over this connection.
+
+# $base: the base DN searched
+sync-ldap-the-directory-has-no-entry = The directory has no entry { $base }. Check the base DN in its address.
+
+sync-ldap-the-directory-doesnt-let-this-user = The directory doesn't let this user read its people.
+
+# $to: the server it named
+sync-ldap-the-directory-sent-picacho-to-another = The directory referred Picacho to another server ({ $to }). Use that server's address instead.
+
+# $message: what the server said
+sync-ldap-the-directory-is-busy-or-unavailable = The directory is busy or unavailable: { $message }
+
+# $code: the LDAP result code; $message: what the server said
+sync-ldap-the-directory-answered = The directory answered with error { $code }: { $message }
+
+# $message: what the server said, if anything
+sync-ldap-the-directory-closed-the-connection = The directory closed the connection. { $message }
+
+# $error: why
+sync-ldap-couldnt-connect-securely-to-the-directory = Couldn't connect securely to the directory: { $error }
+
+# $message: what the server said
+sync-ldap-the-directory-doesnt-offer-starttls = The directory doesn't offer StartTLS, so its connection can't be encrypted. Use an ldaps:// address if it has one. { $message }
+
+sync-ldap-sign-in-with-both-a-user-and = Give both a user (a DN, or user@domain for Active Directory) and a password, or neither to read the directory without signing in.
+
+sync-ldap-the-directory-didnt-say-where-its = The directory didn't say where its people are. Add a base DN to its address, such as ldaps://ldap.example.com/dc=example,dc=com.
+
+sync-ldap-type-part-of-a-name-or-address = Type part of a name or address to search the directory for.
+
+sync-ldap-no-directory-server-was-found = No directory server was found.
+
+sync-ldap-name-the-directorys-server-or-its = Name the directory's server (ldaps://ldap.example.com), or give a base DN with its domain (ldap:///dc=example,dc=com) or sign in as user@domain so it can be found.

@@ -381,6 +381,98 @@ fn sending_addresses_are_added_in_settings_and_offered_in_from(cx: &mut TestAppC
     });
 }
 
+/// Each sending address's automatic Cc and Bcc are set in Settings, put
+/// in new messages from it, and swapped for another's as From changes.
+#[gpui::test]
+fn sending_addresses_copy_their_automatic_cc_and_bcc(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    let work = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    act(&view, Action::AccountSettings(work.clone()), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("account-auto-bcc").is_some());
+    // The account's own address: typed on its page, saved as typing pauses.
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.auto_bcc_input, "archive@example.com", w, cx);
+    });
+    view.update(cx, |this, cx| this.save_unsaved_account(cx));
+    cx.run_until_parked();
+    let saved = |store: &Arc<Store>| {
+        store
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == work)
+            .unwrap()
+    };
+    assert_eq!(saved(&store).auto_bcc, "archive@example.com");
+    // Another address, with its own; a wrong one is refused.
+    act(&view, Action::AddIdentity(work.clone()), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("identity-auto-cc").is_some());
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.identity_inputs[0], "desk@shop.example", w, cx);
+        MailApp::set(&this.identity_inputs[7], "not an address", w, cx);
+        this.handle(Action::SaveIdentity, w, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(this.identity_edit.as_ref().unwrap().error.is_some());
+    });
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(
+            &this.identity_inputs[7],
+            "Shop Team <team@shop.example>",
+            w,
+            cx,
+        );
+        MailApp::set(&this.identity_inputs[8], "crm@shop.example", w, cx);
+        this.handle(Action::SaveIdentity, w, cx);
+    });
+    cx.run_until_parked();
+    let desk = saved(&store).identities[0].clone();
+    assert_eq!(desk.auto_cc, "Shop Team <team@shop.example>");
+    assert_eq!(desk.auto_bcc, "crm@shop.example");
+    // A new message from the account copies its archive.
+    view.update_in(cx, |this, w, cx| {
+        this.compose_with(0, None, None, Some("ana@example.com".into()), None, w, cx)
+    });
+    let composer = view.read_with(cx, |this, _| this.composers.last().unwrap().clone());
+    let fields = |cx: &mut VisualTestContext| {
+        composer.update(cx, |c, cx| {
+            let d = c.snapshot(cx);
+            assert_eq!(d.account, work);
+            (d.cc, d.bcc)
+        })
+    };
+    assert_eq!(fields(cx), (String::new(), "archive@example.com".into()));
+    // As the desk: the desk's instead; what was typed stays.
+    composer.update_in(cx, |c, w, cx| {
+        let mut d = c.snapshot(cx);
+        d.cc = "bo@example.com".into();
+        c.draft = d;
+        c.reload_fields(w, cx);
+        c.choose_sender(work.clone(), None, Some(desk.id.clone()), w, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fields(cx),
+        (
+            "bo@example.com, Shop Team <team@shop.example>".into(),
+            "crm@shop.example".into()
+        )
+    );
+    composer.read_with(cx, |c, _| assert!(c.show_cc && c.show_bcc));
+    // Back to the account.
+    composer.update_in(cx, |c, w, cx| {
+        c.choose_sender(work.clone(), None, None, w, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fields(cx),
+        ("bo@example.com".into(), "archive@example.com".into())
+    );
+}
+
 #[gpui::test]
 fn pasting_rich_text_offers_the_other_formatting(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
@@ -916,6 +1008,126 @@ fn misspelled_words_offer_spellings(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("menu-paste").is_some());
 }
 
+/// Lets the plain editor's spelling check run: typing's pause, the check
+/// off the window's thread, a chosen language's checker being made.
+fn spelling_settles(cx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        frame(cx);
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    frame(cx);
+}
+
+fn body_text(composer: &Entity<Composer>, cx: &mut VisualTestContext) -> String {
+    composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string())
+}
+
+/// The plain text editor underlines misspelled words once typing pauses
+/// (not in quoted lines), in the language chosen for the message from the
+/// footer, which the draft keeps; a spelling chosen takes the word's place.
+#[gpui::test]
+fn plain_text_is_spellchecked_in_the_chosen_language(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    composer.update_in(cx, |c, w, cx| {
+        c.set_formatted(false, w, cx);
+        c.body.update(cx, |s, cx| {
+            s.set_text("Say helo and bonjor\n> helo there\n", w, cx)
+        });
+    });
+    spelling_settles(cx);
+    let misspelled =
+        |cx: &mut VisualTestContext| composer.read_with(cx, |c, cx| c.plain_misspelled(cx));
+    assert_eq!(misspelled(cx), ["helo"], "in the languages in use");
+
+    // French, from the footer's menu, which lists the dictionaries.
+    assert!(cx.debug_bounds("compose-spell-language").is_some());
+    composer.update(cx, |c, cx| c.toggle_language_menu(cx));
+    spelling_settles(cx);
+    assert!(cx.debug_bounds("spell-language-menu").is_some());
+    assert!(cx.debug_bounds("spell-language-auto").is_some());
+    assert!(cx.debug_bounds("spell-language-en_US").is_some());
+    let french = cx
+        .debug_bounds("spell-language-fr_FR")
+        .expect("French offered");
+    cx.simulate_click(french.center(), Modifiers::none());
+    spelling_settles(cx);
+    assert!(cx.debug_bounds("spell-language-menu").is_none());
+    composer.read_with(cx, |c, _| assert_eq!(c.draft.spell_language, "fr_FR"));
+    assert_eq!(misspelled(cx), ["bonjor"], "in French alone");
+
+    // The menu's spelling, where the word still is; a stale one does nothing.
+    composer.update_in(cx, |c, w, cx| {
+        let stale = composer::UseSpelling {
+            start: 0,
+            word: "bonjor".into(),
+            with: "bonjour".into(),
+        };
+        c.use_spelling(&stale, w, cx);
+    });
+    assert_eq!(
+        body_text(&composer, cx),
+        "Say helo and bonjor\n> helo there\n"
+    );
+    composer.update_in(cx, |c, w, cx| {
+        let choice = composer::UseSpelling {
+            start: 13,
+            word: "bonjor".into(),
+            with: "bonjour".into(),
+        };
+        c.use_spelling(&choice, w, cx);
+    });
+    assert_eq!(
+        body_text(&composer, cx),
+        "Say helo and bonjour\n> helo there\n"
+    );
+    spelling_settles(cx);
+    assert!(misspelled(cx).is_empty());
+
+    // Back to the languages in use; a formatted message has no plain marks.
+    composer.update(cx, |c, cx| c.set_spell_language(None, cx));
+    spelling_settles(cx);
+    assert_eq!(
+        composer.read_with(cx, |c, _| c.draft.spell_language.clone()),
+        ""
+    );
+    assert_eq!(misspelled(cx), ["helo"]);
+    composer.update_in(cx, |c, w, cx| c.set_formatted(true, w, cx));
+    spelling_settles(cx);
+    assert!(misspelled(cx).is_empty());
+}
+
+/// A language the draft names, unchecked or with no dictionary here,
+/// underlines nothing and shows in the menu as missing.
+#[gpui::test]
+fn a_language_without_a_dictionary_checks_nothing(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    composer.update_in(cx, |c, w, cx| {
+        c.set_formatted(false, w, cx);
+        c.draft.spell_language = "xx_XX".into();
+        c.body.update(cx, |s, cx| s.set_text("Say helo now", w, cx));
+    });
+    spelling_settles(cx);
+    assert!(
+        composer
+            .read_with(cx, |c, cx| c.plain_misspelled(cx))
+            .is_empty()
+    );
+    composer.update(cx, |c, cx| c.toggle_language_menu(cx));
+    spelling_settles(cx);
+    assert!(cx.debug_bounds("spell-language-missing").is_some());
+    // Something that isn't a language tag is the languages in use.
+    composer.update(cx, |c, _| c.draft.spell_language = "../../x".into());
+    assert_eq!(
+        composer.read_with(cx, |c, _| c.spell_language().map(str::to_owned)),
+        None
+    );
+}
+
 /// A finger's long press selects the word under it and opens the edit
 /// menu with the selection's handles; a finger's tap only places the caret.
 #[gpui::test]
@@ -1020,4 +1232,553 @@ fn copies_for_other_apps_carry_their_pictures(cx: &mut TestAppContext) {
     );
     assert!(!shared.contains("file:"), "{shared}");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Replies written below the quote, signatures below it, and signatures
+/// without their "-- " line, as Settings → Composing chooses.
+#[gpui::test]
+fn replies_and_signatures_are_placed_as_chosen(cx: &mut TestAppContext) {
+    use crate::manage::composing::{ReplyStyle, SignaturePlacement};
+    let (view, cx, _) = two_accounts(cx);
+    let reply = |options: ComposeOptions, index: usize, cx: &mut VisualTestContext| {
+        act(&view, Action::SetComposeOptions(options), cx);
+        let id = view.read_with(cx, |this, _| this.messages[index].id.clone());
+        act(&view, Action::Select(id), cx);
+        act(&view, Action::Reply(false), cx);
+        let composer = view.read_with(cx, |this, _| this.composers.last().unwrap().clone());
+        composer.update_in(cx, |c, w, cx| c.insert_reply_text("Thanks!", w, cx));
+        cx.run_until_parked();
+        composer.update(cx, |c, cx| c.snapshot(cx).body)
+    };
+    let base = ComposeOptions {
+        formatted: false,
+        signature: "Sam".into(),
+        reply_placement: ReplyPlacement::Window,
+        ..ComposeOptions::default()
+    };
+    // Written below the quote, signed at the end.
+    let below = reply(
+        ComposeOptions {
+            reply_style: ReplyStyle::BelowQuote,
+            ..base.clone()
+        },
+        2,
+        cx,
+    );
+    let first = below.lines().next().unwrap_or("");
+    assert!(crate::manage::composing::introduces_quote(first), "{below}");
+    assert!(below.ends_with("\n\nThanks!\n\n-- \nSam"), "{below}");
+    // Written above, signed below the quote, without the "-- " line.
+    let signed_below = reply(
+        ComposeOptions {
+            signature_placement: SignaturePlacement::BelowQuote,
+            signature_delimiter: false,
+            ..base.clone()
+        },
+        3,
+        cx,
+    );
+    assert!(signed_below.starts_with("Thanks!\n\n"), "{signed_below}");
+    assert!(signed_below.ends_with("\n\nSam"), "{signed_below}");
+    assert!(!signed_below.contains("-- \n"), "{signed_below}");
+    // Formatted, below the quote: the reply goes after the quote, the
+    // signature (marked as such) after it.
+    let rich = reply(
+        ComposeOptions {
+            formatted: true,
+            reply_style: ReplyStyle::BelowQuote,
+            ..base
+        },
+        4,
+        cx,
+    );
+    let thanks = rich.find("Thanks!").expect("written in");
+    let quote = rich.find("\n> ").expect("quoted");
+    let sig = rich.rfind("-- \nSam").expect("signed");
+    assert!(quote < thanks && thanks < sig, "{rich}");
+}
+
+/// Read and delivery receipts are chosen for each message in the More
+/// menu, starting from what its account says; back at that, the message
+/// follows the account again.
+#[gpui::test]
+fn each_message_chooses_its_own_receipts(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    composer.read_with(cx, |c, _| {
+        assert!(!c.asks_read_receipt() && !c.asks_delivery_receipt());
+    });
+    composer.update(cx, |c, cx| {
+        c.toggle_read_receipt(cx);
+        c.toggle_delivery_receipt(cx);
+    });
+    composer.read_with(cx, |c, _| {
+        assert!(c.asks_read_receipt() && c.asks_delivery_receipt());
+        assert_eq!(c.draft.read_receipt, Some(true));
+        assert_eq!(c.draft.delivery_receipt, Some(true));
+    });
+    composer.update(cx, |c, cx| c.toggle_read_receipt(cx));
+    composer.read_with(cx, |c, _| {
+        assert!(!c.asks_read_receipt());
+        assert_eq!(c.draft.read_receipt, None, "the account's choice again");
+    });
+    // The More menu shows each, checked while on.
+    composer.update(cx, |c, cx| {
+        c.more_open_for_test();
+        cx.notify();
+    });
+    frame(cx);
+    for id in [
+        "more-read-receipt",
+        "more-delivery-receipt",
+        "more-headers",
+        "more-html-source",
+    ] {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+}
+
+/// Custom headers are written one a line; what can't be sent says why,
+/// keeps the last headers that could, and stops sending.
+#[gpui::test]
+fn custom_headers_are_written_checked_and_kept(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    type_into(&composer, "ana@example.com", "Ticket", cx);
+    composer.update_in(cx, |c, w, cx| {
+        c.type_headers("X-Ticket: 42\nX-Campaign: spring", w, cx)
+    });
+    cx.run_until_parked();
+    frame(cx);
+    assert!(cx.debug_bounds("compose-headers").is_some());
+    composer.read_with(cx, |c, _| {
+        assert_eq!(c.headers_error(), None);
+        let names: Vec<_> = c.draft.headers.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["X-Ticket", "X-Campaign"]);
+    });
+    composer.update_in(cx, |c, w, cx| {
+        c.type_headers("X-Ticket: 42\nSubject: sneaky", w, cx)
+    });
+    cx.run_until_parked();
+    composer.read_with(cx, |c, _| {
+        assert!(c.headers_error().is_some());
+        assert_eq!(c.draft.headers.len(), 2, "the last good headers stay");
+    });
+    composer.update_in(cx, |c, w, cx| c.request_send(w, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |this, cx| {
+        assert!(this.outbox.is_empty(), "not sent");
+        assert!(this.composers[0].read(cx).error.is_some());
+    });
+    // Closed, a line names them.
+    composer.update(cx, |c, cx| c.close_headers(cx));
+    frame(cx);
+    assert!(cx.debug_bounds("compose-headers").is_none());
+    assert!(cx.debug_bounds("compose-headers-summary").is_some());
+    let d = composer.update(cx, |c, cx| c.snapshot(cx));
+    assert_eq!(d.headers.len(), 2);
+}
+
+/// Edit HTML shows the formatted message's HTML as text, sent as written;
+/// back in the formatted editor, it reads what was written.
+#[gpui::test]
+fn html_is_edited_by_hand_and_read_back(cx: &mut TestAppContext) {
+    let (composer, cx) = rich_composer("<div>Hello <b>world</b></div>", cx);
+    composer.update_in(cx, |c, w, cx| c.set_html_source(true, w, cx));
+    frame(cx);
+    assert!(cx.debug_bounds("compose-html-source-done").is_some());
+    assert!(cx.debug_bounds("rich-editor").is_none());
+    let source = composer.read_with(cx, |c, cx| c.body.read(cx).value().to_string());
+    assert_eq!(source, "<div>Hello <b>world</b></div>");
+    let written =
+        "<style>p{color:red}</style><p>Hi <i>there</i></p><img src=\"file:cat.png\" alt=\"cat\">";
+    composer.update_in(cx, |c, w, cx| {
+        c.body.update(cx, |s, cx| s.set_text(written, w, cx));
+        // Formatting keys do nothing to hand-written HTML.
+        c.format(super::rich_editor::Mark::Bold, w, cx);
+    });
+    cx.run_until_parked();
+    let d = composer.update(cx, |c, cx| c.snapshot(cx));
+    composer.read_with(cx, |c, _| {
+        assert_eq!(c.source_files_for_test(), ["cat.png"]);
+    });
+    assert!(d.formatted && d.html_source);
+    // The preview shows no picture from elsewhere.
+    composer.update_in(cx, |c, w, cx| {
+        c.body.update(cx, |s, cx| {
+            s.set_text(
+                format!("{written}<img src=\"https://tracker.example/p.gif\" alt=\"pixel\">"),
+                w,
+                cx,
+            )
+        });
+        c.toggle_preview(cx);
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("compose-preview").is_some());
+    let preview = composer.read_with(cx, |c, cx| c.source_preview(cx).to_string());
+    assert!(!preview.contains("tracker.example"), "{preview}");
+    assert!(preview.contains("pixel"), "{preview}");
+    composer.update_in(cx, |c, w, cx| {
+        c.toggle_preview(cx);
+        c.body.update(cx, |s, cx| s.set_text(written, w, cx));
+    });
+    assert_eq!(d.html, written);
+    assert!(d.body.starts_with("Hi there"), "{}", d.body);
+    // Back in the editor: what it can show of it.
+    composer.update_in(cx, |c, w, cx| c.set_html_source(false, w, cx));
+    frame(cx);
+    assert!(cx.debug_bounds("rich-editor").is_some());
+    let d = composer.update(cx, |c, cx| c.snapshot(cx));
+    assert!(!d.html_source);
+    assert!(d.html.contains("<i>there</i>"), "{}", d.html);
+    // Plain text from hand-written HTML: its text.
+    composer.update_in(cx, |c, w, cx| {
+        c.set_html_source(true, w, cx);
+        c.set_formatted(false, w, cx);
+    });
+    let d = composer.update(cx, |c, cx| c.snapshot(cx));
+    assert!(!d.formatted && !d.html_source);
+    assert!(d.body.starts_with("Hi there"), "{}", d.body);
+}
+
+/// What `composer`'s draft would be warned about, sent now.
+fn doubts(composer: &Entity<Composer>, cx: &mut VisualTestContext) -> Vec<String> {
+    composer.update(cx, |c, cx| {
+        let d = c.snapshot(cx);
+        c.send_doubts(&d)
+    })
+}
+
+#[gpui::test]
+fn sending_outside_the_organization_asks_first(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    type_into(
+        &composer,
+        "Ana <ana@example.com>, eve@partner.test, work@example.com",
+        "Plans",
+        cx,
+    );
+    // Off by default: nothing is asked.
+    assert!(doubts(&composer, cx).is_empty());
+
+    let mut options = view.read_with(cx, |this, _| this.compose_options.clone());
+    options.warn_external_recipients = true;
+    act(&view, Action::SetComposeOptions(options.clone()), cx);
+    // The sender's own domain is the organization; only Eve is outside it.
+    assert_eq!(
+        doubts(&composer, cx),
+        ["1 recipient is outside your organization: eve@partner.test."]
+    );
+    composer.update_in(cx, |c, w, cx| c.request_send(w, cx));
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "asked before sending");
+    cx.simulate_prompt_answer("Keep Editing");
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(this.outbox.is_empty(), "not sent");
+        assert_eq!(this.composers.len(), 1);
+    });
+
+    // Domains set in Settings take the sender's place; their subdomains
+    // count, look-alikes don't.
+    view.update(cx, |this, cx| {
+        this.save_internal_domains("Partner.test, corp.example", cx)
+    });
+    let kept = view.read_with(cx, |this, _| this.compose_options.internal_domains.clone());
+    assert_eq!(kept, ["partner.test", "corp.example"]);
+    type_into(
+        &composer,
+        "eve@partner.test, bo@eu.corp.example, x@corp.example.evil.test, \
+         a@example.com, b@example.com, c@example.com, d@example.com, e@example.com",
+        "Plans",
+        cx,
+    );
+    assert_eq!(
+        doubts(&composer, cx),
+        [
+            "6 recipients are outside your organization: x@corp.example.evil.test, \
+          a@example.com, b@example.com, c@example.com, d@example.com and 1 more."
+        ]
+    );
+
+    // Sent anyway, it goes.
+    composer.update_in(cx, |c, w, cx| c.request_send(w, cx));
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Send");
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| assert_eq!(this.outbox.len(), 1));
+}
+
+#[gpui::test]
+fn replies_to_many_people_ask_first(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let id = view.read_with(cx, |this, _| this.messages[0].id.clone());
+    act(&view, Action::Select(id), cx);
+    act(&view, Action::Reply(true), cx);
+    let composer = view.read_with(cx, |this, _| this.composers.last().unwrap().clone());
+    let people = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("p{i}@example.com"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let set_to = |to: String, cx: &mut VisualTestContext| {
+        composer.update_in(cx, |c, w, cx| {
+            c.snapshot(cx);
+            c.draft.to = to;
+            c.draft.cc.clear();
+            c.draft.bcc.clear();
+            c.reload_fields(w, cx);
+        });
+        cx.run_until_parked();
+    };
+    // Nine others (and a copy to oneself, which isn't another person).
+    set_to(
+        format!("{}, work@example.com, P0@example.com", people(9)),
+        cx,
+    );
+    assert!(
+        doubts(&composer, cx).is_empty(),
+        "{:?}",
+        doubts(&composer, cx)
+    );
+    set_to(people(10), cx);
+    assert_eq!(doubts(&composer, cx), ["This reply goes to 10 people."]);
+    composer.update_in(cx, |c, w, cx| c.request_send(w, cx));
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "asked before replying to everyone");
+    cx.simulate_prompt_answer("Keep Editing");
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| assert!(this.outbox.is_empty()));
+
+    // Forwards aren't replies; and Off never asks.
+    composer.update(cx, |c, _| c.draft.forwarding = true);
+    assert!(doubts(&composer, cx).is_empty());
+    composer.update(cx, |c, _| c.draft.forwarding = false);
+    let mut options = view.read_with(cx, |this, _| this.compose_options.clone());
+    options.confirm_reply_to = 0;
+    act(&view, Action::SetComposeOptions(options), cx);
+    assert!(doubts(&composer, cx).is_empty());
+}
+
+#[gpui::test]
+fn settings_set_the_organization_and_large_reply_guardrails(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Composing), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("external-recipients").is_some());
+    assert!(cx.debug_bounds("confirm-reply-to-3").is_some());
+    assert!(
+        cx.debug_bounds("internal-domains").is_none(),
+        "shown once the warning is on"
+    );
+    let mut options = view.read_with(cx, |this, _| this.compose_options.clone());
+    options.warn_external_recipients = true;
+    options.confirm_reply_to = 20;
+    act(&view, Action::SetComposeOptions(options), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("internal-domains").is_some());
+
+    // Typed, the domains are kept once typing pauses, as read.
+    view.update_in(cx, |this, w, cx| {
+        this.internal_domains_input.update(cx, |s, cx| {
+            s.set_text("Corp.example; bad_domain, *.eu.corp.example", w, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    let saved: ComposeOptions = serde_json::from_str(
+        &store
+            .preference(crate::manage::composing::PREFERENCE)
+            .expect("saved"),
+    )
+    .unwrap();
+    assert!(saved.warn_external_recipients);
+    assert_eq!(saved.confirm_reply_to, 20);
+    assert_eq!(saved.internal_domains, ["corp.example", "eu.corp.example"]);
+}
+
+/// Edit as New opens a message as a new draft where new messages open:
+/// its recipients, subject, text and attachment, answering nothing, and
+/// replies going where the person's own settings send them rather than
+/// where the sender asked.
+#[gpui::test]
+fn edit_as_new_opens_the_message_as_a_new_draft(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    const SOURCE: &[u8] = b"From: Sophie <sophie@example.com>\r\nTo: work@example.com, ana@example.org\r\nCc: daniel@example.com\r\nSubject: Offsite agenda\r\nMessage-ID: <agenda@example.com>\r\nReply-To: list@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDay one: planning.\r\n--m\r\nContent-Type: text/plain; name=\"agenda.txt\"\r\nContent-Disposition: attachment; filename=\"agenda.txt\"\r\n\r\nItems\r\n--m--\r\n";
+    let id = view.update(cx, |this, _| {
+        let m = &mut this.messages[2];
+        m.size = SOURCE.len() as u32;
+        m.partial = false;
+        m.folder = Folder::Inbox;
+        store.save_messages(std::slice::from_ref(m)).unwrap();
+        store.save_raw(&m.id, SOURCE).unwrap();
+        m.id.clone()
+    });
+    act(&view, Action::Select(id.clone()), cx);
+    act(
+        &view,
+        Action::ReplyTo(id.clone(), super::compose::EDIT_AS_NEW),
+        cx,
+    );
+    cx.run_until_parked();
+    view.read_with(cx, |this, cx| {
+        assert!(this.opening_as_new.is_empty());
+        assert_eq!(this.composers.len(), 1, "{}", this.status);
+        let composer = this.composers[0].read(cx);
+        assert_ne!(composer.placement, Placement::Inline);
+        assert!(this.inline_composer(&id).is_none());
+        let draft = &composer.draft;
+        assert_eq!(draft.subject, "Offsite agenda");
+        assert!(draft.to.contains("work@example.com") && draft.to.contains("ana@example.org"));
+        assert!(draft.cc.contains("daniel@example.com"));
+        assert!(draft.body.contains("Day one: planning."), "{}", draft.body);
+        assert!(draft.reply_id.is_empty() && draft.references.is_empty());
+        assert!(draft.original.is_empty() && !draft.forwarding);
+        assert!(draft.reply_to.is_empty(), "{}", draft.reply_to);
+        assert_eq!(draft.attachments.len(), 1);
+        assert_eq!(
+            draft.attachments[0].file_name().unwrap().to_string_lossy(),
+            "agenda.txt"
+        );
+    });
+    // Asked again, it opens again: another draft of its own.
+    act(&view, Action::ReplyTo(id, super::compose::EDIT_AS_NEW), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, cx| {
+        assert_eq!(this.composers.len(), 2);
+        assert_ne!(
+            this.composers[0].read(cx).draft.id,
+            this.composers[1].read(cx).draft.id
+        );
+    });
+}
+
+#[gpui::test]
+fn reply_to_list_answers_the_list_and_its_links_show_in_the_details(cx: &mut TestAppContext) {
+    use crate::manage::list_headers::{ListLink, ListLinkKind};
+    let (view, cx, _) = two_accounts(cx);
+    cx.simulate_resize(size(px(1440.), px(1000.)));
+    let (list_mail, plain_mail) = view.update_in(cx, |this, _, cx| {
+        let m = &mut this.messages[0];
+        m.message_id = "<post-1@lists.example.org>".into();
+        m.set_list_id("users.example.org");
+        m.set_list_links(vec![
+            ListLink {
+                kind: ListLinkKind::Help,
+                uri: "mailto:users-request@example.org?subject=help".into(),
+            },
+            ListLink {
+                kind: ListLinkKind::Post,
+                uri: "mailto:users@example.org".into(),
+            },
+            ListLink {
+                kind: ListLinkKind::Archive,
+                uri: "https://lists.example.org/archive/users".into(),
+            },
+            ListLink {
+                kind: ListLinkKind::Owner,
+                uri: "mailto:owner@example.org".into(),
+            },
+        ]);
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+        (this.messages[0].clone(), this.messages[1].clone())
+    });
+    frame(cx);
+    assert!(
+        cx.debug_bounds("reply-list").is_some(),
+        "Reply to list on the toolbar"
+    );
+    assert!(cx.debug_bounds("reply-list-bottom").is_some());
+    // The details show the list and each of its addresses.
+    act(&view, Action::ToggleDetails, cx);
+    frame(cx);
+    assert!(cx.debug_bounds("details-list").is_some());
+    assert!(cx.debug_bounds("list-reply").is_some());
+    for i in 0..4 {
+        let selector: &'static str = Box::leak(format!("list-link-{i}").into_boxed_str());
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+
+    // The reply goes to the list alone, in the thread, as a reply.
+    act(
+        &view,
+        Action::ReplyTo(list_mail.id.clone(), compose::REPLY_LIST),
+        cx,
+    );
+    view.read_with(cx, |this, cx| {
+        assert_eq!(this.composers.len(), 1);
+        let draft = &this.composers[0].read(cx).draft;
+        assert_eq!(draft.to, "users@example.org");
+        assert!(draft.cc.is_empty());
+        assert_eq!(draft.reply_id, "<post-1@lists.example.org>");
+        assert!(draft.subject.starts_with("Re: "), "{}", draft.subject);
+        assert_eq!(draft.original, list_mail.id);
+        assert!(!draft.forwarding);
+    });
+
+    // Mail from no list: no button, and asking for it says why.
+    view.update_in(cx, |this, _, cx| {
+        this.selected = Some(plain_mail.id.clone());
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("reply-list").is_none());
+    assert!(cx.debug_bounds("details-list").is_none());
+    act(
+        &view,
+        Action::ReplyTo(plain_mail.id.clone(), compose::REPLY_LIST),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.composers.len(), 1, "nothing new opened");
+        assert!(this.error);
+        assert_eq!(this.status, t!("compose-no-list-to-reply-to"));
+    });
+}
+
+/// Without its "-- " line, a plain reply's signature is still the
+/// signature: made formatted, it is marked (and swapped) as one, and a
+/// template saved from it leaves it out.
+#[gpui::test]
+fn signatures_without_their_line_are_still_found(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let options = ComposeOptions {
+        formatted: false,
+        signature: "Sam\nAcme".into(),
+        signature_delimiter: false,
+        reply_placement: ReplyPlacement::Window,
+        ..ComposeOptions::default()
+    };
+    act(&view, Action::SetComposeOptions(options), cx);
+    let id = view.read_with(cx, |this, _| this.messages[2].id.clone());
+    act(&view, Action::Select(id), cx);
+    act(&view, Action::Reply(false), cx);
+    let composer = view.read_with(cx, |this, _| this.composers.last().unwrap().clone());
+    composer.update_in(cx, |c, w, cx| c.insert_reply_text("Thanks!", w, cx));
+    cx.run_until_parked();
+    composer.update(cx, |c, cx| {
+        let body = c.snapshot(cx).body;
+        assert!(body.starts_with("Thanks!\n\nSam\nAcme\n\n"), "{body}");
+        assert_eq!(c.draft.signature, "Sam\nAcme");
+        let range = crate::manage::composing::written_range_signed(&body, &c.draft.signature);
+        assert_eq!(body[range].trim(), "Thanks!");
+    });
+    composer.update_in(cx, |c, w, cx| c.set_formatted(true, w, cx));
+    cx.run_until_parked();
+    composer.update(cx, |c, cx| {
+        let doc = &c.rich.read(cx).doc;
+        let range = doc.signature_range().expect("marked as the signature");
+        assert_eq!(doc.signature_text(range), "Sam\nAcme");
+        assert!(!c.rich.read(cx).plain().contains("-- \n"));
+    });
 }

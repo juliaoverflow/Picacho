@@ -1997,3 +1997,133 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// A fake IMAP server for dated archives: `listed` as LIST's lines (name
+/// and attributes), folders made by CREATE added (with no attributes).
+/// Returns the CREATEs it was sent.
+fn archive_server(
+    acceptor: native_tls::TlsAcceptor,
+    listener: std::net::TcpListener,
+    listed: Vec<(String, String)>,
+    gmail: bool,
+) -> std::thread::JoinHandle<Vec<String>> {
+    std::thread::spawn(move || {
+        let mut folders = listed;
+        let mut created = Vec::new();
+        loop {
+            let Ok((socket, _)) = listener.accept() else {
+                break;
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut r = BufReader::new(acceptor.accept(socket).unwrap());
+            r.get_mut().write_all(b"* OK local IMAP ready\r\n").unwrap();
+            let mut done = false;
+            loop {
+                let mut line = String::new();
+                if !matches!(r.read_line(&mut line), Ok(n) if n > 0) {
+                    break;
+                }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                let upper = command.to_ascii_uppercase();
+                let mut out = String::new();
+                if upper.starts_with("LOGIN") || upper.starts_with("SUBSCRIBE") {
+                } else if upper == "CAPABILITY" {
+                    out.push_str(if gmail {
+                        "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\n"
+                    } else {
+                        "* CAPABILITY IMAP4rev1\r\n"
+                    });
+                } else if upper.starts_with("LIST") {
+                    for (name, attributes) in &folders {
+                        out.push_str(&format!("* LIST ({attributes}) \"/\" \"{name}\"\r\n"));
+                    }
+                } else if upper.starts_with("CREATE") {
+                    let name = command[7..].trim_matches('"').to_owned();
+                    created.push(name.clone());
+                    folders.push((name, String::new()));
+                } else if upper.starts_with("LOGOUT") {
+                    r.get_mut()
+                        .write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes())
+                        .unwrap();
+                    done = true;
+                    break;
+                } else {
+                    panic!("Unexpected IMAP command: {line}");
+                }
+                out.push_str(&format!("{tag} OK done\r\n"));
+                r.get_mut().write_all(out.as_bytes()).unwrap();
+            }
+            if done {
+                break;
+            }
+        }
+        created
+    })
+}
+
+/// Archives by date go inside the server's Archive folder, as Thunderbird
+/// files them, folders already there used as they are; the folder list
+/// shows them.
+#[test]
+fn imap_dated_archive_folders() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let listed = vec![
+        ("INBOX".to_owned(), String::new()),
+        ("Archives".to_owned(), "\\Archive".to_owned()),
+        ("Archives/2025".to_owned(), String::new()),
+    ];
+    let server = archive_server(acceptor, listener, listed, false);
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let year = |y: &str| vec![y.to_owned()];
+    assert_eq!(b.dated_archive_folder(&a, &year("2025"))?, "Archives/2025");
+    let month = vec!["2026".to_owned(), "2026-11".to_owned()];
+    assert_eq!(b.dated_archive_folder(&a, &month)?, "Archives/2026/2026-11");
+    assert!(
+        b.store
+            .folders(&a.id)
+            .iter()
+            .any(|f| f.name == "Archives/2026/2026-11" && f.label == "2026-11")
+    );
+    // Nothing a folder name could misuse.
+    assert!(b.dated_archive_folder(&a, &year("../x")).is_err());
+    assert!(b.dated_archive_folder(&a, &[]).is_err());
+    b.disconnect(&a.id);
+    assert_eq!(
+        server.join().unwrap(),
+        ["Archives/2026", "Archives/2026/2026-11"]
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Gmail's archive is All Mail, which takes no labels inside it: dated
+/// archives are labels under Archives.
+#[test]
+fn gmail_imap_dated_archive_labels() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let listed = vec![
+        ("INBOX".to_owned(), String::new()),
+        ("[Gmail]".to_owned(), "\\Noselect".to_owned()),
+        ("[Gmail]/All Mail".to_owned(), "\\All".to_owned()),
+    ];
+    let server = archive_server(acceptor, listener, listed, true);
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    assert_eq!(
+        b.dated_archive_folder(&a, &["2026".to_owned()])?,
+        "Archives/2026"
+    );
+    b.disconnect(&a.id);
+    assert_eq!(server.join().unwrap(), ["Archives", "Archives/2026"]);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

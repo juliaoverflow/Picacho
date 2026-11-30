@@ -255,6 +255,14 @@ impl Backend {
         if crate::sync::mime::automatic_class(&m.item_class) {
             mail.set_automatic(true);
         }
+        // How urgent its sender marked it, as Exchange keeps it.
+        mail.set_priority(crate::sync::mime::priority_of(&|name| {
+            if name.eq_ignore_ascii_case("Importance") {
+                m.importance.clone()
+            } else {
+                String::new()
+            }
+        }));
         mail.folder = folder;
         mail.remote_folder = remote;
         mail.unread = !m.read;
@@ -622,25 +630,74 @@ impl Backend {
         query: &str,
         limit: usize,
     ) -> Result<ServerResults> {
+        use crate::manage::search::{Dialect, Search};
+        let search = Search::parse(query).with_accounts(std::slice::from_ref(a));
+        let narrows = search.narrows(Dialect::Kql);
         self.with_graph(a, |s| {
             let folders = s.folders()?;
-            let folder = match listing(&folders, mailbox)? {
-                Listing::Folder(id) => id,
-                // Across the mailbox: from the root of its folders.
-                Listing::Everywhere(_) => "msgfolderroot".to_owned(),
+            let listed = listing(&folders, mailbox)?;
+            let found = match search.kql() {
+                Some(kql) => {
+                    let folder = match &listed {
+                        Listing::Folder(id) => id.clone(),
+                        // Across the mailbox: from the root of its folders.
+                        Listing::Everywhere(_) => "msgfolderroot".to_owned(),
+                    };
+                    s.search(&folder, &kql, SEARCH_MOST)?
+                }
+                // Nothing Microsoft can be asked: the newest mail, all of
+                // it narrowed down here.
+                None => {
+                    let mut found = Vec::new();
+                    let mut next: Option<String> = None;
+                    loop {
+                        let (page, after) = self.graph_page(
+                            s,
+                            &listed,
+                            search.received_since(),
+                            next.as_deref(),
+                            250,
+                        )?;
+                        let empty = page.is_empty();
+                        found.extend(page);
+                        match after {
+                            Some(after) if !empty && found.len() < SEARCH_MOST => {
+                                next = Some(after);
+                            }
+                            _ => break,
+                        }
+                    }
+                    found.truncate(SEARCH_MOST);
+                    found
+                }
             };
-            let found = s.search(&folder, query.trim(), SEARCH_MOST)?;
             let mut out = ServerResults {
                 total: found.len(),
                 ..Default::default()
             };
+            // Narrowed down here: looked through until enough are kept.
+            let looked = if narrows { found.len() } else { limit };
             let pre = Prefetched::new(
                 &self.store,
-                found.iter().take(limit).map(|m| row_id(a, &m.id)).collect(),
+                found
+                    .iter()
+                    .take(looked)
+                    .map(|m| row_id(a, &m.id))
+                    .collect(),
             )?;
-            for m in found.iter().take(limit) {
-                out.mails.push(self.graph_mail(a, &folders, m, Some(&pre))?);
+            let mut dropped = 0;
+            for m in found.iter().take(looked) {
+                let mail = self.graph_mail(a, &folders, m, Some(&pre))?;
+                if !search.keeps(&mail, Dialect::Kql) {
+                    dropped += 1;
+                    continue;
+                }
+                out.mails.push(mail);
+                if out.mails.len() >= limit {
+                    break;
+                }
             }
+            out.total = out.total.saturating_sub(dropped);
             self.store.save_messages(&out.mails)?;
             out.mails.sort_by(Mail::newest_first);
             Ok(out)

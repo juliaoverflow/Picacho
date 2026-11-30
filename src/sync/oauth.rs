@@ -209,7 +209,7 @@ pub fn jmap_metadata(host: &str, port: u16) -> Result<Metadata> {
     if let Some((_, m)) = KNOWN.lock().unwrap().iter().find(|(o, _)| *o == origin) {
         return Ok(m.clone());
     }
-    let http = reqwest::blocking::Client::builder()
+    let http = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
@@ -261,7 +261,7 @@ pub fn sso_metadata(issuer: &str) -> Result<Metadata> {
     );
     let origin = parsed.origin().ascii_serialization();
     let path = parsed.path().trim_end_matches('/');
-    let http = reqwest::blocking::Client::builder()
+    let http = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
@@ -672,7 +672,7 @@ impl BoundedJson for reqwest::blocking::Response {
     }
 }
 fn http() -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
+    Ok(crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(30))
         .redirect(same_origin_redirects())
@@ -703,7 +703,7 @@ pub fn gravatar(email: &str) -> Result<Option<Vec<u8>>> {
     use std::io::Read;
     let hash = sha2::Sha256::digest(email.trim().to_lowercase().as_bytes());
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
@@ -728,7 +728,7 @@ pub fn gravatar(email: &str) -> Result<Option<Vec<u8>>> {
 /// only fetched from Google's own content host.
 pub fn google_picture(access_token: &str) -> Result<Option<Vec<u8>>> {
     use std::io::Read;
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())

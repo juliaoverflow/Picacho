@@ -257,6 +257,14 @@ impl Exchange {
         self.authzid = authzid.trim().to_owned();
         self
     }
+    /// The exchange, with its GSS-API context started by the caller:
+    /// with the channel bindings its own protocol uses (LDAP binds the
+    /// ticket to the TLS channel as HTTP does, `tls-server-end-point:`
+    /// and the hash), where GSSAPI's own would have none.
+    pub(crate) fn with_context(mut self, context: Box<dyn crate::sync::gss::Context>) -> Self {
+        self.gss = Some(context);
+        self
+    }
     pub(crate) fn mechanism(&self) -> Mechanism {
         self.mechanism
     }

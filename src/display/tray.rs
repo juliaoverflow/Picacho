@@ -422,7 +422,7 @@ mod platform {
         static HANDLERS: Once = Once::new();
         *COMMANDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(commands);
         HANDLERS.call_once(|| {
-            MenuEvent::set_event_handler(Some(|event: MenuEvent| {
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(|event: MenuEvent| {
                 if event.id == OPEN_ID {
                     send(TrayCommand::Open);
                 } else if event.id == WIDGET_ID {
@@ -430,7 +430,7 @@ mod platform {
                 } else if event.id == QUIT_ID {
                     send(TrayCommand::Quit);
                 }
-            }));
+            })));
             // Windows: a click on the icon opens the window; the menu is on
             // the right button. macOS shows the menu for any click.
             TrayIconEvent::set_event_handler(Some(|event: TrayIconEvent| {

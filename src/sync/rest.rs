@@ -60,8 +60,7 @@ impl Rest {
             return Err(anyhow::Error::new(AccessFailure::Authentication)
                 .context(t!("sync-rest-your-sign-in-expired-reconnect-the")));
         }
-        let http = reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(tls.clone())
+        let http = crate::sync::trust::http_client_public(tls.clone())
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(12))
             // The token goes to the API's own host only.

@@ -274,6 +274,12 @@ pub fn claim(dir: &Path, requests: &[String]) -> Option<Claim> {
 /// For the background process (see `resident`): listens for launches
 /// unless a Picacho already runs on `dir`, which is left alone (`None`, as
 /// when the socket can't be used).
+/// Whether a Picacho (its window or its background process) runs on
+/// `dir` now: one answers there.
+pub fn running(dir: &Path) -> bool {
+    forward(&socket_path(dir), PING).is_ok()
+}
+
 pub fn claim_resident(dir: &Path) -> Option<Listener> {
     let path = socket_path(dir);
     if forward(&path, PING).is_ok() {
@@ -444,7 +450,8 @@ impl Timed for std::os::unix::net::UnixStream {
         // has already closed, as a launch does right after its line: every
         // handover was dropped. Everything it sent is here already then, so
         // it is read without waiting, never blocking.
-        self.set_read_timeout(Some(left)).or_else(|_| self.set_nonblocking(true))
+        self.set_read_timeout(Some(left))
+            .or_else(|_| self.set_nonblocking(true))
     }
 }
 #[cfg(windows)]

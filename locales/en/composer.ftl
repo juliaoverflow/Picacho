@@ -44,6 +44,21 @@ composer-this-message-has-no-subject = This message has no subject.
 
 composer-the-message-mentions-an-attachment-but = The message mentions an attachment, but nothing is attached.
 
+composer-recipients-outside-organization = { $count ->
+        [one] 1 recipient is outside your organization: { $names }.
+       *[other] { $count } recipients are outside your organization: { $names }.
+    }
+
+composer-recipients-outside-organization-more = { $count ->
+        [one] 1 recipient is outside your organization: { $names } and { $more } more.
+       *[other] { $count } recipients are outside your organization: { $names } and { $more } more.
+    }
+
+composer-reply-goes-to-many = { $count ->
+        [one] This reply goes to 1 person.
+       *[other] This reply goes to { $count } people.
+    }
+
 composer-schedule-anyway = Schedule anyway?
 
 composer-send-anyway = Send anyway?
@@ -180,6 +195,23 @@ composer-no-spelling-suggestions = No suggestions
 composer-learn-spelling = Learn spelling
 
 composer-ignore-spelling = Ignore spelling
+
+# The footer button's tooltip: the language this message's spelling is checked in.
+composer-spelling-language = Spelling language: { $language }
+
+# Spelling checked in the app's and the system's languages, none chosen.
+composer-spelling-automatic = Automatic
+
+composer-spelling-automatic-hint = The app's and system's languages
+
+composer-check-spelling-in = Check this message's spelling in
+
+composer-spelling-looking = Looking for dictionaries…
+
+composer-spelling-no-dictionaries = No spelling dictionaries are installed
+
+# A language chosen for the draft (on another computer, say) with no dictionary here.
+composer-spelling-missing = { $language } (no dictionary here)
 
 composer-cut = Cut
 
@@ -447,3 +479,30 @@ composer-snippet = Snippet
 composer-save-selection-as-snippet = Save selection as snippet
 
 composer-select-text-for-a-snippet = Select the text to keep as a snippet first.
+
+composer-ask-for-read-receipt = Ask for a read receipt
+
+composer-ask-for-delivery-receipt = Ask for delivery reports
+
+composer-custom-headers = Custom headers
+
+composer-custom-headers-add = Add custom headers…
+
+composer-custom-headers-edit = { $count ->
+        [one] Custom headers (1)…
+       *[other] Custom headers ({ $count })…
+    }
+
+composer-custom-headers-summary = Custom headers: { $names }
+
+composer-custom-headers-placeholder = X-Header-Name: value
+
+composer-custom-headers-caption = One a line, as “X-Name: value”. Names start with “X-”.
+
+composer-custom-headers-close = Close custom headers
+
+composer-edit-html = Edit HTML
+
+composer-html-source-back = Back to the formatted editor
+
+composer-html-source-notice = Editing the HTML: it’s sent as written. Going back to the formatted editor may simplify what it can’t show, such as some layouts.

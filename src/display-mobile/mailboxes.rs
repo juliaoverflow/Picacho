@@ -98,6 +98,8 @@ impl MailApp {
                 .into_any_element(),
             ])));
         }
+        // Favorite folders first, as atop the desktop's sidebar.
+        body = body.children(self.mobile_favorites_section(cx));
         if self.shows_all_mail() {
             body = body.child(self.mobile_view_section(ALL_MAIL, cx));
         }
@@ -161,6 +163,7 @@ impl MailApp {
         if !control.is_empty() {
             body = body.child(div().pt_6().child(self.group(control)));
         }
+        body = body.children(self.mobile_saved_searches_section(cx));
         body = body.child(div().pt_6().child(self.group(vec![
             self.cell(
                 "mobile-open-calendar",
@@ -211,6 +214,19 @@ impl MailApp {
                 false,
                 super::chrome::push(Action::Calendar(calendar_views::CalAction::Open(
                     calendar_views::AppView::Attachments,
+                ))),
+                cx,
+            )
+            .into_any_element(),
+            self.cell(
+                "mobile-open-local-folders",
+                icon_el("hard-drive", 22., c.accent).into_any_element(),
+                t!("local-folders-title"),
+                None,
+                true,
+                false,
+                super::chrome::push(Action::Calendar(calendar_views::CalAction::Open(
+                    calendar_views::AppView::LocalFolders,
                 ))),
                 cx,
             )
@@ -385,6 +401,131 @@ impl MailApp {
             cx,
         ))
         .into_any_element()
+    }
+
+    /// The favorite folders still here, in their order.
+    fn mobile_favorites_section(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let c = self.colors();
+        let rows: Vec<AnyElement> = self
+            .org
+            .favorites
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| self.place_exists(&f.account, &f.mailbox))
+            .map(|(i, f)| {
+                let (label, icon) = self.mailbox_title(&f.account, &f.mailbox);
+                let label = if self.accounts.len() > 1 || fwd::is_view(&f.account) {
+                    format!("{label} · {}", self.owner_title(&f.account))
+                } else {
+                    label
+                };
+                let active = self.mobile.split
+                    && self.account.as_deref() == Some(f.account.as_str())
+                    && self.mailbox() == f.mailbox
+                    && self.local_results.is_none()
+                    && !self.subs_open
+                    && !self.summary_open
+                    && !self.waiting_open;
+                let (menu_account, menu_mailbox) = (f.account.clone(), f.mailbox.clone());
+                self.cell(
+                    format!("mobile-favorite-{i}"),
+                    icon_el(icon, 22., c.accent).into_any_element(),
+                    label,
+                    self.badge(self.unread_for(&f.account, &f.mailbox)),
+                    true,
+                    active,
+                    Self::mobile_open_mailbox(f.account.clone(), f.mailbox.clone()),
+                    cx,
+                )
+                .relative()
+                .child(self.press_menu(
+                    move |this| this.mailbox_entries(&menu_account, menu_mailbox.clone()),
+                    cx,
+                ))
+                .into_any_element()
+            })
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .pt_4()
+                .debug_selector(|| "mobile-favorites".into())
+                .child(
+                    div()
+                        .px_4()
+                        .pb_1()
+                        .text_size(c.ts(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(c.muted))
+                        .child(t!("organize-favorites")),
+                )
+                .child(self.group(rows))
+                .into_any_element(),
+        )
+    }
+
+    /// Saved searches and virtual folders, each opening its results.
+    fn mobile_saved_searches_section(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.org.saved_searches.is_empty() {
+            return None;
+        }
+        let c = self.colors();
+        let rows = self
+            .org
+            .saved_searches
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let tap: Tap = Rc::new(move |this, w, cx| {
+                    this.mobile.mailboxes = false;
+                    this.handle(
+                        Action::Organize(organize::OrgAction::OpenSavedSearch(i)),
+                        w,
+                        cx,
+                    );
+                    this.mobile_pushed(cx);
+                });
+                self.cell(
+                    format!("mobile-saved-search-{i}"),
+                    icon_el(
+                        if s.scoped() {
+                            "folder-search"
+                        } else {
+                            "search"
+                        },
+                        22.,
+                        c.accent,
+                    )
+                    .into_any_element(),
+                    s.name.clone(),
+                    self.badge(self.saved_search_count(s)),
+                    true,
+                    self.mobile.split && self.saved_search_open(s),
+                    tap,
+                    cx,
+                )
+                .relative()
+                .child(self.press_menu(move |this| this.saved_search_entries(i), cx))
+                .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .pt_6()
+                .child(
+                    div()
+                        .px_4()
+                        .pb_1()
+                        .text_size(c.ts(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(c.muted))
+                        .child(t!("organize-saved-searches")),
+                )
+                .child(self.group(rows))
+                .into_any_element(),
+        )
     }
 
     /// The row opening an account's subscriptions, or every account's.

@@ -27,7 +27,7 @@ const V: &str = "/v1.0";
 /// The most requests in one batch.
 const BATCH: usize = 20;
 /// What the message list shows of a message.
-const SELECT: &str = "id,conversationId,parentFolderId,subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,internetMessageId,isDraft,inferenceClassification";
+const SELECT: &str = "id,conversationId,parentFolderId,subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,internetMessageId,isDraft,inferenceClassification,importance";
 /// Its size (PR_MESSAGE_SIZE) and what was last done with it
 /// (PR_LAST_VERB_EXECUTED: replied, replied to all, forwarded).
 /// Its size, last verb (replied, forwarded) and message class (which tells
@@ -129,6 +129,8 @@ pub struct Message {
     /// Its message class (PR_MESSAGE_CLASS): "IPM.Note", or what tells an
     /// out-of-office reply or a report.
     pub item_class: String,
+    /// How urgent its sender marked it: "low", "normal" or "high".
+    pub importance: String,
 }
 impl Message {
     pub fn from_json(v: &Value) -> Self {
@@ -186,6 +188,7 @@ impl Message {
             last_verb,
             classification: text(&v["inferenceClassification"]),
             item_class,
+            importance: text(&v["importance"]),
         }
     }
 }
@@ -712,8 +715,7 @@ impl Session {
                 && !crate::sync::public_net::vouched_reaches_inside(&parsed),
             t!("sync-graph-microsoft-gave-nowhere-to-upload")
         );
-        let http = reqwest::blocking::Client::builder()
-            .use_preconfigured_tls(self.rest.tls.clone())
+        let http = crate::sync::trust::http_client_public(self.rest.tls.clone())
             .timeout(std::time::Duration::from_secs(600))
             .connect_timeout(std::time::Duration::from_secs(12))
             .redirect(reqwest::redirect::Policy::none())

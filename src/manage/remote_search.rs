@@ -1,11 +1,15 @@
 //! Searching the whole mailbox on the server, not just the mail listed
-//! here. Gmail is asked in its own search syntax (X-GM-RAW), so anything
-//! Gmail's search box understands works (`older_than:1y`, `larger:5M`…);
-//! other servers get the search's terms as IMAP SEARCH criteria, with
-//! words searching the whole message (TEXT). Results come newest first,
+//! here. Gmail is asked in its own search syntax (X-GM-RAW, written by
+//! `Search::gmail_raw`), so words of Gmail's own search box this search
+//! doesn't know (`is:important`, `filename:pdf`) still work; other
+//! servers get the search's terms as IMAP SEARCH criteria (OR and NOT
+//! nested as the search is), with words searching the whole message
+//! (TEXT). What a server can't be asked (folders, accounts, categories) is
+//! checked on what it found (`Search::keeps`). Results come newest first,
 //! ordered by the server (SORT) where it can, and those not listed yet are
 //! fetched (headers only) and kept like any other listed mail.
 use super::*;
+use crate::manage::search::Dialect;
 
 /// What a server-side search found.
 #[derive(Clone, Debug, Default)]
@@ -97,20 +101,30 @@ impl Backend {
             let utf8 = c.enabled.utf8;
             let literals = c.literals();
             let string = |text: &str| search_string(text, &ext, utf8);
-            let search = crate::manage::search::Search::parse(query);
-            // Gmail's own search knows no code mail or package updates.
-            let mut criteria = if ext.gmail && !search.wants_kinds() {
-                format!("X-GM-RAW {}", string(query)?)
+            let search =
+                crate::manage::search::Search::parse(query).with_accounts(std::slice::from_ref(a));
+            let can = crate::manage::search::ImapSearch {
+                within: ext.within,
+                fuzzy: ext.fuzzy,
+                objectid: ext.objectid,
+                gmail: ext.gmail,
+            };
+            // Gmail is asked in its own syntax, but for code mail and
+            // package updates, which it knows nothing of: their subjects
+            // are asked for as anywhere else.
+            let raw = if ext.gmail && !search.wants_kinds() {
+                search.gmail_raw()
             } else {
-                search.imap_criteria_with(
-                    &string,
-                    crate::manage::search::ImapSearch {
-                        within: ext.within,
-                        fuzzy: ext.fuzzy,
-                        objectid: ext.objectid,
-                        gmail: ext.gmail,
-                    },
-                )?
+                None
+            };
+            let dialect = if raw.is_some() {
+                Dialect::Gmail
+            } else {
+                Dialect::Imap(can)
+            };
+            let mut criteria = match raw {
+                Some(raw) => format!("X-GM-RAW {}", string(&raw)?),
+                None => search.imap_criteria_with(&string, can)?,
             };
             if starred {
                 criteria.push_str(" FLAGGED");
@@ -204,6 +218,11 @@ impl Backend {
                 self.store.save_messages(&listed)?;
                 out.mails.extend(listed);
             }
+            // What the server wasn't asked (a folder, an account, an OR
+            // with a side it can't search) is checked here.
+            let before = out.mails.len();
+            out.mails.retain(|m| search.keeps(m, dialect));
+            out.total = out.total.saturating_sub(before - out.mails.len());
             out.mails.sort_by(Mail::newest_first);
             // The same Gmail message under several labels shows once.
             let mut seen = std::collections::HashSet::new();

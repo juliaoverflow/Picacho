@@ -236,6 +236,21 @@ fn quick_actions_move_snooze_and_label_the_open_message(cx: &mut TestAppContext)
     });
     act(&view, Action::Close, cx);
 
+    // Copy to…: only the account's own folders; the message stays.
+    act(&view, palette(PaletteAction::Toggle), cx);
+    choose(&view, t!("palette-copy-to"), cx);
+    view.read_with(cx, |this, _| assert_eq!(this.palette.mode, Mode::CopyTo));
+    let choices: Vec<String> = shown(&view, cx).into_iter().map(|(_, t, _)| t).collect();
+    assert_eq!(choices, ["Receipts".to_owned()]);
+    choose(&view, "Receipts", cx);
+    view.read_with(cx, |this, _| {
+        assert!(!this.palette.open);
+        assert!(
+            this.messages.iter().any(|m| m.id == second),
+            "copied, not moved"
+        );
+    });
+
     // Apply label…: the label menu's choices, a new label among them.
     act(&view, palette(PaletteAction::Toggle), cx);
     choose(&view, t!("palette-apply-label"), cx);

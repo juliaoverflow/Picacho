@@ -1,13 +1,17 @@
 //! Organizing mail on this computer (see `manage::organize`): the list
-//! grouped by conversation, pinned messages and muted conversations, saved
+//! grouped by conversation, pinned messages, muted and watched conversations, saved
 //! searches in the sidebar, blocked senders and rules applied here, list
 //! density and where the reader goes; and Settings → Rules & Layout.
 use super::*;
 use crate::manage::categories::Category;
+use crate::manage::junk::JunkSet;
+use crate::manage::list_columns::{ColumnKind, ListView};
 use crate::manage::organize::{
-    Condition, Density, ReaderLayout, Rule, RuleAction, RuleField, RuleOp, SavedSearch,
-    conversation_key, mail_key,
+    Condition, Density, FolderRef, ReaderLayout, Rule, RuleAction, RuleField, RuleOp, RuleWhen,
+    SavedSearch, mail_key,
 };
+use crate::manage::rule_effects::commands;
+use crate::manage::sounds::{Builtin, Sound};
 
 /// Messages dragged from the list to a sidebar folder.
 #[derive(Clone)]
@@ -35,7 +39,7 @@ impl Render for MailDragPreview {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .bg(rgb(c.raised))
                     .border_1()
                     .border_color(rgb(c.border))
@@ -53,9 +57,25 @@ impl Render for MailDragPreview {
 /// opened from, which Done goes back to.
 pub(super) struct LocalResults {
     pub(super) back: Option<(String, Mailbox)>,
+    /// A saved search's results: its name, and the folders it looks in.
+    pub(super) saved: Option<SavedOpen>,
 }
 
-/// The rule action the form adds, before its folder or label is typed.
+/// The saved search whose results are listed: its name for the title,
+/// and the folders it looks in (none: every account's mail).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SavedOpen {
+    pub(super) name: String,
+    pub(super) folders: Arc<[FolderRef]>,
+}
+impl SavedOpen {
+    /// Whether `m` is in one of its folders (any, without folders).
+    pub(super) fn admits(&self, m: &Mail) -> bool {
+        self.folders.is_empty() || self.folders.iter().any(|f| f.holds(m))
+    }
+}
+
+/// The rule action the form adds, before what it needs is typed or chosen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum RuleKind {
     #[default]
@@ -65,19 +85,42 @@ pub(super) enum RuleKind {
     Spam,
     Trash,
     MoveTo,
+    CopyTo,
     Label,
     Silence,
+    Forward,
+    Redirect,
+    AutoReply,
+    DeleteForever,
+    PlaySound,
+    RunCommand,
+}
+/// The field a kind of action is given its value in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KindInput {
+    /// A folder or label's name.
+    Name,
+    /// Addresses to send to.
+    Addresses,
+    Command,
 }
 impl RuleKind {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 15] = [
         Self::MarkRead,
         Self::Star,
         Self::Archive,
         Self::Spam,
         Self::Trash,
         Self::MoveTo,
+        Self::CopyTo,
         Self::Label,
         Self::Silence,
+        Self::Forward,
+        Self::Redirect,
+        Self::AutoReply,
+        Self::DeleteForever,
+        Self::PlaySound,
+        Self::RunCommand,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -87,25 +130,32 @@ impl RuleKind {
             Self::Spam => t!("organize-spam"),
             Self::Trash => t!("organize-trash"),
             Self::MoveTo => t!("organize-move-to-folder"),
+            Self::CopyTo => t!("organize-copy-to-folder"),
             Self::Label => t!("organize-label"),
             Self::Silence => t!("organize-dont-notify"),
+            Self::Forward => t!("organize-forward"),
+            Self::Redirect => t!("organize-redirect"),
+            Self::AutoReply => t!("organize-reply-with-template"),
+            Self::DeleteForever => t!("organize-delete-permanently"),
+            Self::PlaySound => t!("organize-play-sound"),
+            Self::RunCommand => t!("organize-run-command"),
         }
     }
-    fn named(self) -> bool {
-        matches!(self, Self::MoveTo | Self::Label)
+    /// The field its value is typed in, if it has one.
+    fn input(self) -> Option<KindInput> {
+        match self {
+            Self::MoveTo | Self::CopyTo | Self::Label => Some(KindInput::Name),
+            Self::Forward | Self::Redirect => Some(KindInput::Addresses),
+            Self::RunCommand => Some(KindInput::Command),
+            _ => None,
+        }
     }
-    fn action(self, name: &str) -> Option<RuleAction> {
-        Some(match self {
-            Self::MarkRead => RuleAction::MarkRead,
-            Self::Star => RuleAction::Star,
-            Self::Archive => RuleAction::Archive,
-            Self::Spam => RuleAction::Spam,
-            Self::Trash => RuleAction::Trash,
-            Self::MoveTo if !name.is_empty() => RuleAction::MoveTo(name.to_owned()),
-            Self::Label if !name.is_empty() => RuleAction::Label(name.to_owned()),
-            Self::Silence => RuleAction::Silence,
-            _ => return None,
-        })
+    /// Whether rules applied `when` offer it: after sending, nothing that
+    /// answers or only concerns arriving mail; commands only where they run.
+    fn offered(self, when: RuleWhen) -> bool {
+        let after_sending = !matches!(self, Self::AutoReply | Self::Silence | Self::Spam);
+        (when == RuleWhen::Arriving || after_sending)
+            && (self != Self::RunCommand || commands::AVAILABLE)
     }
 }
 
@@ -116,6 +166,9 @@ pub(super) enum OrgAction {
     TogglePin(String),
     /// Mutes or unmutes a message's conversation (its id in the list).
     ToggleMute(String),
+    /// Watches or stops watching a message's conversation (its id in the
+    /// list): its new mail is highlighted and always announced.
+    ToggleWatch(String),
     /// Blocks or unblocks a message's sender (its id in the list).
     BlockSender(String),
     Unblock(String),
@@ -125,12 +178,48 @@ pub(super) enum OrgAction {
     SaveSearch,
     /// Searches every account's mail on this computer for what is typed.
     SearchEverywhere,
+    /// Opens the folder the search names (`folder:`, `in:`), keeping it.
+    SearchInNamedFolder,
     /// Leaves those results for where they were opened from.
     CloseLocalResults,
     OpenSavedSearch(usize),
     RemoveSavedSearch(usize),
+    /// Moves a saved search one place up (-1) or down (1).
+    MoveSavedSearch(usize, isize),
+    /// Opens the virtual folder editor in Settings for a new one, looking
+    /// in this mailbox to begin with, when one is given.
+    NewVirtualFolder(Option<(String, Mailbox)>),
+    /// Opens a saved search in the virtual folder editor.
+    EditSavedSearch(usize),
+    /// Adds a folder to the virtual folder being edited, or takes it out.
+    VirtualFolderToggle(FolderRef),
+    /// Keeps the virtual folder being edited.
+    SaveVirtualFolder,
+    /// Leaves the virtual folder being edited.
+    CancelVirtualFolder,
+    /// Adds a mailbox to the favorites, or takes it out.
+    ToggleFavorite(String, Mailbox),
+    /// Moves a favorite one place up (-1) or down (1).
+    MoveFavorite(usize, isize),
+    RemoveFavorite(usize),
+    /// Comfortable or compact cards (leaving the table).
     SetDensity(Density),
     SetLayout(ReaderLayout),
+    /// Cards or the table (`list_table`).
+    SetView(ListView),
+    /// Shows or hides one of the table's columns.
+    ToggleColumn(ColumnKind),
+    /// Moves a column (the first) to where another is (the second), as
+    /// dropping its header there does.
+    MoveColumn(ColumnKind, ColumnKind),
+    /// Moves a column one place left (-1) or right (1).
+    ShiftColumn(ColumnKind, isize),
+    /// Puts the table's columns back as they first were.
+    ResetColumns,
+    /// Sorts by a column, as clicking its header does.
+    SortByColumn(ColumnKind),
+    /// Opens the menu of columns from the filter menu.
+    ColumnsMenu,
     RuleField(RuleField),
     RuleOp(RuleOp),
     /// The condition being added holds when its test doesn't.
@@ -138,6 +227,14 @@ pub(super) enum OrgAction {
     /// The category a Category condition names.
     RuleCategory(Category),
     RuleKind(RuleKind),
+    /// Whether the rule applies to arriving mail or mail just sent.
+    RuleWhen(RuleWhen),
+    /// The template an automatic reply sends (its name).
+    RuleTemplate(String),
+    /// The sound a rule plays (heard as it is chosen).
+    RuleSound(Builtin),
+    /// Allows a rule's commands on this computer.
+    AllowCommands(usize),
     /// Adds the condition typed to the rule being put together.
     AddCondition,
     RemoveCondition(usize),
@@ -167,16 +264,37 @@ pub(super) struct OrgUi {
     pub(super) rule_text: Entity<InputState>,
     pub(super) rule_header: Entity<InputState>,
     pub(super) rule_name: Entity<InputState>,
+    /// Addresses a forward or redirect goes to.
+    pub(super) rule_to: Entity<InputState>,
+    /// The command a rule runs.
+    pub(super) rule_command: Entity<InputState>,
     pub(super) block: Entity<InputState>,
     pub(super) field: RuleField,
     pub(super) op: RuleOp,
     pub(super) negate: bool,
     pub(super) category: Category,
     pub(super) kind: RuleKind,
+    /// The template chosen for an automatic reply (its name).
+    pub(super) template: String,
+    /// The sound chosen for Play Sound.
+    pub(super) sound: Builtin,
     /// The rule being put together: its conditions and actions so far.
     pub(super) draft: Rule,
     /// Where the rule being changed was, when one is.
     pub(super) editing: Option<usize>,
+    /// The virtual folder editor's name and search fields.
+    pub(super) vf_name: Entity<InputState>,
+    pub(super) vf_query: Entity<InputState>,
+    /// The virtual folder being put together, while the editor is open.
+    pub(super) vf: Option<VirtualDraft>,
+}
+
+/// A virtual folder in the editor: the saved search it changes (none: a
+/// new one), and the folders chosen so far.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct VirtualDraft {
+    pub(super) editing: Option<usize>,
+    pub(super) folders: Vec<FolderRef>,
 }
 impl OrgUi {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
@@ -189,23 +307,32 @@ impl OrgUi {
             ),
             rule_header: input(t!("organize-header-name"), false, window, cx),
             rule_name: input(t!("organize-folder-or-label-name"), false, window, cx),
+            rule_to: input(t!("organize-addresses-to-send-to"), false, window, cx),
+            rule_command: input(t!("organize-command-to-run"), false, window, cx),
             block: input(t!("organize-address-or-domain-to-block"), false, window, cx),
             field: RuleField::default(),
             op: RuleOp::default(),
             negate: false,
             category: Category::Promotions,
             kind: RuleKind::default(),
+            template: String::new(),
+            sound: Builtin::Chime,
             draft: Rule {
                 enabled: true,
                 ..Rule::default()
             },
             editing: None,
+            vf_name: input(t!("organize-virtual-folder-name"), false, window, cx),
+            vf_query: input(t!("organize-virtual-folder-query"), false, window, cx),
+            vf: None,
         }
     }
 }
 
 impl MailApp {
-    fn save_org(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_org(&mut self, cx: &mut Context<Self>) {
+        // Kept with each account's address, for other devices.
+        self.org.adopt_accounts(&self.accounts);
         self.org.save(&self.backend.store);
         cx.notify();
     }
@@ -436,14 +563,35 @@ impl MailApp {
 
     /// The height of a message list row.
     pub(super) fn row_height(&self) -> f32 {
+        if self.shows_table() {
+            return super::list_table::TABLE_ROW_HEIGHT;
+        }
         match self.org.density {
             Density::Comfortable => ROW_HEIGHT,
             Density::Compact => COMPACT_ROW_HEIGHT,
         }
     }
 
-    /// Small marks a row shows after its subject: pinned, muted, and how
-    /// many messages its conversation holds.
+    /// The stripe down the left edge of a row in a watched conversation,
+    /// which highlights it in the list.
+    pub(super) fn watch_stripe(&self, m: &Mail) -> Option<Div> {
+        if m.pending || !self.org.is_watched(m) {
+            return None;
+        }
+        let c = self.colors();
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(3.))
+                .bg(rgb(c.accent)),
+        )
+    }
+
+    /// Small marks a row shows after its subject: pinned, muted or
+    /// watched, and how many messages its conversation holds.
     pub(super) fn row_marks(&self, index: usize, m: &Mail) -> Div {
         let c = self.colors();
         let count = self.thread_counts.get(&index).copied().unwrap_or(0);
@@ -463,6 +611,21 @@ impl MailApp {
             })
             .when(self.org.is_muted(m), |d| {
                 d.child(icon_el("bell-off", icon, c.muted))
+            })
+            .when(self.org.is_watched(m), |d| {
+                let selector = format!("watch-mark-{}", m.id);
+                d.child(
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector)
+                        .flex_shrink_0()
+                        .role(Role::Image)
+                        .aria_label(t!("organize-watched-conversation"))
+                        .child(icon_el("bell-ring", icon, c.accent))
+                        .tooltip(|w, cx| {
+                            Tooltip::new(t!("organize-watched-conversation")).build(w, cx)
+                        }),
+                )
             })
             .when(count > 1, |d| {
                 d.child(
@@ -504,9 +667,25 @@ impl MailApp {
                 Action::Organize(OrgAction::ToggleMute(m.id.clone())),
             ),
             entry(
+                if self.org.is_watched(m) {
+                    t!("organize-stop-watching-conversation")
+                } else {
+                    t!("organize-watch-conversation")
+                },
+                "bell-ring",
+                Action::Organize(OrgAction::ToggleWatch(m.id.clone())),
+            ),
+            entry(
                 t!("organize-print"),
                 "print",
-                Action::Tools(super::tools::ToolAction::Print(m.id.clone())),
+                // One of several selected: they print together.
+                if self.selection.len() > 1 && self.selection.contains(&m.id) && !self.mobile.on {
+                    Action::Tools(super::tools::ToolAction::PrintPreview(
+                        self.selected_in_order(),
+                    ))
+                } else {
+                    Action::Tools(super::tools::ToolAction::Print(m.id.clone()))
+                },
             ),
         ];
         if !m.from.is_empty() {
@@ -529,7 +708,8 @@ impl MailApp {
 
     /// The filter menu's organizing entries.
     pub(super) fn org_filter_entries(&self) -> Vec<Entry> {
-        vec![
+        let table = self.shows_table();
+        let mut entries = vec![
             Entry::Separator,
             checked(
                 t!("organize-group-by-conversation"),
@@ -538,14 +718,31 @@ impl MailApp {
             ),
             checked(
                 t!("organize-comfortable-rows"),
-                self.org.density == Density::Comfortable,
+                !table && self.org.density == Density::Comfortable,
                 Action::Organize(OrgAction::SetDensity(Density::Comfortable)),
             ),
             checked(
                 t!("organize-compact-rows"),
-                self.org.density == Density::Compact,
+                !table && self.org.density == Density::Compact,
                 Action::Organize(OrgAction::SetDensity(Density::Compact)),
             ),
+        ];
+        // A phone keeps the cards.
+        if !self.mobile.on {
+            entries.push(checked(
+                t!("list-table-table-with-columns"),
+                table,
+                Action::Organize(OrgAction::SetView(ListView::Table)),
+            ));
+            if table {
+                entries.push(entry(
+                    t!("list-table-choose-columns"),
+                    "table",
+                    Action::Organize(OrgAction::ColumnsMenu),
+                ));
+            }
+        }
+        entries.extend([
             checked(
                 t!("organize-reader-beside-list"),
                 self.org.layout == ReaderLayout::Beside,
@@ -556,7 +753,8 @@ impl MailApp {
                 self.org.layout == ReaderLayout::Below,
                 Action::Organize(OrgAction::SetLayout(ReaderLayout::Below)),
             ),
-        ]
+        ]);
+        entries
     }
 
     pub(super) fn org_action(&mut self, action: OrgAction, w: &mut Window, cx: &mut Context<Self>) {
@@ -581,17 +779,10 @@ impl MailApp {
                 let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
                     return;
                 };
-                if self.org.is_muted(&m) {
-                    let key = conversation_key(&m);
-                    self.org.muted.remove(&key);
-                    // Muted from another message of it: forget that too.
-                    for r in m.references().split_whitespace() {
-                        let r = format!("m:{}", r.trim_matches(|c| c == '<' || c == '>'));
-                        self.org.muted.remove(&r);
-                    }
+                // Muting stops watching it (`Organizing::toggle_mute`).
+                if !self.org.toggle_mute(&m) {
                     self.notice(t!("organize-conversation-unmuted"), false, cx);
                 } else {
-                    self.org.muted.insert(conversation_key(&m));
                     // What's there now is read too.
                     let ids: Vec<String> = thread::conversation(&self.messages, &m)
                         .into_iter()
@@ -606,6 +797,23 @@ impl MailApp {
                         false,
                         cx,
                     );
+                }
+                self.save_org(cx);
+                self.filter(cx);
+            }
+            OrgAction::ToggleWatch(id) => {
+                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                    return;
+                };
+                // Watching unmutes it (`Organizing::toggle_watch`).
+                if self.org.toggle_watch(&m) {
+                    self.notice(
+                        t!("organize-conversation-watched-new-messages-in-it"),
+                        false,
+                        cx,
+                    );
+                } else {
+                    self.notice(t!("organize-stopped-watching-conversation"), false, cx);
                 }
                 self.save_org(cx);
                 self.filter(cx);
@@ -660,12 +868,30 @@ impl MailApp {
                 if query.is_empty() {
                     return;
                 }
-                if !self.org.saved_searches.iter().any(|s| s.query == query) {
-                    self.org.saved_searches.push(SavedSearch {
-                        name: query.clone(),
-                        query,
-                    });
+                // Searching in a virtual folder keeps its folders.
+                let folders = self.open_saved_folders();
+                let saved = SavedSearch {
+                    name: query.clone(),
+                    query,
+                    folders,
+                }
+                .cleaned();
+                let Some(saved) = saved else {
+                    return;
+                };
+                if self.org.saved_searches.len() >= crate::manage::organize::MAX_SAVED_SEARCHES {
+                    self.notice(t!("organize-too-many-saved-searches"), true, cx);
+                    return;
+                }
+                if !self
+                    .org
+                    .saved_searches
+                    .iter()
+                    .any(|s| s.query == saved.query && s.folders == saved.folders)
+                {
+                    self.org.saved_searches.push(saved);
                     self.save_org(cx);
+                    self.refresh_counts(cx);
                     self.notice(t!("organize-saved-its-in-the-sidebar-under"), false, cx);
                 }
             }
@@ -689,8 +915,11 @@ impl MailApp {
                     None => self.account.clone().map(|a| (a, self.mailbox())),
                 };
                 self.open_mailbox(Some(account), Folder::All.into(), w, cx);
-                self.local_results = Some(LocalResults { back });
+                self.local_results = Some(LocalResults { back, saved: None });
                 self.handle(Action::SearchFor(query), w, cx);
+            }
+            OrgAction::SearchInNamedFolder => {
+                self.search_in_named_folder(w, cx);
             }
             OrgAction::CloseLocalResults => {
                 let Some(r) = self.local_results.take() else {
@@ -710,23 +939,34 @@ impl MailApp {
                 let Some(saved) = self.org.saved_searches.get(i).cloned() else {
                     return;
                 };
-                // Every account's mail on this computer, as Search All Mail
-                // on This Computer lists it.
-                if !self.search_open {
-                    self.search_open = true;
-                    self.search_anim += 1;
-                }
-                Self::set(&self.search, &saved.query, w, cx);
-                self.org_action(OrgAction::SearchEverywhere, w, cx);
+                self.open_saved_search(saved, w, cx);
             }
             OrgAction::RemoveSavedSearch(i) => {
                 if i < self.org.saved_searches.len() {
                     self.org.saved_searches.remove(i);
+                    // The editor no longer changes what it was opened for.
+                    if let Some(draft) = &mut self.org_ui.vf {
+                        match draft.editing {
+                            Some(e) if e == i => draft.editing = None,
+                            Some(e) if e > i => draft.editing = Some(e - 1),
+                            _ => {}
+                        }
+                    }
                     self.save_org(cx);
                 }
             }
+            a @ (OrgAction::MoveSavedSearch(..)
+            | OrgAction::NewVirtualFolder(_)
+            | OrgAction::EditSavedSearch(_)
+            | OrgAction::VirtualFolderToggle(_)
+            | OrgAction::SaveVirtualFolder
+            | OrgAction::CancelVirtualFolder
+            | OrgAction::ToggleFavorite(..)
+            | OrgAction::MoveFavorite(..)
+            | OrgAction::RemoveFavorite(_)) => self.folders_action(a, w, cx),
             OrgAction::SetDensity(d) => {
                 self.org.density = d;
+                self.org.view = ListView::Cards;
                 self.save_org(cx);
                 self.list_revision += 1;
             }
@@ -734,6 +974,13 @@ impl MailApp {
                 self.org.layout = l;
                 self.save_org(cx);
             }
+            a @ (OrgAction::SetView(_)
+            | OrgAction::ToggleColumn(_)
+            | OrgAction::MoveColumn(..)
+            | OrgAction::ShiftColumn(..)
+            | OrgAction::ResetColumns
+            | OrgAction::SortByColumn(_)
+            | OrgAction::ColumnsMenu) => self.table_action(a, w, cx),
             OrgAction::RuleField(f) => {
                 self.org_ui.field = f;
                 if !f.ops().contains(&self.org_ui.op) {
@@ -755,6 +1002,43 @@ impl MailApp {
             }
             OrgAction::RuleKind(k) => {
                 self.org_ui.kind = k;
+                // The first template, until another is chosen.
+                if k == RuleKind::AutoReply
+                    && !self
+                        .compose_options
+                        .templates
+                        .iter()
+                        .any(|t| t.name == self.org_ui.template)
+                {
+                    self.org_ui.template = self
+                        .compose_options
+                        .templates
+                        .first()
+                        .map(|t| t.name.clone())
+                        .unwrap_or_default();
+                }
+                cx.notify();
+            }
+            OrgAction::RuleWhen(when) => {
+                self.org_ui.draft.when = when;
+                if !self.org_ui.kind.offered(when) {
+                    self.org_ui.kind = RuleKind::default();
+                }
+                cx.notify();
+            }
+            OrgAction::RuleTemplate(name) => {
+                self.org_ui.template = name;
+                cx.notify();
+            }
+            OrgAction::RuleSound(sound) => {
+                self.org_ui.sound = sound;
+                crate::manage::sounds::play(&Sound::Builtin(sound), true);
+                cx.notify();
+            }
+            OrgAction::AllowCommands(i) => {
+                if let Some(r) = self.org.rules.get(i) {
+                    commands::approve(&self.backend.store, r.commands());
+                }
                 cx.notify();
             }
             OrgAction::AddCondition => {
@@ -789,8 +1073,7 @@ impl MailApp {
                     self.notice(problem, true, cx);
                     return;
                 }
-                let chosen = self.org_ui.draft.actions.is_empty()
-                    || !Self::value(&self.org_ui.rule_name, cx).trim().is_empty();
+                let chosen = self.org_ui.draft.actions.is_empty() || !self.kind_text(cx).is_empty();
                 if chosen && let Err(problem) = self.take_action(w, cx) {
                     self.notice(problem, true, cx);
                     return;
@@ -803,6 +1086,8 @@ impl MailApp {
                     self.notice(problem, true, cx);
                     return;
                 }
+                // Put together here: its commands are allowed here.
+                commands::approve(&self.backend.store, rule.commands());
                 match self.org_ui.editing.take() {
                     Some(i) if i < self.org.rules.len() => {
                         self.org.rules[i] = Rule {
@@ -812,6 +1097,7 @@ impl MailApp {
                     }
                     _ => self.org.rules.push(rule),
                 }
+                commands::forget_unused(&self.backend.store, &self.org.rules);
                 self.org_ui.draft = Rule {
                     enabled: true,
                     ..Rule::default()
@@ -832,6 +1118,8 @@ impl MailApp {
                 self.org_ui.editing = None;
                 Self::set(&self.org_ui.rule_text, "", w, cx);
                 Self::set(&self.org_ui.rule_name, "", w, cx);
+                Self::set(&self.org_ui.rule_to, "", w, cx);
+                Self::set(&self.org_ui.rule_command, "", w, cx);
             }
             OrgAction::RaiseRule(i) => {
                 if i > 0 && i < self.org.rules.len() {
@@ -859,6 +1147,7 @@ impl MailApp {
                         Some(e) if e > i => self.org_ui.editing = Some(e - 1),
                         _ => {}
                     }
+                    commands::forget_unused(&self.backend.store, &self.org.rules);
                     self.save_org(cx);
                 }
             }
@@ -908,13 +1197,62 @@ impl MailApp {
         Ok(())
     }
 
+    /// The field the chosen kind of action is typed in, if any.
+    fn kind_field(&self) -> Option<&Entity<InputState>> {
+        Some(match self.org_ui.kind.input()? {
+            KindInput::Name => &self.org_ui.rule_name,
+            KindInput::Addresses => &self.org_ui.rule_to,
+            KindInput::Command => &self.org_ui.rule_command,
+        })
+    }
+
+    /// What is typed for the chosen kind of action, trimmed.
+    fn kind_text(&self, cx: &Context<Self>) -> String {
+        self.kind_field()
+            .map(|f| Self::value(f, cx).trim().to_owned())
+            .unwrap_or_default()
+    }
+
     /// Adds the action chosen in Settings to the rule being put together,
     /// or says what's missing.
     fn take_action(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<(), &'static str> {
-        let name = Self::value(&self.org_ui.rule_name, cx).trim().to_owned();
-        let Some(action) = self.org_ui.kind.action(&name) else {
-            return Err(t!("organize-type-the-folder-or-labels-name"));
+        let text = self.kind_text(cx);
+        let ui = &self.org_ui;
+        if !ui.kind.offered(ui.draft.when) {
+            return Err(t!("manage-organize-not-after-sending"));
+        }
+        let named = |make: fn(String) -> RuleAction| {
+            if text.is_empty() {
+                Err(t!("organize-type-the-folder-or-labels-name"))
+            } else {
+                Ok(make(text.clone()))
+            }
         };
+        let action = match ui.kind {
+            RuleKind::MarkRead => RuleAction::MarkRead,
+            RuleKind::Star => RuleAction::Star,
+            RuleKind::Archive => RuleAction::Archive,
+            RuleKind::Spam => RuleAction::Spam,
+            RuleKind::Trash => RuleAction::Trash,
+            RuleKind::Silence => RuleAction::Silence,
+            RuleKind::DeleteForever => RuleAction::DeleteForever,
+            RuleKind::MoveTo => named(RuleAction::MoveTo)?,
+            RuleKind::CopyTo => named(RuleAction::CopyTo)?,
+            RuleKind::Label => named(RuleAction::Label)?,
+            // Kept as checked: plain addresses, comma-separated.
+            RuleKind::Forward => {
+                RuleAction::Forward(crate::manage::organize::rule_recipients(&text)?.join(", "))
+            }
+            RuleKind::Redirect => {
+                RuleAction::Redirect(crate::manage::organize::rule_recipients(&text)?.join(", "))
+            }
+            RuleKind::AutoReply => RuleAction::AutoReply(ui.template.clone()),
+            RuleKind::PlaySound => RuleAction::PlaySound(Sound::Builtin(ui.sound)),
+            RuleKind::RunCommand => RuleAction::RunCommand(text.clone()),
+        };
+        if let Some(problem) = action.problem() {
+            return Err(problem);
+        }
         let draft = &mut self.org_ui.draft;
         if action.moves() && draft.actions.iter().any(RuleAction::moves) {
             return Err(t!("manage-organize-a-rule-moves-mail-once"));
@@ -922,28 +1260,70 @@ impl MailApp {
         if !draft.actions.contains(&action) {
             draft.actions.push(action);
         }
-        Self::set(&self.org_ui.rule_name, "", w, cx);
+        if let Some(field) = self.kind_field().cloned() {
+            Self::set(&field, "", w, cx);
+        }
         cx.notify();
         Ok(())
     }
 
-    /// Applies blocked senders, muted conversations and rules to mail that
-    /// just arrived in an account's inbox (`organize::apply_to_arrivals`).
+    /// Applies the junk filter, blocked senders, muted conversations and
+    /// rules to mail that just arrived in an account's inbox
+    /// (`organize::apply_to_arrivals`). `held`: new mail to announce once
+    /// the junk filter has judged it (`note_inbox`), but what it calls junk.
     pub(super) fn apply_arrival_rules(
         &mut self,
         account: &str,
         fresh: Vec<Mail>,
+        held: Vec<Mail>,
         cx: &mut Context<Self>,
     ) {
-        if fresh.is_empty() || !self.org.applies_to_arrivals() {
-            return;
-        }
+        let filtering = self.junk.settings.applies(account);
+        let rules = self.org.applies_to_arrivals();
         let Some(a) = self.accounts.iter().find(|a| a.id == account).cloned() else {
             return;
         };
+        if fresh.is_empty() || !(filtering || rules) {
+            if !held.is_empty() {
+                let held: Vec<&Mail> = held.iter().collect();
+                self.announce_new_mail(&a, &held);
+            }
+            return;
+        }
+        if !filtering {
+            self.apply_arrivals_judged(a, fresh, JunkSet::default(), cx);
+            return;
+        }
+        let (judging, judged) = (a.clone(), fresh.clone());
         self.task(
             cx,
-            move |b| crate::manage::organize::apply_to_arrivals(&b, &a, &fresh),
+            move |b| Ok(crate::manage::junk::verdicts(&b, &judging, &judged)),
+            move |this, result: anyhow::Result<JunkSet>, cx| {
+                // Should judging fail, nothing is junk: everything is announced.
+                let junk = result.unwrap_or_default();
+                let left: Vec<&Mail> = held.iter().filter(|m| !junk.contains(&m.id)).collect();
+                if !left.is_empty() {
+                    this.announce_new_mail(&a, &left);
+                }
+                if rules || !junk.is_empty() {
+                    this.apply_arrivals_judged(a, fresh, junk, cx);
+                }
+            },
+        );
+    }
+
+    /// Makes the junk filter's verdicts and the rules' changes to new mail
+    /// on the server.
+    fn apply_arrivals_judged(
+        &mut self,
+        a: Account,
+        fresh: Vec<Mail>,
+        junk: JunkSet,
+        cx: &mut Context<Self>,
+    ) {
+        self.task(
+            cx,
+            move |b| crate::manage::organize::apply_to_arrivals(&b, &a, &fresh, &junk),
             move |this, result: anyhow::Result<()>, cx| {
                 if let Err(e) = result {
                     this.notice(
@@ -1037,6 +1417,21 @@ impl MailApp {
                         cx,
                     ))
                 })
+                // `in:sent` typed in the Inbox: Sent holds what it finds.
+                .when_some(self.searched_mailbox(&query), |d, target| {
+                    let folder = match &target {
+                        Mailbox::Remote(name) => {
+                            self.folder_label(self.account.as_deref().unwrap_or_default(), name)
+                        }
+                        other => other.folder().label().to_owned(),
+                    };
+                    d.child(self.link(
+                        "search-named-folder",
+                        &t!("organize-search-in-folder", folder = folder),
+                        Action::Organize(OrgAction::SearchInNamedFolder),
+                        cx,
+                    ))
+                })
                 .when(!everywhere, |d| {
                     d.child(self.link(
                         "search-everywhere",
@@ -1071,9 +1466,35 @@ impl MailApp {
     /// The list's title while Search All Mail on This Computer's results
     /// show: what they are, how many, and Done to go back.
     pub(super) fn local_results_title(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        self.local_results.as_ref()?;
+        let results = self.local_results.as_ref()?;
         let c = self.colors();
         let count = self.visible.len();
+        // A saved search's: its name, and how much it found.
+        let (title, caption) = match &results.saved {
+            Some(saved) => (
+                saved.name.clone(),
+                match count {
+                    0 => t!("organize-saved-search-found-nothing").to_owned(),
+                    n => t!(
+                        "organize-saved-search-found",
+                        shown = fmt_count(n),
+                        count = n
+                    ),
+                },
+            ),
+            None => (
+                t!("organize-results-on-this-computer").to_owned(),
+                match count {
+                    0 => t!("organize-no-messages-found-in-every-accounts").to_owned(),
+                    1 => t!("organize-1-message-from-every-accounts-mail").to_owned(),
+                    n => t!(
+                        "organize-messages-from-every-accounts-mail",
+                        shown = fmt_count(n),
+                        count = n
+                    ),
+                },
+            ),
+        };
         Some(
             div()
                 .flex()
@@ -1091,7 +1512,7 @@ impl MailApp {
                     )
                     .h(px(28.))
                     .w(px(28.))
-                    .rounded(px(RADIUS_SM)),
+                    .rounded(px(radius_sm())),
                 )
                 .child(
                     div()
@@ -1103,25 +1524,14 @@ impl MailApp {
                                 .truncate()
                                 .text_size(c.ts(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(t!("organize-results-on-this-computer")),
+                                .child(title),
                         )
                         .child(
                             div()
                                 .truncate()
                                 .text_size(c.ts(11.))
                                 .text_color(rgb(c.muted))
-                                .child(match count {
-                                    0 => t!("organize-no-messages-found-in-every-accounts")
-                                        .to_owned(),
-                                    1 => {
-                                        t!("organize-1-message-from-every-accounts-mail").to_owned()
-                                    }
-                                    n => t!(
-                                        "organize-messages-from-every-accounts-mail",
-                                        shown = fmt_count(n),
-                                        count = n
-                                    ),
-                                }),
+                                .child(caption),
                         ),
                 )
                 .into_any_element(),
@@ -1141,10 +1551,9 @@ impl MailApp {
     /// again (more of it was filled in) and what servers found stays.
     fn look_up_texts(&mut self, ask_servers: bool, cx: &mut Context<Self>) {
         let typed = Self::value(&self.search, cx).trim().to_owned();
-        let search = crate::manage::search::Search::parse(&typed.to_lowercase());
-        let (with, without) = search.text_terms();
-        let letters: usize = with.iter().map(|w| w.chars().count()).sum();
-        if with.is_empty() || letters < 2 {
+        // Not lowercased first: `OR` is an operator, `or` a word.
+        let search = crate::manage::search::Search::parse(&typed);
+        if !search.wants_text_lookup() {
             self.body_matches = None;
             self.undownloaded_search = None;
             return;
@@ -1162,19 +1571,24 @@ impl MailApp {
             self.body_matches = Some((typed.clone(), None));
             self.undownloaded_search = None;
         }
+        let asked = search.clone();
         self.task(
             cx,
-            move |b| b.store.search_texts(&with, &without, 20_000),
-            move |this, result: anyhow::Result<Vec<String>>, cx| {
+            // Words in an `OR` or a group are looked up one at a time, with
+            // those all of the search needs.
+            move |b| {
+                asked.look_up_text(&mut |with, without| b.store.search_texts(with, without, 20_000))
+            },
+            move |this, result: anyhow::Result<crate::manage::search::TextHits>, cx| {
                 let current = this.body_matches.as_ref().is_some_and(|(q, _)| *q == typed);
                 if !current {
                     return;
                 }
-                let mut ids: HashSet<String> = result.unwrap_or_default().into_iter().collect();
+                let mut hits = result.unwrap_or_default();
                 if let Some(earlier) = earlier {
-                    ids.extend(earlier.iter().cloned());
+                    hits.merge(&earlier);
                 }
-                this.body_matches = Some((typed.clone(), Some(Arc::new(ids))));
+                this.body_matches = Some((typed.clone(), Some(Arc::new(hits))));
                 this.filter(cx);
                 if ask_servers {
                     this.search_undownloaded_soon(typed, search.text_query(), cx);
@@ -1193,11 +1607,19 @@ impl MailApp {
         {
             return;
         }
+        // `account:` leaves out the servers of the accounts it rules out.
+        let search = crate::manage::search::Search::parse(&typed).with_accounts(&self.accounts);
+        // A virtual folder leaves out the servers of accounts it doesn't look in.
+        let within = self.open_saved_folders();
         let accounts: Vec<Account> = self
             .accounts
             .iter()
             .filter(|a| {
-                self.shows(&a.id) && a.provider != Provider::Pop3 && !self.account_blocked(&a.id)
+                self.shows(&a.id)
+                    && (within.is_empty() || within.iter().any(|f| f.account == a.id))
+                    && a.provider != Provider::Pop3
+                    && !self.account_blocked(&a.id)
+                    && search.may_match_account(a)
             })
             .cloned()
             .collect();
@@ -1248,12 +1670,12 @@ impl MailApp {
                         if found.is_empty() {
                             return;
                         }
-                        let mut ids: HashSet<String> = this
+                        let mut hits = this
                             .body_matches
                             .as_ref()
-                            .and_then(|(_, ids)| ids.as_deref().cloned())
+                            .and_then(|(_, hits)| hits.as_deref().cloned())
                             .unwrap_or_default();
-                        ids.extend(found.iter().map(|m| m.id.clone()));
+                        hits.add_found(found.iter().map(|m| m.id.clone()));
                         let listed: HashSet<String> =
                             this.messages.iter().map(|m| m.id.clone()).collect();
                         let new: Vec<Mail> = found
@@ -1265,7 +1687,7 @@ impl MailApp {
                             this.messages.extend(new);
                             this.messages.sort_by(Mail::newest_first);
                         }
-                        this.body_matches = Some((typed, Some(Arc::new(ids))));
+                        this.body_matches = Some((typed, Some(Arc::new(hits))));
                         this.filter(cx);
                     },
                 );
@@ -1353,91 +1775,35 @@ impl MailApp {
         .detach();
     }
 
-    /// Saved searches under the sidebar's mailboxes.
-    pub(super) fn saved_searches_sidebar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.org.saved_searches.is_empty() {
-            return None;
-        }
-        let c = self.colors();
-        let mut list = div().flex().flex_col().gap(px(1.)).mt_3().child(
-            div()
-                .px_2()
-                .pb_1()
-                .text_size(c.ts(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(c.muted))
-                .child(t!("organize-saved-searches")),
-        );
-        for (i, s) in self.org.saved_searches.iter().enumerate() {
-            let name = s.name.clone();
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("saved-search-{i}")))
-                    .debug_selector(move || format!("saved-search-{i}"))
-                    .h(px(30.))
-                    .px_2()
-                    .rounded(px(RADIUS_SM))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .text_size(c.ts(13.))
-                    .hover(move |s| s.bg(rgb(c.surface)))
-                    .child(div().size(px(12.)))
-                    .child(icon_el("search", 14., c.muted))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.handle(Action::Organize(OrgAction::OpenSavedSearch(i)), w, cx)
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                            this.open_menu(
-                                e.position,
-                                vec![
-                                    entry(
-                                        t!("organize-open"),
-                                        "search",
-                                        Action::Organize(OrgAction::OpenSavedSearch(i)),
-                                    ),
-                                    danger(
-                                        t!("organize-remove-saved-search"),
-                                        "trash",
-                                        Action::Organize(OrgAction::RemoveSavedSearch(i)),
-                                    ),
-                                ],
-                                cx,
-                            )
-                        }),
-                    ),
-            );
-        }
-        Some(list.into_any_element())
-    }
-
     /// Settings → Rules & Layout.
     pub(super) fn organizing_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let org = &self.org;
         let act = |a: OrgAction| Action::Organize(a);
+        let table = self.shows_table();
+        let mut views = vec![
+            (
+                t!("organize-comfortable").into(),
+                act(OrgAction::SetDensity(Density::Comfortable)),
+                !table && org.density == Density::Comfortable,
+            ),
+            (
+                t!("organize-compact").into(),
+                act(OrgAction::SetDensity(Density::Compact)),
+                !table && org.density == Density::Compact,
+            ),
+        ];
+        // A phone keeps the cards.
+        if !self.mobile.on {
+            views.push((
+                t!("list-table-table").into(),
+                act(OrgAction::SetView(ListView::Table)),
+                table,
+            ));
+        }
         let density = self
-            .segmented(
-                "density",
-                vec![
-                    (
-                        t!("organize-comfortable").into(),
-                        act(OrgAction::SetDensity(Density::Comfortable)),
-                        org.density == Density::Comfortable,
-                    ),
-                    (
-                        t!("organize-compact").into(),
-                        act(OrgAction::SetDensity(Density::Compact)),
-                        org.density == Density::Compact,
-                    ),
-                ],
-                cx,
-            )
-            .max_w(px(300.));
+            .segmented("density", views, cx)
+            .max_w(px(if self.mobile.on { 300. } else { 420. }));
         let layout = self
             .segmented(
                 "reader-layout",
@@ -1468,6 +1834,19 @@ impl MailApp {
         };
         let layout_rows = Rows::new()
             .row(self.setting_row(t!("organize-rows"), "", density))
+            .when(table, |rows| {
+                rows.row(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(self.setting_label(
+                            t!("list-table-columns"),
+                            t!("list-table-columns-detail"),
+                        ))
+                        .child(self.column_chips(cx)),
+                )
+            })
             // A phone shows the message over the list, or beside it on a
             // wide screen, wherever this says.
             .when(!self.mobile.on, |rows| {
@@ -1481,26 +1860,7 @@ impl MailApp {
                 act(OrgAction::ToggleThreaded),
                 cx,
             ));
-        let mut saved = Rows::new().when(org.saved_searches.is_empty(), |rows| {
-            rows.row(small(
-                t!("organize-search-then-choose-save-search-beside").into(),
-            ))
-        });
-        for (i, s) in org.saved_searches.iter().enumerate() {
-            saved = saved.row(row(
-                format!("saved-row-{i}"),
-                s.query.clone(),
-                self.button(
-                    format!("remove-saved-{i}"),
-                    "@Remove",
-                    "trash",
-                    act(OrgAction::RemoveSavedSearch(i)),
-                    false,
-                    cx,
-                )
-                .into_any_element(),
-            ));
-        }
+        let saved = self.saved_search_rows(cx);
         let mut blocked = Rows::new();
         for (i, b) in org.blocked.iter().enumerate() {
             blocked = blocked.row(row(
@@ -1537,6 +1897,7 @@ impl MailApp {
                 )),
         );
         let mut rules = Rows::new();
+        let store = &self.backend.store;
         for (i, r) in org.rules.iter().enumerate() {
             let editing = self.org_ui.editing == Some(i);
             rules = rules.row(
@@ -1563,6 +1924,35 @@ impl MailApp {
                             })
                             .child(r.describe())
                             .when(r.stop, |d| d.child(small(t!("organize-then-stop").into())))
+                            .when(!r.commands().all(|c| commands::approved(store, c)), |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_size(c.ts(12.))
+                                                .text_color(rgb(c.danger))
+                                                .child(if commands::AVAILABLE {
+                                                    t!("organize-command-not-allowed-here")
+                                                } else {
+                                                    t!("manage-organize-commands-arent-run-here")
+                                                }),
+                                        )
+                                        .when(commands::AVAILABLE, |d| {
+                                            d.child(self.button(
+                                                format!("allow-commands-{i}"),
+                                                t!("organize-allow-command"),
+                                                "",
+                                                act(OrgAction::AllowCommands(i)),
+                                                false,
+                                                cx,
+                                            ))
+                                        }),
+                                )
+                            })
                             .when(editing, |d| {
                                 d.child(small(t!("organize-being-changed-below").into()))
                             }),
@@ -1609,11 +1999,19 @@ impl MailApp {
         }
         rules = rules.row(self.rule_form(cx));
         self.settings_column()
+            // A virtual folder being put together comes first, where
+            // opening it from the sidebar shows it.
+            .children(self.virtual_folder_editor(cx))
             .child(self.settings_group(t!("organize-layout"), layout_rows))
             .child(self.categories_settings(cx))
+            .child(self.label_settings(cx))
             .child(self.settings_group(t!("organize-saved-searches-2"), saved))
+            .child(self.settings_group(t!("organize-favorites-2"), self.favorite_rows(cx)))
             .child(self.settings_group(t!("organize-blocked-senders"), blocked))
+            .child(self.junk_settings(cx))
             .child(self.settings_group(t!("organize-rules"), rules))
+            // Last: a folder's Cleanup Rule… opens its editor at the bottom.
+            .child(self.retention_settings(cx))
             .into_any_element()
     }
 }
@@ -1639,7 +2037,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_1()
-                .rounded(px(RADIUS_LG))
+                .rounded(px(radius_lg()))
                 .bg(rgb(c.soft))
                 .text_size(c.ts(12.))
                 .text_color(rgb(c.text))
@@ -1755,6 +2153,7 @@ impl MailApp {
             "rule-kind",
             RuleKind::ALL
                 .iter()
+                .filter(|k| k.offered(draft.when))
                 .map(|k| {
                     (
                         k.label().to_owned(),
@@ -1765,6 +2164,77 @@ impl MailApp {
                 .collect(),
             cx,
         );
+        let when = self
+            .segmented(
+                "rule-when",
+                vec![
+                    (
+                        t!("organize-when-mail-arrives").into(),
+                        act(OrgAction::RuleWhen(RuleWhen::Arriving)),
+                        draft.when == RuleWhen::Arriving,
+                    ),
+                    (
+                        t!("organize-after-sending").into(),
+                        act(OrgAction::RuleWhen(RuleWhen::Sent)),
+                        draft.when == RuleWhen::Sent,
+                    ),
+                ],
+                cx,
+            )
+            .max_w(px(360.));
+        // What the chosen kind of action needs: a name, addresses or a
+        // command typed, or a template or sound chosen.
+        let templates = &self.compose_options.templates;
+        let action_value: Option<AnyElement> = match ui.kind {
+            RuleKind::AutoReply if templates.is_empty() => {
+                Some(small(t!("organize-no-templates-yet").into()).into_any_element())
+            }
+            RuleKind::AutoReply => Some(
+                self.segmented(
+                    "rule-template",
+                    templates
+                        .iter()
+                        .map(|t| {
+                            (
+                                t.name.clone(),
+                                act(OrgAction::RuleTemplate(t.name.clone())),
+                                ui.template == t.name,
+                            )
+                        })
+                        .collect(),
+                    cx,
+                )
+                .into_any_element(),
+            ),
+            RuleKind::PlaySound => Some(
+                self.segmented(
+                    "rule-sound",
+                    Builtin::ALL
+                        .iter()
+                        .map(|b| {
+                            (
+                                b.label().to_owned(),
+                                act(OrgAction::RuleSound(*b)),
+                                ui.sound == *b,
+                            )
+                        })
+                        .collect(),
+                    cx,
+                )
+                .into_any_element(),
+            ),
+            _ => None,
+        };
+        let caption: Option<&'static str> = match ui.kind {
+            RuleKind::Forward => Some(t!("organize-forward-caption")),
+            RuleKind::Redirect => Some(t!("organize-redirect-caption")),
+            RuleKind::AutoReply if !templates.is_empty() => Some(t!("organize-reply-caption")),
+            RuleKind::DeleteForever => Some(t!("organize-delete-caption")),
+            RuleKind::RunCommand => Some(t!("organize-command-caption")),
+            RuleKind::CopyTo => Some(t!("organize-copy-caption")),
+            _ => None,
+        };
+        let typed = self.kind_field().cloned();
         let several = draft.conditions.len() > 1;
         div()
             .flex()
@@ -1780,6 +2250,7 @@ impl MailApp {
                         t!("organize-new-rule")
                     }),
             )
+            .child(when)
             .child(small(t!("organize-when").into()))
             .when(!draft.conditions.is_empty(), |d| d.child(conditions))
             .when(several, |d| {
@@ -1836,15 +2307,20 @@ impl MailApp {
             .child(small(t!("organize-then").into()))
             .when(!draft.actions.is_empty(), |d| d.child(actions))
             .child(kinds)
+            .children(action_value)
+            .children(caption.map(|t| small(t.into())))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w(px(160.)).when(ui.kind.named(), |d| {
-                        d.child(field(Input::new(&ui.rule_name), c, false))
-                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(160.))
+                            .when_some(typed, |d, f| d.child(field(Input::new(&f), c, false))),
+                    )
                     .child(self.button(
                         "add-action",
                         t!("organize-add-action"),

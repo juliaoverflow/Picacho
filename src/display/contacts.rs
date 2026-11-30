@@ -152,7 +152,7 @@ impl MailApp {
                     .id("contacts-view-error")
                     .px_3()
                     .py_2()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(radius_md()))
                     .bg(rgb(c.soft))
                     .text_size(c.ts(12.))
                     .text_color(rgb(c.danger))
@@ -209,6 +209,7 @@ impl MailApp {
                 .contacts_mail_account()
                 .filter(|_| server.jmap_account.is_empty())
                 .and_then(|id| self.accounts.iter().find(|a| a.id == id));
+            let directory = server.ldap.clone();
             Rows::new()
                 .row(
                     self.setting_row(
@@ -217,6 +218,10 @@ impl MailApp {
                             "contacts-signed-in-as-read-read-again",
                             how = if account.is_some() {
                                 "account"
+                            } else if directory.as_ref().is_some_and(|d| d.kerberos) {
+                                "kerberos"
+                            } else if server.user.is_empty() {
+                                "anonymous"
                             } else {
                                 "password"
                             },
@@ -253,33 +258,39 @@ impl MailApp {
                             )),
                     ),
                 )
-                .row(
-                    self.setting_row(
-                        t!("contacts-new-address-book"),
-                        "",
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("address-book-name")
-                                    .w(px(200.))
-                                    .max_w_full()
-                                    .child(field(Input::new(&self.collection_name), c, busy)),
-                            )
-                            .child(self.button(
-                                "address-book-create",
-                                t!("contacts-make-address-book"),
-                                "plus",
-                                Action::CreateAddressBook,
-                                false,
-                                cx,
-                            )),
-                    ),
-                )
-                .row(self.address_books_list(&server, cx))
+                // A directory is read-only: no books to make or rename.
+                .when_some(directory.as_ref(), |rows, dir| {
+                    rows.row(self.ldap_rows("", dir, cx))
+                })
+                .when(directory.is_none(), |rows| {
+                    rows.row(
+                        self.setting_row(
+                            t!("contacts-new-address-book"),
+                            "",
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("address-book-name")
+                                        .w(px(200.))
+                                        .max_w_full()
+                                        .child(field(Input::new(&self.collection_name), c, busy)),
+                                )
+                                .child(self.button(
+                                    "address-book-create",
+                                    t!("contacts-make-address-book"),
+                                    "plus",
+                                    Action::CreateAddressBook,
+                                    false,
+                                    cx,
+                                )),
+                        ),
+                    )
+                    .row(self.address_books_list(&server, cx))
+                })
         } else {
             Rows::new().row(
                 div()
@@ -299,6 +310,7 @@ impl MailApp {
                         "contacts-url",
                         &self.contacts_url,
                     ))
+                    .child(self.ldap_hint())
                     .child(labelled(
                         t!("contacts-user-name"),
                         "contacts-user",
@@ -309,6 +321,7 @@ impl MailApp {
                         "contacts-password",
                         &self.contacts_password,
                     ))
+                    .children(self.contacts_kerberos_switch(cx))
                     .child(
                         div().flex().child(
                             self.button(
@@ -340,7 +353,7 @@ impl MailApp {
         let files = Rows::new().row(
             self.setting_row(
                 t!("contacts-vcard-files"),
-                "",
+                t!("contacts-files-hint"),
                 div()
                     .flex()
                     .flex_wrap()
@@ -358,6 +371,22 @@ impl MailApp {
                         t!("contacts-export"),
                         "download",
                         Action::ExportContacts,
+                        false,
+                        cx,
+                    ))
+                    .child(self.button(
+                        "contacts-export-csv",
+                        t!("contacts-export-csv"),
+                        "download",
+                        Action::ExportContactsCsv,
+                        false,
+                        cx,
+                    ))
+                    .child(self.button(
+                        "contacts-export-ldif",
+                        t!("contacts-export-ldif"),
+                        "download",
+                        Action::ExportContactsLdif,
                         false,
                         cx,
                     ))
@@ -384,7 +413,120 @@ impl MailApp {
                 d.child(self.contacts_sources_group(first, cx))
             })
             .child(self.settings_group(t!("contacts-files"), files))
+            .child(self.settings_group(t!("contacts-duplicates"), self.duplicate_rows(cx)))
             .into_any_element()
+    }
+
+    /// Settings → Contacts' Duplicates: finding people kept twice, and
+    /// each set found with what it would merge into and a button to.
+    fn duplicate_rows(&self, cx: &Context<Self>) -> Rows {
+        let c = self.colors();
+        let found = self.contact_duplicates.as_deref();
+        let control = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(self.button(
+                "contacts-find-duplicates",
+                t!("contacts-find-duplicates"),
+                "people",
+                Action::FindDuplicateContacts,
+                false,
+                cx,
+            ))
+            .when(found.is_some_and(|f| f.len() > 1), |d| {
+                d.child(self.button(
+                    "contacts-merge-all",
+                    t!("contacts-merge-all"),
+                    "",
+                    Self::ask(
+                        t!("contacts-merge-all-title"),
+                        t!("contacts-merge-all-body", n = found.map_or(0, <[_]>::len)),
+                        t!("contacts-merge-all"),
+                        Action::MergeAllDuplicates,
+                    ),
+                    false,
+                    cx,
+                ))
+            })
+            .when(found.is_some(), |d| {
+                d.child(self.button(
+                    "contacts-duplicates-close",
+                    t!("contacts-duplicates-close"),
+                    "",
+                    Action::CloseDuplicates,
+                    false,
+                    cx,
+                ))
+            });
+        let caption = match found {
+            None => t!("contacts-duplicates-hint").to_owned(),
+            Some([]) => t!("contacts-no-duplicates").to_owned(),
+            Some(sets) => t!("contacts-duplicates-found", n = sets.len()),
+        };
+        let mut rows =
+            Rows::new().row(self.setting_row(t!("contacts-duplicates-title"), &caption, control));
+        // A long list is merged a set at a time from its start, or all at once.
+        const SHOWN: usize = 50;
+        for (i, set) in found.unwrap_or_default().iter().take(SHOWN).enumerate() {
+            let uids: Vec<String> = set.iter().map(|card| card.uid.clone()).collect();
+            let people = div()
+                .flex_1()
+                .min_w(px(200.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .children(set.iter().enumerate().map(|(k, card)| {
+                    let name = if card.name.is_empty() {
+                        card.emails.first().cloned().unwrap_or_default()
+                    } else {
+                        card.name.clone()
+                    };
+                    let reach = card
+                        .emails
+                        .iter()
+                        .chain(card.phones.iter())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    div()
+                        .flex()
+                        .gap_2()
+                        .min_w_0()
+                        .text_size(c.ts(12.5))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .when(k == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(c.muted))
+                                .child(reach),
+                        )
+                }));
+            rows = rows.row(
+                div()
+                    .id(SharedString::from(format!("contacts-duplicate-{i}")))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(people)
+                    .child(self.button(
+                        format!("contacts-merge-{i}"),
+                        t!("contacts-merge"),
+                        "",
+                        Action::MergeContacts(uids),
+                        false,
+                        cx,
+                    )),
+            );
+        }
+        rows
     }
 
     /// Settings → Contacts: the address books beside the first (other
@@ -401,7 +543,9 @@ impl MailApp {
                         .local(t!("dates-month-day-time"))
                 })
                 .unwrap_or_else(|| t!("contacts-never").to_owned());
-            let kind = if !server.google_account.is_empty() {
+            let kind = if server.ldap.is_some() {
+                "ldap"
+            } else if !server.google_account.is_empty() {
                 "google"
             } else if !server.proton_account.is_empty() {
                 "proton"
@@ -438,6 +582,9 @@ impl MailApp {
                         )),
                 ),
             );
+            if let Some(dir) = &server.ldap {
+                rows = rows.row(self.ldap_rows(&id, dir, cx));
+            }
         }
         if first {
             let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
@@ -476,6 +623,7 @@ impl MailApp {
                         "contacts-url",
                         &self.contacts_url,
                     ))
+                    .child(self.ldap_hint())
                     .child(labelled(
                         t!("contacts-user-name"),
                         "contacts-user",
@@ -486,6 +634,7 @@ impl MailApp {
                         "contacts-password",
                         &self.contacts_password,
                     ))
+                    .children(self.contacts_kerberos_switch(cx))
                     .child(
                         div().flex().child(
                             self.button(
@@ -528,11 +677,20 @@ impl MailApp {
                     .update(cx, |input, cx| input.set_text("", w, cx));
                 // With contacts set up already, this server goes beside them.
                 let another = self.backend.primary_contacts_server().is_some();
+                let kerberos = self.contacts_kerberos;
                 self.contacts_run(cx, move |b| {
+                    // A directory, signed in to as set.
+                    let connect = || {
+                        if crate::sync::ldap::is_ldap(&server.url) {
+                            b.connect_ldap_contacts(&server.url, &server.user, &password, kerberos)
+                        } else {
+                            b.connect_contacts(server.clone(), &password)
+                        }
+                    };
                     let n = if another {
-                        b.add_contacts_source(|| b.connect_contacts(server, &password))?
+                        b.add_contacts_source(connect)?
                     } else {
-                        b.connect_contacts(server, &password)?
+                        connect()?
                     };
                     Ok(t!("contacts-read-contacts", n = n))
                 });
@@ -574,9 +732,14 @@ impl MailApp {
                 })
                 .detach();
             }
-            Action::ExportContacts => {
+            Action::ExportContacts | Action::ExportContactsCsv | Action::ExportContactsLdif => {
                 let start = self.save_start();
-                let picker = cx.prompt_for_new_path(&start, Some(t!("contacts-contacts-vcf")));
+                let name = match action {
+                    Action::ExportContactsCsv => t!("contacts-contacts-csv"),
+                    Action::ExportContactsLdif => t!("contacts-contacts-ldif"),
+                    _ => t!("contacts-contacts-vcf"),
+                };
+                let picker = cx.prompt_for_new_path(&start, Some(name));
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(path))) = picker.await {
                         let _ = this.update(cx, |this, cx| {
@@ -589,6 +752,44 @@ impl MailApp {
                 })
                 .detach();
             }
+            Action::FindDuplicateContacts => {
+                self.task(
+                    cx,
+                    |b| Ok(b.duplicate_contacts()),
+                    |this, found, cx| {
+                        match found {
+                            Ok(found) => this.contact_duplicates = Some(found),
+                            Err(e) => this.contacts_error = Some(format!("{e:#}")),
+                        }
+                        cx.notify();
+                    },
+                );
+            }
+            Action::MergeContacts(uids) => {
+                if let Some(sets) = &mut self.contact_duplicates {
+                    sets.retain(|set| !set.iter().any(|card| uids.contains(&card.uid)));
+                }
+                self.contacts_run(cx, move |b| {
+                    let kept = b.merge_contacts(&uids)?;
+                    Ok(t!("contacts-merged", n = uids.len(), name = kept.name))
+                });
+            }
+            Action::MergeAllDuplicates => {
+                let sets: Vec<Vec<String>> = self
+                    .contact_duplicates
+                    .replace(Vec::new())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|set| set.into_iter().map(|card| card.uid).collect())
+                    .collect();
+                self.contacts_run(cx, move |b| {
+                    for uids in &sets {
+                        b.merge_contacts(uids)?;
+                    }
+                    Ok(t!("contacts-merged-all", n = sets.len()))
+                });
+            }
+            Action::CloseDuplicates => self.contact_duplicates = None,
             Action::ConnectJmapContacts(id) => {
                 let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
                     return;
@@ -602,6 +803,24 @@ impl MailApp {
                         b.use_mail_account_for_contacts(&a, cancel)?
                     };
                     Ok(t!("contacts-read-contacts-from", n = n, email = a.email))
+                });
+            }
+            Action::ToggleContactsKerberos => self.contacts_kerberos = !self.contacts_kerberos,
+            Action::LdapLive(id, live) => {
+                self.contacts_run(cx, move |b| {
+                    b.in_contacts_source(&id, || b.set_ldap_live(live))?;
+                    Ok(if live {
+                        t!("contacts-ldap-live-on")
+                    } else {
+                        t!("contacts-ldap-live-off")
+                    }
+                    .to_owned())
+                });
+            }
+            Action::LdapOffline(id, count) => {
+                self.contacts_run(cx, move |b| {
+                    let n = b.in_contacts_source(&id, || b.set_ldap_offline(count))?;
+                    Ok(t!("contacts-read-contacts", n = n))
                 });
             }
             Action::SyncContactsSource(id) => {
@@ -781,6 +1000,70 @@ impl MailApp {
             }
             _ => {}
         }
+    }
+
+    /// Under the server's address: what to write for an LDAP directory.
+    fn ldap_hint(&self) -> Stateful<Div> {
+        let c = self.colors();
+        div()
+            .id("contacts-ldap-hint")
+            .text_size(c.ts(11.5))
+            .text_color(rgb(c.muted))
+            .child(t!("contacts-ldap-hint"))
+    }
+
+    /// Under the password: sign in to a directory with Kerberos instead.
+    /// Not on phones, which have no Kerberos ticket to use.
+    fn contacts_kerberos_switch(&self, cx: &Context<Self>) -> Option<Div> {
+        (!cfg!(any(target_os = "android", target_os = "ios"))).then(|| {
+            self.switch_setting(
+                t!("contacts-ldap-kerberos"),
+                t!("contacts-ldap-kerberos-hint"),
+                "contacts-kerberos".into(),
+                self.contacts_kerberos,
+                Action::ToggleContactsKerberos,
+                cx,
+            )
+        })
+    }
+
+    /// A directory's settings: how many of its people are kept here, and
+    /// whether it's asked as recipients are typed.
+    fn ldap_rows(&self, id: &str, dir: &crate::sync::ldap::Directory, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.ldap_offline_row(id, dir.offline, cx))
+            .child(self.switch_setting(
+                t!("contacts-ldap-live"),
+                t!("contacts-ldap-live-hint"),
+                format!("contacts-ldap-live-{id}"),
+                dir.live,
+                Action::LdapLive(id.to_owned(), !dir.live),
+                cx,
+            ))
+    }
+
+    /// How many of directory `id`'s people are kept for offline use, as
+    /// a choice.
+    fn ldap_offline_row(&self, id: &str, offline: u32, cx: &Context<Self>) -> Div {
+        let options = [0u32, 1000, 5000, crate::sync::ldap::MAX_OFFLINE]
+            .into_iter()
+            .map(|n| {
+                let label = if n == 0 {
+                    t!("contacts-ldap-search-only").to_owned()
+                } else {
+                    t!("contacts-ldap-people", n = n)
+                };
+                (label, Action::LdapOffline(id.to_owned(), n), n == offline)
+            })
+            .collect();
+        self.setting(
+            t!("contacts-ldap-kept-offline"),
+            t!("contacts-ldap-kept-offline-hint"),
+            self.segmented(&format!("contacts-ldap-offline-{id}"), options, cx),
+        )
     }
 
     /// The server's address books, with Rename (to the name in the field
@@ -1158,11 +1441,17 @@ impl MailApp {
                     .min_w(px(120.))
                     .text_size(c.ts(11.5))
                     .text_color(rgb(c.muted))
-                    .child(if self.backend.contacts_server().is_some() {
-                        t!("contacts-saved-to-your-contacts-server")
-                    } else {
-                        t!("contacts-saved-on-this-computer")
-                    }),
+                    .child(
+                        if self
+                            .backend
+                            .contacts_server()
+                            .is_some_and(|s| s.ldap.is_none())
+                        {
+                            t!("contacts-saved-to-your-contacts-server")
+                        } else {
+                            t!("contacts-saved-on-this-computer")
+                        },
+                    ),
             )
             .child(self.button(
                 "contact-cancel",
@@ -1451,7 +1740,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
@@ -1474,7 +1763,7 @@ impl MailApp {
             .debug_selector(|| "contacts-list".into())
             .role(Role::List)
             .aria_label(t!("contacts-people"))
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))

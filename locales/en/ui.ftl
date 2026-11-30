@@ -108,6 +108,8 @@ ui-your-name-as-recipients-see-it = Your name, as recipients see it
 
 ui-replies-come-to-this-address = Replies come to this address
 
+ui-addresses-copied-on-each-message = Addresses copied on each message
+
 ui-same-as-the-address = Same as the address
 
 ui-1990-01-31-or-01-31 = 1990-01-31, or --01-31 without a year (optional)
@@ -210,6 +212,8 @@ ui-snooze = Snooze { $n }…
 
 ui-move-to-folder = Move { $n } to Folder…
 
+ui-copy-to-folder = Copy { $n } to Folder…
+
 ui-label = Label { $n }…
 
 ui-delete-permanently = Delete { $n } Permanently…
@@ -224,9 +228,12 @@ ui-reply = Reply
 
 ui-reply-all = Reply All
 
+ui-reply-list = Reply to List
+
 ui-forward = Forward
 
 ui-forward-as-attachment = Forward as Attachment
+ui-edit-as-new = Edit as New Message
 
 ui-mark-as-read-2 = Mark as Read
 
@@ -253,6 +260,8 @@ ui-remind-me-if-no-reply-2 = Remind Me If No Reply…
 ui-stop-waiting-for-a-reply = Stop Waiting for a Reply
 
 ui-move-to-folder-2 = Move to Folder…
+
+ui-copy-to-folder-2 = Copy to Folder…
 
 ui-labels = Labels…
 
@@ -282,6 +291,18 @@ ui-moved-messages-to = { $count ->
         [1] Moved to { $to }
        *[other] Moved { $count } messages to { $to }
     }
+
+ui-copying-messages-to = { $count ->
+        [1] Copying to { $to }…
+       *[other] Copying { $count } messages to { $to }…
+    }
+
+ui-copied-messages-to = { $count ->
+        [1] Copied to { $to }
+       *[other] Copied { $count } messages to { $to }
+    }
+
+ui-couldnt-copy-messages = Couldn't copy: { $e }
 
 ui-moved-messages-back = { $count ->
         [1] Moved back
@@ -375,6 +396,67 @@ ui-actual-size = Actual Size
 ui-copy-to = Copy to { $label }
 
 ui-attachment-saved = Attachment saved
+
+# Delete and Detach Attachment: attachments taken out of a received
+# message, on its server too, to free room. A note stays in each one's
+# place. Detaching saves each first.
+
+ui-detach-attachments = Detach Attachments…
+
+ui-delete-attachments = Delete Attachments…
+
+# Named in the questions below when the message's attachments aren't
+# listed yet (it hasn't been downloaded).
+ui-all-its-attachments = all of its attachments
+
+# After the first few attachments' names, how many more there are.
+ui-and-more-attachments = and { $shown } more
+
+# $count is 0 where the message's attachments aren't listed yet.
+ui-detach-attachments-title = { $count ->
+        [0] Detach this message's attachments?
+        [one] Detach this attachment?
+       *[other] Detach { $shown } attachments?
+    }
+
+ui-detach-attachments-body = { $names } will be saved where you choose next, then removed from this message, on the server too. A note in the message will say where each was saved. This can't be undone. If the message is signed, its signature is removed too.
+
+ui-detach-attachments-button = Detach…
+
+ui-detach-here = Detach Here
+
+ui-delete-attachments-title = { $count ->
+        [0] Delete this message's attachments?
+        [one] Delete this attachment?
+       *[other] Delete { $shown } attachments?
+    }
+
+ui-delete-attachments-body = { $names } will be removed from this message for good, on the server too, leaving a short note in place of each. This can't be undone, so save anything you want to keep first. If the message is signed, its signature is removed too.
+
+ui-delete-attachments-body-sized = { $names } ({ $size }) will be removed from this message for good, on the server too, leaving a short note in place of each. This can't be undone, so save anything you want to keep first. If the message is signed, its signature is removed too.
+
+ui-delete-attachments-button = Delete
+
+ui-removing-attachments = Removing attachments…
+
+ui-attachments-deleted = { $count ->
+        [one] Deleted { $shown } attachment, freeing { $size }
+       *[other] Deleted { $shown } attachments, freeing { $size }
+    }
+
+ui-attachments-deleted-small = { $count ->
+        [one] Deleted { $shown } attachment
+       *[other] Deleted { $shown } attachments
+    }
+
+ui-attachments-detached = { $count ->
+        [one] Detached { $shown } attachment to { $place }
+       *[other] Detached { $shown } attachments to { $place }
+    }
+
+ui-attachments-signature-removed = The message's signature was removed with them, since it no longer matched.
+
+ui-couldnt-remove-attachments = Couldn't remove the attachments: { $e }
 
 ui-signed-in-with-kerberos = Signed in with Kerberos
 

@@ -1,8 +1,10 @@
 //! A message, full screen: the desktop reader's body (the email, its
 //! banners, attachments and conversation) between a navigation bar and a
 //! bottom bar of the actions used most, within a thumb's reach.
+use super::super::toolbar::ToolbarAction;
 use super::chrome::{Tap, act};
 use super::*;
+use crate::manage::toolbar::{Bar, Tool};
 
 impl MailApp {
     /// The open message. `stacked` when it covers the list (a phone), so
@@ -30,6 +32,8 @@ impl MailApp {
         };
         let id = m.id.clone();
         let drafts_or_sent = matches!(m.folder, Folder::Drafts | Folder::Sent);
+        // Mail from a mailing list that takes posts by mail.
+        let to_list = crate::manage::list_headers::post_address(m.list_links()).is_some();
         let pop = self
             .account_of(m)
             .is_some_and(|a| a.provider == Provider::Pop3);
@@ -85,8 +89,19 @@ impl MailApp {
                 "reply-all",
                 Action::Reply(true),
             ),
-            entry(t!("mobile-reader-forward"), "forward", Action::Forward),
         ];
+        if to_list {
+            reply_entries.push(entry(
+                t!("mobile-reader-reply-list"),
+                "reply-list",
+                Action::ReplyTo(id.clone(), super::super::compose::REPLY_LIST),
+            ));
+        }
+        reply_entries.push(entry(
+            t!("mobile-reader-forward"),
+            "forward",
+            Action::Forward,
+        ));
         // Suggested replies, under the others, for mail one answers.
         if !drafts_or_sent {
             let smart = self.smart_replies_for(m, cx);
@@ -101,114 +116,163 @@ impl MailApp {
             );
         }
         let more_id = id.clone();
-        // What the bar offers follows the message's folder, as a row's
-        // swipes and menu do: no Archive for archived mail, and Delete
-        // for mail already in the Trash or Spam.
+        let starred = m.starred;
+        let can_move = self
+            .move_folder_entry("", MoveTarget::Mail(vec![id.clone()]))
+            .is_some();
+        // The bar, as laid out in Settings → Appearance → Toolbars. What
+        // it offers follows the message's folder, as a row's swipes and
+        // menu do: no Archive for archived mail, and Delete for mail
+        // already in the Trash or Spam.
         let mut tools = Vec::new();
-        if m.folder != Folder::Archive {
-            tools.push(
-                self.touch_icon(
-                    "mobile-reader-archive",
-                    "archive",
-                    t!("mobile-reader-archive"),
-                    act(Action::Move(Folder::Archive)),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        tools.push(if matches!(m.folder, Folder::Trash | Folder::Junk) {
-            self.touch_icon(
-                "mobile-reader-delete",
-                "trash",
-                t!("mobile-list-delete"),
-                act(Action::DeleteForever(vec![id.clone()])),
-                cx,
-            )
-            .into_any_element()
-        } else {
-            self.touch_icon(
-                "mobile-reader-trash",
-                "trash",
-                t!("mobile-reader-move-to-trash"),
-                act(Action::Move(Folder::Trash)),
-                cx,
-            )
-            .into_any_element()
-        });
-        tools.push(
-            self.touch_icon(
-                "mobile-reader-move",
-                "folder",
-                t!("mobile-reader-move-to-folder"),
-                act(Action::MoveMenu(MoveTarget::Mail(vec![id.clone()]))),
-                cx,
-            )
-            .into_any_element(),
-        );
-        if !pop && !drafts_or_sent {
-            tools.push(
-                self.touch_icon(
-                    "mobile-reader-snooze",
-                    "snooze",
-                    t!("mobile-reader-snooze"),
-                    act(Action::SnoozeMenu(vec![id.clone()])),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        // Sent mail: be reminded if nobody replies.
-        if m.folder == Folder::Sent && !m.message_id.trim().is_empty() {
-            tools.push(
-                self.touch_icon(
-                    "mobile-reader-follow-up",
-                    "waiting",
-                    t!("mobile-reader-remind-me-if-no-reply"),
-                    act(Action::FollowUpMenu(id.clone())),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        tools.push(
-            self.touch_icon(
-                "mobile-reader-reply",
-                "reply",
-                t!("mobile-reader-reply"),
-                Rc::new(
-                    move |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
-                        this.open_menu_here(reply_entries.clone(), w, cx)
+        let mut reply_entries = Some(reply_entries);
+        for tool in self.toolbars.tools(Bar::MobileReader) {
+            let icon = |id: &'static str, label: &'static str, tap: Tap| {
+                self.touch_icon(id, tool.icon(), label, tap, cx)
+                    .into_any_element()
+            };
+            let el = match tool {
+                Tool::Archive => (m.folder != Folder::Archive).then(|| {
+                    icon(
+                        "mobile-reader-archive",
+                        t!("mobile-reader-archive"),
+                        act(Action::Move(Folder::Archive)),
+                    )
+                }),
+                Tool::Trash if matches!(m.folder, Folder::Trash | Folder::Junk) => Some(icon(
+                    "mobile-reader-delete",
+                    t!("mobile-list-delete"),
+                    act(Action::DeleteForever(vec![id.clone()])),
+                )),
+                Tool::Trash => Some(icon(
+                    "mobile-reader-trash",
+                    t!("mobile-reader-move-to-trash"),
+                    act(Action::Move(Folder::Trash)),
+                )),
+                Tool::Spam if m.folder == Folder::Junk => Some(icon(
+                    "mobile-reader-not-spam",
+                    t!("toolbar-not-spam"),
+                    act(Action::Move(Folder::Inbox)),
+                )),
+                Tool::Spam => Some(icon(
+                    "mobile-reader-spam",
+                    t!("reader-move-to-spam"),
+                    act(Action::Move(Folder::Junk)),
+                )),
+                Tool::MoveToFolder => can_move.then(|| {
+                    icon(
+                        "mobile-reader-move",
+                        t!("mobile-reader-move-to-folder"),
+                        act(Action::MoveMenu(MoveTarget::Mail(vec![id.clone()]))),
+                    )
+                }),
+                Tool::Snooze => (!pop && !drafts_or_sent).then(|| {
+                    icon(
+                        "mobile-reader-snooze",
+                        t!("mobile-reader-snooze"),
+                        act(Action::SnoozeMenu(vec![id.clone()])),
+                    )
+                }),
+                // Sent mail: be reminded if nobody replies.
+                Tool::FollowUp => (m.folder == Folder::Sent && !m.message_id.trim().is_empty())
+                    .then(|| {
+                        icon(
+                            "mobile-reader-follow-up",
+                            t!("mobile-reader-remind-me-if-no-reply"),
+                            act(Action::FollowUpMenu(id.clone())),
+                        )
+                    }),
+                // The ways to answer, in a menu.
+                Tool::Reply => reply_entries.take().map(|entries| {
+                    icon(
+                        "mobile-reader-reply",
+                        t!("mobile-reader-reply"),
+                        Rc::new(
+                            move |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
+                                this.open_menu_here(entries.clone(), w, cx)
+                            },
+                        ),
+                    )
+                }),
+                Tool::ReplyAll => Some(icon(
+                    "mobile-reader-reply-all",
+                    t!("mobile-reader-reply-all"),
+                    act(Action::Reply(true)),
+                )),
+                Tool::ReplyList => to_list.then(|| {
+                    icon(
+                        "mobile-reader-reply-list",
+                        t!("mobile-reader-reply-list"),
+                        act(Action::ReplyTo(
+                            id.clone(),
+                            super::super::compose::REPLY_LIST,
+                        )),
+                    )
+                }),
+                Tool::Forward => Some(icon(
+                    "mobile-reader-forward",
+                    t!("mobile-reader-forward"),
+                    act(Action::Forward),
+                )),
+                // A draft was sent to nobody: nothing to redirect.
+                Tool::Redirect => (m.folder != Folder::Drafts).then(|| {
+                    icon(
+                        "mobile-reader-redirect",
+                        t!("toolbar-tool-redirect"),
+                        act(Action::Redirect(id.clone())),
+                    )
+                }),
+                // A draft opens as itself.
+                Tool::EditAsNew => (m.folder != Folder::Drafts).then(|| {
+                    icon(
+                        "mobile-reader-edit-as-new",
+                        t!("toolbar-tool-edit-as-new"),
+                        act(Action::ReplyTo(
+                            id.clone(),
+                            super::super::compose::EDIT_AS_NEW,
+                        )),
+                    )
+                }),
+                Tool::AddToTasks => Some(icon(
+                    "mobile-reader-add-to-tasks",
+                    t!("toolbar-tool-add-to-tasks"),
+                    act(Action::Tasks(super::super::tasks::TaskAction::FromMail(
+                        id.clone(),
+                        None,
+                    ))),
+                )),
+                Tool::ToggleRead => Some(icon(
+                    "mobile-reader-read",
+                    t!("toolbar-tool-toggle-read"),
+                    act(Action::Read(id.clone())),
+                )),
+                Tool::Star => Some(icon(
+                    "mobile-reader-star",
+                    if starred {
+                        t!("reader-unstar")
+                    } else {
+                        t!("reader-star")
                     },
-                ),
-                cx,
-            )
-            .into_any_element(),
-        );
-        tools.push(
-            self.touch_icon(
-                "mobile-reader-more",
-                "ellipsis",
-                t!("mobile-reader-more"),
-                Rc::new(
-                    move |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
-                        // The message's own menu already marks it read or
-                        // unread; a second entry for that repeated it.
-                        let mut entries = this.mail_entries(&more_id);
-                        entries.push(Entry::Separator);
-                        entries.push(entry(
-                            t!("mobile-reader-message-details"),
-                            "info",
-                            Action::ToggleDetails,
-                        ));
-                        entries.push(entry(t!("ui-show-raw"), "code", Action::ShowOriginal));
-                        this.open_menu_here(entries, w, cx)
-                    },
-                ),
-                cx,
-            )
-            .into_any_element(),
-        );
+                    act(Action::Star(id.clone())),
+                )),
+                Tool::ShowOriginal => Some(icon(
+                    "mobile-reader-original",
+                    t!("ui-show-raw"),
+                    act(Action::ShowOriginal),
+                )),
+                Tool::More => Some(icon(
+                    "mobile-reader-more",
+                    t!("mobile-reader-more"),
+                    act(Action::Toolbar(ToolbarAction::More(more_id.clone()))),
+                )),
+                // A phone's bar spreads its buttons evenly; nor does it print
+                // or open windows.
+                Tool::Print | Tool::OpenWindow | Tool::Spacer | Tool::Separator | Tool::Unknown => {
+                    None
+                }
+            };
+            tools.extend(el);
+        }
         let body = self.reader_body(m, window, cx);
         div()
             .id("mobile-reader")

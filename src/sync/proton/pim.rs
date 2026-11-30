@@ -319,7 +319,7 @@ impl Session {
         let http = match HTTP.get() {
             Some(h) => h,
             None => {
-                let built = reqwest::blocking::Client::builder()
+                let built = crate::sync::proxy::http_client()
                     .timeout(std::time::Duration::from_secs(90))
                     .connect_timeout(std::time::Duration::from_secs(30))
                     .redirect(reqwest::redirect::Policy::none())

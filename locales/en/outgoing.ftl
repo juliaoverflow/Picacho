@@ -23,6 +23,9 @@ outgoing-forward-header =
 # Below the forwarded message's header, when it had copies
 outgoing-forward-cc = Cc: { $cc }
 
+# The text of mail a rule sent on with the original message attached
+outgoing-rule-attached = The original message is attached.
+
 # An invitation's subject. $event: the event's title
 outgoing-invitation = Invitation: { $event }
 
@@ -57,3 +60,7 @@ outgoing-receipt-subject = Subject: { $subject }
 outgoing-this-only-says-the-message-was = This only says the message was shown; it doesn't guarantee that it was read or understood.
 
 outgoing-cloud-shared-as-links = Files shared as links:
+
+# The text of a redirected message sent as an attachment, where the
+# account's service can't redirect mail as it is
+outgoing-redirect-attached = The redirected message is attached.

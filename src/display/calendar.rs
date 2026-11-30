@@ -356,7 +356,7 @@ impl MailApp {
                 .debug_selector(|| "invitation".into())
                 .mb_4()
                 .p_4()
-                .rounded(px(RADIUS_LG))
+                .rounded(px(radius_lg()))
                 .border_1()
                 .border_color(rgb(if e.cancelled { c.danger } else { c.border }))
                 .bg(rgb(c.raised))
@@ -1173,6 +1173,68 @@ impl MailApp {
                     Ok(t!("calendar-removed-the-attachment").into())
                 });
             }
+            Action::ImportCalendarFile(href) => {
+                let picker = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: Some(t!("calendar-import-prompt").into()),
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(paths))) = picker.await {
+                        let _ = this.update(cx, |this, cx| {
+                            this.calendar_run(cx, move |b| {
+                                let done = b.import_ics(&paths, href.as_deref())?;
+                                let read =
+                                    t!("calendar-imported-events", n = done.added + done.replaced);
+                                Ok(match done.first_error {
+                                    Some(e) if done.failed > 0 => crate::i18n::sentences(
+                                        &read,
+                                        &t!(
+                                            "calendar-imported-some-failed",
+                                            n = done.failed,
+                                            e = e
+                                        ),
+                                    ),
+                                    _ => read,
+                                })
+                            });
+                        });
+                    }
+                })
+                .detach();
+            }
+            Action::ExportCalendarFile(href) => {
+                let name = href
+                    .as_deref()
+                    .and_then(|h| {
+                        self.backend
+                            .calendar_list()
+                            .into_iter()
+                            .find(|c| c.href == h)
+                    })
+                    .map(|c| c.name)
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| t!("calendar-views-calendar").to_owned());
+                // Characters file systems refuse, out of the name.
+                let file: String = name
+                    .chars()
+                    .map(|ch| if r#"/\:*?"<>|"#.contains(ch) { '-' } else { ch })
+                    .collect();
+                let start = self.save_start();
+                let picker = cx.prompt_for_new_path(&start, Some(&format!("{}.ics", file.trim())));
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(path))) = picker.await {
+                        let _ = this.update(cx, |this, cx| {
+                            this.calendar_run(cx, move |b| {
+                                let n = b.export_ics(href.as_deref(), &path)?;
+                                Ok(t!("calendar-exported-events", n = n))
+                            });
+                        });
+                    }
+                })
+                .detach();
+            }
             Action::DeleteCalendar(href) => {
                 self.calendar_run(cx, move |b| {
                     b.delete_calendar(&href)?;
@@ -1781,7 +1843,7 @@ impl MailApp {
                 .into_any_element(),
         )
     }
-    fn organizer_account(&self, e: &Event) -> Option<Account> {
+    pub(super) fn organizer_account(&self, e: &Event) -> Option<Account> {
         match &e.organizer {
             Some(o) => self.accounts.iter().find(|a| {
                 a.email.eq_ignore_ascii_case(&o.email)
@@ -2784,16 +2846,33 @@ impl MailApp {
                 list = list.child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(
                             div()
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(120.))
                                 .truncate()
                                 .text_size(c.ts(13.))
                                 .child(cal.name.clone()),
                         )
+                        .child(self.button(
+                            format!("calendar-import-{}", cal.href),
+                            t!("calendar-import"),
+                            "",
+                            Action::ImportCalendarFile(Some(cal.href.clone())),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            format!("calendar-export-{}", cal.href),
+                            t!("calendar-export"),
+                            "",
+                            Action::ExportCalendarFile(Some(cal.href.clone())),
+                            false,
+                            cx,
+                        ))
                         .when(self.backend.shares_calendar(&cal.href), |d| {
                             d.child(self.button(
                                 format!("calendar-share-{}", cal.href),
@@ -2847,6 +2926,32 @@ impl MailApp {
                     left = format!("{:.0}", mb(left))
                 )
             });
+            server_rows = server_rows.row(
+                self.setting_row(
+                    t!("calendar-files"),
+                    t!("calendar-files-hint"),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(self.button(
+                            "calendar-import-file",
+                            t!("calendar-import"),
+                            "upload",
+                            Action::ImportCalendarFile(None),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            "calendar-export-all",
+                            t!("calendar-export-all"),
+                            "download",
+                            Action::ExportCalendarFile(None),
+                            false,
+                            cx,
+                        )),
+                ),
+            );
             server_rows = server_rows.row(self.setting(
                 t!("calendar-calendars"),
                 &{
@@ -2875,7 +2980,7 @@ impl MailApp {
                     .id("calendar-tasks")
                     .role(Role::List)
                     .aria_label(t!("calendar-tasks"))
-                    .rounded(px(RADIUS_LG))
+                    .rounded(px(radius_lg()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -2974,7 +3079,7 @@ impl MailApp {
                     .role(Role::Form)
                     .aria_label(t!("calendar-edit-task"))
                     .p_4()
-                    .rounded(px(RADIUS_LG))
+                    .rounded(px(radius_lg()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))

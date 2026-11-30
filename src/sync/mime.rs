@@ -3,6 +3,7 @@ use crate::manage::model::*;
 use anyhow::Result;
 use mailparse::MailHeaderMap;
 mod downgrade;
+pub(crate) mod strip;
 pub use downgrade::delivered_address;
 
 pub fn parse_message(
@@ -84,6 +85,12 @@ fn parse_message_with(
     let mut leaves = Vec::new();
     collect_marked_leaves(&p, false, &mut leaves);
     for (index, &(part, alternative)) in leaves.iter().enumerate() {
+        // A note left where an attachment was removed (Delete or Detach
+        // Attachment, here or in Thunderbird): neither an attachment nor
+        // the message's text.
+        if strip::is_removed(&part.ctype.mimetype) {
+            continue;
+        }
         // Parts with a Content-ID can be shown in the HTML (`cid:` images),
         // also when listed as attachments.
         if with_inline
@@ -241,9 +248,17 @@ fn parse_message_with(
     // Sent by a machine: told from someone answering (follow-up reminders).
     // Delivery and disposition reports (multipart/report) are too.
     mail.set_automatic(machine_sent(&header) || report);
+    // How urgent the sender marked it, for sorting by priority.
+    mail.set_priority(priority_of(&header));
     // A mailing list's identity and addresses (RFC 2919, RFC 2369).
     mail.set_list_id(crate::manage::list_headers::list_id(&header("List-Id")));
     mail.set_list_links(crate::manage::list_headers::links(header));
+    // The receiving server's spam filter's verdict: its first (topmost)
+    // headers, the ones the person's own server added.
+    mail.set_spam_report(crate::manage::junk::from_headers(&|name| {
+        use mailparse::MailHeaderMap;
+        p.headers.get_first_value(name)
+    }));
     Ok(mail)
 }
 /// Whether a message's headers say a machine sent it: Auto-Submitted other
@@ -257,6 +272,65 @@ pub(crate) fn machine_sent(header: &dyn Fn(&str) -> String) -> bool {
         || header("Precedence")
             .trim()
             .eq_ignore_ascii_case("auto_reply")
+}
+/// The header fields that say how urgent a message is, in the order
+/// they're believed: the first that says something readable decides.
+pub(crate) const PRIORITY_HEADERS: [&str; 5] = [
+    "X-Priority",
+    "Importance",
+    "Priority",
+    "X-MSMail-Priority",
+    "MT-Priority",
+];
+/// How urgent a message's headers say it is: X-Priority (1 and 2 high, 4
+/// and 5 low, as mail apps write it), Importance (RFC 2156: high, normal,
+/// low), Priority (RFC 2156: urgent, normal, non-urgent), X-MSMail-Priority
+/// (Outlook's words) or MT-Priority (RFC 6710: -9 to 9). Normal where none
+/// says, or none is readable.
+pub(crate) fn priority_of(header: &dyn Fn(&str) -> String) -> Priority {
+    PRIORITY_HEADERS
+        .iter()
+        .find_map(|name| priority_value(name, &header(name)))
+        .unwrap_or_default()
+}
+/// What one priority header's value says, if it is readable.
+fn priority_value(name: &str, value: &str) -> Option<Priority> {
+    // Only the start counts: "1 (Highest)", "high; comment". Bounded, so a
+    // huge header costs nothing.
+    let value: String = value
+        .trim()
+        .chars()
+        .take(32)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if value.is_empty() {
+        return None;
+    }
+    let word = value
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .find(|w| !w.is_empty())
+        .unwrap_or_default();
+    let by_word = |w: &str| match w {
+        "high" | "highest" | "urgent" => Some(Priority::High),
+        "low" | "lowest" | "non-urgent" => Some(Priority::Low),
+        "normal" | "medium" => Some(Priority::Normal),
+        _ => None,
+    };
+    match name.to_ascii_lowercase().as_str() {
+        "x-priority" => match word.as_bytes().first() {
+            Some(b'1' | b'2') => Some(Priority::High),
+            Some(b'3') => Some(Priority::Normal),
+            Some(b'4' | b'5') => Some(Priority::Low),
+            _ => by_word(word),
+        },
+        "mt-priority" => match word.parse::<i8>().ok()? {
+            n @ -9..=9 if n > 0 => Some(Priority::High),
+            n @ -9..=9 if n < 0 => Some(Priority::Low),
+            0 => Some(Priority::Normal),
+            _ => None,
+        },
+        _ => by_word(word),
+    }
 }
 /// Whether an Exchange message class (PR_MESSAGE_CLASS, EWS's ItemClass)
 /// is one a machine sends: an out-of-office or rule's automatic reply
@@ -847,6 +921,77 @@ fn entity(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::manage::model::{Mail, Priority};
+
+    fn priority(headers: &[(&str, &str)]) -> Priority {
+        priority_of(&|name: &str| {
+            headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| (*v).to_owned())
+                .unwrap_or_default()
+        })
+    }
+
+    #[test]
+    fn priority_is_read_from_each_header_mail_apps_write() {
+        assert_eq!(priority(&[]), Priority::Normal);
+        assert_eq!(priority(&[("X-Priority", "1 (Highest)")]), Priority::High);
+        assert_eq!(priority(&[("X-Priority", "2")]), Priority::High);
+        assert_eq!(priority(&[("X-Priority", "3 (Normal)")]), Priority::Normal);
+        assert_eq!(priority(&[("X-Priority", "5 (Lowest)")]), Priority::Low);
+        assert_eq!(priority(&[("X-Priority", "High")]), Priority::High);
+        assert_eq!(priority(&[("Importance", "high")]), Priority::High);
+        assert_eq!(priority(&[("Importance", " LOW ")]), Priority::Low);
+        assert_eq!(priority(&[("Priority", "urgent")]), Priority::High);
+        assert_eq!(priority(&[("Priority", "non-urgent")]), Priority::Low);
+        assert_eq!(priority(&[("X-MSMail-Priority", "Low")]), Priority::Low);
+        assert_eq!(priority(&[("MT-Priority", "4")]), Priority::High);
+        assert_eq!(priority(&[("MT-Priority", "-4")]), Priority::Low);
+        // Out of range or unreadable: as if not there.
+        assert_eq!(priority(&[("MT-Priority", "99")]), Priority::Normal);
+        assert_eq!(priority(&[("Importance", "whatever")]), Priority::Normal);
+        // The first readable header decides; an unreadable one is passed.
+        assert_eq!(
+            priority(&[("X-Priority", "3"), ("Importance", "high")]),
+            Priority::Normal
+        );
+        assert_eq!(
+            priority(&[("X-Priority", "?"), ("Importance", "high")]),
+            Priority::High
+        );
+        // A huge value costs no more than a short one.
+        let huge = format!("1{}", "x".repeat(1 << 20));
+        assert_eq!(priority(&[("X-Priority", &huge)]), Priority::High);
+    }
+
+    #[test]
+    fn a_parsed_message_keeps_its_priority_through_the_cache() -> anyhow::Result<()> {
+        let a = crate::manage::model::Account::new(crate::manage::model::Provider::Imap);
+        let raw = b"From: Ana <ana@example.com>\r\nSubject: Now\r\nX-Priority: 1 (Highest)\r\nImportance: High\r\n\r\nBody";
+        let m = parse_message(
+            raw,
+            &a,
+            "x:INBOX:1:1",
+            crate::manage::model::Folder::Inbox,
+            "INBOX",
+            1,
+        )?;
+        assert_eq!(m.priority(), Priority::High);
+        let json = serde_json::to_string(&m)?;
+        assert!(json.contains("\"priority\":\"high\""), "{json}");
+        let back: Mail = serde_json::from_str(&json)?;
+        assert_eq!(back.priority(), Priority::High);
+        // A normal one isn't written at all, and an unknown one reads as normal.
+        let plain = Mail::default();
+        assert!(!serde_json::to_string(&plain)?.contains("priority"));
+        let odd = json.replace("\"priority\":\"high\"", "\"priority\":{\"level\":9}");
+        let back: Mail = serde_json::from_str(&odd)?;
+        assert_eq!(back.priority(), Priority::Normal);
+        assert_eq!(back.id, m.id);
+        Ok(())
+    }
+
     /// RFC 8098 §2.1: Disposition-Notification-To may name several
     /// mailboxes; a receipt goes to each, once.
     #[test]

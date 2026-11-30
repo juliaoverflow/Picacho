@@ -49,6 +49,7 @@ impl MailApp {
                     action,
                     checked,
                     danger,
+                    swatch,
                 } => {
                     let action = action.clone();
                     let color = if *danger { c.danger } else { c.text };
@@ -83,6 +84,7 @@ impl MailApp {
                                         .into_any_element()
                                 }),
                         )
+                        .when_some(*swatch, |d, color| d.child(swatch_dot(color, 16., c)))
                         .child(div().flex_1().min_w_0().py_2().child(label.clone()))
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.menu = None;
@@ -112,7 +114,7 @@ impl MailApp {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .rounded(px(RADIUS_LG))
+                .rounded(px(radius_lg()))
                 .overflow_hidden()
                 .bg(rgb(c.raised));
             for (i, row) in rows.into_iter().enumerate() {
@@ -137,7 +139,7 @@ impl MailApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .bg(rgb(c.raised))
             .cursor_pointer()
             .text_size(px(17.))
@@ -208,7 +210,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(RADIUS_LG))
+                .rounded(px(radius_lg()))
                 .cursor_pointer()
                 .text_size(px(17.))
                 .text_color(rgb(color))
@@ -247,7 +249,7 @@ impl MailApp {
             .items_center()
             .gap_2()
             .p_4()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .border_2()
             .border_color(rgb(c.danger))
             .bg(rgb(c.bg))
@@ -280,7 +282,7 @@ impl MailApp {
                 .px_5()
                 .pt_6()
                 .pb_4()
-                .rounded(px(RADIUS_XL))
+                .rounded(px(radius_xl()))
                 .bg(rgb(c.raised))
                 .border_t_4()
                 .border_color(rgb(c.danger))
@@ -439,6 +441,7 @@ impl MailApp {
                 | Modal::Original
                 | Modal::Snooze(_)
                 | Modal::FollowUp(_)
+                | Modal::PrintPreview
         );
         let wide = Self::mobile_split(window);
         let max_h = f32::from(size.height) * SHEET_MAX;
@@ -447,7 +450,7 @@ impl MailApp {
             .max_h(px(max_h))
             .when(tall, |d| d.h(px(max_h)))
             .when(!wide, |d| {
-                d.rounded_t(px(RADIUS_XL)).rounded_b(px(0.)).border_b_0()
+                d.rounded_t(px(radius_xl())).rounded_b(px(0.)).border_b_0()
             })
             .border_l_0()
             .border_r_0()
@@ -468,7 +471,13 @@ impl MailApp {
         // unless it holds something typed (a sign-in, a label's name).
         let dismissable = !matches!(
             self.modal,
-            Some(Modal::Connect | Modal::Reconnect(_) | Modal::PassSignIn(_) | Modal::NewLabel(_))
+            Some(
+                Modal::Connect
+                    | Modal::Reconnect(_)
+                    | Modal::PassSignIn(_)
+                    | Modal::NewLabel(_)
+                    | Modal::Local(_)
+            )
         );
         div()
             .id("modal-backdrop")

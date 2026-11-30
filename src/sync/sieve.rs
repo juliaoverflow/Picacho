@@ -8,6 +8,14 @@
 //! is: where the server has `include`, Picacho's script runs it first;
 //! otherwise turning Picacho's on means turning that one off, which the
 //! settings say before saving.
+//!
+//! For what the rules can't say (variables, notifications, `spamtest`,
+//! extensions the server adds), Picacho's script can be written by hand
+//! instead (`Filters::raw`): its last line then marks it as such (last,
+//! so the lines the server's errors name are the editor's), and the rest
+//! is uploaded as written, after Picacho checks its grammar and the
+//! extensions it requires (`sieve_parse::check`) and the server checks
+//! the rest (CHECKSCRIPT).
 use crate::sync::{sasl, wire::Wire};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -18,6 +26,13 @@ pub const PORT: u16 = 4190;
 /// The script Picacho writes.
 pub const SCRIPT: &str = "picacho";
 const MARKER: &str = "# Picacho filters: ";
+/// The last line of Picacho's script when it was written by hand.
+const RAW_MARKER: &str = "# Picacho filters, written by hand";
+/// The longest script written by hand that Picacho uploads, in bytes:
+/// under the 1 MiB it reads back from a server (`Session::literal`), and
+/// past what servers usually allow (Dovecot's default is 1 MiB, Cyrus's
+/// 32 KiB), which they say themselves.
+pub const MAX_SCRIPT: usize = 512 * 1024;
 
 /// Which part of a message a rule looks at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +305,45 @@ pub struct Filters {
     /// doesn't turn it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include: Option<String>,
+    /// Picacho's script as written by hand, in place of the one `rules`,
+    /// `vacation` and `include` make (Settings → Filters → Script). Never
+    /// in the JSON line: such a script has none.
+    #[serde(skip)]
+    pub raw: Option<String>,
+}
+impl Filters {
+    /// Whether there's nothing for the server to run: no rules and no
+    /// vacation reply, or a script written by hand with no commands.
+    pub fn is_empty(&self) -> bool {
+        match &self.raw {
+            Some(text) => !has_commands(text) && super::sieve_parse::check(text, &[]).is_ok(),
+            None => self.rules.is_empty() && !self.vacation.on,
+        }
+    }
+}
+/// Whether a script has anything but comments and white space.
+fn has_commands(text: &str) -> bool {
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix('#') {
+            rest = after.split_once('\n').map_or("", |(_, r)| r);
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.split_once("*/").map_or("", |(_, r)| r);
+        } else {
+            return !rest.is_empty();
+        }
+    }
+}
+/// What the server said of a script it checked (CHECKSCRIPT,
+/// SieveScript/validate).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    /// Its warnings (RFC 5804 §1.3 WARNINGS), where it gave any.
+    pub warnings: Option<String>,
+    /// The server checked it; otherwise (a server from before RFC 5804)
+    /// only Picacho did.
+    pub by_server: bool,
 }
 /// What the server has, as read when Settings opens.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -312,6 +366,16 @@ pub struct State {
     /// filters, Microsoft 365's inbox rules made elsewhere with several
     /// tests or actions): left as they are when Picacho's are saved.
     pub kept_elsewhere: usize,
+    /// The server runs Sieve scripts (ManageSieve, JMAP for Sieve
+    /// Scripts), so Picacho's can be written by hand; Gmail's filters,
+    /// Microsoft 365's inbox rules and a lone vacation reply can't.
+    pub scripted: bool,
+    /// The other app's active script as it is, to start a script written
+    /// by hand from.
+    pub other_text: Option<String>,
+    /// What the server warned of when it saved the script (RFC 5804
+    /// WARNINGS), which saved it all the same.
+    pub warnings: Option<String>,
 }
 impl State {
     pub fn has(&self, extension: &str) -> bool {
@@ -349,6 +413,9 @@ fn string(text: &str) -> String {
 /// The Sieve script for `filters`, given the server's extensions and the
 /// addresses the vacation reply answers for.
 pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) -> Result<String> {
+    if let Some(text) = &filters.raw {
+        return raw_script(text, extensions);
+    }
     let has = |e: &str| extensions.iter().any(|x| x.eq_ignore_ascii_case(e));
     let mut require: Vec<&str> = Vec::new();
     let mut body = String::new();
@@ -496,6 +563,55 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
     }
     out.push_str(&body);
     Ok(out)
+}
+/// Picacho's script for `text`, written by hand: checked (its size, its
+/// grammar, the extensions it requires), marked as written by hand at
+/// its end, its lines ended as Sieve has them (CRLF, RFC 5228 §2.2).
+fn raw_script(text: &str, extensions: &[String]) -> Result<String> {
+    ensure!(
+        text.len() <= MAX_SCRIPT,
+        t!("sync-sieve-the-script-is-too-long", kb = MAX_SCRIPT / 1024)
+    );
+    // NUL and the other control characters but tab and line breaks have
+    // no place in a script (RFC 5228 §8.1's octet-not-crlf allows them
+    // only in strings and comments, and servers refuse them): refused
+    // here, where the line can be named. `lines` takes the CR of a CRLF
+    // off; a CR alone is refused too, as lines would count differently
+    // here and at the server.
+    if let Some((n, _)) = text
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.chars().any(|c| c.is_control() && c != '\t'))
+    {
+        return Err(
+            anyhow::anyhow!(t!("sync-sieve-the-script-has-a-control-character"))
+                .context(t!("sync-sieve-parse-line", line = n + 1)),
+        );
+    }
+    super::sieve_parse::check(text, extensions)?;
+    let body = text.replace("\r\n", "\n");
+    let mut out = String::with_capacity(body.len() + body.len() / 16 + RAW_MARKER.len() + 4);
+    for line in body.lines() {
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str(RAW_MARKER);
+    out.push_str("\r\n");
+    Ok(out)
+}
+/// The Sieve Picacho writes for `filters`' rules and vacation reply, to
+/// start a script written by hand from: `script`'s without the lines that
+/// mark it as Picacho's, its lines ended with `\n` as the editor has them.
+pub fn editable(filters: &Filters, extensions: &[String], addresses: &[String]) -> Result<String> {
+    if let Some(text) = &filters.raw {
+        return Ok(text.clone());
+    }
+    let text = script(filters, extensions, addresses)?;
+    let body = text
+        .split_inclusive("\r\n")
+        .filter(|line| !line.starts_with(MARKER) && !line.starts_with("# Made by Picacho."))
+        .collect::<String>();
+    Ok(body.replace("\r\n", "\n"))
 }
 /// One test of a rule, in Sieve, noting the extensions it needs.
 fn sieve_test(
@@ -669,6 +785,15 @@ fn sieve_action(
 
 /// The rules a script of Picacho's carries, if it is one.
 pub fn read_script(text: &str) -> Option<Filters> {
+    let body = text.trim_end_matches(['\r', '\n']);
+    if let Some(rest) = body.strip_suffix(RAW_MARKER)
+        && (rest.is_empty() || rest.ends_with('\n'))
+    {
+        return Some(Filters {
+            raw: Some(rest.replace("\r\n", "\n")),
+            ..Filters::default()
+        });
+    }
     let line = text.lines().next()?.strip_prefix(MARKER)?;
     serde_json::from_str(line.trim()).ok()
 }
@@ -933,7 +1058,12 @@ fn open(
     secret: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<(Secured, Opened)> {
-    let socket = crate::sync::transport::tcp(&endpoint.host, endpoint.port).with_context(|| {
+    let socket = crate::sync::transport::tcp(
+        crate::sync::proxy::Service::Sieve,
+        &endpoint.host,
+        endpoint.port,
+    )
+    .with_context(|| {
         t!(
             "sync-sieve-offers-no-filter-server-managesieve-on",
             host = endpoint.host,
@@ -963,15 +1093,20 @@ fn open(
         plain.reader.buffer().is_empty(),
         t!("sync-sieve-unexpected-data-from-the-filter-server")
     );
-    let stream = tls
-        .connect(&endpoint.host, plain.reader.into_inner())
-        .map_err(|e| {
-            anyhow::anyhow!(t!(
-                "sync-sieve-tls-with-s-filter-server-failed",
-                host = endpoint.host,
-                error = e.to_string()
-            ))
-        })?;
+    let stream = super::trust::connect(
+        tls,
+        &endpoint.host,
+        endpoint.port,
+        super::trust::Upgrade::Sieve,
+        plain.reader.into_inner(),
+    )
+    .map_err(|e| {
+        anyhow::anyhow!(t!(
+            "sync-sieve-tls-with-s-filter-server-failed",
+            host = endpoint.host,
+            error = e.to_string()
+        ))
+    })?;
     let binding = sasl::binding(&stream);
     let mut session = Session {
         reader: BufReader::new(stream),
@@ -1198,7 +1333,10 @@ pub fn load(endpoint: &Endpoint, secret: &str, tls: &native_tls::TlsConnector) -
         });
     let _ = session.command("LOGOUT");
     let mut state = loaded(extensions, &listed, own.as_deref());
-    state.other_rules = other.and_then(|text| super::sieve_parse::read(&text).ok());
+    state.other_rules = other
+        .as_deref()
+        .and_then(|text| super::sieve_parse::read(text).ok());
+    state.other_text = other;
     Ok(state)
 }
 
@@ -1207,6 +1345,7 @@ pub fn load(endpoint: &Endpoint, secret: &str, tls: &native_tls::TlsConnector) -
 pub fn loaded(extensions: Vec<String>, listed: &[(String, bool)], own: Option<&str>) -> State {
     let mut state = State {
         extensions,
+        scripted: true,
         ..State::default()
     };
     for (name, active) in listed {
@@ -1222,6 +1361,7 @@ pub fn loaded(extensions: Vec<String>, listed: &[(String, bool)], own: Option<&s
     // Another app's filters are on and Picacho's aren't: by default
     // Picacho's run them too, so saving doesn't silently turn them off.
     if !state.active
+        && state.filters.raw.is_none()
         && state.filters.include.is_none()
         && state.has("include")
         && let Some(other) = &state.other_active
@@ -1245,7 +1385,8 @@ pub fn save(
     let extensions = opened.extensions;
     let text = script(filters, &extensions, addresses)?;
     let listed = scripts(&mut session)?;
-    let empty = filters.rules.is_empty() && !filters.vacation.on;
+    let empty = filters.is_empty();
+    let mut warnings = None;
     if empty {
         if listed.iter().any(|(n, a)| n == SCRIPT && *a) {
             // Back to whichever script it included, else none.
@@ -1279,7 +1420,7 @@ pub fn save(
         if !check.ok && !check.text.to_ascii_lowercase().contains("unknown command") {
             bail!(t!(
                 "sync-sieve-the-filter-server-rejected-the-filters",
-                explain = check.explain()
+                explain = bounded(&check.explain())
             ));
         }
         // PUTSCRIPT replaces a script in one step (RFC 5804 §2.6), active
@@ -1297,7 +1438,7 @@ pub fn save(
             // The script was saved, with warnings (RFC 5804 §1.3): worth
             // knowing, not a failure.
             if put.is("WARNINGS") {
-                eprintln!("ManageSieve warnings: {}", put.text);
+                warnings = Some(bounded(&put.text));
             }
         }
         session.expect(&format!("SETACTIVE {}", string(SCRIPT)), "turn-on")?;
@@ -1314,7 +1455,51 @@ pub fn save(
         other_active: other,
         active: !empty,
         vacation_only: false,
+        scripted: true,
+        warnings,
         ..Default::default()
+    })
+}
+
+/// A server's text for the person to read: without control characters
+/// but line breaks, and not past 4 KiB.
+fn bounded(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(4096)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Has the server check Picacho's script for `filters` (CHECKSCRIPT, RFC
+/// 5804 §2.12) without saving it: for a script written by hand, the errors
+/// in it that only the server can tell (the arguments its extensions
+/// take…). A server from before RFC 5804 has no CHECKSCRIPT; Picacho's own
+/// check (`script`) is then all there is, which the result says.
+pub fn check(
+    endpoint: &Endpoint,
+    secret: &str,
+    tls: &native_tls::TlsConnector,
+    filters: &Filters,
+    addresses: &[String],
+) -> Result<Checked> {
+    let (mut session, opened) = open(endpoint, secret, tls)?;
+    let text = script(filters, &opened.extensions, addresses)?;
+    let (_, reply) = session.command(&format!("CHECKSCRIPT {{{}+}}\r\n{text}", text.len()))?;
+    let _ = session.command("LOGOUT");
+    if !reply.ok {
+        if reply.text.to_ascii_lowercase().contains("unknown command") {
+            return Ok(Checked::default());
+        }
+        bail!(t!(
+            "sync-sieve-the-filter-server-rejected-the-filters",
+            explain = bounded(&reply.explain())
+        ));
+    }
+    Ok(Checked {
+        warnings: reply.is("WARNINGS").then(|| bounded(&reply.text)),
+        by_server: true,
     })
 }
 
@@ -1380,6 +1565,129 @@ mod tests {
         assert!(text.contains("if anyof ("), "{text}");
         // Without `mime`, attachments can't be tested.
         assert!(script(&filters, &ext[..2], &[]).is_err());
+    }
+
+    /// A script written by hand goes up as written, its lines where they
+    /// were and marked at the end, and comes back the same.
+    #[test]
+    fn scripts_written_by_hand() {
+        let ext: Vec<String> = ["fileinto", "variables", "notify"]
+            .map(String::from)
+            .to_vec();
+        let text = "require [\"fileinto\", \"variables\"];\r\nset \"box\" \"Lists\";\nif header :matches \"list-id\" \"*<*>\" {\n  fileinto \"${box}\";\n}";
+        let filters = Filters {
+            raw: Some(text.into()),
+            // Ignored: the script is all there is.
+            include: Some("other".into()),
+            ..Filters::default()
+        };
+        let out = script(&filters, &ext, &[]).unwrap();
+        assert!(
+            out.starts_with("require [\"fileinto\", \"variables\"];\r\nset \"box\""),
+            "{out}"
+        );
+        assert!(
+            out.ends_with("}\r\n# Picacho filters, written by hand\r\n"),
+            "{out}"
+        );
+        assert!(!out.contains("include"));
+        assert!(
+            !out.replace("\r\n", "").contains('\n'),
+            "every line ends with CRLF"
+        );
+        let back = read_script(&out).unwrap();
+        let expected = format!("{}\n", text.replace("\r\n", "\n"));
+        assert_eq!(back.raw.as_deref(), Some(expected.as_str()));
+        assert!(back.rules.is_empty() && !back.is_empty());
+        // Read back and saved again: the same script.
+        assert_eq!(script(&back, &ext, &[]).unwrap(), out);
+
+        // What the server lacks, with the line it's on.
+        let lacking = Filters {
+            raw: Some("\n\nrequire \"spamtest\";".into()),
+            ..Filters::default()
+        };
+        let e = format!("{:#}", script(&lacking, &ext, &[]).unwrap_err());
+        assert!(e.starts_with("Line 3: ") && e.contains("spamtest"), "{e}");
+        // A server that didn't list its extensions: its own check decides.
+        assert!(script(&lacking, &[], &[]).is_ok());
+        // Control characters and the size.
+        for bad in [
+            "keep;\u{0}",
+            "keep;\u{1b}[2J",
+            "keep;\u{85}",
+            "keep;\rkeep;",
+        ] {
+            let f = Filters {
+                raw: Some(bad.into()),
+                ..Filters::default()
+            };
+            assert!(script(&f, &ext, &[]).is_err(), "{bad:?}");
+        }
+        let long = Filters {
+            raw: Some(format!("# {}\nkeep;", "x".repeat(MAX_SCRIPT))),
+            ..Filters::default()
+        };
+        assert!(script(&long, &ext, &[]).is_err());
+        // Tabs are fine.
+        let tabbed = Filters {
+            raw: Some("if true {\n\tkeep;\n}".into()),
+            ..Filters::default()
+        };
+        assert!(script(&tabbed, &ext, &[]).is_ok());
+    }
+
+    #[test]
+    fn scripts_with_only_comments_are_empty() {
+        let raw = |t: &str| Filters {
+            raw: Some(t.into()),
+            ..Filters::default()
+        };
+        assert!(raw("").is_empty());
+        assert!(raw("  # one\n/* two\n three */\n\t\n").is_empty());
+        assert!(!raw("# one\nkeep;").is_empty());
+        // Not a script at all: not empty, so saving says what's wrong
+        // rather than turning the filters off.
+        assert!(!raw("/* open").is_empty());
+        assert!(Filters::default().is_empty());
+    }
+
+    /// The editor starts from the Sieve the rules make, without Picacho's
+    /// marking lines; read back, it's the same rules.
+    #[test]
+    fn rules_become_an_editable_script() {
+        let ext: Vec<String> = ["fileinto", "vacation"].map(String::from).to_vec();
+        let filters = Filters {
+            rules: vec![Rule {
+                field: Field::Subject,
+                value: "invoice".into(),
+                act: Act::Folder("Bills".into()),
+                stop: true,
+                ..Rule::default()
+            }],
+            ..Filters::default()
+        };
+        let text = editable(&filters, &ext, &[]).unwrap();
+        assert!(!text.contains('\r') && !text.contains("Picacho"), "{text}");
+        assert!(text.starts_with("require [\"fileinto\"];\n"), "{text}");
+        let read = super::super::sieve_parse::read(&text).unwrap();
+        assert_eq!(read.left_out, 0);
+        assert_eq!(read.filters.rules, filters.rules);
+        // A script already written by hand is itself.
+        let raw = Filters {
+            raw: Some("keep;\n".into()),
+            ..Filters::default()
+        };
+        assert_eq!(editable(&raw, &ext, &[]).unwrap(), "keep;\n");
+        // Structured scripts still read as rules.
+        let out = script(&filters, &ext, &[]).unwrap();
+        assert_eq!(read_script(&out), Some(filters));
+    }
+
+    #[test]
+    fn server_text_is_bounded() {
+        assert_eq!(bounded(" a\u{1b}[31m\nb\r "), "a[31m\nb");
+        assert_eq!(bounded(&"x".repeat(10_000)).len(), 4096);
     }
 
     /// A script name with a line break can't end a command and start another.
@@ -1455,6 +1763,7 @@ mod tests {
                 ..Default::default()
             },
             include: None,
+            raw: None,
         };
         let ext: Vec<String> = ["fileinto", "vacation", "imap4flags", "date", "relational"]
             .iter()

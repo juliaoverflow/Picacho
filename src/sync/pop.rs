@@ -572,9 +572,19 @@ pub(crate) fn header_identity(header: &[u8]) -> String {
 /// in the clear and upgrades with STLS (RFC 2595) before anything else: a
 /// server that doesn't offer or refuses it is left without signing in.
 fn pop_connect(a: &Account, tls: &native_tls::TlsConnector) -> Result<native_tls::TlsStream<Wire>> {
-    let tcp = tcp(&a.incoming_host, a.incoming_port)?;
+    let tcp = tcp(
+        super::proxy::Service::Pop,
+        &a.incoming_host,
+        a.incoming_port,
+    )?;
     if !a.incoming_starttls {
-        return Ok(tls.connect(&a.incoming_host, tcp)?);
+        return Ok(super::trust::connect(
+            tls,
+            &a.incoming_host,
+            a.incoming_port,
+            super::trust::Upgrade::None,
+            tcp,
+        )?);
     }
     let mut plain = PopSession::new(tcp)?;
     let caps = plain.capabilities()?;
@@ -596,7 +606,14 @@ fn pop_connect(a: &Account, tls: &native_tls::TlsConnector) -> Result<native_tls
         t!("sync-pop-unexpected-data-from-the-pop3-server")
     );
     let socket = plain.reader.into_inner();
-    tls.connect(&a.incoming_host, socket).map_err(|e| {
+    super::trust::connect(
+        tls,
+        &a.incoming_host,
+        a.incoming_port,
+        super::trust::Upgrade::Pop,
+        socket,
+    )
+    .map_err(|e| {
         anyhow::anyhow!(t!(
             "sync-pop-pop3-tls-handshake-failed",
             error = e.to_string()

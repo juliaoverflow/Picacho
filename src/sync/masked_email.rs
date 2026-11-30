@@ -50,7 +50,7 @@ impl Token {
             t!("masked-email-the-token-has-a-space")
         );
         let session_url = session_url_of(session_url)?;
-        let http = reqwest::blocking::Client::builder()
+        let http = crate::sync::proxy::http_client()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())

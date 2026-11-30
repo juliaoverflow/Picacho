@@ -263,6 +263,7 @@ fn vacation_state(reply: &jmap::VacationResponse) -> sieve::State {
                 ..Default::default()
             },
             include: None,
+            raw: None,
         },
         // What the settings offer for it: the reply, between two dates.
         extensions: vec!["vacation".into(), "date".into(), "relational".into()],
@@ -583,6 +584,9 @@ impl Backend {
                 if let Some(auto) = e.auto_submitted.as_deref().map(str::trim) {
                     m.set_automatic(!auto.is_empty() && !auto.eq_ignore_ascii_case("no"));
                 }
+                m.set_priority(crate::sync::mime::priority_of(&|name| {
+                    e.priority_header(name)
+                }));
                 let references = e.references.as_ref().or(e.in_reply_to.as_ref());
                 if let Some(refs) = references {
                     m.set_references(
@@ -603,6 +607,9 @@ impl Backend {
                 if let Some(to) = e.delivered_to.as_deref() {
                     m.set_delivered_to(crate::sync::mime::delivered_address(to));
                 }
+                m.set_spam_report(crate::manage::junk::from_headers(&|name| {
+                    e.spam_header(name)
+                }));
                 m
             }
         };
@@ -931,6 +938,8 @@ impl Backend {
                 .attachments
                 .into_iter()
                 .enumerate()
+                // Notes left where attachments were removed aren't ones.
+                .filter(|(_, (_, _, _, mime))| !crate::sync::mime::strip::is_removed(mime))
                 .map(|(i, (blob, name, size, mime))| Attachment {
                     name,
                     size,
@@ -1128,7 +1137,8 @@ impl Backend {
         query: &str,
         limit: usize,
     ) -> Result<ServerResults> {
-        let search = crate::manage::search::Search::parse(query);
+        let search =
+            crate::manage::search::Search::parse(query).with_accounts(std::slice::from_ref(a));
         self.with_jmap(a, |s| {
             let places = self.jmap_places(a, s, false)?;
             let mut conditions = vec![filter_for(&places, mailbox, 0, 0)?];
@@ -1167,6 +1177,12 @@ impl Backend {
                     }
                 }
             }
+            // What JMAP can't be asked (a folder, an account, a thread) is
+            // checked here.
+            let before = out.mails.len();
+            out.mails
+                .retain(|m| search.keeps(m, crate::manage::search::Dialect::Jmap));
+            out.total = out.total.saturating_sub(before - out.mails.len());
             out.mails.sort_by(Mail::newest_first);
             Ok(out)
         })
@@ -2153,12 +2169,16 @@ impl Backend {
             };
             let extensions = s.sieve_extensions().unwrap_or_default().to_vec();
             let mut state = sieve::loaded(extensions, &listed, own.as_deref());
-            // The other app's active script, to offer its rules.
-            state.other_rules = scripts
+            // The other app's active script, to offer its rules, and its
+            // text, to start a script written by hand from.
+            let other = scripts
                 .iter()
                 .find(|x| x.is_active && x.name.as_deref() != Some(sieve::SCRIPT))
-                .and_then(|x| s.sieve_text(x).ok())
-                .and_then(|text| crate::sync::sieve_parse::read(&text).ok());
+                .and_then(|x| s.sieve_text(x).ok());
+            state.other_rules = other
+                .as_deref()
+                .and_then(|text| crate::sync::sieve_parse::read(text).ok());
+            state.other_text = other;
             Ok(state)
         })
     }
@@ -2174,7 +2194,7 @@ impl Backend {
         self.with_jmap(a, |s| {
             if s.sieve_extensions().is_none() && s.has_vacation() {
                 ensure!(
-                    filters.rules.is_empty(),
+                    filters.rules.is_empty() && filters.raw.is_none(),
                     t!("manage-jmap-this-jmap-server-has-no-server")
                 );
                 let reply = vacation_response(&filters.vacation);
@@ -2191,7 +2211,7 @@ impl Backend {
             let own = scripts
                 .iter()
                 .find(|x| x.name.as_deref() == Some(sieve::SCRIPT));
-            let empty = filters.rules.is_empty() && !filters.vacation.on;
+            let empty = filters.is_empty();
             if empty {
                 if own.is_some_and(|x| x.is_active) {
                     let back = filters.include.as_deref().and_then(|name| {
@@ -2218,7 +2238,30 @@ impl Backend {
                 other_active: other,
                 active: !empty,
                 vacation_only: false,
+                scripted: true,
                 ..Default::default()
+            })
+        })
+    }
+    /// Has the server check Picacho's script for `filters` without saving
+    /// it (SieveScript/validate, RFC 9661 §2.4).
+    pub(super) fn check_filters_jmap(
+        &self,
+        a: &Account,
+        filters: &sieve::Filters,
+        addresses: &[String],
+    ) -> Result<sieve::Checked> {
+        self.with_jmap(a, |s| {
+            let extensions = s
+                .sieve_extensions()
+                .with_context(|| t!("manage-jmap-this-jmap-server-doesnt-offer-server"))?
+                .to_vec();
+            let text = sieve::script(filters, &extensions, addresses)?;
+            let blob = s.sieve_upload(&text)?;
+            s.sieve_validate(&blob)?;
+            Ok(sieve::Checked {
+                warnings: None,
+                by_server: true,
             })
         })
     }

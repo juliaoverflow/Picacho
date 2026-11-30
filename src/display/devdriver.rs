@@ -148,12 +148,17 @@ fn run(
                 Some("reply") => Action::Reply(false),
                 Some("replyall") => Action::Reply(true),
                 Some("forward") => Action::Forward,
+                Some("editasnew") => match this.selected.clone() {
+                    Some(id) => Action::ReplyTo(id, super::compose::EDIT_AS_NEW),
+                    None => return,
+                },
                 Some("composing") => Action::SettingsPage(Page::Composing),
                 Some("forwarding") => Action::SettingsPage(Page::Forwarding),
                 Some("contacts") => Action::SettingsPage(Page::Contacts),
                 Some("calendar") => Action::SettingsPage(Page::Calendar),
                 Some("encryption") => Action::SettingsPage(Page::Encryption),
                 Some("privacy") => Action::SettingsPage(Page::Privacy),
+                Some("network") => Action::SettingsPage(Page::Network),
                 Some("fwdopen") => match this.forwarding.first() {
                     Some(f) => Action::ToggleForwarding(f.id.clone()),
                     None => return,

@@ -941,6 +941,53 @@ fn delivery_report_options_reach_the_envelope() -> Result<()> {
     Ok(())
 }
 
+/// A message's own receipt choices win over its account's: asked for
+/// with the account's off, and not asked for with it on. Its custom
+/// headers go with it.
+#[test]
+fn each_message_chooses_its_receipts_and_headers() -> Result<()> {
+    use crate::manage::custom_headers::CustomHeader;
+    for (account_on, chosen) in [(false, true), (true, false)] {
+        let fixture =
+            SmtpFixture::start("250-fixture\r\n250-DSN\r\n250 AUTH PLAIN\r\n", no_script())?;
+        let (b, mut a, path) = smtp_account(&fixture)?;
+        a.delivery_receipts = account_on;
+        a.read_receipts = account_on;
+        let d = Draft {
+            id: "own".into(),
+            account: a.id.clone(),
+            to: "ana@example.com".into(),
+            subject: "Report".into(),
+            body: "Hi".into(),
+            read_receipt: Some(chosen),
+            delivery_receipt: Some(chosen),
+            headers: vec![CustomHeader {
+                name: "X-Ticket".into(),
+                value: "T-42".into(),
+            }],
+            ..Draft::default()
+        };
+        b.store.save_draft(&d)?;
+        b.send(&a, &d)?;
+        let seen = fixture.finish();
+        let t = &seen.transactions[0];
+        assert_eq!(t.mail.contains(" RET=HDRS ENVID=own"), chosen, "{}", t.mail);
+        assert_eq!(t.rcpt[0].contains("NOTIFY="), chosen, "{:?}", t.rcpt);
+        let headers = t.headers();
+        assert_eq!(
+            headers.contains("Disposition-Notification-To:"),
+            chosen,
+            "{headers}"
+        );
+        assert!(headers.contains("X-Ticket: T-42"), "{headers}");
+        // Picacho's own notes on the draft stay out of what's sent.
+        assert!(!headers.contains("X-Picacho-Options"), "{headers}");
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+    }
+    Ok(())
+}
+
 /// A delivery report kept here reads as one; other mail doesn't.
 #[test]
 fn downloaded_delivery_reports_are_read() -> Result<()> {
@@ -1120,6 +1167,59 @@ fn html_drafts_keep_their_formatting_and_pictures_through_drafts() -> Result<()>
     Ok(())
 }
 
+/// A draft whose HTML was written by hand, with receipts and headers of
+/// its own, saved to the server's Drafts folder and read back: its HTML
+/// as written (style sheet and picture by `file:`), its choices and its
+/// headers come back; headers the server added aren't taken for its own.
+#[test]
+fn hand_written_drafts_and_their_options_come_back_from_drafts() -> Result<()> {
+    use crate::manage::custom_headers::CustomHeader;
+    let (b, a, path) = backend(&[])?;
+    let picture = b.save_pasted("src-rt", "cat.png", b"\x89PNG-cat")?;
+    let html = "<style>.x{color:red}</style><table><tr><td class=\"x\">Hi</td></tr></table><img src=\"file:cat.png\" alt=\"cat\">";
+    let d = Draft {
+        id: "src-rt".into(),
+        account: a.id.clone(),
+        to: "ana@example.com".into(),
+        subject: "Look".into(),
+        body: "Hi".into(),
+        html: html.into(),
+        html_source: true,
+        formatted: true,
+        attachments: vec![picture],
+        read_receipt: Some(true),
+        delivery_receipt: Some(false),
+        headers: vec![CustomHeader {
+            name: "X-Ticket".into(),
+            value: "Café 42".into(),
+        }],
+        ..Draft::default()
+    };
+    let uploaded = b.draft_upload(&a, &d)?.context("uploaded")?;
+    // A header the server's copy picked up on the way.
+    let uploaded = [b"X-Spam-Score: 0\r\n".as_slice(), &uploaded].concat();
+    let back = b.draft_from(&a, "src-rt-back", &uploaded)?;
+    assert!(back.formatted && back.html_source);
+    assert!(
+        back.html.contains("<style>.x{color:red}</style>"),
+        "{}",
+        back.html
+    );
+    assert!(
+        back.html.contains("<td class=\"x\">Hi</td>"),
+        "{}",
+        back.html
+    );
+    assert!(back.html.contains("src=\"file:cat.png\""), "{}", back.html);
+    assert!(back.body.starts_with("Hi"), "{}", back.body);
+    assert_eq!(back.read_receipt, Some(true));
+    assert_eq!(back.delivery_receipt, Some(false));
+    assert_eq!(back.headers, d.headers);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// What `smtp::flowed` makes of text, read back as mailparse gives it.
 fn flowed_plain(text: &str) -> String {
     crate::sync::smtp::flowed(text).replace("\r\n", "\n")
@@ -1153,6 +1253,81 @@ fn other_apps_html_drafts_open_with_their_formatting() -> Result<()> {
     assert_eq!(d.attachments.len(), 1);
     assert_eq!(std::fs::read(&d.attachments[0])?, b"\x89PNG\r\n");
     assert!(d.body.starts_with("Hello there"), "{}", d.body);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Edit as New of mail someone sent: a new draft with its recipients,
+/// subject, formatting, attachment and picture (as the draft's files), in
+/// no thread. What only Picacho's own drafts carry is never taken from it:
+/// a stranger's headers can't choose receipts, custom headers or the
+/// hand-written HTML mode (which keeps scripts' neighbours, style sheets).
+#[test]
+fn mail_opens_as_a_new_draft_with_only_what_it_shows() -> Result<()> {
+    let (b, a, path) = backend(&[])?;
+    let raw = b"From: Rae <rae@example.org>\r\nTo: QA <qa@example.com>, ana@example.com\r\nCc: bo@example.com\r\nSubject: Quarterly plan\r\nMessage-ID: <plan@example.org>\r\nIn-Reply-To: <earlier@example.org>\r\nReferences: <first@example.org> <earlier@example.org>\r\nReply-To: elsewhere@example.net\r\nX-Picacho-Format: html-source\r\nX-Picacho-Options: read-receipt=yes; delivery-receipt=yes; headers=X-Tracker\r\nX-Tracker: 1\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><head><style>p{color:red}</style></head><body><p>The <b>plan</b></p><img src=\"cid:chart@example.org\"><script>alert(1)</script></body></html>\r\n--r\r\nContent-Type: image/png\r\nContent-ID: <chart@example.org>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n--r--\r\n--m\r\nContent-Type: text/plain; name=\"plan.txt\"\r\nContent-Disposition: attachment; filename=\"plan.txt\"\r\n\r\nStep one.\r\n--m--\r\n";
+    let m = parse_message(raw, &a, "plan", Folder::Inbox, "INBOX", 1)?;
+    b.store.save_messages(std::slice::from_ref(&m))?;
+    b.store.save_raw("plan", raw)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let d = b.draft_as_new(&a, &m, &id)?;
+    assert_eq!(d.id, id);
+    assert_eq!(d.account, a.id);
+    assert_eq!(d.subject, "Quarterly plan");
+    assert!(d.to.contains("qa@example.com") && d.to.contains("ana@example.com"));
+    assert_eq!(d.cc, "bo@example.com");
+    // A new message: in no thread, marking nothing once sent.
+    assert!(d.reply_id.is_empty() && d.references.is_empty());
+    assert!(d.original.is_empty() && !d.forwarding);
+    assert!(d.remote.is_none() && d.send_at.is_none());
+    // Picacho's own draft headers, from a stranger, aren't read.
+    assert!(!d.html_source);
+    assert_eq!(d.read_receipt, None);
+    assert_eq!(d.delivery_receipt, None);
+    assert!(d.headers.is_empty());
+    assert!(d.formatted);
+    assert!(d.html.contains("<b>plan</b>"), "{}", d.html);
+    assert!(
+        !d.html.contains("script") && !d.html.contains("alert"),
+        "{}",
+        d.html
+    );
+    assert!(d.html.contains("src=\"file:image-1.png\""), "{}", d.html);
+    assert!(d.body.contains("The plan"), "{}", d.body);
+    let names: Vec<String> = d
+        .attachments
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["plan.txt", "image-1.png"]);
+    assert_eq!(
+        crate::manage::sealed_files::read(&d.attachments[0])?,
+        b"Step one."
+    );
+    // Its files are the new draft's own.
+    assert!(
+        d.attachments
+            .iter()
+            .all(|p| p.starts_with(b.draft_files(&id)))
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Mail that can't be decrypted here isn't opened as a new draft (it would
+/// be nothing but its encrypted part), and leaves no files behind.
+#[test]
+fn undecryptable_mail_doesnt_open_as_a_new_draft() -> Result<()> {
+    let (b, a, path) = backend(&[])?;
+    let raw = b"From: rae@example.org\r\nTo: qa@example.com\r\nSubject: Secret\r\nMIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=e\r\n\r\n--e\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n--e\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n-----BEGIN PGP MESSAGE-----\r\n\r\nhQEMA0000000000000\r\n-----END PGP MESSAGE-----\r\n--e--\r\n";
+    let m = parse_message(raw, &a, "secret", Folder::Inbox, "INBOX", 2)?;
+    b.store.save_messages(std::slice::from_ref(&m))?;
+    b.store.save_raw("secret", raw)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    assert!(b.draft_as_new(&a, &m, &id).is_err());
+    assert!(!b.draft_files(&id).exists());
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

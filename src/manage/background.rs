@@ -255,6 +255,11 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
     // Hide mail outside Picacho, as set now: this process (a phone's
     // background check) may have shown no window that loaded it.
     super::applock::load_hiding(store);
+    super::sounds::load(store);
+    // Connections through the proxy as set now, with the certificates
+    // trusted now.
+    crate::sync::proxy::load(store);
+    crate::sync::trust::load(store);
     let accounts = store.accounts().unwrap_or_default();
     // Unread inbox mail already in the cache was seen in the window (or
     // announced) before; only what arrives now is new.
@@ -282,6 +287,7 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
         return false;
     }
     remind_follow_ups(&shared, &accounts, &mut later, &mut codes, announce);
+    upkeep(&shared);
     let mut all = later.sends.is_empty() && later.wakes.is_empty();
     let mut checked = false;
     for a in &accounts {
@@ -330,15 +336,25 @@ fn arrived(
     if shared.stopped() {
         return;
     }
-    // What the rules file away or mark read isn't announced.
+    // What the junk filter moves to Spam, and what the rules file away or
+    // mark read, isn't announced.
     let org = super::organize::Organizing::load(store);
-    if !fresh.is_empty() && org.applies_to_arrivals() {
+    let filtering = super::junk::JunkSettings::load(store).applies(&a.id);
+    if !fresh.is_empty() && (org.applies_to_arrivals() || filtering) {
         let arrived: Vec<Mail> = fresh.iter().map(|m| (*m).clone()).collect();
-        if let Err(e) = super::organize::apply_to_arrivals(backend, a, &arrived) {
+        let junk = if filtering {
+            super::junk::verdicts(backend, a, &arrived)
+        } else {
+            Default::default()
+        };
+        if let Err(e) = super::organize::apply_to_arrivals(backend, a, &arrived, &junk) {
             eprintln!("Picacho: a rule couldn't be applied to {}: {e:#}", a.email);
         }
-        let facts = super::organize::BackendFacts::new(backend, &org, std::slice::from_ref(a));
-        facts.with(|facts| fresh.retain(|m| !org.silenced_with(m, facts)));
+        fresh.retain(|m| !junk.contains(&m.id));
+        if org.applies_to_arrivals() {
+            let facts = super::organize::BackendFacts::new(backend, &org, std::slice::from_ref(a));
+            facts.with(|facts| fresh.retain(|m| !org.silenced_with(m, facts)));
+        }
     }
     if !a.sync.notify || (pushed && a.pushes_new_mail()) || shared.stopped() || fresh.is_empty() {
         return;
@@ -352,7 +368,12 @@ fn arrived(
         && super::local_ai::categories_enabled(store))
     .then(|| super::local_ai::category_ai(store).ok())
     .flatten();
-    fresh.retain(|m| gate.announces(m, || super::categories::Content::of_with(m, ai.as_ref())));
+    // Watched conversations' mail is announced as a VIP's is.
+    fresh.retain(|m| {
+        gate.announces_with(m, org.forces(m), || {
+            super::categories::Content::of_with(m, ai.as_ref())
+        })
+    });
     if let Some(latest) = fresh.iter().max_by_key(|m| m.date) {
         // The preview gives the model the message's context, as the window
         // has; only the subject is shown.
@@ -402,6 +423,10 @@ fn run(shared: &Shared, wake: mpsc::Sender<Wake>, woken: mpsc::Receiver<Wake>, a
         // no window that would have loaded it, and Settings may change it
         // in another process meanwhile.
         super::applock::load_hiding(store);
+        // The notification sounds too, and the proxy (Settings → Network).
+        super::sounds::load(store);
+        crate::sync::proxy::load(store);
+        crate::sync::trust::load(store);
         let accounts = store.accounts().unwrap_or_default();
         let present = |id: &String| accounts.iter().any(|a| &a.id == id);
         known.retain(|id, _| present(id));
@@ -430,6 +455,7 @@ fn run(shared: &Shared, wake: mpsc::Sender<Wake>, woken: mpsc::Receiver<Wake>, a
             return;
         }
         remind_follow_ups(shared, &accounts, &mut later, &mut codes, &announce);
+        upkeep(shared);
         // Accounts with mail back from snooze are checked now, so it lists.
         pushed.extend(later.returning.keys().cloned());
         let now = Instant::now();
@@ -521,6 +547,31 @@ struct Later {
 /// How often the monitor looks for replies to what's waited on even when
 /// nothing changed here: another process (the window's) may have synced.
 const REPLIES_AGAIN: Duration = Duration::from_secs(10 * 60);
+
+/// Settings shared with the other computers (`settings_sync`), Maildir
+/// storage's housekeeping (`maildir`), Local Folders' files following the
+/// database's encryption (`local_folders`) and folder cleanup rules
+/// (`retention`): each does nothing unless turned on, and none holds up
+/// the check for long.
+fn upkeep(shared: &Shared) {
+    let backend = &shared.backend;
+    if let Err(e) = backend.sync_settings(false) {
+        eprintln!("Picacho: couldn't share settings: {e:#}");
+    }
+    if let Err(e) = backend.store.maildir_upkeep(20, &|| shared.stopped()) {
+        eprintln!("Picacho: Maildir storage: {e:#}");
+    }
+    // Local Folders' files follow the database's encryption.
+    if let Err(e) = backend.local_upkeep(200, &|| shared.stopped()) {
+        eprintln!("Picacho: Local Folders: {e:#}");
+    }
+    // One folder cleanup rule that's due, a batch of its mail at most.
+    if let Some(ran) = super::backend::retention::upkeep(backend, &|| shared.stopped())
+        && let Err(e) = ran.result
+    {
+        eprintln!("Picacho: a folder cleanup rule couldn't run: {e}");
+    }
+}
 
 /// Reminds about sent messages waited on that got no reply by their time,
 /// and stops waiting on those answered (`MailApp::check_follow_ups`). Only

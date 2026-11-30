@@ -17,7 +17,7 @@ use std::{
 
 fn mouse(x: f32, y: f32, pressed: bool) -> BlitzPointerEvent {
     BlitzPointerEvent {
-        id: BlitzPointerId::Mouse,
+        id: BlitzPointerId::MOUSE,
         is_primary: true,
         coords: PointerCoords {
             page_x: x,

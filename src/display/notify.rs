@@ -129,7 +129,11 @@ pub(crate) fn window_listening() -> bool {
 fn in_background(target: Target, action: &str) {
     // A button of a notification shown before the lock went on (or mail
     // was hidden) just opens Picacho, behind its lock.
-    let action = if crate::manage::applock::quick_actions() { action } else { "default" };
+    let action = if crate::manage::applock::quick_actions() {
+        action
+    } else {
+        "default"
+    };
     let background = BACKGROUND.lock().unwrap_or_else(|e| e.into_inner());
     let Some(b) = background.as_ref() else {
         // Nothing yet to act with: kept for the window, or for
@@ -604,6 +608,10 @@ fn show_with(
     } else {
         Vec::new()
     };
+    // Its account's sound, or the default one (Settings → Inbox Control);
+    // phones leave sounds to the system's settings for the app.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let sound = crate::manage::sounds::for_account(target.as_ref().map(|t| t.account.as_str()));
     // Android's buttons each carry their own target: Reply opens the app
     // with it, the others reach the service (`Native.quick`).
     #[cfg(target_os = "android")]
@@ -683,6 +691,9 @@ fn show_with(
             });
         }
         let mut note = notify_rust::Notification::new();
+        sound_of(&mut note, &sound);
+        // Picacho's own sounds play as the notification shows, silently.
+        crate::manage::sounds::play(&sound, false);
         // The icon installed with the desktop entry; see `desktop`.
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         note.icon(super::desktop::APP_ID);
@@ -765,6 +776,39 @@ fn show_with(
         )))]
         let _ = (shown, target);
     });
+}
+
+/// Gives `note` the sound chosen: the system's own (as each system names
+/// it), or none, also where Picacho plays its own (`sounds::play`).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn sound_of(note: &mut notify_rust::Notification, sound: &crate::manage::sounds::Sound) {
+    use crate::manage::sounds::Sound;
+    let system = *sound == Sound::System;
+    // The freedesktop sound theme's for new mail; servers without sounds
+    // pass over it. Otherwise asked to keep quiet.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if system {
+        note.sound_name("message-new-email");
+    } else {
+        note.hint(notify_rust::Hint::SuppressSound(true));
+    }
+    #[cfg(target_os = "macos")]
+    if system {
+        note.sound_name("NSUserNotificationDefaultSoundName");
+    }
+    // A toast without a sound named is silent; "Default" is the system's
+    // notification sound.
+    #[cfg(windows)]
+    if system {
+        note.sound_name("Default");
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos",
+        windows
+    )))]
+    let _ = (note, system);
 }
 
 /// A place among the notifications waiting for a click (see `show`).

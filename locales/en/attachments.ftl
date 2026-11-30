@@ -79,6 +79,29 @@ attachments-saving-short = Saving…
 
 attachments-save-here = Save Here
 
+# Removes the selected attachments from their messages, on the server too,
+# to free room.
+attachments-delete-picked = Delete from Messages…
+
+attachments-deleting-short = Deleting…
+
+attachments-delete-picked-title = { $count ->
+        [one] Delete { $shown } attachment from its message?
+       *[other] Delete { $shown } attachments from their messages?
+    }
+
+attachments-delete-picked-body = { $count ->
+        [one] { $size } will be removed for good from { $shown } message, on the server too, leaving a short note in place of each attachment. This can't be undone, so save anything you want to keep first.
+       *[other] { $size } will be removed for good from { $shown } messages, on the server too, leaving a short note in place of each attachment. This can't be undone, so save anything you want to keep first.
+    }
+
+attachments-delete-picked-button = Delete
+
+attachments-deleted-some = { $count ->
+        [one] { $shown } message's attachments couldn't be deleted. “{ $subject }”: { $e }
+       *[other] { $shown } messages' attachments couldn't be deleted. “{ $subject }”: { $e }
+    }
+
 attachments-saving = { $count ->
         [one] Saving { $shown } attachment…
        *[other] Saving { $shown } attachments…

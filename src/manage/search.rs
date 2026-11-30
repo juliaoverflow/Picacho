@@ -1,5 +1,5 @@
 //! The message list's search: words and `field:value` terms, all of which a
-//! message must match.
+//! message must match unless `OR` says otherwise.
 //!
 //! - `from:ana` — the sender's name or address.
 //! - `reply-to:list@example.com` — where replies go (`replyto:` too).
@@ -20,17 +20,52 @@
 //!   (`primary`, `transactions`, `updates`, `promotions`, `social`,
 //!   `forums`; see `categories`).
 //! - `newer:7d`, `older:1y` — received within, or longer ago than, so many
-//!   days (`d`), weeks (`w`), months (`m`) or years (`y`) (`newer_than:`,
-//!   `older_than:` too).
-//! - A leading `-` excludes (`-from:noreply`); quotes keep spaces in a value
-//!   or phrase (`from:"Ana López"`, `"weekly report"`).
+//!   hours (`h`), days (`d`), weeks (`w`), months (`m`) or years (`y`)
+//!   (`newer_than:`, `older_than:` too).
+//! - `after:2026-03-01`, `before:2026-04-01` — received on or after a date,
+//!   or before it (the date itself left out), by this computer's time zone.
+//!   `YYYY-MM-DD`, `YYYY/MM/DD`, a month (`2026-03`, from its first day), a
+//!   year (`2026`), `today` or `yesterday` (`since:` is `after:`).
+//!   `on:2026-03-05` is that day (`on:2026-03` that month, `date:` too).
+//! - `larger:5M`, `smaller:100K` — bigger, or smaller, than so many bytes
+//!   (`K`, `M`, `G`: 1024s; `KB`, `MB`, `GB` too). `size:5M` is `larger:`,
+//!   as in Gmail; `size:<1M`, `size:>=2M` compare either way.
+//! - `folder:Projects`, `in:sent` — mail in a folder: a standard one by its
+//!   name (`inbox`, `sent`, `drafts`, `archive`, `spam`, `trash`,
+//!   `starred`; `anywhere` is all of them), or a server folder or label by
+//!   its name or its last part (`folder:2024` for `Projects/2024`). `in:`
+//!   names an inbox category first, where one is meant.
+//! - `account:work@example.com` — mail of an account, by its address, name
+//!   or nickname (any part of them).
+//! - A leading `-` (or `NOT`) excludes (`-from:noreply`); quotes keep
+//!   spaces in a value or phrase (`from:"Ana López"`, `"weekly report"`).
+//! - `OR` (in capitals, or `|`) matches either side: `from:ana OR from:bo`.
+//!   It binds tighter than the implicit AND between terms, as in Gmail:
+//!   `report from:ana OR from:bo` is `report (from:ana OR from:bo)`.
+//!   `AND` may be written, and changes nothing.
+//! - Parentheses group: `(from:ana OR from:bo) -is:read`,
+//!   `-(category:social OR category:promotions)`. A field before them
+//!   applies to each word inside: `from:(ana OR bo)`.
 //!
 //! Matching ignores case. Anything not understood as a term (`http://x`,
-//! `from:` with nothing after it) is searched for as written.
+//! `from:` with nothing after it) is searched for as written. A search
+//! keeps its first `MAX_TERMS` terms, nested at most `MAX_DEPTH` deep;
+//! parentheses deeper than that are read as text.
 use super::categories::{Category, Sorter};
 use super::mail_kinds::Kinds;
-use super::model::Mail;
+use super::model::{Account, Folder, Mail};
+use chrono::TimeZone as _;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// The most terms a search keeps: past them, typing narrows nothing more
+/// (and asks servers nothing longer).
+const MAX_TERMS: usize = 128;
+/// The deepest parentheses nest; deeper ones are read as text.
+const MAX_DEPTH: usize = 16;
+/// The most words the local full-text index is asked about one at a time
+/// (`Search::look_up_text`): those in an `OR`, or excluded in a group.
+const MAX_LOOKUPS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Field {
@@ -62,11 +97,23 @@ enum Field {
     Newer,
     /// Received longer ago than `value` seconds.
     Older,
+    /// Received before the time `value` (Unix seconds): a day's start.
+    Before,
+    /// Received at the time `value` (Unix seconds) or later.
+    After,
+    /// Bigger than `value` bytes.
+    Larger,
+    /// Smaller than `value` bytes.
+    Smaller,
     /// In the server's conversation `value` (as `Mail::thread_id` keeps
     /// it: "oid:…" or "gm:…"), case kept.
     Thread,
     /// Sorted into an inbox category (`value` is its key).
     Category,
+    /// In a folder (or under a label) named `value`.
+    Folder,
+    /// Of an account: its address, name or nickname has `value` in it.
+    Account,
 }
 
 impl Field {
@@ -76,26 +123,125 @@ impl Field {
         matches!(self, Self::Code | Self::Package | Self::Receipt)
     }
     /// Whether only this computer can tell (the kinds of mail, inbox
-    /// categories), or the server's own verdict needs checking on what a
-    /// search found (`is:verified`: one that can't verify finds signed
-    /// mail): checked here on what a server's search finds.
+    /// categories, the folder and account it is listed under), or the
+    /// server's own verdict needs checking on what a search found
+    /// (`is:verified`: one that can't verify finds signed mail): checked
+    /// here on what a server's search finds.
     fn local(&self) -> bool {
-        self.kind() || matches!(self, Self::Category | Self::Verified)
+        self.kind()
+            || matches!(
+                self,
+                Self::Category | Self::Verified | Self::Folder | Self::Account
+            )
+    }
+    /// Whether a message listed from a server tells whether it matches:
+    /// not its text (only the preview is here), nor a signature no server
+    /// said anything about.
+    fn checkable(&self) -> bool {
+        !matches!(self, Self::Any | Self::Signed)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Term {
     field: Field,
-    /// Lowercase; empty for flag terms (`is:`, `has:`).
+    /// Lowercase (but `thread:`'s); empty for flag terms (`is:`, `has:`);
+    /// a number for times and sizes.
     value: String,
-    negated: bool,
+    /// Typed in quotes: a phrase, written in quotes again for a server
+    /// (`"from:x"` stays words, not an operator).
+    phrase: bool,
+}
+
+impl Term {
+    fn new(field: Field, value: impl Into<String>) -> Self {
+        Self {
+            field,
+            value: value.into(),
+            phrase: false,
+        }
+    }
+    /// The value as a number (times, sizes); 0 if it isn't one.
+    fn number(&self) -> i64 {
+        self.value.parse().unwrap_or(0)
+    }
+}
+
+/// A search, as a tree: terms, joined by AND and OR, and negated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Node {
+    Term(Term),
+    Not(Box<Node>),
+    /// All of them (none: everything matches).
+    And(Vec<Node>),
+    /// Any of them (never empty).
+    Or(Vec<Node>),
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Self::And(Vec::new())
+    }
+}
+
+impl Node {
+    fn not(node: Node) -> Node {
+        match node {
+            Node::Not(inner) => *inner,
+            other => Node::Not(Box::new(other)),
+        }
+    }
+    /// All of `nodes`, nested ANDs flattened; one alone is itself.
+    fn and(nodes: Vec<Node>) -> Option<Node> {
+        let mut flat = Vec::with_capacity(nodes.len());
+        for n in nodes {
+            match n {
+                Node::And(inner) => flat.extend(inner),
+                other => flat.push(other),
+            }
+        }
+        match flat.len() {
+            0 => None,
+            1 => flat.pop(),
+            _ => Some(Node::And(flat)),
+        }
+    }
+    /// Any of `nodes`, nested ORs flattened; one alone is itself.
+    fn or(nodes: Vec<Node>) -> Option<Node> {
+        let mut flat = Vec::with_capacity(nodes.len());
+        for n in nodes {
+            match n {
+                Node::Or(inner) => flat.extend(inner),
+                other => flat.push(other),
+            }
+        }
+        match flat.len() {
+            0 => None,
+            1 => flat.pop(),
+            _ => Some(Node::Or(flat)),
+        }
+    }
+    fn any_term(&self, f: &dyn Fn(&Term) -> bool) -> bool {
+        match self {
+            Node::Term(t) => f(t),
+            Node::Not(n) => n.any_term(f),
+            Node::And(ns) | Node::Or(ns) => ns.iter().any(|n| n.any_term(f)),
+        }
+    }
+}
+
+/// An account as `account:` finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AccountKey {
+    id: String,
+    /// Its address, name and nickname, lowercase.
+    names: Vec<String>,
 }
 
 /// A parsed search. The empty search matches everything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Search {
-    terms: Vec<Term>,
+    root: Node,
     /// Which mail is code mail, a package update or a receipt, as worked
     /// out from the cache; without it (or for mail not looked at), its
     /// subject, preview and sender decide.
@@ -103,6 +249,9 @@ pub struct Search {
     /// How the inbox is sorted into categories, for `category:`; without
     /// it, as it is sorted at first.
     sorter: Option<Arc<Sorter>>,
+    /// The accounts `account:` picks among; without them, it names an
+    /// account by its id.
+    accounts: Option<Arc<[AccountKey]>>,
 }
 
 /// The fields the search understands, for hints: (operator, what it finds).
@@ -121,8 +270,14 @@ pub const OPERATORS: &[(&str, &str)] = &[
     ("has:package-update", "News of where a package is"),
     ("has:receipt", "Receipts and refunds"),
     ("category:", "An inbox category (primary, social…)"),
+    ("folder:", "Mail in a folder (sent, trash, Projects…)"),
+    ("account:", "Mail of an account, by address or name"),
     ("newer:", "Received within a time (7d, 2w, 3m, 1y)"),
     ("older:", "Received longer ago (7d, 2w, 3m, 1y)"),
+    ("after:", "Received on or after a date (2026-03-01)"),
+    ("before:", "Received before a date (2026-04-01)"),
+    ("larger:", "Bigger than a size (5M, 200K)"),
+    ("smaller:", "Smaller than a size (5M, 200K)"),
 ];
 /// What a server's search can do beyond IMAP4rev1's, for `imap_criteria`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -138,6 +293,61 @@ pub struct ImapSearch {
     /// Gmail's X-GM-EXT-1: X-GM-THRID is a search key.
     pub gmail: bool,
 }
+
+/// The language a server is asked in, for what it can't be asked to be
+/// checked on what it found (`Search::keeps`).
+#[derive(Clone, Copy, Debug)]
+pub enum Dialect {
+    /// IMAP SEARCH criteria (`Search::imap_criteria_with`).
+    Imap(ImapSearch),
+    /// JMAP filter conditions (`Search::jmap_conditions`).
+    Jmap,
+    /// Gmail's search box (`Search::gmail_raw`), over IMAP or its API.
+    Gmail,
+    /// Microsoft's KQL (`Search::kql`): Graph's `$search`, EWS's AQS.
+    Kql,
+    /// The search's own words and phrases alone (`Search::text_query`),
+    /// for a server asked about mail whose text isn't here.
+    Words,
+}
+
+impl Dialect {
+    /// Whether the server is asked for `t` (exactly, or for more of it
+    /// that is narrowed down here).
+    fn expresses(self, t: &Term) -> bool {
+        use Field::*;
+        match self {
+            Dialect::Imap(can) => match t.field {
+                Category | Folder | Account => false,
+                Thread => thread_criterion(&t.value, can).is_some(),
+                _ => true,
+            },
+            Dialect::Jmap => !matches!(t.field, Thread | Category | Folder | Account),
+            Dialect::Gmail => matches!(
+                t.field,
+                Any | From
+                    | To
+                    | Cc
+                    | Subject
+                    | Label
+                    | Unread
+                    | Read
+                    | Starred
+                    | Unstarred
+                    | Attachment
+                    | Newer
+                    | Older
+                    | Before
+                    | After
+                    | Larger
+                    | Smaller
+            ),
+            Dialect::Kql => matches!(t.field, Any | From | To | Cc | Subject),
+            Dialect::Words => t.field == Any,
+        }
+    }
+}
+
 /// A length of time such as `7d`, `2w`, `3m`, `1y` (or `7`, days), in
 /// seconds.
 fn age(text: &str) -> Option<i64> {
@@ -159,22 +369,130 @@ fn age(text: &str) -> Option<i64> {
         },
     )
 }
+
+/// A size such as `5M`, `200k`, `1.5mb` or `1000` (bytes), in bytes, at
+/// most `u32::MAX` (a message's size is kept in 32 bits, as IMAP's is).
+fn bytes(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(text.len());
+    let (number, unit) = (&text[..split], text[split..].trim().to_ascii_lowercase());
+    if number.is_empty() || number.len() > 20 {
+        return None;
+    }
+    let n: f64 = number.parse().ok().filter(|n: &f64| n.is_finite())?;
+    let unit: f64 = match unit.as_str() {
+        "" | "b" => 1.,
+        "k" | "kb" | "kib" => 1024.,
+        "m" | "mb" | "mib" => 1024. * 1024.,
+        "g" | "gb" | "gib" => 1024. * 1024. * 1024.,
+        _ => return None,
+    };
+    Some((n * unit).round().clamp(0., f64::from(u32::MAX)) as i64)
+}
+
+/// The days a date names: its first, and the first after it. `2026-03-05`
+/// (or with `/` or `.`) is a day, `2026-03` a month, `2026` a year;
+/// `today` and `yesterday` are what they say, here.
+fn days(text: &str) -> Option<(chrono::NaiveDate, chrono::NaiveDate)> {
+    use chrono::{Datelike as _, Days, Months, NaiveDate};
+    let text = text.trim();
+    let today = chrono::Local::now().date_naive();
+    let one = |d: NaiveDate| Some((d, d.checked_add_days(Days::new(1))?));
+    match text {
+        "today" => return one(today),
+        "yesterday" => return one(today.checked_sub_days(Days::new(1))?),
+        _ => {}
+    }
+    let parts: Vec<&str> = text.split(['-', '/', '.']).collect();
+    let number = |s: &str, len: std::ops::RangeInclusive<usize>| -> Option<u32> {
+        (len.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+    };
+    let year = number(parts.first()?, 4..=4).filter(|y| (1970..=9999).contains(y))? as i32;
+    match parts[1..] {
+        [] => {
+            let start = NaiveDate::from_ymd_opt(year, 1, 1)?;
+            Some((start, start.with_year(year + 1)?))
+        }
+        [month] => {
+            let start = NaiveDate::from_ymd_opt(year, number(month, 1..=2)?, 1)?;
+            Some((start, start.checked_add_months(Months::new(1))?))
+        }
+        [month, day] => one(NaiveDate::from_ymd_opt(
+            year,
+            number(month, 1..=2)?,
+            number(day, 1..=2)?,
+        )?),
+        _ => None,
+    }
+}
+
+/// When `day` begins here, in Unix seconds (where a clock change skips
+/// midnight, the day's first moment).
+fn day_start(day: chrono::NaiveDate) -> i64 {
+    let midnight = day.and_time(chrono::NaiveTime::MIN);
+    chrono::Local
+        .from_local_datetime(&midnight)
+        .earliest()
+        .map(|t| t.timestamp())
+        .unwrap_or_else(|| midnight.and_utc().timestamp())
+}
+
+/// IMAP's date (`7-Nov-2026`) of the moment `at` (Unix seconds), here.
+fn imap_day(at: i64) -> String {
+    chrono::Local
+        .timestamp_opt(at, 0)
+        .earliest()
+        .map(|t| t.date_naive())
+        .unwrap_or_default()
+        .format("%-d-%b-%Y")
+        .to_string()
+}
+
 /// IMAP's date (`7-Nov-2026`) of `seconds` ago.
 fn imap_date(seconds_ago: i64) -> String {
     let t = chrono::Utc::now() - chrono::Duration::seconds(seconds_ago);
     t.format("%-d-%b-%Y").to_string()
 }
 
+/// RFC 3339 in UTC (JMAP's UTCDate) of the moment `at` (Unix seconds).
+fn utc_date(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0)
+        .unwrap_or_default()
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+
+/// The moment `seconds` ago, in Unix seconds.
+fn ago(seconds: i64) -> i64 {
+    chrono::Utc::now().timestamp().saturating_sub(seconds)
+}
+
 impl Search {
     pub fn parse(query: &str) -> Self {
-        let terms = tokens(query)
-            .into_iter()
-            .filter_map(|(raw, quoted)| term(&raw, quoted))
-            .collect();
+        let tokens = tokens(query);
+        let mut parser = Parser {
+            tokens: &tokens,
+            at: 0,
+            terms: 0,
+        };
+        let mut parts = Vec::new();
+        while parser.at < tokens.len() {
+            if let Some(node) = parser.or(None, 0) {
+                parts.push(node);
+            }
+            // A closing parenthesis with nothing open (tokens never make
+            // one; kept safe all the same).
+            if matches!(parser.tokens.get(parser.at), Some(Token::Close)) {
+                parser.at += 1;
+            }
+        }
         Self {
-            terms,
-            kinds: None,
-            sorter: None,
+            root: Node::and(parts).unwrap_or_default(),
+            ..Self::default()
         }
     }
     /// The search, telling code mail, package updates and receipts by
@@ -186,7 +504,7 @@ impl Search {
     /// Whether it asks for code mail, package updates or receipts, which
     /// are worked out from the cache (`Store::mail_kinds`).
     pub fn wants_kinds(&self) -> bool {
-        self.terms.iter().any(|t| t.field.kind())
+        self.root.any_term(&|t| t.field.kind())
     }
     /// The search, telling inbox categories by `sorter`.
     pub fn with_sorter(mut self, sorter: Option<Arc<Sorter>>) -> Self {
@@ -195,61 +513,282 @@ impl Search {
     }
     /// Whether it asks for an inbox category (`category:`).
     pub fn wants_categories(&self) -> bool {
-        self.terms.iter().any(|t| t.field == Field::Category)
+        self.root.any_term(&|t| t.field == Field::Category)
+    }
+    /// The search, telling `account:` which account is which.
+    pub fn with_accounts(mut self, accounts: &[Account]) -> Self {
+        self.accounts = Some(
+            accounts
+                .iter()
+                .map(|a| AccountKey {
+                    id: a.id.clone(),
+                    names: [&a.email, &a.name, &a.nickname, &a.id]
+                        .into_iter()
+                        .filter(|n| !n.is_empty())
+                        .map(|n| n.to_lowercase())
+                        .collect(),
+                })
+                .collect(),
+        );
+        self
+    }
+    /// Whether mail of the account `a` could match: its server is worth
+    /// asking (`account:` may rule the account out).
+    pub fn may_match_account(&self, a: &Account) -> bool {
+        if !self.root.any_term(&|t| t.field == Field::Account) {
+            return true;
+        }
+        let search = match &self.accounts {
+            Some(_) => std::borrow::Cow::Borrowed(self),
+            None => std::borrow::Cow::Owned(self.clone().with_accounts(std::slice::from_ref(a))),
+        };
+        let probe = Mail {
+            account: a.id.clone(),
+            ..Mail::default()
+        };
+        search.eval(&search.root, &probe, &|t| t.field == Field::Account) != Some(false)
     }
     pub fn matches(&self, m: &Mail) -> bool {
-        self.terms.iter().all(|t| t.matches(m, self) != t.negated)
+        self.test(&self.root, m)
     }
-    /// The words and phrases searched for anywhere (not `field:` terms),
-    /// for the local full-text index: those a message must hold, and those
-    /// it mustn't (`-word`).
+    /// Whether `m` matches, words and phrases found in its text by the
+    /// local full-text index (or by a server, for mail not downloaded)
+    /// counting as well as those its preview shows: `hits`, from
+    /// `look_up_text`. Words in an `OR` or a group count too.
+    pub fn matches_with_text(&self, m: &Mail, hits: Option<&TextHits>) -> bool {
+        let Some(hits) = hits else {
+            return self.matches(m);
+        };
+        if hits.whole.contains(&m.id) && self.matches_besides_text(m) {
+            return true;
+        }
+        self.test_by(&self.root, &|t| {
+            t.matches(m, self) || (t.field == Field::Any && hits.holds(&t.value, &m.id))
+        })
+    }
+    /// Whether `m` matches `node`, everything known.
+    fn test(&self, node: &Node, m: &Mail) -> bool {
+        self.test_by(node, &|t| t.matches(m, self))
+    }
+    /// Whether `node` holds, each term's answer given by `leaf`.
+    fn test_by(&self, node: &Node, leaf: &dyn Fn(&Term) -> bool) -> bool {
+        match node {
+            Node::Term(t) => leaf(t),
+            Node::Not(n) => !self.test_by(n, leaf),
+            Node::And(ns) => ns.iter().all(|n| self.test_by(n, leaf)),
+            Node::Or(ns) => ns.iter().any(|n| self.test_by(n, leaf)),
+        }
+    }
+    /// Words and phrases looked up one at a time in the local full-text
+    /// index: those searched for anywhere but not by all of the search
+    /// (in an `OR`, or excluded within a group), each once, at most
+    /// `MAX_LOOKUPS`.
+    fn other_words(&self) -> Vec<String> {
+        fn walk(node: &Node, top: &[String], out: &mut Vec<String>) {
+            match node {
+                Node::Term(t) => {
+                    if t.field == Field::Any
+                        && !t.value.is_empty()
+                        && !top.contains(&t.value)
+                        && !out.contains(&t.value)
+                        && out.len() < MAX_LOOKUPS
+                    {
+                        out.push(t.value.clone());
+                    }
+                }
+                Node::Not(n) => walk(n, top, out),
+                Node::And(ns) | Node::Or(ns) => ns.iter().for_each(|n| walk(n, top, out)),
+            }
+        }
+        let (with, without) = self.text_terms();
+        let top: Vec<String> = with.into_iter().chain(without).collect();
+        let mut out = Vec::new();
+        for n in self
+            .conjuncts()
+            .iter()
+            .filter(|n| Self::text_conjunct(n).is_none())
+        {
+            walk(n, &top, &mut out);
+        }
+        out
+    }
+    /// Whether the local full-text index is worth asking: some word to
+    /// look up, two letters or more with those all of the search needs.
+    pub fn wants_text_lookup(&self) -> bool {
+        let with = self.text_terms().0;
+        let base = letters(&with);
+        base >= 2
+            || self
+                .other_words()
+                .iter()
+                .any(|w| base + w.chars().count() >= 2)
+    }
+    /// Asks the local full-text index (`look`: the words a message must
+    /// hold, and those it mustn't, to the ids of those that do) about the
+    /// search's words: once for those all of the search needs, and once
+    /// more for each other word (`other_words`) together with them.
+    pub fn look_up_text(&self, look: &mut TextLookup<'_>) -> anyhow::Result<TextHits> {
+        let (with, without) = self.text_terms();
+        let mut hits = TextHits::default();
+        if letters(&with) >= 2 {
+            hits.all.extend(look(&with, &without)?);
+        }
+        for word in self.other_words() {
+            let mut asked = with.clone();
+            asked.push(word.clone());
+            if letters(&asked) < 2 {
+                continue;
+            }
+            let found: HashSet<String> = look(&asked, &without)?.into_iter().collect();
+            // Each holds every word all of the search needs, too.
+            hits.all.extend(found.iter().cloned());
+            hits.by_word.insert(word, found);
+        }
+        hits.required = with;
+        Ok(hits)
+    }
+    /// A folder all of the search's mail must be in (`folder:sent`,
+    /// `in:Projects`, `in:anywhere` for All Mail): where to look for it,
+    /// when the list shows another.
+    pub fn required_folder(&self) -> Option<FolderName> {
+        self.conjuncts().iter().find_map(|n| match n {
+            Node::Term(t) if t.field == Field::Folder => Some(match standard_folder(&t.value) {
+                Some(Some(folder)) => FolderName::Standard(folder),
+                Some(None) => FolderName::Standard(Folder::All),
+                None => FolderName::Named(t.value.clone()),
+            }),
+            _ => None,
+        })
+    }
+    /// The earliest a message all of the search needs could have come
+    /// (`after:`, `newer:`, `on:`), in Unix seconds: a server asked for
+    /// everything can be asked for mail since then.
+    pub fn received_since(&self) -> Option<i64> {
+        self.conjuncts()
+            .iter()
+            .flat_map(|n| match n {
+                // `on:` is an AND of its own.
+                Node::And(ns) => ns.iter().collect::<Vec<_>>(),
+                other => vec![other],
+            })
+            .filter_map(|n| match n {
+                Node::Term(t) if t.field == Field::After => Some(t.number()),
+                Node::Term(t) if t.field == Field::Newer => Some(ago(t.number())),
+                _ => None,
+            })
+            .max()
+    }
+    /// Whether `m` matches `node`, where only the terms `known` says can be
+    /// told are: `None` where the rest decide.
+    fn eval(&self, node: &Node, m: &Mail, known: &dyn Fn(&Term) -> bool) -> Option<bool> {
+        match node {
+            Node::Term(t) => known(t).then(|| t.matches(m, self)),
+            Node::Not(n) => self.eval(n, m, known).map(|b| !b),
+            Node::And(ns) => {
+                let mut unknown = false;
+                for n in ns {
+                    match self.eval(n, m, known) {
+                        Some(false) => return Some(false),
+                        None => unknown = true,
+                        Some(true) => {}
+                    }
+                }
+                (!unknown).then_some(true)
+            }
+            Node::Or(ns) => {
+                let mut unknown = false;
+                for n in ns {
+                    match self.eval(n, m, known) {
+                        Some(true) => return Some(true),
+                        None => unknown = true,
+                        Some(false) => {}
+                    }
+                }
+                (!unknown).then_some(false)
+            }
+        }
+    }
+    /// What all of the search must hold: its top-level terms and groups.
+    fn conjuncts(&self) -> &[Node] {
+        match &self.root {
+            Node::And(ns) => ns,
+            other => std::slice::from_ref(other),
+        }
+    }
+    /// A word or phrase searched for anywhere, all of the search needing
+    /// it (or its absence): (the word, whether excluded).
+    fn text_conjunct(node: &Node) -> Option<(&str, bool)> {
+        match node {
+            Node::Term(t) if t.field == Field::Any => Some((t.value.as_str(), false)),
+            Node::Not(n) => match &**n {
+                Node::Term(t) if t.field == Field::Any => Some((t.value.as_str(), true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    /// The words and phrases searched for anywhere (not `field:` terms,
+    /// nor those in an `OR`), for the local full-text index: those a
+    /// message must hold, and those it mustn't (`-word`).
     pub fn text_terms(&self) -> (Vec<String>, Vec<String>) {
         let mut with = Vec::new();
         let mut without = Vec::new();
-        for t in self.terms.iter().filter(|t| t.field == Field::Any) {
-            if t.negated {
-                without.push(t.value.clone());
+        for (word, negated) in self.conjuncts().iter().filter_map(Self::text_conjunct) {
+            if negated {
+                without.push(word.to_owned());
             } else {
-                with.push(t.value.clone());
+                with.push(word.to_owned());
             }
         }
         (with, without)
     }
-    /// Whether `m` matches every term but the words and phrases searched
-    /// for anywhere: for mail whose text the local full-text index found
-    /// them in (`text_terms`), which its preview may not show.
+    /// Whether `m` matches all of the search but its words and phrases
+    /// (the parts of it made of nothing else, `text_query`): for mail a
+    /// server found them in, whose text isn't here.
     pub fn matches_besides_text(&self, m: &Mail) -> bool {
-        self.terms
+        self.conjuncts()
             .iter()
-            .filter(|t| t.field != Field::Any)
-            .all(|t| t.matches(m, self) != t.negated)
+            .filter(|n| !only_words(n))
+            .all(|n| self.test(n, m))
     }
-    /// The search's words and phrases alone (`-word` too), written as a
-    /// query: what a server is asked for, for mail whose text isn't here to
-    /// search. Empty when it has none.
+    /// The search's words and phrases alone, with their `OR`s, groups and
+    /// `-` (the parts of the search made of nothing else), written as a
+    /// query: what a server is asked for, for mail whose text isn't here
+    /// to search. Empty when it has none.
     pub fn text_query(&self) -> String {
-        self.terms
+        self.conjuncts()
             .iter()
-            .filter(|t| t.field == Field::Any && !t.value.is_empty())
-            .map(|t| {
-                let sign = if t.negated { "-" } else { "" };
-                if t.value.contains(char::is_whitespace) {
-                    format!("{sign}\"{}\"", t.value.replace('"', ""))
-                } else {
-                    format!("{sign}{}", t.value)
-                }
-            })
+            .filter(|n| only_words(n))
+            .filter_map(|n| text_node(n, Dialect::Words, true))
             .collect::<Vec<_>>()
             .join(" ")
     }
     /// Whether a message is the kinds of mail asked for (`has:otp`,
-    /// `has:package-update`, `has:receipt`) and in the categories asked
-    /// for: what a server's search can't tell, checked on what it found.
+    /// `has:package-update`, `has:receipt`), in the categories, folders
+    /// and accounts asked for: what a server's search can't tell, checked
+    /// on what it found. The rest is taken as the server found it.
     pub fn matches_kinds(&self, m: &Mail) -> bool {
-        self.terms
-            .iter()
-            .filter(|t| t.field.local())
-            .all(|t| t.matches(m, self) != t.negated)
+        self.eval(&self.root, m, &|t| t.field.local()) != Some(false)
+    }
+    /// Whether a message a server found in `dialect` matches what the
+    /// server wasn't asked (and what only this computer tells,
+    /// `matches_kinds`), as far as the message shows: the rest is taken as
+    /// the server found it.
+    pub fn keeps(&self, m: &Mail, dialect: Dialect) -> bool {
+        self.eval(&self.root, m, &|t| self.checked_here(t, dialect)) != Some(false)
+    }
+    /// Whether `keeps` may leave out some of what a server asked in
+    /// `dialect` finds: then more of it is worth looking through.
+    pub fn narrows(&self, dialect: Dialect) -> bool {
+        self.root.any_term(&|t| self.checked_here(t, dialect))
+    }
+    /// Whether `t` is checked here on what a server asked in `dialect`
+    /// found: what only this computer tells, or what the server wasn't
+    /// asked, where the message shows it.
+    fn checked_here(&self, t: &Term, dialect: Dialect) -> bool {
+        t.field.checkable()
+            && (t.field != Field::Account || self.accounts.is_some())
+            && (t.field.local() || !dialect.expresses(t))
     }
     /// The search as IMAP SEARCH criteria, for asking the server to search
     /// the whole mailbox. `string` makes a search string (quoted, or a
@@ -263,80 +802,19 @@ impl Search {
         self.imap_criteria_with(string, ImapSearch::default())
     }
     /// As `imap_criteria`, with what the server can do beyond IMAP4rev1.
+    /// What the server can't be asked (`Dialect::expresses`) is left out:
+    /// it finds more, narrowed down here (`keeps`).
     pub fn imap_criteria_with(
         &self,
         string: &dyn Fn(&str) -> anyhow::Result<String>,
         can: ImapSearch,
     ) -> anyhow::Result<String> {
-        let mut parts = Vec::new();
-        for t in &self.terms {
-            let v = || string(&t.value);
-            // No server sorts mail as this computer does: what it finds is
-            // narrowed down here (`matches_kinds`).
-            if t.field == Field::Category {
-                continue;
-            }
-            if t.field == Field::Thread {
-                // A server's own conversation: THREADID (RFC 8474 §6) or
-                // Gmail's X-GM-THRID, where the id is that kind; elsewhere
-                // there is no such key, and the term narrows nothing there.
-                if let Some(part) = thread_criterion(&t.value, can) {
-                    parts.push(if t.negated {
-                        format!("NOT ({part})")
-                    } else {
-                        part
-                    });
-                }
-                continue;
-            }
-            // WITHIN's interval is a positive nz-number (RFC 5032 §3).
-            let seconds = || {
-                t.value
-                    .parse::<i64>()
-                    .unwrap_or(0)
-                    .clamp(1, i64::from(u32::MAX))
-            };
-            let part = match t.field {
-                Field::Any if can.fuzzy => format!("FUZZY (TEXT {})", v()?),
-                Field::Any => format!("TEXT {}", v()?),
-                Field::Newer if can.within => format!("YOUNGER {}", seconds()),
-                Field::Older if can.within => format!("OLDER {}", seconds()),
-                // By date: SINCE takes the whole day, BEFORE excludes it.
-                Field::Newer => format!("SINCE {}", imap_date(seconds())),
-                Field::Older => format!("BEFORE {}", imap_date(seconds())),
-                Field::From => format!("FROM {}", v()?),
-                Field::ReplyTo => format!("HEADER Reply-To {}", v()?),
-                Field::To => format!("OR TO {} CC {}", v()?, v()?),
-                Field::Cc => format!("CC {}", v()?),
-                Field::Subject => format!("SUBJECT {}", v()?),
-                Field::Label => match crate::sync::transport::keyword(&t.value) {
-                    Ok(keyword) => format!("KEYWORD {keyword}"),
-                    // Not a keyword this server could have.
-                    Err(_) => format!("TEXT {}", v()?),
-                },
-                Field::Unread => "UNSEEN".into(),
-                Field::Read => "SEEN".into(),
-                Field::Starred => "FLAGGED".into(),
-                Field::Unstarred => "UNFLAGGED".into(),
-                Field::Attachment => "HEADER Content-Type \"multipart/mixed\"".into(),
-                // No IMAP server verifies: signed mail, narrowed down to
-                // what a server verified here (`matches_kinds`).
-                Field::Signed | Field::Verified => {
-                    "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\"".into()
-                }
-                // Servers know no such thing: mail whose subject may be
-                // it, narrowed down locally (`matches_kinds`).
-                Field::Code => any_subject(CODE_SUBJECT_WORDS, string)?,
-                Field::Package => any_subject(PACKAGE_SUBJECT_WORDS, string)?,
-                Field::Receipt => any_subject(RECEIPT_SUBJECT_WORDS, string)?,
-                Field::Thread | Field::Category => unreachable!("handled above"),
-            };
-            parts.push(if t.negated {
-                format!("NOT ({part})")
-            } else {
-                part
-            });
-        }
+        let parts = self
+            .conjuncts()
+            .iter()
+            .map(|n| imap_node(n, string, can))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
         Ok(if parts.is_empty() {
             "ALL".into()
         } else {
@@ -346,69 +824,409 @@ impl Search {
     /// The search as JMAP filter conditions (RFC 8621 §4.4.1), all of which
     /// a message must match. Words search the whole message (`text`).
     /// `smime_verify`: the server verifies S/MIME signatures and filters
-    /// by them (RFC 9219 §4.2).
+    /// by them (RFC 9219 §4.2). What JMAP can't ask is left out, as for
+    /// `imap_criteria_with`.
     pub fn jmap_conditions(&self, smime_verify: bool) -> Vec<serde_json::Value> {
-        use serde_json::json;
-        self.terms
+        self.conjuncts()
             .iter()
-            // JMAP's filter has no conversation (RFC 8621 §4.4.1), nor
-            // this computer's categories; those terms are matched here, on
-            // what is found.
-            .filter(|t| !matches!(t.field, Field::Thread | Field::Category))
-            .map(|t| {
-                let v = &t.value;
-                let c = match t.field {
-                    Field::Any => json!({ "text": v }),
-                    Field::From => json!({ "from": v }),
-                    Field::ReplyTo => json!({ "header": ["Reply-To", v] }),
-                    Field::To => {
-                        json!({ "operator": "OR", "conditions": [{ "to": v }, { "cc": v }] })
-                    }
-                    Field::Cc => json!({ "cc": v }),
-                    Field::Subject => json!({ "subject": v }),
-                    Field::Label => json!({ "hasKeyword": v }),
-                    Field::Unread => json!({ "notKeyword": "$seen" }),
-                    Field::Read => json!({ "hasKeyword": "$seen" }),
-                    Field::Starred => json!({ "hasKeyword": "$flagged" }),
-                    Field::Unstarred => json!({ "notKeyword": "$flagged" }),
-                    Field::Attachment => json!({ "hasAttachment": true }),
-                    // By the Content-Type: `hasSmime` also finds S/MIME
-                    // mail that isn't signed (RFC 9219 §4.2, "unknown").
-                    Field::Signed => signed_header(),
-                    Field::Verified if smime_verify => json!({ "hasVerifiedSmime": true }),
-                    // A server that doesn't verify: signed mail, narrowed
-                    // down here (`matches_kinds`), where nothing is.
-                    Field::Verified => signed_header(),
-                    Field::Newer | Field::Older => {
-                        let at = chrono::Utc::now()
-                            - chrono::Duration::seconds(v.parse::<i64>().unwrap_or(0));
-                        let at = at.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-                        if t.field == Field::Newer {
-                            json!({ "after": at })
-                        } else {
-                            json!({ "before": at })
-                        }
-                    }
-                    Field::Thread | Field::Category => unreachable!("filtered out above"),
-                    Field::Code | Field::Package | Field::Receipt => {
-                        let words = match t.field {
-                            Field::Code => CODE_SUBJECT_WORDS,
-                            Field::Package => PACKAGE_SUBJECT_WORDS,
-                            _ => RECEIPT_SUBJECT_WORDS,
-                        };
-                        let conditions: Vec<_> =
-                            words.iter().map(|w| json!({ "subject": w })).collect();
-                        json!({ "operator": "OR", "conditions": conditions })
-                    }
-                };
-                if t.negated {
-                    json!({ "operator": "NOT", "conditions": [c] })
-                } else {
-                    c
-                }
-            })
+            .filter_map(|n| jmap_node(n, smime_verify))
             .collect()
     }
+    /// The search in Gmail's own search syntax (X-GM-RAW, or the API's
+    /// `q`), what Gmail can't be asked left out (`keeps` narrows it down);
+    /// `None` when that is everything. Words that aren't terms here
+    /// (`filename:pdf`, `is:important`) go as written, for Gmail to read.
+    pub fn gmail_raw(&self) -> Option<String> {
+        let parts: Vec<String> = self
+            .conjuncts()
+            .iter()
+            .filter_map(|n| text_node(n, Dialect::Gmail, true))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+    /// The search in KQL, as Microsoft Graph's `$search` and Exchange's
+    /// AQS read it; what they can't be asked left out, as for `gmail_raw`.
+    pub fn kql(&self) -> Option<String> {
+        let parts: Vec<String> = self
+            .conjuncts()
+            .iter()
+            .filter_map(|n| text_node(n, Dialect::Kql, true))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" AND "))
+    }
+}
+
+/// How many letters `words` have between them.
+fn letters(words: &[String]) -> usize {
+    words.iter().map(|w| w.chars().count()).sum()
+}
+
+/// Whether `node` is made of words and phrases alone (no `field:`).
+fn only_words(node: &Node) -> bool {
+    match node {
+        Node::Term(t) => t.field == Field::Any && !t.value.is_empty(),
+        Node::Not(n) => only_words(n),
+        Node::And(ns) | Node::Or(ns) => ns.iter().all(only_words),
+    }
+}
+
+/// Asks the local full-text index for the ids of messages whose text holds
+/// every one of the first words and none of the second.
+pub type TextLookup<'a> = dyn FnMut(&[String], &[String]) -> anyhow::Result<Vec<String>> + 'a;
+
+/// What the local full-text index found for a search's words
+/// (`Search::look_up_text`), and what servers found for them
+/// (`add_found`), for `Search::matches_with_text`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextHits {
+    /// The words all of the search needs (`Search::text_terms`).
+    required: Vec<String>,
+    /// Messages whose text holds all of `required` (and none of what all
+    /// of it excludes).
+    all: HashSet<String>,
+    /// For each other word, messages whose text holds it as well.
+    by_word: HashMap<String, HashSet<String>>,
+    /// Messages a server found for the search's words (`text_query`).
+    whole: HashSet<String>,
+}
+
+impl TextHits {
+    /// Whether the text of message `id` was found to hold `word`.
+    fn holds(&self, word: &str, id: &str) -> bool {
+        match self.by_word.get(word) {
+            Some(ids) => ids.contains(id),
+            None => self.required.iter().any(|w| w == word) && self.all.contains(id),
+        }
+    }
+    /// Messages a server found for the search's words (`text_query`).
+    pub fn add_found(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.whole.extend(ids);
+    }
+    /// What `earlier` found as well (the index is looked in again as more
+    /// of it is filled in; what was found stays).
+    pub fn merge(&mut self, earlier: &TextHits) {
+        if self.required.is_empty() {
+            self.required = earlier.required.clone();
+        }
+        self.all.extend(earlier.all.iter().cloned());
+        self.whole.extend(earlier.whole.iter().cloned());
+        for (word, ids) in &earlier.by_word {
+            self.by_word
+                .entry(word.clone())
+                .or_default()
+                .extend(ids.iter().cloned());
+        }
+    }
+}
+
+/// A folder a search names (`Search::required_folder`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FolderName {
+    /// A standard folder (`Folder::All` for `in:anywhere`).
+    Standard(Folder),
+    /// A server folder or label, by its name or its last part, lowercase.
+    Named(String),
+}
+
+impl FolderName {
+    /// Whether the server folder `remote` is the one named.
+    pub fn names(&self, remote: &str) -> bool {
+        match self {
+            FolderName::Standard(_) => false,
+            FolderName::Named(name) => folder_named(remote, name),
+        }
+    }
+}
+
+/// Whether the folder (or label) `name`, as a server names it, is `value`
+/// (lowercase): its whole name or its last part, ignoring case.
+fn folder_named(name: &str, value: &str) -> bool {
+    let same = |name: &str| {
+        let last = name.rsplit(['/', '.', '\\']).next().unwrap_or(name);
+        if name.is_ascii() {
+            name.eq_ignore_ascii_case(value) || last.eq_ignore_ascii_case(value)
+        } else {
+            name.to_lowercase() == value || last.to_lowercase() == value
+        }
+    };
+    // Most names need no decoding (no `&`, RFC 3501 §5.1.3): compared
+    // without a copy, for each message searched.
+    if name.contains('&') {
+        same(&crate::sync::transport::decode_name(name))
+    } else {
+        same(name)
+    }
+}
+
+/// `text` as one word of a query: in double quotes (any inside dropped)
+/// where it has spaces, quotes, parentheses or `|`, or is empty.
+fn quoted(text: &str) -> String {
+    if text.is_empty() || text.contains(|c: char| c.is_whitespace() || "\"()|".contains(c)) {
+        format!("\"{}\"", text.replace('"', ""))
+    } else {
+        text.to_owned()
+    }
+}
+
+/// IMAP criteria for `node`: `None` where nothing can be asked (all mail,
+/// narrowed down here). An OR with a side that can't be asked can't be
+/// either (the server would miss that side's mail); nor can what is
+/// negated.
+fn imap_node(
+    node: &Node,
+    string: &dyn Fn(&str) -> anyhow::Result<String>,
+    can: ImapSearch,
+) -> anyhow::Result<Option<String>> {
+    Ok(match node {
+        Node::Term(t) => imap_term(t, string, can)?,
+        Node::Not(n) => imap_node(n, string, can)?.map(|p| format!("NOT ({p})")),
+        Node::And(ns) => {
+            let mut parts = Vec::new();
+            for n in ns {
+                parts.extend(imap_node(n, string, can)?);
+            }
+            match parts.len() {
+                0 => None,
+                1 => parts.pop(),
+                // A search key of its own: a parenthesized list.
+                _ => Some(format!("({})", parts.join(" "))),
+            }
+        }
+        Node::Or(ns) => {
+            let mut parts = Vec::new();
+            for n in ns {
+                let Some(part) = imap_node(n, string, can)? else {
+                    return Ok(None);
+                };
+                parts.push(part);
+            }
+            // OR takes two keys; more nest (`OR a OR b c`).
+            let mut out = parts.pop();
+            while let Some(left) = parts.pop() {
+                out = out.map(|right| format!("OR {left} {right}"));
+            }
+            out
+        }
+    })
+}
+
+/// IMAP criteria for one term; `None` where IMAP can't ask it.
+fn imap_term(
+    t: &Term,
+    string: &dyn Fn(&str) -> anyhow::Result<String>,
+    can: ImapSearch,
+) -> anyhow::Result<Option<String>> {
+    let v = || string(&t.value);
+    // WITHIN's interval is a positive nz-number (RFC 5032 §3).
+    let seconds = || t.number().clamp(1, i64::from(u32::MAX));
+    // IMAP's numbers are 32-bit (RFC 3501 §4.2).
+    let size = || t.number().clamp(0, i64::from(u32::MAX));
+    Ok(Some(match t.field {
+        // No server sorts mail, lists it under folders or accounts as this
+        // computer does: what it finds is narrowed down here.
+        Field::Category | Field::Folder | Field::Account => return Ok(None),
+        // A server's own conversation: THREADID (RFC 8474 §6) or Gmail's
+        // X-GM-THRID, where the id is that kind; elsewhere there is no such
+        // key, and the term narrows nothing there.
+        Field::Thread => return Ok(thread_criterion(&t.value, can)),
+        Field::Any if can.fuzzy => format!("FUZZY (TEXT {})", v()?),
+        Field::Any => format!("TEXT {}", v()?),
+        Field::Newer if can.within => format!("YOUNGER {}", seconds()),
+        Field::Older if can.within => format!("OLDER {}", seconds()),
+        // By date: SINCE takes the whole day, BEFORE excludes it.
+        Field::Newer => format!("SINCE {}", imap_date(seconds())),
+        Field::Older => format!("BEFORE {}", imap_date(seconds())),
+        Field::Before => format!("BEFORE {}", imap_day(t.number())),
+        Field::After => format!("SINCE {}", imap_day(t.number())),
+        Field::Larger => format!("LARGER {}", size()),
+        Field::Smaller => format!("SMALLER {}", size()),
+        Field::From => format!("FROM {}", v()?),
+        Field::ReplyTo => format!("HEADER Reply-To {}", v()?),
+        Field::To => format!("OR TO {} CC {}", v()?, v()?),
+        Field::Cc => format!("CC {}", v()?),
+        Field::Subject => format!("SUBJECT {}", v()?),
+        Field::Label => match crate::sync::transport::keyword(&t.value) {
+            Ok(keyword) => format!("KEYWORD {keyword}"),
+            // Not a keyword this server could have.
+            Err(_) => format!("TEXT {}", v()?),
+        },
+        Field::Unread => "UNSEEN".into(),
+        Field::Read => "SEEN".into(),
+        Field::Starred => "FLAGGED".into(),
+        Field::Unstarred => "UNFLAGGED".into(),
+        Field::Attachment => "HEADER Content-Type \"multipart/mixed\"".into(),
+        // No IMAP server verifies: signed mail, narrowed down to what a
+        // server verified here (`matches_kinds`).
+        Field::Signed | Field::Verified => {
+            "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\"".into()
+        }
+        // Servers know no such thing: mail whose subject may be it,
+        // narrowed down locally (`matches_kinds`).
+        Field::Code => any_subject(CODE_SUBJECT_WORDS, string)?,
+        Field::Package => any_subject(PACKAGE_SUBJECT_WORDS, string)?,
+        Field::Receipt => any_subject(RECEIPT_SUBJECT_WORDS, string)?,
+    }))
+}
+
+/// A JMAP condition for `node`, as `imap_node`.
+fn jmap_node(node: &Node, smime_verify: bool) -> Option<serde_json::Value> {
+    use serde_json::json;
+    match node {
+        Node::Term(t) => jmap_term(t, smime_verify),
+        Node::Not(n) => {
+            jmap_node(n, smime_verify).map(|c| json!({ "operator": "NOT", "conditions": [c] }))
+        }
+        Node::And(ns) => {
+            let mut conditions: Vec<_> = ns
+                .iter()
+                .filter_map(|n| jmap_node(n, smime_verify))
+                .collect();
+            match conditions.len() {
+                0 => None,
+                1 => conditions.pop(),
+                _ => Some(json!({ "operator": "AND", "conditions": conditions })),
+            }
+        }
+        Node::Or(ns) => {
+            let conditions = ns
+                .iter()
+                .map(|n| jmap_node(n, smime_verify))
+                .collect::<Option<Vec<_>>>()?;
+            Some(json!({ "operator": "OR", "conditions": conditions }))
+        }
+    }
+}
+
+/// A JMAP condition for one term; `None` where JMAP can't ask it.
+fn jmap_term(t: &Term, smime_verify: bool) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let v = &t.value;
+    Some(match t.field {
+        // JMAP's filter has no conversation (RFC 8621 §4.4.1), nor this
+        // computer's categories, folders or accounts; those terms are
+        // matched here, on what is found.
+        Field::Thread | Field::Category | Field::Folder | Field::Account => return None,
+        Field::Any => json!({ "text": v }),
+        Field::From => json!({ "from": v }),
+        Field::ReplyTo => json!({ "header": ["Reply-To", v] }),
+        Field::To => json!({ "operator": "OR", "conditions": [{ "to": v }, { "cc": v }] }),
+        Field::Cc => json!({ "cc": v }),
+        Field::Subject => json!({ "subject": v }),
+        Field::Label => json!({ "hasKeyword": v }),
+        Field::Unread => json!({ "notKeyword": "$seen" }),
+        Field::Read => json!({ "hasKeyword": "$seen" }),
+        Field::Starred => json!({ "hasKeyword": "$flagged" }),
+        Field::Unstarred => json!({ "notKeyword": "$flagged" }),
+        Field::Attachment => json!({ "hasAttachment": true }),
+        // By the Content-Type: `hasSmime` also finds S/MIME mail that
+        // isn't signed (RFC 9219 §4.2, "unknown").
+        Field::Signed => signed_header(),
+        Field::Verified if smime_verify => json!({ "hasVerifiedSmime": true }),
+        // A server that doesn't verify: signed mail, narrowed down here
+        // (`matches_kinds`), where nothing is.
+        Field::Verified => signed_header(),
+        Field::Newer => json!({ "after": utc_date(ago(t.number())) }),
+        Field::Older => json!({ "before": utc_date(ago(t.number())) }),
+        Field::After => json!({ "after": utc_date(t.number()) }),
+        Field::Before => json!({ "before": utc_date(t.number()) }),
+        // minSize is "at least", maxSize "less than" (RFC 8621 §4.4.1).
+        Field::Larger => json!({ "minSize": t.number().saturating_add(1) }),
+        Field::Smaller => json!({ "maxSize": t.number() }),
+        Field::Code | Field::Package | Field::Receipt => {
+            let words = match t.field {
+                Field::Code => CODE_SUBJECT_WORDS,
+                Field::Package => PACKAGE_SUBJECT_WORDS,
+                _ => RECEIPT_SUBJECT_WORDS,
+            };
+            let conditions: Vec<_> = words.iter().map(|w| json!({ "subject": w })).collect();
+            json!({ "operator": "OR", "conditions": conditions })
+        }
+    })
+}
+
+/// `node` in Gmail's or KQL's syntax (`dialect`), as `imap_node`.
+/// `top`: a part of the whole search, which needs no parentheses.
+fn text_node(node: &Node, dialect: Dialect, top: bool) -> Option<String> {
+    let kql = matches!(dialect, Dialect::Kql);
+    match node {
+        Node::Term(t) => text_term(t, dialect),
+        Node::Not(n) => {
+            let inner = text_node(n, dialect, false)?;
+            let term = matches!(**n, Node::Term(_));
+            // Groups (and `to:`'s OR) come in parentheses already; a word
+            // may begin with one of its own.
+            let grouped =
+                inner.starts_with('(') && !matches!(&**n, Node::Term(t) if t.field == Field::Any);
+            Some(if kql {
+                format!("NOT {inner}")
+            } else if let Some(positive) = inner.strip_prefix('-').filter(|_| term) {
+                // `-is:starred` (is:unstarred) negated.
+                positive.to_owned()
+            } else if term || grouped {
+                format!("-{inner}")
+            } else {
+                format!("-({inner})")
+            })
+        }
+        Node::And(ns) => {
+            let mut parts: Vec<String> = ns
+                .iter()
+                .filter_map(|n| text_node(n, dialect, false))
+                .collect();
+            let joined = parts.join(if kql { " AND " } else { " " });
+            match parts.len() {
+                0 => None,
+                1 => parts.pop(),
+                _ if top => Some(joined),
+                _ => Some(format!("({joined})")),
+            }
+        }
+        Node::Or(ns) => {
+            let parts = ns
+                .iter()
+                .map(|n| text_node(n, dialect, false))
+                .collect::<Option<Vec<_>>>()?;
+            Some(format!("({})", parts.join(" OR ")))
+        }
+    }
+}
+
+/// One term in Gmail's or KQL's syntax; `None` where it can't be asked.
+fn text_term(t: &Term, dialect: Dialect) -> Option<String> {
+    if !dialect.expresses(t) {
+        return None;
+    }
+    // A phrase stays one (`"from:x"`, `"-y"`); a word such as Gmail's
+    // `filename:pdf` goes as typed.
+    let v = if t.phrase {
+        format!("\"{}\"", t.value.replace('"', ""))
+    } else {
+        quoted(&t.value)
+    };
+    let kql = matches!(dialect, Dialect::Kql);
+    Some(match t.field {
+        Field::Any => v,
+        Field::From => format!("from:{v}"),
+        Field::To => format!("(to:{v} OR cc:{v})"),
+        Field::Cc => format!("cc:{v}"),
+        Field::Subject => format!("subject:{v}"),
+        // The rest is Gmail's alone (`Dialect::expresses`).
+        _ if kql => return None,
+        Field::Label => format!("label:{v}"),
+        Field::Unread => "is:unread".into(),
+        Field::Read => "is:read".into(),
+        Field::Starred => "is:starred".into(),
+        Field::Unstarred => "-is:starred".into(),
+        Field::Attachment => "has:attachment".into(),
+        // Gmail takes a time in Unix seconds as well as a date.
+        Field::Newer => format!("after:{}", ago(t.number())),
+        Field::Older => format!("before:{}", ago(t.number())),
+        Field::After => format!("after:{}", t.number()),
+        Field::Before => format!("before:{}", t.number()),
+        Field::Larger => format!("larger:{}", t.number().max(0)),
+        Field::Smaller => format!("smaller:{}", t.number().max(0)),
+        _ => return None,
+    })
 }
 
 /// A JMAP condition for signed mail (RFC 8621 §4.4.1 `header`): a
@@ -474,6 +1292,22 @@ fn any_subject(
     Ok(out)
 }
 
+/// A standard folder by a name people use for it: `Some(None)` for every
+/// folder (`anywhere`).
+fn standard_folder(name: &str) -> Option<Option<Folder>> {
+    Some(Some(match name {
+        "inbox" => Folder::Inbox,
+        "starred" | "flagged" => Folder::Starred,
+        "sent" | "sent mail" | "sent items" | "sent messages" => Folder::Sent,
+        "drafts" | "draft" => Folder::Drafts,
+        "archive" | "archived" | "archives" => Folder::Archive,
+        "spam" | "junk" | "junk mail" | "junk e-mail" => Folder::Junk,
+        "trash" | "bin" | "deleted" | "deleted items" | "deleted messages" => Folder::Trash,
+        "anywhere" | "any" | "all" | "all mail" | "everywhere" => return Some(None),
+        _ => return None,
+    }))
+}
+
 impl Term {
     fn matches(&self, m: &Mail, search: &Search) -> bool {
         let kinds = search.kinds.as_deref();
@@ -530,16 +1364,33 @@ impl Term {
                 let category = sorter.category(m);
                 category == wanted || sorter.prefs.fold(category) == wanted
             }
-            Field::Newer | Field::Older => {
-                let cutoff =
-                    chrono::Utc::now().timestamp() - self.value.parse::<i64>().unwrap_or(0);
-                if self.field == Field::Newer {
-                    m.date >= cutoff
-                } else {
-                    m.date < cutoff
-                }
-            }
+            Field::Newer => m.date >= ago(self.number()),
+            Field::Older => m.date < ago(self.number()),
+            Field::After => m.date >= self.number(),
+            Field::Before => m.date < self.number(),
+            Field::Larger => i64::from(m.size) > self.number(),
+            Field::Smaller => i64::from(m.size) < self.number(),
+            Field::Folder => self.in_folder(m),
+            Field::Account => match &search.accounts {
+                Some(accounts) => accounts
+                    .iter()
+                    .find(|a| a.id == m.account)
+                    .is_some_and(|a| a.names.iter().any(|n| n.contains(&self.value))),
+                None => m.account.eq_ignore_ascii_case(&self.value),
+            },
         }
+    }
+    /// Whether `m` is in the folder (or under the label) this names.
+    fn in_folder(&self, m: &Mail) -> bool {
+        match standard_folder(&self.value) {
+            Some(None) => return true,
+            Some(Some(Folder::Starred)) => return m.starred,
+            Some(Some(folder)) if m.folder == folder => return true,
+            _ => {}
+        }
+        let named = |name: &str| folder_named(name, &self.value);
+        (!m.remote_folder.is_empty() && named(&m.remote_folder))
+            || m.labels().iter().any(|l| named(l))
     }
 }
 
@@ -554,41 +1405,220 @@ fn contains_ignoring_ascii_case(text: &str, lower: &str) -> bool {
         })
 }
 
-/// Splits on whitespace outside double quotes. Each token comes with
-/// whether it began with a quote, which keeps `"from:x"` a plain phrase.
-fn tokens(query: &str) -> Vec<(String, bool)> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Token {
+    /// A word, and whether it began with a quote (which keeps `"from:x"`
+    /// a plain phrase, and `"OR"` a word).
+    Word(String, bool),
+    /// `(`, `-(` (negated), or `from:(` (each word inside a `from:`).
+    Open {
+        negated: bool,
+        field: Option<String>,
+    },
+    Close,
+    Or,
+    And,
+    Not,
+}
+
+/// Splits on whitespace outside double quotes, and on parentheses that
+/// open a group (at a word's start, after `-` or `field:`) and close one.
+/// Parentheses elsewhere (`:)`, `f(x)`), or nested past `MAX_DEPTH`, are
+/// part of their word.
+fn tokens(query: &str) -> Vec<Token> {
+    fn flush(out: &mut Vec<Token>, current: &mut String, quoted: &mut bool) {
+        if !current.is_empty() || *quoted {
+            let word = std::mem::take(current);
+            out.push(match word.as_str() {
+                "OR" | "|" if !*quoted => Token::Or,
+                "AND" | "&" if !*quoted => Token::And,
+                "NOT" if !*quoted => Token::Not,
+                _ => Token::Word(word, *quoted),
+            });
+        }
+        *quoted = false;
+    }
     let mut out = Vec::new();
     let mut current = String::new();
     let mut quoted = false;
     let mut in_quotes = false;
+    let mut depth = 0usize;
     for ch in query.chars() {
         match ch {
             '"' => {
                 in_quotes = !in_quotes;
                 quoted |= current.is_empty();
             }
-            c if c.is_whitespace() && !in_quotes => {
-                if !current.is_empty() || quoted {
-                    out.push((std::mem::take(&mut current), quoted));
-                }
-                quoted = false;
+            '(' if !in_quotes && !quoted && depth < MAX_DEPTH && opens_group(&current) => {
+                let negated = current.starts_with('-');
+                let field = current
+                    .trim_start_matches('-')
+                    .strip_suffix(':')
+                    .map(|f| format!("{f}:"));
+                current.clear();
+                out.push(Token::Open { negated, field });
+                depth += 1;
             }
+            ')' if !in_quotes && depth > 0 => {
+                flush(&mut out, &mut current, &mut quoted);
+                out.push(Token::Close);
+                depth -= 1;
+            }
+            c if c.is_whitespace() && !in_quotes => flush(&mut out, &mut current, &mut quoted),
             c => current.push(c),
         }
     }
-    if !current.is_empty() || quoted {
-        out.push((current, quoted));
-    }
+    flush(&mut out, &mut current, &mut quoted);
     out
 }
 
-fn term(raw: &str, phrase: bool) -> Option<Term> {
+/// Whether a `(` after `before` (what of its word came first) opens a
+/// group: at the word's start, after `-`, or after a field's name and its
+/// colon (`from:`, `-subject:`).
+fn opens_group(before: &str) -> bool {
+    let rest = before.strip_prefix('-').unwrap_or(before);
+    rest.is_empty()
+        || rest.strip_suffix(':').is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'_')
+        })
+}
+
+/// Reads tokens into a tree: OR binds tighter than the AND between terms
+/// (as in Gmail), NOT and `-` tighter still.
+struct Parser<'a> {
+    tokens: &'a [Token],
+    at: usize,
+    /// How many terms were read: past `MAX_TERMS`, the rest are skipped.
+    terms: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.at)
+    }
+    /// Terms ANDed until a closing parenthesis or the end, each an `OR` of
+    /// terms. `field`: the field of the group they are in (`from:(…)`).
+    fn or(&mut self, field: Option<&str>, depth: usize) -> Option<Node> {
+        let mut all = Vec::new();
+        loop {
+            match self.peek() {
+                None | Some(Token::Close) => break,
+                Some(Token::And) => {
+                    self.at += 1;
+                    continue;
+                }
+                // Nothing on its left: nothing to choose between.
+                Some(Token::Or) => {
+                    self.at += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            let first = self.unary(field, depth);
+            let mut either = vec![];
+            either.extend(first);
+            while matches!(self.peek(), Some(Token::Or)) {
+                self.at += 1;
+                // `a OR AND b` reads as `a OR b`.
+                while matches!(self.peek(), Some(Token::And)) {
+                    self.at += 1;
+                }
+                if matches!(self.peek(), None | Some(Token::Close) | Some(Token::Or)) {
+                    continue;
+                }
+                either.extend(self.unary(field, depth));
+            }
+            all.extend(Node::or(either));
+        }
+        Node::and(all)
+    }
+    /// One term, group, or NOT of one.
+    fn unary(&mut self, field: Option<&str>, depth: usize) -> Option<Node> {
+        let token = self.peek()?.clone();
+        self.at += 1;
+        match token {
+            Token::Not => {
+                // `NOT NOT x` read in a loop, not by recursing once a NOT.
+                let mut negated = true;
+                while matches!(self.peek(), Some(Token::Not)) {
+                    self.at += 1;
+                    negated = !negated;
+                }
+                match self.peek() {
+                    None | Some(Token::Close) | Some(Token::Or) => self.word("not", false, field),
+                    _ => {
+                        let node = self.unary(field, depth);
+                        if negated { node.map(Node::not) } else { node }
+                    }
+                }
+            }
+            Token::Open {
+                negated,
+                field: inner,
+            } => {
+                let scope = inner.as_deref().or(field);
+                let node = if depth >= MAX_DEPTH {
+                    None
+                } else {
+                    self.or(scope, depth + 1)
+                };
+                if matches!(self.peek(), Some(Token::Close)) {
+                    self.at += 1;
+                }
+                if negated { node.map(Node::not) } else { node }
+            }
+            Token::Word(raw, quoted) => self.word(&raw, quoted, field),
+            // Read where they can be (`or`); here, as words.
+            Token::Or => self.word("or", false, field),
+            Token::And => self.word("and", false, field),
+            Token::Close => None,
+        }
+    }
+    /// A word as a term: in a `field:(…)` group, of that field.
+    fn word(&mut self, raw: &str, quoted: bool, field: Option<&str>) -> Option<Node> {
+        if self.terms >= MAX_TERMS {
+            return None;
+        }
+        self.terms += 1;
+        match field {
+            Some(field) if quoted || !has_field(raw) => {
+                let (sign, rest) = match raw.strip_prefix('-') {
+                    Some(rest) if !quoted && !rest.is_empty() => ("-", rest),
+                    _ => ("", raw),
+                };
+                term(&format!("{sign}{field}{rest}"), false)
+            }
+            _ => term(raw, quoted),
+        }
+    }
+}
+
+/// Whether a word is `field:value` (or `-field:value`) of its own.
+fn has_field(raw: &str) -> bool {
+    raw.trim_start_matches('-')
+        .split_once(':')
+        .is_some_and(|(key, _)| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'_')
+        })
+}
+
+/// The term (or terms, for `on:`) a word is; `None` for one that narrows
+/// nothing yet (`from:`).
+fn term(raw: &str, phrase: bool) -> Option<Node> {
     let lower = raw.to_lowercase();
+    let leaf = |field, value: String| Some(Node::Term(Term::new(field, value)));
     if phrase {
-        return (!lower.is_empty()).then_some(Term {
-            field: Field::Any,
-            value: lower,
-            negated: false,
+        return (!lower.is_empty()).then(|| {
+            Node::Term(Term {
+                phrase: true,
+                ..Term::new(Field::Any, lower)
+            })
         });
     }
     // A lone "-" is a word, not an exclusion.
@@ -596,30 +1626,18 @@ fn term(raw: &str, phrase: bool) -> Option<Term> {
         Some(rest) if !rest.is_empty() => (true, rest.to_owned()),
         _ => (false, lower.clone()),
     };
-    let any = |value: String| {
-        (!value.is_empty()).then_some(Term {
-            field: Field::Any,
-            value,
-            negated: false,
-        })
+    let sign = |node: Option<Node>| {
+        if negated { node.map(Node::not) } else { node }
+    };
+    let any = || {
+        if lower.is_empty() {
+            None
+        } else {
+            leaf(Field::Any, lower.clone())
+        }
     };
     let Some((key, value)) = body.split_once(':') else {
-        return if negated {
-            Some(Term {
-                field: Field::Any,
-                value: body,
-                negated,
-            })
-        } else {
-            any(lower)
-        };
-    };
-    let flag = |field| {
-        Some(Term {
-            field,
-            value: String::new(),
-            negated,
-        })
+        return sign(leaf(Field::Any, body));
     };
     let field = match key {
         "from" | "sender" => Field::From,
@@ -628,7 +1646,13 @@ fn term(raw: &str, phrase: bool) -> Option<Term> {
         "cc" => Field::Cc,
         "subject" => Field::Subject,
         "label" | "tag" | "keyword" => Field::Label,
-        "category" | "in" if Category::parse(value).is_some() => Field::Category,
+        "category" if Category::parse(value).is_some() => Field::Category,
+        // `in:` is a folder by its standard name, an inbox category, or a
+        // folder by its own name.
+        "in" if standard_folder(value).is_some() => Field::Folder,
+        "in" if Category::parse(value).is_some() => Field::Category,
+        "in" | "folder" | "mailbox" => Field::Folder,
+        "account" | "acct" => Field::Account,
         // Backend-only until the UI calls it: a conversation's messages on
         // the server. Ids are case-sensitive, so the typed one is kept.
         "thread" => {
@@ -636,49 +1660,91 @@ fn term(raw: &str, phrase: bool) -> Option<Term> {
             if raw_value.is_empty() {
                 return None;
             }
-            return Some(Term {
-                field: Field::Thread,
-                value: raw_value.to_owned(),
-                negated,
-            });
+            return sign(leaf(Field::Thread, raw_value.to_owned()));
         }
         "newer" | "newer_than" | "older" | "older_than" => {
             let Some(seconds) = age(value) else {
-                return any(lower);
+                return any();
             };
-            return Some(Term {
-                field: if key.starts_with("newer") {
-                    Field::Newer
-                } else {
-                    Field::Older
-                },
-                value: seconds.to_string(),
-                negated,
+            let field = if key.starts_with("newer") {
+                Field::Newer
+            } else {
+                Field::Older
+            };
+            return sign(leaf(field, seconds.to_string()));
+        }
+        "before" | "after" | "since" | "on" | "date" => {
+            if value.is_empty() {
+                return None;
+            }
+            let Some((first, next)) = days(value) else {
+                return any();
+            };
+            let (start, end) = (day_start(first), day_start(next));
+            return sign(match key {
+                "before" => leaf(Field::Before, start.to_string()),
+                "after" | "since" => leaf(Field::After, start.to_string()),
+                _ => Some(Node::And(vec![
+                    Node::Term(Term::new(Field::After, start.to_string())),
+                    Node::Term(Term::new(Field::Before, end.to_string())),
+                ])),
+            });
+        }
+        "larger" | "bigger" | "smaller" | "size" => {
+            if value.is_empty() {
+                return None;
+            }
+            let (smaller, inclusive, amount) = match key {
+                "smaller" => (true, false, value),
+                "size" => {
+                    if let Some(rest) = value.strip_prefix("<=") {
+                        (true, true, rest)
+                    } else if let Some(rest) = value.strip_prefix(">=") {
+                        (false, true, rest)
+                    } else if let Some(rest) = value.strip_prefix('<') {
+                        (true, false, rest)
+                    } else {
+                        // `size:N` is Gmail's larger-than.
+                        (false, false, value.trim_start_matches(['>', '=']))
+                    }
+                }
+                _ => (false, false, value),
+            };
+            let Some(n) = bytes(amount) else {
+                return any();
+            };
+            return sign(match (smaller, inclusive) {
+                (true, false) => leaf(Field::Smaller, n.to_string()),
+                (true, true) => leaf(Field::Smaller, (n + 1).to_string()),
+                (false, false) => leaf(Field::Larger, n.to_string()),
+                (false, true) => leaf(Field::Larger, (n - 1).max(-1).to_string()),
             });
         }
         "is" => {
-            return match value {
-                "unread" => flag(Field::Unread),
-                "read" => flag(Field::Read),
-                "starred" | "flagged" => flag(Field::Starred),
-                "unstarred" => flag(Field::Unstarred),
-                "signed" => flag(Field::Signed),
-                "verified" => flag(Field::Verified),
-                _ => any(lower),
+            let field = match value {
+                "unread" => Field::Unread,
+                "read" => Field::Read,
+                "starred" | "flagged" => Field::Starred,
+                "unstarred" => Field::Unstarred,
+                "signed" => Field::Signed,
+                "verified" => Field::Verified,
+                _ => return any(),
             };
+            return sign(leaf(field, String::new()));
         }
         "has" => {
-            return match value {
-                "attachment" | "attachments" => flag(Field::Attachment),
-                "otp" | "code" | "codes" | "2fa" | "verification-code" => flag(Field::Code),
+            let field = match value {
+                "attachment" | "attachments" => Field::Attachment,
+                "otp" | "code" | "codes" | "2fa" | "verification-code" => Field::Code,
                 "package-update" | "package-updates" | "package" | "packages" | "parcel"
-                | "shipping" => flag(Field::Package),
+                | "shipping" => Field::Package,
                 "receipt" | "receipts" | "invoice" | "invoices" | "purchase" | "purchases"
-                | "refund" | "refunds" => flag(Field::Receipt),
-                _ => any(lower),
+                | "refund" | "refunds" => Field::Receipt,
+                _ => return any(),
             };
+            return sign(leaf(field, String::new()));
         }
-        _ => return any(lower),
+        _ => return any(),
     };
     // `from:` alone (still being typed, or a quoted empty value) narrows
     // nothing yet.
@@ -686,12 +1752,14 @@ fn term(raw: &str, phrase: bool) -> Option<Term> {
         return None;
     }
     // Addresses are often pasted in angle brackets.
-    let value = value.trim_matches(|c| c == '<' || c == '>').to_owned();
-    (!value.is_empty()).then_some(Term {
-        field,
-        value,
-        negated,
-    })
+    let value = value
+        .trim_matches(|c| c == '<' || c == '>')
+        .trim()
+        .to_owned();
+    if value.is_empty() {
+        return None;
+    }
+    sign(leaf(field, value))
 }
 
 #[cfg(test)]
@@ -734,7 +1802,7 @@ mod tests {
                 .unwrap(),
             "ALL"
         );
-        assert!(Search::parse("thread:").terms.is_empty());
+        assert_eq!(Search::parse("thread:").root, Node::default());
         assert!(
             Search::parse("thread:oid:X")
                 .jmap_conditions(false)
@@ -822,7 +1890,10 @@ mod tests {
                 .unwrap()
                 .starts_with("SINCE ")
         );
-        assert_eq!(Search::parse("newer:soon").terms[0].field, Field::Any);
+        assert_eq!(
+            Search::parse("newer:soon").root,
+            Node::Term(Term::new(Field::Any, "newer:soon"))
+        );
         let mut m = mail();
         m.date = chrono::Utc::now().timestamp() - 3 * 86_400;
         assert!(Search::parse("newer:1w").matches(&m) && !Search::parse("older:1w").matches(&m));
@@ -1087,5 +2158,444 @@ mod tests {
         assert!(!s.matches_besides_text(&read));
         assert!(!Search::parse("from:someone-else invoice").matches_besides_text(&mail()));
         assert_eq!(Search::parse("from:shop").text_terms(), (vec![], vec![]));
+    }
+
+    fn account(id: &str, email: &str, name: &str) -> Account {
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.id = id.into();
+        a.email = email.into();
+        a.name = name.into();
+        a
+    }
+
+    #[test]
+    fn or_and_grouping() {
+        assert!(hit("from:nobody OR from:shop"));
+        assert!(hit("from:nobody | subject:weekly"));
+        assert!(!hit("from:nobody OR from:someone"));
+        // OR binds tighter than the AND between terms, as in Gmail.
+        assert!(hit("weekly from:nobody OR from:shop"));
+        assert!(!hit("invoice from:nobody OR from:shop"));
+        assert!(hit("(from:nobody OR is:unread) weekly"));
+        assert!(!hit("-(from:nobody OR is:unread)"));
+        assert!(hit("-(from:nobody OR is:starred)"));
+        assert!(hit("NOT is:starred"));
+        assert!(!hit("NOT NOT is:starred"));
+        assert!(hit("weekly AND report"));
+        // A field before a group applies to each word inside it.
+        assert!(hit("from:(nobody OR shop)"));
+        assert!(!hit("from:(nobody OR someone)"));
+        assert!(hit("subject:(weekly report)"));
+        assert!(!hit("subject:(weekly -report)"));
+        assert!(hit("subject:(\"weekly report\")"));
+        // Lowercase `or`, a quoted "OR" and stray parentheses are words.
+        assert!(!hit("from:nobody or from:shop"));
+        assert!(!hit("from:nobody \"OR\" from:shop"));
+        assert!(hit("(weekly"), "an unclosed group closes at the end");
+        assert!(!hit(":)"));
+        assert!(!hit("f(x)"));
+        // Dangling operators narrow nothing.
+        assert!(hit("OR weekly OR"));
+        assert!(hit("weekly AND"));
+        assert!(!hit("weekly NOT"), "a NOT with nothing after it is a word");
+    }
+
+    #[test]
+    fn parsing_is_bounded() {
+        let deep = format!("{}weekly{}", "(".repeat(10_000), ")".repeat(10_000));
+        assert!(Search::parse(&deep).matches(&mail()) || !Search::parse(&deep).matches(&mail()));
+        let nots = format!("{}is:starred", "NOT ".repeat(100_001));
+        assert!(Search::parse(&nots).matches(&mail()));
+        let many = "weekly ".repeat(10_000);
+        let s = Search::parse(&many);
+        assert!(s.text_terms().0.len() <= MAX_TERMS);
+        assert!(s.matches(&mail()));
+    }
+
+    #[test]
+    fn absolute_dates() {
+        use chrono::NaiveDate;
+        let at = |y, m, d, h: i64| day_start(NaiveDate::from_ymd_opt(y, m, d).unwrap()) + h * 3600;
+        let mut m = mail();
+        m.date = at(2026, 3, 5, 12);
+        let found = |q: &str| Search::parse(q).matches(&m);
+        assert!(found("after:2026-03-05") && found("after:2026/03/01"));
+        assert!(!found("after:2026-03-06"));
+        assert!(found("before:2026-03-06") && !found("before:2026-03-05"));
+        assert!(found("since:2026-03"));
+        assert!(found("on:2026-03-05") && found("on:2026-03") && found("date:2026"));
+        assert!(!found("on:2026-03-04") && found("-on:2026-03-04"));
+        assert!(found("after:2026-03-01 before:2026-04-01"));
+        assert!(found("before:2026-01-01 OR after:2026-03"));
+        assert!(found("before:2027") && !found("before:2026"));
+        // Not a date: searched as written; still typing: nothing yet.
+        assert_eq!(
+            Search::parse("before:soon").root,
+            Node::Term(Term::new(Field::Any, "before:soon"))
+        );
+        assert_eq!(
+            Search::parse("after:2026-13-01").root,
+            Node::Term(Term::new(Field::Any, "after:2026-13-01"))
+        );
+        assert_eq!(Search::parse("before:").root, Node::default());
+        let mut now = mail();
+        now.date = chrono::Utc::now().timestamp();
+        assert!(Search::parse("after:today").matches(&now));
+        assert!(Search::parse("after:yesterday").matches(&now));
+        assert!(!Search::parse("before:today").matches(&now));
+        // At servers: by date.
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        assert_eq!(
+            Search::parse("after:2026-03-01 before:2026-04-01")
+                .imap_criteria(&quote)
+                .unwrap(),
+            "SINCE 1-Mar-2026 BEFORE 1-Apr-2026"
+        );
+        assert_eq!(
+            Search::parse("on:2026-03-05")
+                .imap_criteria(&quote)
+                .unwrap(),
+            "SINCE 5-Mar-2026 BEFORE 6-Mar-2026"
+        );
+        let jmap = Search::parse("after:2026-03-01").jmap_conditions(false);
+        assert_eq!(jmap[0]["after"], utc_date(at(2026, 3, 1, 0)));
+        assert_eq!(
+            Search::parse("before:2026-03-01").gmail_raw().unwrap(),
+            format!("before:{}", at(2026, 3, 1, 0))
+        );
+    }
+
+    #[test]
+    fn sizes() {
+        let mut m = mail();
+        m.size = 3 * 1024 * 1024;
+        let found = |q: &str| Search::parse(q).matches(&m);
+        assert!(found("larger:2M") && !found("larger:3M") && !found("larger:4m"));
+        assert!(found("smaller:4mb") && !found("smaller:3M"));
+        assert!(found("size:1M") && !found("size:5M"), "size: is larger:");
+        assert!(found("size:<5M") && !found("size:<1M"));
+        assert!(found("size:>=3M") && found("size:<=3M") && !found("size:>3M"));
+        assert!(found("larger:1.5M") && found("bigger:3000k"));
+        assert!(found("larger:100") && found("-smaller:1k"));
+        assert!(found("larger:10M OR smaller:4M"));
+        assert_eq!(
+            Search::parse("larger:huge").root,
+            Node::Term(Term::new(Field::Any, "larger:huge"))
+        );
+        assert_eq!(bytes("99999999999G"), Some(i64::from(u32::MAX)));
+        assert_eq!(bytes("1e9"), None);
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        assert_eq!(
+            Search::parse("larger:1k -smaller:10")
+                .imap_criteria(&quote)
+                .unwrap(),
+            "LARGER 1024 NOT (SMALLER 10)"
+        );
+        assert_eq!(
+            Search::parse("larger:1k smaller:2k").jmap_conditions(false),
+            [
+                serde_json::json!({ "minSize": 1025 }),
+                serde_json::json!({ "maxSize": 2048 })
+            ]
+        );
+        assert_eq!(
+            Search::parse("size:2k").gmail_raw().as_deref(),
+            Some("larger:2048")
+        );
+    }
+
+    #[test]
+    fn folders_and_accounts() {
+        use crate::manage::model::Folder;
+        let mut sent = mail();
+        sent.folder = Folder::Sent;
+        sent.remote_folder = "Sent Items".into();
+        let mut filed = mail();
+        filed.folder = Folder::Other;
+        filed.remote_folder = "Projects/2024".into();
+        filed.account = "acct-2".into();
+        let mut labelled = mail();
+        labelled.set_labels(vec!["Receipts".into()]);
+        assert!(Search::parse("in:sent").matches(&sent));
+        assert!(Search::parse("folder:\"sent items\"").matches(&sent));
+        assert!(!Search::parse("in:sent").matches(&mail()));
+        assert!(Search::parse("in:inbox").matches(&mail()));
+        assert!(Search::parse("folder:projects/2024").matches(&filed));
+        assert!(Search::parse("folder:2024").matches(&filed));
+        assert!(!Search::parse("folder:projects").matches(&filed));
+        assert!(Search::parse("folder:receipts").matches(&labelled));
+        assert!(Search::parse("in:anywhere").matches(&filed));
+        assert!(Search::parse("-in:trash").matches(&filed));
+        assert!(Search::parse("in:sent OR folder:2024").matches(&filed));
+        // `in:` is a category where it names one.
+        assert!(Search::parse("in:promo").wants_categories());
+        assert!(!Search::parse("in:sent").wants_categories());
+
+        let accounts = [
+            account("acct-1", "ana@example.com", "Ana"),
+            account("acct-2", "work@corp.example", "Work"),
+        ];
+        let mut own = mail();
+        own.account = "acct-1".into();
+        let s = Search::parse("account:corp").with_accounts(&accounts);
+        assert!(s.matches(&filed) && !s.matches(&own));
+        assert!(
+            Search::parse("account:ana")
+                .with_accounts(&accounts)
+                .matches(&own)
+        );
+        assert!(
+            Search::parse("-account:work")
+                .with_accounts(&accounts)
+                .matches(&own)
+        );
+        // Without the accounts, by id.
+        assert!(Search::parse("account:acct-2").matches(&filed));
+        // Which servers are worth asking.
+        assert!(!s.may_match_account(&accounts[0]) && s.may_match_account(&accounts[1]));
+        let either = Search::parse("account:ana OR from:shop").with_accounts(&accounts);
+        assert!(either.may_match_account(&accounts[1]));
+        assert!(Search::parse("weekly").may_match_account(&accounts[0]));
+        assert!(Search::parse("account:corp").may_match_account(&accounts[1]));
+        // Servers aren't asked; what they find is narrowed down here.
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        let q = Search::parse("folder:2024 account:corp report").with_accounts(&accounts);
+        assert_eq!(q.imap_criteria(&quote).unwrap(), "TEXT \"report\"");
+        assert_eq!(
+            q.jmap_conditions(false),
+            [serde_json::json!({ "text": "report" })]
+        );
+        assert!(q.matches_kinds(&filed) && !q.matches_kinds(&own));
+    }
+
+    /// An OR with a side a server can't be asked can't be asked at all:
+    /// the server finds more, which is narrowed down here.
+    #[test]
+    fn server_criteria_with_or() {
+        use serde_json::json;
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        assert_eq!(
+            Search::parse("from:ana OR from:bo OR subject:hi")
+                .imap_criteria(&quote)
+                .unwrap(),
+            "OR FROM \"ana\" OR FROM \"bo\" SUBJECT \"hi\""
+        );
+        assert_eq!(
+            Search::parse("(from:ana is:unread) OR -subject:hi report")
+                .imap_criteria(&quote)
+                .unwrap(),
+            "OR (FROM \"ana\" UNSEEN) NOT (SUBJECT \"hi\") TEXT \"report\""
+        );
+        assert_eq!(
+            Search::parse("-(from:ana OR from:bo)")
+                .imap_criteria(&quote)
+                .unwrap(),
+            "NOT (OR FROM \"ana\" FROM \"bo\")"
+        );
+        let mixed = Search::parse("category:social OR from:ana report");
+        assert_eq!(mixed.imap_criteria(&quote).unwrap(), "TEXT \"report\"");
+        assert_eq!(mixed.jmap_conditions(false), [json!({ "text": "report" })]);
+        assert_eq!(
+            Search::parse("from:ana OR from:bo").jmap_conditions(false),
+            [json!({ "operator": "OR", "conditions": [{ "from": "ana" }, { "from": "bo" }] })]
+        );
+        assert_eq!(
+            Search::parse("-(from:ana is:unread)").jmap_conditions(false),
+            [json!({ "operator": "NOT", "conditions": [
+                { "operator": "AND", "conditions": [{ "from": "ana" }, { "notKeyword": "$seen" }] }
+            ] })]
+        );
+        // Gmail's syntax, and KQL.
+        assert_eq!(
+            Search::parse("from:\"Ana López\" OR -is:unstarred is:unread report")
+                .gmail_raw()
+                .as_deref(),
+            Some("(from:\"ana lópez\" OR is:starred) is:unread report")
+        );
+        assert_eq!(
+            Search::parse("filename:pdf -(label:work OR has:attachment)")
+                .gmail_raw()
+                .as_deref(),
+            Some("filename:pdf -(label:work OR has:attachment)")
+        );
+        assert_eq!(Search::parse("folder:x is:signed").gmail_raw(), None);
+        assert_eq!(
+            Search::parse("from:ana OR subject:hi -report is:unread")
+                .kql()
+                .as_deref(),
+            Some("(from:ana OR subject:hi) AND NOT report")
+        );
+        assert_eq!(Search::parse("is:unread").kql(), None);
+    }
+
+    /// What a server wasn't asked is checked on what it found; its text
+    /// (which only the server saw) is taken as found.
+    #[test]
+    fn server_results_are_narrowed_down() {
+        let mut read = mail();
+        read.unread = false;
+        let s = Search::parse("is:unread nowhere-in-the-preview");
+        assert!(s.keeps(&mail(), Dialect::Kql) && !s.keeps(&read, Dialect::Kql));
+        assert!(s.keeps(&read, Dialect::Jmap), "the server was asked");
+        assert!(s.narrows(Dialect::Kql) && !s.narrows(Dialect::Jmap));
+        let either = Search::parse("is:unread OR nowhere");
+        assert!(
+            either.keeps(&read, Dialect::Kql),
+            "the word may be in its text"
+        );
+        let folder = Search::parse("in:sent");
+        assert!(!folder.keeps(&mail(), Dialect::Imap(ImapSearch::default())));
+        assert!(folder.narrows(Dialect::Gmail));
+        // Unknown accounts aren't checked.
+        assert!(Search::parse("account:x").keeps(&mail(), Dialect::Jmap));
+    }
+
+    #[test]
+    fn words_in_alternatives_are_asked_of_the_text_index_and_servers() {
+        let s = Search::parse("invoice (draft OR final) -spam from:shop");
+        assert_eq!(
+            s.text_terms(),
+            (vec!["invoice".to_string()], vec!["spam".to_string()])
+        );
+        // Servers are asked for the words with their OR, not the rest.
+        assert_eq!(s.text_query(), "invoice (draft OR final) -spam");
+        assert_eq!(
+            Search::parse("(draft OR from:ana) invoice").text_query(),
+            "invoice"
+        );
+        // Read back as written.
+        let q = Search::parse("\"from:x\" \"-y\" \"a (b)\" plain").text_query();
+        assert_eq!(q, "\"from:x\" \"-y\" \"a (b)\" plain");
+        assert_eq!(
+            Search::parse(&q).text_terms().0,
+            ["from:x", "-y", "a (b)", "plain"]
+        );
+        // What a server found for its words: the rest decides.
+        let mut hits = TextHits::default();
+        hits.add_found(["1".to_string()]);
+        assert!(s.matches_with_text(&mail(), Some(&hits)));
+        let mut other = mail();
+        other.from = "ana@example.com".into();
+        other.sender = "Ana".into();
+        assert!(!s.matches_with_text(&other, Some(&hits)));
+        assert!(!s.matches_with_text(&mail(), None));
+    }
+
+    #[test]
+    fn the_text_index_is_asked_about_each_alternative() {
+        let s = Search::parse("invoice (draft OR final) -spam");
+        assert!(s.wants_text_lookup());
+        assert!(!Search::parse("x from:ana").wants_text_lookup());
+        assert!(
+            !Search::parse("x OR y").wants_text_lookup(),
+            "a letter each"
+        );
+        assert!(Search::parse("ab OR y").wants_text_lookup());
+        assert!(
+            Search::parse("x (y OR z)").wants_text_lookup(),
+            "x and y, x and z"
+        );
+        assert!(!Search::parse("from:ana OR is:unread").wants_text_lookup());
+        // A fake index: message 1's text says "invoice final", 2's "invoice
+        // draft spam", 3's "draft".
+        let texts = [
+            ("1", "invoice final"),
+            ("2", "invoice draft spam"),
+            ("3", "draft"),
+        ];
+        let mut asked = Vec::new();
+        let hits = s
+            .look_up_text(&mut |with, without| {
+                asked.push((with.to_vec(), without.to_vec()));
+                Ok(texts
+                    .iter()
+                    .filter(|(_, t)| {
+                        with.iter().all(|w| t.contains(w.as_str()))
+                            && !without.iter().any(|w| t.contains(w.as_str()))
+                    })
+                    .map(|(id, _)| id.to_string())
+                    .collect())
+            })
+            .unwrap();
+        assert_eq!(
+            asked,
+            [
+                (vec!["invoice".into()], vec!["spam".into()]),
+                (vec!["invoice".into(), "draft".into()], vec!["spam".into()]),
+                (vec!["invoice".into(), "final".into()], vec!["spam".into()]),
+            ]
+        );
+        let plain = |id: &str| Mail {
+            id: id.into(),
+            subject: "Hello".into(),
+            ..Mail::default()
+        };
+        let found: Vec<&str> = ["1", "2", "3"]
+            .into_iter()
+            .filter(|id| s.matches_with_text(&plain(id), Some(&hits)))
+            .collect();
+        assert_eq!(found, ["1"]);
+        // Excluded within a group: looked up too.
+        let n = Search::parse("invoice -(final OR nothing)");
+        let hits = n
+            .look_up_text(&mut |with, without| {
+                Ok(texts
+                    .iter()
+                    .filter(|(_, t)| {
+                        with.iter().all(|w| t.contains(w.as_str()))
+                            && !without.iter().any(|w| t.contains(w.as_str()))
+                    })
+                    .map(|(id, _)| id.to_string())
+                    .collect())
+            })
+            .unwrap();
+        let found: Vec<&str> = ["1", "2", "3"]
+            .into_iter()
+            .filter(|id| n.matches_with_text(&plain(id), Some(&hits)))
+            .collect();
+        assert_eq!(found, ["2"]);
+        // What was found earlier stays.
+        let mut later = TextHits::default();
+        later.merge(&hits);
+        assert_eq!(later, hits);
+    }
+
+    #[test]
+    fn the_folder_and_time_a_search_needs() {
+        use crate::manage::model::Folder;
+        assert_eq!(
+            Search::parse("report in:sent").required_folder(),
+            Some(FolderName::Standard(Folder::Sent))
+        );
+        assert_eq!(
+            Search::parse("in:anywhere").required_folder(),
+            Some(FolderName::Standard(Folder::All))
+        );
+        let named = Search::parse("folder:2024").required_folder().unwrap();
+        assert_eq!(named, FolderName::Named("2024".into()));
+        assert!(named.names("Projects/2024") && !named.names("Projects"));
+        assert_eq!(Search::parse("in:sent OR in:trash").required_folder(), None);
+        assert_eq!(Search::parse("-in:sent").required_folder(), None);
+        assert_eq!(Search::parse("in:promo").required_folder(), None);
+
+        let s = Search::parse("after:2026-03-01 newer:100000d report");
+        assert_eq!(
+            s.received_since(),
+            Some(day_start(
+                chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()
+            ))
+        );
+        let on = Search::parse("on:2026-03-05");
+        assert_eq!(
+            on.received_since(),
+            Some(day_start(
+                chrono::NaiveDate::from_ymd_opt(2026, 3, 5).unwrap()
+            ))
+        );
+        assert_eq!(
+            Search::parse("after:2026 OR is:unread").received_since(),
+            None
+        );
+        assert_eq!(Search::parse("-after:2026").received_since(), None);
     }
 }

@@ -100,7 +100,7 @@ fn folder_id(folders: &[MailFolder], path: &str) -> Result<String> {
         .with_context(|| t!("manage-proton-the-folder-no-longer-exists-at", name = path))
 }
 /// The folder a mailbox is.
-fn listing(folders: &[MailFolder], mailbox: &Mailbox) -> Result<String> {
+pub(super) fn listing(folders: &[MailFolder], mailbox: &Mailbox) -> Result<String> {
     match mailbox {
         Mailbox::Standard(folder) => folder_for(folders, *folder)
             .with_context(|| t!("manage-proton-choose-one-of-the-accounts-folders")),
@@ -276,6 +276,14 @@ impl Backend {
         if crate::sync::mime::automatic_class(&m.item_class) {
             mail.set_automatic(true);
         }
+        // How urgent its sender marked it, as Exchange keeps it.
+        mail.set_priority(crate::sync::mime::priority_of(&|name| {
+            if name.eq_ignore_ascii_case("Importance") {
+                m.importance.clone()
+            } else {
+                String::new()
+            }
+        }));
         mail.folder = folder;
         mail.remote_folder = remote;
         mail.unread = !m.read;
@@ -655,7 +663,9 @@ impl Backend {
         self.store.commit_changes(&cached, true)?;
         Ok(count)
     }
-    /// Server search: Exchange's own (AQS), within the folder.
+    /// Server search: Exchange's own (AQS), within the folder. The search
+    /// is written in KQL (`Search::kql`); what that can't ask is checked
+    /// on what Exchange found (`Search::keeps`).
     pub(super) fn search_ews(
         &self,
         a: &Account,
@@ -663,33 +673,106 @@ impl Backend {
         query: &str,
         limit: usize,
     ) -> Result<ServerResults> {
+        use crate::manage::search::{Dialect, Search};
+        let search = Search::parse(query).with_accounts(std::slice::from_ref(a));
+        let aqs = search.kql();
+        let narrows = search.narrows(Dialect::Kql);
         self.with_ews(a, |s| {
             let folders = s.folders()?;
-            let folder = if mailbox.folder().is_virtual() {
-                "msgfolderroot".to_owned()
-            } else {
-                listing(&folders, mailbox)?
-            };
+            let virtual_box = mailbox.folder().is_virtual();
             let mut found = Vec::new();
-            while found.len() < SEARCH_MOST {
-                let (page, last) = s.list(&folder, found.len(), 250, None, Some(query.trim()))?;
-                let short = page.is_empty();
-                found.extend(page);
-                if last || short {
-                    break;
+            match &aqs {
+                Some(aqs) => {
+                    let folder = if virtual_box {
+                        "msgfolderroot".to_owned()
+                    } else {
+                        listing(&folders, mailbox)?
+                    };
+                    while found.len() < SEARCH_MOST {
+                        let (page, last) = s.list(&folder, found.len(), 250, None, Some(aqs))?;
+                        let short = page.is_empty();
+                        found.extend(page);
+                        if last || short {
+                            break;
+                        }
+                    }
+                }
+                // Nothing AQS can be asked (`is:unread`, `larger:5M`…): the
+                // newest mail of the mailbox, or of each standard folder for
+                // All Mail and Starred (the root holds no mail of its own),
+                // from the earliest date the search allows, narrowed down
+                // here.
+                None => {
+                    let places: Vec<String> = if virtual_box {
+                        let mut places = Vec::new();
+                        for f in [
+                            Folder::Inbox,
+                            Folder::Sent,
+                            Folder::Archive,
+                            Folder::Junk,
+                            Folder::Trash,
+                        ] {
+                            if let Some(id) = folder_for(&folders, f)
+                                && !places.contains(&id)
+                            {
+                                places.push(id);
+                            }
+                        }
+                        places
+                    } else {
+                        vec![listing(&folders, mailbox)?]
+                    };
+                    let since = search.received_since();
+                    for place in places {
+                        let mut got = 0;
+                        while got < SEARCH_MOST {
+                            // A folder that can't be listed doesn't stop the
+                            // rest of All Mail.
+                            let (page, last) = match s.list(&place, got, 250, since, None) {
+                                Ok(listed) => listed,
+                                Err(_) if virtual_box => break,
+                                Err(e) => return Err(e),
+                            };
+                            let short = page.is_empty();
+                            got += page.len();
+                            found.extend(page);
+                            if last || short {
+                                break;
+                            }
+                        }
+                    }
+                    // Newest first across the folders, so the newest
+                    // matches are the ones kept.
+                    found.sort_by_key(|m| std::cmp::Reverse(m.received));
                 }
             }
             let mut out = ServerResults {
                 total: found.len(),
                 ..Default::default()
             };
+            // Narrowed down here: looked through until enough are kept.
+            let looked = if narrows { found.len() } else { limit };
             let pre = Prefetched::new(
                 &self.store,
-                found.iter().take(limit).map(|m| row_id(a, &m.id)).collect(),
+                found
+                    .iter()
+                    .take(looked)
+                    .map(|m| row_id(a, &m.id))
+                    .collect(),
             )?;
-            for m in found.iter().take(limit) {
-                out.mails.push(self.ews_mail(a, &folders, m, Some(&pre))?);
+            let mut dropped = 0;
+            for m in found.iter().take(looked) {
+                let mail = self.ews_mail(a, &folders, m, Some(&pre))?;
+                if !search.keeps(&mail, Dialect::Kql) {
+                    dropped += 1;
+                    continue;
+                }
+                out.mails.push(mail);
+                if out.mails.len() >= limit {
+                    break;
+                }
             }
+            out.total = out.total.saturating_sub(dropped);
             self.store.save_messages(&out.mails)?;
             out.mails.sort_by(Mail::newest_first);
             Ok(out)

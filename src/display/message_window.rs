@@ -130,7 +130,7 @@ impl MessageWindow {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .cursor_pointer()
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
@@ -282,7 +282,7 @@ impl Render for MessageWindow {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .rounded(px(RADIUS_SM))
+                        .rounded(px(radius_sm()))
                         .bg(rgb(c.raised))
                         .border_1()
                         .border_color(rgb(c.border))
@@ -311,7 +311,7 @@ impl Render for MessageWindow {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(rgb(c.border))
                 .text_size(px(12.))
@@ -343,12 +343,32 @@ impl Render for MessageWindow {
                 cx,
                 |t, _, cx| t.reply(2, cx),
             ))
+            // Mail from a mailing list that takes posts by mail.
+            .when(
+                crate::manage::list_headers::post_address(m.list_links()).is_some(),
+                |d| {
+                    d.child(self.button(
+                        "w-reply-list",
+                        t!("message-window-reply-list"),
+                        "reply-list",
+                        cx,
+                        |t, _, cx| t.reply(super::compose::REPLY_LIST, cx),
+                    ))
+                },
+            )
             .child(self.button(
                 "w-forward",
                 t!("message-window-forward"),
                 "forward",
                 cx,
                 |t, _, cx| t.reply(3, cx),
+            ))
+            .child(self.button(
+                "w-edit-as-new",
+                t!("message-window-edit-as-new"),
+                "compose",
+                cx,
+                |t, _, cx| t.reply(super::compose::EDIT_AS_NEW, cx),
             ))
             .when(m.html.is_some(), |d| {
                 let blocked = self.options.block_remote;
@@ -380,7 +400,7 @@ impl Render for MessageWindow {
             .flex_col()
             .bg(rgb(c.surface))
             .text_color(rgb(c.text))
-            .font_family(".SystemUIFont")
+            .font_family(theme::ui_font())
             .text_size(px(14.))
             .on_action(cx.listener(|_, _: &CloseWindow, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &Close, w, _| w.remove_window()))
@@ -591,7 +611,7 @@ impl MailApp {
         .detach();
     }
 
-    fn show_mail_window(&mut self, mail: Mail, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_mail_window(&mut self, mail: Mail, w: &mut Window, cx: &mut Context<Self>) {
         let id = mail.id.clone();
         let options = self.reading_options(&mail);
         let (app, main, colors, dark) = (

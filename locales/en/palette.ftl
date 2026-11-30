@@ -13,6 +13,8 @@ palette-type-a-command-or-search = Type a command, or search folders, contacts�
 # The field's placeholder in each quick action's choices.
 palette-find-a-folder = Move to which folder?
 
+palette-find-a-folder-to-copy-to = Copy to which folder?
+
 palette-snooze-until-when = Snooze until when?
 
 palette-find-a-label = Add or remove which label?
@@ -52,6 +54,8 @@ palette-kind-contact = Contact
 # Quick actions on the open message, or the messages selected.
 palette-move-to = Move to…
 
+palette-copy-to = Copy to…
+
 palette-snooze-until = Snooze until…
 
 palette-apply-label = Apply label…
@@ -64,6 +68,8 @@ palette-messages = { $count ->
 
 # Other words each quick action is found by (not shown).
 palette-move-to-keywords = folder file archive
+
+palette-copy-to-keywords = folder file duplicate
 
 palette-snooze-keywords = later remind defer
 
@@ -94,6 +100,8 @@ palette-open-calendar = Open Calendar
 palette-open-contacts = Open Contacts
 
 palette-open-tasks = Open Tasks
+
+palette-open-local-folders = Open Local Folders
 
 palette-add-account = Add Account…
 

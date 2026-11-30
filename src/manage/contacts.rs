@@ -10,6 +10,9 @@ use super::pim_sources::{self, Pim};
 use super::*;
 use crate::sync::carddav::{self, Card};
 
+#[path = "ldap_contacts.rs"]
+pub(crate) mod ldap_contacts;
+
 /// The cards, as JSON.
 const CARDS: &str = "contacts";
 /// The CardDAV server (address, user name and address book), as JSON.
@@ -122,10 +125,15 @@ impl Backend {
     }
     /// Where new contacts go: the first source's server where it has one,
     /// else another source's, else this computer.
+    /// A directory (LDAP) is read-only: not where new contacts go.
     pub fn default_contacts_source(&self) -> String {
         self.contacts_source_ids()
             .into_iter()
-            .find(|id| self.in_contacts_source(id, || self.contacts_server().is_some()))
+            .find(|id| {
+                self.in_contacts_source(id, || {
+                    self.contacts_server().is_some_and(|s| s.ldap.is_none())
+                })
+            })
             .unwrap_or_default()
     }
     /// Adds another contacts source beside those set up, set up by `work`
@@ -211,6 +219,10 @@ impl Backend {
     pub fn connect_contacts(&self, mut server: carddav::Server, password: &str) -> Result<usize> {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.connect_contacts(server, password));
+        }
+        // An `ldap://` or `ldaps://` address is a directory.
+        if crate::sync::ldap::is_ldap(&server.url) {
+            return self.connect_ldap_contacts(&server.url, &server.user, password, false);
         }
         let fetched = carddav::fetch_changes(&server, password, self.tls_connector()?, &[])?;
         let cards = fetched.cards;
@@ -368,7 +380,8 @@ impl Backend {
         (!server.graph_account.is_empty()
             || !server.ews_account.is_empty()
             || !server.google_account.is_empty()
-            || !server.proton_account.is_empty())
+            || !server.proton_account.is_empty()
+            || server.ldap.is_some())
         .then_some(())
     }
     fn with_proton_contacts<T>(
@@ -435,6 +448,10 @@ impl Backend {
             .contacts_server()
             .with_context(|| t!("manage-contacts-set-up-a-contacts-server-in"))?;
         ensure!(
+            server.ldap.is_none(),
+            t!("manage-contacts-a-directory-is-read-only")
+        );
+        ensure!(
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
         );
@@ -463,6 +480,13 @@ impl Backend {
         let server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
+        if server.ldap.is_some() {
+            return Ok(vec![(
+                "ldap:directory".into(),
+                t!("manage-contacts-directory").into(),
+                false,
+            )]);
+        }
         if !server.google_account.is_empty() || !server.proton_account.is_empty() {
             return Ok(vec![(
                 format!(
@@ -556,6 +580,8 @@ impl Backend {
             t!("manage-contacts-this-servers-contacts-are-all-read")
         );
         let found = match self.contacts_graph(&server)? {
+            // An LDAP directory: its people by name, user name or address.
+            _ if let Some(dir) = &server.ldap => self.ldap_search(&server, dir, text, 50)?,
             // The organization's directory, and people you work with.
             Some(a) => self.with_graph_contacts(&a, |s| s.search_directory(text.trim(), 50))?,
             None if let Some(a) = self.contacts_ews(&server)? => {
@@ -602,7 +628,7 @@ impl Backend {
             &server.google_account,
             &server.proton_account,
         ];
-        if api.iter().any(|a| !a.is_empty()) {
+        if api.iter().any(|a| !a.is_empty()) || server.ldap.is_some() {
             return Ok(None);
         }
         carddav::quota(&server, &self.contacts_password()?, self.tls_connector()?)
@@ -619,6 +645,10 @@ impl Backend {
         let server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
+        ensure!(
+            server.ldap.is_none(),
+            t!("manage-contacts-a-directory-is-read-only")
+        );
         ensure!(
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
@@ -650,6 +680,10 @@ impl Backend {
         let mut server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
+        ensure!(
+            server.ldap.is_none(),
+            t!("manage-contacts-a-directory-is-read-only")
+        );
         ensure!(
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
@@ -711,6 +745,9 @@ impl Backend {
         let mut server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
+        if let Some(dir) = &server.ldap {
+            return self.ldap_sync(&server, dir);
+        }
         if let Some(a) = self.contacts_google(&server)? {
             let cards = self.with_google(&a, |s| s.contacts())?;
             return self.replace_server_cards(cards);
@@ -892,6 +929,13 @@ impl Backend {
         if card.uid.is_empty() {
             card.uid = uuid::Uuid::new_v4().to_string();
         }
+        // A directory's person, changed: a copy kept on this computer
+        // beside them, the directory being read-only.
+        if card.href.starts_with("ldap:") {
+            card.uid = uuid::Uuid::new_v4().to_string();
+            card.href.clear();
+            card.etag.clear();
+        }
         let card_uid = card.uid.clone();
         // A new card for the book chosen; one already on the server stays
         // in its own.
@@ -902,6 +946,8 @@ impl Backend {
             s
         });
         let saved = match server {
+            // A directory takes nothing: kept here.
+            Some(s) if s.ldap.is_some() => card,
             // Found in the directory: kept here, not written to it.
             Some(_)
                 if card.href.starts_with("graph-directory:")
@@ -969,12 +1015,19 @@ impl Backend {
                     .filter(|(_, b)| !b.name.is_empty())
                     .collect();
                 if self.single_book(&server).is_some() || named.is_empty() {
+                    let directory = server.ldap.is_some();
                     out.push(AddressBook {
                         source: id.clone(),
                         href: String::new(),
-                        name: t!("manage-contacts-contacts").into(),
+                        name: if directory {
+                            t!("manage-contacts-directory")
+                        } else {
+                            t!("manage-contacts-contacts")
+                        }
+                        .into(),
                         account: account.clone(),
-                        writable: true,
+                        // A directory is read-only.
+                        writable: !directory,
                     });
                     return;
                 }
@@ -1058,6 +1111,7 @@ impl Backend {
         if from_server(&card)
             && !card.href.starts_with("graph-directory:")
             && !card.href.starts_with("ews-directory:")
+            && !card.href.starts_with("ldap:")
             && let Some(server) = self.contacts_server()
         {
             if let Some(a) = self.contacts_google(&server)? {
@@ -1095,13 +1149,14 @@ impl Backend {
         all.retain(|c| c.uid != uid);
         self.save_contacts(&all)
     }
-    /// Adds the cards in vCard files; a card with the same UID is replaced.
+    /// Adds the cards in vCard, CSV or LDIF files; a card with the same UID
+    /// is replaced.
     pub fn import_contacts(&self, paths: &[std::path::PathBuf]) -> Result<usize> {
         // Kept on this computer, with the first source's cards.
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.import_contacts(paths));
         }
-        let mut added = Vec::new();
+        let mut added: Vec<Card> = Vec::new();
         for path in paths {
             // Address books are megabytes at most (photos included): a file
             // past this isn't one, and isn't read into memory whole.
@@ -1113,19 +1168,30 @@ impl Backend {
                 )
             );
             let bytes = std::fs::read(path)?;
-            added.extend(
-                carddav::parse_vcards(&String::from_utf8_lossy(&bytes))
-                    .into_iter()
-                    // People with an address or number, and groups.
-                    .filter(|c| !c.emails.is_empty() || !c.phones.is_empty() || c.group)
-                    .map(|mut c| {
-                        // Imported cards are this computer's, not the server's.
-                        c.href.clear();
-                        c.etag.clear();
-                        c
-                    }),
-            );
+            // vCard, CSV or LDIF, by the file's name or else what it holds.
+            let text = carddav::files::decode(&bytes);
+            let format = carddav::files::Format::of(path, &text);
+            added.extend(carddav::files::parse(&text, format));
         }
+        self.import_cards(added)
+    }
+    /// Adds `cards` to the contacts kept on this computer (people with an
+    /// address or number, and groups); a card with the same UID is
+    /// replaced. Returns how many were added.
+    pub fn import_cards(&self, cards: Vec<Card>) -> Result<usize> {
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.import_cards(cards));
+        }
+        let added: Vec<Card> = cards
+            .into_iter()
+            .filter(|c| !c.emails.is_empty() || !c.phones.is_empty() || c.group)
+            .map(|mut c| {
+                // Imported cards are this computer's, not the server's.
+                c.href.clear();
+                c.etag.clear();
+                c
+            })
+            .collect();
         ensure!(
             !added.is_empty(),
             t!("manage-contacts-no-contacts-were-found-in-that")
@@ -1151,11 +1217,17 @@ impl Backend {
         self.save_contacts(&all)?;
         Ok(count)
     }
-    /// Writes every card to one vCard file.
+    /// Writes every card to one file: CSV or LDIF where its name ends so
+    /// (`.csv`, `.ldif`), else vCard. Returns how many cards it holds (a
+    /// CSV file leaves groups out).
     pub fn export_contacts(&self, path: &std::path::Path) -> Result<usize> {
         let cards = self.contacts();
-        std::fs::write(path, carddav::write_vcards(&cards))?;
-        Ok(cards.len())
+        let format = carddav::files::Format::of_path(path).unwrap_or(carddav::files::Format::VCard);
+        std::fs::write(path, carddav::files::write(&cards, format))?;
+        Ok(match format {
+            carddav::files::Format::Csv => cards.iter().filter(|c| !c.group).count(),
+            _ => cards.len(),
+        })
     }
     /// Forgets the contacts kept on this computer (the server's stay).
     pub fn clear_imported_contacts(&self) -> Result<()> {
@@ -1205,6 +1277,7 @@ impl Backend {
                 ]
                 .iter()
                 .all(|a| a.is_empty())
+                    && s.ldap.is_none()
             })
             .with_context(|| t!("manage-contacts-only-carddav-address-books-are-shared"))
     }

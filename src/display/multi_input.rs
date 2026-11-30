@@ -291,7 +291,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_1()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .cursor_pointer()
             .text_size(c.ts(12.))
             .font_weight(FontWeight::MEDIUM)

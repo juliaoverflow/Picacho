@@ -281,7 +281,7 @@ impl MailApp {
                                 div()
                                     .size(px(84.))
                                     .p(px(3.))
-                                    .rounded(px(RADIUS_LG))
+                                    .rounded(px(radius_lg()))
                                     .border_2()
                                     .border_color(rgb(c.border))
                                     .bg(rgb(c.bg))
@@ -290,7 +290,7 @@ impl MailApp {
                                     .child(
                                         img(SharedString::from(format!("avatars/{name}.jpg")))
                                             .size_full()
-                                            .rounded(px(RADIUS_MD)),
+                                            .rounded(px(radius_md())),
                                     ),
                             )
                             .child(
@@ -368,6 +368,13 @@ pub(super) const RIBBON: f32 = 60.;
 pub(super) enum Pane {
     Sidebar,
     Reader,
+    /// One of the list table's columns (`list_table`); `inverse` when
+    /// dragged from the flexible column's edge, which pushes it the other
+    /// way.
+    Column {
+        kind: crate::manage::list_columns::ColumnKind,
+        inverse: bool,
+    },
 }
 /// A drag of a pane's edge: where it started and the pane's width then.
 #[derive(Clone, Copy, Debug)]
@@ -375,6 +382,13 @@ pub(super) struct Resize {
     pane: Pane,
     origin: f32,
     start: f32,
+}
+
+impl Resize {
+    /// What is being resized.
+    pub(super) fn pane(&self) -> Pane {
+        self.pane
+    }
 }
 
 /// Pane widths for one layout of the three-pane window.
@@ -419,6 +433,10 @@ impl MailApp {
         let start = match pane {
             Pane::Sidebar => self.sidebar_shown.get(),
             Pane::Reader => self.reader_shown.get(),
+            Pane::Column { kind, .. } => match self.org.columns.get(kind) {
+                Some(column) => f32::from(column.width),
+                None => return,
+            },
         };
         self.resizing = Some(Resize {
             pane,
@@ -455,6 +473,18 @@ impl MailApp {
                     self.set_reader_collapsed(false, cx);
                 }
             }
+            Pane::Column { kind, inverse } => {
+                let moved = x - r.origin;
+                let proposed = if inverse {
+                    r.start - moved
+                } else {
+                    r.start + moved
+                };
+                // Saved once the drag ends (`end_resize`).
+                if !self.org.columns.set_width(kind, proposed) {
+                    return;
+                }
+            }
         }
         cx.notify();
     }
@@ -472,6 +502,7 @@ impl MailApp {
                     store.set_preference_soon("reader_width", &w.to_string());
                 }
             }
+            Pane::Column { .. } => self.save_org(cx),
         }
         cx.notify();
     }
@@ -497,6 +528,7 @@ impl MailApp {
         let selector = match pane {
             Pane::Sidebar => "resize-sidebar",
             Pane::Reader => "resize-reader",
+            Pane::Column { .. } => "resize-column",
         };
         div().relative().w(px(0.)).h_full().flex_shrink_0().child(
             div()
@@ -667,7 +699,7 @@ impl MailApp {
             .child(
                 self.reader_toggle(true, cx)
                     .size(px(36.))
-                    .rounded(px(RADIUS_MD)),
+                    .rounded(px(radius_md())),
             )
             .child(div().h(px(1.)).w(px(28.)).my_1().bg(rgb(c.border)));
         if let Some(m) = mail {
@@ -739,7 +771,7 @@ impl MailApp {
             .w(px(RIBBON - 16.))
             .mt_2()
             .mb_2()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(c.border));

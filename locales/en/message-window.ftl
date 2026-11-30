@@ -8,7 +8,10 @@ message-window-reply = Reply
 
 message-window-reply-all = Reply all
 
+message-window-reply-list = Reply to list
+
 message-window-forward = Forward
+message-window-edit-as-new = Edit as New
 
 message-window-load-images = Load images
 

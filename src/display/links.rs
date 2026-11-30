@@ -334,7 +334,7 @@ pub(super) fn link_status_pill(url: &str, c: Colors) -> AnyElement {
         .max_w(relative(0.7))
         .px_2()
         .py(px(3.))
-        .rounded(px(RADIUS_SM))
+        .rounded(px(radius_sm()))
         .bg(rgb(c.raised))
         .border_1()
         .border_color(rgb(c.border))

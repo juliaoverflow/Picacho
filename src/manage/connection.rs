@@ -280,12 +280,15 @@ impl Connection {
     /// step (REPLACE, RFC 8508), into `mailbox` (a wire name; the same one
     /// for a draft). Returns what the server sent, with APPENDUID. `None`
     /// where the server can't, so the caller appends and removes instead.
+    /// `received` (UTC seconds), where given, dates the new message as
+    /// `append_dated` does: received mail rewritten keeps when it arrived.
     pub(super) fn replace(
         &mut self,
         uid: u32,
         mailbox: &str,
         raw: &[u8],
         flags: &[imap::types::Flag<'_>],
+        received: Option<i64>,
     ) -> Result<Option<Vec<u8>>> {
         use crate::sync::stream::Part;
         // A draft with UTF-8 headers is appended as UTF8 instead.
@@ -295,8 +298,12 @@ impl Connection {
         {
             return Ok(None);
         }
+        let date = received
+            .and_then(|r| append_date(raw, Some(r)))
+            .map(|d| format!("\"{}\" ", d.format("%d-%b-%Y %H:%M:%S %z")))
+            .unwrap_or_default();
         let head = format!(
-            "UID REPLACE {uid} {} ({}) ",
+            "UID REPLACE {uid} {} ({}) {date}",
             crate::sync::transport::quote(mailbox)?,
             flag_list(flags)
         );

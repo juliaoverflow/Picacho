@@ -379,7 +379,7 @@ pub fn unsubscribe(
             }
             // Redirects by hand: a client follows 301, 302 and 303 as a GET,
             // and a one-click request must stay a POST (RFC 8058 §3.2).
-            let client = reqwest::blocking::Client::builder()
+            let client = crate::sync::proxy::http_client()
                 .min_tls_version(reqwest::tls::Version::TLS_1_2)
                 .timeout(std::time::Duration::from_secs(30))
                 .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))

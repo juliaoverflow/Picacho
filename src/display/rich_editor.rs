@@ -157,6 +157,11 @@ pub(super) struct RichEditor {
     pub(super) look: Look,
     /// Underline words spelled wrong (Settings → Composing).
     pub(super) spellcheck: bool,
+    /// The language words are checked in, chosen for the message; `None`
+    /// for the languages in use.
+    spell_language: Option<String>,
+    /// `Spelling::epoch` when last laid out with it.
+    spell_epoch: u64,
     /// A picture being resized by its grip.
     resize: Option<Resize>,
     /// Changes what is laid out without an edit (a resize, spelling).
@@ -236,6 +241,8 @@ impl RichEditor {
             disabled: false,
             look,
             spellcheck: true,
+            spell_language: None,
+            spell_epoch: 0,
             resize: None,
             transient: 0,
             drag_point: None,
@@ -479,32 +486,41 @@ impl RichEditor {
     }
     /// Writes `fragment` at the very start (a suggested reply, a template),
     /// above what is there, and puts the caret after it.
-    pub(super) fn insert_at_start(
+    /// Puts `fragment` before block `at` (where the writer writes, which
+    /// may be past the end), the caret after it. What was written there
+    /// stays, below a blank line.
+    pub(super) fn insert_at_block(
         &mut self,
+        at: usize,
         fragment: &Doc,
         window: Option<&Window>,
         cx: &mut Context<Self>,
     ) {
         self.begin(EditKind::Other);
         let first_empty = self.doc.blocks.len() == 1 && self.doc.block(0).is_empty();
+        let at = if first_empty {
+            0
+        } else {
+            at.min(self.doc.blocks.len())
+        };
         let mut frag = fragment.clone();
         let mut added = frag.blocks.len();
-        // What was written stays, below a blank line.
-        if !first_empty && !self.doc.block(0).is_empty() {
+        if !first_empty && self.doc.blocks.get(at).is_some_and(|b| !b.is_empty()) {
             frag.blocks.push(Rc::new(rt::Block::paragraph("div", "")));
             added += 1;
         }
         if first_empty {
             self.doc.blocks.clear();
         }
-        for (i, b) in frag.blocks.into_iter().enumerate() {
-            self.doc.blocks.insert(i, b);
-        }
-        let last = fragment
-            .blocks
-            .len()
-            .saturating_sub(1)
-            .min(added.saturating_sub(1));
+        self.doc.blocks.splice(at..at, frag.blocks);
+        let last = at
+            + fragment
+                .blocks
+                .len()
+                .saturating_sub(1)
+                .min(added.saturating_sub(1));
+        let last = last.min(self.doc.blocks.len().saturating_sub(1));
+        self.doc.ensure_block();
         self.sel = Selection::caret(Pos::new(last, self.doc.block(last).len()));
         self.finish(EditKind::Other, window, cx);
     }
@@ -525,24 +541,15 @@ impl RichEditor {
         }
         self.finish(EditKind::Other, None, cx);
     }
-    /// Removes the blocks from `from` on (a quote not to be sent).
-    pub(super) fn truncate_blocks(&mut self, from: usize, cx: &mut Context<Self>) {
-        if from >= self.doc.blocks.len() {
+    /// Leaves out the quoted original (`Doc::strip_quotes`), not to be
+    /// sent; what was written around it stays.
+    pub(super) fn strip_quotes(&mut self, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        if !doc.strip_quotes() {
             return;
         }
         self.begin(EditKind::Other);
-        self.doc.blocks.truncate(from);
-        // The blank lines before it go too.
-        while self.doc.blocks.len() > 1
-            && self
-                .doc
-                .blocks
-                .last()
-                .is_some_and(|b| b.text().trim().is_empty())
-        {
-            self.doc.blocks.pop();
-        }
-        self.doc.ensure_block();
+        self.doc = doc;
         self.sel = Selection::caret(self.doc.clamp(self.sel.head));
         self.finish(EditKind::Other, None, cx);
     }
@@ -1337,8 +1344,9 @@ impl RichEditor {
                 .find(|r| h.offset >= r.start && h.offset <= r.end)
             {
                 let w = &text[r.clone()];
-                if spelling.misspelled(w) {
-                    suggestions = spelling.suggest(w);
+                let language = self.spell_language.as_deref();
+                if spelling.misspelled(language, w) {
+                    suggestions = spelling.suggest(language, w);
                     word = Some((
                         Pos::new(h.block, r.start),
                         Pos::new(h.block, r.end),
@@ -1641,6 +1649,27 @@ impl RichEditor {
         self.transient += 1;
         cx.notify();
     }
+    /// Checks spelling (`on`) in `language` (`None`: the languages in use),
+    /// laying the text out again when that, or what the checker says
+    /// (`Spelling::epoch`), changed.
+    pub(super) fn set_spelling(
+        &mut self,
+        on: bool,
+        language: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let epoch = crate::manage::spelling::spelling().epoch();
+        if self.spellcheck != on
+            || self.spell_language.as_deref() != language
+            || self.spell_epoch != epoch
+        {
+            self.spellcheck = on;
+            self.spell_language = language.map(str::to_owned);
+            self.spell_epoch = epoch;
+            self.transient += 1;
+            cx.notify();
+        }
+    }
     fn menu_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let look = self.look;
@@ -1654,7 +1683,7 @@ impl RichEditor {
                 .h(px(if touch { 40. } else { 26. }))
                 .flex()
                 .items_center()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .text_size(px(if touch { 15. } else { 13. }))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(look.soft)))
@@ -1669,7 +1698,7 @@ impl RichEditor {
             .debug_selector(|| "rich-editor-menu".into())
             .min_w(px(180.))
             .p_1()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .border_1()
             .border_color(rgb(look.border))
             .bg(rgb(look.surface))
@@ -1906,9 +1935,17 @@ impl RichEditor {
         window.focus(&self.focus, cx);
         self.move_to(target, false, cx);
     }
-    pub(super) fn put_caret_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Focuses the editor with the caret where the writer writes
+    /// (`Doc::writing_block`): at the start, or below a reply's quote.
+    pub(super) fn put_caret_where_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        self.move_to(Pos::default(), false, cx);
+        let at = self.doc.writing_block();
+        let target = if at < self.doc.blocks.len() {
+            Pos::new(at, 0)
+        } else {
+            self.doc.end()
+        };
+        self.move_to(target, false, cx);
     }
 }
 
@@ -3049,6 +3086,7 @@ fn is_generic(family: &str) -> bool {
     )
 }
 
+/// The fixed-width family code is drawn in, unless a theme gives one.
 fn mono_family() -> &'static str {
     if cfg!(target_os = "macos") || cfg!(target_os = "ios") {
         "Menlo"
@@ -3090,7 +3128,7 @@ fn lay_out(
         e,
         infos: e.doc.infos(e.look.size),
         family,
-        mono: mono_family().into(),
+        mono: theme::mono_font().unwrap_or_else(|| mono_family().into()),
         boxes: (0..e.doc.blocks.len())
             .map(|_| BlockBox::default())
             .collect(),
@@ -3512,7 +3550,8 @@ impl Builder<'_> {
     /// The words of block `bi` to underline as misspelled.
     fn misspelled(&self, bi: usize, text: &str) -> Vec<std::ops::Range<usize>> {
         let e = self.e;
-        if !e.spellcheck || !crate::manage::spelling::spelling().available() {
+        let language = e.spell_language.as_deref();
+        if !e.spellcheck || !crate::manage::spelling::spelling().available(language) {
             return vec![];
         }
         let info = &self.infos[bi];
@@ -3527,7 +3566,9 @@ impl Builder<'_> {
             .filter(|r| self.typing != Some((bi, r.start)))
             .filter(|r| {
                 let style = b.style_at(r.start + 1);
-                style.link.is_none() && !style.code && spelling.misspelled(&text[r.clone()])
+                style.link.is_none()
+                    && !style.code
+                    && spelling.misspelled(language, &text[r.clone()])
             })
             .collect()
     }
@@ -3927,13 +3968,6 @@ fn rows_of(line: &WrappedLine, width: Pixels, align: TextAlign) -> Vec<RowBox> {
 /// The element that lays out and paints a rich editor's document.
 struct RichText {
     editor: Entity<RichEditor>,
-}
-
-impl IntoElement for RichText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 /// The size of the box a selected picture is resized by.

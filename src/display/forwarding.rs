@@ -170,7 +170,7 @@ impl MailApp {
             .flex_shrink_0()
             .px(px(6.))
             .py(px(1.))
-            .rounded(px(RADIUS_XS))
+            .rounded(px(radius_xs()))
             .bg(bg)
             .text_size(c.ts(11.))
             .font_weight(FontWeight::MEDIUM)
@@ -183,7 +183,7 @@ impl MailApp {
         div()
             .w_full()
             .min_w_0()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -192,7 +192,7 @@ impl MailApp {
             .flex_col()
     }
     /// A small bordered button for settings rows.
-    fn small_button(
+    pub(super) fn small_button(
         &self,
         id: String,
         label: &str,
@@ -221,7 +221,7 @@ impl MailApp {
             .debug_selector(move || id.clone())
             .size(px(28.))
             .flex_shrink_0()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .flex()
             .items_center()
             .justify_center()
@@ -251,7 +251,7 @@ impl MailApp {
             .mb_3()
             .px_3()
             .py_2()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .bg(rgba((c.danger << 8) | 0x14))
             .border_1()
             .border_color(rgba((c.danger << 8) | 0x55))
@@ -321,7 +321,7 @@ impl MailApp {
             .items_center()
             .justify_center()
             .gap_2()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .border_1()
             .border_color(rgb(c.border))
             .cursor_pointer()
@@ -1233,7 +1233,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.bg))
@@ -1310,7 +1310,7 @@ impl MailApp {
             .id(SharedString::from(format!("alias-form-{id}")))
             .debug_selector(|| "alias-form".into())
             .p_3()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -2646,7 +2646,7 @@ impl MailApp {
             .mb_3()
             .px_3()
             .py_2()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .bg(rgba((c.warning << 8) | 0x14))
             .border_1()
             .border_color(rgba((c.warning << 8) | 0x55))

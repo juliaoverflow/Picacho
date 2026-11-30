@@ -10,7 +10,7 @@ use std::time::Duration;
 /// assets redirect to a download host, so redirects are followed, over
 /// HTTPS only.
 pub fn download(url: &str, max: u64, received: &AtomicU64) -> Result<Vec<u8>> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(Duration::from_secs(120))
         .https_only(true)

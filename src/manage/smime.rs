@@ -5,8 +5,9 @@
 //! sent. Kept in the system keychain, as the OpenPGP keyring is.
 //!
 //! Signatures are checked against the system's trusted certificate
-//! authorities; one that checks out, but by a certificate they don't vouch
-//! for, is shown as such rather than as good.
+//! authorities and those trusted for S/MIME in Settings → Network →
+//! Certificates (`sync::trust`); one that checks out, but by a certificate
+//! they don't vouch for, is shown as such rather than as good.
 use crate::manage::store;
 mod capabilities;
 mod der;
@@ -1112,21 +1113,33 @@ fn legacy_provider() -> bool {
     })
 }
 
-/// The system's trusted authorities, built once: rebuilt for every S/MIME
-/// message read, a store of a few hundred roots (and OpenSSL's default
-/// paths read from disk) each time.
+/// The system's trusted authorities, and those Settings → Network →
+/// Certificates trusts for S/MIME, built once until those change: rebuilt
+/// for every S/MIME message read, a store of a few hundred roots (and
+/// OpenSSL's default paths read from disk) each time.
 fn trusted_store() -> Result<std::sync::Arc<openssl::x509::store::X509Store>> {
-    static STORE: std::sync::OnceLock<std::sync::Arc<openssl::x509::store::X509Store>> =
-        std::sync::OnceLock::new();
-    if let Some(store) = STORE.get() {
+    type Kept = Option<(u64, std::sync::Arc<openssl::x509::store::X509Store>)>;
+    static STORE: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
+    let generation = crate::sync::trust::generation();
+    if let Some((built_for, store)) = &*STORE.lock().unwrap_or_else(|e| e.into_inner())
+        && *built_for == generation
+    {
         return Ok(store.clone());
     }
     let built = std::sync::Arc::new(trusted_builder()?.build());
-    Ok(STORE.get_or_init(|| built).clone())
+    *STORE.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, built.clone()));
+    Ok(built)
 }
 
-/// The system's trusted authorities, in a store still to be built.
+/// The system's trusted authorities and those trusted here for S/MIME, in
+/// a store still to be built.
 fn trusted_builder() -> Result<X509StoreBuilder> {
+    trusted_builder_with(crate::sync::trust::smime_roots())
+}
+
+/// The system's trusted authorities and `own`, in a store still to be
+/// built.
+fn trusted_builder_with(own: Vec<X509>) -> Result<X509StoreBuilder> {
     static ROOTS: std::sync::OnceLock<Vec<X509>> = std::sync::OnceLock::new();
     let mut builder = X509StoreBuilder::new()?;
     // OpenSSL's own configured authorities, where it has some.
@@ -1145,6 +1158,11 @@ fn trusted_builder() -> Result<X509StoreBuilder> {
     for root in roots {
         // Duplicates of a default path's are refused; that's fine.
         let _ = builder.add_cert(root.clone());
+    }
+    // A company's own authority, trusted in Picacho rather than in the
+    // system (Settings → Network → Certificates), when trusted for S/MIME.
+    for root in own {
+        let _ = builder.add_cert(root);
     }
     Ok(builder)
 }
@@ -1180,10 +1198,15 @@ impl CrlCheck {
     /// same files, unchanged: read again from disk for every message, and
     /// twice where the first reading failed.
     fn cached_store(&self) -> Result<std::sync::Arc<openssl::x509::store::X509Store>> {
-        type Key = Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>;
+        type Key = (
+            u64,
+            Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>,
+        );
         type Kept = Option<(Key, std::sync::Arc<openssl::x509::store::X509Store>)>;
         static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
-        let key: Key = self
+        // The authorities trusted here are in the store too.
+        let generation = crate::sync::trust::generation();
+        let files: Vec<_> = self
             .files
             .iter()
             .map(|f| {
@@ -1195,6 +1218,7 @@ impl CrlCheck {
                 )
             })
             .collect();
+        let key: Key = (generation, files);
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((k, store)) = kept.as_ref()
             && *k == key
@@ -2174,12 +2198,58 @@ pub(crate) mod tests {
         assert_eq!(verdict.signature, Signature::Bad);
     }
 
+    /// An authority trusted in Picacho for S/MIME (Settings → Network →
+    /// Certificates) vouches for its signers as a system root would; the
+    /// system's roots alone don't know the fixtures' test authority.
+    #[test]
+    fn authorities_trusted_in_picacho_vouch_for_signers() {
+        let system_only = trusted_builder_with(Vec::new()).unwrap().build();
+        let (_, verdict, _) = open_with(
+            &fixture("two-signers.eml"),
+            &Certificates::default(),
+            &system_only,
+        )
+        .unwrap();
+        assert!(
+            results(&verdict)
+                .iter()
+                .all(|(_, r)| *r != SignerResult::Good),
+            "{:?}",
+            results(&verdict)
+        );
+        let mut trust = crate::sync::trust::Settings::default();
+        trust
+            .add_authorities(&fixture("ca.pem"), false, true)
+            .unwrap();
+        let roots = trust
+            .authorities
+            .iter()
+            .filter(|a| a.smime)
+            .map(|a| X509::from_der(&a.der).unwrap())
+            .collect();
+        let with_ours = trusted_builder_with(roots).unwrap().build();
+        let (_, verdict, _) = open_with(
+            &fixture("two-signers.eml"),
+            &Certificates::default(),
+            &with_ours,
+        )
+        .unwrap();
+        assert_eq!(
+            results(&verdict),
+            [
+                ("ana@example.org", SignerResult::Good),
+                ("bo@example.se", SignerResult::Good)
+            ]
+        );
+    }
+
     /// System roots meant only for websites don't vouch for mail signers.
     #[test]
     fn website_only_roots_dont_vouch_for_mail() {
         use openssl::x509::extension::{BasicConstraints, ExtendedKeyUsage};
         let root = |eku: Option<ExtendedKeyUsage>| -> Vec<u8> {
-            let key = openssl::pkey::PKey::from_rsa(openssl::rsa::Rsa::generate(2048).unwrap()).unwrap();
+            let key =
+                openssl::pkey::PKey::from_rsa(openssl::rsa::Rsa::generate(2048).unwrap()).unwrap();
             let mut name = openssl::x509::X509NameBuilder::new().unwrap();
             name.append_entry_by_text("CN", "Root").unwrap();
             let name = name.build();
@@ -2188,13 +2258,17 @@ pub(crate) mod tests {
             b.set_subject_name(&name).unwrap();
             b.set_issuer_name(&name).unwrap();
             b.set_pubkey(&key).unwrap();
-            b.set_not_before(&openssl::asn1::Asn1Time::days_from_now(0).unwrap()).unwrap();
-            b.set_not_after(&openssl::asn1::Asn1Time::days_from_now(1).unwrap()).unwrap();
-            b.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
+            b.set_not_before(&openssl::asn1::Asn1Time::days_from_now(0).unwrap())
+                .unwrap();
+            b.set_not_after(&openssl::asn1::Asn1Time::days_from_now(1).unwrap())
+                .unwrap();
+            b.append_extension(BasicConstraints::new().critical().ca().build().unwrap())
+                .unwrap();
             if let Some(eku) = eku {
                 b.append_extension(eku.build().unwrap()).unwrap();
             }
-            b.sign(&key, openssl::hash::MessageDigest::sha256()).unwrap();
+            b.sign(&key, openssl::hash::MessageDigest::sha256())
+                .unwrap();
             b.build().to_der().unwrap()
         };
         assert!(may_vouch_for_mail(&root(None)));
@@ -2521,7 +2595,10 @@ pub(crate) mod tests {
     /// Runs the `openssl` CLI with `args` (and `input` on its stdin), killed
     /// if it takes over 30 seconds: its output. Without GNU `timeout`,
     /// which macOS doesn't have.
-    pub(crate) fn openssl_cli<I, S>(args: I, input: Option<&[u8]>) -> std::io::Result<std::process::Output>
+    pub(crate) fn openssl_cli<I, S>(
+        args: I,
+        input: Option<&[u8]>,
+    ) -> std::io::Result<std::process::Output>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<std::ffi::OsStr>,
@@ -2530,7 +2607,11 @@ pub(crate) mod tests {
         use std::process::Stdio;
         let mut child = std::process::Command::new("openssl")
             .args(args)
-            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
@@ -2557,7 +2638,11 @@ pub(crate) mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
-        Ok(std::process::Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
+        Ok(std::process::Output {
+            status,
+            stdout: stdout.join().unwrap_or_default(),
+            stderr: stderr.join().unwrap_or_default(),
+        })
     }
 
     /// Runs the `openssl` CLI (`smime` or `cms`) to verify `signed`
@@ -2570,7 +2655,18 @@ pub(crate) mod tests {
         let ca = format!("{}/tests/fixtures/smime/ca.pem", env!("CARGO_MANIFEST_DIR"));
         let message = message.to_string_lossy().into_owned();
         let output = openssl_cli(
-            [command, "-verify", "-CAfile", &ca, "-purpose", "smimesign", "-in", &message, "-out", "/dev/null"],
+            [
+                command,
+                "-verify",
+                "-CAfile",
+                &ca,
+                "-purpose",
+                "smimesign",
+                "-in",
+                &message,
+                "-out",
+                "/dev/null",
+            ],
             None,
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -2682,9 +2778,12 @@ pub(crate) mod tests {
         expected.sort();
         assert_eq!(kinds, expected);
         let text = String::from_utf8(
-            openssl_cli(["cms", "-cmsout", "-print", "-inform", "DER"], Some(&signature))
-                .unwrap()
-                .stdout,
+            openssl_cli(
+                ["cms", "-cmsout", "-print", "-inform", "DER"],
+                Some(&signature),
+            )
+            .unwrap()
+            .stdout,
         )
         .unwrap();
         assert!(
@@ -2988,7 +3087,16 @@ pub(crate) mod tests {
         let fixtures = format!("{}/tests/fixtures/smime", env!("CARGO_MANIFEST_DIR"));
         let path = path.to_string_lossy().into_owned();
         let output = openssl_cli(
-            ["cms", "-decrypt", "-in", &path, "-recip", &format!("{fixtures}/{who}.pem"), "-inkey", &format!("{fixtures}/{who}.key")],
+            [
+                "cms",
+                "-decrypt",
+                "-in",
+                &path,
+                "-recip",
+                &format!("{fixtures}/{who}.pem"),
+                "-inkey",
+                &format!("{fixtures}/{who}.key"),
+            ],
             None,
         );
         let _ = std::fs::remove_dir_all(&dir);

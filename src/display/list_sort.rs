@@ -1,0 +1,593 @@
+//! The message list's order: by date (newest or oldest first), or by
+//! sender, recipient, subject, size, unread, starred, attachments or
+//! priority, either way round.
+//!
+//! The choice is a setting (`sort`), shared by Settings Sync. It is read
+//! leniently: older versions wrote `newest` and `oldest`, which still mean
+//! the date; a date order is still written that way, so a version that
+//! knows only those keeps reading it; anything unreadable is newest first.
+//!
+//! Sorting is stable over the list's own order, which is newest first:
+//! messages that tie (the same sender, both unread…) stay newest first
+//! whichever way the list runs. Messages with nothing to sort by (no
+//! sender, no subject) go last either way, as do placeholders for mail
+//! not listed yet, which have nothing at all.
+use super::thread::conversation_subject;
+use crate::manage::model::{Mail, Priority};
+use std::cmp::Ordering;
+
+/// What the list is sorted by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum SortField {
+    #[default]
+    Date,
+    Sender,
+    Recipient,
+    Subject,
+    Size,
+    Unread,
+    Starred,
+    Attachments,
+    Priority,
+}
+
+impl SortField {
+    /// Every field, in the order the menu offers them.
+    pub(super) const ALL: [Self; 9] = [
+        Self::Date,
+        Self::Sender,
+        Self::Recipient,
+        Self::Subject,
+        Self::Size,
+        Self::Unread,
+        Self::Starred,
+        Self::Attachments,
+        Self::Priority,
+    ];
+
+    /// Its name in the setting.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Date => "date",
+            Self::Sender => "sender",
+            Self::Recipient => "recipient",
+            Self::Subject => "subject",
+            Self::Size => "size",
+            Self::Unread => "unread",
+            Self::Starred => "starred",
+            Self::Attachments => "attachments",
+            Self::Priority => "priority",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.key() == key)
+    }
+
+    /// Its name in the menu.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Date => t!("list-sort-date"),
+            Self::Sender => t!("list-sort-sender"),
+            Self::Recipient => t!("list-sort-recipient"),
+            Self::Subject => t!("list-sort-subject"),
+            Self::Size => t!("list-sort-size"),
+            Self::Unread => t!("list-sort-unread"),
+            Self::Starred => t!("list-sort-starred"),
+            Self::Attachments => t!("list-sort-attachments"),
+            Self::Priority => t!("list-sort-priority"),
+        }
+    }
+
+    /// The way round it's wanted first: names from A, everything else
+    /// from the most (newest, largest, unread, starred, highest priority).
+    pub(super) fn descending_first(self) -> bool {
+        !matches!(self, Self::Sender | Self::Recipient | Self::Subject)
+    }
+
+    /// The menu's words for each way round: (descending, ascending).
+    pub(super) fn direction_labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Date => (t!("ui-newest-first"), t!("ui-oldest-first")),
+            Self::Sender | Self::Recipient | Self::Subject => {
+                (t!("list-sort-z-to-a"), t!("list-sort-a-to-z"))
+            }
+            Self::Size => (
+                t!("list-sort-largest-first"),
+                t!("list-sort-smallest-first"),
+            ),
+            Self::Unread => (t!("list-sort-unread-first"), t!("list-sort-read-first")),
+            Self::Starred => (
+                t!("list-sort-starred-first"),
+                t!("list-sort-unstarred-first"),
+            ),
+            Self::Attachments => (
+                t!("list-sort-with-attachments-first"),
+                t!("list-sort-without-attachments-first"),
+            ),
+            Self::Priority => (
+                t!("list-sort-highest-priority-first"),
+                t!("list-sort-lowest-priority-first"),
+            ),
+        }
+    }
+}
+
+/// How the message list is ordered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ListSort {
+    pub(super) field: SortField,
+    /// Newest, largest, unread… first; Z to A for names.
+    pub(super) descending: bool,
+}
+
+impl Default for ListSort {
+    fn default() -> Self {
+        Self {
+            field: SortField::Date,
+            descending: true,
+        }
+    }
+}
+
+/// The longest setting value read; anything longer is not one of ours.
+const MAX_PREFERENCE: usize = 32;
+
+impl ListSort {
+    /// Sorted by `field`, the way round it's wanted first.
+    pub(super) fn by(field: SortField) -> Self {
+        Self {
+            field,
+            descending: field.descending_first(),
+        }
+    }
+
+    /// The order a saved setting names: `newest` and `oldest` (as every
+    /// version writes the date's), or `field:asc` / `field:desc`. Newest
+    /// first where it's missing or unreadable.
+    pub(super) fn parse(saved: Option<&str>) -> Self {
+        let Some(saved) = saved.map(str::trim).filter(|s| s.len() <= MAX_PREFERENCE) else {
+            return Self::default();
+        };
+        match saved {
+            "newest" => return Self::default(),
+            "oldest" => {
+                return Self {
+                    field: SortField::Date,
+                    descending: false,
+                };
+            }
+            _ => {}
+        }
+        let (field, direction) = saved.split_once(':').unwrap_or((saved, ""));
+        let Some(field) = SortField::from_key(&field.to_ascii_lowercase()) else {
+            return Self::default();
+        };
+        let descending = match direction.to_ascii_lowercase().as_str() {
+            "asc" => false,
+            "desc" => true,
+            _ => field.descending_first(),
+        };
+        Self { field, descending }
+    }
+
+    /// The setting's value for it.
+    pub(super) fn preference(self) -> String {
+        match (self.field, self.descending) {
+            (SortField::Date, true) => "newest".into(),
+            (SortField::Date, false) => "oldest".into(),
+            (field, descending) => {
+                format!(
+                    "{}:{}",
+                    field.key(),
+                    if descending { "desc" } else { "asc" }
+                )
+            }
+        }
+    }
+
+    /// Newest first: the list as it comes.
+    pub(super) fn is_default(self) -> bool {
+        self == Self::default()
+    }
+
+    /// The direction's words in the menu, for this field.
+    pub(super) fn direction_label(self) -> &'static str {
+        let (desc, asc) = self.field.direction_labels();
+        if self.descending { desc } else { asc }
+    }
+
+    /// Orders `rows` (indexes into `messages`, newest first) as chosen.
+    /// The message `open` (an id), read by opening it, keeps its place
+    /// among unread mail while it is open, rather than jumping away.
+    pub(super) fn apply(self, messages: &[Mail], rows: &mut Vec<usize>, open: Option<&str>) {
+        if self.field == SortField::Date {
+            if !self.descending {
+                rows.reverse();
+            }
+            return;
+        }
+        // Each row's key worked out once, not at every comparison: text
+        // keys are lowercased copies, made only for the rows listed.
+        let mut keyed: Vec<(usize, Key)> = rows
+            .iter()
+            .map(|&i| {
+                let m = &messages[i];
+                (i, Key::of(self.field, m, open == Some(m.id.as_str())))
+            })
+            .collect();
+        let descending = self.descending;
+        // Stable: ties keep the list's newest-first order.
+        keyed.sort_by(|(_, a), (_, b)| a.compare(b, descending));
+        rows.clear();
+        rows.extend(keyed.into_iter().map(|(i, _)| i));
+    }
+}
+
+/// What one message is sorted by.
+#[derive(Debug, PartialEq, Eq)]
+enum Key {
+    /// A placeholder: nothing known, always last.
+    Pending,
+    /// A name or subject, lowercased; empty ones go last.
+    Text(String),
+    Number(u64),
+}
+
+impl Key {
+    /// `m`'s key; `open` when it's the message open now.
+    fn of(field: SortField, m: &Mail, open: bool) -> Self {
+        if m.pending {
+            return Self::Pending;
+        }
+        match field {
+            SortField::Date => Self::Number(u64::try_from(m.date).unwrap_or(0)),
+            SortField::Sender => Self::Text(text_key(if m.sender.trim().is_empty() {
+                &m.from
+            } else {
+                &m.sender
+            })),
+            SortField::Recipient => Self::Text(text_key(&first_recipient(&m.to))),
+            SortField::Subject => Self::Text(subject_key(&m.subject)),
+            SortField::Size => Self::Number(u64::from(m.size)),
+            SortField::Unread => Self::Number(u64::from(m.unread || open)),
+            SortField::Starred => Self::Number(u64::from(m.starred)),
+            SortField::Attachments => Self::Number(u64::from(m.has_attachments())),
+            SortField::Priority => Self::Number(match m.priority() {
+                Priority::Low => 0,
+                Priority::Normal => 1,
+                Priority::High => 2,
+            }),
+        }
+    }
+
+    /// The order of two keys of one field, `descending` or not; empty
+    /// text and placeholders last either way.
+    fn compare(&self, other: &Self, descending: bool) -> Ordering {
+        let turn = |o: Ordering| if descending { o.reverse() } else { o };
+        match (self, other) {
+            (Self::Pending, Self::Pending) => Ordering::Equal,
+            (Self::Pending, _) => Ordering::Greater,
+            (_, Self::Pending) => Ordering::Less,
+            (Self::Text(a), Self::Text(b)) => match (a.is_empty(), b.is_empty()) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => turn(a.cmp(b)),
+            },
+            (Self::Number(a), Self::Number(b)) => turn(a.cmp(b)),
+            // One field gives one kind of key; never reached.
+            (Self::Text(_), Self::Number(_)) => Ordering::Less,
+            (Self::Number(_), Self::Text(_)) => Ordering::Greater,
+        }
+    }
+}
+
+/// The longest stretch of a name or subject that decides its place: past
+/// it, two are taken as the same (and stay newest first). Keeps a huge
+/// header from costing more than any other.
+const MAX_KEY: usize = 128;
+
+/// How much of an address list is read for its first recipient.
+const MAX_LIST: usize = 2048;
+
+/// A name as it sorts: without the quotes and brackets around it
+/// (`"Ana"`, `'Bo'`, `<cy@…>`), lowercased.
+fn text_key(text: &str) -> String {
+    text.trim_matches(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\''
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '`'
+                    | '«'
+                    | '»'
+                    | '“'
+                    | '”'
+                    | '‘'
+                    | '’'
+            )
+    })
+    .chars()
+    .take(MAX_KEY)
+    .flat_map(char::to_lowercase)
+    .collect()
+}
+
+/// A subject as it sorts: without its "Re:" and "Fwd:" prefixes, so a
+/// reply sorts with what it answers.
+fn subject_key(subject: &str) -> String {
+    let short: String = subject.chars().take(MAX_KEY + 32).collect();
+    let key = conversation_subject(&short);
+    // What's shown for none, as the parser writes it or in the language.
+    if key == "(no subject)" || key == t!("ui-no-subject").to_lowercase() {
+        return String::new();
+    }
+    // Lowercased and trimmed already; brackets kept ("[list] …").
+    key.chars().take(MAX_KEY).collect()
+}
+
+/// The first recipient's name (or address, where it has none) of an
+/// address list such as To.
+fn first_recipient(list: &str) -> String {
+    let list = list.trim();
+    if list.is_empty() {
+        return String::new();
+    }
+    // The first recipient is near the start: a list of thousands isn't
+    // parsed whole for it. Cut where a recipient ends, so what's left
+    // still parses.
+    let list = if list.len() > MAX_LIST {
+        let mut end = MAX_LIST;
+        while !list.is_char_boundary(end) {
+            end -= 1;
+        }
+        let head = &list[..end];
+        head.rfind(',').map_or(head, |comma| &head[..comma])
+    } else {
+        list
+    };
+    let first = mailparse::addrparse(list).ok().and_then(|parsed| {
+        parsed.iter().find_map(|a| match a {
+            mailparse::MailAddr::Single(s) => Some(s.clone()),
+            mailparse::MailAddr::Group(g) => g.addrs.first().cloned(),
+        })
+    });
+    match first {
+        Some(s) => s
+            .display_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(s.addr),
+        // Unparsable: as written, up to the first comma.
+        None => list.split(',').next().unwrap_or(list).to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn mail(id: &str, date: i64) -> Mail {
+        Mail {
+            id: id.into(),
+            date,
+            ..Mail::default()
+        }
+    }
+
+    fn order(sort: ListSort, messages: &[Mail]) -> Vec<&str> {
+        // The list comes newest first.
+        let mut rows: Vec<usize> = (0..messages.len()).collect();
+        rows.sort_by(|&a, &b| Mail::newest_first(&messages[a], &messages[b]));
+        sort.apply(messages, &mut rows, None);
+        rows.iter().map(|&i| messages[i].id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_setting_reads_old_and_new_values_and_falls_back_to_newest() {
+        assert_eq!(ListSort::parse(None), ListSort::default());
+        assert_eq!(ListSort::parse(Some("newest")), ListSort::default());
+        assert_eq!(
+            ListSort::parse(Some("oldest")),
+            ListSort {
+                field: SortField::Date,
+                descending: false
+            }
+        );
+        assert_eq!(
+            ListSort::parse(Some("sender:asc")),
+            ListSort {
+                field: SortField::Sender,
+                descending: false
+            }
+        );
+        assert_eq!(
+            ListSort::parse(Some(" SIZE:DESC ")),
+            ListSort {
+                field: SortField::Size,
+                descending: true
+            }
+        );
+        // A field without a direction: the way it's wanted first.
+        assert_eq!(
+            ListSort::parse(Some("subject")),
+            ListSort::by(SortField::Subject)
+        );
+        for junk in ["", "bogus", "sender:sideways:x", &"a".repeat(10_000)] {
+            let parsed = ListSort::parse(Some(junk));
+            assert!(
+                parsed == ListSort::default() || parsed.field == SortField::Sender,
+                "{junk:.20}"
+            );
+        }
+        assert_eq!(ListSort::parse(Some("bogus")), ListSort::default());
+        // Every order survives being saved and read back.
+        for field in SortField::ALL {
+            for descending in [true, false] {
+                let sort = ListSort { field, descending };
+                assert_eq!(ListSort::parse(Some(&sort.preference())), sort);
+            }
+        }
+        // The date's is written as older versions read it.
+        assert_eq!(ListSort::default().preference(), "newest");
+    }
+
+    #[test]
+    fn dates_run_either_way() {
+        let messages = [mail("a", 1), mail("b", 3), mail("c", 2)];
+        assert_eq!(order(ListSort::default(), &messages), ["b", "c", "a"]);
+        let oldest = ListSort {
+            field: SortField::Date,
+            descending: false,
+        };
+        assert_eq!(order(oldest, &messages), ["a", "c", "b"]);
+    }
+
+    #[test]
+    fn names_sort_without_case_or_quotes_and_empty_ones_last() {
+        let mut messages = vec![
+            mail("bo", 4),
+            mail("ana", 3),
+            mail("none", 5),
+            mail("cy", 2),
+            mail("ana2", 1),
+        ];
+        messages[0].sender = "bo".into();
+        messages[1].sender = "\"Ana\"".into();
+        messages[2].from = String::new();
+        messages[3].sender = String::new();
+        messages[3].from = "Cy@example.org".into();
+        messages[4].sender = "ana".into();
+        let az = ListSort::by(SortField::Sender);
+        assert!(!az.descending);
+        // The two Anas tie: newest first.
+        assert_eq!(order(az, &messages), ["ana", "ana2", "bo", "cy", "none"]);
+        let za = ListSort {
+            descending: true,
+            ..az
+        };
+        assert_eq!(order(za, &messages), ["cy", "bo", "ana", "ana2", "none"]);
+    }
+
+    #[test]
+    fn recipients_sort_by_the_first_ones_name() {
+        let mut messages = vec![mail("z", 3), mail("a", 2), mail("bare", 1)];
+        messages[0].to = "Zoe <z@example.org>, Al <al@example.org>".into();
+        messages[1].to = "\"Ann, Admin\" <ann@example.org>".into();
+        messages[2].to = "m@example.org".into();
+        assert_eq!(
+            order(ListSort::by(SortField::Recipient), &messages),
+            ["a", "bare", "z"]
+        );
+        // A list of thousands: only its start is read.
+        let many: Vec<String> = (0..5000)
+            .map(|n| format!("P{n} <p{n}@example.org>"))
+            .collect();
+        assert_eq!(first_recipient(&many.join(", ")), "P0");
+        assert_eq!(
+            first_recipient("é".repeat(4000).as_str()).chars().count(),
+            1024
+        );
+    }
+
+    #[test]
+    fn subjects_sort_without_reply_prefixes() {
+        let mut messages = vec![mail("re", 3), mail("plain", 2), mail("none", 4)];
+        messages[0].subject = "Re: Apples".into();
+        messages[1].subject = "Bananas".into();
+        messages[2].subject = t!("ui-no-subject").into();
+        assert_eq!(
+            order(ListSort::by(SortField::Subject), &messages),
+            ["re", "plain", "none"]
+        );
+    }
+
+    #[test]
+    fn numbers_and_marks_sort_most_first_and_ties_stay_newest_first() {
+        let mut messages = vec![mail("a", 4), mail("b", 3), mail("c", 2), mail("d", 1)];
+        messages[0].size = 10;
+        messages[1].size = 300;
+        messages[2].size = 20;
+        messages[3].size = 300;
+        assert_eq!(
+            order(ListSort::by(SortField::Size), &messages),
+            ["b", "d", "c", "a"]
+        );
+        let smallest = ListSort {
+            field: SortField::Size,
+            descending: false,
+        };
+        assert_eq!(order(smallest, &messages), ["a", "c", "b", "d"]);
+
+        messages[2].unread = true;
+        messages[3].unread = true;
+        assert_eq!(
+            order(ListSort::by(SortField::Unread), &messages),
+            ["c", "d", "a", "b"]
+        );
+        messages[1].starred = true;
+        assert_eq!(
+            order(ListSort::by(SortField::Starred), &messages),
+            ["b", "a", "c", "d"]
+        );
+        messages[3].has_attachments = true;
+        assert_eq!(
+            order(ListSort::by(SortField::Attachments), &messages),
+            ["d", "a", "b", "c"]
+        );
+        messages[0].set_priority(Priority::Low);
+        messages[2].set_priority(Priority::High);
+        assert_eq!(
+            order(ListSort::by(SortField::Priority), &messages),
+            ["c", "b", "d", "a"]
+        );
+        let lowest = ListSort {
+            field: SortField::Priority,
+            descending: false,
+        };
+        assert_eq!(order(lowest, &messages), ["a", "b", "d", "c"]);
+    }
+
+    #[test]
+    fn the_open_message_keeps_its_place_among_unread_mail() {
+        let mut messages = vec![mail("read", 3), mail("open", 2), mail("unread", 1)];
+        messages[2].unread = true;
+        let sort = ListSort::by(SortField::Unread);
+        let mut rows = vec![0, 1, 2];
+        sort.apply(&messages, &mut rows, Some("open"));
+        assert_eq!(rows, [1, 2, 0]);
+    }
+
+    #[test]
+    fn placeholders_go_last_whichever_way() {
+        let mut messages = vec![mail("p", 9), mail("big", 2), mail("small", 1)];
+        messages[0].pending = true;
+        messages[1].size = 50;
+        messages[2].size = 5;
+        assert_eq!(
+            order(ListSort::by(SortField::Size), &messages),
+            ["big", "small", "p"]
+        );
+        let smallest = ListSort {
+            field: SortField::Size,
+            descending: false,
+        };
+        assert_eq!(order(smallest, &messages), ["small", "big", "p"]);
+    }
+
+    #[test]
+    fn every_field_has_words_for_both_ways() {
+        for field in SortField::ALL {
+            let (desc, asc) = field.direction_labels();
+            assert!(!field.label().is_empty() && !desc.is_empty() && !asc.is_empty());
+            assert_ne!(desc, asc);
+        }
+    }
+}

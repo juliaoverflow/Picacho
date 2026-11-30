@@ -235,7 +235,7 @@ fn shared_client() -> (Arc<Proxies>, Option<reqwest::blocking::Client>) {
         std::sync::OnceLock::new();
     SHARED
         .get_or_init(|| {
-            let proxies = Arc::new(Proxies::system());
+            let proxies = Arc::new(Proxies::live());
             let client = client(&proxies);
             (proxies, client)
         })
@@ -248,7 +248,7 @@ fn client(proxies: &Arc<Proxies>) -> Option<reqwest::blocking::Client> {
         reqwest::header::ACCEPT,
         reqwest::header::HeaderValue::from_static(ACCEPT),
     );
-    reqwest::blocking::Client::builder()
+    crate::sync::proxy::http_client()
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .referer(false)
         .user_agent(USER_AGENT)
@@ -389,18 +389,22 @@ fn allowed_ip(ip: std::net::IpAddr) -> bool {
 
 use crate::sync::public_net::public_ip;
 
-/// The proxies the fetches go through, as reqwest finds them (`HTTP_PROXY`
-/// and the like, or the system's settings on macOS and Windows).
+/// The proxies the fetches go through: Settings → Network's, as they are
+/// when asked (the system's, by default: `HTTP_PROXY` and the like, or
+/// macOS's and Windows' settings), or in tests a fixed set.
 struct Proxies {
-    matcher: hyper_util::client::proxy::matcher::Matcher,
-    /// The proxies' own names: a corporate proxy is on the local network,
-    /// and is looked up there.
-    hosts: std::collections::HashSet<String>,
+    /// A matcher and its proxies' names (lowercase), instead of the
+    /// settings in effect.
+    fixed: Option<(
+        hyper_util::client::proxy::matcher::Matcher,
+        std::collections::HashSet<String>,
+    )>,
 }
 impl Proxies {
-    fn system() -> Self {
-        Self::with(hyper_util::client::proxy::matcher::Matcher::from_system())
+    fn live() -> Self {
+        Self { fixed: None }
     }
+    #[cfg(test)]
     fn with(matcher: hyper_util::client::proxy::matcher::Matcher) -> Self {
         let hosts = ["http://example.com/", "https://example.com/"]
             .into_iter()
@@ -411,13 +415,26 @@ impl Proxies {
                     .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
             })
             .collect();
-        Self { matcher, hosts }
+        Self {
+            fixed: Some((matcher, hosts)),
+        }
+    }
+    /// Whether `name` is a proxy's own (which may be on the local network).
+    fn is_proxy(&self, name: &str) -> bool {
+        match &self.fixed {
+            Some((_, hosts)) => hosts.contains(&name.to_ascii_lowercase()),
+            None => crate::sync::proxy::is_proxy_host(name),
+        }
     }
     /// Whether `url` goes through a proxy rather than straight to its server.
     fn routes(&self, url: &url::Url) -> bool {
-        url.as_str()
-            .parse::<http::Uri>()
-            .is_ok_and(|uri| self.matcher.intercept(&uri).is_some())
+        match &self.fixed {
+            Some((matcher, _)) => url
+                .as_str()
+                .parse::<http::Uri>()
+                .is_ok_and(|uri| matcher.intercept(&uri).is_some()),
+            None => crate::sync::proxy::intercepts(url),
+        }
     }
     /// Whether an email may load `url` (see `fetchable`). Straight to its
     /// server, the name is checked as it connects (`PublicOnly`). Through a
@@ -440,7 +457,7 @@ impl Proxies {
         // The proxy itself, at any port: `PublicOnly` lets its name reach
         // the local network (to connect through it), and a proxy on this
         // computer or the network is usually left out of the proxying.
-        if name.is_some_and(|name| self.hosts.contains(&name.to_ascii_lowercase())) {
+        if name.is_some_and(|name| self.is_proxy(name)) {
             return false;
         }
         if !self.routes(url) {
@@ -454,6 +471,11 @@ impl Proxies {
             // An address, public (`fetchable`): the proxy goes there.
             return true;
         };
+        // Names aren't looked up here through Tor, which refuses the local
+        // network itself.
+        if self.fixed.is_none() && !crate::sync::proxy::local_dns_allowed() {
+            return true;
+        }
         use std::net::ToSocketAddrs as _;
         match (name, 0).to_socket_addrs() {
             // Every address: with a public one and a private one, the
@@ -473,7 +495,7 @@ struct PublicOnly(Arc<Proxies>);
 impl reqwest::dns::Resolve for PublicOnly {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
-        let proxy = self.0.hosts.contains(&host.to_ascii_lowercase());
+        let proxy = self.0.is_proxy(&host);
         Box::pin(async move {
             use std::net::ToSocketAddrs as _;
             let found = tokio::task::spawn_blocking(move || {
@@ -674,7 +696,7 @@ mod tests {
                 .no("direct.example")
                 .build(),
         );
-        assert!(proxies.hosts.contains("proxy.corp.example"));
+        assert!(proxies.is_proxy("proxy.corp.example"));
         let url = |u: &str| url::Url::parse(u).unwrap();
         assert!(proxies.routes(&url("https://images.example/a.png")));
         assert!(!proxies.routes(&url("https://direct.example/a.png")));
@@ -694,7 +716,7 @@ mod tests {
         assert!(proxies.admits_with(&url("https://direct.example/a.png"), false));
         // `localhost` is this computer however it is reached.
         assert!(!public_ip("127.0.0.1".parse().unwrap()));
-        assert!(Proxies::with(Matcher::builder().build()).hosts.is_empty());
+        assert!(!Proxies::with(Matcher::builder().build()).is_proxy("proxy.corp.example"));
     }
 
     #[test]

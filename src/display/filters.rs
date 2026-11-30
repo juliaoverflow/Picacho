@@ -1,6 +1,8 @@
 //! Settings → account → Filters & vacation: rules the mail server applies
 //! as mail arrives, and an automatic reply while away (ManageSieve), plus
-//! what the server says about itself (METADATA).
+//! what the server says about itself (METADATA). Where the server runs
+//! Sieve scripts, Picacho's can be written by hand instead of as rules
+//! (Script), for what rules can't say.
 use super::*;
 use crate::manage::backend::ServerNotes;
 use crate::sync::sieve::{Act, Field, Filters, State, Test};
@@ -31,6 +33,15 @@ pub(super) struct FiltersUi {
     /// them from `draft` at the next chance.
     pub(super) populate: bool,
     pub(super) changed: bool,
+    /// Going back from the script written by hand to rules would lose
+    /// this many of its parts (`usize::MAX`: it can't be read as rules at
+    /// all): asked first.
+    pub(super) confirm_rules: Option<usize>,
+    /// The server is checking the script.
+    pub(super) checking: bool,
+    /// What the last check or save said of the script: no errors, or the
+    /// server's warnings.
+    pub(super) check_note: Option<String>,
 }
 
 /// The text fields of the filters section, shared by account pages (one
@@ -45,6 +56,8 @@ pub(super) struct FilterInputs {
     pub(super) body: Entity<TextareaState>,
     pub(super) from: Entity<InputState>,
     pub(super) until: Entity<InputState>,
+    /// Picacho's script, written by hand.
+    pub(super) script: Entity<TextareaState>,
     /// The account whose values they show.
     pub(super) shows: Option<String>,
 }
@@ -58,6 +71,7 @@ impl FilterInputs {
             body: textarea(t!("filters-im-away-until-monday-and-will"), window, cx),
             from: input(t!("filters-2026-12-20-optional"), false, window, cx),
             until: input(t!("filters-2026-12-31-optional"), false, window, cx),
+            script: textarea(t!("filters-script-placeholder"), window, cx),
             shows: None,
         }
     }
@@ -89,6 +103,19 @@ pub(super) enum FilterAction {
     ToggleInclude(String),
     /// Takes the other app's rules into Picacho's, to edit here.
     AdoptOtherRules(String),
+    /// Writes Picacho's script by hand, starting from the Sieve its rules
+    /// make.
+    EditAsScript(String),
+    /// Back to rules, read from the script written by hand.
+    EditAsRules(String),
+    /// Back to rules though parts of the script are lost.
+    ConfirmRules(String),
+    /// Keeps the script written by hand.
+    CancelRules(String),
+    /// Has the server check the script written by hand.
+    CheckScript(String),
+    /// Starts the script written by hand from the other app's.
+    ScriptFromOther(String),
 }
 
 impl MailApp {
@@ -169,8 +196,10 @@ impl MailApp {
         }
         ui.populate = false;
         let v = ui.draft.vacation.clone();
+        let script = ui.draft.raw.clone().unwrap_or_default();
         self.filter_inputs.shows = Some(id.to_owned());
         Self::set(&self.filter_inputs.body, &v.body, w, cx);
+        Self::set(&self.filter_inputs.script, script, w, cx);
         let inputs = [
             (self.filter_inputs.subject.clone(), v.subject),
             (self.filter_inputs.from.clone(), v.from.unwrap_or_default()),
@@ -210,6 +239,35 @@ impl MailApp {
             v.until = (!until.is_empty()).then_some(until);
         }
     }
+    /// The script as typed, into the account's draft, where it's written
+    /// by hand.
+    fn read_script_input(&mut self, id: &str, cx: &App) {
+        if self.filter_inputs.shows.as_deref() != Some(id) {
+            return;
+        }
+        let text = Self::value(&self.filter_inputs.script, cx);
+        if let Some(ui) = self.filters.get_mut(id)
+            && ui.draft.raw.is_some()
+        {
+            if ui.draft.raw.as_deref() != Some(text.as_str()) {
+                ui.changed = true;
+            }
+            ui.draft.raw = Some(text);
+        }
+    }
+    /// Checks the account's script written by hand here, as saving would
+    /// before anything goes to the server: what's wrong, with its line.
+    fn check_script_here(&self, id: &str) -> Result<(), String> {
+        let Some(ui) = self.filters.get(id) else {
+            return Ok(());
+        };
+        let (Some(_), Some(state)) = (&ui.draft.raw, &ui.state) else {
+            return Ok(());
+        };
+        crate::sync::sieve::script(&ui.draft, &state.extensions, &[])
+            .map(|_| ())
+            .map_err(|e| format!("{e:#}"))
+    }
     pub(super) fn filter_action(
         &mut self,
         action: FilterAction,
@@ -217,6 +275,71 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         match action {
+            FilterAction::EditAsScript(id) => {
+                self.read_vacation(&id, cx);
+                let addresses = self
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(Backend::filter_addresses)
+                    .unwrap_or_default();
+                if let Some(ui) = self.filters.get_mut(&id)
+                    && ui.draft.raw.is_none()
+                    && let Some(state) = &ui.state
+                {
+                    match crate::sync::sieve::editable(&ui.draft, &state.extensions, &addresses) {
+                        Ok(text) => {
+                            ui.draft.raw = Some(text);
+                            ui.populate = true;
+                            ui.changed = true;
+                            ui.error = None;
+                            ui.check_note = None;
+                        }
+                        Err(e) => ui.error = Some(format!("{e:#}")),
+                    }
+                }
+            }
+            FilterAction::EditAsRules(id) => {
+                self.read_script_input(&id, cx);
+                if let Some(ui) = self.filters.get_mut(&id)
+                    && let Some(text) = &ui.draft.raw
+                {
+                    match crate::sync::sieve_parse::read(text) {
+                        Ok(read) if read.left_out == 0 => Self::rules_from_script(ui, read.filters),
+                        Ok(read) => ui.confirm_rules = Some(read.left_out),
+                        Err(_) => ui.confirm_rules = Some(usize::MAX),
+                    }
+                }
+            }
+            FilterAction::ConfirmRules(id) => {
+                self.read_script_input(&id, cx);
+                if let Some(ui) = self.filters.get_mut(&id)
+                    && let Some(text) = &ui.draft.raw
+                {
+                    let filters = crate::sync::sieve_parse::read(text)
+                        .map(|r| r.filters)
+                        .unwrap_or_default();
+                    Self::rules_from_script(ui, filters);
+                }
+            }
+            FilterAction::CancelRules(id) => {
+                if let Some(ui) = self.filters.get_mut(&id) {
+                    ui.confirm_rules = None;
+                }
+            }
+            FilterAction::CheckScript(id) => self.check_script(id, cx),
+            FilterAction::ScriptFromOther(id) => {
+                if let Some(ui) = self.filters.get_mut(&id)
+                    && let Some(text) = ui.state.as_ref().and_then(|s| s.other_text.clone())
+                {
+                    ui.draft.raw = Some(text.replace("\r\n", "\n"));
+                    ui.populate = true;
+                    ui.changed = true;
+                    ui.error = None;
+                    ui.check_note = None;
+                    ui.confirm_rules = None;
+                }
+            }
             FilterAction::Load(id) => {
                 self.filters.remove(&id);
                 self.load_filters(id, cx);
@@ -481,8 +604,74 @@ impl MailApp {
         Self::set(&self.filter_inputs.act_text, "", w, cx);
         Ok(())
     }
+    /// Rules read from the script written by hand, in its place.
+    fn rules_from_script(ui: &mut FiltersUi, filters: Filters) {
+        ui.draft = Filters {
+            raw: None,
+            ..filters
+        };
+        ui.confirm_rules = None;
+        ui.check_note = None;
+        ui.error = None;
+        ui.populate = true;
+        ui.changed = true;
+    }
+    /// Has the server check the script written by hand, once Picacho's
+    /// own check finds nothing wrong.
+    fn check_script(&mut self, id: String, cx: &mut Context<Self>) {
+        self.read_script_input(&id, cx);
+        let here = self.check_script_here(&id);
+        let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        let Some(ui) = self.filters.get_mut(&id) else {
+            return;
+        };
+        if ui.checking || ui.draft.raw.is_none() {
+            return;
+        }
+        ui.check_note = None;
+        if let Err(e) = here {
+            ui.error = Some(e);
+            return;
+        }
+        ui.error = None;
+        ui.checking = true;
+        let filters = ui.draft.clone();
+        self.task(
+            cx,
+            move |b| b.check_filters(&a, &filters),
+            move |this, result, cx| {
+                let ui = this.filters.entry(id).or_default();
+                ui.checking = false;
+                match result {
+                    Ok(checked) => {
+                        ui.check_note = Some(match (checked.by_server, checked.warnings) {
+                            (true, Some(warnings)) => {
+                                t!("filters-script-checked-with-warnings", warnings = warnings)
+                            }
+                            (true, None) => t!("filters-script-checked").to_owned(),
+                            (false, _) => t!("filters-script-checked-here").to_owned(),
+                        });
+                    }
+                    Err(e) => ui.error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            },
+        );
+    }
     fn save_filters(&mut self, id: String, cx: &mut Context<Self>) {
         self.read_vacation(&id, cx);
+        self.read_script_input(&id, cx);
+        // A script written by hand is checked here first, so its mistakes
+        // show at once, with their line.
+        if let Err(e) = self.check_script_here(&id) {
+            if let Some(ui) = self.filters.get_mut(&id) {
+                ui.error = Some(e);
+                ui.check_note = None;
+            }
+            return;
+        }
         let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
             return;
         };
@@ -494,6 +683,7 @@ impl MailApp {
         }
         ui.saving = true;
         ui.error = None;
+        ui.check_note = None;
         let filters = ui.draft.clone();
         self.task(
             cx,
@@ -502,8 +692,18 @@ impl MailApp {
                 let ui = this.filters.entry(id).or_default();
                 ui.saving = false;
                 match result {
-                    Ok(state) => {
+                    Ok(mut state) => {
                         ui.draft = state.filters.clone();
+                        ui.check_note = state
+                            .warnings
+                            .take()
+                            .map(|w| t!("filters-script-saved-with-warnings", warnings = w));
+                        // What the server had besides Picacho's is still
+                        // there; a save doesn't read it again.
+                        if let Some(before) = &ui.state {
+                            state.other_text = before.other_text.clone();
+                            state.other_rules = before.other_rules.clone();
+                        }
                         ui.state = Some(state);
                         ui.changed = false;
                         this.notice(t!("filters-filters-saved-on-the-server"), false, cx);
@@ -695,7 +895,14 @@ impl MailApp {
                 what = what
             )
         };
-        let mut page = div().flex().flex_col().gap_4();
+        if ui.draft.raw.is_some() {
+            return self.script_setting(&id, ui, state, cx).into_any_element();
+        }
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(self.filters_mode(&id, ui, state, cx));
         if let Some(other) = &state.other_active
             && let Some(read) = state
                 .other_rules
@@ -776,7 +983,7 @@ impl MailApp {
                     .gap_2()
                     .px_2()
                     .py_1()
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(radius_sm()))
                     .bg(rgb(c.bg))
                     .child(icon_el("filter", 13., c.muted))
                     .child(
@@ -890,7 +1097,7 @@ impl MailApp {
             .flex_col()
             .gap_2()
             .p_3()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .border_1()
             .border_color(rgb(c.border))
             .child(
@@ -1184,42 +1391,239 @@ impl MailApp {
                 }
             }
         }
-        page = page.children(ui.error.clone().map(|e| {
-            div()
-                .text_size(c.ts(12.))
-                .text_color(rgb(c.danger))
-                .child(e)
-        }));
-        page = page.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(c.ts(12.))
-                        .text_color(rgb(c.muted))
-                        .child(if state.active {
-                            t!("filters-picachos-filters-are-on-for-this")
-                        } else {
-                            t!("filters-save-to-turn-these-filters-on")
-                        }),
-                )
-                .child(self.button(
-                    format!("filters-save-{id}"),
-                    if ui.saving {
-                        t!("filters-saving")
-                    } else {
-                        t!("filters-save-filters")
-                    },
-                    "",
-                    act(FilterAction::Save(id.clone())),
-                    true,
-                    cx,
-                )),
-        );
+        page = page.child(self.filters_footer(&id, ui, state, None, cx));
         page.into_any_element()
+    }
+
+    /// Rules or Script: how Picacho's filters are written, where the
+    /// server runs Sieve scripts.
+    fn filters_mode(
+        &self,
+        id: &str,
+        ui: &FiltersUi,
+        state: &State,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if !state.scripted || state.vacation_only {
+            return None;
+        }
+        let raw = ui.draft.raw.is_some();
+        let act = |f: fn(String) -> FilterAction| Action::Filters(f(id.to_owned()));
+        Some(
+            self.setting(
+                t!("filters-write-filters-as"),
+                t!("filters-write-filters-as-caption"),
+                self.segmented(
+                    &format!("filters-mode-{id}"),
+                    vec![
+                        (
+                            t!("filters-mode-rules").into(),
+                            act(FilterAction::EditAsRules),
+                            !raw,
+                        ),
+                        (
+                            t!("filters-mode-script").into(),
+                            act(FilterAction::EditAsScript),
+                            raw,
+                        ),
+                    ],
+                    cx,
+                )
+                .max_w(px(260.)),
+            ),
+        )
+    }
+
+    /// The end of the filters section: what went wrong, whether
+    /// Picacho's filters are on, and Save (after `extra`, a button of the
+    /// page's own).
+    fn filters_footer(
+        &self,
+        id: &str,
+        ui: &FiltersUi,
+        state: &State,
+        extra: Option<Stateful<Div>>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let c = self.colors();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(ui.error.clone().map(|e| {
+                div()
+                    .id(SharedString::from(format!("filters-error-{id}")))
+                    .role(Role::Alert)
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.danger))
+                    .child(e)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.muted))
+                            .child(if state.active {
+                                t!("filters-picachos-filters-are-on-for-this")
+                            } else {
+                                t!("filters-save-to-turn-these-filters-on")
+                            }),
+                    )
+                    .children(extra)
+                    .child(self.button(
+                        format!("filters-save-{id}"),
+                        if ui.saving {
+                            t!("filters-saving")
+                        } else {
+                            t!("filters-save-filters")
+                        },
+                        "",
+                        Action::Filters(FilterAction::Save(id.to_owned())),
+                        true,
+                        cx,
+                    )),
+            )
+    }
+
+    /// The filters section while Picacho's script is written by hand: the
+    /// script, the extensions the server has, and Check.
+    fn script_setting(&self, id: &str, ui: &FiltersUi, state: &State, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let act = |f: fn(String) -> FilterAction| Action::Filters(f(id.to_owned()));
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(self.filters_mode(id, ui, state, cx));
+        if let Some(other) = &state.other_active {
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(c.ts(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(rgb(c.muted))
+                            .child(t!("filters-script-replaces-other", other = other)),
+                    )
+                    .when(state.other_text.is_some(), |d| {
+                        d.child(self.button(
+                            format!("filters-script-from-other-{id}"),
+                            &t!("filters-start-from", other = other),
+                            "filter",
+                            act(FilterAction::ScriptFromOther),
+                            false,
+                            cx,
+                        ))
+                    }),
+            );
+        }
+        if let Some(lost) = ui.confirm_rules {
+            let text = if lost == usize::MAX {
+                t!("filters-script-cant-be-read-as-rules").to_owned()
+            } else {
+                t!("filters-script-parts-would-be-lost", n = lost)
+            };
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .p_2()
+                    .rounded(px(radius_md()))
+                    .border_1()
+                    .border_color(rgb(c.danger))
+                    .text_size(c.ts(12.))
+                    .child(div().flex_1().min_w(px(200.)).child(text))
+                    .child(
+                        self.button(
+                            format!("filters-keep-script-{id}"),
+                            t!("filters-keep-the-script"),
+                            "",
+                            act(FilterAction::CancelRules),
+                            false,
+                            cx,
+                        )
+                        .border_1()
+                        .border_color(rgb(c.border)),
+                    )
+                    .child(
+                        self.button(
+                            format!("filters-confirm-rules-{id}"),
+                            t!("filters-switch-anyway"),
+                            "",
+                            act(FilterAction::ConfirmRules),
+                            false,
+                            cx,
+                        )
+                        .border_1()
+                        .border_color(rgb(c.danger)),
+                    ),
+            );
+        }
+        let mono = theme::mono_font().unwrap_or_else(|| "monospace".into());
+        let mut extensions = state.extensions.clone();
+        extensions.sort_unstable_by_key(|e| e.to_ascii_lowercase());
+        extensions.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        page = page.child(
+            self.setting(
+                t!("filters-script"),
+                t!("filters-script-caption"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .h(px(if c.touch { 260. } else { 340. }))
+                            .font_family(mono)
+                            .child(
+                                textarea_field(Textarea::new(&self.filter_inputs.script), c, false)
+                                    .h_full(),
+                            ),
+                    )
+                    .child(div().text_size(c.ts(11.)).text_color(rgb(c.muted)).child(
+                        if extensions.is_empty() {
+                            t!("filters-server-didnt-list-extensions").to_owned()
+                        } else {
+                            t!("filters-server-extensions", list = extensions.join(", "))
+                        },
+                    )),
+            ),
+        );
+        page = page.children(ui.check_note.clone().map(|note| {
+            div()
+                .id(SharedString::from(format!("filters-check-note-{id}")))
+                .role(Role::Status)
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(note)
+        }));
+        let check = self
+            .button(
+                format!("filters-check-{id}"),
+                if ui.checking {
+                    t!("filters-checking-script")
+                } else {
+                    t!("filters-check-script")
+                },
+                "",
+                act(FilterAction::CheckScript),
+                false,
+                cx,
+            )
+            .border_1()
+            .border_color(rgb(c.border));
+        page.child(self.filters_footer(id, ui, state, Some(check), cx))
     }
 
     /// A test or action added to the new filter, with a button removing it.
@@ -1241,7 +1645,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_1()
-            .rounded(px(RADIUS_LG))
+            .rounded(px(radius_lg()))
             .bg(rgb(c.soft))
             .text_size(c.ts(12.))
             .child(div().min_w_0().truncate().child(text.clone()))

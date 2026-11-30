@@ -25,7 +25,27 @@ impl ListLinkKind {
         (Self::Owner, "List-Owner"),
         (Self::Archive, "List-Archive"),
     ];
+
+    /// What the reader calls it, beside the list's addresses.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Help => t!("reader-list-help"),
+            Self::Subscribe => t!("reader-list-subscribe"),
+            Self::Unsubscribe => t!("reader-list-unsubscribe"),
+            Self::Post => t!("reader-list-post"),
+            Self::Owner => t!("reader-list-owner"),
+            Self::Archive => t!("reader-list-archive"),
+        }
+    }
 }
+
+/// The most links kept from one message's list headers, and the longest
+/// address kept: a header is the sender's to fill, and each message keeps
+/// what is read from it.
+pub const MOST_LINKS: usize = 16;
+const LONGEST_URI: usize = 2048;
+/// The most recipients a reply to the list is addressed to.
+const MOST_POST_ADDRESSES: usize = 4;
 
 /// One address a list header gives (a `mailto:`, `https:`… URI).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,17 +70,77 @@ pub fn links(header: impl Fn(&str) -> String) -> Vec<ListLink> {
             continue;
         }
         for uri in uris(&header(name)) {
+            if out.len() >= MOST_LINKS {
+                return out;
+            }
             // Only addresses a person could use; nothing that would run.
             let lower = uri.to_ascii_lowercase();
-            if ["mailto:", "https:", "http:", "ftp:", "news:", "nntp:"]
-                .iter()
-                .any(|s| lower.starts_with(s))
+            if uri.len() <= LONGEST_URI
+                && !uri.chars().any(char::is_control)
+                && ["mailto:", "https:", "http:", "ftp:", "news:", "nntp:"]
+                    .iter()
+                    .any(|s| lower.starts_with(s))
             {
                 out.push(ListLink { kind, uri });
             }
         }
     }
     out
+}
+
+/// Whether a link is a `mailto:` one (written to rather than opened).
+pub fn is_mailto(uri: &str) -> bool {
+    uri.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("mailto:"))
+}
+
+/// Where a reply to the list goes: the recipients of List-Post's first
+/// `mailto:` address (RFC 2369 §3.4, RFC 6068 §2: the addresses before
+/// `?`, then any `to=` field), as an address list for To. None when the
+/// list takes no posts (`NO`), only takes them on the web, or its address
+/// isn't one mail can be sent to. Other fields the link names (subject,
+/// body…) are left out: a reply keeps its own.
+pub fn post_address(links: &[ListLink]) -> Option<String> {
+    let uri = links
+        .iter()
+        .find(|l| l.kind == ListLinkKind::Post && is_mailto(&l.uri))?
+        .uri
+        .get(7..)?;
+    let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+    let decode = crate::manage::subscriptions::percent_decoded;
+    let mut parts = vec![decode(path)];
+    parts.extend(
+        query
+            .split('&')
+            .filter_map(|p| p.split_once('='))
+            .filter(|(k, _)| k.eq_ignore_ascii_case("to"))
+            .map(|(_, v)| decode(v)),
+    );
+    let mut out: Vec<String> = Vec::new();
+    for part in parts {
+        // Line breaks or other controls would be headers of their own.
+        if part.chars().any(char::is_control) {
+            return None;
+        }
+        for (_, email) in crate::sync::smtp::recipients(&part).ok()? {
+            let email = email.trim();
+            let valid = email.len() <= 254
+                && email
+                    .split_once('@')
+                    .is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.'))
+                && !email.contains(|c: char| c.is_whitespace() || "<>,;\"".contains(c));
+            if !valid {
+                return None;
+            }
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(email)) {
+                out.push(email.to_owned());
+            }
+            if out.len() >= MOST_POST_ADDRESSES {
+                return Some(out.join(", "));
+            }
+        }
+    }
+    (!out.is_empty()).then(|| out.join(", "))
 }
 
 /// The list's identity from List-Id (RFC 2919 §2: an optional phrase,
@@ -144,5 +224,67 @@ mod tests {
         assert_eq!(list_id("no brackets.example.org"), "");
         assert_eq!(list_id("<not a dot atom>"), "");
         assert_eq!(list_id("<nodot>"), "");
+    }
+
+    fn post(uri: &str) -> Vec<ListLink> {
+        vec![
+            ListLink {
+                kind: ListLinkKind::Help,
+                uri: "mailto:help@example.org".into(),
+            },
+            ListLink {
+                kind: ListLinkKind::Post,
+                uri: uri.into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn replies_to_the_list_go_to_its_post_address() {
+        assert_eq!(
+            post_address(&post("mailto:users@example.org")).as_deref(),
+            Some("users@example.org")
+        );
+        // Its subject and body are the link's, not the reply's.
+        assert_eq!(
+            post_address(&post(
+                "MAILTO:users%40example.org?subject=post&to=Other%40example.org&body=x"
+            ))
+            .as_deref(),
+            Some("users@example.org, Other@example.org")
+        );
+        // A list that takes posts only on the web, or not at all.
+        assert_eq!(post_address(&post("https://example.org/post")), None);
+        assert_eq!(post_address(&post("")), None);
+        assert_eq!(post_address(&[]), None);
+        // Nothing that would add a header or isn't an address.
+        assert_eq!(
+            post_address(&post("mailto:users@example.org%0D%0ABcc:evil@x.org")),
+            None
+        );
+        assert_eq!(post_address(&post("mailto:not-an-address")), None);
+        assert_eq!(post_address(&post("mailto:a@localhost")), None);
+        // A handful of recipients at most.
+        let many: Vec<String> = (0..10).map(|i| format!("l{i}@example.org")).collect();
+        let many = post_address(&post(&format!("mailto:{}", many.join(",")))).unwrap();
+        assert_eq!(many.split(", ").count(), MOST_POST_ADDRESSES);
+    }
+
+    #[test]
+    fn a_header_gives_a_bounded_number_of_links() {
+        let long = format!("<https://example.org/{}>", "a".repeat(LONGEST_URI));
+        let many = (0..100)
+            .map(|i| format!("<https://example.org/{i}>"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let header = |name: &str| match name {
+            "List-Help" => format!("{long}, {many}"),
+            "List-Archive" => many.clone(),
+            _ => String::new(),
+        };
+        let got = links(header);
+        assert_eq!(got.len(), MOST_LINKS);
+        assert!(got.iter().all(|l| l.uri.len() <= LONGEST_URI));
+        assert_eq!(got[0].uri, "https://example.org/0");
     }
 }

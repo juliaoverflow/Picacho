@@ -307,6 +307,12 @@ fn spawn(args: &[OsString], activation: Option<&str>) -> std::io::Result<()> {
     command.spawn().map(drop)
 }
 
+/// Opens Picacho on the profile in `dir` as a process of its own (Settings
+/// → Backup & Sync): a Picacho already running it shows its window.
+pub fn open_profile(dir: &Path) -> std::io::Result<()> {
+    spawn(&[DATA_DIR_FLAG.into(), dir.as_os_str().to_owned()], None)
+}
+
 /// Starts the background process for `dir`, as the window's process quits.
 pub(super) fn start(dir: &Path) -> std::io::Result<()> {
     spawn(&[FLAG.into(), dir.as_os_str().to_owned()], None)

@@ -1,19 +1,32 @@
 //! What can be done with an open message beyond reading it: finding text
-//! in it (⌘F / Ctrl+F), printing it or saving it as a vector PDF, and opening
+//! in it (⌘F / Ctrl+F), printing it (through the print preview, one
+//! message or several) or saving it as a vector PDF, an HTML page or plain
+//! text, and opening
 //! its attachments (from their saved file or one cached copy, with the system
 //! app, Quick Look on macOS, Open With… on Windows/macOS/Linux, and image
 //! previews in the reader).
 use super::*;
 use crate::display::open_with::OpenWithApp;
+use crate::manage::printing::{self, PrintItem, PrintOptions};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ToolAction {
-    /// Prints a message (its id) as a vector PDF through the system's native
-    /// print dialog.
+    /// Prints a message (its id): the print preview on the desktop, from
+    /// which the system's native print dialog prints it as a vector PDF;
+    /// straight to that dialog on a phone.
     Print(String),
+    /// Shows the print preview for these messages (their ids), printed or
+    /// saved together in the order given.
+    PrintPreview(Vec<String>),
+    /// Shows the print preview for the messages selected in the list.
+    PrintSelection,
     /// Saves a message (its id) as a vector PDF with its formatting, images
     /// and fonts.
     SavePdf(String),
+    /// Saves messages (their ids) as one self-contained HTML page.
+    SaveHtml(Vec<String>),
+    /// Saves messages (their ids) as one plain-text file.
+    SaveText(Vec<String>),
     /// The open message's attachment, by index: opened with the system's
     /// app for its type; shown with Quick Look (macOS); offered to the
     /// apps that open it (Open With…); shown in its folder.
@@ -46,6 +59,32 @@ pub(super) enum ToolAction {
 
 /// The HKP keyserver keys are published on when none is typed.
 const DEFAULT_HKP_SERVER: &str = "keyserver.ubuntu.com";
+
+/// What messages are saved as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SaveFormat {
+    Pdf,
+    Html,
+    Text,
+}
+impl SaveFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Html => "html",
+            Self::Text => "txt",
+        }
+    }
+}
+
+/// Who a message is from, as printed: the sender's name and address.
+fn printed_from(m: &Mail) -> String {
+    if m.sender.is_empty() || m.sender == m.from {
+        m.from.clone()
+    } else {
+        format!("{} <{}>", m.sender, m.from)
+    }
+}
 
 /// Find in Message (and menu anchor for Open With…, plus Settings helpers).
 pub(super) struct Find {
@@ -607,7 +646,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -656,37 +695,6 @@ impl MailApp {
             .into_any_element()
     }
 
-    /// A message by id, read whole (its HTML, text and inline images).
-    fn with_full_message(
-        &mut self,
-        id: String,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Mail, &mut Context<Self>) + 'static,
-    ) {
-        let open = self
-            .selected_mail()
-            .filter(|m| m.id == id && (m.body.is_some() || m.html.is_some()));
-        if let Some(m) = open {
-            then(self, m, cx);
-            return;
-        }
-        let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
-            return;
-        };
-        let Some(a) = self.account_of(&m) else {
-            then(self, m, cx);
-            return;
-        };
-        self.task(
-            cx,
-            move |b| b.read(&a, &m),
-            move |this, result: anyhow::Result<Mail>, cx| match result {
-                Ok(m) => then(this, m, cx),
-                Err(e) => this.notice(format!("{e:#}"), true, cx),
-            },
-        );
-    }
-
     pub(super) fn tool_action(
         &mut self,
         action: ToolAction,
@@ -695,68 +703,34 @@ impl MailApp {
     ) {
         match action {
             ToolAction::Print(id) => {
-                // Windows' print dialog belongs to the window Print came from.
-                #[cfg(windows)]
-                let owner = print_owner(w);
-                self.with_full_message(id, cx, move |this, m, cx| {
-                    let remote = !this.reading_options(&m).block_remote;
-                    let from = if m.sender.is_empty() || m.sender == m.from {
-                        m.from.clone()
-                    } else {
-                        format!("{} <{}>", m.sender, m.from)
-                    };
-                    let date = date_full(m.date).to_string();
+                // A phone's sheet has no room for the preview.
+                if self.mobile.on {
+                    // Windows' print dialog belongs to the window Print came from.
                     #[cfg(windows)]
-                    this.print_on_windows(owner, m, from, date, remote, cx);
-                    #[cfg(not(windows))]
-                    this.print_as_pdf(m, from, date, remote, cx);
-                })
-            }
-            ToolAction::SavePdf(id) => self.with_full_message(id, cx, |this, m, cx| {
-                let remote = !this.reading_options(&m).block_remote;
-                let from = if m.sender.is_empty() || m.sender == m.from {
-                    m.from.clone()
+                    let owner = print_owner(w);
+                    let options = self.print_options;
+                    self.with_print_items(vec![id], cx, move |this, items, cx| {
+                        #[cfg(windows)]
+                        this.print_on_windows(owner, items, options, cx);
+                        #[cfg(not(windows))]
+                        this.print_as_pdf(items, options, cx);
+                    });
                 } else {
-                    format!("{} <{}>", m.sender, m.from)
-                };
-                let date = date_full(m.date).to_string();
-                let name = safe_file_name(&format!(
-                    "{}.pdf",
-                    if m.subject.is_empty() {
-                        t!("tools-message")
-                    } else {
-                        &m.subject
-                    }
-                ));
-                let start = this.save_start();
-                let picker = cx.prompt_for_new_path(&start, Some(&name));
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(path))) = picker.await {
-                        let _ = this.update(cx, |this, cx| {
-                            this.notice(t!("tools-saving-pdf"), false, cx);
-                            this.task(
-                                cx,
-                                move |_| {
-                                    let pdf = crate::display::html::print::message_pdf(
-                                        &m, &from, &date, remote,
-                                    )?;
-                                    std::fs::write(&path, pdf)?;
-                                    Ok(())
-                                },
-                                |this, result: anyhow::Result<()>, cx| match result {
-                                    Ok(()) => this.notice(t!("tools-saved-as-pdf"), false, cx),
-                                    Err(e) => this.notice(
-                                        t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)),
-                                        true,
-                                        cx,
-                                    ),
-                                },
-                            );
-                        });
-                    }
-                })
-                .detach();
-            }),
+                    self.open_print_preview(vec![id], w, cx);
+                }
+            }
+            ToolAction::PrintPreview(ids) => self.open_print_preview(ids, w, cx),
+            ToolAction::PrintSelection => {
+                let ids = self.selected_in_order();
+                if ids.is_empty() {
+                    self.notice(t!("print-select-messages-to-print"), true, cx);
+                } else {
+                    self.open_print_preview(ids, w, cx);
+                }
+            }
+            ToolAction::SavePdf(id) => self.save_messages(vec![id], SaveFormat::Pdf, cx),
+            ToolAction::SaveHtml(ids) => self.save_messages(ids, SaveFormat::Html, cx),
+            ToolAction::SaveText(ids) => self.save_messages(ids, SaveFormat::Text, cx),
             ToolAction::OpenAttachment(i)
             | ToolAction::QuickLook(i)
             | ToolAction::RevealAttachment(i) => {
@@ -1201,26 +1175,303 @@ impl MailApp {
         );
     }
 
-    /// Prints `m` as a PDF through the system's print dialog: AppKit's on
-    /// macOS (on this thread), the desktop portal's on Linux (or the PDF
+    /// The messages `ids` that can be found (in the order given, at most
+    /// `printing::MAX_BATCH`), read whole (their HTML, text and inline
+    /// images), ready to print or save: who each is from and when, as the
+    /// reader says it, and whether its remote pictures are shown, as the
+    /// reader shows them. A message that can't be read whole (offline, say)
+    /// is printed from what the list has of it.
+    pub(super) fn with_print_items(
+        &mut self,
+        ids: Vec<String>,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<PrintItem>, &mut Context<Self>) + 'static,
+    ) {
+        let open = self.selected_mail();
+        let mut seen = HashSet::new();
+        let mut found: Vec<(PrintItem, Option<Account>)> = Vec::new();
+        let mut more = false;
+        for id in ids {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if found.len() >= printing::MAX_BATCH {
+                more = true;
+                break;
+            }
+            let m = open
+                .as_ref()
+                .filter(|m| m.id == id && (m.body.is_some() || m.html.is_some()))
+                .cloned()
+                .or_else(|| self.messages.iter().find(|m| m.id == id).cloned());
+            let Some(m) = m else {
+                continue;
+            };
+            let whole = m.body.is_some() || m.html.is_some();
+            let account = if whole { None } else { self.account_of(&m) };
+            let item = PrintItem {
+                remote: !self.reading_options(&m).block_remote,
+                from: printed_from(&m),
+                date: date_full(m.date),
+                mail: m,
+            };
+            found.push((item, account));
+        }
+        if more {
+            self.notice(
+                t!("print-only-the-first", count = printing::MAX_BATCH),
+                false,
+                cx,
+            );
+        }
+        if found.is_empty() {
+            return;
+        }
+        if found.iter().all(|(_, a)| a.is_none()) {
+            let items = found.into_iter().map(|(i, _)| i).collect();
+            then(self, items, cx);
+            return;
+        }
+        self.task(
+            cx,
+            move |b| {
+                let mut failed = 0usize;
+                let items: Vec<PrintItem> = found
+                    .into_iter()
+                    .map(|(mut item, account)| {
+                        if let Some(a) = account {
+                            match b.read(&a, &item.mail) {
+                                Ok(m) => item.mail = m,
+                                Err(_) => failed += 1,
+                            }
+                        }
+                        item
+                    })
+                    .collect();
+                Ok((items, failed))
+            },
+            move |this, result: anyhow::Result<(Vec<PrintItem>, usize)>, cx| match result {
+                Ok((items, failed)) => {
+                    if failed > 0 {
+                        this.notice(t!("print-some-couldnt-be-read", count = failed), true, cx);
+                    }
+                    then(this, items, cx);
+                }
+                Err(e) => this.notice(format!("{e:#}"), true, cx),
+            },
+        );
+    }
+
+    /// The messages selected in the list, in the list's order.
+    pub(super) fn selected_in_order(&self) -> Vec<String> {
+        self.messages
+            .iter()
+            .filter(|m| self.selection.contains(&m.id))
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
+    /// Opens the print preview for the messages `ids`, once they are read.
+    pub(super) fn open_print_preview(
+        &mut self,
+        ids: Vec<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Windows' print dialog belongs to the window Print came from.
+        #[cfg(windows)]
+        let owner = print_owner(w);
+        let scale = w.scale_factor();
+        self.with_print_items(ids, cx, move |this, items, cx| {
+            let options = this.print_options;
+            let colors = this.colors();
+            let preview =
+                cx.new(|cx| print_preview::PrintPreview::new(items, options, colors, scale, cx));
+            let subscription = cx.subscribe(
+                &preview,
+                move |this, preview, e: &print_preview::PreviewEvent, cx| {
+                    use print_preview::PreviewEvent;
+                    match e {
+                        PreviewEvent::Changed(o) => {
+                            this.print_options = *o;
+                            this.save_preference(printing::PREFERENCE, &o.to_json(), cx, |_, _| {});
+                        }
+                        PreviewEvent::Print(o) => {
+                            let items = preview.read(cx).items();
+                            this.close_print_preview(cx);
+                            #[cfg(windows)]
+                            this.print_on_windows(owner, items, *o, cx);
+                            #[cfg(not(windows))]
+                            this.print_as_pdf(items, *o, cx);
+                        }
+                        PreviewEvent::Save(format, o) => {
+                            let items = preview.read(cx).items();
+                            this.save_items(items, *o, *format, cx);
+                        }
+                        PreviewEvent::Cancel => this.close_print_preview(cx),
+                    }
+                },
+            );
+            this.print_preview = Some(preview);
+            this.print_preview_subscription = Some(subscription);
+            this.status.clear();
+            this.error = false;
+            this.modal = Some(Modal::PrintPreview);
+            this.anim += 1;
+            cx.notify();
+        });
+    }
+
+    /// Closes the print preview, letting go of its pages.
+    pub(super) fn close_print_preview(&mut self, cx: &mut Context<Self>) {
+        if self.modal == Some(Modal::PrintPreview) {
+            self.modal = None;
+        }
+        self.print_preview = None;
+        cx.notify();
+    }
+
+    /// Prints a document of Picacho's own (the calendar), `html` under the
+    /// heading `title`, as a message is printed: Windows' print dialog
+    /// owned by `w`, AppKit's on macOS, the desktop portal's on Linux.
+    pub(super) fn print_document(
+        &mut self,
+        title: String,
+        html: String,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let item = PrintItem {
+            mail: Mail {
+                subject: title,
+                html: Some(html),
+                ..Default::default()
+            },
+            from: String::new(),
+            date: String::new(),
+            remote: false,
+        };
+        self.print_items(vec![item], PrintOptions::default(), w, cx);
+    }
+
+    /// Prints `items` laid out as `options` say, through the system's
+    /// print dialog (owned by `w` on Windows).
+    pub(super) fn print_items(
+        &mut self,
+        items: Vec<PrintItem>,
+        options: PrintOptions,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(windows)]
+        self.print_on_windows(print_owner(w), items, options, cx);
+        #[cfg(not(windows))]
+        {
+            let _ = w;
+            self.print_as_pdf(items, options, cx);
+        }
+    }
+
+    /// Asks where to save the messages `ids` as `format`, then saves them,
+    /// laid out with the print options.
+    fn save_messages(&mut self, ids: Vec<String>, format: SaveFormat, cx: &mut Context<Self>) {
+        let options = self.print_options;
+        self.with_print_items(ids, cx, move |this, items, cx| {
+            this.save_items(items, options, format, cx);
+        });
+    }
+
+    /// Asks where to save `items` as `format`, then writes them there,
+    /// laid out (for a PDF) or headed (for HTML and text) as `options` say.
+    pub(super) fn save_items(
+        &mut self,
+        items: Vec<PrintItem>,
+        options: PrintOptions,
+        format: SaveFormat,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let name = printing::file_name(&items, format.extension());
+        let start = self.save_start();
+        let picker = cx.prompt_for_new_path(&start, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = picker.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.notice(
+                    match format {
+                        SaveFormat::Pdf => t!("tools-saving-pdf"),
+                        SaveFormat::Html | SaveFormat::Text => t!("print-saving"),
+                    },
+                    false,
+                    cx,
+                );
+                this.task(
+                    cx,
+                    move |_| {
+                        let bytes = match format {
+                            SaveFormat::Pdf => {
+                                crate::display::html::print::messages_pdf(&items, &options, None)?
+                            }
+                            SaveFormat::Html => {
+                                printing::messages_html(&items, &options).into_bytes()
+                            }
+                            SaveFormat::Text => {
+                                printing::messages_text(&items, &options).into_bytes()
+                            }
+                        };
+                        std::fs::write(&path, bytes)?;
+                        Ok(())
+                    },
+                    move |this, result: anyhow::Result<()>, cx| match (result, format) {
+                        (Ok(()), SaveFormat::Pdf) => {
+                            this.notice(t!("tools-saved-as-pdf"), false, cx)
+                        }
+                        (Ok(()), SaveFormat::Html) => {
+                            this.notice(t!("print-saved-as-html"), false, cx)
+                        }
+                        (Ok(()), SaveFormat::Text) => {
+                            this.notice(t!("print-saved-as-text"), false, cx)
+                        }
+                        (Err(e), SaveFormat::Pdf) => this.notice(
+                            t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)),
+                            true,
+                            cx,
+                        ),
+                        (Err(e), _) => {
+                            this.notice(t!("print-couldnt-save", e = format!("{:#}", e)), true, cx)
+                        }
+                    },
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// Prints `items` as a PDF through the system's print dialog: AppKit's
+    /// on macOS (on this thread), the desktop portal's on Linux (or the PDF
     /// viewer, without one).
     #[cfg(not(windows))]
     fn print_as_pdf(
         &mut self,
-        m: Mail,
-        from: String,
-        date: String,
-        remote: bool,
+        items: Vec<PrintItem>,
+        options: PrintOptions,
         cx: &mut Context<Self>,
     ) {
-        let title = m.subject.clone();
+        if items.is_empty() {
+            return;
+        }
+        let title = printing::title(&items);
         #[cfg(target_os = "macos")]
         let title_mac = title.clone();
         self.notice(t!("tools-preparing-to-print"), false, cx);
         self.task(
             cx,
             move |_| {
-                let pdf = crate::display::html::print::message_pdf(&m, &from, &date, remote)?;
+                let pdf = crate::display::html::print::messages_pdf(&items, &options, None)?;
                 // macOS shows its print dialog on the main thread, below.
                 #[cfg(target_os = "macos")]
                 return Ok((pdf, None));
@@ -1264,27 +1515,27 @@ impl MailApp {
         );
     }
 
-    /// Prints `m` with Windows' print dialog, owned by window `owner`, and
-    /// Windows' print system (`html::print_windows`), on a thread of its
-    /// own: the dialog waits for the person printing, and laying the
-    /// message out on the printer's paper and sending it take a moment.
+    /// Prints `items` with Windows' print dialog, owned by window `owner`,
+    /// and Windows' print system (`html::print_windows`), on a thread of
+    /// its own: the dialog waits for the person printing, and laying the
+    /// messages out on the printer's paper and sending them take a moment.
     #[cfg(windows)]
     fn print_on_windows(
         &mut self,
         owner: Option<isize>,
-        m: Mail,
-        from: String,
-        date: String,
-        remote: bool,
+        items: Vec<PrintItem>,
+        options: PrintOptions,
         cx: &mut Context<Self>,
     ) {
-        use crate::display::html::print;
         use futures::StreamExt as _;
         enum Event {
-            /// The dialog closed with Print: the message is being laid out.
+            /// The dialog closed with Print: the messages are being laid out.
             Preparing,
             /// Sent to this printer, or `None`: the dialog was closed.
             Done(anyhow::Result<Option<String>>),
+        }
+        if items.is_empty() {
+            return;
         }
         let Some(owner) = owner else {
             self.notice(
@@ -1298,7 +1549,7 @@ impl MailApp {
             return;
         };
         let (events, mut received) = futures::channel::mpsc::unbounded::<Event>();
-        let title = m.subject.clone();
+        let title = printing::title(&items);
         let started = std::thread::Builder::new()
             .name("print".into())
             .spawn(move || {
@@ -1307,10 +1558,7 @@ impl MailApp {
                     crate::display::html::print_windows::print_message(
                         owner,
                         &title,
-                        |paper| match paper {
-                            Some(paper) => print::message_pdf_on(&m, &from, &date, remote, paper),
-                            None => print::message_pdf(&m, &from, &date, remote),
-                        },
+                        |paper| crate::display::html::print::messages_pdf(&items, &options, paper),
                         move || {
                             let _ = progress.unbounded_send(Event::Preparing);
                         },
@@ -1617,7 +1865,7 @@ impl MailApp {
         let mut buttons = Vec::new();
         let m_id = self.selected.clone().unwrap_or_default();
         if is_image(a) {
-            let shown = self.image_previews.contains_key(&(m_id, i));
+            let shown = self.image_previews.contains_key(&(m_id.clone(), i));
             buttons.push(
                 self.button(
                     format!("attachment-image-{i}"),
@@ -1674,6 +1922,18 @@ impl MailApp {
                 "download",
                 Action::SaveAttachment(i),
             )),
+            // Taken out of the message, to free room: saved first, or not.
+            Some(Entry::Separator),
+            Some(entry(
+                t!("tools-detach"),
+                "download",
+                Action::DetachAttachments(m_id.clone(), Some(i)),
+            )),
+            Some(danger(
+                t!("tools-delete-attachment"),
+                "trash",
+                Action::DeleteAttachments(m_id.clone(), Some(i)),
+            )),
         ]
         .into_iter()
         .flatten()
@@ -1683,7 +1943,7 @@ impl MailApp {
             div()
                 .id(SharedString::from(format!("attachment-more-{i}")))
                 .size(px(34.))
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .flex()
                 .items_center()
                 .justify_center()

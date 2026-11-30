@@ -252,7 +252,7 @@ impl MailApp {
             .flex_col()
             .gap_3()
             .p_3()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.bg))

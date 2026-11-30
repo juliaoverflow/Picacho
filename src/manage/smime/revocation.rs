@@ -75,7 +75,7 @@ pub struct HttpFetcher {
 
 impl HttpFetcher {
     pub fn new() -> Result<Self> {
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::sync::proxy::http_client()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .timeout(std::time::Duration::from_secs(10))
             .connect_timeout(std::time::Duration::from_secs(5))
@@ -854,10 +854,21 @@ mod tests {
             let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
             let status = crate::manage::smime::tests::openssl_cli(
                 [
-                    "ocsp".to_owned(), "-index".into(), path("index.txt"),
-                    "-rsigner".into(), f(&format!("{}.pem", self.signer)), "-rkey".into(), f(&format!("{}.key", self.signer)),
-                    "-CA".into(), f("ca.pem"), "-ndays".into(), "1".into(), "-reqin".into(), path("req.der"),
-                    "-respout".into(), path("resp.der"),
+                    "ocsp".to_owned(),
+                    "-index".into(),
+                    path("index.txt"),
+                    "-rsigner".into(),
+                    f(&format!("{}.pem", self.signer)),
+                    "-rkey".into(),
+                    f(&format!("{}.key", self.signer)),
+                    "-CA".into(),
+                    f("ca.pem"),
+                    "-ndays".into(),
+                    "1".into(),
+                    "-reqin".into(),
+                    path("req.der"),
+                    "-respout".into(),
+                    path("resp.der"),
                 ],
                 None,
             )?

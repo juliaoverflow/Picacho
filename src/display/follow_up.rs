@@ -429,7 +429,7 @@ impl MailApp {
                 .h(px(30.))
                 .pl(px(if self.sidebar_collapsed { 10. } else { 30. }))
                 .pr_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .flex()
                 .items_center()
                 .gap_2()

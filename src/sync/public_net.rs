@@ -57,31 +57,6 @@ pub(crate) fn public_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// The proxies requests go through, as reqwest finds them (`HTTP_PROXY`
-/// and the like, or the system's settings on macOS and Windows), and the
-/// proxies' own names: a corporate proxy is on the local network, and is
-/// looked up and reached there.
-struct Proxies {
-    matcher: hyper_util::client::proxy::matcher::Matcher,
-    hosts: std::collections::HashSet<String>,
-}
-fn proxies() -> &'static Proxies {
-    static PROXIES: std::sync::OnceLock<Proxies> = std::sync::OnceLock::new();
-    PROXIES.get_or_init(|| {
-        let matcher = hyper_util::client::proxy::matcher::Matcher::from_system();
-        let hosts = ["http://example.com/", "https://example.com/"]
-            .into_iter()
-            .filter_map(|u| matcher.intercept(&http::Uri::from_static(u)))
-            .filter_map(|i| {
-                i.uri()
-                    .host()
-                    .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
-            })
-            .collect();
-        Proxies { matcher, hosts }
-    })
-}
-
 /// The environment variable by which whoever runs Picacho says that the
 /// proxies it is set to use refuse, themselves, requests to their own
 /// computer and network (an egress policy enforced at the proxy). Only
@@ -108,10 +83,11 @@ fn proxy_filters_egress_by_environment() -> bool {
 
 /// Whether the proxies are said to refuse requests to the local network
 /// themselves: by the environment (which Settings can't turn off), or by
-/// the setting.
+/// the setting; or the proxy is Tor, which does (`proxy::filters_egress`).
 pub(crate) fn proxy_filters_egress() -> bool {
     proxy_filters_egress_by_environment()
         || PROXY_SETTING.load(std::sync::atomic::Ordering::Relaxed)
+        || crate::sync::proxy::filters_egress()
 }
 
 /// Whether the environment says so (Settings shows the setting as on, and
@@ -135,10 +111,10 @@ pub fn set_proxy_filters_egress(on: bool) {
     PROXY_SETTING.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether a proxy is set for the system at all (Settings offers the
-/// setting only then).
+/// Whether a proxy is in use at all, the system's or Settings → Network's
+/// (Settings offers the setting only then).
 pub fn proxy_configured() -> bool {
-    !proxies().hosts.is_empty()
+    crate::sync::proxy::configured()
 }
 
 /// Whether a request to `name` through a proxy may reach this computer or
@@ -148,10 +124,14 @@ pub fn proxy_configured() -> bool {
 /// answer the proxy with a private one). So unless the proxy enforces the
 /// restriction itself (`filtered`, see `PROXY_EGRESS_FILTERED`), any such
 /// request may reach inside. Even then, a name that leads inside here is
-/// refused, before the proxy is asked.
+/// refused, before the proxy is asked; unless names mustn't be looked up
+/// here at all (Tor, which refuses them itself: `proxy::local_dns_allowed`).
 pub(crate) fn proxied_reaches_inside(name: &str, filtered: bool) -> bool {
     if !filtered {
         return true;
+    }
+    if !crate::sync::proxy::local_dns_allowed() {
+        return false;
     }
     use std::net::ToSocketAddrs as _;
     // Every address: with a public one and a private one, the proxy may
@@ -176,17 +156,12 @@ pub(crate) fn reaches_inside(url: &url::Url) -> bool {
     let Some(url::Host::Domain(name)) = url.host() else {
         return false;
     };
-    let proxies = proxies();
     // The proxy itself, at any port: `PublicOnly` lets its name reach the
     // local network, to connect through it.
-    if proxies.hosts.contains(&name.to_ascii_lowercase()) {
+    if crate::sync::proxy::is_proxy_host(name) {
         return true;
     }
-    let proxied = url
-        .as_str()
-        .parse::<http::Uri>()
-        .is_ok_and(|uri| proxies.matcher.intercept(&uri).is_some());
-    if !proxied {
+    if !crate::sync::proxy::intercepts(url) {
         // Straight there: `PublicOnly` checks the name as it connects.
         return false;
     }
@@ -208,15 +183,10 @@ pub(crate) fn vouched_reaches_inside(url: &url::Url) -> bool {
     let Some(url::Host::Domain(name)) = url.host() else {
         return false;
     };
-    let proxies = proxies();
-    if proxies.hosts.contains(&name.to_ascii_lowercase()) {
+    if crate::sync::proxy::is_proxy_host(name) {
         return true;
     }
-    let proxied = url
-        .as_str()
-        .parse::<http::Uri>()
-        .is_ok_and(|uri| proxies.matcher.intercept(&uri).is_some());
-    proxied && proxied_reaches_inside(name, true)
+    crate::sync::proxy::intercepts(url) && proxied_reaches_inside(name, true)
 }
 
 /// Redirects for fetches from addresses strangers chose (an email's domain,
@@ -249,7 +219,7 @@ pub(crate) struct PublicOnly;
 impl reqwest::dns::Resolve for PublicOnly {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
-        let proxy = proxies().hosts.contains(&host.to_ascii_lowercase());
+        let proxy = crate::sync::proxy::is_proxy_host(&host);
         Box::pin(async move {
             use std::net::ToSocketAddrs as _;
             let found = tokio::task::spawn_blocking(move || {

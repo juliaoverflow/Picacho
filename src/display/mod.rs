@@ -10,7 +10,7 @@ pub(crate) mod ui;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub use ui::{new_backend, run_on, run_recovery_on};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use ui::{run, run_recovery};
+pub use ui::{run, run_profile_manager, run_recovery};
 /// Starting Picacho in the background when the person signs in.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod autostart;

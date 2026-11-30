@@ -370,7 +370,7 @@ fn rejected(subject: &str, from: &str) -> bool {
 /// Mailboxes anyone can open: shops don't send receipts from them, but
 /// the spam passing for receipts ("Your Order#ABC-1234" from a stranger's
 /// iCloud address) does.
-const FREE_MAIL: &[&str] = &[
+pub(crate) const FREE_MAIL: &[&str] = &[
     "gmail.com",
     "googlemail.com",
     "icloud.com",

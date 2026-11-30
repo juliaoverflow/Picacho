@@ -9,6 +9,8 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 
 mod availability;
 mod extended;
+/// Calendars as one `.ics` file (export), and one read in parts (import).
+pub mod files;
 mod rscale;
 pub use availability::{
     Availability, availability_busy, parse_availability, working_hours, write_availability,

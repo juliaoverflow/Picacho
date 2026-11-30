@@ -18,6 +18,47 @@ organize-text-to-look-for-as-newsletter = Text to look for, as newsletter@shop.e
 
 organize-folder-or-label-name = Folder or label name
 
+organize-copy-to-folder = Copy to folder
+
+organize-forward = Forward
+
+# Sends the message on unchanged, as if it had been delivered to them
+organize-redirect = Redirect
+
+organize-reply-with-template = Reply with template
+
+organize-delete-permanently = Delete permanently
+
+organize-play-sound = Play sound
+
+organize-run-command = Run command
+
+organize-addresses-to-send-to = Addresses, as ana@example.com, team@example.com
+
+organize-command-to-run = Command, as notify-send "New invoice"
+
+organize-command-not-allowed-here = Its command doesn't run on this computer until you allow it
+
+organize-allow-command = Allow Command
+
+organize-when-mail-arrives = When mail arrives
+
+organize-after-sending = After sending
+
+organize-no-templates-yet = Write a template in Settings → Composing first, then choose it here.
+
+organize-forward-caption = Sent from the account as a forward, with its text and attachments. Encrypted mail stays encrypted, or isn't forwarded.
+
+organize-redirect-caption = Sent on unchanged, as if delivered to them. Where the account sends through its provider's API (Gmail, Outlook, Exchange, Proton, JMAP), it's forwarded as an attachment instead.
+
+organize-reply-caption = Each sender gets it once a week at most. Mailing lists, automatic mail and no-reply addresses never get one.
+
+organize-delete-caption = Deleted for good, not moved to Trash. Gmail deletes only from Trash, so there it goes to Trash.
+
+organize-command-caption = Runs without a shell. The message's source is on its input, and PICACHO_FROM, PICACHO_TO, PICACHO_SUBJECT, PICACHO_MESSAGE_ID, PICACHO_DATE, PICACHO_ACCOUNT and PICACHO_DIRECTION in its environment. It's stopped after a minute.
+
+organize-copy-caption = A copy goes in the folder; the message stays where it is.
+
 organize-address-or-domain-to-block = Address or @domain to block
 
 organize-already-in-all-mail = Already in All Mail
@@ -40,6 +81,12 @@ organize-unmute-conversation = Unmute Conversation
 
 organize-mute-conversation = Mute Conversation
 
+organize-watch-conversation = Watch Conversation
+
+organize-stop-watching-conversation = Stop Watching Conversation
+
+organize-watched-conversation = Watched conversation
+
 organize-print = Print…
 
 organize-unblock = Unblock { $from }
@@ -59,6 +106,10 @@ organize-reader-below-list = Reader Below List
 organize-conversation-unmuted = Conversation unmuted
 
 organize-conversation-muted-new-messages-in-it = Conversation muted: new messages in it are marked read and not announced
+
+organize-conversation-watched-new-messages-in-it = Watching conversation: new messages in it are highlighted and always announced
+
+organize-stopped-watching-conversation = Stopped watching conversation
 
 organize-blocked-their-mail-goes-to-trash = Blocked { $from }: their mail goes to Trash
 
@@ -92,6 +143,8 @@ organize-asking-the-server-about-mail-not = Asking the server about mail not dow
 organize-save-search = Save Search
 
 organize-search-all-mail-on-this-computer = Search All Mail on This Device
+
+organize-search-in-folder = Search in { $folder }
 
 organize-back-to-where-you-were = @Back to where you were
 
@@ -190,3 +243,83 @@ organize-stop-other-rules-caption = Later rules don't apply to mail this one mat
 organize-cancel = Cancel
 
 organize-save-rule = Save Rule
+
+organize-favorites = FAVORITES
+
+organize-favorites-label = Favorite folders
+
+organize-add-to-favorites = Add to Favorites
+
+organize-remove-from-favorites = Remove from Favorites
+
+organize-too-many-favorites = You can keep up to { $n } favorite folders.
+
+organize-sidebar-move-up = Move Up
+
+organize-sidebar-move-down = Move Down
+
+organize-new-virtual-folder = New Virtual Folder…
+
+organize-new-virtual-folder-with-this = New Virtual Folder with This Folder…
+
+organize-new-virtual-folder-title = New virtual folder
+
+organize-edit-virtual-folder = Edit virtual folder
+
+organize-edit-saved-search = Edit…
+
+organize-virtual-folder-name = Name (optional)
+
+organize-virtual-folder-name-label = Name
+
+organize-virtual-folder-query = Leave empty for everything in the folders
+
+organize-virtual-folder-query-label = Search
+
+organize-virtual-folder-query-caption = What to list from the chosen folders, as typed in the search field: is:unread, from:ana, has:attachment…
+
+organize-virtual-folder-folders = Folders
+
+organize-virtual-folder-folders-caption = Choose the folders to look in. They can be different accounts'.
+
+organize-virtual-folder-folders-chosen = { $n ->
+        [one] 1 folder chosen
+       *[other] { $n } folders chosen
+    }
+
+organize-virtual-folder-save = Save Virtual Folder
+
+organize-virtual-folder-choose-folders = Choose at least one folder for the virtual folder to look in.
+
+organize-virtual-folder-too-many-folders = A virtual folder can look in up to { $n } folders.
+
+organize-virtual-folder-folders-gone = The folders this virtual folder looked in are no longer here.
+
+organize-too-many-saved-searches = There are too many saved searches. Remove one to save another.
+
+organize-virtual-folder-and-more = { $names } and { $n } more
+
+organize-virtual-folder-tip = { $query }, in { $folders }
+
+organize-virtual-folder-tip-all = Everything in { $folders }
+
+organize-virtual-folder-in = In { $folders }
+
+organize-virtual-folder-everything = Everything
+
+organize-saved-search-everywhere = In every account's mail
+
+organize-saved-search-found-nothing = No messages found
+
+organize-saved-search-found = { $count ->
+        [one] { $shown } message
+       *[other] { $shown } messages
+    }
+
+organize-favorites-2 = Favorite folders
+
+organize-favorites-empty = Choose Add to Favorites in a folder's menu to keep it at the top of the sidebar.
+
+organize-favorite-not-here = Not shown: its account or folder isn't here, or isn't in this workspace
+
+organize-favorite-move-down = @Move down

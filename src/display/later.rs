@@ -366,6 +366,48 @@ impl MailApp {
                 && s.mailbox == self.mailbox()
         })
     }
+    /// The mailbox a search's `folder:` (or `in:`) names, where the list
+    /// shows another: only it holds what is asked for. A standard folder
+    /// in any account or view; a server folder of the open account, by its
+    /// name or its last part. All Mail holds every folder already, and a
+    /// subscription's or the Summary's list stays.
+    pub(super) fn searched_mailbox(&self, query: &str) -> Option<Mailbox> {
+        use crate::manage::search::{FolderName, Search};
+        let open = self.mailbox();
+        if open.folder() == Folder::All || self.subs_open || self.summary_open {
+            return None;
+        }
+        let account = self.account.as_ref()?;
+        let wanted = Search::parse(query).required_folder()?;
+        let target = match &wanted {
+            FolderName::Standard(folder) => Mailbox::from(*folder),
+            FolderName::Named(_) if fwd::is_view(account) => return None,
+            FolderName::Named(_) => {
+                let found = self
+                    .folders
+                    .get(account)?
+                    .iter()
+                    .find(|f| wanted.names(&f.name))?;
+                Mailbox::Remote(found.name.clone())
+            }
+        };
+        (target != open).then_some(target)
+    }
+    /// Opens the mailbox the search names (`searched_mailbox`), the search
+    /// kept; whether it did.
+    pub(super) fn search_in_named_folder(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let query = Self::value(&self.search, cx).trim().to_owned();
+        let Some(target) = self.searched_mailbox(&query) else {
+            return false;
+        };
+        self.open_mailbox(self.account.clone(), target, w, cx);
+        self.handle(Action::SearchFor(query), w, cx);
+        true
+    }
     /// Searches the whole mailbox on the server for what is typed.
     pub(super) fn search_server(&mut self, cx: &mut Context<Self>) {
         let query = Self::value(&self.search, cx).trim().to_string();

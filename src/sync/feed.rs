@@ -63,8 +63,7 @@ pub fn fetch(url: &str, validators: &str, tls: native_tls::TlsConnector) -> Resu
     use reqwest::header;
     let address = address(url)?;
     let host = address.host_str().unwrap_or_default().to_owned();
-    let client = reqwest::blocking::Client::builder()
-        .use_preconfigured_tls(tls)
+    let client = crate::sync::trust::http_client(tls)
         .timeout(Duration::from_secs(90))
         .connect_timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::limited(5))

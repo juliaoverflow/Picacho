@@ -50,7 +50,7 @@ mobile-list-starred = Starred
 
 mobile-list-attachments = Attachments
 
-mobile-list-oldest-first = Oldest First
+mobile-list-sort = Sort
 
 mobile-list-pull-down-to-refresh = Pull down to refresh
 
@@ -120,6 +120,8 @@ mobile-reader-next-message = Next message
 mobile-reader-reply = Reply
 
 mobile-reader-reply-all = Reply All
+
+mobile-reader-reply-list = Reply to List
 
 mobile-reader-forward = Forward
 

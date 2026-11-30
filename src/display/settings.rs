@@ -62,7 +62,7 @@ impl MailApp {
                 .when(!phone, |d| d.flex_wrap())
                 .when(phone, |d| d.overflow_x_scroll())
                 .gap(px(3.))
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .bg(rgb(c.bg))
                 .border_1()
                 .border_color(rgb(c.border))
@@ -102,7 +102,7 @@ impl MailApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(RADIUS_SM))
+                                .rounded(px(radius_sm()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .cursor_pointer()
                                 .when(active, |d| {
@@ -227,7 +227,7 @@ impl MailApp {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .rounded(px(RADIUS_LG))
+                    .rounded(px(radius_lg()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
@@ -378,7 +378,7 @@ impl MailApp {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(radius_sm()))
             .cursor_pointer()
             .text_size(c.ts(13.))
             .when(active, |d| d.bg(rgb(c.soft)).text_color(rgb(c.text)))
@@ -432,6 +432,13 @@ impl MailApp {
                 cx,
             ))
             .child(self.settings_nav(
+                "settings-appearance".into(),
+                t!("settings-appearance").into(),
+                icon_el("palette", 15., c.muted).into_any_element(),
+                Page::Appearance,
+                cx,
+            ))
+            .child(self.settings_nav(
                 "settings-reading".into(),
                 t!("settings-reading").into(),
                 icon_el("mail", 15., c.muted).into_any_element(),
@@ -481,6 +488,13 @@ impl MailApp {
                 cx,
             ))
             .child(self.settings_nav(
+                "settings-network".into(),
+                t!("settings-network").into(),
+                icon_el("globe", 15., c.muted).into_any_element(),
+                Page::Network,
+                cx,
+            ))
+            .child(self.settings_nav(
                 "settings-local-ai".into(),
                 t!("settings-local-ai").into(),
                 icon_el("sparkle", 15., c.muted).into_any_element(),
@@ -506,6 +520,13 @@ impl MailApp {
                 t!("settings-workspaces").into(),
                 icon_el("workspace", 15., c.muted).into_any_element(),
                 Page::Workspaces,
+                cx,
+            ))
+            .child(self.settings_nav(
+                "settings-backup".into(),
+                t!("settings-backup-sync").into(),
+                icon_el("cloud", 15., c.muted).into_any_element(),
+                Page::Backup,
                 cx,
             ))
             .when(!self.mobile.on, |nav| {
@@ -548,7 +569,7 @@ impl MailApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .cursor_pointer()
                 .text_size(c.ts(13.))
                 .text_color(rgb(c.muted))
@@ -599,94 +620,13 @@ impl MailApp {
             .when_some(self.model_confirm.as_deref(), |d, id| {
                 d.child(self.delete_model_sheet(id, cx))
             })
+            .when(self.theme_editor.is_some(), |d| {
+                d.child(self.theme_editor_sheet(cx))
+            })
             .into_any_element()
     }
     pub(super) fn general_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
-        let appearance = self.segmented(
-            "appearance",
-            [
-                (Appearance::System, t!("settings-automatic")),
-                (Appearance::Light, t!("settings-light")),
-                (Appearance::Dark, t!("settings-dark")),
-            ]
-            .into_iter()
-            .map(|(a, label)| {
-                (
-                    label.to_owned(),
-                    Action::SetAppearance(a),
-                    self.appearance == a,
-                )
-            })
-            .collect(),
-            cx,
-        );
-        let swatches = div()
-            .flex()
-            .flex_wrap()
-            .gap_3()
-            .children(Accent::ALL.map(|accent| {
-                let (color, ..) = accent.colors(self.dark);
-                let active = self.accent == accent;
-                div()
-                    .id(SharedString::from(format!("accent-{}", accent.key())))
-                    .size(px(30.))
-                    .rounded_full()
-                    .p(px(3.))
-                    .border_2()
-                    .border_color(rgb(if active { color } else { c.raised }))
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .size_full()
-                            .rounded_full()
-                            .bg(rgb(color))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(active, |d| {
-                                d.child(icon_el("check", 12., accent.colors(self.dark).3))
-                            }),
-                    )
-                    .tooltip(move |w, cx| Tooltip::new(accent.label()).build(w, cx))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.handle(Action::SetAccent(accent), w, cx)
-                    }))
-            }));
-        let motion = self
-            .segmented(
-                "reduce-motion",
-                [
-                    super::motion::Motion::System,
-                    super::motion::Motion::Reduced,
-                    super::motion::Motion::Full,
-                ]
-                .into_iter()
-                .map(|m| (m.label().to_owned(), Action::SetMotion(m), self.motion == m))
-                .collect(),
-                cx,
-            )
-            .max_w(px(320.));
-        let contrast = self
-            .segmented(
-                "email-contrast",
-                [
-                    super::motion::Contrast::System,
-                    super::motion::Contrast::More,
-                    super::motion::Contrast::Standard,
-                ]
-                .into_iter()
-                .map(|c| {
-                    (
-                        c.label().to_owned(),
-                        Action::SetContrast(c),
-                        self.contrast == c,
-                    )
-                })
-                .collect(),
-                cx,
-            )
-            .max_w(px(320.));
         // Offered once Picacho has more than one language.
         let language = (crate::i18n::languages().len() > 1).then(|| {
             let chosen = self
@@ -746,16 +686,6 @@ impl MailApp {
             )
             .debug_selector(|| "all-mail".into());
         self.settings_column()
-            .child(
-                self.settings_group(
-                    t!("settings-appearance"),
-                    Rows::new()
-                        .row(self.setting_row(t!("settings-theme"), "", appearance.max_w(px(320.))))
-                        .row(self.setting(t!("settings-theme-color"), "", swatches))
-                        .row(self.setting_row(t!("settings-reduce-motion"), "", motion))
-                        .row(self.setting_row(t!("settings-contrast-in-emails"), "", contrast)),
-                ),
-            )
             .when_some(language, |d, rows| {
                 d.child(self.settings_group(t!("settings-language"), rows))
             })
@@ -898,7 +828,7 @@ impl MailApp {
             .w_full()
             .min_w_0()
             .p_3()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .border_1()
             .border_color(rgb(tone))
             .flex()
@@ -1050,7 +980,9 @@ impl MailApp {
         // Only with a proxy set for the system (or the setting already on):
         // through one, remote content isn't fetched unless the proxy refuses
         // the local network itself (`public_net::proxy_filters_egress`).
-        let fixed = crate::sync::public_net::proxy_filters_egress_fixed();
+        // Tor refuses the local network itself (Settings → Network).
+        let tor = crate::sync::proxy::filters_egress();
+        let fixed = crate::sync::public_net::proxy_filters_egress_fixed() || tor;
         let proxy = (crate::sync::public_net::proxy_configured()
             || self.proxy_blocks_local
             || fixed)
@@ -1075,7 +1007,9 @@ impl MailApp {
         if let Some(proxy) = proxy {
             rows = rows.row(self.toggle_row(
                 t!("settings-proxy-blocks-local-network"),
-                if fixed {
+                if tor {
+                    t!("settings-proxy-blocks-local-network-tor")
+                } else if fixed {
                     t!("settings-proxy-blocks-local-network-set-by-environment")
                 } else {
                     t!("settings-proxy-blocks-local-network-explained")
@@ -1210,6 +1144,50 @@ impl MailApp {
                 cx,
             )
             .max_w(px(300.));
+        let reply_style = self
+            .segmented(
+                "reply-style",
+                [
+                    (t!("settings-above-the-quote"), ReplyStyle::AboveQuote),
+                    (t!("settings-below-the-quote"), ReplyStyle::BelowQuote),
+                ]
+                .into_iter()
+                .map(|(label, value)| {
+                    (
+                        label.to_string(),
+                        set(&|o| o.reply_style = value),
+                        o.reply_style == value,
+                    )
+                })
+                .collect(),
+                cx,
+            )
+            .max_w(px(380.));
+        let signature_placement = self
+            .segmented(
+                "signature-placement",
+                [
+                    (
+                        t!("settings-above-the-quote"),
+                        SignaturePlacement::AboveQuote,
+                    ),
+                    (
+                        t!("settings-below-the-quote"),
+                        SignaturePlacement::BelowQuote,
+                    ),
+                ]
+                .into_iter()
+                .map(|(label, value)| {
+                    (
+                        label.to_string(),
+                        set(&|o| o.signature_placement = value),
+                        o.signature_placement == value,
+                    )
+                })
+                .collect(),
+                cx,
+            )
+            .max_w(px(380.));
         let undo = self
             .segmented(
                 "undo-send",
@@ -1224,6 +1202,26 @@ impl MailApp {
                             },
                             set(&|o| o.undo_send_seconds = secs),
                             o.undo_send_seconds == secs,
+                        )
+                    })
+                    .collect(),
+                cx,
+            )
+            .max_w(px(420.));
+        let large_replies = self
+            .segmented(
+                "confirm-reply-to",
+                [0u32, 5, 10, 20, 50]
+                    .into_iter()
+                    .map(|count| {
+                        (
+                            if count == 0 {
+                                t!("settings-off").to_string()
+                            } else {
+                                count.to_string()
+                            },
+                            set(&|o| o.confirm_reply_to = count),
+                            o.confirm_reply_to == count,
                         )
                     })
                     .collect(),
@@ -1273,6 +1271,11 @@ impl MailApp {
                                 o.quote_original = !o.quote_original
                             }),
                         ))
+                        .row(self.setting_row(
+                            t!("settings-write-replies"),
+                            t!("settings-write-replies-caption"),
+                            reply_style,
+                        ))
                         .row(row(
                             t!("settings-paste-with-formatting"),
                             toggle("paste-formatted", o.paste_formatted, &|o| {
@@ -1310,6 +1313,35 @@ impl MailApp {
                             toggle("empty-subject", o.warn_empty_subject, &|o| {
                                 o.warn_empty_subject = !o.warn_empty_subject
                             }),
+                        ))
+                        .row(row(
+                            t!("settings-external-recipients-warning"),
+                            toggle("external-recipients", o.warn_external_recipients, &|o| {
+                                o.warn_external_recipients = !o.warn_external_recipients
+                            }),
+                        ))
+                        .when(o.warn_external_recipients, |rows| {
+                            rows.row(
+                                self.setting_row(
+                                    t!("settings-organization-domains"),
+                                    t!("settings-organization-domains-caption"),
+                                    div()
+                                        .id("internal-domains")
+                                        .debug_selector(|| "internal-domains".into())
+                                        .w(px(300.))
+                                        .max_w_full()
+                                        .child(field(
+                                            Input::new(&self.internal_domains_input),
+                                            c,
+                                            false,
+                                        )),
+                                ),
+                            )
+                        })
+                        .row(self.setting_row(
+                            t!("settings-confirm-large-replies"),
+                            t!("settings-confirm-large-replies-caption"),
+                            large_replies,
                         ))
                         .row(self.setting_row(
                             t!("settings-send-pictures-at"),
@@ -1351,6 +1383,18 @@ impl MailApp {
                             t!("settings-sign-replies-and-forwards"),
                             toggle("signature-replies", o.signature_on_replies, &|o| {
                                 o.signature_on_replies = !o.signature_on_replies
+                            }),
+                        ))
+                        .row(self.setting_row(
+                            t!("settings-signature-in-replies"),
+                            t!("settings-signature-in-replies-caption"),
+                            signature_placement,
+                        ))
+                        .row(self.toggle_row(
+                            t!("settings-signature-separator"),
+                            t!("settings-signature-separator-caption"),
+                            toggle("signature-delimiter", o.signature_delimiter, &|o| {
+                                o.signature_delimiter = !o.signature_delimiter
                             }),
                         )),
                 ),
@@ -1757,6 +1801,17 @@ impl MailApp {
                     cx,
                 ),
             ))
+            // Its own notification sound (phones leave it to the system).
+            .when(
+                sync.notify && !cfg!(any(target_os = "android", target_os = "ios")),
+                |rows| {
+                    rows.row(self.setting_row(
+                        t!("sounds-account-sound"),
+                        "",
+                        self.sound_picker(Some(&a.id), cx),
+                    ))
+                },
+            )
             .when(a.provider == Provider::Proton, |rows| {
                 rows.row(self.proton_push_setting(a, cx))
             })
@@ -1785,11 +1840,30 @@ impl MailApp {
                 },
                 text_field("account-reply-to", &self.reply_to_input),
             ))
+            // Copies of each message written from the account's own address.
+            .row(self.setting_row(
+                t!("settings-automatic-cc"),
+                if crate::manage::auto_copies::validate(&a.auto_cc).is_err() {
+                    t!("settings-these-arent-valid-addresses-automatic")
+                } else {
+                    t!("settings-added-to-each-message-written-from")
+                },
+                text_field("account-auto-cc", &self.auto_cc_input),
+            ))
+            .row(self.setting_row(
+                t!("settings-automatic-bcc"),
+                if crate::manage::auto_copies::validate(&a.auto_bcc).is_err() {
+                    t!("settings-these-arent-valid-addresses-automatic")
+                } else {
+                    ""
+                },
+                text_field("account-auto-bcc", &self.auto_bcc_input),
+            ))
             .row(self.identities_setting(a, cx))
             .rows(self.server_identities_setting(a, cx))
             .row(self.switch_setting(
                 t!("settings-ask-for-read-receipts"),
-                "",
+                t!("settings-receipts-each-message"),
                 format!("read-receipts-{}", a.id),
                 a.read_receipts,
                 Action::ToggleReadReceipts(a.id.clone()),
@@ -1802,7 +1876,7 @@ impl MailApp {
                     .gap_3()
                     .child(self.switch_setting(
                         t!("settings-ask-for-delivery-receipts"),
-                        "",
+                        t!("settings-receipts-each-message"),
                         format!("delivery-receipts-{}", a.id),
                         a.delivery_receipts,
                         Action::ToggleDeliveryReceipts(a.id.clone()),
@@ -2132,7 +2206,7 @@ impl MailApp {
                     .gap_3()
                     .px_3()
                     .py_2()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(radius_md()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .child(
@@ -2243,7 +2317,7 @@ impl MailApp {
             .flex_col()
             .gap_3()
             .p_3()
-            .rounded(px(RADIUS_MD))
+            .rounded(px(radius_md()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.raised))
@@ -2257,6 +2331,15 @@ impl MailApp {
                 2,
                 "identity-reply-to",
             )))
+            .child(
+                row()
+                    .child(labeled(t!("settings-automatic-cc"), 7, "identity-auto-cc"))
+                    .child(labeled(
+                        t!("settings-automatic-bcc"),
+                        8,
+                        "identity-auto-bcc",
+                    )),
+            )
             .child(self.switch_setting(
                 t!("settings-use-its-own-outgoing-server"),
                 "",
@@ -2551,7 +2634,7 @@ impl MailApp {
                     .max_h_full()
                     .flex()
                     .flex_col()
-                    .rounded(px(RADIUS_XL))
+                    .rounded(px(radius_xl()))
                     .border_1()
                     .border_color(rgb(c.border))
                     .bg(rgb(c.surface))
@@ -2706,7 +2789,7 @@ impl Render for SettingsWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(RADIUS_SM))
+                .rounded(px(radius_sm()))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .active(|s| s.opacity(0.75))
@@ -2745,7 +2828,7 @@ impl Render for SettingsWindow {
             .flex_col()
             .bg(rgb(c.surface))
             .text_color(rgb(c.text))
-            .font_family(".SystemUIFont")
+            .font_family(theme::ui_font())
             .text_size(c.ts(14.))
             .on_action(cx.listener(|this, _: &Close, w, cx| {
                 // Escape closes a menu or the pictures first, then the window.
@@ -2787,6 +2870,7 @@ impl MailApp {
                 None => self.general_page(cx),
             },
             Page::General => self.general_page(cx),
+            Page::Appearance => self.appearance_page(cx),
             Page::Reading => self.reading_page(cx),
             Page::Composing => self.composing_page(cx),
             Page::Forwarding => self.forwarding_page(cx),
@@ -2794,11 +2878,13 @@ impl MailApp {
             Page::Calendar => self.calendar_settings_page(cx),
             Page::Encryption => self.encryption_page(cx),
             Page::Privacy => self.privacy_page(cx),
+            Page::Network => self.network_page(cx),
             Page::LocalAi => self.local_ai_page(cx),
             Page::Organizing => self.organizing_page(cx),
             Page::InboxControl => self.inbox_control_page(cx),
             Page::Workspaces => self.workspaces_page(cx),
             Page::Workspace(id) => self.workspace_page(id, cx),
+            Page::Backup => self.migration_page(cx),
             Page::Shortcuts => self.shortcuts_page(cx),
             Page::About if self.mobile.on => self.mobile_about_page(cx),
             Page::About => self.general_page(cx),

@@ -42,6 +42,10 @@ const EN: &[(&str, &str)] = &[
         include_str!("../../locales/en/categories.ftl"),
     ),
     (
+        "certificates.ftl",
+        include_str!("../../locales/en/certificates.ftl"),
+    ),
+    (
         "cloud-settings.ftl",
         include_str!("../../locales/en/cloud-settings.ftl"),
     ),
@@ -82,6 +86,11 @@ const EN: &[(&str, &str)] = &[
         "inbox-control.ftl",
         include_str!("../../locales/en/inbox-control.ftl"),
     ),
+    ("junk.ftl", include_str!("../../locales/en/junk.ftl")),
+    (
+        "label-colors.ftl",
+        include_str!("../../locales/en/label-colors.ftl"),
+    ),
     (
         "item-editors.ftl",
         include_str!("../../locales/en/item-editors.ftl"),
@@ -93,8 +102,20 @@ const EN: &[(&str, &str)] = &[
     ("later.ftl", include_str!("../../locales/en/later.ftl")),
     ("links.ftl", include_str!("../../locales/en/links.ftl")),
     (
+        "list-sort.ftl",
+        include_str!("../../locales/en/list-sort.ftl"),
+    ),
+    (
+        "list-table.ftl",
+        include_str!("../../locales/en/list-table.ftl"),
+    ),
+    (
         "local-ai.ftl",
         include_str!("../../locales/en/local-ai.ftl"),
+    ),
+    (
+        "local-folders.ftl",
+        include_str!("../../locales/en/local-folders.ftl"),
     ),
     ("manage.ftl", include_str!("../../locales/en/manage.ftl")),
     (
@@ -105,12 +126,17 @@ const EN: &[(&str, &str)] = &[
         "message-window.ftl",
         include_str!("../../locales/en/message-window.ftl"),
     ),
+    (
+        "migration.ftl",
+        include_str!("../../locales/en/migration.ftl"),
+    ),
     ("mobile.ftl", include_str!("../../locales/en/mobile.ftl")),
     ("motion.ftl", include_str!("../../locales/en/motion.ftl")),
     (
         "multi-input.ftl",
         include_str!("../../locales/en/multi-input.ftl"),
     ),
+    ("network.ftl", include_str!("../../locales/en/network.ftl")),
     ("notify.ftl", include_str!("../../locales/en/notify.ftl")),
     (
         "open-with.ftl",
@@ -130,9 +156,18 @@ const EN: &[(&str, &str)] = &[
         "platform.ftl",
         include_str!("../../locales/en/platform.ftl"),
     ),
+    ("print.ftl", include_str!("../../locales/en/print.ftl")),
+    (
+        "profiles.ftl",
+        include_str!("../../locales/en/profiles.ftl"),
+    ),
     (
         "proton-login.ftl",
         include_str!("../../locales/en/proton-login.ftl"),
+    ),
+    (
+        "quick-filter.ftl",
+        include_str!("../../locales/en/quick-filter.ftl"),
     ),
     ("reader.ftl", include_str!("../../locales/en/reader.ftl")),
     (
@@ -142,6 +177,18 @@ const EN: &[(&str, &str)] = &[
     (
         "recovery.ftl",
         include_str!("../../locales/en/recovery.ftl"),
+    ),
+    (
+        "redirect.ftl",
+        include_str!("../../locales/en/redirect.ftl"),
+    ),
+    (
+        "retention.ftl",
+        include_str!("../../locales/en/retention.ftl"),
+    ),
+    (
+        "rule-effects.ftl",
+        include_str!("../../locales/en/rule-effects.ftl"),
     ),
     (
         "security-keys.ftl",
@@ -160,6 +207,7 @@ const EN: &[(&str, &str)] = &[
         "shortcuts.ftl",
         include_str!("../../locales/en/shortcuts.ftl"),
     ),
+    ("sounds.ftl", include_str!("../../locales/en/sounds.ftl")),
     (
         "subscriptions.ftl",
         include_str!("../../locales/en/subscriptions.ftl"),
@@ -172,6 +220,8 @@ const EN: &[(&str, &str)] = &[
         "templates.ftl",
         include_str!("../../locales/en/templates.ftl"),
     ),
+    ("theme.ftl", include_str!("../../locales/en/theme.ftl")),
+    ("toolbar.ftl", include_str!("../../locales/en/toolbar.ftl")),
     ("tools.ftl", include_str!("../../locales/en/tools.ftl")),
     ("tray.ftl", include_str!("../../locales/en/tray.ftl")),
     ("tree.ftl", include_str!("../../locales/en/tree.ftl")),

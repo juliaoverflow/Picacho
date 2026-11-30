@@ -117,9 +117,11 @@ fn clipboard_html() -> Option<String> {
 
 fn strikethrough(
     handlers: &dyn htmd::element_handler::Handlers,
-    element: htmd::Element,
+    element: &htmd::Element,
 ) -> Option<htmd::element_handler::HandlerResult> {
-    let content = handlers.walk_children(element.node).content;
+    let content = handlers
+        .walk_children(element.node, element.context)
+        .content;
     let inner = content.trim();
     if inner.is_empty() {
         return None;
@@ -330,9 +332,11 @@ mod tests {
             },
             run("\n1.\tfirst\n\nx < y"),
         ];
+        // htmd escapes the link's `&` (CommonMark reads `\&` as `&`), so
+        // it can't be taken for the start of an entity.
         assert_eq!(
             html_to_markdown(&runs_to_html(&runs)).unwrap(),
-            "Hi **there**\\\nsecond line\n\n- one\n- [two](https://example.com/?a=1&b=2)\n\n1. first\n\nx < y"
+            "Hi **there**\\\nsecond line\n\n- one\n- [two](https://example.com/?a=1\\&b=2)\n\n1. first\n\nx < y"
         );
     }
 

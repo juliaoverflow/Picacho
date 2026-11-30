@@ -70,7 +70,7 @@ impl Render for AppPrompt {
                 .justify_center()
                 .h(px(36.))
                 .px_3()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(radius_md()))
                 .cursor_pointer()
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
@@ -108,7 +108,7 @@ impl Render for AppPrompt {
             .w(px(400.))
             .max_w((frame.size.width - px(32.)).max(px(0.)))
             .max_h((frame.size.height - px(32.)).max(px(0.)))
-            .rounded(px(RADIUS_XL))
+            .rounded(px(radius_xl()))
             .border_1()
             .border_color(rgb(c.border))
             .bg(rgb(c.surface))
@@ -140,7 +140,7 @@ impl Render for AppPrompt {
                             .items_center()
                             .justify_center()
                             .size(px(34.))
-                            .rounded(px(RADIUS_MD))
+                            .rounded(px(radius_md()))
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(c.raised)))
                             .on_click(
@@ -198,7 +198,7 @@ impl Render for AppPrompt {
             .items_center()
             .justify_center()
             .p(px(16.))
-            .font_family(".SystemUIFont")
+            .font_family(theme::ui_font())
             .child(panel.with_animation(
                 "prompt-enter",
                 Animation::new(Duration::from_millis(180)).with_easing(|t| 1. - (1. - t).powi(3)),
