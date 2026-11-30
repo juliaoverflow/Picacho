@@ -78,7 +78,7 @@ models no longer planned out of the catalog. A test
 (`marian::tests::the_catalog_lists_what_the_plan_says`) keeps the two in
 step.
 
-New models are listed with `"published": false`: development builds (or
+All 71 are published (2026-11-30). New models are listed with `"published": false`: development builds (or
 `PICACHO_LOCAL_MODELS` naming a folder holding them, or a release build
 where `out/` holds them) install them from `out/`, and release builds
 elsewhere leave them out. Once a file is uploaded to

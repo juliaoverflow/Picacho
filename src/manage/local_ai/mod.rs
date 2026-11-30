@@ -326,7 +326,12 @@ impl Model {
                 crate::sync::models::download(&url, self.size, received)?
             }
             Err(_) if self.local => self.read_local(received)?,
-            Err(_) => crate::sync::models::download(&self.url(), self.size, received)?,
+            // The published file, where this checkout already has it (just
+            // trained or packed here): the same bytes, checked below.
+            Err(_) => match self.same_local(received) {
+                Some(bytes) => bytes,
+                None => crate::sync::models::download(&self.url(), self.size, received)?,
+            },
         };
         let digest: String = Sha256::digest(&bytes)
             .iter()
@@ -357,6 +362,25 @@ impl Model {
             let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
         }
         loaded
+    }
+
+    /// The published file from `local_dir`, if it's there and the same
+    /// size: a development checkout that trained or packed it needn't
+    /// download it again. (On other computers the folder isn't there.)
+    fn same_local(&self, received: &AtomicU64) -> Option<Vec<u8>> {
+        let path = local_dir(self).join(self.file);
+        if std::fs::metadata(&path).ok()?.len() != self.size {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        (digest == self.sha256).then(|| {
+            received.store(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            bytes
+        })
     }
 
     /// The unpublished model's file from `local_dir`.

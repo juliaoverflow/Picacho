@@ -258,3 +258,27 @@ fn own_models_translate_once_installed() {
     drop(store);
     let _ = std::fs::remove_dir_all(p);
 }
+
+/// Installs Envoy Translate's German → English model from Hugging Face, as
+/// the app does, and translates with it. Needs the network:
+/// `PICACHO_LOCAL_MODELS=/nonexistent cargo test installs_envoy -- --ignored`
+/// (the variable keeps a copy packed here from being used instead).
+#[cfg(feature = "envoy")]
+#[test]
+#[ignore]
+fn installs_envoy_translate_from_hugging_face() {
+    use crate::manage::local_ai::marian;
+    let pair = marian::route("de", "en").unwrap()[0];
+    let (store, p) = store();
+    let received = std::sync::atomic::AtomicU64::new(0);
+    pair.model.install(&store, &received).unwrap();
+    assert_eq!(
+        received.load(std::sync::atomic::Ordering::Relaxed),
+        pair.model.size
+    );
+    store.set_preference(ENABLED_PREFERENCE, "true").unwrap();
+    let out = translate_with(&store, Service::Envoy, "de", "en", &["Vielen Dank!".into()]).unwrap();
+    assert!(out[0].to_lowercase().contains("thank"), "{out:?}");
+    drop(store);
+    let _ = std::fs::remove_dir_all(p);
+}
