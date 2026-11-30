@@ -1,0 +1,4 @@
+# Downloaded checkpoints and packed models (published to Hugging Face).
+/src/
+/out/
+/tool/target/

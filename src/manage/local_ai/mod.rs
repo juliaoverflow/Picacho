@@ -12,6 +12,11 @@
 pub mod categories;
 #[cfg(target_os = "macos")]
 mod coreml;
+/// Picacho's own translation models (OPUS-MT), for translating mail
+/// (`manage::translate`). Kept apart from the other models: Local AI's
+/// switch leaves them, Translation's deletes them.
+#[cfg(feature = "envoy")]
+pub mod marian;
 pub mod otp;
 pub mod parcel;
 pub mod replies;
@@ -59,6 +64,9 @@ pub enum Kind {
     /// it runs for every keystroke, where Core ML's overhead per call would
     /// cost more than the whole network.
     Tagger,
+    /// Translates text (OPUS-MT, `marian`), with candle everywhere.
+    #[cfg_attr(not(feature = "envoy"), allow(dead_code))]
+    Translator,
 }
 
 /// A downloadable model: its file there and here, and what it must be.
@@ -72,7 +80,7 @@ pub struct Model {
     repo: &'static str,
     pub kind: Kind,
     /// The published file.
-    file: &'static str,
+    pub(crate) file: &'static str,
     /// Not published yet: installed from `local_dir` (the training
     /// directory in Picacho's source, where `train.py` writes it) rather
     /// than downloaded.
@@ -276,6 +284,11 @@ pub fn when_enabled(store: &Store) -> bool {
 pub fn local_dir(model: &Model) -> PathBuf {
     match std::env::var_os("PICACHO_LOCAL_MODELS") {
         Some(dir) => PathBuf::from(dir),
+        // Translation models are packed into models/translation/out
+        // (models/translation/tool).
+        None if model.kind == Kind::Translator => {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models/translation/out")
+        }
         None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("models")
             .join(model.id),
@@ -324,8 +337,9 @@ impl Model {
             t!("manage-local-ai-the-downloaded-model-isnt-the-published")
         );
         let dir = models_dir(store);
-        std::fs::create_dir_all(&dir)?;
-        let partial = dir.join(format!("{}.partial", self.file));
+        let target = self.path(store);
+        std::fs::create_dir_all(target.parent().unwrap_or(&dir))?;
+        let partial = target.with_file_name(format!("{}.partial", self.file));
         std::fs::write(&partial, &bytes)?;
         let result = self.place(&partial, &self.path(store));
         let _ = std::fs::remove_file(&partial);
@@ -336,6 +350,7 @@ impl Model {
         let loaded = match self.kind {
             Kind::Scorer => self.load(store).map(drop),
             Kind::Tagger => self.load_tagger(store).map(drop),
+            Kind::Translator => self.check_translator(&self.path(store)),
         };
         if loaded.is_err() {
             let path = self.path(store);
@@ -368,6 +383,11 @@ impl Model {
     fn place(&self, downloaded: &std::path::Path, target: &std::path::Path) -> Result<()> {
         match self.kind {
             Kind::Scorer => coreml::compile(downloaded, target),
+            Kind::Translator => {
+                self.check_translator(downloaded)?;
+                std::fs::rename(downloaded, target)?;
+                Ok(())
+            }
             Kind::Tagger => {
                 runtime::NativeTagger::load(downloaded)?;
                 std::fs::rename(downloaded, target)?;
@@ -380,6 +400,7 @@ impl Model {
         match self.kind {
             Kind::Scorer => drop(runtime::NativeModel::load(downloaded)?),
             Kind::Tagger => drop(runtime::NativeTagger::load(downloaded)?),
+            Kind::Translator => self.check_translator(downloaded)?,
         }
         std::fs::rename(downloaded, target)?;
         Ok(())
@@ -409,6 +430,24 @@ impl Model {
         Ok(scorer)
     }
 
+    /// Whether the translation model at `path` reads (its parts are all
+    /// there, its configuration is one Picacho runs).
+    fn check_translator(&self, path: &std::path::Path) -> Result<()> {
+        #[cfg(feature = "envoy")]
+        {
+            let bytes = std::fs::read(path)?;
+            let package = marian::Package::parse(&bytes)
+                .with_context(|| t!("manage-translate-model-wont-load", model = self.id))?;
+            drop(package);
+            Ok(())
+        }
+        #[cfg(not(feature = "envoy"))]
+        {
+            let _ = path;
+            anyhow::bail!(t!("manage-translate-model-wont-load", model = self.id))
+        }
+    }
+
     /// The installed labeller (a `Kind::Tagger` model).
     pub fn load_tagger(&self, store: &Store) -> Result<runtime::NativeTagger> {
         let path = self.path(store);
@@ -427,6 +466,10 @@ impl Model {
     /// Deletes the model from this computer.
     pub fn remove(&self, store: &Store) -> Result<()> {
         changed_on_disk();
+        #[cfg(feature = "envoy")]
+        if self.kind == Kind::Translator {
+            marian::unload(self.id);
+        }
         let path = self.path(store);
         if path.is_dir() {
             std::fs::remove_dir_all(&path)
@@ -479,7 +522,8 @@ pub fn remove_stale(store: &Store) -> Result<()> {
     let current: Vec<&str> = MODELS.iter().map(|m| m.installed).collect();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if current.iter().any(|c| name.to_str() == Some(c)) {
+        // Translation's models are kept apart (`TRANSLATION_DIR`).
+        if current.iter().any(|c| name.to_str() == Some(c)) || name == TRANSLATION_DIR {
             continue;
         }
         let path = entry.path();
@@ -497,11 +541,57 @@ pub fn remove_stale(store: &Store) -> Result<()> {
 pub fn remove_all(store: &Store) -> Result<()> {
     changed_on_disk();
     let dir = models_dir(store);
+    if !dir.exists() {
+        return Ok(());
+    }
+    // Translation's models are Translation's to delete.
+    let entries = std::fs::read_dir(&dir)
+        .with_context(|| t!("manage-local-ai-couldnt-delete-2", dir = dir.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_name() == TRANSLATION_DIR {
+            continue;
+        }
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        }
+        .with_context(|| t!("manage-local-ai-couldnt-delete-2", dir = dir.display()))?;
+    }
+    // Nothing of Translation's left: the folder goes too, as before.
+    if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_none()) {
+        let _ = std::fs::remove_dir(&dir);
+    }
+    Ok(())
+}
+
+/// The folder in the models directory translation models are kept in.
+pub const TRANSLATION_DIR: &str = "translation";
+
+/// The translation models' folder.
+pub fn translation_dir(store: &Store) -> PathBuf {
+    models_dir(store).join(TRANSLATION_DIR)
+}
+
+/// Deletes every translation model (Translation was turned off).
+pub fn remove_translation_models(store: &Store) -> Result<()> {
+    changed_on_disk();
+    let dir = translation_dir(store);
+    #[cfg(feature = "envoy")]
+    for model in marian::models() {
+        marian::unload(model.id);
+    }
     if dir.exists() {
         std::fs::remove_dir_all(&dir)
             .with_context(|| t!("manage-local-ai-couldnt-delete-2", dir = dir.display()))?;
     }
     Ok(())
+}
+
+/// The space the translation models take, in bytes.
+pub fn translation_size(store: &Store) -> u64 {
+    size_of(&translation_dir(store))
 }
 
 /// Raised whenever Picacho installs or deletes models (`on_disk`).
@@ -562,7 +652,7 @@ pub fn on_disk(store: &Store) -> OnDisk {
 
 /// The space the installed models take, in bytes.
 pub fn installed_size(store: &Store) -> u64 {
-    size_of(&models_dir(store))
+    size_of(&models_dir(store)).saturating_sub(translation_size(store))
 }
 
 /// The size of a file, or of everything in a directory.

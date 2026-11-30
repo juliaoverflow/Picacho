@@ -367,6 +367,7 @@ gpui_component_assets::icon_assets!(
         FolderTree,
         HardDriveDownload,
         KeyRound,
+        Languages,
         ListFilter,
         Music,
         Pencil,

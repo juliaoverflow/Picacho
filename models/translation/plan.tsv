@@ -1,0 +1,86 @@
+# Which model translates each direction, for the 37 languages Picacho's
+# other models read: Helsinki-NLP's OPUS-MT (Apache-2.0), and HPLT's
+# (CC-BY-4.0, packed from Marian's own files) where OPUS-MT has none that
+# works. Every pair of them is translated through English. build.sh
+# fetches, packs and lists each.
+#
+# from	to	model (Helsinki-NLP/…, or owner--name)	target token	note
+ar	en	opus-mt-ar-en	-
+bg	en	opus-mt-bg-en	-
+bn	en	opus-mt-bn-en	-
+ca	en	opus-mt-ca-en	-
+cs	en	opus-mt-cs-en	-
+da	en	opus-mt-da-en	-
+de	en	opus-mt-de-en	-
+el	en	opus-mt-tc-big-el-en	-	larger model
+es	en	opus-mt-es-en	-
+fa	en	HPLT--translate-fa-en-v2.0-hplt_opus	-	HPLT
+fi	en	opus-mt-fi-en	-
+fr	en	opus-mt-fr-en	-
+he	en	opus-mt-tc-big-he-en	-	larger model
+hi	en	opus-mt-hi-en	-
+hr	en	opus-mt-zls-en	-	South Slavic family model
+hu	en	opus-mt-hu-en	-
+id	en	opus-mt-id-en	-
+it	en	opus-mt-it-en	-
+ja	en	opus-mt-ja-en	-
+ko	en	opus-mt-ko-en	-
+ms	en	opus-mt-mul-en	-	all-languages model: weak
+nl	en	opus-mt-nl-en	-
+no	en	opus-mt-gmq-en	-	North Germanic family model
+pl	en	opus-mt-pl-en	-
+pt	en	opus-mt-ROMANCE-en	-	Romance family model
+ro	en	opus-mt-ROMANCE-en	-	Romance family model
+ru	en	opus-mt-ru-en	-
+sk	en	opus-mt-sk-en	-
+sv	en	opus-mt-sv-en	-
+sw	en	opus-mt-swc-en	-
+th	en	opus-mt-th-en	-
+tl	en	opus-mt-tl-en	-
+tr	en	opus-mt-tr-en	-
+uk	en	opus-mt-uk-en	-
+vi	en	opus-mt-vi-en	-
+zh	en	opus-mt-zh-en	-
+en	ar	opus-mt-en-ar	>>ara<<
+en	bg	opus-mt-en-bg	>>bul<<
+en	bn	opus-mt-en-inc	>>ben<<	Indic family model
+en	ca	opus-mt-en-ca	-
+en	cs	opus-mt-en-cs	-
+en	da	opus-mt-en-da	-
+en	de	opus-mt-en-de	-
+en	el	opus-mt-en-el	-
+en	es	opus-mt-en-es	-
+en	fa	HPLT--translate-en-fa-v2.0-hplt_opus	-	HPLT
+en	fi	opus-mt-en-fi	-
+en	fr	opus-mt-en-fr	-
+en	he	opus-mt-en-he	-
+en	hi	opus-mt-en-hi	-
+en	hr	opus-mt-en-zls	>>hrv<<	South Slavic family model
+en	hu	opus-mt-en-hu	-
+en	id	opus-mt-en-id	-
+en	it	opus-mt-en-it	-
+en	ja	HPLT--translate-en-ja-v2.0-hplt_opus	-	HPLT
+en	ko	HPLT--translate-en-ko-v2.0-hplt_opus	-	HPLT
+en	ms	opus-mt-en-poz	>>zlm_Latn<<	Austronesian family model
+en	nl	opus-mt-en-nl	-
+en	no	opus-mt-en-gmq	>>nob<<	North Germanic family model
+en	pl	opus-mt-en-zlw	>>pol<<	West Slavic family model
+en	pt	opus-mt-tc-big-en-pt	>>pob<<	larger model; Brazilian Portuguese
+en	ro	opus-mt-en-ro	-
+en	ru	opus-mt-en-ru	-
+en	sk	opus-mt-en-sk	-
+en	sv	opus-mt-en-sv	-
+en	sw	opus-mt-en-sw	-
+en	th	HPLT--translate-en-th-v2.0-hplt_opus	-	HPLT
+en	tl	opus-mt-en-tl	-
+en	tr	opus-mt-tc-big-en-tr	-	larger model
+en	uk	opus-mt-en-zle	>>ukr<<	East Slavic family model
+en	vi	opus-mt-en-vi	>>vie<<
+en	zh	opus-mt-en-zh	>>cmn_Hans<<	Simplified Chinese
+# Checked by translating English there and back (2026-11-30), which
+# replaced:
+# - opus-mt-tc-big-en-ko (its Hugging Face conversion, with separate
+#   vocabularies, writes nonsense) and the missing English → Japanese and
+#   Thai OPUS-MT models: HPLT's.
+# - Persian's Indo-Iranian family models, trained mostly on the Bible: HPLT's.
+# - opus-mt-en-uk, which wrote Russian: the East Slavic family model.

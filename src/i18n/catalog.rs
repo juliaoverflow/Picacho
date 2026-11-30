@@ -88,6 +88,10 @@ const EN: &[(&str, &str)] = &[
     ),
     ("junk.ftl", include_str!("../../locales/en/junk.ftl")),
     (
+        "languages.ftl",
+        include_str!("../../locales/en/languages.ftl"),
+    ),
+    (
         "label-colors.ftl",
         include_str!("../../locales/en/label-colors.ftl"),
     ),
@@ -223,6 +227,10 @@ const EN: &[(&str, &str)] = &[
     ("theme.ftl", include_str!("../../locales/en/theme.ftl")),
     ("toolbar.ftl", include_str!("../../locales/en/toolbar.ftl")),
     ("tools.ftl", include_str!("../../locales/en/tools.ftl")),
+    (
+        "translate.ftl",
+        include_str!("../../locales/en/translate.ftl"),
+    ),
     ("tray.ftl", include_str!("../../locales/en/tray.ftl")),
     ("tree.ftl", include_str!("../../locales/en/tree.ftl")),
     ("ui.ftl", include_str!("../../locales/en/ui.ftl")),

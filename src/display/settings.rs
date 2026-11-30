@@ -495,6 +495,13 @@ impl MailApp {
                 cx,
             ))
             .child(self.settings_nav(
+                "settings-translation".into(),
+                t!("translate-translation").into(),
+                icon_el("languages", 15., c.muted).into_any_element(),
+                Page::Translation,
+                cx,
+            ))
+            .child(self.settings_nav(
                 "settings-local-ai".into(),
                 t!("settings-local-ai").into(),
                 icon_el("sparkle", 15., c.muted).into_any_element(),
@@ -2879,6 +2886,7 @@ impl MailApp {
             Page::Encryption => self.encryption_page(cx),
             Page::Privacy => self.privacy_page(cx),
             Page::Network => self.network_page(cx),
+            Page::Translation => self.translation_page(cx),
             Page::LocalAi => self.local_ai_page(cx),
             Page::Organizing => self.organizing_page(cx),
             Page::InboxControl => self.inbox_control_page(cx),

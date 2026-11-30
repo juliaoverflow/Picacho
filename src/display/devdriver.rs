@@ -159,6 +159,7 @@ fn run(
                 Some("encryption") => Action::SettingsPage(Page::Encryption),
                 Some("privacy") => Action::SettingsPage(Page::Privacy),
                 Some("network") => Action::SettingsPage(Page::Network),
+                Some("translation") => Action::SettingsPage(Page::Translation),
                 Some("fwdopen") => match this.forwarding.first() {
                     Some(f) => Action::ToggleForwarding(f.id.clone()),
                     None => return,

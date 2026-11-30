@@ -1,0 +1,1006 @@
+{
+  "models": [
+    {
+      "file": "HPLT--translate-en-fa-v2.0-hplt_opus-q8.picamt",
+      "id": "HPLT--translate-en-fa-v2.0-hplt_opus",
+      "published": false,
+      "sha256": "5456dac552d2c362ae2cee9e45b00d16687399e2974594d68aea0347d890e3e8",
+      "size": 84927092,
+      "source": "HPLT/translate-en-fa-v2.0-hplt_opus"
+    },
+    {
+      "file": "HPLT--translate-en-ja-v2.0-hplt_opus-q8.picamt",
+      "id": "HPLT--translate-en-ja-v2.0-hplt_opus",
+      "published": false,
+      "sha256": "72adebb2407e0d00ab8063227a54ad92deef0ecac02e4e63c24545b1ee9bffd2",
+      "size": 84888544,
+      "source": "HPLT/translate-en-ja-v2.0-hplt_opus"
+    },
+    {
+      "file": "HPLT--translate-en-ko-v2.0-hplt_opus-q8.picamt",
+      "id": "HPLT--translate-en-ko-v2.0-hplt_opus",
+      "published": false,
+      "sha256": "dc7515b42e3ee6fc63af25bb142d67d52a69a0e806829b46b2eeb07256689c28",
+      "size": 84822914,
+      "source": "HPLT/translate-en-ko-v2.0-hplt_opus"
+    },
+    {
+      "file": "HPLT--translate-en-th-v2.0-hplt_opus-q8.picamt",
+      "id": "HPLT--translate-en-th-v2.0-hplt_opus",
+      "published": false,
+      "sha256": "4ad456c2ae1bfd1b162452b35421c86f7338b7f662731ce7077423c185fd275a",
+      "size": 85648409,
+      "source": "HPLT/translate-en-th-v2.0-hplt_opus"
+    },
+    {
+      "file": "HPLT--translate-fa-en-v2.0-hplt_opus-q8.picamt",
+      "id": "HPLT--translate-fa-en-v2.0-hplt_opus",
+      "published": false,
+      "sha256": "7a2632e1ae8a149bd457d2eed686978b9400e89f6ecde3e579f36d2fb08ca18d",
+      "size": 84927092,
+      "source": "HPLT/translate-fa-en-v2.0-hplt_opus"
+    },
+    {
+      "file": "opus-mt-ROMANCE-en-q8.picamt",
+      "id": "opus-mt-ROMANCE-en",
+      "published": false,
+      "sha256": "a85ec45c8d0d75f7033d3429d0a35a67ab2e2f5622eeffbbf7a228266d080ba5",
+      "size": 85088446,
+      "source": "Helsinki-NLP/opus-mt-ROMANCE-en"
+    },
+    {
+      "file": "opus-mt-ar-en-q8.picamt",
+      "id": "opus-mt-ar-en",
+      "published": false,
+      "sha256": "8c36e28f0f36479015b891eb4f45ace04eb67ffba31c3c0bb627d65091433760",
+      "size": 84689533,
+      "source": "Helsinki-NLP/opus-mt-ar-en"
+    },
+    {
+      "file": "opus-mt-bg-en-q8.picamt",
+      "id": "opus-mt-bg-en",
+      "published": false,
+      "sha256": "e8768e68881081758f6109d9553b13d279e01e9a01e6e1d1f29f8d98babfa3e3",
+      "size": 84427120,
+      "source": "Helsinki-NLP/opus-mt-bg-en"
+    },
+    {
+      "file": "opus-mt-bn-en-q8.picamt",
+      "id": "opus-mt-bn-en",
+      "published": false,
+      "sha256": "5ac4ee87df95baa42a60a63f1ce360522af8bf08584779f0be898fae5929b5b9",
+      "size": 85433703,
+      "source": "Helsinki-NLP/opus-mt-bn-en"
+    },
+    {
+      "file": "opus-mt-ca-en-q8.picamt",
+      "id": "opus-mt-ca-en",
+      "published": false,
+      "sha256": "d52043026ec931be6e456ce943c21429c17f8ba914d2dfceefd232344c8ea069",
+      "size": 79557599,
+      "source": "Helsinki-NLP/opus-mt-ca-en"
+    },
+    {
+      "file": "opus-mt-cs-en-q8.picamt",
+      "id": "opus-mt-cs-en",
+      "published": false,
+      "sha256": "63ed3d4cf8d1f5fd36d6707187a19a8b69d5f1ad05dd4ebf28e27b202202b983",
+      "size": 83888436,
+      "source": "Helsinki-NLP/opus-mt-cs-en"
+    },
+    {
+      "file": "opus-mt-da-en-q8.picamt",
+      "id": "opus-mt-da-en",
+      "published": false,
+      "sha256": "02ebb353bfd437044802bf89fb9c56695ee5338b94b1416ce2979d698c75cf18",
+      "size": 81702818,
+      "source": "Helsinki-NLP/opus-mt-da-en"
+    },
+    {
+      "file": "opus-mt-de-en-q8.picamt",
+      "id": "opus-mt-de-en",
+      "published": false,
+      "sha256": "62e60d4106a35dcf869561f0837911d11b6255c07ded42221cabb052ab682799",
+      "size": 81116931,
+      "source": "Helsinki-NLP/opus-mt-de-en"
+    },
+    {
+      "file": "opus-mt-en-ar-q8.picamt",
+      "id": "opus-mt-en-ar",
+      "published": false,
+      "sha256": "4f960f16b86c8580f3c3ab745842ec90062f757622becef09a0eed61a8919cf1",
+      "size": 84542076,
+      "source": "Helsinki-NLP/opus-mt-en-ar"
+    },
+    {
+      "file": "opus-mt-en-bg-q8.picamt",
+      "id": "opus-mt-en-bg",
+      "published": false,
+      "sha256": "5fd5842507627f2f5eb4511cfb165cacb2cefb02f4722b45c0227bd6a8459f0e",
+      "size": 84142780,
+      "source": "Helsinki-NLP/opus-mt-en-bg"
+    },
+    {
+      "file": "opus-mt-en-ca-q8.picamt",
+      "id": "opus-mt-en-ca",
+      "published": false,
+      "sha256": "9950195903ebcaed2726182a06f4027741ed3479ba5bd4183b8c005cb4bde713",
+      "size": 79545385,
+      "source": "Helsinki-NLP/opus-mt-en-ca"
+    },
+    {
+      "file": "opus-mt-en-cs-q8.picamt",
+      "id": "opus-mt-en-cs",
+      "published": false,
+      "sha256": "c17334e99b5aa2653aabbae73f93e7d71867e7d2fa70f9a66178aee7063c56e0",
+      "size": 83847609,
+      "source": "Helsinki-NLP/opus-mt-en-cs"
+    },
+    {
+      "file": "opus-mt-en-da-q8.picamt",
+      "id": "opus-mt-en-da",
+      "published": false,
+      "sha256": "fa154cd0fdc7d828d46d5d2bf0942278651c725680b5960fb77aafe104e3ea7a",
+      "size": 81671626,
+      "source": "Helsinki-NLP/opus-mt-en-da"
+    },
+    {
+      "file": "opus-mt-en-de-q8.picamt",
+      "id": "opus-mt-en-de",
+      "published": false,
+      "sha256": "b3df0e56b6400f69a7e374cdcc4ff284e2c7b0053500fdb360050f083ec8304c",
+      "size": 81088529,
+      "source": "Helsinki-NLP/opus-mt-en-de"
+    },
+    {
+      "file": "opus-mt-en-el-q8.picamt",
+      "id": "opus-mt-en-el",
+      "published": false,
+      "sha256": "ae2ae0762f3c2a22722ee98c3c7496cb8ffd45ff62276065158b982f14e81967",
+      "size": 85999080,
+      "source": "Helsinki-NLP/opus-mt-en-el"
+    },
+    {
+      "file": "opus-mt-en-es-q8.picamt",
+      "id": "opus-mt-en-es",
+      "published": false,
+      "sha256": "f31d4b886aae2382348dd9a61dfc3737483158c02eca4601e41e9dd8a7d51e17",
+      "size": 85219838,
+      "source": "Helsinki-NLP/opus-mt-en-es"
+    },
+    {
+      "file": "opus-mt-en-fi-q8.picamt",
+      "id": "opus-mt-en-fi",
+      "published": false,
+      "sha256": "1f774ee527cb6d71fbbdcca7aa7c840872dc9df8a4d6188d0a899ba941ad6faf",
+      "size": 85223416,
+      "source": "Helsinki-NLP/opus-mt-en-fi"
+    },
+    {
+      "file": "opus-mt-en-fr-q8.picamt",
+      "id": "opus-mt-en-fr",
+      "published": false,
+      "sha256": "2c48afe817c77652b9ef0378b1565ead9e70bdeee3fadd771c56a035ee6a65ac",
+      "size": 81938786,
+      "source": "Helsinki-NLP/opus-mt-en-fr"
+    },
+    {
+      "file": "opus-mt-en-gmq-q8.picamt",
+      "id": "opus-mt-en-gmq",
+      "published": false,
+      "sha256": "74042670ecee463aedc2b3ff569a0ed05cb18b26ec780707aae18212e73c90d8",
+      "size": 80566572,
+      "source": "Helsinki-NLP/opus-mt-en-gmq"
+    },
+    {
+      "file": "opus-mt-en-he-q8.picamt",
+      "id": "opus-mt-en-he",
+      "published": false,
+      "sha256": "94046edd32a27a76c93ba0811946b3eae541c6dbf1321fc52c12b2f075cefbf8",
+      "size": 86240355,
+      "source": "Helsinki-NLP/opus-mt-en-he"
+    },
+    {
+      "file": "opus-mt-en-hi-q8.picamt",
+      "id": "opus-mt-en-hi",
+      "published": false,
+      "sha256": "764e1a4add88ad29a29e9592f27245354c0c053be4d6d320e67fe7145b110a0f",
+      "size": 84066191,
+      "source": "Helsinki-NLP/opus-mt-en-hi"
+    },
+    {
+      "file": "opus-mt-en-hu-q8.picamt",
+      "id": "opus-mt-en-hu",
+      "published": false,
+      "sha256": "574418b4023da8b883631df60710e76889af79c076f2388bea314ceab535eeb3",
+      "size": 83827661,
+      "source": "Helsinki-NLP/opus-mt-en-hu"
+    },
+    {
+      "file": "opus-mt-en-id-q8.picamt",
+      "id": "opus-mt-en-id",
+      "published": false,
+      "sha256": "92251808fcb008c9dfe2e8c96bb5520842c91c9f44ce2db177be60b8a8dc41aa",
+      "size": 79289033,
+      "source": "Helsinki-NLP/opus-mt-en-id"
+    },
+    {
+      "file": "opus-mt-en-inc-q8.picamt",
+      "id": "opus-mt-en-inc",
+      "published": false,
+      "sha256": "e2fec2e89131f604964ff2d3ffac08d18fa354b0312806081889944fc623b0e5",
+      "size": 83779470,
+      "source": "Helsinki-NLP/opus-mt-en-inc"
+    },
+    {
+      "file": "opus-mt-en-it-q8.picamt",
+      "id": "opus-mt-en-it",
+      "published": false,
+      "sha256": "d103a7de980fc1869ede3f66e50867605afbb7bd4946560546a1eb77dc248a79",
+      "size": 94207737,
+      "source": "Helsinki-NLP/opus-mt-en-it"
+    },
+    {
+      "file": "opus-mt-en-nl-q8.picamt",
+      "id": "opus-mt-en-nl",
+      "published": false,
+      "sha256": "30e5e8d091c75a50d77f2e98b7bf49fba876e41387be0c43b8d6467dfa4604e8",
+      "size": 86388595,
+      "source": "Helsinki-NLP/opus-mt-en-nl"
+    },
+    {
+      "file": "opus-mt-en-poz-q8.picamt",
+      "id": "opus-mt-en-poz",
+      "published": false,
+      "sha256": "0881e75775555550d2bda9553919d87df65623bb75958496bdc9bf1ef2bf8335",
+      "size": 82336490,
+      "source": "Helsinki-NLP/opus-mt-en-poz"
+    },
+    {
+      "file": "opus-mt-en-ro-q8.picamt",
+      "id": "opus-mt-en-ro",
+      "published": false,
+      "sha256": "86eb57ebb7411a3c09f020599ea5ce0ca134792e8c9604fbb48d548c9d48f232",
+      "size": 82017756,
+      "source": "Helsinki-NLP/opus-mt-en-ro"
+    },
+    {
+      "file": "opus-mt-en-ru-q8.picamt",
+      "id": "opus-mt-en-ru",
+      "published": false,
+      "sha256": "efe7821da188844409d5cdcb67bb2d072406b3103afd0dceb94fcc1d01e1e315",
+      "size": 84871905,
+      "source": "Helsinki-NLP/opus-mt-en-ru"
+    },
+    {
+      "file": "opus-mt-en-sk-q8.picamt",
+      "id": "opus-mt-en-sk",
+      "published": false,
+      "sha256": "2c9096812b4709c6b63b32ec308e9da918ab8a0deab4e49ba28893d1b8c94569",
+      "size": 82351858,
+      "source": "Helsinki-NLP/opus-mt-en-sk"
+    },
+    {
+      "file": "opus-mt-en-sv-q8.picamt",
+      "id": "opus-mt-en-sv",
+      "published": false,
+      "sha256": "8b8d49903836800c2ff4a7e8e7fd801d7deba0e05c84ac95b520772e3b0b1178",
+      "size": 80214921,
+      "source": "Helsinki-NLP/opus-mt-en-sv"
+    },
+    {
+      "file": "opus-mt-en-sw-q8.picamt",
+      "id": "opus-mt-en-sw",
+      "published": false,
+      "sha256": "f9c1fa1c72669b29d0c3513f1eb711c3157de28cc77a4444cd383c579d883b28",
+      "size": 81660913,
+      "source": "Helsinki-NLP/opus-mt-en-sw"
+    },
+    {
+      "file": "opus-mt-en-tl-q8.picamt",
+      "id": "opus-mt-en-tl",
+      "published": false,
+      "sha256": "4d2d5c48b1558ad32d027b6d912f8a1d67a775037d66d95d06c7395ec47745dd",
+      "size": 80799285,
+      "source": "Helsinki-NLP/opus-mt-en-tl"
+    },
+    {
+      "file": "opus-mt-en-vi-q8.picamt",
+      "id": "opus-mt-en-vi",
+      "published": false,
+      "sha256": "b26031d7e9c90c51a25a7e355c4b5bcf635ff1b6b59fb3708ba22552751f83c0",
+      "size": 78627903,
+      "source": "Helsinki-NLP/opus-mt-en-vi"
+    },
+    {
+      "file": "opus-mt-en-zh-q8.picamt",
+      "id": "opus-mt-en-zh",
+      "published": false,
+      "sha256": "199c9ad391e1743cb5dbeb8759938c1c88de0883a668d265c5034e1494eba3ec",
+      "size": 85252318,
+      "source": "Helsinki-NLP/opus-mt-en-zh"
+    },
+    {
+      "file": "opus-mt-en-zle-q8.picamt",
+      "id": "opus-mt-en-zle",
+      "published": false,
+      "sha256": "fbb1bcafa084f99bdd577c31158f83d29c9237bc9590715fe92ec43b61c56387",
+      "size": 84201778,
+      "source": "Helsinki-NLP/opus-mt-en-zle"
+    },
+    {
+      "file": "opus-mt-en-zls-q8.picamt",
+      "id": "opus-mt-en-zls",
+      "published": false,
+      "sha256": "d53d4939ddfc72697471a02ad4ea7c1d1a03d39aa5a756c8b0ee8ecb35f725a2",
+      "size": 81217817,
+      "source": "Helsinki-NLP/opus-mt-en-zls"
+    },
+    {
+      "file": "opus-mt-en-zlw-q8.picamt",
+      "id": "opus-mt-en-zlw",
+      "published": false,
+      "sha256": "a975d418e184fb7232effa8dff643d9e939306d0f181cc40ba16d92127469bcf",
+      "size": 81180442,
+      "source": "Helsinki-NLP/opus-mt-en-zlw"
+    },
+    {
+      "file": "opus-mt-es-en-q8.picamt",
+      "id": "opus-mt-es-en",
+      "published": false,
+      "sha256": "e19a1f45f1dc2c8e9ea254ff349818b2bd1cf4b1976e81f97c835160fc99f0c1",
+      "size": 85244091,
+      "source": "Helsinki-NLP/opus-mt-es-en"
+    },
+    {
+      "file": "opus-mt-fi-en-q8.picamt",
+      "id": "opus-mt-fi-en",
+      "published": false,
+      "sha256": "30c92d03f65638db9bf3059c09d19ac4a636a82c99e774e46ecb54261b29fba2",
+      "size": 82110445,
+      "source": "Helsinki-NLP/opus-mt-fi-en"
+    },
+    {
+      "file": "opus-mt-fr-en-q8.picamt",
+      "id": "opus-mt-fr-en",
+      "published": false,
+      "sha256": "d68412c6fb833de816a4dedc5910659b2e7d09976731d30d8117481a4341b58d",
+      "size": 81962788,
+      "source": "Helsinki-NLP/opus-mt-fr-en"
+    },
+    {
+      "file": "opus-mt-gmq-en-q8.picamt",
+      "id": "opus-mt-gmq-en",
+      "published": false,
+      "sha256": "ab16d2e16a98b0f7b8789db1ee4503d60e6ece62fd9dfba2696f2917480467cd",
+      "size": 80756926,
+      "source": "Helsinki-NLP/opus-mt-gmq-en"
+    },
+    {
+      "file": "opus-mt-hi-en-q8.picamt",
+      "id": "opus-mt-hi-en",
+      "published": false,
+      "sha256": "e202571d9aa59e2c10410a63a592bad3939ccebbd2321463ca37b4778fd2fe33",
+      "size": 83820237,
+      "source": "Helsinki-NLP/opus-mt-hi-en"
+    },
+    {
+      "file": "opus-mt-hu-en-q8.picamt",
+      "id": "opus-mt-hu-en",
+      "published": false,
+      "sha256": "ec897672396b235cb0442a83f5bed4cce83d1c31b85908c64e2832f179c83120",
+      "size": 83885286,
+      "source": "Helsinki-NLP/opus-mt-hu-en"
+    },
+    {
+      "file": "opus-mt-id-en-q8.picamt",
+      "id": "opus-mt-id-en",
+      "published": false,
+      "sha256": "fa6692930fc40668225f9be572e23b6a5e33f83d72d9cca06c111083221047ba",
+      "size": 79293795,
+      "source": "Helsinki-NLP/opus-mt-id-en"
+    },
+    {
+      "file": "opus-mt-it-en-q8.picamt",
+      "id": "opus-mt-it-en",
+      "published": false,
+      "sha256": "bcb003890ad7c005b7ef10a46efa9fa1f86f7dfbc84e18c1e788dbc18b30e45f",
+      "size": 94438748,
+      "source": "Helsinki-NLP/opus-mt-it-en"
+    },
+    {
+      "file": "opus-mt-ja-en-q8.picamt",
+      "id": "opus-mt-ja-en",
+      "published": false,
+      "sha256": "70cb0c71f11889417f746fdbc7fa64abad95f7a207cb2267ddeab156763781aa",
+      "size": 82763072,
+      "source": "Helsinki-NLP/opus-mt-ja-en"
+    },
+    {
+      "file": "opus-mt-ko-en-q8.picamt",
+      "id": "opus-mt-ko-en",
+      "published": false,
+      "sha256": "5427f9b23b1ac793e69dfeb0b60f3e3557d47726b4ab8d86ae358a030a7433af",
+      "size": 85389754,
+      "source": "Helsinki-NLP/opus-mt-ko-en"
+    },
+    {
+      "file": "opus-mt-mul-en-q8.picamt",
+      "id": "opus-mt-mul-en",
+      "published": false,
+      "sha256": "e4f371472c2dffba907dbf232eafef78a354098e4cc2b49c0b0982dd03c584cf",
+      "size": 84504644,
+      "source": "Helsinki-NLP/opus-mt-mul-en"
+    },
+    {
+      "file": "opus-mt-nl-en-q8.picamt",
+      "id": "opus-mt-nl-en",
+      "published": false,
+      "sha256": "b46ed7ff5238aefbd571328087997717a60698c12f26f2cbcf614c7844dce418",
+      "size": 86412936,
+      "source": "Helsinki-NLP/opus-mt-nl-en"
+    },
+    {
+      "file": "opus-mt-pl-en-q8.picamt",
+      "id": "opus-mt-pl-en",
+      "published": false,
+      "sha256": "a979432b0eca4693c812605673195dc565ec52a7798c5f29d6c99f85a5c4ef93",
+      "size": 84317312,
+      "source": "Helsinki-NLP/opus-mt-pl-en"
+    },
+    {
+      "file": "opus-mt-ru-en-q8.picamt",
+      "id": "opus-mt-ru-en",
+      "published": false,
+      "sha256": "0bde8475c9ee2cc74167e99f04d6b9a52b266facfe1e09d1483c5721c60dfb65",
+      "size": 85149293,
+      "source": "Helsinki-NLP/opus-mt-ru-en"
+    },
+    {
+      "file": "opus-mt-sk-en-q8.picamt",
+      "id": "opus-mt-sk-en",
+      "published": false,
+      "sha256": "a600ddc1d6b28f99441c81761c150352e5489e58b6b458832648a7b4a2f50d88",
+      "size": 82392248,
+      "source": "Helsinki-NLP/opus-mt-sk-en"
+    },
+    {
+      "file": "opus-mt-sv-en-q8.picamt",
+      "id": "opus-mt-sv-en",
+      "published": false,
+      "sha256": "74c7f77c7b8b0a2a87f4a404ee47b48ca839229841efdadc40d28288f76701d6",
+      "size": 80240130,
+      "source": "Helsinki-NLP/opus-mt-sv-en"
+    },
+    {
+      "file": "opus-mt-swc-en-q8.picamt",
+      "id": "opus-mt-swc-en",
+      "published": false,
+      "sha256": "4566c67e0600ef53a14cde88d00a512f5bb48ef81674bc560d7c6a2d89f79dbd",
+      "size": 81634454,
+      "source": "Helsinki-NLP/opus-mt-swc-en"
+    },
+    {
+      "file": "opus-mt-tc-big-el-en-q8.picamt",
+      "id": "opus-mt-tc-big-el-en",
+      "published": false,
+      "sha256": "c330be2e34b9cf0d5af64de0d0c818171a6bdecd2a52400558c52ea58b8bf15f",
+      "size": 255600989,
+      "source": "Helsinki-NLP/opus-mt-tc-big-el-en"
+    },
+    {
+      "file": "opus-mt-tc-big-en-pt-q8.picamt",
+      "id": "opus-mt-tc-big-en-pt",
+      "published": false,
+      "sha256": "07374b8d4cb4308d237394902ae92df7120c5cbb1b0d79a4db4806d76b34c188",
+      "size": 249977414,
+      "source": "Helsinki-NLP/opus-mt-tc-big-en-pt"
+    },
+    {
+      "file": "opus-mt-tc-big-en-tr-q8.picamt",
+      "id": "opus-mt-tc-big-en-tr",
+      "published": false,
+      "sha256": "b29133d3677531a34926c25c4786a6305867716cea4b21248d794d914221f873",
+      "size": 252586354,
+      "source": "Helsinki-NLP/opus-mt-tc-big-en-tr"
+    },
+    {
+      "file": "opus-mt-tc-big-he-en-q8.picamt",
+      "id": "opus-mt-tc-big-he-en",
+      "published": false,
+      "sha256": "fc27024925e8e65218bb9763104f91ac24811dc76c86444120594ea42a510f71",
+      "size": 256746658,
+      "source": "Helsinki-NLP/opus-mt-tc-big-he-en"
+    },
+    {
+      "file": "opus-mt-th-en-q8.picamt",
+      "id": "opus-mt-th-en",
+      "published": false,
+      "sha256": "795abe70b93afcc86aef09901aa347d94fb3dab86a1b9d72ad44e85fc4508414",
+      "size": 84969269,
+      "source": "Helsinki-NLP/opus-mt-th-en"
+    },
+    {
+      "file": "opus-mt-tl-en-q8.picamt",
+      "id": "opus-mt-tl-en",
+      "published": false,
+      "sha256": "c1d010a2796298a686a624073d49422ecb684fdb61ffac4a833b2bd1bd24433f",
+      "size": 80705233,
+      "source": "Helsinki-NLP/opus-mt-tl-en"
+    },
+    {
+      "file": "opus-mt-tr-en-q8.picamt",
+      "id": "opus-mt-tr-en",
+      "published": false,
+      "sha256": "39e148d90cc7f87a824e78b269a9fc273407ee48349bd036fe4f7399580b7801",
+      "size": 83800392,
+      "source": "Helsinki-NLP/opus-mt-tr-en"
+    },
+    {
+      "file": "opus-mt-uk-en-q8.picamt",
+      "id": "opus-mt-uk-en",
+      "published": false,
+      "sha256": "741db56655fc5cb554bb27827730774a9e791955959e1eb65b1ec7eea657f4f7",
+      "size": 84332505,
+      "source": "Helsinki-NLP/opus-mt-uk-en"
+    },
+    {
+      "file": "opus-mt-vi-en-q8.picamt",
+      "id": "opus-mt-vi-en",
+      "published": false,
+      "sha256": "60e15a0153a4ae3a2ac77fa6a3ad98b38701f0e76772083bbca0ecd25aeebfab",
+      "size": 78606264,
+      "source": "Helsinki-NLP/opus-mt-vi-en"
+    },
+    {
+      "file": "opus-mt-zh-en-q8.picamt",
+      "id": "opus-mt-zh-en",
+      "published": false,
+      "sha256": "df6983a7cecdf0873c651c3b81d9940be230498e1a6269f89c274cfaa68a7bc6",
+      "size": 85250662,
+      "source": "Helsinki-NLP/opus-mt-zh-en"
+    },
+    {
+      "file": "opus-mt-zls-en-q8.picamt",
+      "id": "opus-mt-zls-en",
+      "published": false,
+      "sha256": "90bd1eb1df9757fc2feb0944aeba12e2a94b16dacdd557b3d819cf2cb3ebe1e5",
+      "size": 81272970,
+      "source": "Helsinki-NLP/opus-mt-zls-en"
+    }
+  ],
+  "pairs": [
+    {
+      "from": "ar",
+      "model": "opus-mt-ar-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "bg",
+      "model": "opus-mt-bg-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "bn",
+      "model": "opus-mt-bn-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "ca",
+      "model": "opus-mt-ca-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "cs",
+      "model": "opus-mt-cs-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "da",
+      "model": "opus-mt-da-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "de",
+      "model": "opus-mt-de-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "el",
+      "model": "opus-mt-tc-big-el-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-ar",
+      "to": "ar",
+      "token": ">>ara<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-bg",
+      "to": "bg",
+      "token": ">>bul<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-inc",
+      "to": "bn",
+      "token": ">>ben<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-ca",
+      "to": "ca",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-cs",
+      "to": "cs",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-da",
+      "to": "da",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-de",
+      "to": "de",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-el",
+      "to": "el",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-es",
+      "to": "es",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "HPLT--translate-en-fa-v2.0-hplt_opus",
+      "to": "fa",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-fi",
+      "to": "fi",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-fr",
+      "to": "fr",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-he",
+      "to": "he",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-hi",
+      "to": "hi",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-zls",
+      "to": "hr",
+      "token": ">>hrv<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-hu",
+      "to": "hu",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-id",
+      "to": "id",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-it",
+      "to": "it",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "HPLT--translate-en-ja-v2.0-hplt_opus",
+      "to": "ja",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "HPLT--translate-en-ko-v2.0-hplt_opus",
+      "to": "ko",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-poz",
+      "to": "ms",
+      "token": ">>zlm_Latn<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-nl",
+      "to": "nl",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-gmq",
+      "to": "no",
+      "token": ">>nob<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-zlw",
+      "to": "pl",
+      "token": ">>pol<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-tc-big-en-pt",
+      "to": "pt",
+      "token": ">>pob<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-ro",
+      "to": "ro",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-ru",
+      "to": "ru",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-sk",
+      "to": "sk",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-sv",
+      "to": "sv",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-sw",
+      "to": "sw",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "HPLT--translate-en-th-v2.0-hplt_opus",
+      "to": "th",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-tl",
+      "to": "tl",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-tc-big-en-tr",
+      "to": "tr",
+      "token": null
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-zle",
+      "to": "uk",
+      "token": ">>ukr<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-vi",
+      "to": "vi",
+      "token": ">>vie<<"
+    },
+    {
+      "from": "en",
+      "model": "opus-mt-en-zh",
+      "to": "zh",
+      "token": ">>cmn_Hans<<"
+    },
+    {
+      "from": "es",
+      "model": "opus-mt-es-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "fa",
+      "model": "HPLT--translate-fa-en-v2.0-hplt_opus",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "fi",
+      "model": "opus-mt-fi-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "fr",
+      "model": "opus-mt-fr-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "he",
+      "model": "opus-mt-tc-big-he-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "hi",
+      "model": "opus-mt-hi-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "hr",
+      "model": "opus-mt-zls-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "hu",
+      "model": "opus-mt-hu-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "id",
+      "model": "opus-mt-id-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "it",
+      "model": "opus-mt-it-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "ja",
+      "model": "opus-mt-ja-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "ko",
+      "model": "opus-mt-ko-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "ms",
+      "model": "opus-mt-mul-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "nl",
+      "model": "opus-mt-nl-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "no",
+      "model": "opus-mt-gmq-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "pl",
+      "model": "opus-mt-pl-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "pt",
+      "model": "opus-mt-ROMANCE-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "ro",
+      "model": "opus-mt-ROMANCE-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "ru",
+      "model": "opus-mt-ru-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "sk",
+      "model": "opus-mt-sk-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "sv",
+      "model": "opus-mt-sv-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "sw",
+      "model": "opus-mt-swc-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "th",
+      "model": "opus-mt-th-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "tl",
+      "model": "opus-mt-tl-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "tr",
+      "model": "opus-mt-tr-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "uk",
+      "model": "opus-mt-uk-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "vi",
+      "model": "opus-mt-vi-en",
+      "to": "en",
+      "token": null
+    },
+    {
+      "from": "zh",
+      "model": "opus-mt-zh-en",
+      "to": "en",
+      "token": null
+    }
+  ]
+}

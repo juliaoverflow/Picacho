@@ -255,6 +255,12 @@ mod toolbar;
 mod toolbar_tests;
 #[path = "tools.rs"]
 mod tools;
+/// Translating mail in the reader, and Settings → Translation.
+#[path = "translate.rs"]
+mod translate;
+#[cfg(test)]
+#[path = "translate_tests.rs"]
+mod translate_tests;
 #[path = "tree.rs"]
 mod tree;
 #[path = "views.rs"]
@@ -966,6 +972,8 @@ enum Page {
     Privacy,
     /// The proxy connections go through.
     Network,
+    /// Translating mail: on or off, who translates, Picacho's own models.
+    Translation,
     LocalAi,
     /// Rules & Layout: blocked senders, rules applied here, saved
     /// searches, list density, the reader's place.
@@ -1359,6 +1367,36 @@ enum Action {
     SetTrayIcon(bool),
     /// Start in the background (no window) when the person signs in.
     SetStartInBackground(bool),
+    /// Turns Translation on, or off (deleting Picacho's own models).
+    SetTranslation(bool),
+    /// Puts Picacho's own translation models first, or last.
+    #[cfg_attr(not(feature = "envoy"), allow(dead_code))]
+    SetTranslationOwnModels(bool),
+    /// Translates this message.
+    Translate(String),
+    /// Shows this message's original (true) or its translation (false).
+    ShowTranslationOriginal(String, bool),
+    /// Always translates this language (or no longer).
+    TranslateAlways(String, bool),
+    /// Never offers to translate this language (or again).
+    TranslateNever(String, bool),
+    /// Lets mail go to this translation service (an id), translating this
+    /// message with it.
+    AllowTranslationService(String, String),
+    /// Stops sending mail to this translation service (an id).
+    RevokeTranslationService(String),
+    /// Downloads Picacho's own models this message's language needs.
+    DownloadTranslationModels(String),
+    /// Opens one of Settings → Translation's language menus.
+    TranslationMenu(translate::TranslationMenu),
+    /// Translates into this language from now on ("" for the system's).
+    SetTranslationTarget(String),
+    /// Downloads Picacho's own models for translating this language.
+    #[cfg_attr(not(feature = "envoy"), allow(dead_code))]
+    DownloadTranslationLanguage(String),
+    /// Deletes Picacho's own models for translating this language.
+    #[cfg_attr(not(feature = "envoy"), allow(dead_code))]
+    DeleteTranslationLanguage(String),
     /// Turns Local AI on, or off (deleting its models).
     SetLocalAi(bool),
     /// Hides sign-in codes (downloading the model), or stops (deleting it).
@@ -2346,6 +2384,9 @@ pub struct MailApp {
     /// running in the background): the window is covered, saying so, until
     /// it's gone. See `begin_closing`.
     closing: Option<Closing>,
+    /// Translating mail (Settings → Translation) and each message's
+    /// translation.
+    translating: translate::Translating,
     /// Local AI and its sign-in code hiding (Settings → Local AI).
     local_ai: bool,
     hide_codes: bool,
@@ -2842,6 +2883,7 @@ impl MailApp {
         );
         let proxy_blocks_local = crate::sync::public_net::proxy_setting(&store);
         let link_safety = links::LinkSafety::load(&store);
+        let translating = translate::Translating::new(&store);
         let local_ai = crate::manage::local_ai::enabled(&store);
         let hide_codes = crate::manage::local_ai::otp_enabled(&store);
         let understand_dates = crate::manage::local_ai::when_enabled(&store);
@@ -3888,6 +3930,7 @@ impl MailApp {
             start_in_background,
             retired: false,
             closing: None,
+            translating,
             local_ai,
             hide_codes,
             otp: None,
@@ -10480,6 +10523,31 @@ impl MailApp {
             }
             Action::CustomTheme(action) => self.theme_action(action, w, cx),
             Action::SetSync(id, sync) => self.set_sync(id, sync, w, cx),
+            Action::SetTranslation(on) => self.set_translation_on(on, cx),
+            Action::SetTranslationOwnModels(on) => self.set_translation_own_models(on, cx),
+            Action::Translate(id) => self.translate_message(id, cx),
+            Action::ShowTranslationOriginal(id, show) => self.show_original(&id, show, cx),
+            Action::TranslateAlways(language, on) => self.set_translate_always(&language, on, cx),
+            Action::TranslateNever(language, on) => self.set_translate_never(&language, on, cx),
+            Action::AllowTranslationService(id, service) => {
+                if let Some(service) = translation_service(&service) {
+                    self.allow_translation_service(id, service, cx)
+                }
+            }
+            Action::RevokeTranslationService(service) => {
+                if let Some(service) = translation_service(&service) {
+                    self.revoke_translation_service(service, cx)
+                }
+            }
+            Action::DownloadTranslationModels(id) => self.download_translation_models(id, cx),
+            Action::TranslationMenu(menu) => self.translation_menu(menu, w, cx),
+            Action::SetTranslationTarget(language) => self.set_translation_target(&language, cx),
+            Action::DownloadTranslationLanguage(language) => {
+                self.download_translation_language(language, cx)
+            }
+            Action::DeleteTranslationLanguage(language) => {
+                self.delete_translation_language(&language, cx)
+            }
             Action::SetLocalAi(on) => self.set_local_ai(on, cx),
             Action::SetHideCodes(on) => self.set_hide_codes(on, cx),
             Action::SetUnderstandDates(on) => self.set_understand_dates(on, cx),
@@ -19660,4 +19728,18 @@ fn queue_write<T: Send + 'static>(
         write();
     }
     rx
+}
+
+/// A translation service by its id (`translate::Service::id`).
+fn translation_service(id: &str) -> Option<crate::manage::translate::Service> {
+    use crate::manage::translate::Service;
+    [
+        Service::Apple,
+        Service::MlKit,
+        Service::DeepL,
+        Service::LibreTranslate,
+        Service::Envoy,
+    ]
+    .into_iter()
+    .find(|s| s.id() == id)
 }

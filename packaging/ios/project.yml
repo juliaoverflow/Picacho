@@ -35,11 +35,17 @@ targets:
       - SecurityKeys.swift
       # What the Share extension hands over.
       - Shares.swift
+      # Apple's Translation framework, for translating mail on the device
+      # (src/manage/translate/system.rs); shared with the macOS app.
+      - path: ../apple/translation.swift
       - Assets.xcassets
       # The permission prompts' text (Info.plist's usage descriptions), by
       # language. The extensions' text is in their folders' Localizable.xcstrings.
       - InfoPlist.xcstrings
     dependencies:
+      # Translation.framework is iOS 17.4 and later; Picacho runs on 17.0.
+      - sdk: Translation.framework
+        weak: true
       - target: PicachoWidgets
         embed: true
       - target: PicachoShare

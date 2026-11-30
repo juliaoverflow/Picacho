@@ -1037,6 +1037,12 @@ impl MailApp {
                 )),
             ))
             .child(self.settings_group(t!("local-ai-features"), features))
+            // Picacho's own translation models run here too; Translation
+            // keeps and manages them (Local AI's switch leaves them).
+            .child(self.settings_group(
+                t!("local-ai-translation"),
+                Rows::new().row(self.translation_summary_row(cx)),
+            ))
             .child(
                 div()
                     .flex()

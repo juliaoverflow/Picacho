@@ -186,14 +186,17 @@ jobs:
           fi
           sh scripts/build-android.sh
           rm -f "$RUNNER_TEMP/picacho-release.jks"
-          mkdir -p out
+          mkdir -p out/play
           label=${{ needs.prepare.outputs.label }}
           for abi in arm64-v8a x86_64; do
-            cp "android/app/build/outputs/apk/release/app-$abi-release.apk" "out/picacho-$label-$abi.apk"
+            # The F-Droid build (free software only) goes to F-Droid and
+            # GitHub; the Play build, with ML Kit's translation, to GitHub.
+            cp "android/app/build/outputs/apk/fdroid/release/app-fdroid-$abi-release.apk" "out/picacho-$label-$abi.apk"
+            cp "android/app/build/outputs/apk/play/release/app-play-$abi-release.apk" "out/play/picacho-$label-play-$abi.apk"
           done
           # Fails the release if an APK is signed with anything but the release key.
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner
-          for apk in out/*.apk; do
+          for apk in out/*.apk out/play/*.apk; do
             "$apksigner" verify --print-certs "$apk" > signer.txt
             if [ "$PUBLISH" = true ]; then
               # Exactly one signer, whose certificate is the release key's.
@@ -208,7 +211,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: out/*.apk
+          path: |
+            out/*.apk
+            out/play/*.apk
           if-no-files-found: error
 
   flatpak:
@@ -393,12 +398,12 @@ jobs:
           install='
           ### Install
 
-          **Android:** add `https://android.repo.pinal.tech/repo?fingerprint=a029e7fcd4c66d85aa0baea0f87db04c854c559f056a8b2032b4b26d186ee9d5` in F-Droid, Droid-ify or Neo Store and install Picacho (or Picacho Beta), or install an APK below (`arm64-v8a` for most phones).
+          **Android:** add `https://android.repo.pinal.tech/repo?fingerprint=a029e7fcd4c66d85aa0baea0f87db04c854c559f056a8b2032b4b26d186ee9d5` in F-Droid, Droid-ify or Neo Store and install Picacho (or Picacho Beta), or install an APK below (`arm64-v8a` for most phones). The `-play-` APKs add on-device translation with Google's ML Kit where Google Play services are installed; the others are free software only.
 
           **Linux:** `flatpak install --from https://linux.repo.pinal.tech/tech.pinal.picacho.stable.flatpakref` (beta: `tech.pinal.picacho.beta.flatpakref`), or install a `.flatpak` bundle below.
 
           **Windows:** download the `.msi` below, which installs for the current user without administrator rights. It is not code-signed yet, so SmartScreen may warn: choose **More info**, then **Run anyway**.'
-          assets="out/*.apk out/*.flatpak out/*.msi"
+          assets="out/*.apk out/play/*.apk out/*.flatpak out/*.msi"
           if [ "${{ needs.prepare.outputs.channel }}" = beta ]; then
             # One rolling pre-release: replace the last beta and move its tag.
             {

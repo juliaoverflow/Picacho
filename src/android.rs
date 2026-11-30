@@ -549,6 +549,44 @@ pub fn clipboard_from_system(cx: &mut gpui::App) {
     }
 }
 
+/// Whether ML Kit translates here: the Play build, with Google Play
+/// services installed (`Translation.available`).
+pub fn translation_available() -> bool {
+    call_java("Translation.available", |env, java| {
+        env.call_static_method(
+            &java.translation,
+            jni_str!("available"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(java.context.as_obj())],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// ML Kit's answer to a translation request (JSON, see
+/// `manage::translate::system`), or `None` where it failed. Blocks until
+/// ML Kit answers (or downloads a language's model); never call it on the
+/// main thread.
+pub fn translation_request(request: &str) -> Option<String> {
+    call_java("Translation.request", |env, java| {
+        let request = env.new_string(request)?;
+        let answer = env
+            .call_static_method(
+                &java.translation,
+                jni_str!("request"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[
+                    JValue::Object(java.context.as_obj()),
+                    JValue::Object(&request),
+                ],
+            )?
+            .l()?;
+        Ok(rust_string(env, answer))
+    })
+    .flatten()
+}
+
 /// Whether the system asks apps to reduce motion (Remove animations).
 pub fn reduce_motion() -> bool {
     call_java("Clipboard.reduceMotion", |env, java| {
@@ -1091,6 +1129,8 @@ struct Java {
     lang: Global<JClass<'static>>,
     /// A UnifiedPush distributor, for JMAP push (`UnifiedPush`).
     unified_push: Global<JClass<'static>>,
+    /// ML Kit's translation (`Translation`; the F-Droid build has none).
+    translation: Global<JClass<'static>>,
     /// The app's package name (`tech.pinal.picacho`, or the beta's).
     package: String,
 }
@@ -1187,6 +1227,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let app_lock = env.find_class(jni_str!("tech/pinal/picacho/AppLock"))?;
         let lang = env.find_class(jni_str!("tech/pinal/picacho/Lang"))?;
         let unified_push = env.find_class(jni_str!("tech/pinal/picacho/UnifiedPush"))?;
+        let translation = env.find_class(jni_str!("tech/pinal/picacho/Translation"))?;
         let package = env
             .call_method(
                 &context,
@@ -1213,6 +1254,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             app_lock: env.new_global_ref(&app_lock)?,
             lang: env.new_global_ref(&lang)?,
             unified_push: env.new_global_ref(&unified_push)?,
+            translation: env.new_global_ref(&translation)?,
             package,
         };
         let _ = JAVA.set(java);

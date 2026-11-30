@@ -92,3 +92,5 @@ local-ai-picacho-learned-from-messages-you-moved = { $count ->
     }
 
 local-ai-picacho-forgot-how-you-sorted = Picacho forgot what it learned from the mail you moved.
+
+local-ai-translation = Translation

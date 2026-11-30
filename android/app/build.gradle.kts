@@ -63,6 +63,21 @@ android {
         }
     }
 
+    // Two builds of the same app: "fdroid", free software only (published
+    // to F-Droid and GitHub), and "play", which adds Google's ML Kit for
+    // translating mail on the device where Google Play services are
+    // installed (src/play/java/.../Translation.java; src/fdroid has the
+    // same class without it).
+    flavorDimensions += "store"
+    productFlavors {
+        create("fdroid") {
+            dimension = "store"
+        }
+        create("play") {
+            dimension = "store"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -100,4 +115,10 @@ androidComponents {
             output.versionCode.set(versionBase * 10 + digit)
         }
     }
+}
+
+dependencies {
+    // Translating mail on the device (src/play/java/.../Translation.java).
+    "playImplementation"("com.google.mlkit:translate:17.0.3")
+    "playImplementation"("com.google.android.gms:play-services-base:18.11.1")
 }

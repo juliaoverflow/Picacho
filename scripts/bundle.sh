@@ -38,6 +38,23 @@ for lproj in packaging/macos/*.lproj; do
     rm -rf "$bundle/Contents/Resources/$(basename "$lproj")"
     cp -R "$lproj" "$bundle/Contents/Resources/"
 done
+# Apple's Translation framework, for translating mail on the device (macOS 26
+# and later): a small Swift library Picacho loads when it's there
+# (src/manage/translate/system.rs). Without swiftc (Xcode or its command line
+# tools), Picacho translates with its own models or a configured service.
+translation=no
+if command -v swiftc >/dev/null 2>&1; then
+    mkdir -p "$bundle/Contents/Frameworks"
+    if swiftc -O -emit-library -module-name PicachoTranslation \
+        -target "$(uname -m)-apple-macos12.0" \
+        -Xlinker -weak_framework -Xlinker Translation \
+        packaging/apple/translation.swift \
+        -o "$bundle/Contents/Frameworks/libpicacho_translation.dylib"; then
+        translation=yes
+    else
+        echo "Leaving out Apple's translation: libpicacho_translation.dylib didn't build."
+    fi
+fi
 # Ad-hoc signatures change identity on rebuild and can invalidate Keychain ACLs.
 # A stable Apple Development/Developer ID identity preserves access across builds.
 identity="${PICACHO_CODESIGN_IDENTITY:--}"
@@ -89,6 +106,14 @@ if [ -n "$team" ] && [ "$identity" != - ] \
 else
     echo "Leaving out the macOS widgets: they need PICACHO_CODESIGN_IDENTITY (a team's"
     echo "signing identity, or PICACHO_TEAM_ID), Xcode and XcodeGen."
+fi
+if [ "$translation" = yes ]; then
+    if [ "$identity" = - ]; then
+        codesign --force --sign - "$bundle/Contents/Frameworks/libpicacho_translation.dylib"
+    else
+        codesign --force --options runtime --timestamp --sign "$identity" \
+            "$bundle/Contents/Frameworks/libpicacho_translation.dylib"
+    fi
 fi
 if [ "$identity" = - ]; then
     echo "Using ad-hoc signing; macOS may request Keychain access again after rebuilds."

@@ -98,6 +98,9 @@ pub mod system_search;
 /// Which of a message's actions each toolbar shows, and in what order.
 pub mod toolbar;
 pub mod tracking;
+/// Translating mail into the reader's language: the system's, a configured
+/// service's or Picacho's own models.
+pub mod translate;
 /// The optional encrypted database: its key and the keychain entry it's in.
 pub mod vault;
 /// Home-screen widget snapshots and deep-link actions (Android and iOS).

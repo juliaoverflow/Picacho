@@ -13,6 +13,15 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Translation** (Settings → Translation, off by default): the reader
+  offers to translate mail written in a language you don't read, replacing
+  its subject and text in place until **Show Original**, with **Always** and
+  **Never translate** per language. On the device with Apple's Translation
+  framework (macOS and iOS 26 and later), Google's ML Kit (a new `play`
+  Android build, beside the free-software-only `fdroid` one) or Picacho's
+  own models, Envoy Translate (from OPUS-MT and HPLT; 37 languages, each pair through English), downloaded per language from Settings → Translation or the banner; or with
+  DeepL or LibreTranslate when their API keys are set in the environment,
+  after you allow sending mail to them, and never for encrypted mail.
 - **Favorite folders**: **Add to Favorites** in any folder's menu (an
   account's, All Accounts' or an alias's) pins it in a **Favorites** section
   atop the sidebar (and the phone's Mailboxes, and the collapsed sidebar's

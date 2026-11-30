@@ -205,6 +205,13 @@ url-sanitize-core = "2.4"
 tracking-numbers = "0.1.2"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
+# Translating mail (manage/translate): the language a message is written in,
+# told from its text (pure Rust, offline).
+whatlang = "0.18"
+# Envoy Translate, Picacho's own translation models (`envoy` feature):
+# Marian networks with 8-bit weights, run on the CPU (manage/local_ai/marian).
+candle-core = { version = "0.11", default-features = false, optional = true }
+candle-nn = { version = "0.11", default-features = false, optional = true }
 # 2.3, not 2.4: parley 0.13 (Blitz) holds ICU4X at ~2.3, and the components
 # share their data crates.
 icu_calendar = { version = "2.3", default-features = false, features = ["compiled_data"] }
@@ -224,7 +231,12 @@ pinal = []
 # Linux: the window stall watchdog (display/stalls.rs), for development. It
 # lets any process of the user trace Picacho, so releases are built without it.
 stalls = []
-default = ["pinal"]
+# Translating mail with Envoy Translate, Picacho's own models (OPUS-MT's
+# and HPLT's), downloaded per language when asked for
+# (manage/local_ai/marian). Without it, translation uses the system's
+# (Apple, ML Kit) and the configured services.
+envoy = ["dep:candle-core", "dep:candle-nn"]
+default = ["pinal", "envoy"]
 
 [profile.release]
 lto = "thin"

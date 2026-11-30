@@ -560,7 +560,10 @@ impl MailApp {
                                     .text_size(c.ts(23.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .line_height(relative(1.35))
-                                    .child(self.hide_codes(m, &m.subject).into_owned()),
+                                    .child(match self.translated_subject(m) {
+                                        Some(subject) => (*subject).clone(),
+                                        None => self.hide_codes(m, &m.subject).into_owned(),
+                                    }),
                             )
                             .children(self.label_chips(m, cx)),
                     )
@@ -666,7 +669,8 @@ impl MailApp {
             .children(self.snooze_banner(m, cx))
             .children(self.follow_up_banner(m, cx))
             .children(self.receipt_banner(m, cx))
-            .children(self.unsubscribe_banner(m, cx));
+            .children(self.unsubscribe_banner(m, cx))
+            .children(self.translation_banner(m, cx));
         let locked = m.body.is_none() && self.locked.contains(&m.account);
         let options = self.reading_options(m);
         let dark = self.email_dark(options);
@@ -754,6 +758,9 @@ impl MailApp {
             if options.html
                 && let Some(html) = &m.html
             {
+                // Its translation, while shown.
+                let translated = self.translated_html(m);
+                let html: &String = translated.as_deref().unwrap_or(html);
                 // Prepared once for what it's shown with (quotes, alias,
                 // hidden codes, Find): every frame (a hover, a scroll, a
                 // spinner) otherwise copied and scanned the whole HTML again.
@@ -764,6 +771,7 @@ impl MailApp {
                     (
                         &m.id,
                         html.len(),
+                        translated.is_some(),
                         self.quotes_open,
                         mask.as_ref().map(|k| (&k.address, &k.alias)),
                         self.hidden_codes(m).as_slice(),
@@ -895,8 +903,10 @@ impl MailApp {
                                 .child(
                                     gpui_component::text::TextView::markdown(
                                         SharedString::from(format!(
-                                            "body-{}-{}",
-                                            m.id, self.quotes_open
+                                            "body-{}-{}-{}",
+                                            m.id,
+                                            self.quotes_open,
+                                            self.translated_body(m).is_some()
                                         )),
                                         body,
                                     )
@@ -2992,8 +3002,14 @@ impl MailApp {
     /// The open HTML email with its quoted history hidden, if it has one.
     /// Worked out once per message.
     fn html_without_quotes(&self, m: &Mail, html: &str) -> Option<Rc<String>> {
-        // The body can arrive after the message opens: key by its length too.
-        let key = format!("{}:{}", m.id, html.len());
+        // The body can arrive after the message opens: key by its length too,
+        // and by whether it is the translation.
+        let key = format!(
+            "{}:{}:{}",
+            m.id,
+            html.len(),
+            self.translated_html(m).is_some()
+        );
         if let Some((k, hidden)) = &*self.quote_cache.borrow()
             && k == &key
         {
@@ -3009,13 +3025,16 @@ impl MailApp {
     pub(super) fn plain_body(&self, m: &Mail) -> (SharedString, bool) {
         let mask = self.mask_for(m);
         let codes = self.hidden_codes(m);
+        // Its translation, while shown.
+        let translated = self.translated_body(m);
         let key = format!(
-            "{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}",
             m.id,
             self.quotes_open,
             self.clean_links,
             mask.as_ref().map_or("", |k| k.alias.as_str()),
             m.body.as_ref().map_or(0, String::len),
+            translated.as_ref().map_or(0, |t| t.len() + 1),
             codes.join("\u{1}")
         );
         if let Some((k, text, quoted)) = &*self.plain_cache.borrow()
@@ -3023,9 +3042,9 @@ impl MailApp {
         {
             return (text.clone(), *quoted);
         }
-        let body = m
-            .body
-            .clone()
+        let body = translated
+            .map(|t| (*t).clone())
+            .or_else(|| m.body.clone())
             .unwrap_or_else(|| t!("reader-this-message-has-no-text-body").into());
         let (written, quoted) = super::thread::split_quoted(&body);
         let shown = if self.quotes_open {
