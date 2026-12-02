@@ -103,6 +103,11 @@ struct Server {
     bad_digest: bool,
     /// Calendar/set shareWith and Principal/set patches, as sent.
     shared_with: Vec<Value>,
+    /// Calendars' and address books' `shareWith` as kept, by `kind/id`
+    /// (missing: null, shared with no one).
+    shares: HashMap<String, Value>,
+    /// Principal/query is unknown: the directory is read whole.
+    no_principal_query: bool,
     /// JMAP for Tasks, in the modern session: its task lists and tasks.
     tasks_on: bool,
     task_lists: Vec<Value>,
@@ -119,6 +124,8 @@ struct Server {
     /// The server checks S/MIME signatures (RFC 9219) and signs pushes
     /// with a VAPID key (RFC 9749), in the modern session.
     smime_and_vapid: bool,
+    /// Unreachable: connections are closed as soon as they're made.
+    offline: bool,
 }
 
 const AUTH: &str = "Basic cWFAZXhhbXBsZS5jb206Zml4dHVyZS1wYXNzd29yZA=="; // qa@example.com:fixture-password
@@ -145,6 +152,9 @@ impl Server {
             "urn:ietf:params:jmap:mdn": {},
             "urn:ietf:params:jmap:blob": { "maxSizeBlobSet": 1000, "supportedDigestAlgorithms": ["sha", "sha-256"] },
         });
+        // RFC 9670 §1.5.1: the sign-in's own principal.
+        let mut own = account.clone();
+        own["urn:ietf:params:jmap:principals"] = json!({ "currentUserPrincipalId": "P0" });
         json!({
             "capabilities": {
                 "urn:ietf:params:jmap:core": {
@@ -161,7 +171,7 @@ impl Server {
                 "urn:ietf:params:jmap:principals": {},
             },
             "accounts": {
-                "u1": { "name": "qa@example.com", "isPersonal": true, "accountCapabilities": account },
+                "u1": { "name": "qa@example.com", "isPersonal": true, "accountCapabilities": own },
                 "u2": { "name": "Team", "isPersonal": false, "accountCapabilities": account },
                 "u3": { "name": "Archive", "isPersonal": false, "isReadOnly": true, "accountCapabilities": account },
             },
@@ -177,6 +187,18 @@ impl Server {
             "uploadUrl": format!("{base}/upload/{{accountId}}/"),
             "state": self.state_name(),
         })
+    }
+    /// The directory (RFC 9670 §2): Bo first, the sign-in itself (P0),
+    /// Cy, a meeting room, and a group.
+    fn principals() -> Vec<Value> {
+        vec![
+            json!({ "id": "P1", "type": "individual", "name": "Bo Lindqvist", "email": "bo@example.se",
+                    "accounts": { "u2": {} } }),
+            json!({ "id": "P0", "type": "individual", "name": "QA", "email": "qa@example.com", "accounts": {} }),
+            json!({ "id": "P2", "type": "individual", "name": "Cy Twombly", "email": "cy@example.net", "accounts": {} }),
+            json!({ "id": "R1", "type": "location", "name": "Cypress Room", "email": "cypress@example.com" }),
+            json!({ "id": "G1", "type": "group", "name": "Cyclists", "email": "not an address" }),
+        ]
     }
     fn object_limit(&self) -> usize {
         if self.max_objects == 0 {
@@ -641,7 +663,8 @@ impl Server {
             "Calendar/get" => vec![(
                 name.into(),
                 json!({ "list": [
-                    { "id": "c1", "name": "Personal", "color": "#3366ff", "myRights": { "mayWriteAll": true } },
+                    { "id": "c1", "name": "Personal", "color": "#3366ff", "myRights": { "mayWriteAll": true },
+                      "shareWith": self.shares.get("Calendar/c1").cloned().unwrap_or(Value::Null) },
                 ], "state": "c" }),
             )],
             "CalendarEvent/query" => {
@@ -795,25 +818,81 @@ impl Server {
                     json!({ "parsed": parsed, "notParsable": [], "notFound": [] }),
                 )]
             }
-            "Calendar/set"
-                if args["update"]
-                    .as_object()
-                    .is_some_and(|u| u.values().any(|p| p.get("shareWith").is_some())) =>
+            "Calendar/set" | "AddressBook/set"
+                if args["update"].as_object().is_some_and(|u| {
+                    u.values().any(|p| {
+                        p.as_object()
+                            .is_some_and(|p| p.keys().any(|k| k.starts_with("shareWith")))
+                    })
+                }) =>
             {
                 self.shared_with.push(args["update"].clone());
-                let updated: serde_json::Map<String, Value> = args["update"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(|k| (k.clone(), Value::Null))
-                    .collect();
-                vec![(name.into(), json!({ "updated": updated }))]
+                let kind = name.split('/').next().unwrap();
+                let mut out = json!({});
+                for (id, patch) in args["update"].as_object().unwrap() {
+                    let kept = self
+                        .shares
+                        .entry(format!("{kind}/{id}"))
+                        .or_insert(Value::Null);
+                    for (path, v) in patch.as_object().unwrap() {
+                        match path.strip_prefix("shareWith/") {
+                            None => *kept = v.clone(),
+                            // RFC 8620 §5.3: a patch inside a null
+                            // shareWith is refused.
+                            Some(_) if !kept.is_object() => {
+                                out["notUpdated"][id] = json!({ "type": "invalidPatch" });
+                            }
+                            Some(who) => {
+                                let who = who.replace("~1", "/").replace("~0", "~");
+                                let map = kept.as_object_mut().unwrap();
+                                if v.is_null() {
+                                    map.remove(&who);
+                                } else {
+                                    map.insert(who, v.clone());
+                                }
+                            }
+                        }
+                    }
+                    if out["notUpdated"].get(id).is_none() {
+                        out["updated"][id] = Value::Null;
+                    }
+                }
+                vec![(name.into(), out)]
             }
-            "Principal/get" => vec![(
-                name.into(),
-                json!({ "list": [{ "id": "P1", "type": "individual", "name": "Bo Lindqvist", "email": "bo@example.se",
-                                   "accounts": { "u2": {} } }], "state": "p1" }),
-            )],
+            "Principal/get" => {
+                let all = Self::principals();
+                let list: Vec<&Value> = match ids_of(args) {
+                    Some(ids) => all
+                        .iter()
+                        .filter(|p| ids.iter().any(|i| p["id"] == i.as_str()))
+                        .collect(),
+                    None => all.iter().collect(),
+                };
+                vec![(name.into(), json!({ "list": list, "state": "p1" }))]
+            }
+            "Principal/query" if !self.no_principal_query => {
+                let text = args["filter"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let limit = args["limit"].as_u64().map_or(usize::MAX, |l| l as usize);
+                let ids: Vec<Value> = Self::principals()
+                    .iter()
+                    .filter(|p| {
+                        ["name", "email"].iter().any(|k| {
+                            p[*k]
+                                .as_str()
+                                .is_some_and(|v| v.to_lowercase().contains(&text))
+                        })
+                    })
+                    .take(limit)
+                    .map(|p| p["id"].clone())
+                    .collect();
+                vec![(
+                    name.into(),
+                    json!({ "ids": ids, "position": 0, "total": ids.len() }),
+                )]
+            }
             "Principal/set" => {
                 self.shared_with.push(args["update"].clone());
                 vec![(name.into(), json!({ "updated": { "P1": null } }))]
@@ -828,8 +907,37 @@ impl Server {
                     let id = format!("L{}", self.task_lists.len() + 1);
                     let mut l = props.clone();
                     l["id"] = json!(id);
+                    l["isSubscribed"] = json!(true);
                     self.task_lists.push(l);
                     out["created"][key] = json!({ "id": id });
+                }
+                for (id, patch) in args["update"].as_object().into_iter().flatten() {
+                    match self.task_lists.iter_mut().find(|l| l["id"] == *id) {
+                        Some(l) => {
+                            for (k, v) in patch.as_object().into_iter().flatten() {
+                                l[k] = v.clone();
+                            }
+                            out["updated"][id] = Value::Null;
+                        }
+                        None => out["notUpdated"][id] = json!({ "type": "notFound" }),
+                    }
+                }
+                for id in args["destroy"].as_array().into_iter().flatten() {
+                    // draft-ietf-jmap-tasks: refused with tasks in it unless
+                    // they go with it (`onDestroyRemoveTasks`).
+                    let has_tasks = self
+                        .tasks
+                        .iter()
+                        .any(|t| id.as_str().is_some_and(|l| t["taskListIds"][l] == true));
+                    if has_tasks && args["onDestroyRemoveTasks"] != true {
+                        out["notDestroyed"][id.as_str().unwrap_or_default()] =
+                            json!({ "type": "taskListHasTask" });
+                        continue;
+                    }
+                    self.task_lists.retain(|l| l["id"] != *id);
+                    self.tasks
+                        .retain(|t| id.as_str().is_none_or(|l| t["taskListIds"][l] != true));
+                    out["destroyed"] = json!([id]);
                 }
                 vec![(name.into(), out)]
             }
@@ -988,7 +1096,8 @@ impl Server {
             }
             "AddressBook/get" => vec![(
                 name.into(),
-                json!({ "list": [{ "id": "b1", "name": "Contacts", "myRights": { "mayWrite": true } }], "state": "b" }),
+                json!({ "list": [{ "id": "b1", "name": "Contacts", "myRights": { "mayWrite": true },
+                    "shareWith": self.shares.get("AddressBook/b1").cloned().unwrap_or(Value::Null) }], "state": "b" }),
             )],
             "ContactCard/get" => {
                 let wanted = ids_of(args);
@@ -1380,16 +1489,21 @@ impl Server {
             )],
             "PushSubscription/set" => {
                 let mut created = serde_json::Map::new();
+                // A week from now, as servers shorten what's asked: a
+                // fixed date would have expired by the time tests ran.
+                let expires = (chrono::Utc::now() + chrono::Duration::days(7))
+                    .format("%Y-%m-%dT%H:%M:%SZ")
+                    .to_string();
                 for (k, v) in args["create"].as_object().into_iter().flatten() {
                     let id = format!("P{}", self.push.len() + 1);
                     let mut made = v.clone();
                     made["id"] = json!(id);
                     made["verificationCode"] = Value::Null;
-                    made["expires"] = json!("2026-12-01T00:00:00Z");
+                    made["expires"] = json!(expires);
                     self.push.push(made);
                     created.insert(
                         k.clone(),
-                        json!({ "id": id, "keys": null, "expires": "2026-12-01T00:00:00Z" }),
+                        json!({ "id": id, "keys": null, "expires": expires }),
                     );
                 }
                 let mut updated = serde_json::Map::new();
@@ -1705,6 +1819,10 @@ fn serve(
             }
             Err(e) => panic!("{e}"),
         };
+        if server.lock().unwrap().offline {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+            continue;
+        }
         socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -3071,6 +3189,71 @@ fn jmap_tasks_follow_changes_repeat_remind_and_notify() -> Result<()> {
     Ok(())
 }
 
+/// Task lists made, renamed and deleted (with their tasks) on a JMAP
+/// server; its default list stays.
+#[test]
+fn jmap_task_lists_are_made_renamed_and_deleted() -> Result<()> {
+    let fixture = Server {
+        modern: true,
+        tasks_on: true,
+        task_lists: vec![
+            json!({ "id": "l1", "name": "Work", "isDefault": true, "isSubscribed": true, "myRights": { "mayWrite": true } }),
+        ],
+        tasks: vec![
+            json!({ "@type": "Task", "id": "T1", "uid": "taxes@x", "taskListIds": { "l1": true }, "title": "Taxes" }),
+        ],
+        ..Default::default()
+    };
+    let (cert, port, server, _running) = start(fixture)?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    b.connect_jmap_calendar(&a)?;
+    assert!(!b.task_list_changeable("jmap:l1"), "the default stays");
+    let sources = b.task_list_sources();
+    assert_eq!(sources.len(), 1);
+    let made = b.create_task_list(&sources[0], "Home")?;
+    assert_eq!(made.href, "jmap:L2");
+    assert!(b.task_list_changeable(&made.href));
+    let draft = super::calendar::tasks::TaskDraft {
+        summary: "Paint".into(),
+        list: made.href.clone(),
+        ..Default::default()
+    };
+    b.add_task_draft(&draft)?;
+    b.rename_task_list(&made.href, "House")?;
+    assert_eq!(
+        server
+            .lock()
+            .unwrap()
+            .task_lists
+            .iter()
+            .find(|l| l["id"] == "L2")
+            .unwrap()["name"],
+        "House"
+    );
+    // A repeat rule isn't taken here: JMAP's repeating tasks are made elsewhere.
+    assert!(
+        b.add_task_draft(&super::calendar::tasks::TaskDraft {
+            repeat: Some("FREQ=DAILY".into()),
+            ..draft.clone()
+        })
+        .is_err()
+    );
+    b.delete_task_list(&made.href)?;
+    {
+        let s = server.lock().unwrap();
+        assert!(!s.task_lists.iter().any(|l| l["id"] == "L2"));
+        assert!(!s.tasks.iter().any(|t| t["title"] == "Paint"));
+    }
+    assert!(!b.task_lists().iter().any(|l| l.href == made.href));
+    assert!(!b.calendar_tasks().iter().any(|t| t.calendar == made.href));
+    assert!(b.calendar_tasks().iter().any(|t| t.event.uid == "taxes@x"));
+    Ok(())
+}
+
 /// An account that may not make task lists (`mayCreateTaskList`) isn't
 /// asked to.
 #[test]
@@ -3624,25 +3807,76 @@ fn jmap_mailbox_rights_moves_and_removal() -> Result<()> {
         assert!(s.destroy_mailbox_with("p", false).is_err());
         Ok(())
     })?;
+    // Only JMAP servers move and subscribe this way: refused before
+    // anything is sent.
+    let mut imap = a.clone();
+    imap.provider = Provider::Imap;
+    assert!(
+        b.move_remote_folder(&imap, "Projects", Some("Work"))
+            .is_err()
+    );
+    assert!(b.subscribe_remote_folder(&imap, "Projects", true).is_err());
+    assert!(b.subscribed_remote_folders(&imap).is_err());
     // Moved under Work, its path changing with it, and subscribed to.
-    let change = b.move_folder_jmap(&a, "Projects", Some("Work"))?;
+    let change = b.move_remote_folder(&a, "Projects", Some("Work"))?;
     assert_eq!(
         change.moved,
         [("Projects".to_owned(), "Work/Projects".to_owned())]
     );
+    let moved = change
+        .folders
+        .iter()
+        .find(|f| f.name == "Work/Projects")
+        .expect("listed under its new path");
+    assert_eq!((moved.depth, moved.subscribed), (1, Some(false)));
+    // Saved as the account's folders.
     assert!(
-        b.move_folder_jmap(&a, "Work", Some("Work/Projects"))
+        b.store
+            .folders(&a.id)
+            .iter()
+            .any(|f| f.name == "Work/Projects")
+    );
+    // Already there, inside itself, or inside a folder that takes no
+    // folders: nothing is sent.
+    let before = server.lock().unwrap().calls.len();
+    let again = b.move_remote_folder(&a, "Work/Projects", Some("Work"))?;
+    assert!(again.moved.is_empty());
+    assert!(
+        b.move_remote_folder(&a, "Work", Some("Work/Projects"))
             .is_err(),
         "not inside itself"
     );
     assert!(
-        !b.subscribed_folders_jmap(&a)?
+        b.move_remote_folder(&a, "Work/Projects", Some("Reports"))
+            .is_err(),
+        "Reports takes no folders"
+    );
+    assert!(
+        b.move_remote_folder(&a, "Inbox", None).is_err(),
+        "a standard folder isn't one of the account's own"
+    );
+    assert!(
+        !server.lock().unwrap().calls[before..]
+            .iter()
+            .any(|c| c == "Mailbox/set"),
+        "{:?}",
+        server.lock().unwrap().calls
+    );
+    assert!(
+        !b.subscribed_remote_folders(&a)?
             .contains(&"Work/Projects".to_owned())
     );
-    b.subscribe_folder_jmap(&a, "Work/Projects", true)?;
+    let folders = b.subscribe_remote_folder(&a, "Work/Projects", true)?;
+    assert_eq!(
+        folders
+            .iter()
+            .find(|f| f.name == "Work/Projects")
+            .and_then(|f| f.subscribed),
+        Some(true)
+    );
     // This fixture has no Mailbox/queryChanges: listed again.
     assert!(
-        b.subscribed_folders_jmap(&a)?
+        b.subscribed_remote_folders(&a)?
             .contains(&"Work/Projects".to_owned())
     );
     assert!(
@@ -3656,6 +3890,142 @@ fn jmap_mailbox_rights_moves_and_removal() -> Result<()> {
     let left = b.delete_remote_folder(&a, "Work/Projects")?;
     assert!(left.iter().all(|f| f.name != "Work/Projects"));
     assert!(server.lock().unwrap().emails.is_empty());
+    Ok(())
+}
+
+/// Offline, folders made, renamed, moved, subscribed to and deleted,
+/// mail deleted for good, filters saved and events saved show at once and
+/// wait; the next connection sends them, in the order they were made,
+/// before anything is read.
+#[test]
+fn jmap_work_done_offline_waits_for_the_connection() -> Result<()> {
+    let mut fixture = Server {
+        boxes: Some(vec![
+            json!({ "id": "i", "name": "Inbox", "role": "inbox", "parentId": null }),
+            json!({ "id": "t", "name": "Trash", "role": "trash", "parentId": null }),
+            json!({ "id": "w", "name": "Work", "parentId": null, "isSubscribed": true }),
+            json!({ "id": "p", "name": "Projects", "parentId": null, "isSubscribed": false }),
+            json!({ "id": "o", "name": "Old", "parentId": null, "isSubscribed": true }),
+        ]),
+        modern: true,
+        ..Default::default()
+    };
+    fixture.blobs.insert("B0".into(), MESSAGE.to_vec());
+    fixture.emails.push(Message {
+        id: "M1".into(),
+        blob: "B0".into(),
+        mailboxes: vec!["t".into()],
+        keywords: vec![],
+        subject: "Thrown away".into(),
+        received: "2026-10-24T10:00:00Z".into(),
+    });
+    let (cert, port, server, _running) = start(fixture)?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let trash = b.sync(&a, Folder::Trash, 50)?;
+    assert_eq!(trash.len(), 1);
+    b.connect_jmap_calendar(&a)?;
+    let filters = b.filters(&a)?.filters;
+
+    server.lock().unwrap().offline = true;
+    let calls = server.lock().unwrap().calls.len();
+    // Folders: shown at once.
+    let made = b.create_remote_folder(&a, Some("Work"), "Taxes")?;
+    assert!(
+        made.folders
+            .iter()
+            .any(|f| f.name == "Work/Taxes" && f.depth == 1)
+    );
+    let renamed = b.rename_remote_folder(&a, "Projects", "Plans")?;
+    assert_eq!(renamed.moved, [("Projects".to_owned(), "Plans".to_owned())]);
+    b.move_remote_folder(&a, "Plans", Some("Work"))?;
+    let subscribed = b.subscribe_remote_folder(&a, "Work/Plans", true)?;
+    assert_eq!(
+        subscribed
+            .iter()
+            .find(|f| f.name == "Work/Plans")
+            .and_then(|f| f.subscribed),
+        Some(true)
+    );
+    let left = b.delete_remote_folder(&a, "Old")?;
+    assert!(left.iter().all(|f| f.name != "Old"));
+    // Deleting for good: gone from here at once.
+    b.delete_forever(&a, &trash)?;
+    assert!(b.store.message(&trash[0].id)?.is_none());
+    // Filters (this server has an away reply alone): shown as they will be.
+    let mut next = filters.clone();
+    next.vacation.on = true;
+    next.vacation.subject = "Away".into();
+    next.vacation.body = "Back on Monday.".into();
+    let saved = b.save_filters(&a, &next)?;
+    assert!(saved.queued);
+    let shown = b.filters(&a)?;
+    assert!(shown.queued);
+    assert_eq!(shown.filters, next);
+    // An event: kept here, not on the server yet.
+    let lunch = crate::sync::ical::Event {
+        summary: "Lunch".into(),
+        start: 4_100_000_000,
+        end: 4_100_003_600,
+        utc: true,
+        ..Default::default()
+    };
+    let kept = b.save_event(lunch, None)?;
+    assert!(kept.href.is_empty());
+    assert!(
+        b.calendar_events()
+            .iter()
+            .any(|e| e.event.summary == "Lunch")
+    );
+    assert_eq!(b.calendar_changes_waiting(), 1);
+    assert_eq!(b.queued_messages(&a.id), 7);
+    // Nothing reached the server.
+    {
+        let s = server.lock().unwrap();
+        assert_eq!(s.calls.len(), calls);
+        assert!(s.emails.iter().any(|e| e.id == "M1"));
+        assert!(s.events.is_empty());
+    }
+
+    // Back online: the next sync sends them all first.
+    server.lock().unwrap().offline = false;
+    b.sync(&a, Folder::Inbox, 50)?;
+    assert_eq!(b.queued_messages(&a.id), 0);
+    assert!(
+        b.offline_problems(&a.id).is_empty(),
+        "{:?}",
+        b.offline_problems(&a.id)
+    );
+    {
+        let s = server.lock().unwrap();
+        assert!(s.emails.iter().all(|e| e.id != "M1"), "deleted for good");
+        let boxes = s.boxes.as_ref().unwrap();
+        let named = |n: &str| boxes.iter().find(|m| m["name"] == n).cloned();
+        assert_eq!(named("Taxes").unwrap()["parentId"], "w");
+        let plans = named("Plans").expect("renamed");
+        assert_eq!(plans["parentId"], "w");
+        assert_eq!(plans["isSubscribed"], true);
+        assert!(named("Projects").is_none() && named("Old").is_none());
+        assert_eq!(s.vacation["subject"], "Away", "{}", s.vacation);
+    }
+    let folders: Vec<String> = b.store.folders(&a.id).into_iter().map(|f| f.name).collect();
+    assert!(folders.contains(&"Work/Taxes".to_owned()), "{folders:?}");
+    assert!(folders.contains(&"Work/Plans".to_owned()), "{folders:?}");
+    // The calendar's go with its next sync, and the event takes its place
+    // on the server.
+    b.sync_calendar()?;
+    assert_eq!(b.calendar_changes_waiting(), 0);
+    assert_eq!(server.lock().unwrap().events.len(), 1);
+    let events = b.calendar_events();
+    let lunch: Vec<_> = events
+        .iter()
+        .filter(|e| e.event.summary == "Lunch")
+        .collect();
+    assert_eq!(lunch.len(), 1, "saved once");
+    assert!(lunch[0].href.starts_with("jmap:"), "{:?}", lunch[0].href);
     Ok(())
 }
 
@@ -4081,7 +4451,7 @@ fn jmap_calendars_and_contacts_changes_copy_parse_and_sharing() -> Result<()> {
             json!({ "mayReadItems": true, "mayWriteAll": false }),
         );
         jscal::share_with(s, "Calendar", "c1", &with)?;
-        let people = jscal::principals(s, None)?;
+        let people = jscal::principals(s, None, None)?;
         assert_eq!(
             (people[0].name.as_str(), people[0].email.as_str()),
             ("Bo Lindqvist", "bo@example.se")
@@ -4112,6 +4482,168 @@ fn jmap_calendars_and_contacts_changes_copy_parse_and_sharing() -> Result<()> {
             max_per_item: None,
             may_create: true
         }
+    );
+    Ok(())
+}
+
+/// Settings' sharing over JMAP (RFC 9670 §3): a calendar and an address
+/// book shared, their access changed and taken back one person at a time
+/// (patches of `shareWith/<id>`, leaving others' as they are), people
+/// found in the directory (never the sign-in itself, nor rooms), and the
+/// directory searched for contacts, by Principal/query or, where the
+/// server can't, read whole.
+#[test]
+fn jmap_sharing_and_directory_from_settings() -> Result<()> {
+    use crate::sync::dav::Access;
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        ..Default::default()
+    })?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    b.connect_jmap_calendar(&a)?;
+    assert!(b.shares_calendar("jmap:c1"));
+
+    // Calendars: no one yet; Bo found by name, the room and the sign-in
+    // (P0) never.
+    assert!(b.calendar_shares("jmap:c1")?.is_empty());
+    let found = b.find_calendar_people("jmap:c1", "bo")?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].href.as_str(), found[0].name.as_str()),
+        ("P1", "Bo Lindqvist")
+    );
+    assert_eq!(found[0].addresses, ["bo@example.se"]);
+    assert!(b.find_calendar_people("jmap:c1", "qa")?.is_empty());
+    let cy: Vec<String> = b
+        .find_calendar_people("jmap:c1", "CY")?
+        .into_iter()
+        .map(|p| p.href)
+        .collect();
+    assert_eq!(cy, ["P2", "G1"], "people and groups, not rooms");
+    assert!(b.find_calendar_people("jmap:c1", "  ").is_err());
+
+    // Shared with no one: the whole shareWith is sent; then one entry.
+    b.share_calendar("jmap:c1", "P1", Some(Access::Read))?;
+    b.share_calendar("jmap:c1", "P2", Some(Access::FreeBusy))?;
+    {
+        let s = server.lock().unwrap();
+        assert!(s.shared_with[0]["c1"]["shareWith"]["P1"].is_object());
+        assert!(s.shared_with[1]["c1"].get("shareWith/P2").is_some());
+        let kept = &s.shares["Calendar/c1"];
+        assert_eq!(kept["P1"]["mayReadItems"], true);
+        assert_eq!(kept["P1"]["mayWriteAll"], false);
+        assert_eq!(kept["P2"]["mayReadFreeBusy"], true);
+        assert_eq!(kept["P2"]["mayReadItems"], false);
+    }
+    // A right Picacho doesn't show stays where they may write.
+    server
+        .lock()
+        .unwrap()
+        .shares
+        .get_mut("Calendar/c1")
+        .unwrap()["P1"]["mayShare"] = json!(true);
+    b.share_calendar("jmap:c1", "P1", Some(Access::ReadWrite))?;
+    let list = b.calendar_shares("jmap:c1")?;
+    assert_eq!(
+        list.iter()
+            .map(|s| (s.name.as_str(), s.access))
+            .collect::<Vec<_>>(),
+        [
+            ("Bo Lindqvist", Access::ReadWrite),
+            ("Cy Twombly", Access::FreeBusy)
+        ]
+    );
+    assert_eq!(list[1].addresses, ["cy@example.net"]);
+    assert_eq!(
+        server.lock().unwrap().shares["Calendar/c1"]["P1"]["mayShare"],
+        true
+    );
+    // Given less, it goes.
+    b.share_calendar("jmap:c1", "P1", Some(Access::Read))?;
+    assert_eq!(
+        server.lock().unwrap().shares["Calendar/c1"]["P1"]["mayShare"],
+        false
+    );
+    b.share_calendar("jmap:c1", "P2", None)?;
+    let list = b.calendar_shares("jmap:c1")?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].principal, "P1");
+    // Not with oneself, nor anything but a JMAP calendar's id.
+    assert!(
+        b.share_calendar("jmap:c1", "P0", Some(Access::Read))
+            .is_err()
+    );
+    assert!(b.calendar_shares("jmap:").is_err());
+    assert!(
+        b.share_calendar("jmap:c1", "bad\nid", Some(Access::Read))
+            .is_err()
+    );
+
+    // Address books: read, or read and write; no free/busy.
+    assert_eq!(b.connect_jmap_contacts(&a)?, 0);
+    assert!(b.shares_address_books());
+    let people = b.find_contacts_people("lindqvist")?;
+    assert_eq!(people[0].href, "P1");
+    b.share_address_book("jmap:b1", "P2", Some(Access::ReadWrite))?;
+    assert!(
+        b.share_address_book("jmap:b1", "P2", Some(Access::FreeBusy))
+            .is_err()
+    );
+    {
+        let s = server.lock().unwrap();
+        assert_eq!(s.shares["AddressBook/b1"]["P2"]["mayWrite"], true);
+        assert_eq!(s.shares["AddressBook/b1"]["P2"]["mayRead"], true);
+    }
+    let shared = b.address_book_shares("jmap:b1")?;
+    assert_eq!(
+        (shared[0].name.as_str(), shared[0].access),
+        ("Cy Twombly", Access::ReadWrite)
+    );
+    b.share_address_book("jmap:b1", "P2", None)?;
+    assert!(b.address_book_shares("jmap:b1")?.is_empty());
+
+    // The directory, searched from Contacts: people with an address, kept
+    // until contacts are read again.
+    assert!(b.searches_server_contacts());
+    assert_eq!(b.search_server_contacts("cy")?, 1);
+    let cy = b
+        .contacts()
+        .into_iter()
+        .find(|c| c.name == "Cy Twombly")
+        .unwrap();
+    assert_eq!(cy.href, "jmap-directory:P2");
+    assert_eq!(cy.emails, ["cy@example.net"]);
+    // Found again: not twice.
+    assert_eq!(b.search_server_contacts("cy")?, 0);
+    // Removed: only here, never from the server's address book.
+    let before = server.lock().unwrap().calls.len();
+    b.delete_contact(&cy.uid)?;
+    assert!(
+        !server.lock().unwrap().calls[before..]
+            .iter()
+            .any(|c| c == "ContactCard/set")
+    );
+    // A server that can't search its directory has it read whole.
+    server.lock().unwrap().no_principal_query = true;
+    assert_eq!(b.search_server_contacts("twombly")?, 1);
+    assert!(
+        server
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|c| c == "Principal/query")
+    );
+    b.sync_contacts()?;
+    assert!(
+        !b.contacts()
+            .iter()
+            .any(|c| c.href.starts_with("jmap-directory:")),
+        "let go when read again"
     );
     Ok(())
 }
@@ -4443,10 +4975,17 @@ fn unverified_push_subscriptions_are_made_again() -> Result<()> {
     // Just made: left to wait for its verification.
     b.jmap_push_register();
     assert_eq!(server.lock().unwrap().push.len(), 1);
-    assert_eq!(
-        REGISTERED.lock().unwrap().as_slice(),
-        std::slice::from_ref(&token)
-    );
+    // The distributor is the process's: other tests' tokens are left out.
+    let mine = || -> Vec<String> {
+        REGISTERED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| t.trim_start_matches('-') == token)
+            .cloned()
+            .collect()
+    };
+    assert_eq!(mine(), std::slice::from_ref(&token));
     // Made two hours ago and never verified: made again.
     let key = format!("jmap_push:{}", a.id);
     let mut kept: Value = serde_json::from_str(&b.store.preference(&key).unwrap())?;
@@ -4461,10 +5000,7 @@ fn unverified_push_subscriptions_are_made_again() -> Result<()> {
     let kept: Value = serde_json::from_str(&b.store.preference(&key).unwrap())?;
     assert!(kept["made"].as_i64().unwrap() > chrono::Utc::now().timestamp() - 60);
     assert_eq!(kept["token"], json!(token));
-    assert_eq!(
-        REGISTERED.lock().unwrap().as_slice(),
-        [token.clone(), token.clone()]
-    );
+    assert_eq!(mine(), [token.clone(), token.clone()]);
     Ok(())
 }
 
@@ -4564,6 +5100,286 @@ fn jmap_push_subscriptions_are_made_verified_and_heard() -> Result<()> {
     assert_ne!(next, token);
     b.jmap_push_registration_failed(&next)?;
     assert_ne!(b.jmap_push_token(&a.id)?, next);
+    Ok(())
+}
+
+/// On a desktop whose distributor's pushes reach Picacho (`unified_push`),
+/// an account whose subscription the server verified holds no event
+/// source: its watcher looks when a push comes (`jmap_push::ring`, also
+/// one that came before it listened), and goes back to following the
+/// event source once pushes no longer stand in for it. Changes that came
+/// without pushes have the subscription made again, unverified.
+#[test]
+fn verified_desktop_pushes_stand_in_for_the_event_source() -> Result<()> {
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        smime_and_vapid: true,
+        ..Default::default()
+    })?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let b = Arc::new(b);
+    let token = b.jmap_push_token(&a.id)?;
+    b.jmap_push_endpoint(&token, "https://push.example/ep1")?;
+    super::jmap_push::TEST_REPLACED
+        .lock()
+        .unwrap()
+        .insert(a.id.clone());
+    // Not until the server verified it through the distributor.
+    assert!(!b.jmap_push_live(&a));
+    let made = server.lock().unwrap().push.clone();
+    let p256dh = made[0]["keys"]["p256dh"].as_str().unwrap().to_owned();
+    let auth = made[0]["keys"]["auth"].as_str().unwrap().to_owned();
+    let verify = |id: &str| {
+        crate::sync::webpush::encrypt_for_test(
+            &p256dh,
+            &auth,
+            format!(
+                r#"{{"@type":"PushVerification","pushSubscriptionId":"{id}","verificationCode":"code-1"}}"#
+            )
+            .as_bytes(),
+        )
+    };
+    assert!(b.jmap_push_message(&token, &verify("P1")?)?.is_none());
+    assert!(b.jmap_push_live(&a));
+    // Larger than any push service carries: refused before decrypting.
+    assert!(
+        b.jmap_push_message(&token, &vec![0; super::jmap_push::MOST_PUSH + 1])
+            .is_err()
+    );
+
+    let changes = |server: &Arc<Mutex<Server>>| {
+        server
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| *c == "Email/changes")
+            .count()
+    };
+    let wait_for = |want: usize| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while changes(&server) < want {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the watcher didn't look ({} of {want})",
+                changes(&server)
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // A push before the watcher listens isn't lost.
+    super::jmap_push::ring(&a.id);
+    let before = changes(&server);
+    b.watch_inbox(&a, |_| {});
+    // What changed while switching over, then the push that came first.
+    wait_for(before + 2);
+    std::thread::sleep(Duration::from_millis(300));
+    let settled = changes(&server);
+    assert_eq!(settled, before + 2, "nothing more without a push");
+    assert!(
+        !server
+            .lock()
+            .unwrap()
+            .paths
+            .iter()
+            .any(|p| p.contains("event")),
+        "no event source"
+    );
+    // A push: one look.
+    super::jmap_push::ring(&a.id);
+    wait_for(settled + 1);
+    b.stop_watching(&a.id);
+
+    // Changes no push announced: made again, and followed by the event
+    // source until verified.
+    b.jmap_push_distrust(&a);
+    let now = server.lock().unwrap().push.clone();
+    assert_eq!(now.len(), 1);
+    assert!(now[0]["verificationCode"].is_null(), "a new subscription");
+    assert_eq!(now[0]["url"], "https://push.example/ep1");
+    assert!(!b.jmap_push_live(&a));
+    let id = now[0]["id"].as_str().unwrap().to_owned();
+    assert!(b.jmap_push_message(&token, &verify(&id)?)?.is_none());
+    assert!(b.jmap_push_live(&a));
+    // Nothing to stand in for once the distributor is gone.
+    super::jmap_push::TEST_REPLACED
+        .lock()
+        .unwrap()
+        .remove(&a.id);
+    assert!(!b.jmap_push_live(&a));
+    Ok(())
+}
+
+/// A relay on this computer for iOS's instant notifications: answers one
+/// registration with an endpoint of its own, and hands back what it was
+/// asked (`sync::push_relay`'s protocol).
+fn push_relay() -> Result<(String, std::thread::JoinHandle<Value>)> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("http://{}", listener.local_addr()?);
+    let endpoint = format!("{address}/v1/push/sealed-registration");
+    let served = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = v.trim().parse().unwrap();
+            }
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let answer = json!({ "endpoint": endpoint }).to_string();
+        let mut stream = stream;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+            answer.len()
+        )
+        .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    });
+    Ok((address, served))
+}
+
+/// iOS's instant notifications: an account is registered with the push
+/// relay (with the device's APNs token and the server's VAPID key) and its
+/// server subscribed to the relay's endpoint, which is kept (registering
+/// again asks the relay nothing); what the relay carries through APNs is
+/// read by the Notification Service Extension: a verification is answered
+/// quietly, a change to mail (or a push too large to carry it) has the
+/// account checked.
+#[test]
+fn pushes_through_the_relay_are_registered_and_received() -> Result<()> {
+    use crate::manage::apns_push::{self, Received};
+    use crate::sync::push_relay::Kind;
+    use base64::Engine as _;
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        smime_and_vapid: true,
+        ..Default::default()
+    })?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let b = Arc::new(b);
+    let device = "0f".repeat(32);
+    // No token from iOS yet: nothing to register with.
+    let token = b.jmap_push_token(&a.id)?;
+    assert!(
+        apns_push::register_now(
+            &b,
+            "http://127.0.0.1:9",
+            "tech.pinal.picacho",
+            &token,
+            None,
+            Kind::WebPush
+        )
+        .is_err()
+    );
+    assert!(apns_push::keep_device(&b.store, "not-hex", false).is_err());
+    apns_push::keep_device(&b.store, &device.to_uppercase(), true)?;
+    let vapid = b.with_jmap(&a, |s| Ok(s.vapid_key().map(str::to_owned)))?;
+    let (relay, asked) = push_relay()?;
+    apns_push::register_now(
+        &b,
+        &relay,
+        "tech.pinal.picacho",
+        &token,
+        vapid.as_deref(),
+        Kind::WebPush,
+    )?;
+    let asked = asked.join().unwrap();
+    assert_eq!(asked["device_token"], device.as_str());
+    assert_eq!(asked["topic"], "tech.pinal.picacho");
+    assert_eq!(asked["sandbox"], true);
+    assert_eq!(asked["instance"], token.as_str());
+    assert_eq!(asked["vapid"], json!(vapid));
+    assert_eq!(asked["kind"], "webpush");
+    let made = server.lock().unwrap().push.clone();
+    assert_eq!(made.len(), 1);
+    let endpoint = format!("{relay}/v1/push/sealed-registration");
+    assert_eq!(made[0]["url"], endpoint.as_str());
+    // Kept: the relay (which answers once) isn't asked again.
+    apns_push::register_now(
+        &b,
+        &relay,
+        "tech.pinal.picacho",
+        &token,
+        vapid.as_deref(),
+        Kind::WebPush,
+    )?;
+    assert_eq!(server.lock().unwrap().push.len(), 1);
+    let p256dh = made[0]["keys"]["p256dh"].as_str().unwrap().to_owned();
+    let auth = made[0]["keys"]["auth"].as_str().unwrap().to_owned();
+    let carried = |message: &[u8]| -> Result<apns_push::Pushed> {
+        let payload = json!({
+            "aps": { "alert": { "loc-key": "PICACHO_PUSH_BODY" }, "mutable-content": 1 },
+            "picacho": {
+                "v": 1,
+                "i": token,
+                "b": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(message),
+            },
+        });
+        apns_push::read_payload(payload.to_string().as_bytes())
+    };
+    let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = said.clone();
+    let announce: crate::manage::background::Announce =
+        Box::new(move |a| heard.lock().unwrap().push(format!("{a:?}")));
+    let verification = crate::sync::webpush::encrypt_for_test(
+        &p256dh,
+        &auth,
+        br#"{"@type":"PushVerification","pushSubscriptionId":"P1","verificationCode":"code-1"}"#,
+    )?;
+    let quiet = apns_push::receive(&b, &carried(&verification)?, &announce, Arc::default())?;
+    assert_eq!(quiet, Received::Quiet);
+    assert_eq!(server.lock().unwrap().push[0]["verificationCode"], "code-1");
+    let change = crate::sync::webpush::encrypt_for_test(
+        &p256dh,
+        &auth,
+        br#"{"@type":"StateChange","changed":{"u1":{"Email":"s10"}}}"#,
+    )?;
+    let checked = apns_push::receive(&b, &carried(&change)?, &announce, Arc::default())?;
+    assert_eq!(checked, Received::Checked(true));
+    // Too large for APNs to carry: the account is checked all the same.
+    let truncated = json!({ "picacho": { "v": 1, "i": token, "x": 1 } });
+    let pushed = apns_push::read_payload(truncated.to_string().as_bytes())?;
+    assert_eq!(pushed.body, None);
+    assert_eq!(
+        apns_push::receive(&b, &pushed, &announce, Arc::default())?,
+        Received::Checked(true)
+    );
+    // Cut short before it starts: not checked.
+    let stopped = Arc::new(AtomicBool::new(true));
+    assert_eq!(
+        apns_push::receive(&b, &pushed, &announce, stopped)?,
+        Received::Checked(false)
+    );
+    // Another device's message, or an account it doesn't know: refused.
+    let forged = crate::sync::webpush::encrypt_for_test(
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        "BTBZMqHH6r4Tts7J_aSIgg",
+        br#"{"@type":"StateChange","changed":{"u1":{"Email":"s11"}}}"#,
+    )?;
+    assert!(apns_push::receive(&b, &carried(&forged)?, &announce, Arc::default()).is_err());
+    let stranger = json!({ "picacho": { "v": 1, "i": "someone-else", "x": 1 } });
+    let stranger = apns_push::read_payload(stranger.to_string().as_bytes())?;
+    assert!(apns_push::receive(&b, &stranger, &announce, Arc::default()).is_err());
+    // Turned off: every subscription goes.
+    b.jmap_push_disable_all();
+    assert!(server.lock().unwrap().push.is_empty());
+    assert_ne!(b.jmap_push_token(&a.id)?, token);
     Ok(())
 }
 

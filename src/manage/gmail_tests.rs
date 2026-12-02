@@ -413,3 +413,37 @@ fn gmail_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     let _ = std::fs::remove_dir_all(path2);
     Ok(())
 }
+
+#[test]
+fn gmail_mail_with_attachments_is_read_ahead_without_them() -> Result<()> {
+    use super::api_parts::{TEST_PDF, check_text_apart};
+    let mut fake = Fake::new();
+    let report = fake.add_with_pdf("Report", &["INBOX"], TEST_PDF);
+    let memo = fake.add_with_pdf("Memo", &["INBOX"], TEST_PDF);
+    let large = fake.add_with_pdf("Large", &["INBOX"], TEST_PDF);
+    fake.add("Lunch", &["INBOX"], 5);
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(server.port)?;
+    b.sync(&a, Folder::Inbox, 50)?;
+    let listed = |id: &str| b.store.message(&gmail::row_id(&a, id)).unwrap().unwrap();
+    let counts = || {
+        let f = fake.lock().unwrap();
+        (f.raws, f.attachment_reads)
+    };
+    check_text_apart(
+        &b,
+        &a,
+        [&listed(&report), &listed(&memo), &listed(&large)],
+        &counts,
+    )?;
+    // Lunch, without attachments, downloaded whole; the text came in
+    // batches with the listing's.
+    assert!(
+        b.store
+            .messages(&a.id, Folder::Inbox, 50)?
+            .iter()
+            .any(|m| m.subject == "Lunch" && b.store.has_raw(&m.id).unwrap())
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

@@ -87,6 +87,8 @@ pub const LIST_PROPERTIES: &[&str] = &[
     "from",
     "to",
     "cc",
+    // Named only in the sender's own copy (Sent, Drafts), for `bcc:`.
+    "bcc",
     "replyTo",
     "subject",
     "sentAt",
@@ -256,6 +258,8 @@ pub struct Email {
     pub to: Option<Vec<Address>>,
     #[serde(default)]
     pub cc: Option<Vec<Address>>,
+    #[serde(default)]
+    pub bcc: Option<Vec<Address>>,
     #[serde(default)]
     pub reply_to: Option<Vec<Address>>,
     #[serde(default)]
@@ -458,7 +462,7 @@ enum Auth {
 pub struct Session {
     http: reqwest::blocking::Client,
     /// Verifies the server, for connections outside `http` (the WebSocket).
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     auth: Auth,
     login: String,
     password: String,
@@ -538,6 +542,9 @@ pub struct Session {
     may_create_task_list: bool,
     /// The sign-in's principals account (JMAP Principals, RFC 9670).
     principals_account: Option<String>,
+    /// The sign-in's own principal in that account's directory
+    /// (`currentUserPrincipalId`, RFC 9670 §1.5.1), where the server says.
+    current_principal: Option<String>,
     /// Fastmail's Masked Email account, where the sign-in may use it
     /// (`sync/masked_email.rs`).
     masked_email_account: Option<String>,
@@ -735,7 +742,7 @@ impl Session {
         login: &str,
         password: &str,
         account: &str,
-        tls: native_tls::TlsConnector,
+        tls: crate::sync::trust::Tls,
     ) -> Result<Self> {
         ensure!(
             !password.is_empty(),
@@ -755,7 +762,7 @@ impl Session {
         start: &str,
         token: &str,
         account: &str,
-        tls: native_tls::TlsConnector,
+        tls: crate::sync::trust::Tls,
     ) -> Result<Self> {
         ensure!(
             !token.is_empty(),
@@ -769,7 +776,7 @@ impl Session {
         password: &str,
         account: &str,
         order: &[Auth],
-        tls: native_tls::TlsConnector,
+        tls: crate::sync::trust::Tls,
     ) -> Result<Self> {
         let http = crate::sync::trust::http_client(tls.clone())
             .timeout(REQUEST_TIMEOUT)
@@ -856,7 +863,7 @@ impl Session {
     #[allow(clippy::too_many_arguments)]
     fn from_resource(
         http: reqwest::blocking::Client,
-        tls: native_tls::TlsConnector,
+        tls: crate::sync::trust::Tls,
         auth: Auth,
         login: &str,
         password: &str,
@@ -1069,6 +1076,14 @@ impl Session {
                 })
                 .unwrap_or(true),
             principals_account: v["primaryAccounts"][PRINCIPALS].as_str().map(str::to_owned),
+            current_principal: v["primaryAccounts"][PRINCIPALS]
+                .as_str()
+                .and_then(|id| {
+                    v["accounts"][id]["accountCapabilities"][PRINCIPALS]["currentUserPrincipalId"]
+                        .as_str()
+                })
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned),
             masked_email_account: v["primaryAccounts"][crate::sync::masked_email::CAPABILITY]
                 .as_str()
                 .filter(|_| caps.get(crate::sync::masked_email::CAPABILITY).is_some())
@@ -1238,10 +1253,14 @@ impl Session {
         {
             using.push(TASKS);
         }
-        if calls
-            .iter()
-            .any(|(n, _)| n.starts_with("Principal/") || n.starts_with("ShareNotification/"))
-        {
+        // RFC 9670 §3: calendars' and address books' `shareWith` names
+        // principals, read and set with the principals capability in use.
+        if calls.iter().any(|(n, _)| {
+            n.starts_with("Principal/")
+                || n.starts_with("ShareNotification/")
+                || (self.has(PRINCIPALS)
+                    && (n.starts_with("Calendar/") || n.starts_with("AddressBook/")))
+        }) {
             using.push(PRINCIPALS);
         }
         if calls.iter().any(|(n, _)| n.starts_with("MaskedEmail/")) {
@@ -1499,14 +1518,10 @@ impl Session {
     /// Moves a mailbox under `parent`, or (`None`) to the top (RFC 8621
     /// §2: `parentId`); the server refuses a move into itself or one of
     /// its own folders.
-    // Backend-only until the UI calls it: moving a mailbox under another (`Backend::move_folder_jmap`).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn move_mailbox(&self, id: &str, parent: Option<&str>) -> Result<()> {
         self.update_mailbox(id, json!({ "parentId": parent }), "move")
     }
     /// Subscribes to a mailbox, or not (RFC 8621 §2: `isSubscribed`).
-    // Backend-only until the UI calls it: subscribing to a mailbox (`Backend::subscribe_folder_jmap`).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn subscribe_mailbox(&self, id: &str, subscribed: bool) -> Result<()> {
         self.update_mailbox(id, json!({ "isSubscribed": subscribed }), "subscribe")
     }
@@ -1557,8 +1572,6 @@ impl Session {
     }
     /// The ids of mailboxes matching `filter`, in `sort` order
     /// (Mailbox/query, RFC 8621 §2.3), and the query state.
-    // Backend-only until the UI calls it: listing subscribed mailboxes (`Backend::subscribed_folders_jmap`).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn query_mailboxes(
         &self,
         filter: Value,
@@ -1584,8 +1597,6 @@ impl Session {
     /// What changed in a Mailbox/query's results since `since`
     /// (Mailbox/queryChanges, RFC 8620 §5.6); `None` where the server can't
     /// say, and the query is read again.
-    // Backend-only until the UI calls it: listing subscribed mailboxes (`Backend::subscribed_folders_jmap`).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn mailbox_query_changes(
         &self,
         filter: Value,
@@ -2483,6 +2494,13 @@ impl Session {
         self.principals_account
             .as_deref()
             .filter(|_| self.has(PRINCIPALS))
+    }
+    /// The sign-in's own principal (`currentUserPrincipalId`), where the
+    /// server has a directory and says which one it is.
+    pub fn current_principal(&self) -> Option<&str> {
+        self.current_principal
+            .as_deref()
+            .filter(|_| self.principals_account().is_some())
     }
     /// The sign-in's contacts account, where the server has contacts.
     pub fn contacts_account(&self) -> Option<&str> {

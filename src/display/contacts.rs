@@ -291,6 +291,18 @@ impl MailApp {
                     )
                     .row(self.address_books_list(&server, cx))
                 })
+                // Changes made offline waiting, and what couldn't be done
+                // of them.
+                .when_some(
+                    self.offline_rows(
+                        "contacts-offline".into(),
+                        self.backend.contacts_changes_waiting(),
+                        self.backend.contacts_offline_problems(),
+                        self.backend.contacts_queues(),
+                        cx,
+                    ),
+                    |rows, offline| rows.row(offline),
+                )
         } else {
             Rows::new().row(
                 div()
@@ -412,6 +424,12 @@ impl MailApp {
             .when(first || !self.backend.contacts_sources().is_empty(), |d| {
                 d.child(self.contacts_sources_group(first, cx))
             })
+            .children(
+                self.source_certificates_group(
+                    crate::manage::backend::pim_sources::Pim::Contacts,
+                    cx,
+                ),
+            )
             .child(self.settings_group(t!("contacts-files"), files))
             .child(self.settings_group(t!("contacts-duplicates"), self.duplicate_rows(cx)))
             .into_any_element()
@@ -739,18 +757,13 @@ impl MailApp {
                     Action::ExportContactsLdif => t!("contacts-contacts-ldif"),
                     _ => t!("contacts-contacts-vcf"),
                 };
-                let picker = cx.prompt_for_new_path(&start, Some(name));
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(path))) = picker.await {
-                        let _ = this.update(cx, |this, cx| {
-                            this.contacts_run(cx, move |b| {
-                                b.export_contacts(&path)
-                                    .map(|n| t!("contacts-exported-contacts", n = n))
-                            });
-                        });
-                    }
-                })
-                .detach();
+                self.ask_save_file(start, name, cx, move |this, mut target, cx| {
+                    this.contacts_run(cx, move |b| {
+                        let n = b.export_contacts(target.path())?;
+                        target.commit()?;
+                        Ok(t!("contacts-exported-contacts", n = n))
+                    });
+                });
             }
             Action::FindDuplicateContacts => {
                 self.task(
@@ -1828,18 +1841,11 @@ impl MailApp {
                                 )),
                         )
                     })
-                    // A CardDAV server can be asked for more (RFC 6352 §8.6).
+                    // A CardDAV server can be asked for more (RFC 6352 §8.6),
+                    // and directories (LDAP, Microsoft's, a JMAP server's
+                    // people) searched.
                     .when(
-                        !filter.is_empty()
-                            && self.backend.contacts_source_ids().iter().any(|id| {
-                                self.backend.in_contacts_source(id, || {
-                                    self.backend.contacts_server().is_some_and(|s| {
-                                        s.jmap_account.is_empty()
-                                            && s.google_account.is_empty()
-                                            && s.proton_account.is_empty()
-                                    })
-                                })
-                            }),
+                        !filter.is_empty() && self.backend.searches_server_contacts(),
                         |d| {
                             d.child(self.button(
                                 "contacts-search-server",

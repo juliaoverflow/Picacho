@@ -262,6 +262,7 @@ fn server_searches_and_results_on_this_computer_stay_in_tabs(cx: &mut TestAppCon
             account: work.clone(),
             mailbox: Folder::Inbox.into(),
             query: "weekend".into(),
+            filter: None,
             running: false,
             ids: [found.clone()].into_iter().collect(),
             total: 7,

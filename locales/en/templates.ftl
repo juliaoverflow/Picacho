@@ -22,6 +22,30 @@ templates-add-template = Add Template
 
 templates-placeholders = Placeholders
 
+# What each placeholder in a template stands for, listed in the tooltip
+# above ("{name} the recipient's name, …")
+templates-placeholder-name = the recipient's name
+
+templates-placeholder-first-name = their first name
+
+templates-placeholder-last-name = their last name
+
+templates-placeholder-email = their address
+
+templates-placeholder-my-name = your name
+
+templates-placeholder-my-first-name = your first name
+
+templates-placeholder-my-email = your address
+
+templates-placeholder-date = today's date
+
+templates-placeholder-time = the time
+
+templates-placeholder-weekday = today's weekday
+
+templates-placeholder-subject = the subject
+
 templates-snippets = Snippets
 
 templates-snippets-explained = Bits of text put where the cursor is: type "/" and their name in a formatted message, or choose them from the templates menu. They can use the templates' placeholders, and Markdown for formatting.

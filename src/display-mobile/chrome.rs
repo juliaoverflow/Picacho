@@ -202,6 +202,30 @@ impl MailApp {
             .on_click(self.tap_listener(tap, cx))
     }
 
+    /// Opens the command palette, as ⌘K or Ctrl+K does with a keyboard: a
+    /// navigation bar's trailing button on the mailboxes and the list.
+    pub(super) fn palette_button(&self, cx: &Context<Self>) -> AnyElement {
+        self.touch_icon(
+            "mobile-palette",
+            "command",
+            t!("palette-command-palette"),
+            Rc::new(
+                |this: &mut MailApp, w: &mut Window, cx: &mut Context<MailApp>| {
+                    // Any row's swipe or menu lets go first.
+                    this.mobile.swipe = None;
+                    this.menu = None;
+                    this.handle(
+                        Action::Palette(super::super::palette::PaletteAction::Toggle),
+                        w,
+                        cx,
+                    )
+                },
+            ),
+            cx,
+        )
+        .into_any_element()
+    }
+
     /// A bottom bar's end button: the same tinted circle as Compose, so
     /// both ends of the bar match.
     pub(super) fn bar_icon(
@@ -540,6 +564,10 @@ impl MailApp {
                 .shadow_lg()
                 .text_size(px(15.))
                 .text_color(rgb(if self.error { c.danger } else { c.text }))
+                // Announced when it appeared (`notice_with`); a status to
+                // review, not a live region of its own.
+                .role(Role::Status)
+                .aria_label(self.status.clone())
                 .child(div().flex_1().min_w_0().py_2().child(self.status.clone()))
                 // Undo, then a clear gap and a rule before the close button,
                 // so a thumb reaching for one doesn't land on the other.

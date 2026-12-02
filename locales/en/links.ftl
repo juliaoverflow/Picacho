@@ -19,3 +19,5 @@ links-no-app-on-this-phone-can = No app on this phone can open this link.
 links-links-to-open-without-asking = Links to { $site } open without asking
 
 links-link-copied = Link copied
+
+links-its-text-shows-but-it-goes-to = Its text shows { $shown }, but it goes to { $site }.

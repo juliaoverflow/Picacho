@@ -119,6 +119,11 @@ pub struct Login<'a> {
     pub password: &'a str,
     /// With the system's Kerberos ticket instead of a password.
     pub kerberos: bool,
+    /// With the TLS client certificate presented (SASL EXTERNAL, RFC 4513
+    /// §5.2.3), where there's no user, password or Kerberos: a directory
+    /// that doesn't take it is read without signing in, as it would be
+    /// without the certificate.
+    pub external: bool,
 }
 
 /// The entries taken to be people (and mailing lists) unless a directory
@@ -186,6 +191,7 @@ const PAGED_RESULTS: &str = "1.2.840.113556.1.4.319";
 
 // Result codes (RFC 4511 Appendix A) handled apart.
 const SUCCESS: i64 = 0;
+const AUTH_METHOD_NOT_SUPPORTED: i64 = 7;
 const SASL_BIND_IN_PROGRESS: i64 = 14;
 const TIME_LIMIT_EXCEEDED: i64 = 3;
 const SIZE_LIMIT_EXCEEDED: i64 = 4;
@@ -461,7 +467,7 @@ pub struct Session {
 
 impl Session {
     /// Connects to the directory at `target`, protected as it says.
-    pub fn open(target: &Target, tls: &native_tls::TlsConnector) -> Result<Self> {
+    pub fn open(target: &Target, tls: &crate::sync::trust::Tls) -> Result<Self> {
         let mut wire = super::imap::tcp(super::proxy::Service::Ldap, &target.host, target.port)?;
         let name = target.host.trim_matches(['[', ']']);
         let upgrade = match target.security {
@@ -469,7 +475,7 @@ impl Session {
             Security::Plain | Security::Tls => super::trust::Upgrade::None,
         };
         let handshake = |wire| {
-            super::trust::connect(tls, name, target.port, upgrade, wire).map_err(|e| {
+            tls.connect(name, target.port, upgrade, wire).map_err(|e| {
                 anyhow::anyhow!(t!(
                     "sync-ldap-couldnt-connect-securely-to-the-directory",
                     error = e.to_string()
@@ -523,7 +529,7 @@ impl Session {
     /// Connects to the first of `targets` that answers (a directory's
     /// servers, as `discover` found them). Nothing is signed in yet, so
     /// trying the next after a failure gives nothing away.
-    pub fn open_any(targets: &[Target], tls: &native_tls::TlsConnector) -> Result<Self> {
+    pub fn open_any(targets: &[Target], tls: &crate::sync::trust::Tls) -> Result<Self> {
         let mut last = None;
         for target in targets {
             match Self::open(target, tls) {
@@ -544,8 +550,40 @@ impl Session {
     pub fn sign_in(&mut self, login: &Login<'_>) -> Result<()> {
         if login.kerberos {
             self.bind_kerberos(None)
+        } else if login.external && login.user.is_empty() && login.password.is_empty() {
+            self.bind_external()
         } else {
             self.bind(login.user, login.password)
+        }
+    }
+
+    /// Signs in with the TLS client certificate (SASL EXTERNAL, RFC 4513
+    /// §5.2.3; RFC 4422 Appendix A): no authorization identity, so the
+    /// server takes the one the certificate names. Only over TLS, where
+    /// the certificate was presented. A directory that doesn't offer
+    /// EXTERNAL (`authMethodNotSupported`) leaves the connection anonymous
+    /// (RFC 4513 §5.1: a failed bind does), as it was asked to read without
+    /// a user; any other refusal is an error.
+    pub(crate) fn bind_external(&mut self) -> Result<()> {
+        ensure!(
+            matches!(self.conn, Conn::Tls(_)),
+            t!("sync-ldap-a-client-certificate-needs-tls")
+        );
+        let mut op = Vec::with_capacity(32);
+        ber::constructed(&mut op, BIND_REQUEST, |c| {
+            ber::integer(c, ber::INTEGER, 3);
+            ber::tlv(c, ber::OCTET_STRING, b"");
+            ber::constructed(c, SASL_CREDENTIALS, |s| {
+                ber::tlv(s, ber::OCTET_STRING, b"EXTERNAL");
+            });
+        });
+        let id = self.send(&op, &[])?;
+        let reply = self.receive(id)?;
+        ensure!(reply.op == BIND_RESPONSE, malformed());
+        let outcome = Outcome::read(&mut ber::Reader::new(&reply.body))?;
+        match outcome.code {
+            SUCCESS | AUTH_METHOD_NOT_SUPPORTED => Ok(()),
+            _ => Err(outcome.error("")),
         }
     }
 
@@ -925,7 +963,7 @@ fn servers(url: &str, login: &Login<'_>) -> Result<Vec<Target>> {
 
 /// Signs in to the directory at `url` and returns its settings: the base
 /// DN the URL names or the server's own, checked to be there.
-pub fn connect(url: &str, login: &Login<'_>, tls: &native_tls::TlsConnector) -> Result<Directory> {
+pub fn connect(url: &str, login: &Login<'_>, tls: &crate::sync::trust::Tls) -> Result<Directory> {
     let target = url::parse(url)?;
     let dir = Directory {
         base: target.base.clone(),
@@ -955,7 +993,7 @@ pub fn connect(url: &str, login: &Login<'_>, tls: &native_tls::TlsConnector) -> 
 fn with_session<T>(
     url: &str,
     login: &Login<'_>,
-    tls: &native_tls::TlsConnector,
+    tls: &crate::sync::trust::Tls,
     work: impl FnOnce(&mut Session) -> Result<T>,
 ) -> Result<T> {
     let mut session = Session::open_any(&servers(url, login)?, tls)?;
@@ -971,7 +1009,7 @@ pub fn people(
     url: &str,
     dir: &Directory,
     login: &Login<'_>,
-    tls: &native_tls::TlsConnector,
+    tls: &crate::sync::trust::Tls,
 ) -> Result<(Vec<Card>, bool)> {
     let limit = dir.offline.min(MAX_OFFLINE) as usize;
     if limit == 0 {
@@ -998,7 +1036,7 @@ pub fn search(
     url: &str,
     dir: &Directory,
     login: &Login<'_>,
-    tls: &native_tls::TlsConnector,
+    tls: &crate::sync::trust::Tls,
     text: &str,
     most: usize,
 ) -> Result<Vec<Card>> {
@@ -1011,7 +1049,7 @@ pub fn suggest(
     url: &str,
     dir: &Directory,
     login: &Login<'_>,
-    tls: &native_tls::TlsConnector,
+    tls: &crate::sync::trust::Tls,
     text: &str,
     most: usize,
 ) -> Result<Vec<Card>> {
@@ -1022,7 +1060,7 @@ fn find(
     url: &str,
     dir: &Directory,
     login: &Login<'_>,
-    tls: &native_tls::TlsConnector,
+    tls: &crate::sync::trust::Tls,
     text: &str,
     most: usize,
     photos: bool,

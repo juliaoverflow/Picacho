@@ -1,0 +1,464 @@
+settings-gb = { $size } GB
+
+settings-mb = { $size } MB
+
+settings-checking-with-the-server = Consultando al servidor…
+
+settings-the-server-doesnt-limit-this-mailboxs = No se indica ningún límite de almacenamiento.
+
+settings-used = { $used } usados
+
+settings-of-used = { $used } de { $limit } usados ({ $percent } %)
+
+settings-settings = Ajustes
+
+settings-general = General
+
+settings-reading = Lectura
+
+settings-composing = Redacción
+
+settings-forwarding = Reenvío
+
+settings-contacts = Contactos
+
+settings-calendar = Calendario
+
+settings-encryption = Cifrado
+
+settings-privacy = Privacidad
+
+settings-network = Red
+
+settings-local-ai = IA local
+
+settings-rules-layout = Reglas y disposición
+
+settings-keyboard-shortcuts = Atajos de teclado
+
+settings-add-account = Añadir cuenta
+
+settings-automatic = Automático
+
+settings-light = Claro
+
+settings-dark = Oscuro
+
+settings-appearance = Apariencia
+
+settings-theme = Tema
+
+settings-appearance-mode = Claro u oscuro
+
+settings-accent-color = Color de acento
+
+settings-accessibility = Movimiento y contraste
+
+settings-theme-color-overridden = El tema define su propio color de acento, así que estos no se aplican.
+
+settings-reduce-motion = Reducir el movimiento
+
+settings-contrast-in-emails = Contraste en los correos
+
+settings-mailboxes = Buzones
+
+settings-mailboxes-heading = BUZONES
+
+settings-all-accounts = Todas las cuentas
+
+settings-with-more-than-one-account-list = Muestra juntos el correo de todas las cuentas en la parte superior de la barra lateral.
+
+settings-picacho-is-currently-your-default-email = Picacho abre los enlaces mailto: y los archivos .eml.
+
+settings-manage-in-default-apps = Gestionar en Aplicaciones predeterminadas…
+
+settings-open-default-apps = Abrir Aplicaciones predeterminadas…
+
+settings-choose-default-email-reader = Elegir el lector de correo predeterminado…
+
+settings-reapply-as-default-email-app = Volver a establecer como aplicación de correo predeterminada
+
+settings-set-as-default-email-app = Establecer como aplicación de correo predeterminada
+
+settings-default-email-app = Aplicación de correo predeterminada
+
+settings-about-picacho = Acerca de Picacho
+
+settings-mailbox-needs-attention = El buzón necesita atención
+
+settings-something-didnt-work = Algo no funcionó
+
+settings-dismiss = Descartar
+
+settings-checking = Comprobando…
+
+settings-try-again = Reintentar
+
+settings-sign-in-again = Volver a iniciar sesión
+
+settings-match-app = Como la aplicación
+
+settings-render-html = Mostrar HTML
+
+settings-email-colors = Colores del correo
+
+settings-block-remote-content = Bloquear contenido remoto
+
+settings-prevent-images-stylesheets-and-fonts-from = Cargar imágenes puede revelar que abriste un correo.
+
+settings-proxy-blocks-local-network = El proxy bloquea la red local
+
+settings-proxy-blocks-local-network-explained = Actívalo solo si tu proxy rechaza las solicitudes a tu propia red. Mientras tanto, las imágenes y otras solicitudes que eligen los remitentes no se envían a través del proxy.
+
+settings-proxy-blocks-local-network-set-by-environment = Definido para este ordenador mediante PICACHO_PROXY_BLOCKS_LOCAL_NETWORK.
+
+settings-proxy-blocks-local-network-tor = Tor rechaza por sí mismo las solicitudes a tu propia red (Ajustes → Red).
+
+settings-remove-tracking-from-links = Quitar el seguimiento de los enlaces
+
+settings-take-campaign-and-click-identifiers-such = Elimina los parámetros de seguimiento y las redirecciones conocidas.
+
+settings-warn-before-opening-links = Avisar antes de abrir enlaces
+
+settings-trusted-sites = Sitios de confianza
+
+settings-links-to-sites-you-trust-open = Confía en un sitio desde el aviso de un enlace.
+
+settings-remove = Quitar
+
+settings-below-the-message = Debajo del mensaje
+
+settings-in-a-compose-window = En una ventana de redacción
+
+settings-floating-panel = Panel flotante
+
+settings-full-size = Tamaño completo
+
+settings-new-window = Ventana nueva
+
+settings-formatted = Con formato
+
+settings-plain-text = Texto sin formato
+
+settings-off = Desactivado
+
+settings-replies = Respuestas
+
+settings-new-messages-open = Los mensajes nuevos se abren
+
+settings-message-format = Formato del mensaje
+
+settings-reply-to-everyone-by-default = Responder a todos de forma predeterminada
+
+settings-include-the-original-message = Incluir el mensaje original
+
+settings-write-replies = Escribir las respuestas
+
+settings-write-replies-caption = Encima del mensaje citado o debajo, como piden muchas listas de correo
+
+settings-above-the-quote = Encima de la cita
+
+settings-below-the-quote = Debajo de la cita
+
+settings-paste-with-formatting = Pegar con formato
+
+settings-check-spelling = Revisar la ortografía
+
+settings-sending = Envío
+
+settings-undo-send = Deshacer el envío
+
+settings-attachment-reminder = Recordatorio de adjuntos
+
+settings-missing-subject-warning = Aviso de asunto vacío
+
+settings-external-recipients-warning = Avisar de destinatarios de fuera de tu organización
+
+settings-organization-domains = Dominios de la organización
+
+settings-organization-domains-caption = Separados por comas; sus subdominios también cuentan. Si se deja vacío, es el dominio desde el que envías, salvo en servicios públicos como Gmail.
+
+settings-organization-domains-placeholder = example.com, example.org
+
+settings-confirm-large-replies = Confirmar las respuestas a muchas personas
+
+settings-confirm-large-replies-caption = Pregunta antes de que una respuesta (como Responder a todos) vaya a este número de personas o más.
+
+settings-signature = Firma
+
+settings-markdown-bold-links-https-pictures-https = Markdown o HTML.
+
+settings-sign-replies-and-forwards = Firmar respuestas y reenvíos
+
+settings-signature-in-replies = Firma en respuestas y reenvíos
+
+settings-signature-in-replies-caption = Las respuestas escritas debajo de la cita siempre se firman al final
+
+settings-signature-separator = Separador de firma
+
+settings-signature-separator-caption = Empieza la firma con una línea «-- », para que las aplicaciones de correo la distingan del mensaje
+
+settings-signed-in-with-pinal = Sesión iniciada con Pinal
+
+settings-browser-sign-in = Inicio de sesión en el navegador
+
+settings-nickname = Apodo
+
+settings-sign-in-name = Nombre de inicio de sesión
+
+settings-reply-to = Responder a
+
+settings-this-isnt-a-valid-address-messages = No es una dirección válida; no se podrán enviar mensajes hasta que se corrija.
+
+settings-automatic-cc = Cc automático
+
+settings-automatic-bcc = Cco automático
+
+settings-added-to-each-message-written-from = Se pone en cada mensaje nuevo desde esta dirección, donde se puede quitar
+
+settings-these-arent-valid-addresses-automatic = No son direcciones válidas (hasta 20, separadas por comas); no se añade ninguna hasta que se corrija.
+
+settings-ask-for-read-receipts = Pedir confirmaciones de lectura
+
+settings-ask-for-delivery-receipts = Pedir confirmaciones de entrega
+
+settings-receipts-each-message = Lo que piden los mensajes nuevos: cada mensaje puede pedir otra cosa, desde el menú Más del editor.
+
+settings-report-delivery = Informar de la entrega
+
+settings-report-failure = Informar de los fallos
+
+settings-report-delays = Informar de los retrasos
+
+settings-return-the-full-message = Devolver el mensaje completo
+
+settings-single-sign-on = Inicio de sesión único
+
+settings-signed-in-through-in-the-browser = Sesión iniciada a través de { $issuer }.
+
+settings-sign-in-with-kerberos = Iniciar sesión con Kerberos
+
+settings-allow-basic-sign-in = Permitir el inicio de sesión básico
+
+settings-basic-sign-in-sends-your-password = Envía tu propia contraseña al servidor Exchange, por HTTPS. Solo para servidores que no ofrecen otra cosa.
+
+settings-require-encryption-in-transit = Exigir cifrado en tránsito
+
+settings-give-up-on-delivery-after = Renunciar a la entrega tras
+
+settings-days-as-usual = Días, lo habitual
+
+settings-4-hours = 4 horas
+
+settings-1-day = 1 día
+
+settings-if-its-late = Si se retrasa
+
+settings-return-it = Devolverlo
+
+settings-deliver-and-tell-me = Entregarlo y avisarme
+
+settings-trace-its-delivery = Rastrear su entrega
+
+settings-let-the-server-send-scheduled-messages = Dejar que el servidor envíe los mensajes programados
+
+settings-storage = Almacenamiento
+
+settings-filters-vacation = Filtros y vacaciones
+
+settings-change-picture = Cambiar imagen
+
+settings-change-picture-2 = Cambiar imagen
+
+settings-zero-access-encryption = Cifrado de acceso cero
+
+settings-your-mail-is-stored-encrypted-open = Abre un mensaje cifrado para desbloquearlo.
+
+settings-forget-key = Olvidar la clave
+
+settings-sync = Sincronización
+
+settings-keep-mail-from = Conservar el correo de
+
+settings-2-weeks = 2 semanas
+
+settings-1-month = 1 mes
+
+settings-3-months = 3 meses
+
+settings-1-year = 1 año
+
+settings-all = Todo
+
+settings-download-for-offline-reading = Descargar para leer sin conexión
+
+settings-when-opened = Al abrirlo
+
+settings-download-attachments-for-offline = Descargar también los adjuntos
+
+settings-download-attachments-for-offline-help = Si no, solo se descarga de antemano el texto, y los adjuntos al abrir el correo.
+
+settings-remove-from-the-server = Quitar del servidor
+
+settings-never = Nunca
+
+settings-after-download = Tras la descarga
+
+settings-after-1-week = Tras 1 semana
+
+settings-after-1-month = Tras 1 mes
+
+settings-delete-on-the-server-too = Eliminar también en el servidor
+
+settings-check-for-new-mail = Buscar correo nuevo
+
+settings-1-min = 1 min
+
+settings-5-min = 5 min
+
+settings-15-min = 15 min
+
+settings-30-min = 30 min
+
+settings-1-hour = 1 hora
+
+settings-manually = Manualmente
+
+settings-check-proton-for-changes = Buscar cambios en Proton
+
+settings-15-sec = 15 s
+
+settings-30-sec = 30 s
+
+settings-notifications = Notificaciones
+
+settings-announce-new-inbox-mail-only-works = Necesita la búsqueda automática de correo nuevo.
+
+settings-only-subscribed-folders = Solo carpetas suscritas
+
+settings-account = Cuenta
+
+settings-removing-this-account-deletes-its-mail = Elimina su correo de este dispositivo. El servidor lo conserva.
+
+settings-remove-account = Quitar cuenta
+
+settings-looking = Buscando…
+
+settings-look-for-shared-accounts = Buscar cuentas compartidas
+
+settings-nothing-else-is-shared-with-this = No se comparte nada más con este inicio de sesión, o ya está todo añadido.
+
+settings-adding = Añadiendo…
+
+settings-add = Añadir
+
+settings-shared-with-you = Compartido contigo
+
+settings-this-copy-of-picacho-was-built = No disponible en esta versión.
+
+settings-turn-on-notifications-to-receive-protons = Activa primero las notificaciones.
+
+settings-through = A través de { $host }
+
+settings-through-s-server = A través del servidor de { $email }
+
+settings-edit = Editar
+
+settings-remove-address = @Quitar dirección
+
+settings-other-addresses = Otras direcciones
+
+settings-add-address = Añadir dirección
+
+settings-address = Dirección
+
+settings-name = Nombre
+
+settings-reply-to-optional = Responder a (opcional)
+
+settings-use-its-own-outgoing-server = Usar su propio servidor de salida
+
+settings-outgoing-server = Servidor de salida
+
+settings-port = Puerto
+
+settings-password-empty-keeps-the-saved-one = Contraseña (vacía conserva la guardada)
+
+settings-password = Contraseña
+
+settings-tls-from-the-start = TLS desde el principio
+
+settings-on-for-servers-that-encrypt-from = Normalmente el puerto 465. Desactivado para STARTTLS (587).
+
+settings-cancel = Cancelar
+
+settings-save-address = Guardar dirección
+
+settings-background = Segundo plano
+
+settings-check-for-mail-in-the-background = Buscar correo en segundo plano
+
+settings-keep-running-in-the-background = Seguir ejecutándose en segundo plano
+
+settings-show-tray-icon-while-open = Mostrar el icono en la bandeja mientras está abierto
+
+settings-start-in-the-background-at-sign-in = Iniciar en segundo plano al iniciar sesión
+
+settings-picacho-starts-with-your-computer = Picacho se inicia con tu ordenador, sin ventana, y sigue buscando correo.
+
+settings-autostart-reason = Iniciar Picacho en segundo plano al iniciar sesión, para seguir buscando correo.
+
+settings-autostart-not-allowed = No se permitió iniciar Picacho al iniciar sesión.
+
+settings-couldnt-change-starting-at-sign-in = No se pudo cambiar el inicio al iniciar sesión: { $error }
+
+settings-exit-full-size = @Salir del tamaño completo
+
+settings-full-size-2 = @Tamaño completo
+
+settings-open-in-new-window = @Abrir en una ventana nueva
+
+settings-close-dialog = @Cerrar el diálogo
+
+settings-choose-a-picture = Elegir una imagen
+
+settings-move-into-main-window = Mover a la ventana principal
+
+settings-push-notifications = Notificaciones push
+
+settings-links = Enlaces
+
+settings-delivery = Entrega
+
+settings-new-mail-scheduled-mail-and-snoozes = Seguir buscando correo, enviando el correo programado y recuperando el pospuesto.
+
+settings-instant-notifications = Notificaciones instantáneas
+
+settings-instant-notifications-caption = El correo nuevo se anuncia en cuanto llega, para las cuentas JMAP, Microsoft 365 y Outlook, a través del relé push de Picacho y el servicio push de Apple, que saben cuándo llega correo, pero no qué dice.
+
+settings-instant-notifications-encrypted = No disponible mientras la base de datos local está cifrada (Ajustes → Privacidad).
+
+settings-instant-notifications-no-relay = No disponible: no hay ningún relé push definido (Ajustes → Desarrollo → Configuración).
+
+settings-instant-notifications-desktop-caption = El correo nuevo de las cuentas JMAP se anuncia en cuanto llega a través del servicio push del escritorio ({ $distributor }), que mantiene una sola conexión para todas las apps y sabe cuándo llega correo, pero no qué dice. Con Seguir ejecutándose en segundo plano activado, un push inicia Picacho en segundo plano.
+
+settings-instant-notifications-no-distributor = No disponible: no hay ningún distribuidor UnifiedPush en este escritorio (KDE Plasma tiene uno: Preferencias del sistema → Notificaciones push).
+
+settings-instant-notifications-no-session-bus = No disponible: Picacho no puede acceder al bus de sesión del escritorio.
+
+settings-switching-signs-in-again = En lugar de IMAP y SMTP. Al cambiar se vuelve a iniciar sesión en el navegador y se vuelve a leer el correo de la cuenta; los borradores se conservan.
+
+settings-inbox-control = Control de la bandeja
+
+settings-workspaces = Espacios de trabajo
+
+settings-markdown-shortcuts = Atajos de Markdown
+
+settings-markdown-shortcuts-caption = Escribir "- ", "1. ", "> " o "## " empieza una lista, una cita o un encabezado, y el texto en **negrita**, *cursiva*, `código` y ~~tachado~~ se formatea al escribirlo. Escribe "/" para ver más.
+
+settings-send-pictures-at = Enviar las fotos a
+
+settings-send-pictures-at-caption = Las fotos más grandes se reducen al enviarlas, sin el lugar donde se tomaron. Cada mensaje puede elegir otra cosa.
+
+settings-large-attachments = Adjuntos grandes
+settings-backup-sync = Copia de seguridad y sincronización

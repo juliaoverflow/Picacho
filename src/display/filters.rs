@@ -693,6 +693,7 @@ impl MailApp {
                 ui.saving = false;
                 match result {
                     Ok(mut state) => {
+                        let queued = state.queued;
                         ui.draft = state.filters.clone();
                         ui.check_note = state
                             .warnings
@@ -706,7 +707,15 @@ impl MailApp {
                         }
                         ui.state = Some(state);
                         ui.changed = false;
-                        this.notice(t!("filters-filters-saved-on-the-server"), false, cx);
+                        this.notice(
+                            if queued {
+                                t!("filters-filters-will-be-saved-on-the-server")
+                            } else {
+                                t!("filters-filters-saved-on-the-server")
+                            },
+                            false,
+                            cx,
+                        );
                     }
                     Err(e) => ui.error = Some(format!("{e:#}")),
                 }
@@ -750,24 +759,78 @@ impl MailApp {
         )
     }
 
-    /// Changes made offline that haven't reached the server yet.
-    pub(super) fn offline_note(&self, a: &Account) -> Option<Div> {
+    /// Changes made offline that haven't reached the server yet, and what
+    /// couldn't be done of them.
+    pub(super) fn offline_note(&self, a: &Account, cx: &Context<Self>) -> Option<Div> {
         // Counted by the cache, not by reading every queued change's
         // messages on each frame.
         let n = self.backend.queued_messages(&a.id);
-        (n > 0)
-            .then(|| {
-                div()
-                    .id("offline-changes")
-                    .text_size(self.ts(12.))
-                    .text_color(rgb(self.colors().muted))
-                    .child(t!(
-                        "filters-made-while-offline-will-reach-the",
-                        count = n,
-                        shown = fmt_count(n)
-                    ))
-            })
-            .map(|d| div().child(d))
+        let problems = self.backend.offline_problems(&a.id);
+        self.offline_rows(
+            format!("offline-{}", a.id),
+            n,
+            problems,
+            vec![a.id.clone()],
+            cx,
+        )
+    }
+    /// How many changes made offline wait (`waiting`), and what couldn't
+    /// be done of those sent (`problems`, of `queues`), with a button
+    /// that dismisses them. `None` with neither.
+    pub(super) fn offline_rows(
+        &self,
+        id: String,
+        waiting: usize,
+        problems: Vec<String>,
+        queues: Vec<String>,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if waiting == 0 && problems.is_empty() {
+            return None;
+        }
+        let c = self.colors();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_size(self.ts(12.))
+                .text_color(rgb(c.muted))
+                .when(waiting > 0, |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("{id}-waiting")))
+                            .child(t!(
+                                "filters-made-while-offline-will-reach-the",
+                                count = waiting,
+                                shown = fmt_count(waiting)
+                            )),
+                    )
+                })
+                .when(!problems.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("{id}-problems")))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(t!("filters-not-made-from-what-was-done-offline")),
+                            )
+                            .children(problems.into_iter().map(|p| div().child(p)))
+                            .child(div().flex().child(self.button(
+                                format!("{id}-dismiss"),
+                                t!("filters-dismiss"),
+                                "close",
+                                Action::DismissOfflineProblems(queues),
+                                false,
+                                cx,
+                            ))),
+                    )
+                }),
+        )
     }
     /// The filters and vacation section of an account's Settings page.
     pub(super) fn filters_setting(&self, a: &Account, cx: &Context<Self>) -> AnyElement {
@@ -1379,7 +1442,7 @@ impl MailApp {
                                     div()
                                         .text_size(c.ts(12.))
                                         .text_color(rgb(c.muted))
-                                        .child("and"),
+                                        .child(t!("filters-and")),
                                 )
                                 .child(div().flex_1().child(field(
                                     Input::new(&self.filter_inputs.until),

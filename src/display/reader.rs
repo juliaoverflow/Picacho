@@ -303,22 +303,46 @@ impl MailApp {
         options
     }
     fn read_options(&self, mail: &Mail) -> ReadingOptions {
-        let Some(saved) = self
-            .backend
-            .store
-            .preference(&message_key(&mail.account, &mail.id))
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        else {
-            return self.reading_defaults;
+        // Mail from a sender allowed in Settings → Reading loads remote
+        // content, unless its own switch was turned off for this message.
+        let allowed = self.remote_senders.allows(&mail.from);
+        let Some(saved) = self.saved_reading(mail) else {
+            return ReadingOptions {
+                block_remote: self.reading_defaults.block_remote && !allowed,
+                ..self.reading_defaults
+            };
         };
+        let chosen = Self::remote_chosen_in(&saved);
         // Choices saved before emails had a theme follow the default theme.
         let theme = saved
             .get("theme")
             .and_then(|t| serde_json::from_value(t.clone()).ok())
             .unwrap_or(self.reading_defaults.theme);
-        serde_json::from_value::<ReadingOptions>(saved)
+        let options = serde_json::from_value::<ReadingOptions>(saved)
             .map(|options| ReadingOptions { theme, ..options })
-            .unwrap_or(self.reading_defaults)
+            .unwrap_or(self.reading_defaults);
+        ReadingOptions {
+            block_remote: options.block_remote && (chosen || !allowed),
+            ..options
+        }
+    }
+    /// The message's own saved choices, as saved.
+    fn saved_reading(&self, mail: &Mail) -> Option<serde_json::Value> {
+        self.backend
+            .store
+            .preference(&message_key(&mail.account, &mail.id))
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    }
+    fn remote_chosen_in(saved: &serde_json::Value) -> bool {
+        saved
+            .get(crate::manage::reading::REMOTE_CHOSEN)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+    /// Whether the message's remote images switch was set for it alone.
+    pub(super) fn remote_chosen(&self, mail: &Mail) -> bool {
+        self.saved_reading(mail)
+            .is_some_and(|saved| Self::remote_chosen_in(&saved))
     }
     /// Whether the open email's body is shown in dark colors.
     pub(super) fn email_dark(&self, options: ReadingOptions) -> bool {
@@ -670,7 +694,8 @@ impl MailApp {
             .children(self.follow_up_banner(m, cx))
             .children(self.receipt_banner(m, cx))
             .children(self.unsubscribe_banner(m, cx))
-            .children(self.translation_banner(m, cx));
+            .children(self.translation_banner(m, cx))
+            .children(self.summary_banner(m, cx));
         let locked = m.body.is_none() && self.locked.contains(&m.account);
         let options = self.reading_options(m);
         let dark = self.email_dark(options);
@@ -731,7 +756,7 @@ impl MailApp {
                 let _ = view.update(cx, |this, cx| {
                     this.check_invitation(&m, cx);
                     this.check_delivery_report(&m, cx);
-                    this.complete_jmap_thread(&m, cx);
+                    this.complete_server_thread(&m, cx);
                 });
             });
         }
@@ -879,6 +904,10 @@ impl MailApp {
                 let loading = m.body.is_none() && self.reading.as_ref() == Some(&m.id);
                 let (body, quoted) = self.plain_body(m);
                 has_quotes = quoted;
+                // Laid out the way its text reads (as `dir="auto"`): a
+                // Hebrew message right to left in an English window, an
+                // English one left to right in a Hebrew window.
+                let body_direction = crate::i18n::text_direction(&body).map(gpui_direction);
                 // Plain text takes the email's theme; where that differs from
                 // the app's, the text sits on a page of its own color.
                 let page = (dark != self.dark).then_some(if dark {
@@ -893,6 +922,9 @@ impl MailApp {
                             div()
                                 .id("plain-body")
                                 .debug_selector(|| "plain-body".into())
+                                .when_some(body_direction, |d, direction| {
+                                    d.layout_direction(direction)
+                                })
                                 .when_some(page, |d, (bg, fg)| {
                                     d.bg(rgb(bg))
                                         .text_color(rgb(fg))
@@ -2369,6 +2401,34 @@ impl MailApp {
                         cx.listener(|this, _, w, cx| this.handle(Action::ToggleRemote, w, cx)),
                     ),
             );
+            // Whose mail loads it from now on: this sender's, or their
+            // domain's (Settings → Reading lists them).
+            if crate::manage::reading::sender_entries(&m.from).is_some() {
+                let tip = t!("reader-remote-content-for-this-sender");
+                row = row.child(
+                    div()
+                        .id("remote-senders")
+                        .debug_selector(|| "remote-senders".into())
+                        .role(Role::Button)
+                        .aria_label(tip)
+                        .h(px(bar_h))
+                        .w(px(seg_w))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(radius_md()))
+                        .border_1()
+                        .border_color(rgb(c.border))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(c.raised)))
+                        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                        .child(icon_el("chevron-down", icon, c.muted))
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.handle(Action::RemoteSendersMenu, w, cx)
+                        })),
+                );
+            }
         }
         row.into_any_element()
     }
@@ -2399,6 +2459,10 @@ impl MailApp {
         if options.html && m.html.is_some() {
             width +=
                 8. + 2. + 10. + icon + 1. + 8. + label(t!("reader-remote-images")) + 8. + 28. + 6.;
+            // The menu of whose remote content loads.
+            if crate::manage::reading::sender_entries(&m.from).is_some() {
+                width += 8. + seg_w;
+            }
         }
         // A pixel more, so rounding never pushes the row past its column.
         width + 1.

@@ -134,6 +134,7 @@ pub(super) fn remote_folders(folders: &[MailFolder]) -> Vec<RemoteFolder> {
             label: f.name.clone(),
             depth: f.depth,
             nestable: true,
+            subscribed: None,
         })
         .collect()
 }
@@ -248,6 +249,7 @@ impl Backend {
             mail.date = m.received;
         }
         mail.set_cc(shown(&m.cc));
+        mail.set_bcc(shown(&m.bcc));
         if !m.conversation_id.is_empty() {
             mail.set_thread_id(format!("graph:{}", m.conversation_id));
         }
@@ -307,7 +309,7 @@ impl Backend {
                         format!(
                             "/v1.0/me/messages?$top={}&$select={}&$orderby=receivedDateTime%20desc&$filter={}",
                             top.clamp(1, 1000),
-                            "id,conversationId,parentFolderId,subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,internetMessageId,isDraft,inferenceClassification",
+                            "id,conversationId,parentFolderId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,internetMessageId,isDraft,inferenceClassification",
                             crate::sync::rest::escape(&f)
                         )
                     }
@@ -503,11 +505,17 @@ impl Backend {
         max: usize,
         since: i64,
     ) -> Result<usize> {
-        let mut stored = 0;
-        for m in self
+        let prefetch = prefetch_for(a);
+        let pending = self
             .store
-            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch_for(a))?
-        {
+            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?;
+        // Mail listed with attachments: its text alone now, in batches; the
+        // attachments when it is opened (`Prefetch::Text`).
+        let (texts, pending): (Vec<Mail>, Vec<Mail>) = pending
+            .into_iter()
+            .partition(|m| prefetch == Prefetch::Text && m.has_attachments);
+        let (mut stored, whole) = self.keep_api_texts(a, texts)?;
+        for m in pending.into_iter().chain(whole) {
             if stored > 0 && self.someone_waiting(&a.id) {
                 break;
             }
@@ -869,9 +877,7 @@ impl Backend {
             })
         })?;
         self.store.save_folders(&a.id, &change.folders)?;
-        for (old, new) in &change.moved {
-            self.store.rename_remote(&a.id, old, new)?;
-        }
+        self.store.rename_remotes(&a.id, &change.moved)?;
         Ok(change)
     }
 

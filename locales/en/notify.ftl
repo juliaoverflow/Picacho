@@ -54,3 +54,18 @@ notify-archive-all = Archive All
 notify-delete-all = Delete All
 
 notify-the-account-is-gone = The account is gone
+
+# The daily digest's notification title ("Your digest · Yesterday's mail, Sun, Nov 29")
+notify-digest-title = Your digest · { $day }
+
+# The digest's notification, where its overview isn't shown (mail hidden
+# outside Picacho, or a digest of encrypted mail)
+notify-digest-ready = { $count ->
+    [one] Your digest of 1 conversation or message is ready.
+   *[other] Your digest of { $count } conversations and messages is ready.
+}
+
+notify-digest-ready-needs = { $needs ->
+    [one] Your digest of { $count } conversations and messages is ready; 1 needs you.
+   *[other] Your digest of { $count } conversations and messages is ready; { $needs } need you.
+}

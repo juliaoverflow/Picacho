@@ -139,13 +139,13 @@ fn accept_for(key: &str) -> String {
     STANDARD.encode(sha.finalize())
 }
 
-/// Connects to a `wss://` address, verifying the server with `tls`, and
-/// opens the WebSocket with `protocol`, sending `authorization`.
+/// Connects to a `wss://` address, verifying the server with `tls` (and
+/// presenting its client certificate where there is one), and opens the WebSocket with `protocol`, sending `authorization`.
 pub(crate) fn connect(
     url: &str,
     protocol: &str,
     authorization: &str,
-    tls: &native_tls::TlsConnector,
+    tls: &crate::sync::trust::Tls,
     timeout: Duration,
 ) -> Result<Socket<native_tls::TlsStream<std::net::TcpStream>>> {
     let parsed = url::Url::parse(url)
@@ -162,8 +162,9 @@ pub(crate) fn connect(
     // Reads wait this long for the server before coming back `Idle`.
     tcp.set_read_timeout(Some(timeout))?;
     tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
-    let stream =
-        super::trust::connect(tls, host, port, super::trust::Upgrade::None, tcp).map_err(|e| {
+    let stream = tls
+        .connect(host, port, super::trust::Upgrade::None, tcp)
+        .map_err(|e| {
             anyhow::anyhow!(t!(
                 "sync-websocket-tls-with-failed",
                 host = host,

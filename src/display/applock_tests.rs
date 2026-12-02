@@ -12,6 +12,7 @@ fn locked_store(after: u64) -> Arc<Store> {
     LockSettings {
         passcode: Some(PasscodeHash::new("2468").unwrap()),
         biometrics: false,
+        biometry: None,
         after,
     }
     .save(&store)
@@ -268,4 +269,74 @@ fn a_database_without_its_key_can_be_started_over(cx: &mut TestAppContext) {
         });
     assert!(aside, "the old database is kept, aside");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn biometrics_are_turned_on_for_one_kind(cx: &mut TestAppContext) {
+    use crate::display::biometric::Biometry;
+    let (view, cx) = open(locked_store(60), cx);
+    frame(cx);
+    view.update_in(cx, |this, _, cx| {
+        this.lock.biometry = Some(Biometry::Fingerprint);
+        cx.notify();
+    });
+    act(&view, Action::Lock(LockAction::SetBiometrics(true)), cx);
+    view.read_with(cx, |this, _| {
+        let saved = LockSettings::load(&this.backend.store);
+        assert!(saved.biometrics);
+        assert_eq!(saved.biometry.as_deref(), Some("fingerprint"));
+        assert!(
+            this.lock
+                .settings
+                .allows_biometry(Biometry::Fingerprint.id())
+        );
+    });
+    // Fingerprints removed: the computer's sign-in is found instead, and
+    // stays off until turned on itself.
+    view.update_in(cx, |this, _, cx| {
+        this.lock.biometry = Some(Biometry::System);
+        cx.notify();
+    });
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert!(!this.lock.settings.allows_biometry(Biometry::System.id()));
+    });
+    act(&view, Action::Lock(LockAction::UseBiometrics), cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.lock.locked, "no prompt for a kind not turned on");
+    });
+    act(&view, Action::Lock(LockAction::SetBiometrics(false)), cx);
+    view.read_with(cx, |this, _| {
+        let saved = LockSettings::load(&this.backend.store);
+        assert!(!saved.biometrics && saved.biometry.is_none());
+    });
+}
+
+#[gpui::test]
+fn a_wrong_passcode_is_said_and_nothing_else_while_locked(cx: &mut TestAppContext) {
+    use super::announce_tests::live_regions;
+    let (view, cx) = open(locked_store(60), cx);
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_a11y_activation();
+    // What Picacho does behind the lock isn't said.
+    view.update(cx, |this, cx| {
+        this.notice("Moved 3 messages to Archive", false, cx)
+    });
+    assert!(live_regions(cx).is_empty());
+    assert!(
+        cx.update(|_, cx| cx
+            .try_global::<announce::Announcer>()
+            .is_none_or(announce::Announcer::is_empty)),
+        "nothing kept to say after unlocking"
+    );
+    // A wrong passcode is, at once, where focus stays.
+    type_in(&view, |this| &this.lock.passcode, "1111", cx);
+    act(&view, Action::Lock(LockAction::Unlock), cx);
+    let error = view
+        .read_with(cx, |this, _| this.lock_error().map(str::to_owned))
+        .expect("a wrong passcode's message");
+    assert_eq!(
+        live_regions(cx),
+        vec![(error, "Assertive".to_owned(), true)]
+    );
 }

@@ -202,7 +202,7 @@ pub(crate) fn emails(cert: &X509) -> Vec<String> {
     out
 }
 
-fn name(n: &openssl::x509::X509NameRef) -> String {
+pub(crate) fn name(n: &openssl::x509::X509NameRef) -> String {
     n.entries_by_nid(openssl::nid::Nid::COMMONNAME)
         .next()
         .and_then(|e| e.data().to_string().ok())
@@ -215,7 +215,7 @@ fn fingerprint(cert: &X509) -> String {
         .unwrap_or_default()
 }
 
-fn expires(cert: &X509) -> i64 {
+pub(crate) fn expires(cert: &X509) -> i64 {
     let epoch = openssl::asn1::Asn1Time::from_unix(0).ok();
     epoch
         .and_then(|e| e.diff(cert.not_after()).ok())
@@ -1095,7 +1095,7 @@ fn kind(raw: &[u8]) -> Option<(String, String)> {
 
 /// Loads OpenSSL 3's legacy provider (RC2, triple DES… for old .p12
 /// files), with the default one kept. Whether it is loaded now.
-fn legacy_provider() -> bool {
+pub(crate) fn legacy_provider() -> bool {
     static LOADED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *LOADED.get_or_init(|| {
         // Loading `legacy` explicitly would otherwise drop the implicit

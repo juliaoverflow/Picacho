@@ -207,6 +207,7 @@ impl Render for Recovery {
             .track_focus(&self.focus)
             .on_action(|_: &Quit, _, cx| cx.quit())
             .map(|d| window::window_frame(d, c, window))
+            .map(|d| window::detached_insets(d, window))
             .size_full()
             .flex()
             .flex_col()

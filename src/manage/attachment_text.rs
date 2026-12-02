@@ -1,27 +1,52 @@
 //! The text of a message's attachments, for the local full-text index
 //! (`Store::index_attachments`): text files (plain text, CSV, Markdown,
-//! calendars, contacts, JSON, XML…), HTML, attached emails, PDFs, and
-//! office documents (Word, Excel and PowerPoint's .docx/.xlsx/.pptx, and
-//! OpenDocument's .odt/.ods/.odp). Attachments' names are taken too.
+//! calendars, contacts, JSON, XML…), HTML, Rich Text (`.rtf`), attached
+//! emails, PDFs, office documents (Word, Excel and PowerPoint's
+//! .docx/.xlsx/.pptx and their 97–2003 .doc/.xls/.ppt, and OpenDocument's
+//! .odt/.ods/.odp), and archives (.zip, .tar, .tar.gz/.tgz, .gz and .rar:
+//! the names of the files inside, and the text of those read as above; a
+//! RAR's are only named).
+//! Attachments' names are taken too. With OCR on (`manage::ocr`, which
+//! needs Tesseract), pictures and PDFs that are scans are read as well.
 //!
-//! What can't be read (images, archives, encrypted mail, damaged files)
-//! adds nothing. Text is only for finding the message: words in order,
-//! not laid out as shown.
+//! What can't be read adds nothing beyond its name: encrypted mail (its
+//! text is only ever held in memory, never in the index), encrypted
+//! documents and archive entries, archives inside archives (named, not
+//! opened), 7-Zip archives (whose names are LZMA-compressed), and, without
+//! OCR, pictures.
+//! Damaged files give what can be read of them. Text is only for finding
+//! the message: words in order, not laid out as shown.
+mod archive;
+mod legacy;
+mod pictures;
+mod rtf;
+
+use crate::manage::ocr;
 use crate::sync::mime::{collect_leaves, decode_entities, html_to_text};
+use archive::{Archive, zip_entries, zip_read};
+use legacy::Legacy;
 use mailparse::MailHeaderMap;
 use std::io::Read;
+use std::time::{Duration, Instant};
+
+pub(crate) use rtf::rtf_text;
+
+/// The version of what is read: text read by an earlier one (which read
+/// fewer kinds of file) is read again (`Store::index_attachments`).
+pub const READER: i64 = 1;
 
 /// The most text kept of one message's attachments, and of one attachment.
 const MAX_TEXT: usize = 4 << 20;
 const MAX_PART_TEXT: usize = 1 << 20;
 /// Attachments larger than this (decoded) aren't read.
 const MAX_PART: usize = 25 << 20;
-/// The most a file inside an office document, or a PDF stream, may
-/// inflate to.
+/// The most a file inside an office document or archive, or a PDF stream,
+/// may inflate to.
 const MAX_INFLATED: u64 = 32 << 20;
-/// The most one office document or PDF may inflate to in all, its files
-/// or streams together: a zip's entries can all name the same deflated
-/// data, and a file that yields no text never reaches `MAX_PART_TEXT`.
+/// The most one office document, archive or PDF may inflate to in all, its
+/// files or streams together: a zip's entries can all name the same
+/// deflated data, and a file that yields no text never reaches
+/// `MAX_PART_TEXT`.
 const MAX_DOCUMENT_INFLATED: u64 = 64 << 20;
 /// The most entries of a zip's directory read, and streams of a PDF.
 const MAX_ZIP_ENTRIES: usize = 4096;
@@ -37,6 +62,18 @@ const MAX_DEPTH: usize = 3;
 /// operator: a stream of nothing but `(a)(a)(a)…` would otherwise keep
 /// millions of them.
 const MAX_PENDING: usize = 4096;
+/// What OCR may take of one message's (or one attachment's) reading: how
+/// many pictures, how long in all, and how long one picture.
+const MAX_OCR_PICTURES: usize = 16;
+const OCR_TIME: Duration = Duration::from_secs(120);
+const OCR_PICTURE_TIME: Duration = Duration::from_secs(40);
+/// A PDF with less text than this (letters and digits) for each of its
+/// images that is a page is a scan, read with OCR.
+const SCAN_TEXT_PER_PAGE: usize = 200;
+/// The most one message's attachments may inflate to in all (each office
+/// document, archive and PDF within `MAX_DOCUMENT_INFLATED`): a message of
+/// many small zip bombs would otherwise inflate each.
+const MAX_MESSAGE_INFLATED: u64 = 512 << 20;
 
 /// Whether a part is too large to read: its encoded size, before any of it
 /// is decoded. Decoding never makes a part larger (base64 is a third
@@ -45,38 +82,218 @@ fn too_large(part: &mailparse::ParsedMail) -> bool {
     part.raw_bytes.len() > MAX_PART + MAX_PART / 2
 }
 
+/// Whether some attachments were pictures (or scanned PDFs), and whether
+/// they were read with OCR.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pictures {
+    /// None.
+    #[default]
+    None,
+    /// Some, not read: OCR was off.
+    Unread,
+    /// Some, read with OCR.
+    Read,
+}
+
+/// What was read of a message's attachments.
+#[derive(Debug, Default)]
+pub struct Extracted {
+    pub text: String,
+    pub pictures: Pictures,
+}
+
+/// How reading goes: OCR (if on), what it may still take, and whether
+/// there were pictures.
+struct Reading<'a> {
+    ocr: Option<&'a ocr::Engine>,
+    pictures_left: usize,
+    deadline: Instant,
+    pictures: Pictures,
+    /// What attachments may still inflate to (`MAX_MESSAGE_INFLATED`).
+    inflate: u64,
+    /// Inside an archive: its pictures aren't read, nor noted as unread
+    /// (OCR is for what was sent to be read).
+    in_archive: usize,
+}
+
+impl<'a> Reading<'a> {
+    fn new(ocr: Option<&'a ocr::Engine>) -> Self {
+        Self {
+            ocr,
+            pictures_left: MAX_OCR_PICTURES,
+            deadline: Instant::now() + OCR_TIME,
+            pictures: Pictures::None,
+            inflate: MAX_MESSAGE_INFLATED,
+            in_archive: 0,
+        }
+    }
+    /// Notes a picture to read; whether to read it (OCR on, and within
+    /// what it may take).
+    fn picture(&mut self) -> bool {
+        if self.in_archive > 0 {
+            return false;
+        }
+        match self.ocr {
+            Some(_) => {
+                self.pictures = Pictures::Read;
+                self.pictures_left > 0 && Instant::now() < self.deadline
+            }
+            None => {
+                self.pictures = self.pictures.max(Pictures::Unread);
+                false
+            }
+        }
+    }
+    /// The text in `g`, read with OCR.
+    fn read(&mut self, g: pictures::Gray) -> String {
+        let Some(engine) = self.ocr else {
+            return String::new();
+        };
+        if self.pictures_left == 0 {
+            return String::new();
+        }
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return String::new();
+        }
+        let Some(g) = pictures::for_ocr(g) else {
+            return String::new();
+        };
+        self.pictures_left -= 1;
+        engine
+            .read(&g.pixels, g.width, g.height, left.min(OCR_PICTURE_TIME))
+            .unwrap_or_default()
+    }
+}
+
 /// The text of the attachments in `raw` (a message's source), names
-/// first, one attachment after another.
-pub fn extract(raw: &[u8]) -> String {
+/// first, one attachment after another; pictures and scans read with
+/// `ocr`, where given.
+pub fn extract(raw: &[u8], ocr: Option<&ocr::Engine>) -> Extracted {
     let mut out = String::new();
-    message(raw, 0, false, &mut out);
+    let mut reading = Reading::new(ocr);
+    message(raw, 0, false, &mut out, &mut reading);
     truncate(&mut out, MAX_TEXT);
-    out
+    Extracted {
+        text: out,
+        pictures: reading.pictures,
+    }
 }
 
 /// Whether the text of an attachment of this type and name is read into
 /// the index: what a search of attachments' words can find in it.
+/// Pictures' only with OCR on.
 pub fn readable(mime: &str, name: &str) -> bool {
-    kind(&mime.to_ascii_lowercase(), name) != Kind::None
+    match kind(&mime.to_ascii_lowercase(), name) {
+        Kind::None => false,
+        Kind::Image => ocr::is_on(),
+        _ => true,
+    }
+}
+
+/// Whether an attachment listed as `mime` and `name` may hold what a
+/// reader before `READER` didn't read (a kind it didn't know, or an email
+/// or archive that may hold one), and whether it may be a picture or a
+/// scan: for text read before, which is read again only where it may
+/// change.
+pub fn read_differently(mime: &str, name: &str) -> (bool, bool) {
+    let k = kind(&mime.to_ascii_lowercase(), name);
+    (
+        matches!(
+            k,
+            Kind::Rtf | Kind::Legacy(_) | Kind::Archive(_) | Kind::Email
+        ),
+        matches!(k, Kind::Image | Kind::Pdf),
+    )
 }
 
 /// The text of one attachment, from its decoded `bytes`, as the index
 /// reads it (up to `MAX_PART_TEXT`): for previewing an attachment without
 /// opening it. Empty for what can't be read.
-pub fn part_text(bytes: &[u8], mime: &str, name: &str) -> String {
+pub fn part_text(bytes: &[u8], mime: &str, name: &str, ocr: Option<&ocr::Engine>) -> String {
     if bytes.len() > MAX_PART {
         return String::new();
     }
-    let mut text = match kind(&mime.to_ascii_lowercase(), name) {
-        Kind::Text => decode_text(bytes),
-        Kind::Html => html_to_text(&decode_text(bytes)),
-        Kind::Email => email_text(bytes, 0),
-        Kind::Pdf => pdf_text(bytes),
-        Kind::Office(entries) => office_text(bytes, entries),
-        Kind::None => String::new(),
-    };
+    let mut reading = Reading::new(ocr);
+    let mut text = read_as(
+        bytes,
+        kind(&mime.to_ascii_lowercase(), name),
+        name,
+        0,
+        &mut reading,
+    );
     truncate(&mut text, MAX_PART_TEXT);
     text
+}
+
+/// The text of `bytes`, read as `kind` (named `name`, in an email `depth`
+/// deep).
+fn read_as(bytes: &[u8], as_kind: Kind, name: &str, depth: usize, reading: &mut Reading) -> String {
+    let rtf = |b: &[u8]| rtf::rtf_text(b, MAX_PART_TEXT);
+    match as_kind {
+        Kind::Text => decode_text(bytes),
+        Kind::Html => html_to_text(&decode_text(bytes)),
+        Kind::Email => email_text(bytes, depth, reading),
+        Kind::Pdf => pdf_read(bytes, reading),
+        Kind::Rtf => rtf(bytes),
+        // Named for one kind, written as another: by what it is.
+        Kind::Office(entries) if crate::sync::msg::is_msg(bytes) => {
+            let which = if entries == EXCEL {
+                Legacy::Excel
+            } else if entries == POWERPOINT {
+                Legacy::PowerPoint
+            } else {
+                Legacy::Word
+            };
+            legacy::legacy_text(bytes, which, MAX_PART_TEXT)
+        }
+        Kind::Office(_) if bytes.starts_with(b"{\\rtf") => rtf(bytes),
+        Kind::Office(entries) => office_text(bytes, entries, &mut reading.inflate),
+        Kind::Legacy(_) if bytes.starts_with(b"{\\rtf") => rtf(bytes),
+        Kind::Legacy(which) if bytes.starts_with(b"PK\x03\x04") => office_text(
+            bytes,
+            match which {
+                Legacy::Word => WORD,
+                Legacy::Excel => EXCEL,
+                Legacy::PowerPoint => POWERPOINT,
+            },
+            &mut reading.inflate,
+        ),
+        Kind::Legacy(which) => legacy::legacy_text(bytes, which, MAX_PART_TEXT),
+        Kind::Archive(which) => {
+            if depth >= MAX_DEPTH || reading.inflate == 0 {
+                return String::new();
+            }
+            let budget = MAX_DOCUMENT_INFLATED.min(reading.inflate);
+            reading.in_archive += 1;
+            // Files inside: read as attachments are, a level deeper (an
+            // email in a zip in an email… ends), pictures not read, and
+            // archives only named.
+            let (text, inflated) = archive::archive_text(
+                bytes,
+                which,
+                name,
+                MAX_PART_TEXT,
+                budget,
+                &mut |inner, inner_name| {
+                    read_as(inner, kind("", inner_name), inner_name, depth + 1, reading)
+                },
+            );
+            reading.in_archive -= 1;
+            reading.inflate = reading.inflate.saturating_sub(inflated);
+            text
+        }
+        Kind::Image => {
+            if !reading.picture() {
+                return String::new();
+            }
+            match pictures::decode_picture(bytes) {
+                Some(g) => reading.read(g),
+                None => String::new(),
+            }
+        }
+        Kind::None => String::new(),
+    }
 }
 
 /// Text without its MIME part's charset: UTF-16 or UTF-8 by its byte
@@ -90,24 +307,24 @@ fn decode_text(bytes: &[u8]) -> String {
 
 /// The headers and text of an attached email (`.eml`, or Outlook's
 /// `.msg`) at `depth`, with its own attachments'.
-fn email_text(bytes: &[u8], depth: usize) -> String {
+fn email_text(bytes: &[u8], depth: usize, reading: &mut Reading) -> String {
     let mut inner = String::new();
     if depth >= MAX_DEPTH {
         return inner;
     }
     if crate::sync::msg::is_msg(bytes) {
         if let Ok(eml) = crate::sync::msg::to_eml(bytes) {
-            message(&eml, depth + 1, true, &mut inner);
+            message(&eml, depth + 1, true, &mut inner, reading);
         }
     } else {
-        message(bytes, depth + 1, true, &mut inner);
+        message(bytes, depth + 1, true, &mut inner, reading);
     }
     inner
 }
 
 /// Adds what `raw` holds to `out`: its attachments' text, and, for an
 /// attached email (`whole`), its headers and text as well.
-fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String) {
+fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String, reading: &mut Reading) {
     let Ok(p) = mailparse::parse_mail(raw) else {
         return;
     };
@@ -149,7 +366,7 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String) {
                 && !too_large(part)
                 && let Ok(bytes) = part.get_body_raw()
             {
-                message(&bytes, depth + 1, true, out);
+                message(&bytes, depth + 1, true, out, reading);
             }
             continue;
         }
@@ -160,11 +377,15 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String) {
         if too_large(part) {
             continue;
         }
-        // What it is first, from its type and name: a picture, a video or
-        // an archive has no text read here, and was decoded whole (up to
-        // 25 MB) only to be dropped.
+        // What it is first, from its type and name: a video, or a picture
+        // without OCR, has no text read here, and was decoded whole (up
+        // to 25 MB) only to be dropped.
         let kind = kind(&mime, &name);
         if matches!(kind, Kind::None) || (matches!(kind, Kind::Email) && depth >= MAX_DEPTH) {
+            continue;
+        }
+        if matches!(kind, Kind::Image) && reading.ocr.is_none() {
+            reading.picture();
             continue;
         }
         // Text decoded once, in its charset; its bytes only where that fails.
@@ -178,29 +399,23 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String) {
         {
             continue;
         }
-        let bytes = match decoded_text {
-            Some(_) => Vec::new(),
-            None => {
+        let mut text = match (kind, decoded_text) {
+            (Kind::Text, Some(text)) => text,
+            (Kind::Html, Some(text)) => html_to_text(&text),
+            (kind, _) => {
                 let Ok(bytes) = part.get_body_raw() else {
                     continue;
                 };
                 if bytes.len() > MAX_PART {
                     continue;
                 }
-                bytes
+                match kind {
+                    // Text without a charset: its bytes as UTF-8.
+                    Kind::Text => String::from_utf8_lossy(&bytes).into_owned(),
+                    Kind::Html => html_to_text(&String::from_utf8_lossy(&bytes)),
+                    kind => read_as(&bytes, kind, &name, depth, reading),
+                }
             }
-        };
-        let mut text = match kind {
-            Kind::Text => {
-                decoded_text.unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned())
-            }
-            Kind::Html => html_to_text(
-                &decoded_text.unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned()),
-            ),
-            Kind::Email => email_text(&bytes, depth),
-            Kind::Pdf => pdf_text(&bytes),
-            Kind::Office(entries) => office_text(&bytes, entries),
-            Kind::None => continue,
         };
         truncate(&mut text, MAX_PART_TEXT);
         push(out, &text);
@@ -208,14 +423,20 @@ fn message(raw: &[u8], depth: usize, whole: bool, out: &mut String) {
 }
 
 /// What an attachment is read as.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Text,
     Html,
     Email,
     Pdf,
+    Rtf,
     /// A zipped office document, and which of its files hold its text.
     Office(&'static [&'static str]),
+    /// A 97–2003 office document.
+    Legacy(Legacy),
+    Archive(Archive),
+    /// A picture: read with OCR, where it is on.
+    Image,
     None,
 }
 
@@ -229,29 +450,58 @@ const POWERPOINT: &[&str] = &["ppt/slides/slide"];
 const OPEN_DOCUMENT: &[&str] = &["content.xml"];
 
 fn kind(mime: &str, name: &str) -> Kind {
-    let ext = name
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    match (mime, ext.as_str()) {
-        (_, "html" | "htm") | ("text/html", _) => Kind::Html,
+    let lower = name.to_ascii_lowercase();
+    let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
+    match (mime, ext) {
+        (_, "html" | "htm" | "xhtml") | ("text/html" | "application/xhtml+xml", _) => Kind::Html,
         ("message/rfc822" | "application/vnd.ms-outlook", _) | (_, "eml" | "msg") => Kind::Email,
         ("application/pdf", _) | (_, "pdf") => Kind::Pdf,
-        (_, "docx" | "docm" | "dotx") => Kind::Office(WORD),
-        (_, "xlsx" | "xlsm") => Kind::Office(EXCEL),
-        (_, "pptx" | "pptm") => Kind::Office(POWERPOINT),
-        (_, "odt" | "ods" | "odp" | "ott") => Kind::Office(OPEN_DOCUMENT),
+        ("text/rtf" | "application/rtf" | "text/richtext" | "application/x-rtf", _)
+        | (_, "rtf") => Kind::Rtf,
+        (_, "docx" | "docm" | "dotx" | "dotm") => Kind::Office(WORD),
+        (_, "xlsx" | "xlsm" | "xltx" | "xltm") => Kind::Office(EXCEL),
+        (_, "pptx" | "pptm" | "ppsx" | "ppsm" | "potx" | "potm") => Kind::Office(POWERPOINT),
+        (_, "odt" | "ods" | "odp" | "ott" | "ots" | "otp") => Kind::Office(OPEN_DOCUMENT),
+        (_, "doc" | "dot") | ("application/msword", _) => Kind::Legacy(Legacy::Word),
+        (_, "xls" | "xlt" | "xla") | ("application/vnd.ms-excel", _) => Kind::Legacy(Legacy::Excel),
+        (_, "ppt" | "pps" | "pot") | ("application/vnd.ms-powerpoint", _) => {
+            Kind::Legacy(Legacy::PowerPoint)
+        }
         (m, _) if m.contains("wordprocessingml") => Kind::Office(WORD),
         (m, _) if m.contains("spreadsheetml") => Kind::Office(EXCEL),
         (m, _) if m.contains("presentationml") => Kind::Office(POWERPOINT),
         (m, _) if m.starts_with("application/vnd.oasis.opendocument") => {
             Kind::Office(OPEN_DOCUMENT)
         }
+        // An e-book is a zip of XHTML, whose text is read as a zip's files'.
+        (_, "zip" | "epub")
+        | (
+            "application/zip"
+            | "application/x-zip-compressed"
+            | "application/x-zip"
+            | "application/epub+zip",
+            _,
+        ) => Kind::Archive(Archive::Zip),
+        (_, "tar") | ("application/x-tar" | "application/x-gtar", _) => Kind::Archive(Archive::Tar),
+        (_, "gz" | "tgz")
+        | ("application/gzip" | "application/x-gzip" | "application/x-compressed-tar", _) => {
+            Kind::Archive(Archive::Gzip)
+        }
+        (_, "rar")
+        | ("application/vnd.rar" | "application/x-rar-compressed" | "application/x-rar", _) => {
+            Kind::Archive(Archive::Rar)
+        }
         (
             _,
             "txt" | "text" | "csv" | "tsv" | "md" | "markdown" | "log" | "json" | "xml" | "ics"
             | "vcf" | "yaml" | "yml" | "ini" | "conf" | "srt" | "vtt",
         ) => Kind::Text,
+        (_, "png" | "jpg" | "jpeg" | "jpe" | "jfif" | "gif" | "webp" | "bmp" | "tif" | "tiff")
+        | (
+            "image/png" | "image/jpeg" | "image/pjpeg" | "image/gif" | "image/webp" | "image/bmp"
+            | "image/x-ms-bmp" | "image/tiff",
+            _,
+        ) => Kind::Image,
         (m, _)
             if m.starts_with("text/")
                 || matches!(
@@ -291,10 +541,12 @@ fn truncate(text: &mut String, max: usize) {
 // Office documents: ZIP archives of XML.
 
 /// The text of the XML files named by `entries` (or starting so, ending
-/// in `.xml`) in the ZIP archive `zip`.
-fn office_text(zip: &[u8], entries: &[&str]) -> String {
+/// in `.xml`) in the ZIP archive `zip`. What it inflates is taken from
+/// `inflate`, the message's allowance.
+fn office_text(zip: &[u8], entries: &[&str], inflate: &mut u64) -> String {
     let mut out = String::new();
-    let mut budget = MAX_DOCUMENT_INFLATED;
+    let start = MAX_DOCUMENT_INFLATED.min(*inflate);
+    let mut budget = start;
     // Entries that share their data (a zip bomb's trick) are read once.
     let mut read = std::collections::HashSet::new();
     let mut files = zip_entries(zip);
@@ -321,89 +573,8 @@ fn office_text(zip: &[u8], entries: &[&str]) -> String {
             break;
         }
     }
+    *inflate -= start - budget;
     out
-}
-
-struct ZipEntry {
-    name: String,
-    method: u16,
-    compressed: usize,
-    local: usize,
-}
-
-fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
-}
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
-/// The files a ZIP archive lists in its central directory.
-fn zip_entries(zip: &[u8]) -> Vec<ZipEntry> {
-    let mut out = Vec::new();
-    // The end of central directory record, within the last 64 KiB (its
-    // comment) and 22 bytes.
-    let from = zip.len().saturating_sub(65_557);
-    let Some(end) = (from..zip.len().saturating_sub(21))
-        .rev()
-        .find(|&i| u32_at(zip, i) == Some(0x0605_4b50))
-    else {
-        return out;
-    };
-    let (Some(count), Some(offset)) = (u16_at(zip, end + 10), u32_at(zip, end + 16)) else {
-        return out;
-    };
-    let mut at = offset as usize;
-    for _ in 0..usize::from(count).min(MAX_ZIP_ENTRIES) {
-        if u32_at(zip, at) != Some(0x0201_4b50) {
-            break;
-        }
-        let (Some(method), Some(compressed), Some(n), Some(extra), Some(comment), Some(local)) = (
-            u16_at(zip, at + 10),
-            u32_at(zip, at + 20),
-            u16_at(zip, at + 28),
-            u16_at(zip, at + 30),
-            u16_at(zip, at + 32),
-            u32_at(zip, at + 42),
-        ) else {
-            break;
-        };
-        let Some(name) = zip.get(at + 46..at + 46 + n as usize) else {
-            break;
-        };
-        out.push(ZipEntry {
-            name: String::from_utf8_lossy(name).into_owned(),
-            method,
-            compressed: compressed as usize,
-            local: local as usize,
-        });
-        at += 46 + n as usize + extra as usize + comment as usize;
-    }
-    out
-}
-
-/// A file's contents, stored or deflated (up to `limit` bytes inflated);
-/// None for other methods.
-fn zip_read(zip: &[u8], file: &ZipEntry, limit: u64) -> Option<Vec<u8>> {
-    if u32_at(zip, file.local)? != 0x0403_4b50 {
-        return None;
-    }
-    let n = u16_at(zip, file.local + 26)? as usize;
-    let extra = u16_at(zip, file.local + 28)? as usize;
-    let start = file.local + 30 + n + extra;
-    let data = zip.get(start..start.checked_add(file.compressed)?)?;
-    match file.method {
-        0 => Some(data.to_vec()),
-        8 => {
-            let mut out = Vec::new();
-            flate2::read::DeflateDecoder::new(data)
-                .take(limit)
-                .read_to_end(&mut out)
-                .ok()?;
-            Some(out)
-        }
-        _ => None,
-    }
 }
 
 /// The text of an office document's XML: what is between its tags, with
@@ -442,11 +613,29 @@ fn xml_text(xml: &str) -> String {
 
 // PDFs.
 
+/// A PDF's text, and with OCR (`reading`), that of the pages of a scan: a
+/// PDF with little text for its images that are pages.
+fn pdf_read(pdf: &[u8], reading: &mut Reading) -> String {
+    let mut text = pdf_text(pdf, &mut reading.inflate);
+    let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
+    let pages = pictures::pdf_page_images(pdf);
+    if pages == 0 || letters >= SCAN_TEXT_PER_PAGE.saturating_mul(pages) || !reading.picture() {
+        return text;
+    }
+    pictures::pdf_pictures(pdf, MAX_OCR_PICTURES, |page| {
+        let read = reading.read(page);
+        push(&mut text, &read);
+        text.len() < MAX_PART_TEXT && reading.picture()
+    });
+    text
+}
+
 /// The text a PDF shows, as far as can be read without laying it out:
 /// the strings its pages' content streams draw, decoded by the fonts'
-/// ToUnicode maps where there are any, as Latin-1 otherwise.
-fn pdf_text(pdf: &[u8]) -> String {
-    let streams = pdf_streams(pdf);
+/// ToUnicode maps where there are any, as Latin-1 otherwise. What it
+/// inflates is taken from `inflate`, the message's allowance.
+fn pdf_text(pdf: &[u8], inflate: &mut u64) -> String {
+    let streams = pdf_streams(pdf, inflate);
     let mut map = CMap::default();
     for s in &streams {
         if find(s, b"begincmap").is_some() {
@@ -467,47 +656,106 @@ fn pdf_text(pdf: &[u8]) -> String {
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
+    memchr::memmem::find(hay, needle)
+}
+
+/// A PDF's streams as they are in the file: each one's dictionary (from
+/// its object's start) and its data, not decoded.
+struct RawStreams<'a> {
+    pdf: &'a [u8],
+    at: usize,
+    count: usize,
+}
+
+impl<'a> RawStreams<'a> {
+    fn new(pdf: &'a [u8]) -> Self {
+        Self {
+            pdf,
+            at: 0,
+            count: 0,
+        }
+    }
+}
+
+impl<'a> Iterator for RawStreams<'a> {
+    type Item = (&'a [u8], &'a [u8]);
+    fn next(&mut self) -> Option<Self::Item> {
+        let pdf = self.pdf;
+        while self.count < MAX_PDF_STREAMS {
+            let start_kw = self.at + find(pdf.get(self.at..)?, b"stream")?;
+            self.at = start_kw + 6;
+            // "endstream" contains "stream".
+            if start_kw >= 3 && &pdf[start_kw - 3..start_kw] == b"end" {
+                continue;
+            }
+            let mut data_start = self.at;
+            if pdf.get(data_start) == Some(&b'\r') {
+                data_start += 1;
+            }
+            if pdf.get(data_start) == Some(&b'\n') {
+                data_start += 1;
+            } else if data_start == self.at {
+                // Not the keyword (it's followed by an end of line).
+                continue;
+            }
+            // The stream's dictionary: back to its object's start.
+            let dict_from = start_kw.saturating_sub(2048);
+            let head = &pdf[dict_from..start_kw];
+            let head = match head.windows(3).rposition(|w| w == b"obj") {
+                Some(o) => &head[o..],
+                None => head,
+            };
+            // Its length where the dictionary says it directly and
+            // `endstream` follows there (data may hold "endstream"
+            // itself); else up to the next `endstream`.
+            let stated = stated_length(head).and_then(|len| {
+                let end = data_start.checked_add(len)?;
+                let after = pdf.get(end..)?;
+                let skip = after
+                    .iter()
+                    .take(4)
+                    .take_while(|b| b.is_ascii_whitespace())
+                    .count();
+                after[skip..].starts_with(b"endstream").then_some(len)
+            });
+            let len = match stated {
+                Some(len) => len,
+                None => find(&pdf[data_start..], b"endstream")?,
+            };
+            let data = &pdf[data_start..data_start + len];
+            self.at = data_start + len;
+            self.count += 1;
+            return Some((head, data));
+        }
+        None
+    }
+}
+
+/// A stream dictionary's `/Length`, where it's a number (not a reference).
+fn stated_length(head: &[u8]) -> Option<usize> {
+    let at = find(head, b"/Length")? + 7;
+    let rest = &head[at..];
+    let text = std::str::from_utf8(&rest[..rest.len().min(32)]).ok()?;
+    let mut words = text.split(|c: char| c.is_whitespace() || c == '/' || c == '>');
+    let n = words.find(|w| !w.is_empty())?;
+    // `12 0 R`: a reference.
+    let rest: Vec<&str> = words.filter(|w| !w.is_empty()).take(2).collect();
+    if rest.len() == 2 && rest[0].chars().all(|c| c.is_ascii_digit()) && rest[1] == "R" {
+        return None;
+    }
+    n.parse().ok()
 }
 
 /// The PDF's streams, inflated where they're FlateDecode; images and
 /// streams in other encodings are left out.
-fn pdf_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
+fn pdf_streams(pdf: &[u8], inflate: &mut u64) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    let mut at = 0;
     let mut total = 0u64;
-    while out.len() < MAX_PDF_STREAMS
-        && total < MAX_DOCUMENT_INFLATED
-        && let Some(i) = find(&pdf[at..], b"stream")
-    {
-        let start_kw = at + i;
-        at = start_kw + 6;
-        // "endstream" contains "stream".
-        if start_kw >= 3 && &pdf[start_kw - 3..start_kw] == b"end" {
-            continue;
-        }
-        let mut data_start = at;
-        if pdf.get(data_start) == Some(&b'\r') {
-            data_start += 1;
-        }
-        if pdf.get(data_start) == Some(&b'\n') {
-            data_start += 1;
-        } else if data_start == at {
-            // Not the keyword (it's followed by an end of line).
-            continue;
-        }
-        let Some(len) = find(&pdf[data_start..], b"endstream") else {
+    let allowed = MAX_DOCUMENT_INFLATED.min(*inflate);
+    for (head, data) in RawStreams::new(pdf) {
+        if total >= allowed {
             break;
-        };
-        let data = &pdf[data_start..data_start + len];
-        at = data_start + len + 9;
-        // The stream's dictionary: back to its object's start.
-        let dict_from = start_kw.saturating_sub(2048);
-        let head = &pdf[dict_from..start_kw];
-        let head = match head.windows(3).rposition(|w| w == b"obj") {
-            Some(o) => &head[o..],
-            None => head,
-        };
+        }
         if find(head, b"/Image").is_some() || find(head, b"/FontFile").is_some() {
             continue;
         }
@@ -527,7 +775,7 @@ fn pdf_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
         let bytes = if flate {
             let mut inflated = Vec::new();
             let read = flate2::read::ZlibDecoder::new(data)
-                .take(MAX_INFLATED.min(MAX_DOCUMENT_INFLATED - total))
+                .take(MAX_INFLATED.min(allowed - total))
                 .read_to_end(&mut inflated);
             // A damaged stream often still gives most of its text.
             if read.is_err() && inflated.is_empty() {
@@ -535,12 +783,13 @@ fn pdf_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
             }
             inflated
         } else {
-            let left = (MAX_DOCUMENT_INFLATED - total).min(MAX_INFLATED) as usize;
+            let left = (allowed - total).min(MAX_INFLATED) as usize;
             data[..data.len().min(left)].to_vec()
         };
         total += bytes.len() as u64;
         out.push(bytes);
     }
+    *inflate = inflate.saturating_sub(total);
     out
 }
 
@@ -943,7 +1192,7 @@ fn literal(s: &[u8], mut i: usize) -> (Vec<u8>, usize) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
 
@@ -1004,7 +1253,7 @@ mod tests {
 
     #[test]
     fn text_and_html_attachments() {
-        let text = extract(&with_attachment(
+        let text = text_of(&with_attachment(
             "notes.txt",
             "text/plain",
             b"Quarterly figures attached",
@@ -1017,7 +1266,7 @@ mod tests {
             !text.contains("See attached"),
             "the message's own text is indexed apart"
         );
-        let html = extract(&with_attachment(
+        let html = text_of(&with_attachment(
             "page.html",
             "text/html",
             b"<p>Hello <b>world</b></p>",
@@ -1034,7 +1283,7 @@ mod tests {
                 "<w:document><w:body><w:p><w:r><w:t>Tender &amp; bid</w:t></w:r></w:p><w:p><w:r><w:t>Deadline</w:t></w:r></w:p></w:body></w:document>",
             ),
         ]);
-        let text = extract(&with_attachment(
+        let text = text_of(&with_attachment(
             "bid.docx",
             "application/octet-stream",
             &docx,
@@ -1050,7 +1299,7 @@ mod tests {
                 "<p:sld><a:p><a:t>Two</a:t></a:p></p:sld>",
             ),
         ]);
-        let text = extract(&with_attachment(
+        let text = text_of(&with_attachment(
             "deck.pptx",
             "application/octet-stream",
             &pptx,
@@ -1061,7 +1310,7 @@ mod tests {
             "<office:text><text:p>Minutes of the meeting</text:p></office:text>",
         )]);
         assert!(
-            extract(&with_attachment(
+            text_of(&with_attachment(
                 "m.odt",
                 "application/vnd.oasis.opendocument.text",
                 &odt
@@ -1082,7 +1331,7 @@ mod tests {
         pdf.extend(b" /Filter /FlateDecode >>\nstream\n");
         pdf.extend(&stream);
         pdf.extend(b"\nendstream\nendobj\n%%EOF\n");
-        let text = extract(&with_attachment("invoice.pdf", "application/pdf", &pdf));
+        let text = text_of(&with_attachment("invoice.pdf", "application/pdf", &pdf));
         assert!(text.contains("Invoice number\nTotal due"), "{text}");
         // Codes mapped by a font's ToUnicode map.
         let mut map = CMap::default();
@@ -1100,12 +1349,12 @@ mod tests {
     #[test]
     fn attached_emails_and_unreadable_files() {
         let inner = b"From: b@example.com\r\nSubject: Original plan\r\n\r\nMeet at noon.";
-        let text = extract(&with_attachment("fwd.eml", "message/rfc822", inner));
+        let text = text_of(&with_attachment("fwd.eml", "message/rfc822", inner));
         assert!(
             text.contains("Original plan") && text.contains("Meet at noon"),
             "{text}"
         );
-        let image = extract(&with_attachment(
+        let image = text_of(&with_attachment(
             "photo.jpg",
             "image/jpeg",
             &[0xFF, 0xD8, 0xFF, 0xE0],
@@ -1119,9 +1368,10 @@ mod tests {
     fn one_attachments_text_for_previews() {
         assert!(readable("application/pdf", "a.bin") && readable("", "notes.TXT"));
         assert!(readable("application/octet-stream", "bid.docx"));
-        assert!(!readable("image/jpeg", "photo.jpg") && !readable("application/zip", "a.zip"));
+        assert!(!readable("image/jpeg", "photo.jpg") && !readable("video/mp4", "a.mp4"));
+        assert!(readable("application/zip", "a.zip") && readable("", "notes.RTF"));
         assert_eq!(
-            part_text(b"Quarterly figures", "text/plain", "n.txt"),
+            part_text(b"Quarterly figures", "text/plain", "n.txt", None),
             "Quarterly figures"
         );
         // UTF-16 with its byte order mark.
@@ -1129,20 +1379,20 @@ mod tests {
             .into_iter()
             .chain("Résumé".encode_utf16().flat_map(u16::to_le_bytes))
             .collect();
-        assert_eq!(part_text(&utf16, "text/plain", "cv.txt"), "Résumé");
+        assert_eq!(part_text(&utf16, "text/plain", "cv.txt", None), "Résumé");
         assert_eq!(
-            part_text(b"<p>Hello <b>world</b></p>", "text/html", "p.html").trim(),
+            part_text(b"<p>Hello <b>world</b></p>", "text/html", "p.html", None).trim(),
             "Hello world"
         );
         let docx = zip(&[("word/document.xml", "<w:p><w:t>Tender</w:t></w:p>")]);
-        assert!(part_text(&docx, "", "bid.docx").contains("Tender"));
+        assert!(part_text(&docx, "", "bid.docx", None).contains("Tender"));
         let eml = b"From: b@example.com\r\nSubject: Original plan\r\n\r\nMeet at noon.";
-        let text = part_text(eml, "message/rfc822", "fwd.eml");
+        let text = part_text(eml, "message/rfc822", "fwd.eml", None);
         assert!(
             text.contains("Original plan") && text.contains("Meet at noon"),
             "{text}"
         );
-        assert!(part_text(&[0xFF, 0xD8, 0xFF], "image/jpeg", "photo.jpg").is_empty());
+        assert!(part_text(&[0xFF, 0xD8, 0xFF], "image/jpeg", "photo.jpg", None).is_empty());
     }
 
     /// A ToUnicode map's ranges name at most `MAX_CMAP_ENTRIES` codes in
@@ -1219,11 +1469,264 @@ mod tests {
         z.extend(0u16.to_le_bytes());
         let started = std::time::Instant::now();
         assert_eq!(zip_entries(&z).len(), count as usize);
-        let _ = office_text(&z, POWERPOINT);
+        let _ = office_text(&z, POWERPOINT, &mut u64::MAX.clone());
         assert!(
             started.elapsed() < std::time::Duration::from_secs(5),
             "{:?}",
             started.elapsed()
         );
+    }
+
+    fn text_of(raw: &[u8]) -> String {
+        extract(raw, None).text
+    }
+
+    /// `word` drawn black on white in the system's sans-serif, 1000×300 in
+    /// grayscale: None where the system has no fonts.
+    pub(crate) fn text_picture(word: &str) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h) = (1000u32, 300u32);
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        if db.is_empty() {
+            return None;
+        }
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="white"/><text x="60" y="190" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="120" fill="black">{word}</text></svg>"#
+        );
+        let opt = resvg::usvg::Options {
+            fontdb: std::sync::Arc::new(db),
+            ..Default::default()
+        };
+        let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::default(),
+            &mut pixmap.as_mut(),
+        );
+        let pixels = pixmap
+            .pixels()
+            .iter()
+            .map(|p| {
+                let c = p.demultiply();
+                ((u32::from(c.red()) * 299
+                    + u32::from(c.green()) * 587
+                    + u32::from(c.blue()) * 114)
+                    / 1000) as u8
+            })
+            .collect();
+        Some((w, h, pixels))
+    }
+
+    /// A PDF of one page that is an image (`pixels`, grayscale, deflated),
+    /// with `text` drawn too where given.
+    fn scanned_pdf(w: u32, h: u32, pixels: &[u8], text: Option<&str>) -> Vec<u8> {
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(pixels).unwrap();
+        let data = z.finish().unwrap();
+        let mut pdf = b"%PDF-1.4\n5 0 obj\n".to_vec();
+        pdf.extend(
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
+                data.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend(&data);
+        pdf.extend(b"\nendstream\nendobj\n");
+        if let Some(text) = text {
+            let content = format!("BT /F1 12 Tf 72 712 Td ({text}) Tj ET");
+            pdf.extend(
+                format!(
+                    "6 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n",
+                    content.len()
+                )
+                .as_bytes(),
+            );
+        }
+        pdf.extend(b"%%EOF\n");
+        pdf
+    }
+
+    #[test]
+    fn rtf_and_legacy_office_attachments() {
+        let rtf = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\f0 Lease \b agreement\b0\par Signed}";
+        let text = text_of(&with_attachment("lease.rtf", "application/rtf", rtf));
+        assert!(
+            text.contains("lease.rtf\nLease agreement\nSigned"),
+            "{text}"
+        );
+        // As text/rtf, not read as plain text with its control words.
+        let text = text_of(&with_attachment("x", "text/rtf", rtf));
+        assert!(
+            text.contains("Lease agreement") && !text.contains("fonttbl"),
+            "{text}"
+        );
+        // A .doc that is RTF inside (Word saves those), and a .doc that is
+        // a .docx.
+        assert!(part_text(rtf, "application/msword", "old.doc", None).contains("Lease agreement"));
+        let docx = zip(&[("word/document.xml", "<w:p><w:t>Tender</w:t></w:p>")]);
+        assert_eq!(part_text(&docx, "", "renamed.doc", None), "Tender");
+        // A real 97-2003 workbook.
+        let mut book = Vec::new();
+        for (kind, data) in [
+            (0x0809u16, vec![0x00, 0x06, 0x05, 0x00]),
+            (0x00FC, {
+                let mut d = vec![1, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0];
+                d.extend(b"Ledger");
+                d
+            }),
+        ] {
+            book.extend(kind.to_le_bytes());
+            book.extend((data.len() as u16).to_le_bytes());
+            book.extend(data);
+        }
+        let mut b = crate::sync::msg::tests::CfbfBuilder::new();
+        b.add_stream(0, "Workbook", book);
+        let xls = b.build();
+        let text = text_of(&with_attachment("q.xls", "application/vnd.ms-excel", &xls));
+        assert!(text.contains("q.xls\nLedger"), "{text}");
+        assert!(readable("application/vnd.ms-powerpoint", "a.bin") && readable("", "OLD.DOC"));
+    }
+
+    #[test]
+    fn archives_name_their_files_and_read_them() {
+        let inner = zip(&[("deep.txt", "never read")]);
+        let z = zip(&[
+            ("reports/", ""),
+            ("reports/Q3 summary.txt", "Revenue grew"),
+            ("__MACOSX/._x", "junk"),
+            ("scan.jpg", "not read"),
+            ("slides.docx", "not a zip"),
+        ]);
+        let text = text_of(&with_attachment("files.zip", "application/zip", &z));
+        assert!(
+            text.starts_with(
+                "files.zip\nreports/Q3 summary.txt\nscan.jpg\nslides.docx\nRevenue grew"
+            ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("junk") && !text.contains("not read"),
+            "{text}"
+        );
+        // A zip in the zip, stored as it is: named, not opened.
+        let outer = {
+            let mut out = Vec::new();
+            let mut central = Vec::new();
+            for (name, data, method) in [
+                ("note.txt", b"outer note".to_vec(), 0u16),
+                ("nested.zip", inner.clone(), 0u16),
+            ] {
+                let local = out.len() as u32;
+                out.extend(0x0403_4b50u32.to_le_bytes());
+                out.extend([20, 0, 0, 0]);
+                out.extend(method.to_le_bytes());
+                out.extend([0u8; 8]);
+                out.extend((data.len() as u32).to_le_bytes());
+                out.extend((data.len() as u32).to_le_bytes());
+                out.extend((name.len() as u16).to_le_bytes());
+                out.extend(0u16.to_le_bytes());
+                out.extend(name.as_bytes());
+                out.extend(&data);
+                central.extend(0x0201_4b50u32.to_le_bytes());
+                central.extend([20, 0, 20, 0, 0, 0]);
+                central.extend(method.to_le_bytes());
+                central.extend([0u8; 8]);
+                central.extend((data.len() as u32).to_le_bytes());
+                central.extend((data.len() as u32).to_le_bytes());
+                central.extend((name.len() as u16).to_le_bytes());
+                central.extend([0u8; 12]);
+                central.extend(local.to_le_bytes());
+                central.extend(name.as_bytes());
+            }
+            let offset = out.len() as u32;
+            out.extend(&central);
+            out.extend(0x0605_4b50u32.to_le_bytes());
+            out.extend([0, 0, 0, 0, 2, 0, 2, 0]);
+            out.extend((central.len() as u32).to_le_bytes());
+            out.extend(offset.to_le_bytes());
+            out.extend(0u16.to_le_bytes());
+            out
+        };
+        let text = part_text(&outer, "", "outer.zip", None);
+        assert_eq!(text, "note.txt\nnested.zip\nouter note");
+        assert!(read_differently("application/zip", "a.zip").0);
+        assert!(!read_differently("application/pdf", "a.pdf").0);
+    }
+
+    /// Pictures and scans are noted, unread, without OCR; text PDFs and
+    /// small pictures aren't scans.
+    #[test]
+    fn pictures_are_noted_without_ocr() {
+        let raw = with_attachment("photo.jpg", "image/jpeg", &[0xFF, 0xD8, 0xFF, 0xE0]);
+        let e = extract(&raw, None);
+        assert_eq!(
+            (e.text.as_str(), e.pictures),
+            ("photo.jpg", Pictures::Unread)
+        );
+        let pixels = vec![200u8; 1000 * 300];
+        let scan = scanned_pdf(1000, 300, &pixels, None);
+        let e = extract(&with_attachment("scan.pdf", "application/pdf", &scan), None);
+        assert_eq!(e.pictures, Pictures::Unread);
+        let words = "Invoice ".repeat(60);
+        let text_pdf = scanned_pdf(1000, 300, &pixels, Some(&words));
+        let e = extract(
+            &with_attachment("doc.pdf", "application/pdf", &text_pdf),
+            None,
+        );
+        assert_eq!(e.pictures, Pictures::None);
+        assert!(e.text.contains("Invoice Invoice"), "{}", e.text);
+        let e = extract(&with_attachment("notes.txt", "text/plain", b"x"), None);
+        assert_eq!(e.pictures, Pictures::None);
+        assert_eq!(read_differently("image/png", "a.png"), (false, true));
+    }
+
+    /// With Tesseract installed (skipped where it isn't), a picture and a
+    /// scanned PDF are read.
+    #[test]
+    fn pictures_and_scans_are_read_with_ocr() {
+        let (Some(engine), Some((w, h, pixels))) = (ocr::engine(), text_picture("INVOICE 4711"))
+        else {
+            return;
+        };
+        let mut png = Vec::new();
+        image::GrayImage::from_raw(w, h, pixels.clone())
+            .unwrap()
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let e = extract(
+            &with_attachment("receipt.png", "image/png", &png),
+            Some(engine),
+        );
+        assert_eq!(e.pictures, Pictures::Read);
+        assert!(e.text.contains("4711"), "{:?}", e.text);
+        let scan = scanned_pdf(w, h, &pixels, None);
+        let text = part_text(&scan, "application/pdf", "scan.pdf", Some(engine));
+        assert!(text.contains("4711"), "{text:?}");
+    }
+
+    /// Many small zip bombs in one message inflate `MAX_MESSAGE_INFLATED`
+    /// in all, not each its own allowance.
+    #[test]
+    fn a_message_of_many_bombs_is_bounded() {
+        let filler = "<a/>".repeat(4 << 20);
+        let bomb = zip(&[("word/document.xml", &filler)]);
+        let mut raw = String::from(
+            "From: a@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
+        );
+        let encoded = base64(&bomb);
+        for i in 0..64 {
+            raw.push_str(&format!(
+                "--b\r\nContent-Type: application/octet-stream; name=\"b{i}.docx\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n"
+            ));
+        }
+        raw.push_str("--b--\r\n");
+        let mut reading = Reading::new(None);
+        let mut out = String::new();
+        message(raw.as_bytes(), 0, false, &mut out, &mut reading);
+        assert!(reading.inflate < MAX_MESSAGE_INFLATED);
+        // 64 × 16 MB asked for; 512 MB allowed.
+        assert_eq!(reading.inflate, 0);
     }
 }

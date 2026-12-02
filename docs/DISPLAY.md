@@ -154,33 +154,81 @@ borders and rules lighten, saturated brand surfaces and the light text on
 them are kept slightly dimmed, text on a surface that stays light keeps its
 dark color, and images, SVG images included, are untouched.
 
-Screen readers see the email as a Document named "Message" (`html/view.rs`).
-It holds a group with one text node per paragraph of the email, with images
-given by their alt text and hidden content left out
-(`EmailDocument::accessible_text`). After that comes a list, "Links in this
-message", with up to 200 links. Each is named by its text, or by its address
-when it has none, and is described by its address. Activating one
-(AccessKit's Click) opens it the same way a click on the painted link does,
-including the link warnings. None of these nodes are drawn. They are zero-size
-boxes at the email's top left, so a screen reader's highlight shows there.
+Screen readers see the email as a Document named "Message" (`html/view.rs`),
+holding the email's structure (`html/accessible.rs`), built on the email's
+thread only while a screen reader listens (`Command::Accessible`):
+- Headings (`h1`–`h6`, or `role="heading"` with its `aria-level`), named by
+  their text and holding it. Paragraphs, list items, description terms and
+  definitions, captions and cells hold their text directly; other blocks
+  (`div`s, layout cells) hold it in paragraphs of their own. A block's text
+  is split into runs around its links and images, and at its line breaks;
+  whitespace collapses, and a word split by markup (`foo<b>bar</b>`) stays
+  one. `<pre>` keeps its lines.
+- Links where they are in the text, named by their text with the alt text
+  of images in them (or their `aria-label`, title, or address), described by
+  their address (cut at 2 KB). Activating one (AccessKit's Click) opens it
+  the same way a click on the painted link does, link warnings included; a
+  `#` link scrolls to its target. A link laid out as a block (an email's
+  button) is a paragraph of its own.
+- Images named by their alt text (or `aria-label`), blocked remote images
+  shown as their alt text included; SVGs by their label or title. Images
+  without one (decorative, tracking pixels) are left out.
+- Lists (`ul`, `ol`, `menu`, `role="list"`) of items, each with its position
+  and the list's size; description lists; block quotes; rules (`hr`) as
+  separators.
+- Tables that hold data, as browsers decide (an ARIA role, a caption, row
+  or column groups, header cells, `headers`/`scope`, or a bordered table of
+  2×2 or more without a table inside), as rows and cells with their row,
+  column and spans, header cells heading their column or row (`scope`, else
+  by where they are). Tables for layout, which nearly every template is made
+  of, are only their content.
+- Hidden content is left out: scripts and styles, `display: none`,
+  `visibility: hidden`, `aria-hidden="true"`, and boxes clipped to nothing
+  (preheaders' `max-height: 0; overflow: hidden`).
+
+Each node has the box where it is painted: an element's border box, an
+inline link's lines together, a text run its block of lines (row boxes are
+their cells'). The boxes are from the email's top left, and the Document is
+moved to where the email is in the window (an AccessKit transform), so a
+scroll changes only that and the nodes, built once, are reused. A reader
+moving to a node outside the window (AccessKit's ScrollIntoView) scrolls the
+email to it. The structure is built again when a layout changes (a
+narrower window, the text zoom, images arriving), and its boxes measured
+again on a restyle; only what changed is sent. An email is cut at 3,000
+nodes or 512 KB of text, and then ends with a note saying so; labels are cut
+at 1,000 bytes.
+
+The nested nodes need gpui-pre's patch 0003 (`push_child_of`), whose test
+windows can also act as a screen reader: `html/tests.rs`'
+`screen_readers_read_the_emails_structure_and_follow_its_links` reads the
+tree and activates its nodes.
 
 Testing with a screen reader needs a real one. For every reader below, open
-an HTML newsletter with several paragraphs and links, then move focus into
-the reader. Tab until the email itself has focus.
+an HTML newsletter with headings, paragraphs, a list and links (and an
+order confirmation with a table of items), then move focus into the reader.
+Tab until the email itself has focus.
 - VoiceOver (macOS, ⌘F5): press VO-Shift-↓ on "Message, document" to enter
-  it. VO-→ should read the email one paragraph at a time, then the "Links in
-  this message" list. VO-Space on a link should open it in the browser, or
-  show the link warning. The Rotor (VO-U) → Links should list the same links.
-- NVDA (Windows): in browse mode, ↓ should read the paragraphs in order and
-  K should jump between the links. Enter on a link should open it. NVDA+F7
-  should list the links.
+  it. VO-→ should read the email in order, a run of text, link or image at
+  a time, its headings as headings and its list items as "1 of 3". The
+  VoiceOver cursor should outline each where it is shown, and the reader
+  should scroll to one below the window. VO-Space on a link should open it
+  in the browser, or show the link warning. The Rotor (VO-U) → Headings and
+  Links should list them; VO-Cmd-H should jump between headings.
+- NVDA (Windows): in browse mode, ↓ should read the email in order, H jump
+  between headings, L between lists, K between links and T to the table of
+  items, where Ctrl-Alt-arrows move between its cells, reading their
+  headers. Enter on a link should open it. NVDA+F7 should list the links
+  and headings.
 - Orca (GNOME, Super-Alt-S): Flat Review (KP-7/8/9) or Tab into the email
-  should read the paragraphs. In Orca's Find or Where Am I, each link should
-  be announced as a link with its address. Enter or KP-/ (activate) should
+  should read it. H and K (structural navigation) should move between
+  headings and links. In Orca's Find or Where Am I, each link should be
+  announced as a link with its address. Enter or KP-/ (activate) should
   open it.
 
 Accessibility Inspector (macOS), Accessibility Insights (Windows) or Accerciser
-(Linux) should show the Document → Group (static texts) and List (links) tree.
+(Linux) should show the Document holding headings, paragraphs of texts and
+links, lists of items and tables of rows and cells, each framing its part of
+the email.
 
 The "to …" line under the sender opens the message's details: addresses,
 mailed-by (the SPF envelope domain), signed-by (DKIM domains), transport
@@ -250,10 +298,46 @@ underlined as the text field's decorations, which follow edits until the
 next check; its right-click menu adds the spellings. A message can be
 checked in one chosen language (`Draft::spell_language`), whose checker is
 made on first use off the main thread; until then nothing is underlined.
-Copying puts HTML on the system clipboard (arboard),
-the draft's pictures in it as `data:`. Files can be dropped on the editor;
+Copying puts HTML on the system clipboard, with its text (arboard on
+computers; `android::copy_html_to_system`, `ClipData.newHtmlText`, on
+Android, where GPUI's own clipboard gets the text too; on iOS
+`rich_clipboard_ios.rs`: `public.html`, `com.apple.webarchive` and
+plain text in one pasteboard item, type-checked alone by
+`scripts/check-ios-rich-clipboard.sh`), the draft's pictures in it as
+`data:` while they fit each platform's budget (`SHARED_PICTURES_MAX`,
+`SHARED_HTML_MAX`: Android's clipboard hands about a megabyte between
+apps). What doesn't fit goes without its pictures, else as plain text
+(`RichEditor::share`). Files can be dropped on the editor;
 pictures dropped on formatted text go in it. Drafts save on their own
 after a pause, off the main thread, and at once on ⌘S, close and quit.
+
+Screen readers see the formatted editor as a multiline text field named by
+its placeholder, holding the draft's text (`rich_editor/a11y.rs`): each row
+as laid out is an AccessKit text run, with its box and each character's
+place and width, so a reader's line commands, its highlight and magnifiers
+follow what is painted; a block's last run ends with a line break, so
+blocks read as paragraphs (a line break inside a block ends its run too).
+Characters are grapheme clusters, as the caret moves; a picture is one
+character, its alt text (U+FFFC without one); word starts are where the
+editor's word moves stop. The caret and selection are the field's text
+selection; at the end of a paragraph the caret is on its line break, as
+AccessKit asks. Readers and voice control can move the caret or select
+(SetTextSelection), type over the selection (ReplaceSelectedText) and
+replace the whole text (SetValue), each undone as one step, with control
+characters and U+FFFC taken out and at most 256 KB at once; an editor that
+can't be edited is read-only and takes neither edit. ScrollIntoView on a
+run scrolls its row into view. A row longer than 255 characters is several
+runs on one line (AccessKit's word starts are bytes), a cluster longer than
+255 bytes several characters. At most 1 MB of text and 20,000 rows are
+read, so a huge paste can't swell every frame's tree; the caret past that
+reads at the end. Runs are made again only when the editor is laid out
+again (a block's characters only when it changed), the nodes only when the
+runs or where they're painted change, and nothing at all while no
+assistive technology is listening; what was made is let go when it stops.
+To check it: with VoiceOver, VO-Shift-↓ into the field, then ↑/↓ read rows
+and VO-← / VO-→ characters, Shift-arrows select and are announced; NVDA and
+Orca read the line, word and character under the caret as it moves, and
+Accerciser or Accessibility Insights show the runs under the text field.
 
 Sending checks recipients, then optionally asks about a missing subject,
 an attachment the text mentions, recipients outside the organization, or a

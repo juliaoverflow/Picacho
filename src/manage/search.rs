@@ -4,6 +4,14 @@
 //! - `from:ana` — the sender's name or address.
 //! - `reply-to:list@example.com` — where replies go (`replyto:` too).
 //! - `to:` (To or Cc), `cc:`, `subject:`.
+//! - `bcc:` — blind-copied recipients, which only the sender's own copy
+//!   (Sent, Drafts) still names.
+//! - `body:invoice` — words in the message's text, not its subject or
+//!   people: looked up in the local full-text index's text (its preview
+//!   where the text isn't here), or asked of the server.
+//! - `filename:pdf` — an attachment whose file name has it, or whose type
+//!   is it (`application/pdf`; `attachment:` too). Known once a message is
+//!   downloaded; a server is asked for the rest.
 //! - `is:unread`, `is:read`, `is:starred`, `is:unstarred`.
 //! - `has:attachment`.
 //! - `is:signed` — signed (S/MIME or OpenPGP: multipart/signed, or S/MIME's
@@ -75,7 +83,13 @@ enum Field {
     ReplyTo,
     To,
     Cc,
+    /// Blind-copied recipients (only the sender's own copy names them).
+    Bcc,
     Subject,
+    /// The message's text: not its subject, people or attachments.
+    Body,
+    /// An attachment's file name (or its type, `pdf` for application/pdf).
+    Filename,
     /// A label (IMAP keyword or Gmail label) on it.
     Label,
     Unread,
@@ -134,11 +148,29 @@ impl Field {
                 Self::Category | Self::Verified | Self::Folder | Self::Account
             )
     }
-    /// Whether a message listed from a server tells whether it matches:
-    /// not its text (only the preview is here), nor a signature no server
-    /// said anything about.
+    /// Whether a message listed from a server may tell whether it matches:
+    /// not its words (only the preview is here), nor a signature no server
+    /// said anything about. Its text and files' names, only where they came
+    /// with it (`told`).
     fn checkable(&self) -> bool {
         !matches!(self, Self::Any | Self::Signed)
+    }
+    /// Whether `m` itself tells whether it matches: its text (`body:`) and
+    /// its files' names (`filename:`) only once it was read beyond its
+    /// headers, as a listing doesn't have them.
+    fn told(&self, m: &Mail) -> bool {
+        match self {
+            Self::Body => m.body.is_some(),
+            Self::Filename => m.body.is_some() || m.html.is_some() || !m.attachments().is_empty(),
+            _ => true,
+        }
+    }
+    /// Whether it asks of a message's contents, which mail downloaded only
+    /// in part (its headers and preview) doesn't have here: words, its
+    /// text, its files' names. Asked of the servers for such mail
+    /// (`Search::text_query`).
+    fn contents(&self) -> bool {
+        matches!(self, Self::Any | Self::Body | Self::Filename)
     }
 }
 
@@ -259,7 +291,10 @@ pub const OPERATORS: &[(&str, &str)] = &[
     ("from:", "Sender name or address"),
     ("reply-to:", "Where replies go"),
     ("to:", "Recipients, copied too"),
+    ("bcc:", "Blind-copied recipients of your own mail"),
     ("subject:", "Subject"),
+    ("body:", "Words in the message's text"),
+    ("filename:", "Attachment file name or type (pdf)"),
     ("label:", "Mail with a label"),
     ("is:unread", "Unread mail"),
     ("is:starred", "Starred mail"),
@@ -313,22 +348,26 @@ pub enum Dialect {
 
 impl Dialect {
     /// Whether the server is asked for `t` (exactly, or for more of it
-    /// that is narrowed down here).
+    /// that is narrowed down here). What it is asked more widely for than
+    /// it can check (an attachment's name over IMAP and JMAP, the text in
+    /// Gmail) isn't: that is checked here where the message tells it.
     fn expresses(self, t: &Term) -> bool {
         use Field::*;
         match self {
             Dialect::Imap(can) => match t.field {
-                Category | Folder | Account => false,
+                Category | Folder | Account | Filename => false,
                 Thread => thread_criterion(&t.value, can).is_some(),
                 _ => true,
             },
-            Dialect::Jmap => !matches!(t.field, Thread | Category | Folder | Account),
+            Dialect::Jmap => !matches!(t.field, Thread | Category | Folder | Account | Filename),
             Dialect::Gmail => matches!(
                 t.field,
                 Any | From
                     | To
                     | Cc
+                    | Bcc
                     | Subject
+                    | Filename
                     | Label
                     | Unread
                     | Read
@@ -342,8 +381,11 @@ impl Dialect {
                     | Larger
                     | Smaller
             ),
-            Dialect::Kql => matches!(t.field, Any | From | To | Cc | Subject),
-            Dialect::Words => t.field == Any,
+            Dialect::Kql => matches!(
+                t.field,
+                Any | From | To | Cc | Bcc | Subject | Body | Filename
+            ),
+            Dialect::Words => t.field.contents(),
         }
     }
 }
@@ -506,6 +548,11 @@ impl Search {
     pub fn wants_kinds(&self) -> bool {
         self.root.any_term(&|t| t.field.kind())
     }
+    /// Whether a server conversation is asked for (`thread:`), which
+    /// only IMAP's THREADID or X-GM-THRID finds on the server.
+    pub fn wants_thread(&self) -> bool {
+        self.root.any_term(&|t| t.field == Field::Thread)
+    }
     /// The search, telling inbox categories by `sorter`.
     pub fn with_sorter(mut self, sorter: Option<Arc<Sorter>>) -> Self {
         self.sorter = sorter;
@@ -554,7 +601,8 @@ impl Search {
     /// Whether `m` matches, words and phrases found in its text by the
     /// local full-text index (or by a server, for mail not downloaded)
     /// counting as well as those its preview shows: `hits`, from
-    /// `look_up_text`. Words in an `OR` or a group count too.
+    /// `look_up_text`. Words in an `OR` or a group count too, as do
+    /// `body:` terms found in its text.
     pub fn matches_with_text(&self, m: &Mail, hits: Option<&TextHits>) -> bool {
         let Some(hits) = hits else {
             return self.matches(m);
@@ -563,7 +611,12 @@ impl Search {
             return true;
         }
         self.test_by(&self.root, &|t| {
-            t.matches(m, self) || (t.field == Field::Any && hits.holds(&t.value, &m.id))
+            t.matches(m, self)
+                || match t.field {
+                    Field::Any => hits.holds(&t.value, &m.id),
+                    Field::Body => hits.in_text(&t.value, &m.id),
+                    _ => false,
+                }
         })
     }
     /// Whether `m` matches `node`, everything known.
@@ -612,8 +665,33 @@ impl Search {
         }
         out
     }
+    /// What `body:` terms look for, each once, for the local full-text
+    /// index's text: those of two letters or more (one finds most of the
+    /// mail; its preview decides instead), at most `budget`.
+    fn body_words(&self, budget: usize) -> Vec<String> {
+        fn walk(node: &Node, budget: usize, out: &mut Vec<String>) {
+            match node {
+                Node::Term(t) => {
+                    if t.field == Field::Body
+                        && t.value.chars().filter(|c| c.is_alphanumeric()).count() >= 2
+                        && !out.contains(&t.value)
+                        && out.len() < budget
+                    {
+                        out.push(t.value.clone());
+                    }
+                }
+                Node::Not(n) => walk(n, budget, out),
+                Node::And(ns) | Node::Or(ns) => ns.iter().for_each(|n| walk(n, budget, out)),
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.root, budget, &mut out);
+        out
+    }
     /// Whether the local full-text index is worth asking: some word to
-    /// look up, two letters or more with those all of the search needs.
+    /// look up, two letters or more with those all of the search needs,
+    /// or a message's text or files' names asked for (which servers are
+    /// asked for too, for mail whose contents aren't here).
     pub fn wants_text_lookup(&self) -> bool {
         let with = self.text_terms().0;
         let base = letters(&with);
@@ -622,18 +700,32 @@ impl Search {
                 .other_words()
                 .iter()
                 .any(|w| base + w.chars().count() >= 2)
+            || self
+                .root
+                .any_term(&|t| matches!(t.field, Field::Body | Field::Filename))
     }
     /// Asks the local full-text index (`look`: the words a message must
     /// hold, and those it mustn't, to the ids of those that do) about the
     /// search's words: once for those all of the search needs, and once
-    /// more for each other word (`other_words`) together with them.
-    pub fn look_up_text(&self, look: &mut TextLookup<'_>) -> anyhow::Result<TextHits> {
+    /// more for each other word (`other_words`) together with them. Then
+    /// `body` (a phrase to the ids of messages whose text holds it) about
+    /// each `body:` term, at most `MAX_LOOKUPS` lookups in all.
+    pub fn look_up_text(
+        &self,
+        look: &mut TextLookup<'_>,
+        body: &mut BodyLookup<'_>,
+    ) -> anyhow::Result<TextHits> {
         let (with, without) = self.text_terms();
         let mut hits = TextHits::default();
+        let others = self.other_words();
+        for word in self.body_words(MAX_LOOKUPS.saturating_sub(others.len())) {
+            let found = body(&word)?;
+            hits.in_body.insert(word, found);
+        }
         if letters(&with) >= 2 {
             hits.all.extend(look(&with, &without)?);
         }
-        for word in self.other_words() {
+        for word in others {
             let mut asked = with.clone();
             asked.push(word.clone());
             if letters(&asked) < 2 {
@@ -659,6 +751,16 @@ impl Search {
             }),
             _ => None,
         })
+    }
+    /// The server conversation the whole search is (`thread:…` alone, as
+    /// `thread_query` writes it), case kept: its server can be asked for
+    /// the conversation itself (`Backend::search_server`), rather than
+    /// for every message narrowed down here.
+    pub fn thread_only(&self) -> Option<&str> {
+        match &self.root {
+            Node::Term(t) if t.field == Field::Thread && !t.value.is_empty() => Some(&t.value),
+            _ => None,
+        }
     }
     /// The earliest a message all of the search needs could have come
     /// (`after:`, `newer:`, `on:`), in Unix seconds: a server asked for
@@ -754,12 +856,14 @@ impl Search {
     /// The search's words and phrases alone, with their `OR`s, groups and
     /// `-` (the parts of the search made of nothing else), written as a
     /// query: what a server is asked for, for mail whose text isn't here
-    /// to search. Empty when it has none.
+    /// to search. `body:` and `filename:` terms count as words: such mail's
+    /// text and files' names aren't here either. Empty when it has none.
     pub fn text_query(&self) -> String {
         self.conjuncts()
             .iter()
             .filter(|n| only_words(n))
             .filter_map(|n| text_node(n, Dialect::Words, true))
+            .map(|(p, _)| p)
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -775,7 +879,9 @@ impl Search {
     /// `matches_kinds`), as far as the message shows: the rest is taken as
     /// the server found it.
     pub fn keeps(&self, m: &Mail, dialect: Dialect) -> bool {
-        self.eval(&self.root, m, &|t| self.checked_here(t, dialect)) != Some(false)
+        self.eval(&self.root, m, &|t| {
+            self.checked_here(t, dialect) && t.field.told(m)
+        }) != Some(false)
     }
     /// Whether `keeps` may leave out some of what a server asked in
     /// `dialect` finds: then more of it is worth looking through.
@@ -814,7 +920,7 @@ impl Search {
             .iter()
             .map(|n| imap_node(n, string, can))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        let parts: Vec<String> = parts.into_iter().flatten().map(|(p, _)| p).collect();
         Ok(if parts.is_empty() {
             "ALL".into()
         } else {
@@ -830,17 +936,19 @@ impl Search {
         self.conjuncts()
             .iter()
             .filter_map(|n| jmap_node(n, smime_verify))
+            .map(|(c, _)| c)
             .collect()
     }
     /// The search in Gmail's own search syntax (X-GM-RAW, or the API's
     /// `q`), what Gmail can't be asked left out (`keeps` narrows it down);
     /// `None` when that is everything. Words that aren't terms here
-    /// (`filename:pdf`, `is:important`) go as written, for Gmail to read.
+    /// (`is:important`, `has:drive`) go as written, for Gmail to read.
     pub fn gmail_raw(&self) -> Option<String> {
         let parts: Vec<String> = self
             .conjuncts()
             .iter()
             .filter_map(|n| text_node(n, Dialect::Gmail, true))
+            .map(|(p, _)| p)
             .collect();
         (!parts.is_empty()).then(|| parts.join(" "))
     }
@@ -851,6 +959,7 @@ impl Search {
             .conjuncts()
             .iter()
             .filter_map(|n| text_node(n, Dialect::Kql, true))
+            .map(|(p, _)| p)
             .collect();
         (!parts.is_empty()).then(|| parts.join(" AND "))
     }
@@ -861,10 +970,11 @@ fn letters(words: &[String]) -> usize {
     words.iter().map(|w| w.chars().count()).sum()
 }
 
-/// Whether `node` is made of words and phrases alone (no `field:`).
+/// Whether `node` is made of words and phrases alone (no `field:` but
+/// `body:` and `filename:`, which ask of the contents as words do).
 fn only_words(node: &Node) -> bool {
     match node {
-        Node::Term(t) => t.field == Field::Any && !t.value.is_empty(),
+        Node::Term(t) => t.field.contents() && !t.value.is_empty(),
         Node::Not(n) => only_words(n),
         Node::And(ns) | Node::Or(ns) => ns.iter().all(only_words),
     }
@@ -873,6 +983,10 @@ fn only_words(node: &Node) -> bool {
 /// Asks the local full-text index for the ids of messages whose text holds
 /// every one of the first words and none of the second.
 pub type TextLookup<'a> = dyn FnMut(&[String], &[String]) -> anyhow::Result<Vec<String>> + 'a;
+
+/// Asks the local full-text index for the ids of messages whose text (not
+/// their subjects, people or attachments) holds a phrase.
+pub type BodyLookup<'a> = dyn FnMut(&str) -> anyhow::Result<HashSet<String>> + 'a;
 
 /// What the local full-text index found for a search's words
 /// (`Search::look_up_text`), and what servers found for them
@@ -886,6 +1000,8 @@ pub struct TextHits {
     all: HashSet<String>,
     /// For each other word, messages whose text holds it as well.
     by_word: HashMap<String, HashSet<String>>,
+    /// For each `body:` term, messages whose text (alone) holds it.
+    in_body: HashMap<String, HashSet<String>>,
     /// Messages a server found for the search's words (`text_query`).
     whole: HashSet<String>,
 }
@@ -897,6 +1013,11 @@ impl TextHits {
             Some(ids) => ids.contains(id),
             None => self.required.iter().any(|w| w == word) && self.all.contains(id),
         }
+    }
+    /// Whether the text of message `id` (not its subject or people) was
+    /// found to hold what `body:` asked for.
+    fn in_text(&self, phrase: &str, id: &str) -> bool {
+        self.in_body.get(phrase).is_some_and(|ids| ids.contains(id))
     }
     /// Messages a server found for the search's words (`text_query`).
     pub fn add_found(&mut self, ids: impl IntoIterator<Item = String>) {
@@ -913,6 +1034,12 @@ impl TextHits {
         for (word, ids) in &earlier.by_word {
             self.by_word
                 .entry(word.clone())
+                .or_default()
+                .extend(ids.iter().cloned());
+        }
+        for (phrase, ids) in &earlier.in_body {
+            self.in_body
+                .entry(phrase.clone())
                 .or_default()
                 .extend(ids.iter().cloned());
         }
@@ -958,6 +1085,24 @@ fn folder_named(name: &str, value: &str) -> bool {
     }
 }
 
+/// The longest server conversation id a `thread:` search is written for.
+const MAX_THREAD_ID: usize = 512;
+
+/// The search for the server conversation `thread` (as `Mail::thread_id`
+/// keeps it), which `Search::thread_only` reads back: `None` for an id
+/// a search can't hold as one word (spaces, quotes, parentheses, control
+/// characters), or IMAP THREAD's ("t:…"), which only this computer knows.
+pub fn thread_query(thread: &str) -> Option<String> {
+    let usable = !thread.is_empty()
+        && thread.len() <= MAX_THREAD_ID
+        && !thread.starts_with("t:")
+        && !thread.starts_with('-')
+        && thread
+            .chars()
+            .all(|c| !c.is_whitespace() && !c.is_control() && !"\"()|".contains(c));
+    usable.then(|| format!("thread:{thread}"))
+}
+
 /// `text` as one word of a query: in double quotes (any inside dropped)
 /// where it has spaces, quotes, parentheses or `|`, or is empty.
 fn quoted(text: &str) -> String {
@@ -968,36 +1113,56 @@ fn quoted(text: &str) -> String {
     }
 }
 
+/// What a server is asked for a part of the search, and whether that
+/// finds exactly its mail (`true`) or more of it, narrowed down here
+/// (`false`): only what is exact may be negated, as the server would
+/// otherwise leave out mail that matches.
+type Asked<T> = (T, bool);
+
 /// IMAP criteria for `node`: `None` where nothing can be asked (all mail,
 /// narrowed down here). An OR with a side that can't be asked can't be
-/// either (the server would miss that side's mail); nor can what is
-/// negated.
+/// either (the server would miss that side's mail); nor can a negation of
+/// what is asked more widely than it matches (a group with a side left
+/// out, subjects for code mail, any attachment for a file's name).
 fn imap_node(
     node: &Node,
     string: &dyn Fn(&str) -> anyhow::Result<String>,
     can: ImapSearch,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<Asked<String>>> {
     Ok(match node {
         Node::Term(t) => imap_term(t, string, can)?,
-        Node::Not(n) => imap_node(n, string, can)?.map(|p| format!("NOT ({p})")),
+        Node::Not(n) => match imap_node(n, string, can)? {
+            Some((p, true)) => Some((format!("NOT ({p})"), true)),
+            _ => None,
+        },
         Node::And(ns) => {
             let mut parts = Vec::new();
+            let mut exact = true;
             for n in ns {
-                parts.extend(imap_node(n, string, can)?);
+                match imap_node(n, string, can)? {
+                    Some((p, e)) => {
+                        exact &= e;
+                        parts.push(p);
+                    }
+                    // Left out: the rest finds more than all of it.
+                    None => exact = false,
+                }
             }
             match parts.len() {
                 0 => None,
-                1 => parts.pop(),
+                1 => parts.pop().map(|p| (p, exact)),
                 // A search key of its own: a parenthesized list.
-                _ => Some(format!("({})", parts.join(" "))),
+                _ => Some((format!("({})", parts.join(" ")), exact)),
             }
         }
         Node::Or(ns) => {
             let mut parts = Vec::new();
+            let mut exact = true;
             for n in ns {
-                let Some(part) = imap_node(n, string, can)? else {
+                let Some((part, e)) = imap_node(n, string, can)? else {
                     return Ok(None);
                 };
+                exact &= e;
                 parts.push(part);
             }
             // OR takes two keys; more nest (`OR a OR b c`).
@@ -1005,7 +1170,7 @@ fn imap_node(
             while let Some(left) = parts.pop() {
                 out = out.map(|right| format!("OR {left} {right}"));
             }
-            out
+            out.map(|p| (p, exact))
         }
     })
 }
@@ -1015,218 +1180,305 @@ fn imap_term(
     t: &Term,
     string: &dyn Fn(&str) -> anyhow::Result<String>,
     can: ImapSearch,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<Asked<String>>> {
     let v = || string(&t.value);
     // WITHIN's interval is a positive nz-number (RFC 5032 §3).
     let seconds = || t.number().clamp(1, i64::from(u32::MAX));
     // IMAP's numbers are 32-bit (RFC 3501 §4.2).
     let size = || t.number().clamp(0, i64::from(u32::MAX));
-    Ok(Some(match t.field {
-        // No server sorts mail, lists it under folders or accounts as this
-        // computer does: what it finds is narrowed down here.
-        Field::Category | Field::Folder | Field::Account => return Ok(None),
-        // A server's own conversation: THREADID (RFC 8474 §6) or Gmail's
-        // X-GM-THRID, where the id is that kind; elsewhere there is no such
-        // key, and the term narrows nothing there.
-        Field::Thread => return Ok(thread_criterion(&t.value, can)),
-        Field::Any if can.fuzzy => format!("FUZZY (TEXT {})", v()?),
-        Field::Any => format!("TEXT {}", v()?),
-        Field::Newer if can.within => format!("YOUNGER {}", seconds()),
-        Field::Older if can.within => format!("OLDER {}", seconds()),
-        // By date: SINCE takes the whole day, BEFORE excludes it.
-        Field::Newer => format!("SINCE {}", imap_date(seconds())),
-        Field::Older => format!("BEFORE {}", imap_date(seconds())),
-        Field::Before => format!("BEFORE {}", imap_day(t.number())),
-        Field::After => format!("SINCE {}", imap_day(t.number())),
-        Field::Larger => format!("LARGER {}", size()),
-        Field::Smaller => format!("SMALLER {}", size()),
-        Field::From => format!("FROM {}", v()?),
-        Field::ReplyTo => format!("HEADER Reply-To {}", v()?),
-        Field::To => format!("OR TO {} CC {}", v()?, v()?),
-        Field::Cc => format!("CC {}", v()?),
-        Field::Subject => format!("SUBJECT {}", v()?),
-        Field::Label => match crate::sync::transport::keyword(&t.value) {
-            Ok(keyword) => format!("KEYWORD {keyword}"),
-            // Not a keyword this server could have.
-            Err(_) => format!("TEXT {}", v()?),
+    let wider = |p: String| Ok(Some((p, false)));
+    Ok(Some((
+        match t.field {
+            // No server sorts mail, lists it under folders or accounts as
+            // this computer does: what it finds is narrowed down here.
+            Field::Category | Field::Folder | Field::Account => return Ok(None),
+            // A server's own conversation: THREADID (RFC 8474 §6) or Gmail's
+            // X-GM-THRID, where the id is that kind; elsewhere there is no
+            // such key, and the term narrows nothing there.
+            Field::Thread => return Ok(thread_criterion(&t.value, can).map(|p| (p, true))),
+            Field::Any if can.fuzzy => format!("FUZZY (TEXT {})", v()?),
+            Field::Any => format!("TEXT {}", v()?),
+            Field::Body if can.fuzzy => format!("FUZZY (BODY {})", v()?),
+            Field::Body => format!("BODY {}", v()?),
+            Field::Newer if can.within => format!("YOUNGER {}", seconds()),
+            Field::Older if can.within => format!("OLDER {}", seconds()),
+            // By date: SINCE takes the whole day, BEFORE excludes it.
+            Field::Newer => format!("SINCE {}", imap_date(seconds())),
+            Field::Older => format!("BEFORE {}", imap_date(seconds())),
+            Field::Before => format!("BEFORE {}", imap_day(t.number())),
+            Field::After => format!("SINCE {}", imap_day(t.number())),
+            Field::Larger => format!("LARGER {}", size()),
+            Field::Smaller => format!("SMALLER {}", size()),
+            Field::From => format!("FROM {}", v()?),
+            Field::ReplyTo => format!("HEADER Reply-To {}", v()?),
+            Field::To => format!("OR TO {} CC {}", v()?, v()?),
+            Field::Cc => format!("CC {}", v()?),
+            Field::Bcc => format!("BCC {}", v()?),
+            Field::Subject => format!("SUBJECT {}", v()?),
+            Field::Label => match crate::sync::transport::keyword(&t.value) {
+                Ok(keyword) => format!("KEYWORD {keyword}"),
+                // Not a keyword this server could have.
+                Err(_) => return wider(format!("TEXT {}", v()?)),
+            },
+            Field::Unread => "UNSEEN".into(),
+            Field::Read => "SEEN".into(),
+            Field::Starred => "FLAGGED".into(),
+            Field::Unstarred => "UNFLAGGED".into(),
+            Field::Attachment => "HEADER Content-Type \"multipart/mixed\"".into(),
+            // IMAP can't search files' names (RFC 9051 §6.4.4): mail that
+            // may have files at all (multipart, or of a type other than
+            // text), narrowed down here where the files are known.
+            Field::Filename => {
+                return wider(
+                    "OR HEADER Content-Type \"multipart/\" NOT HEADER Content-Type \"text/\""
+                        .into(),
+                );
+            }
+            Field::Signed => {
+                "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\""
+                    .into()
+            }
+            // No IMAP server verifies: signed mail, narrowed down to what a
+            // server verified here (`matches_kinds`).
+            Field::Verified => {
+                return wider(
+                    "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\""
+                        .into(),
+                );
+            }
+            // Servers know no such thing: mail whose subject may be it,
+            // narrowed down locally (`matches_kinds`).
+            Field::Code => return wider(any_subject(CODE_SUBJECT_WORDS, string)?),
+            Field::Package => return wider(any_subject(PACKAGE_SUBJECT_WORDS, string)?),
+            Field::Receipt => return wider(any_subject(RECEIPT_SUBJECT_WORDS, string)?),
         },
-        Field::Unread => "UNSEEN".into(),
-        Field::Read => "SEEN".into(),
-        Field::Starred => "FLAGGED".into(),
-        Field::Unstarred => "UNFLAGGED".into(),
-        Field::Attachment => "HEADER Content-Type \"multipart/mixed\"".into(),
-        // No IMAP server verifies: signed mail, narrowed down to what a
-        // server verified here (`matches_kinds`).
-        Field::Signed | Field::Verified => {
-            "OR HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"signed-data\"".into()
-        }
-        // Servers know no such thing: mail whose subject may be it,
-        // narrowed down locally (`matches_kinds`).
-        Field::Code => any_subject(CODE_SUBJECT_WORDS, string)?,
-        Field::Package => any_subject(PACKAGE_SUBJECT_WORDS, string)?,
-        Field::Receipt => any_subject(RECEIPT_SUBJECT_WORDS, string)?,
-    }))
+        true,
+    )))
 }
 
 /// A JMAP condition for `node`, as `imap_node`.
-fn jmap_node(node: &Node, smime_verify: bool) -> Option<serde_json::Value> {
+fn jmap_node(node: &Node, smime_verify: bool) -> Option<Asked<serde_json::Value>> {
     use serde_json::json;
     match node {
         Node::Term(t) => jmap_term(t, smime_verify),
-        Node::Not(n) => {
-            jmap_node(n, smime_verify).map(|c| json!({ "operator": "NOT", "conditions": [c] }))
-        }
+        Node::Not(n) => match jmap_node(n, smime_verify)? {
+            (c, true) => Some((json!({ "operator": "NOT", "conditions": [c] }), true)),
+            _ => None,
+        },
         Node::And(ns) => {
-            let mut conditions: Vec<_> = ns
-                .iter()
-                .filter_map(|n| jmap_node(n, smime_verify))
-                .collect();
+            let mut exact = true;
+            let mut conditions = Vec::with_capacity(ns.len());
+            for n in ns {
+                match jmap_node(n, smime_verify) {
+                    Some((c, e)) => {
+                        exact &= e;
+                        conditions.push(c);
+                    }
+                    None => exact = false,
+                }
+            }
             match conditions.len() {
                 0 => None,
-                1 => conditions.pop(),
-                _ => Some(json!({ "operator": "AND", "conditions": conditions })),
+                1 => conditions.pop().map(|c| (c, exact)),
+                _ => Some((
+                    json!({ "operator": "AND", "conditions": conditions }),
+                    exact,
+                )),
             }
         }
         Node::Or(ns) => {
-            let conditions = ns
-                .iter()
-                .map(|n| jmap_node(n, smime_verify))
-                .collect::<Option<Vec<_>>>()?;
-            Some(json!({ "operator": "OR", "conditions": conditions }))
+            let mut exact = true;
+            let mut conditions = Vec::with_capacity(ns.len());
+            for n in ns {
+                let (c, e) = jmap_node(n, smime_verify)?;
+                exact &= e;
+                conditions.push(c);
+            }
+            Some((json!({ "operator": "OR", "conditions": conditions }), exact))
         }
     }
 }
 
 /// A JMAP condition for one term; `None` where JMAP can't ask it.
-fn jmap_term(t: &Term, smime_verify: bool) -> Option<serde_json::Value> {
+fn jmap_term(t: &Term, smime_verify: bool) -> Option<Asked<serde_json::Value>> {
     use serde_json::json;
     let v = &t.value;
-    Some(match t.field {
-        // JMAP's filter has no conversation (RFC 8621 §4.4.1), nor this
-        // computer's categories, folders or accounts; those terms are
-        // matched here, on what is found.
-        Field::Thread | Field::Category | Field::Folder | Field::Account => return None,
-        Field::Any => json!({ "text": v }),
-        Field::From => json!({ "from": v }),
-        Field::ReplyTo => json!({ "header": ["Reply-To", v] }),
-        Field::To => json!({ "operator": "OR", "conditions": [{ "to": v }, { "cc": v }] }),
-        Field::Cc => json!({ "cc": v }),
-        Field::Subject => json!({ "subject": v }),
-        Field::Label => json!({ "hasKeyword": v }),
-        Field::Unread => json!({ "notKeyword": "$seen" }),
-        Field::Read => json!({ "hasKeyword": "$seen" }),
-        Field::Starred => json!({ "hasKeyword": "$flagged" }),
-        Field::Unstarred => json!({ "notKeyword": "$flagged" }),
-        Field::Attachment => json!({ "hasAttachment": true }),
-        // By the Content-Type: `hasSmime` also finds S/MIME mail that
-        // isn't signed (RFC 9219 §4.2, "unknown").
-        Field::Signed => signed_header(),
-        Field::Verified if smime_verify => json!({ "hasVerifiedSmime": true }),
-        // A server that doesn't verify: signed mail, narrowed down here
-        // (`matches_kinds`), where nothing is.
-        Field::Verified => signed_header(),
-        Field::Newer => json!({ "after": utc_date(ago(t.number())) }),
-        Field::Older => json!({ "before": utc_date(ago(t.number())) }),
-        Field::After => json!({ "after": utc_date(t.number()) }),
-        Field::Before => json!({ "before": utc_date(t.number()) }),
-        // minSize is "at least", maxSize "less than" (RFC 8621 §4.4.1).
-        Field::Larger => json!({ "minSize": t.number().saturating_add(1) }),
-        Field::Smaller => json!({ "maxSize": t.number() }),
-        Field::Code | Field::Package | Field::Receipt => {
-            let words = match t.field {
-                Field::Code => CODE_SUBJECT_WORDS,
-                Field::Package => PACKAGE_SUBJECT_WORDS,
-                _ => RECEIPT_SUBJECT_WORDS,
-            };
-            let conditions: Vec<_> = words.iter().map(|w| json!({ "subject": w })).collect();
-            json!({ "operator": "OR", "conditions": conditions })
-        }
-    })
+    let wider = |c: serde_json::Value| Some((c, false));
+    Some((
+        match t.field {
+            // JMAP's filter has no conversation (RFC 8621 §4.4.1), nor this
+            // computer's categories, folders or accounts; those terms are
+            // matched here, on what is found.
+            Field::Thread | Field::Category | Field::Folder | Field::Account => return None,
+            Field::Any => json!({ "text": v }),
+            Field::Body => json!({ "body": v }),
+            Field::From => json!({ "from": v }),
+            Field::ReplyTo => json!({ "header": ["Reply-To", v] }),
+            Field::To => json!({ "operator": "OR", "conditions": [{ "to": v }, { "cc": v }] }),
+            Field::Cc => json!({ "cc": v }),
+            Field::Bcc => json!({ "bcc": v }),
+            Field::Subject => json!({ "subject": v }),
+            Field::Label => json!({ "hasKeyword": v }),
+            Field::Unread => json!({ "notKeyword": "$seen" }),
+            Field::Read => json!({ "hasKeyword": "$seen" }),
+            Field::Starred => json!({ "hasKeyword": "$flagged" }),
+            Field::Unstarred => json!({ "notKeyword": "$flagged" }),
+            Field::Attachment => json!({ "hasAttachment": true }),
+            // RFC 8621 has no condition for a file's name: mail with
+            // attachments, narrowed down here where they are known.
+            Field::Filename => return wider(json!({ "hasAttachment": true })),
+            // By the Content-Type: `hasSmime` also finds S/MIME mail that
+            // isn't signed (RFC 9219 §4.2, "unknown").
+            Field::Signed => signed_header(),
+            Field::Verified if smime_verify => json!({ "hasVerifiedSmime": true }),
+            // A server that doesn't verify: signed mail, narrowed down here
+            // (`matches_kinds`), where nothing is.
+            Field::Verified => return wider(signed_header()),
+            Field::Newer => json!({ "after": utc_date(ago(t.number())) }),
+            Field::Older => json!({ "before": utc_date(ago(t.number())) }),
+            Field::After => json!({ "after": utc_date(t.number()) }),
+            Field::Before => json!({ "before": utc_date(t.number()) }),
+            // minSize is "at least", maxSize "less than" (RFC 8621 §4.4.1).
+            Field::Larger => json!({ "minSize": t.number().saturating_add(1) }),
+            Field::Smaller => json!({ "maxSize": t.number() }),
+            Field::Code | Field::Package | Field::Receipt => {
+                let words = match t.field {
+                    Field::Code => CODE_SUBJECT_WORDS,
+                    Field::Package => PACKAGE_SUBJECT_WORDS,
+                    _ => RECEIPT_SUBJECT_WORDS,
+                };
+                let conditions: Vec<_> = words.iter().map(|w| json!({ "subject": w })).collect();
+                return wider(json!({ "operator": "OR", "conditions": conditions }));
+            }
+        },
+        true,
+    ))
 }
 
 /// `node` in Gmail's or KQL's syntax (`dialect`), as `imap_node`.
 /// `top`: a part of the whole search, which needs no parentheses.
-fn text_node(node: &Node, dialect: Dialect, top: bool) -> Option<String> {
+fn text_node(node: &Node, dialect: Dialect, top: bool) -> Option<Asked<String>> {
     let kql = matches!(dialect, Dialect::Kql);
     match node {
         Node::Term(t) => text_term(t, dialect),
         Node::Not(n) => {
-            let inner = text_node(n, dialect, false)?;
+            let (inner, exact) = text_node(n, dialect, false)?;
+            if !exact {
+                return None;
+            }
             let term = matches!(**n, Node::Term(_));
             // Groups (and `to:`'s OR) come in parentheses already; a word
             // may begin with one of its own.
             let grouped =
                 inner.starts_with('(') && !matches!(&**n, Node::Term(t) if t.field == Field::Any);
-            Some(if kql {
-                format!("NOT {inner}")
-            } else if let Some(positive) = inner.strip_prefix('-').filter(|_| term) {
-                // `-is:starred` (is:unstarred) negated.
-                positive.to_owned()
-            } else if term || grouped {
-                format!("-{inner}")
-            } else {
-                format!("-({inner})")
-            })
+            Some((
+                if kql {
+                    format!("NOT {inner}")
+                } else if let Some(positive) = inner.strip_prefix('-').filter(|_| term) {
+                    // `-is:starred` (is:unstarred) negated.
+                    positive.to_owned()
+                } else if term || grouped {
+                    format!("-{inner}")
+                } else {
+                    format!("-({inner})")
+                },
+                true,
+            ))
         }
         Node::And(ns) => {
-            let mut parts: Vec<String> = ns
-                .iter()
-                .filter_map(|n| text_node(n, dialect, false))
-                .collect();
+            let mut exact = true;
+            let mut parts = Vec::with_capacity(ns.len());
+            for n in ns {
+                match text_node(n, dialect, false) {
+                    Some((p, e)) => {
+                        exact &= e;
+                        parts.push(p);
+                    }
+                    None => exact = false,
+                }
+            }
             let joined = parts.join(if kql { " AND " } else { " " });
             match parts.len() {
                 0 => None,
-                1 => parts.pop(),
-                _ if top => Some(joined),
-                _ => Some(format!("({joined})")),
+                1 => parts.pop().map(|p| (p, exact)),
+                _ if top => Some((joined, exact)),
+                _ => Some((format!("({joined})"), exact)),
             }
         }
         Node::Or(ns) => {
-            let parts = ns
-                .iter()
-                .map(|n| text_node(n, dialect, false))
-                .collect::<Option<Vec<_>>>()?;
-            Some(format!("({})", parts.join(" OR ")))
+            let mut exact = true;
+            let mut parts = Vec::with_capacity(ns.len());
+            for n in ns {
+                let (p, e) = text_node(n, dialect, false)?;
+                exact &= e;
+                parts.push(p);
+            }
+            Some((format!("({})", parts.join(" OR ")), exact))
         }
     }
 }
 
-/// One term in Gmail's or KQL's syntax; `None` where it can't be asked.
-fn text_term(t: &Term, dialect: Dialect) -> Option<String> {
-    if !dialect.expresses(t) {
-        return None;
-    }
+/// One term in Gmail's, KQL's or the words' syntax; `None` where it
+/// can't be asked.
+fn text_term(t: &Term, dialect: Dialect) -> Option<Asked<String>> {
     // A phrase stays one (`"from:x"`, `"-y"`); a word such as Gmail's
-    // `filename:pdf` goes as typed.
+    // `is:important` goes as typed.
     let v = if t.phrase {
         format!("\"{}\"", t.value.replace('"', ""))
     } else {
         quoted(&t.value)
     };
-    let kql = matches!(dialect, Dialect::Kql);
-    Some(match t.field {
-        Field::Any => v,
-        Field::From => format!("from:{v}"),
-        Field::To => format!("(to:{v} OR cc:{v})"),
-        Field::Cc => format!("cc:{v}"),
-        Field::Subject => format!("subject:{v}"),
-        // The rest is Gmail's alone (`Dialect::expresses`).
-        _ if kql => return None,
-        Field::Label => format!("label:{v}"),
-        Field::Unread => "is:unread".into(),
-        Field::Read => "is:read".into(),
-        Field::Starred => "is:starred".into(),
-        Field::Unstarred => "-is:starred".into(),
-        Field::Attachment => "has:attachment".into(),
-        // Gmail takes a time in Unix seconds as well as a date.
-        Field::Newer => format!("after:{}", ago(t.number())),
-        Field::Older => format!("before:{}", ago(t.number())),
-        Field::After => format!("after:{}", t.number()),
-        Field::Before => format!("before:{}", t.number()),
-        Field::Larger => format!("larger:{}", t.number().max(0)),
-        Field::Smaller => format!("smaller:{}", t.number().max(0)),
-        _ => return None,
-    })
+    let exact = |p: String| Some((p, true));
+    match dialect {
+        Dialect::Imap(_) | Dialect::Jmap => None,
+        // Read back by `Search::parse`, for another server's own syntax.
+        Dialect::Words => match t.field {
+            Field::Any => exact(v),
+            Field::Body => exact(format!("body:{v}")),
+            Field::Filename => exact(format!("filename:{v}")),
+            _ => None,
+        },
+        // Microsoft Graph's `$search` and Exchange's AQS: `attachment:` is
+        // the files' names.
+        Dialect::Kql => match t.field {
+            Field::Any => exact(v),
+            Field::From => exact(format!("from:{v}")),
+            Field::To => exact(format!("(to:{v} OR cc:{v})")),
+            Field::Cc => exact(format!("cc:{v}")),
+            Field::Bcc => exact(format!("bcc:{v}")),
+            Field::Subject => exact(format!("subject:{v}")),
+            Field::Body => exact(format!("body:{v}")),
+            Field::Filename => exact(format!("attachment:{v}")),
+            _ => None,
+        },
+        Dialect::Gmail => exact(match t.field {
+            Field::Any => v,
+            Field::From => format!("from:{v}"),
+            Field::To => format!("(to:{v} OR cc:{v})"),
+            Field::Cc => format!("cc:{v}"),
+            Field::Bcc => format!("bcc:{v}"),
+            Field::Subject => format!("subject:{v}"),
+            Field::Filename => format!("filename:{v}"),
+            // Gmail has no operator for the text alone: the words, which
+            // it finds in the text and elsewhere, narrowed down here where
+            // the text is (`Dialect::expresses`).
+            Field::Body => return Some((v, false)),
+            Field::Label => format!("label:{v}"),
+            Field::Unread => "is:unread".into(),
+            Field::Read => "is:read".into(),
+            Field::Starred => "is:starred".into(),
+            Field::Unstarred => "-is:starred".into(),
+            Field::Attachment => "has:attachment".into(),
+            // Gmail takes a time in Unix seconds as well as a date.
+            Field::Newer => format!("after:{}", ago(t.number())),
+            Field::Older => format!("before:{}", ago(t.number())),
+            Field::After => format!("after:{}", t.number()),
+            Field::Before => format!("before:{}", t.number()),
+            Field::Larger => format!("larger:{}", t.number().max(0)),
+            Field::Smaller => format!("smaller:{}", t.number().max(0)),
+            _ => return None,
+        }),
+    }
 }
 
 /// A JMAP condition for signed mail (RFC 8621 §4.4.1 `header`): a
@@ -1328,7 +1580,20 @@ impl Term {
             Field::ReplyTo => has(&m.reply_to),
             Field::To => has(&m.to) || has(m.cc()),
             Field::Cc => has(m.cc()),
+            Field::Bcc => has(m.bcc()),
             Field::Subject => has(&m.subject),
+            // The text where it is here; else what its preview shows of it
+            // (the full-text index's text counts too, `matches_with_text`).
+            Field::Body => match &m.body {
+                Some(body) => has(body) || has(&m.snippet),
+                None => has(&m.snippet),
+            },
+            Field::Filename => m.attachments().iter().any(|a| {
+                has(&a.name)
+                    || a.mime
+                        .rsplit_once('/')
+                        .is_some_and(|(_, sub)| sub.eq_ignore_ascii_case(&self.value))
+            }),
             Field::Label => m
                 .labels()
                 .iter()
@@ -1644,7 +1909,11 @@ fn term(raw: &str, phrase: bool) -> Option<Node> {
         "reply-to" | "replyto" | "reply_to" => Field::ReplyTo,
         "to" => Field::To,
         "cc" => Field::Cc,
+        "bcc" => Field::Bcc,
         "subject" => Field::Subject,
+        "body" => Field::Body,
+        // Gmail's name, and KQL's (Graph, Exchange).
+        "filename" | "attachment" => Field::Filename,
         "label" | "tag" | "keyword" => Field::Label,
         "category" if Category::parse(value).is_some() => Field::Category,
         // `in:` is a folder by its standard name, an inbox category, or a
@@ -1815,6 +2084,41 @@ mod tests {
             !Search::parse("thread:oid:t64b478a75b7ea9").matches(&m),
             "case kept"
         );
+    }
+
+    /// Show Whole Conversation's search: one word, read back as the
+    /// conversation alone; ids a search can't hold aren't written.
+    #[test]
+    fn a_conversation_is_searched_for_as_a_word() {
+        for id in [
+            "oid:T64b478a75b7ea9",
+            "gm:1278455344230334865",
+            "jmap:Tf3a-9",
+            "graph:AAQkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAQAJ+m/5fY1EdKp4n3uPZnZdA=",
+        ] {
+            let query = thread_query(id).unwrap();
+            let s = Search::parse(&query);
+            assert_eq!(s.thread_only(), Some(id), "{query}");
+            assert!(s.wants_thread());
+        }
+        for bad in [
+            "",
+            "t:INBOX:7:1",
+            "a b",
+            "a\"b",
+            "(x)",
+            "-x",
+            "a|b",
+            "a\u{0}b",
+        ] {
+            assert_eq!(thread_query(bad), None, "{bad:?}");
+        }
+        assert_eq!(thread_query(&"x".repeat(MAX_THREAD_ID + 1)), None);
+        // With anything else, or excluded, it isn't the conversation alone.
+        assert_eq!(Search::parse("thread:oid:T1 report").thread_only(), None);
+        assert_eq!(Search::parse("-thread:oid:T1").thread_only(), None);
+        assert_eq!(Search::parse("report").thread_only(), None);
+        assert!(!Search::parse("report").wants_thread());
     }
 
     #[test]
@@ -2111,8 +2415,16 @@ mod tests {
             imap.starts_with("OR (OR (") && imap.contains("SUBJECT \"verif\""),
             "{imap}"
         );
+        // Subjects find more than package updates: excluding them would
+        // leave out mail that isn't one ("Delivery of the report"). All
+        // of it is asked for, and narrowed down here.
         let negated = Search::parse("-has:package").imap_criteria(&quote).unwrap();
-        assert!(negated.starts_with("NOT (OR (") && negated.contains("SUBJECT \"delivered\""));
+        assert_eq!(negated, "ALL");
+        assert!(
+            Search::parse("-has:package")
+                .jmap_conditions(false)
+                .is_empty()
+        );
         let receipts = Search::parse("has:receipt").imap_criteria(&quote).unwrap();
         assert!(
             receipts.contains("SUBJECT \"receipt\"") && receipts.contains("SUBJECT \"invoice\"")
@@ -2505,17 +2817,20 @@ mod tests {
         ];
         let mut asked = Vec::new();
         let hits = s
-            .look_up_text(&mut |with, without| {
-                asked.push((with.to_vec(), without.to_vec()));
-                Ok(texts
-                    .iter()
-                    .filter(|(_, t)| {
-                        with.iter().all(|w| t.contains(w.as_str()))
-                            && !without.iter().any(|w| t.contains(w.as_str()))
-                    })
-                    .map(|(id, _)| id.to_string())
-                    .collect())
-            })
+            .look_up_text(
+                &mut |with, without| {
+                    asked.push((with.to_vec(), without.to_vec()));
+                    Ok(texts
+                        .iter()
+                        .filter(|(_, t)| {
+                            with.iter().all(|w| t.contains(w.as_str()))
+                                && !without.iter().any(|w| t.contains(w.as_str()))
+                        })
+                        .map(|(id, _)| id.to_string())
+                        .collect())
+                },
+                &mut |_| panic!("no body: term"),
+            )
             .unwrap();
         assert_eq!(
             asked,
@@ -2538,16 +2853,19 @@ mod tests {
         // Excluded within a group: looked up too.
         let n = Search::parse("invoice -(final OR nothing)");
         let hits = n
-            .look_up_text(&mut |with, without| {
-                Ok(texts
-                    .iter()
-                    .filter(|(_, t)| {
-                        with.iter().all(|w| t.contains(w.as_str()))
-                            && !without.iter().any(|w| t.contains(w.as_str()))
-                    })
-                    .map(|(id, _)| id.to_string())
-                    .collect())
-            })
+            .look_up_text(
+                &mut |with, without| {
+                    Ok(texts
+                        .iter()
+                        .filter(|(_, t)| {
+                            with.iter().all(|w| t.contains(w.as_str()))
+                                && !without.iter().any(|w| t.contains(w.as_str()))
+                        })
+                        .map(|(id, _)| id.to_string())
+                        .collect())
+                },
+                &mut |_| panic!("no body: term"),
+            )
             .unwrap();
         let found: Vec<&str> = ["1", "2", "3"]
             .into_iter()
@@ -2597,5 +2915,265 @@ mod tests {
             None
         );
         assert_eq!(Search::parse("-after:2026").received_since(), None);
+    }
+
+    /// A sent message with a Bcc, a text and a file, downloaded.
+    fn sent_with_file() -> Mail {
+        let mut m = Mail {
+            id: "sent".into(),
+            from: "me@example.com".into(),
+            to: "ana@example.com".into(),
+            subject: "Quarterly numbers".into(),
+            snippet: "Here are the numbers".into(),
+            body: Some("Here are the numbers. The invoice is attached.".into()),
+            has_attachments: true,
+            ..Mail::default()
+        };
+        m.set_bcc("Boss <boss@example.com>");
+        m.set_attachments(vec![crate::manage::model::Attachment {
+            name: "Invoice-2026.PDF".into(),
+            size: 1000,
+            mime: "application/pdf".into(),
+            part: 1,
+            section: String::new(),
+            encoding: String::new(),
+        }]);
+        m
+    }
+
+    #[test]
+    fn bcc_body_and_filename_match_here() {
+        let m = sent_with_file();
+        for hit in [
+            "bcc:boss",
+            "bcc:<boss@example.com>",
+            "body:invoice",
+            "body:\"invoice is attached\"",
+            "filename:invoice",
+            "filename:pdf",
+            "filename:2026.pdf",
+            "attachment:invoice",
+            "-filename:docx",
+            "-bcc:ana",
+            "filename:(docx OR pdf)",
+        ] {
+            assert!(Search::parse(hit).matches(&m), "{hit}");
+        }
+        for miss in [
+            "bcc:ana",
+            // The subject isn't the text.
+            "body:quarterly",
+            "body:boss",
+            "filename:numbers",
+            "filename:docx",
+            "-filename:pdf",
+            "-body:invoice",
+        ] {
+            assert!(!Search::parse(miss).matches(&m), "{miss}");
+        }
+        // Without its text here, its preview tells.
+        let listed = Mail {
+            body: None,
+            ..sent_with_file()
+        };
+        assert!(Search::parse("body:numbers").matches(&listed));
+        assert!(!Search::parse("body:attached").matches(&listed));
+        // Mail without files has no file of any name.
+        assert!(!Search::parse("filename:pdf").matches(&Mail::default()));
+        // `body:` and `filename:` alone, with nothing after them: nothing yet.
+        assert_eq!(Search::parse("body:").root, Node::default());
+        assert_eq!(Search::parse("filename:").root, Node::default());
+        assert_eq!(Search::parse("bcc:").root, Node::default());
+    }
+
+    #[test]
+    fn bcc_body_and_filename_at_servers() {
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        let s = Search::parse("bcc:boss body:invoice");
+        assert_eq!(
+            s.imap_criteria(&quote).unwrap(),
+            "BCC \"boss\" BODY \"invoice\""
+        );
+        assert_eq!(
+            s.imap_criteria_with(
+                &quote,
+                ImapSearch {
+                    fuzzy: true,
+                    ..ImapSearch::default()
+                }
+            )
+            .unwrap(),
+            "BCC \"boss\" FUZZY (BODY \"invoice\")"
+        );
+        assert_eq!(
+            s.jmap_conditions(false),
+            [
+                serde_json::json!({ "bcc": "boss" }),
+                serde_json::json!({ "body": "invoice" })
+            ]
+        );
+        assert_eq!(s.kql().as_deref(), Some("bcc:boss AND body:invoice"));
+        // Gmail has no body operator: the word, narrowed down here.
+        assert_eq!(s.gmail_raw().as_deref(), Some("bcc:boss invoice"));
+        assert!(s.narrows(Dialect::Gmail) && !s.narrows(Dialect::Kql));
+
+        let f = Search::parse("filename:\"my report.pdf\"");
+        assert_eq!(f.gmail_raw().as_deref(), Some("filename:\"my report.pdf\""));
+        assert_eq!(f.kql().as_deref(), Some("attachment:\"my report.pdf\""));
+        // IMAP and JMAP can't ask for a file's name: mail that may have
+        // files, narrowed down here where its files are known.
+        assert_eq!(
+            f.imap_criteria(&quote).unwrap(),
+            "OR HEADER Content-Type \"multipart/\" NOT HEADER Content-Type \"text/\""
+        );
+        assert_eq!(
+            f.jmap_conditions(false),
+            [serde_json::json!({ "hasAttachment": true })]
+        );
+        let imap = Dialect::Imap(ImapSearch::default());
+        assert!(f.narrows(imap) && f.narrows(Dialect::Jmap) && !f.narrows(Dialect::Gmail));
+        let pdf = Search::parse("filename:pdf");
+        let with_pdf = sent_with_file();
+        let mut with_doc = sent_with_file();
+        with_doc.set_attachments(vec![crate::manage::model::Attachment {
+            name: "notes.docx".into(),
+            mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document".into(),
+            ..with_pdf.attachments()[0].clone()
+        }]);
+        // Only headers listed: its files aren't known, so it's kept.
+        let headers_only = Mail {
+            has_attachments: false,
+            ..Mail::default()
+        };
+        assert!(pdf.keeps(&with_pdf, imap));
+        assert!(!pdf.keeps(&with_doc, imap));
+        assert!(pdf.keeps(&headers_only, imap));
+        // A downloaded message without files is known to have none.
+        let no_files = Mail {
+            body: Some("Hi".into()),
+            ..Mail::default()
+        };
+        assert!(!pdf.keeps(&no_files, Dialect::Jmap));
+        // Gmail asked for the name itself: taken as it found it.
+        assert!(pdf.keeps(&with_doc, Dialect::Gmail));
+        // Gmail's word for `body:`: checked where the text is here.
+        let b = Search::parse("body:quarterly");
+        assert!(
+            !b.keeps(&with_pdf, Dialect::Gmail),
+            "only the subject has it"
+        );
+        assert!(b.keeps(&headers_only, Dialect::Gmail), "no text to tell");
+        assert!(b.keeps(&with_pdf, Dialect::Jmap), "asked exactly");
+    }
+
+    /// What a server is asked for more widely than it matches (a file's
+    /// name over IMAP, the words for Gmail's `body:`, subjects for code
+    /// mail) can't be excluded there: that would leave out mail that
+    /// matches. Nothing is asked, and it is narrowed down here.
+    #[test]
+    fn what_is_asked_more_widely_is_not_excluded_at_servers() {
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        let f = Search::parse("-filename:pdf from:ana");
+        assert_eq!(f.imap_criteria(&quote).unwrap(), "FROM \"ana\"");
+        assert_eq!(
+            f.jmap_conditions(false),
+            [serde_json::json!({ "from": "ana" })]
+        );
+        assert_eq!(f.gmail_raw().as_deref(), Some("-filename:pdf from:ana"));
+        assert_eq!(f.kql().as_deref(), Some("NOT attachment:pdf AND from:ana"));
+        let b = Search::parse("-body:draft");
+        assert_eq!(b.gmail_raw(), None);
+        assert_eq!(b.kql().as_deref(), Some("NOT body:draft"));
+        assert_eq!(b.imap_criteria(&quote).unwrap(), "NOT (BODY \"draft\")");
+        // A group with a side the server can't be asked: not excluded either.
+        let g = Search::parse("-(folder:work subject:report)");
+        assert_eq!(g.imap_criteria(&quote).unwrap(), "ALL");
+        assert!(g.jmap_conditions(false).is_empty());
+        // Wider but not negated: asked as it is.
+        let or = Search::parse("filename:pdf OR from:ana");
+        assert!(
+            or.imap_criteria(&quote)
+                .unwrap()
+                .starts_with("OR OR HEADER Content-Type")
+        );
+    }
+
+    /// `body:` and `filename:` ask of a message's contents, which mail
+    /// listed only by its headers doesn't have: the local index's text is
+    /// asked about `body:`, and servers about both, as about words.
+    #[test]
+    fn body_and_filename_are_looked_up_as_contents() {
+        let s = Search::parse("body:invoice from:ana");
+        assert!(s.wants_text_lookup());
+        assert!(Search::parse("filename:pdf").wants_text_lookup());
+        assert!(!Search::parse("bcc:boss").wants_text_lookup());
+        assert_eq!(s.text_query(), "body:invoice");
+        assert_eq!(
+            Search::parse("filename:\"a b.pdf\" OR report is:unread").text_query(),
+            "(filename:\"a b.pdf\" OR report)"
+        );
+        // Read back as it was.
+        assert_eq!(
+            Search::parse(&Search::parse("filename:\"a b.pdf\"").text_query()),
+            Search::parse("filename:\"a b.pdf\"")
+        );
+        let mut asked = Vec::new();
+        let hits = s
+            .look_up_text(&mut |_, _| panic!("no words"), &mut |phrase| {
+                asked.push(phrase.to_owned());
+                Ok(["2".to_owned()].into_iter().collect())
+            })
+            .unwrap();
+        assert_eq!(asked, ["invoice"]);
+        let listed = |id: &str| Mail {
+            id: id.into(),
+            from: "ana@example.com".into(),
+            snippet: "Hello".into(),
+            ..Mail::default()
+        };
+        assert!(!s.matches_with_text(&listed("1"), Some(&hits)));
+        assert!(s.matches_with_text(&listed("2"), Some(&hits)));
+        // Found by a server for mail whose text isn't here: the rest decides.
+        let mut found = TextHits::default();
+        found.add_found(["3".to_owned()]);
+        assert!(s.matches_with_text(&listed("3"), Some(&found)));
+        let other = Mail {
+            from: "bo@example.com".into(),
+            ..listed("3")
+        };
+        assert!(!s.matches_with_text(&other, Some(&found)));
+        // Merged with what was found before.
+        let mut later = TextHits::default();
+        later.merge(&hits);
+        assert_eq!(later, hits);
+        // One letter: the preview decides, no lookup.
+        let one = Search::parse("body:x");
+        let mut looked = false;
+        one.look_up_text(&mut |_, _| Ok(Vec::new()), &mut |_| {
+            looked = true;
+            Ok(HashSet::new())
+        })
+        .unwrap();
+        assert!(!looked);
+        // Bounded: each phrase once, at most `MAX_LOOKUPS` in all.
+        let many: Vec<String> = (0..MAX_LOOKUPS + 10)
+            .map(|i| format!("body:w{i}"))
+            .collect();
+        let many = Search::parse(&format!("{} body:w0", many.join(" OR ")));
+        assert_eq!(many.body_words(MAX_LOOKUPS).len(), MAX_LOOKUPS);
+    }
+
+    #[test]
+    fn bcc_is_kept_with_the_message() {
+        let m = sent_with_file();
+        let json = serde_json::to_string(&m).unwrap();
+        let back: Mail = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.bcc(), "Boss <boss@example.com>");
+        // None: nothing more is kept, nor anything allocated.
+        let plain = Mail::default();
+        assert!(!serde_json::to_string(&plain).unwrap().contains("bcc"));
+        let mut cleared = sent_with_file();
+        cleared.set_bcc("");
+        assert_eq!(cleared.bcc(), "");
     }
 }

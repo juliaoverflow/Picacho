@@ -163,7 +163,7 @@ impl MailApp {
             use futures::StreamExt;
             while changes.next().await.is_some() {
                 let shown = this.update(cx, |this, cx| {
-                    this.show_push_failures();
+                    this.show_push_failures(cx);
                     cx.notify();
                 });
                 if shown.is_err() {
@@ -172,10 +172,10 @@ impl MailApp {
             }
         })
         .detach();
-        self.show_push_failures();
+        self.show_push_failures(cx);
     }
     /// Each account's `IssueSource::Push` issue, from the backend's failures.
-    fn show_push_failures(&mut self) {
+    fn show_push_failures(&mut self, cx: &mut Context<Self>) {
         let failures = self.backend.proton_push_failures();
         let ids: Vec<String> = self.accounts.iter().map(|a| a.id.clone()).collect();
         for id in ids {
@@ -185,7 +185,7 @@ impl MailApp {
                         .context(crate::manage::status::PushRegistration)),
                     None => Ok(()),
                 };
-            self.account_result(&id, IssueSource::Push, &result);
+            self.account_result(&id, IssueSource::Push, &result, cx);
         }
     }
     pub(super) fn account_warning(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
@@ -266,6 +266,7 @@ impl MailApp {
                 a.service.browser_unavailable().filter(|_| !browser),
                 |d, why| d.child(notice_box(why, self.colors())),
             )
+            .children(self.sign_in_code_note().filter(|_| browser))
             .when(!browser, |d| {
                 d.child(self.field(a.service.password_label(), PASSWORD))
             })
@@ -328,6 +329,7 @@ impl MailApp {
         id: &str,
         source: IssueSource,
         result: &anyhow::Result<T>,
+        cx: &mut Context<Self>,
     ) {
         if !self.accounts.iter().any(|a| a.id == id) {
             return;
@@ -353,7 +355,31 @@ impl MailApp {
                     return;
                 }
                 dismissed.remove(&source);
+                // Said once, when it starts or changes: a check failing the
+                // same way every few minutes isn't announced each time.
+                let new = issues
+                    .get(&source)
+                    .is_none_or(|known| known.details != issue.details);
+                let spoken = new.then(|| {
+                    let label = self
+                        .accounts
+                        .iter()
+                        .find(|a| a.id == id)
+                        .map(|a| a.label())
+                        .unwrap_or(id);
+                    let text = t!(
+                        "announce-account-problem",
+                        account = label,
+                        task = source.label(),
+                        details = issue.details
+                    );
+                    // A sign-in problem stops the account: said at once.
+                    (text, announce::Politeness::of_error(issue.critical()))
+                });
                 issues.insert(source, issue);
+                if let Some((text, politeness)) = spoken {
+                    announce::announce(cx, text, politeness);
+                }
             }
             Err(_) => {}
         }

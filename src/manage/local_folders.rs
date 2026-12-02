@@ -500,9 +500,10 @@ fn make_maildir(dir: &Path) -> Result<()> {
 /// Writes `raw` (as it goes on disk: `Backend::local_deliver` seals it)
 /// into the folder at `dir` as Maildir delivers, with
 /// `flags`: into `tmp` under a new unique name, synced, renamed into
-/// `cur`, and `cur` synced. The folder must exist. Returns the file's
-/// unique name and path.
-fn deliver(dir: &Path, raw: &[u8], flags: &str) -> Result<(String, PathBuf)> {
+/// `cur`, and `cur` synced (with `sync_cur`; a caller delivering many
+/// syncs it once for them, `sync_dir`). The folder must exist. Returns
+/// the file's unique name and path.
+fn deliver(dir: &Path, raw: &[u8], flags: &str, sync_cur: bool) -> Result<(String, PathBuf)> {
     ensure!(
         real_dir(dir),
         t!("local-folders-folder-missing", path = dir.display())
@@ -531,8 +532,65 @@ fn deliver(dir: &Path, raw: &[u8], flags: &str) -> Result<(String, PathBuf)> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e).with_context(|| t!("local-folders-couldnt-write", path = dir.display()));
     }
-    sync_dir(&dir.join("cur"));
+    if sync_cur {
+        sync_dir(&dir.join("cur"));
+    }
     Ok((unique, cur))
+}
+
+/// A folder name made from one another app gave (a Thunderbird folder, a
+/// PST's, a file's): characters a name can't hold become `_`, dots and
+/// spaces at its ends go, it's cut to `MAX_NAME` bytes, and a name Maildir
+/// or Windows keeps for itself gets `_` before it. `None` when nothing is
+/// left of it.
+pub fn name_from(name: &str) -> Option<String> {
+    let mapped: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trim = |s: &str| -> String {
+        s.trim_matches(|c: char| c.is_whitespace() || c == '.')
+            .to_owned()
+    };
+    let cut = |s: &str| -> String {
+        let mut end = s.len().min(MAX_NAME);
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        trim(&s[..end])
+    };
+    let mut out = cut(&trim(&mapped));
+    if out.is_empty() {
+        return None;
+    }
+    if ["cur", "new", "tmp"]
+        .iter()
+        .any(|r| out.eq_ignore_ascii_case(r))
+        || windows_reserved(&out)
+    {
+        out = cut(&format!("_{out}"));
+    }
+    check_name(&out).ok().filter(|checked| *checked == out)
+}
+
+/// What `Backend::import_feed_into_local` did.
+#[derive(Debug, Default)]
+pub struct FeedImport {
+    pub outcome: LocalOutcome,
+    /// Of those delivered, how many the files marked deleted (mbox's
+    /// Status D, Thunderbird's expunged but not yet compacted): kept
+    /// anyway, without the mark, as their app hadn't removed them.
+    pub marked_deleted: usize,
+    /// Why a message couldn't be written, which ended it.
+    pub first_error: Option<anyhow::Error>,
+    /// Why the files' reading ended before their end (a damaged file).
+    pub read_error: Option<anyhow::Error>,
 }
 
 /// The index row for a file just written, with its row's `data`.
@@ -564,9 +622,21 @@ impl Backend {
         flags: &str,
         zero_access: bool,
     ) -> Result<(String, PathBuf, bool)> {
+        self.local_deliver_with(dir, raw, flags, zero_access, true)
+    }
+
+    /// `local_deliver`, `cur` synced only with `sync_cur`.
+    fn local_deliver_with(
+        &self,
+        dir: &Path,
+        raw: &[u8],
+        flags: &str,
+        zero_access: bool,
+        sync_cur: bool,
+    ) -> Result<(String, PathBuf, bool)> {
         let bytes = self.local_bytes(raw, zero_access)?;
         let sealed = is_sealed(&bytes);
-        let (unique, path) = deliver(dir, &bytes, flags)?;
+        let (unique, path) = deliver(dir, &bytes, flags, sync_cur)?;
         Ok((unique, path, sealed))
     }
 
@@ -1010,6 +1080,46 @@ impl Backend {
     /// changed since) are read now, at most `SUMMARY_BYTES` each, and kept
     /// in the index; the rows of files gone are forgotten.
     pub fn local_messages(&self, folder: &FolderPath) -> Result<Vec<LocalMessage>> {
+        let mut out = Vec::new();
+        self.walk_local(folder, |f, date, summary| {
+            let status = f.status();
+            out.push(LocalMessage {
+                folder: folder.clone(),
+                unique: f.unique.clone(),
+                size: f.size,
+                date,
+                read: status.read,
+                starred: status.flagged,
+                answered: status.answered,
+                summary,
+            });
+        })?;
+        out.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.unique.cmp(&b.unique)));
+        Ok(out)
+    }
+
+    /// The Message-IDs a folder's messages have, read as `local_messages`
+    /// reads them but keeping nothing else: what copies into it are
+    /// matched against, without every message's summary held at once.
+    fn local_message_ids(&self, folder: &FolderPath) -> Result<HashSet<String>> {
+        let mut ids = HashSet::new();
+        self.walk_local(folder, |_, _, summary| {
+            if !summary.message_id.is_empty() {
+                ids.insert(summary.message_id);
+            }
+        })?;
+        Ok(ids)
+    }
+
+    /// Hands each message file of a folder to `each` with its date and
+    /// summary: from the index while its size and time are unchanged,
+    /// otherwise read now (at most `SUMMARY_BYTES`) and indexed, a batch
+    /// at a time. The rows of files gone are forgotten.
+    fn walk_local(
+        &self,
+        folder: &FolderPath,
+        mut each: impl FnMut(&Found, i64, Summary),
+    ) -> Result<()> {
         let dir = self.local_dir(folder)?;
         let key = dir_key(&dir);
         let found = files(&dir);
@@ -1021,7 +1131,6 @@ impl Backend {
             .collect();
         let reader = reader_account();
         let mut fresh: Vec<LocalIndexRow> = Vec::new();
-        let mut out = Vec::with_capacity(found.len());
         for f in &found {
             let kept = known.remove(&f.unique).and_then(|r| {
                 (r.size == f.size as i64 && r.mtime == f.mtime)
@@ -1048,17 +1157,7 @@ impl Backend {
                     (date, summary)
                 }
             };
-            let status = f.status();
-            out.push(LocalMessage {
-                folder: folder.clone(),
-                unique: f.unique.clone(),
-                size: f.size,
-                date,
-                read: status.read,
-                starred: status.flagged,
-                answered: status.answered,
-                summary,
-            });
+            each(f, date, summary);
         }
         // Rows left are of files gone, unless the listing stopped short.
         let gone: Vec<String> = if found.len() < MAX_LISTED {
@@ -1066,9 +1165,7 @@ impl Backend {
         } else {
             Vec::new()
         };
-        self.store.update_local_index(&key, &fresh, &gone)?;
-        out.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.unique.cmp(&b.unique)));
-        Ok(out)
+        self.store.update_local_index(&key, &fresh, &gone)
     }
 
     /// A local message read whole, to show; marked read when it wasn't.
@@ -1285,12 +1382,7 @@ impl Backend {
         let dir = self.local_dir(to)?;
         let key = dir_key(&dir);
         // What the folder has already, by Message-ID.
-        let mut kept: HashSet<String> = self
-            .local_messages(to)?
-            .into_iter()
-            .map(|m| m.summary.message_id)
-            .filter(|id| !id.is_empty())
-            .collect();
+        let mut kept = self.local_message_ids(to)?;
         let mut outcome = LocalOutcome::default();
         let mut first_error = None;
         // `portable` opens Pinal Mail's own encryption.
@@ -1579,64 +1671,168 @@ impl Backend {
     /// Adds the messages in files (mbox, `.eml`, `.msg`, `.emlx`, Maildir
     /// and Apple Mail folders) to a local folder, with the marks the files
     /// give them.
+    /// A message whose Message-ID the folder has already is counted as
+    /// there already, not added again, so importing the same files twice
+    /// (or again after an interruption) duplicates nothing.
     pub fn import_into_local(
         &self,
         paths: &[PathBuf],
         to: &FolderPath,
         cancel: &AtomicBool,
     ) -> Result<LocalOutcome> {
-        let dir = self.local_dir(to)?;
-        let mut outcome = LocalOutcome::default();
-        let mut first_error: Option<anyhow::Error> = None;
-        for path in paths {
-            let mut add = |found: Option<MboxMessage>| -> Result<()> {
-                if cancel.load(Ordering::Relaxed) {
-                    bail!(t!("manage-archive-the-import-was-stopped"));
-                }
-                let Some(found) = found else {
-                    outcome.skipped += 1;
-                    return Ok(());
-                };
-                if found.raw.len() > super::archive::MAX_IMPORT
-                    || mailparse::parse_headers(&found.raw).is_err()
-                {
-                    outcome.skipped += 1;
-                    return Ok(());
-                }
-                let status = found
-                    .status
-                    .unwrap_or_else(|| super::archive::MboxStatus::of(&found.raw));
-                let flags = maildir::flags(
-                    !status.known || status.read,
-                    status.flagged,
-                    status.answered,
-                    status.draft,
-                );
-                let _tree = tree();
-                match self.local_deliver(&dir, &found.raw, &flags, false) {
-                    Ok(_) => outcome.done += 1,
+        let mut unread_files: Option<anyhow::Error> = None;
+        let mut too_large = 0;
+        let done = self.import_feed_into_local(to, cancel, &mut |add| {
+            for path in paths {
+                match read_mail_path(path, add) {
+                    Ok(n) => too_large += n,
+                    Err(e) if cancel.load(Ordering::Relaxed) => return Err(e),
                     Err(e) => {
-                        outcome.skipped += 1;
-                        first_error.get_or_insert(e);
+                        unread_files.get_or_insert(e);
                     }
                 }
-                Ok(())
-            };
-            match read_mail_path(path, &mut add) {
-                Ok(too_large) => outcome.skipped += too_large,
-                Err(_) if cancel.load(Ordering::Relaxed) => {
-                    outcome.stopped = true;
-                    break;
-                }
-                Err(e) => {
-                    first_error.get_or_insert(e);
-                }
             }
-        }
-        match first_error {
-            Some(e) if outcome.done == 0 && !outcome.stopped => Err(e),
+            Ok(())
+        })?;
+        let mut outcome = done.outcome;
+        outcome.skipped += too_large;
+        match done.read_error.or(done.first_error).or(unread_files) {
+            Some(e) if outcome.done == 0 && outcome.already == 0 && !outcome.stopped => Err(e),
             _ => Ok(outcome),
         }
+    }
+
+    /// Delivers the messages `feed` hands over (`None` for one left out)
+    /// into the local folder `to`, with the marks the files give them
+    /// (read where they say nothing). One whose Message-ID the folder has
+    /// already, or that came earlier in this import, is counted as there
+    /// already instead. Each message delivered is indexed as it's written,
+    /// so listing the folder needn't read it again; rows are written and
+    /// the folder's `cur` synced every `CHUNK` messages rather than for
+    /// each (a crash loses at most those renames, and importing again
+    /// brings them back without duplicating the rest). A stop asked for
+    /// through `cancel` ends it early (`stopped`), and an error reading the
+    /// files ends it (`read_error`), as does a message that couldn't be
+    /// written (`first_error`), each with what was done kept.
+    pub(crate) fn import_feed_into_local(
+        &self,
+        to: &FolderPath,
+        cancel: &AtomicBool,
+        feed: &mut super::archive::Feed<'_>,
+    ) -> Result<FeedImport> {
+        let dir = self.local_dir(to)?;
+        let key = dir_key(&dir);
+        let cur = dir.join("cur");
+        // What the folder has already, by Message-ID.
+        let mut kept = self.local_message_ids(to)?;
+        let reader = reader_account();
+        let mut done = FeedImport::default();
+        let mut rows: Vec<LocalIndexRow> = Vec::new();
+        // Delivered since `cur` was last synced.
+        let mut unsynced = 0usize;
+        let flush = |rows: &mut Vec<LocalIndexRow>, unsynced: &mut usize| -> Result<()> {
+            if *unsynced > 0 {
+                sync_dir(&cur);
+                *unsynced = 0;
+            }
+            let taken = std::mem::take(rows);
+            self.store.update_local_index(&key, &taken, &[])
+        };
+        let mut add = |found: Option<MboxMessage>| -> Result<()> {
+            if cancel.load(Ordering::Relaxed) {
+                bail!(t!("manage-archive-the-import-was-stopped"));
+            }
+            // A file couldn't be written: nothing more is tried.
+            if let Some(e) = &done.first_error {
+                bail!("{e:#}");
+            }
+            let Some(found) = found else {
+                done.outcome.skipped += 1;
+                return Ok(());
+            };
+            if found.raw.is_empty() || found.raw.len() > super::archive::MAX_IMPORT {
+                done.outcome.skipped += 1;
+                return Ok(());
+            }
+            // Its headers parsed once: whether it's a message, and its
+            // Message-ID, as `header_message_id` reads it.
+            let message_id: String = {
+                use mailparse::MailHeaderMap as _;
+                let Ok((headers, _)) = mailparse::parse_headers(&found.raw) else {
+                    done.outcome.skipped += 1;
+                    return Ok(());
+                };
+                headers
+                    .get_first_value("Message-ID")
+                    .map(|v| v.trim().chars().take(998).collect())
+                    .unwrap_or_default()
+            };
+            if !message_id.is_empty() && kept.contains(&message_id) {
+                done.outcome.already += 1;
+                return Ok(());
+            }
+            let status = found
+                .status
+                .unwrap_or_else(|| super::archive::MboxStatus::of(&found.raw));
+            let flags = maildir::flags(
+                !status.known || status.read,
+                status.flagged,
+                status.answered,
+                status.draft,
+            );
+            let written = {
+                let _tree = tree();
+                self.local_deliver_with(&dir, &found.raw, &flags, false, false)
+            };
+            let (unique, path, sealed) = match written {
+                Ok(written) => written,
+                // A file that can't be written (the disk full, the
+                // location gone) ends it: the rest would fail as well.
+                Err(e) => {
+                    done.outcome.skipped += 1;
+                    let said = format!("{e:#}");
+                    done.first_error = Some(e);
+                    bail!(said);
+                }
+            };
+            done.outcome.done += 1;
+            unsynced += 1;
+            if status.deleted {
+                done.marked_deleted += 1;
+            }
+            // Summarized as listing would: from at most `SUMMARY_BYTES`.
+            let head = &found.raw[..found.raw.len().min(SUMMARY_BYTES as usize)];
+            let fallback = found
+                .received
+                .unwrap_or_else(|| chrono::Utc::now().timestamp());
+            let (date, mut summary) =
+                summary_of(head, found.raw.len() > head.len(), fallback, &reader);
+            summary.message_id = message_id.clone();
+            if let Ok(data) = self.row_data(&summary, sealed)
+                && let Some(row) = row_for(&unique, &path, date, &data)
+            {
+                rows.push(row);
+            }
+            if !message_id.is_empty() {
+                kept.insert(message_id);
+            }
+            if unsynced >= CHUNK {
+                flush(&mut rows, &mut unsynced)?;
+            }
+            Ok(())
+        };
+        let fed = feed(&mut add);
+        drop(add);
+        // What was written is kept, however the files' reading ended.
+        flush(&mut rows, &mut unsynced)?;
+        match fed {
+            Ok(()) => {}
+            Err(_) if cancel.load(Ordering::Relaxed) => done.outcome.stopped = true,
+            // Ended by a file that couldn't be written: said already.
+            Err(_) if done.first_error.is_some() => {}
+            Err(e) => done.read_error = Some(e),
+        }
+        Ok(done)
     }
 
     /// Writes a local folder's messages (not its folders') to `path` as

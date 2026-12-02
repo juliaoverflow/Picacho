@@ -1,4 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Picacho's Windows 11 Widgets Board provider. scripts\bundle-windows.ps1
+    publishes it for each architecture the MSI is built for
+    (-r win-x64 or -r win-arm64) and installs it beside picacho.exe, in
+    INSTALLDIR\Widgets, where a sparse MSIX package (AppxManifest.xml)
+    gives it package identity; the installer runs
+    `PicachoWidgets.exe -RegisterPackage` to register it (Program.cs).
+
+    Self-contained: it can't count on the .NET Desktop runtime being
+    installed. (Not a single file: the Windows App SDK supports that for
+    unpackaged apps alone.) The Windows App SDK is the framework package
+    Microsoft.WindowsAppRuntime.1.6, which the registration installs from
+    the copy the build puts beside the package.
+  -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
@@ -11,7 +25,28 @@
     <AssemblyName>PicachoWidgets</AssemblyName>
     <RootNamespace>Picacho.Widgets</RootNamespace>
     <UseWinUI>false</UseWinUI>
+    <!-- Package identity comes from the sparse package, so the Windows App
+         SDK's bootstrapper (for unpackaged apps) isn't used. -->
     <WindowsPackageType>MSIX</WindowsPackageType>
+    <!-- The widgets' text comes from Strings.resx through ResourceManager
+         (L.cs), and the manifest's from resources.pri, which the build
+         makes with makepri: MRT Core's PRI generation isn't wanted. -->
+    <EnableCoreMrtTooling>false</EnableCoreMrtTooling>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Deterministic>true</Deterministic>
+    <!-- packages.lock.json: the build restores with locked mode, so the
+         packages (and their content hashes) are the ones checked in. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,5 +57,8 @@
     <Content Include="Templates\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- Manifest-only resources (makepri), not part of the assembly. -->
+    <None Remove="Strings\**" />
+    <None Remove="AppxManifest.xml" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Picacho's app lock unlocks with the desktop's authentication dialog where
+  no fingerprint is enrolled (src/display/biometric/polkit.rs). Installed by
+  native packages as /usr/share/polkit-1/actions/tech.pinal.picacho.policy;
+  Flatpak can't install polkit actions, and offers fprintd's fingerprint
+  only.
+
+  auth_self, never auth_self_keep: every unlock authenticates again (a kept
+  authorization would unlock without anyone at the computer, and Picacho
+  refuses an action that is granted without asking). Only the active local
+  session is asked; inactive and remote sessions are refused.
+-->
+<policyconfig>
+  <vendor>Pinal Technologies</vendor>
+  <vendor_url>https://pinal.tech</vendor_url>
+  <icon_name>tech.pinal.picacho</icon_name>
+  <action id="tech.pinal.picacho.unlock">
+    <description>Unlock Picacho</description>
+    <description xml:lang="es">Desbloquear Picacho</description>
+    <message>Authenticate to unlock your mail in Picacho</message>
+    <message xml:lang="es">Autentícate para desbloquear tu correo en Picacho</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

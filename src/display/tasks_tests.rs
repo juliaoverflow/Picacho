@@ -224,3 +224,118 @@ fn messages_offer_add_to_tasks(cx: &mut TestAppContext) {
         assert!(offered, "Add to Tasks is in the message's menu");
     });
 }
+
+/// Gives task `uid` these notes.
+fn with_notes(store: &Store, uid: &str, notes: &str) {
+    let mut tasks: Vec<Stored> =
+        serde_json::from_str(&store.preference("calendar_tasks").unwrap()).unwrap();
+    for t in tasks.iter_mut().filter(|t| t.event.uid == uid) {
+        t.event.description = notes.into();
+    }
+    store
+        .set_preference("calendar_tasks", &serde_json::to_string(&tasks).unwrap())
+        .unwrap();
+}
+
+/// Notes are several lines: opened with their line breaks (a one-line
+/// field dropped them, joining the lines when saved), Enter starts another
+/// line, Tab moves on rather than indenting, and Ctrl+Enter saves.
+#[gpui::test]
+fn task_notes_are_several_lines(cx: &mut TestAppContext) {
+    let store = with_tasks();
+    with_notes(&store, "Rent", "Transfer by the 1st\nIBAN in the lease");
+    let (view, cx) = open(store, cx);
+    act(
+        &view,
+        Action::Calendar(calendar_views::CalAction::Open(
+            calendar_views::AppView::Tasks,
+        )),
+        cx,
+    );
+    act(
+        &view,
+        Action::Tasks(tasks::TaskAction::Edit("Rent".into())),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds("task-notes").is_some());
+    let notes = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, cx| this.tasks.notes.read(cx).value().to_string())
+    };
+    assert_eq!(notes(cx), "Transfer by the 1st\nIBAN in the lease");
+    // Grown to show both lines, taller than a one-line field.
+    let one_line = cx.debug_bounds("task-title").unwrap().size.height;
+    assert!(cx.debug_bounds("task-notes").unwrap().size.height > one_line);
+    view.update_in(cx, |this, w, cx| {
+        this.tasks.notes.update(cx, |n, cx| {
+            // Line 1 (0-based), past its end.
+            n.set_cursor_position(gpui_component::input::Position::new(1, 99), w, cx);
+        })
+    });
+    frame(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("Ask about\tparking");
+    frame(cx);
+    assert_eq!(
+        notes(cx),
+        "Transfer by the 1st\nIBAN in the lease\nAsk about\tparking"
+    );
+    // Tab moves on, leaving the notes as they were.
+    cx.simulate_keystrokes("tab");
+    frame(cx);
+    assert_eq!(
+        notes(cx),
+        "Transfer by the 1st\nIBAN in the lease\nAsk about\tparking"
+    );
+    let focused = cx.update(|w, cx| {
+        view.read(cx)
+            .tasks
+            .notes
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(w)
+    });
+    assert!(!focused, "Tab left the notes");
+    // Saved as cleaned: carriage returns and control characters gone.
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.tasks.notes, "a\r\nb\u{7}\r", w, cx)
+    });
+    assert_eq!(
+        view.read_with(cx, |this, cx| MailApp::notes_value(&this.tasks.notes, cx)),
+        Some("a\nb".to_owned())
+    );
+    view.update_in(cx, |this, w, cx| {
+        this.tasks.notes.update(cx, |n, cx| n.focus(w, cx))
+    });
+    frame(cx);
+    cx.simulate_keystrokes("secondary-enter");
+    frame(cx);
+    view.read_with(cx, |this, cx| {
+        assert!(this.tasks.editing.is_none(), "Ctrl+Enter saved");
+        assert_eq!(this.tasks.notes.read(cx).value().as_ref(), "a\r\nb\u{7}\r");
+    });
+}
+
+/// Notes past the limit aren't sent: the editor stays open and says so.
+#[gpui::test]
+fn task_notes_too_long_are_refused(cx: &mut TestAppContext) {
+    let (view, cx) = open(with_tasks(), cx);
+    act(
+        &view,
+        Action::Tasks(tasks::TaskAction::Edit("Rent".into())),
+        cx,
+    );
+    let long = "x".repeat(notes_field::MOST_NOTES + 1);
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.tasks.notes, long, w, cx)
+    });
+    act(&view, Action::Tasks(tasks::TaskAction::Save), cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.tasks.editing.is_some());
+        assert!(!this.tasks.busy);
+        assert_eq!(
+            this.tasks.error.as_deref(),
+            Some(t!("calendar-notes-too-long"))
+        );
+    });
+}

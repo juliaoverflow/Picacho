@@ -33,17 +33,9 @@ pub(super) fn insets(window: &Window) -> Insets {
         right: px(reported.safe_area.right),
         keyboard: px(reported.ime.bottom),
     };
-    // gpui-mobile reports these itself rather than through GPUI's
-    // insets; take whichever is larger.
-    #[cfg(target_os = "ios")]
-    {
-        let (top, bottom, left, right) = gpui_mobile::safe_area_insets();
-        insets.top = insets.top.max(top);
-        insets.bottom = insets.bottom.max(bottom);
-        insets.left = insets.left.max(left);
-        insets.right = insets.right.max(right);
-        insets.keyboard = insets.keyboard.max(gpui_mobile::keyboard_height());
-    }
+    // iOS reports each window's own (an iPad shows several, each with its
+    // safe area, and the keyboard covering some of each or none) through
+    // GPUI's insets, read above.
     #[cfg(target_os = "android")]
     {
         // Before Android 15 the keyboard resizes the content area, so it
@@ -68,42 +60,43 @@ pub(super) fn insets(window: &Window) -> Insets {
         insets.keyboard = insets.keyboard.max(system.keyboard);
     }
     // A desktop preview leaves room where a notched phone would.
+    // As Settings → Developer chose, else `PICACHO_MOBILE_TOP` and
+    // `PICACHO_MOBILE_BOTTOM`.
     if super::desktop_preview() {
-        insets.top = insets.top.max(preview_inset("PICACHO_MOBILE_TOP", 47.));
-        insets.bottom = insets
-            .bottom
-            .max(preview_inset("PICACHO_MOBILE_BOTTOM", 34.));
+        let (top, bottom) = crate::manage::developer::preview_insets();
+        insets.top = insets.top.max(top);
+        insets.bottom = insets.bottom.max(bottom);
     }
     insets
 }
 
-fn preview_inset(name: &str, default: f32) -> f32 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
-/// Raises the software keyboard with the layout for `keys`.
-pub(super) fn show_keyboard(keys: Keys) {
+/// Raises the software keyboard with the layout for `keys`, in `window`
+/// (on an iPad, the window is one of several scenes).
+pub(super) fn show_keyboard(window: &Window, keys: Keys) {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         use gpui_mobile::KeyboardType;
-        gpui_mobile::show_keyboard_with_type(match keys {
-            Keys::Text | Keys::Search => KeyboardType::Default,
-            Keys::Email => KeyboardType::EmailAddress,
-            Keys::Url => KeyboardType::URL,
-            Keys::Number => KeyboardType::NumberPad,
-            Keys::Password => KeyboardType::Password,
-        });
+        gpui_mobile::show_keyboard_in(
+            window,
+            match keys {
+                Keys::Text | Keys::Search => KeyboardType::Default,
+                Keys::Email => KeyboardType::EmailAddress,
+                Keys::Url => KeyboardType::URL,
+                Keys::Number => KeyboardType::NumberPad,
+                Keys::Password => KeyboardType::Password,
+            },
+        );
     }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    let _ = keys;
+    let _ = (window, keys);
 }
 
-pub(super) fn hide_keyboard() {
+/// Lowers `window`'s software keyboard.
+pub(super) fn hide_keyboard(window: &Window) {
     #[cfg(any(target_os = "ios", target_os = "android"))]
-    gpui_mobile::hide_keyboard();
+    gpui_mobile::hide_keyboard_in(window);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let _ = window;
 }
 
 /// A tap of feedback that confirms a gesture did something.

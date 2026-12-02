@@ -16,6 +16,18 @@ void picacho_ios_notification_action(const uint8_t *target, size_t target_len,
                                      const uint8_t *action, size_t action_len,
                                      PicachoDone done, void *context);
 
+// Instant notifications (src/ios/push.rs): the App Group container, the
+// keychain access group shared with the Notification Service Extension and
+// the bundle ID, before anything else; the data directory (written to
+// `out`, its length returned); the device's APNs token; the app coming to
+// the front (what the extension wrote is read again).
+void picacho_ios_set_shared(const uint8_t *container, size_t container_len,
+                            const uint8_t *keychain_group, size_t keychain_group_len,
+                            const uint8_t *bundle, size_t bundle_len);
+size_t picacho_ios_data_dir(uint8_t *out, size_t cap);
+void picacho_ios_push_token(const uint8_t *token, size_t len, bool sandbox);
+void picacho_ios_became_active(void);
+
 // Background app refresh (src/ios.rs).
 bool picacho_ios_background_enabled(void);
 void picacho_ios_background_refresh(PicachoDone done, void *context);
@@ -25,6 +37,15 @@ void picacho_ios_background_expire(void);
 // `value` says there is nothing more.
 void picacho_ios_answer(int32_t id, const uint8_t *value, size_t len);
 
-// Something for the window to open: `mailto:…`, `attach:<path>`, or a
-// message's `picacho://widget/message` link (a Spotlight result, main.m).
+// The view controller to show a sheet over (main.m): the mail window's, if
+// its scene is on screen (an iPad shows several of Picacho's windows), else
+// null.
+void *picacho_ios_presenting_controller(void);
+
+// Something for the window to open: `mailto:…`, `attach:<path>`,
+// `file:<path>` (an email file Documents.swift copied), or a message's
+// `picacho://widget/message` link (a Spotlight result, main.m).
 void picacho_ios_launch(const uint8_t *request, size_t len);
+
+// Whether a hardware keyboard is connected (Keyboards.swift; src/ios.rs).
+void picacho_ios_hardware_keyboard(bool connected);

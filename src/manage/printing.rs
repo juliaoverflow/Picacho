@@ -431,7 +431,15 @@ pub fn messages_html(items: &[PrintItem], options: &PrintOptions) -> String {
             .sum::<usize>()
             + 4096,
     );
-    out.push_str("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\n");
+    // The headers' words read the way the interface's language does; each
+    // message's body the way its own text does (`dir="auto"`).
+    let direction = match crate::i18n::language_direction(crate::i18n::language()) {
+        crate::i18n::Direction::RightToLeft => "rtl",
+        crate::i18n::Direction::LeftToRight => "ltr",
+    };
+    out.push_str(&format!(
+        "<!DOCTYPE html>\n<html dir=\"{direction}\"><head><meta charset=\"utf-8\">\n"
+    ));
     out.push_str(&format!(
         "<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n"
     ));
@@ -446,7 +454,7 @@ pub fn messages_html(items: &[PrintItem], options: &PrintOptions) -> String {
     for item in items {
         out.push_str("<article class=\"picacho-message\">\n");
         out.push_str(&headers_html(item, options));
-        out.push_str("<div class=\"picacho-body\">\n");
+        out.push_str("<div class=\"picacho-body\" dir=\"auto\">\n");
         let m = &item.mail;
         match (&m.html, &m.body) {
             (Some(html), _) if !html.trim().is_empty() => {

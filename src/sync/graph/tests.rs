@@ -53,6 +53,14 @@ pub(crate) struct Fake {
     pub uploads: Vec<(String, String, Vec<u8>, usize)>,
     /// Message classes (PR_MESSAGE_CLASS) other than IPM.Note, by id.
     pub classes: Vec<(String, String)>,
+    /// Sources read (`$value`), and files read by attachment id.
+    pub raws: usize,
+    pub attachment_reads: usize,
+    /// Change notification subscriptions, as made (`/subscriptions`).
+    pub subscriptions: Vec<Value>,
+    /// Calendars' permissions (`graph/share.rs`), each with its
+    /// calendar's id as `calendar`.
+    pub permissions: Vec<Value>,
 }
 
 const ROOT: &str = "root";
@@ -131,6 +139,50 @@ impl Fake {
         });
         id
     }
+    /// A message with its text, HTML and a PDF of `size` bytes.
+    pub fn add_with_pdf(&mut self, subject: &str, folder: &str, size: usize) -> String {
+        let id = self.add(subject, folder, 0);
+        let m = self.messages.iter_mut().find(|m| m.id == id).unwrap();
+        m.raw = crate::sync::apart::fake::with_pdf(
+            &format!(
+                "From: Bo Berg <bo@example.se>\r\nTo: qa@example.com\r\nSubject: {subject}\r\nMessage-ID: <{id}@example.se>\r\n"
+            ),
+            size,
+        );
+        id
+    }
+    /// A message's `body`, as Graph gives it: its HTML where it has
+    /// some, else its text.
+    fn body_json(m: &FakeMessage) -> Value {
+        let leaves = crate::sync::apart::fake::leaves(&m.raw);
+        let text = |mime: &str| {
+            leaves
+                .iter()
+                .find(|l| !l.file && l.mime == mime)
+                .map(|l| crate::sync::apart::decode_text(&l.bytes, &l.content_type))
+        };
+        match (text("text/html"), text("text/plain")) {
+            (Some(html), _) => json!({"contentType": "html", "content": html}),
+            (None, Some(plain)) => json!({"contentType": "text", "content": plain}),
+            _ => json!({"contentType": "text", "content": ""}),
+        }
+    }
+    /// A message's attachments, without their contents (`$select`): each
+    /// file's id is `a-N`, N its leaf.
+    fn attachments_json(m: &FakeMessage) -> Value {
+        let list: Vec<Value> = crate::sync::apart::fake::leaves(&m.raw)
+            .into_iter()
+            .filter(|l| l.file)
+            .map(|l| {
+                json!({
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "id": format!("a-{}", l.index), "name": l.name,
+                    "contentType": l.mime, "size": l.bytes.len(), "isInline": l.inline,
+                })
+            })
+            .collect();
+        json!({"value": list})
+    }
     pub fn message(&self, id: &str) -> Option<&FakeMessage> {
         self.messages.iter().find(|m| m.id == id)
     }
@@ -153,7 +205,7 @@ impl Fake {
             "ccRecipients": [], "replyTo": [],
             "receivedDateTime": graph_time(m.received), "isRead": m.read,
             "flag": {"flagStatus": if m.flagged { "flagged" } else { "notFlagged" }},
-            "categories": m.categories, "hasAttachments": false, "bodyPreview": format!("About {}.", m.subject),
+            "categories": m.categories, "hasAttachments": crate::sync::apart::fake::has_files(&m.raw), "bodyPreview": format!("About {}.", m.subject),
             "internetMessageId": format!("<{}@example.se>", m.id), "isDraft": m.draft,
             "singleValueExtendedProperties": props,
             "inferenceClassification": m.classification,
@@ -254,6 +306,7 @@ impl Fake {
                             q["body"].to_string().into_bytes()
                         },
                         authorization: String::new(),
+                        ..Default::default()
                     };
                     let (status, _, body) = self.respond(&inner, base);
                     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -440,14 +493,50 @@ impl Fake {
                 });
                 ok(json!({"id": id}))
             }
+            ("GET", ["me", "messages", id])
+                if param("$select").is_some_and(|s| s.split(',').any(|f| f == "body")) =>
+            {
+                match self.message(id) {
+                    Some(m) => ok(json!({"id": m.id, "body": Self::body_json(m)})),
+                    None => missing(),
+                }
+            }
             ("GET", ["me", "messages", id]) => match self.message(id) {
                 Some(m) => ok(self.message_json(m)),
                 None => missing(),
             },
-            ("GET", ["me", "messages", id, "$value"]) => match self.message(id) {
-                Some(m) => (200, "message/rfc822".into(), m.raw.clone()),
+            ("GET", ["me", "messages", id, "$value"]) => {
+                self.raws += 1;
+                match self.message(id) {
+                    Some(m) => (200, "message/rfc822".into(), m.raw.clone()),
+                    None => missing(),
+                }
+            }
+            ("GET", ["me", "messages", id, "attachments"]) => match self.message(id) {
+                Some(m) => {
+                    // Without their contents, as asked.
+                    assert!(
+                        param("$select").is_some_and(|s| !s.contains("contentBytes")),
+                        "{params:?}"
+                    );
+                    ok(Self::attachments_json(m))
+                }
                 None => missing(),
             },
+            ("GET", ["me", "messages", id, "attachments", file, "$value"]) => {
+                let Some(m) = self.message(id) else {
+                    return missing();
+                };
+                let Some(leaf) = file
+                    .strip_prefix("a-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .and_then(|n| crate::sync::apart::fake::leaves(&m.raw).into_iter().nth(n))
+                else {
+                    return missing();
+                };
+                self.attachment_reads += 1;
+                (200, leaf.mime, leaf.bytes)
+            }
             ("PATCH", ["me", "messages", id]) => {
                 let v = r.json();
                 let Some(m) = self.messages.iter_mut().find(|m| m.id == *id) else {
@@ -576,6 +665,31 @@ impl Fake {
                 self.replies = r.json()["automaticRepliesSetting"].clone();
                 ok(Value::Null)
             }
+            ("POST", ["subscriptions"]) => {
+                let mut made = r.json();
+                assert_eq!(made["resource"], "me/mailFolders('inbox')/messages");
+                assert_eq!(made["changeType"], "created");
+                made["id"] = format!("7f105c7d-2dc5-4530-97cd-4e7a{:08}", self.next).into();
+                self.next += 1;
+                self.subscriptions.push(made.clone());
+                answer(201, made)
+            }
+            ("PATCH", ["subscriptions", id]) => {
+                let v = r.json();
+                let Some(made) = self.subscriptions.iter_mut().find(|x| x["id"] == *id) else {
+                    return missing();
+                };
+                made["expirationDateTime"] = v["expirationDateTime"].clone();
+                ok(made.clone())
+            }
+            ("DELETE", ["subscriptions", id]) => {
+                let before = self.subscriptions.len();
+                self.subscriptions.retain(|x| x["id"] != *id);
+                if self.subscriptions.len() == before {
+                    return missing();
+                }
+                answer(204, Value::Null)
+            }
             _ => self.respond_dav(r, &parts, &params, base),
         }
     }
@@ -699,4 +813,35 @@ fn large_messages_lose_their_files_to_upload_them_apart() -> Result<()> {
         ("a.pdf", "application/pdf", &b"%PDF"[..])
     );
     Ok(())
+}
+
+#[test]
+fn attachments_are_listed_without_links_or_notes() {
+    let mut parts = Parts {
+        complete: true,
+        ..Default::default()
+    };
+    add_files(
+        &mut parts,
+        &json!({"value": [
+            {"@odata.type": "#microsoft.graph.fileAttachment", "id": "a1", "name": "a.pdf", "contentType": "application/pdf", "size": 10},
+            {"@odata.type": "#microsoft.graph.itemAttachment", "id": "a2", "name": "Lunch plans", "size": 20},
+            {"@odata.type": "#microsoft.graph.referenceAttachment", "id": "a3", "name": "On OneDrive"},
+            {"@odata.type": "#microsoft.graph.fileAttachment", "id": "a4", "name": "gone", "contentType": "text/x-moz-deleted"},
+            {"@odata.type": "#microsoft.graph.fileAttachment", "id": "a5", "name": "x", "contentType": null},
+        ]}),
+    );
+    assert!(parts.complete);
+    assert_eq!(
+        parts
+            .files
+            .iter()
+            .map(|f| (f.id.as_str(), f.name.as_str(), f.mime.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("a1", "a.pdf", "application/pdf"),
+            ("a2", "Lunch plans.eml", "message/rfc822"),
+            ("a5", "x", "application/octet-stream"),
+        ]
+    );
 }

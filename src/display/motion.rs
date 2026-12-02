@@ -3,6 +3,16 @@
 //! settings), or Picacho's own choice in Settings → General. GPUI's
 //! animations then show their end state at once (`App::reduce_motion`), and
 //! spinners stand still.
+//!
+//! Contrast in emails: the system's high-contrast setting (or Picacho's own
+//! choice), for emails' `prefers-contrast` styles.
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+#[path = "desktop_contrast.rs"]
+mod desktop_contrast;
 
 /// What Settings → General → Reduce motion says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,7 +183,10 @@ impl Contrast {
 }
 
 /// Whether the system asks for more contrast: macOS's Increase contrast,
-/// Windows' contrast themes, GNOME's high contrast. Elsewhere, not known.
+/// Windows' contrast themes; on Linux and the BSDs, the desktop portal's
+/// contrast setting (GNOME's high contrast, also inside Flatpak), KDE
+/// Plasma's high-contrast color schemes, or GNOME's own setting where no
+/// portal answers.
 #[cfg(not(any(target_os = "android", target_os = "ios", test)))]
 pub fn system_prefers_contrast() -> bool {
     #[cfg(target_os = "macos")]
@@ -190,6 +203,18 @@ pub fn system_prefers_contrast() -> bool {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let portal = desktop_contrast::portal_prefers_contrast();
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let portal: Option<bool> = None;
+        if desktop_contrast::kde_session() {
+            // Plasma has no high-contrast switch, and its portal may not say
+            // what its color scheme is: either one asking is enough.
+            return portal == Some(true) || desktop_contrast::kde_prefers_contrast();
+        }
+        if let Some(more) = portal {
+            return more;
+        }
         output(
             "gsettings",
             &["get", "org.gnome.desktop.a11y.interface", "high-contrast"],
@@ -198,9 +223,25 @@ pub fn system_prefers_contrast() -> bool {
     }
 }
 
-/// Not known on phones yet (Android's and iOS's own settings would need
-/// platform calls): emails show their usual styles unless asked.
-#[cfg(any(target_os = "android", target_os = "ios", test))]
+/// Android: Settings → Accessibility → Color and motion → Contrast level
+/// (Android 14 and later) above standard, or High contrast text.
+#[cfg(all(target_os = "android", not(test)))]
+pub fn system_prefers_contrast() -> bool {
+    crate::android::more_contrast()
+}
+
+/// iOS: Settings → Accessibility → Display & Text Size → Increase Contrast.
+#[cfg(all(target_os = "ios", not(test)))]
+pub fn system_prefers_contrast() -> bool {
+    #[link(name = "UIKit", kind = "framework")]
+    unsafe extern "C" {
+        fn UIAccessibilityDarkerSystemColorsEnabled() -> bool;
+    }
+    // Safety: a UIKit function without arguments, safe from any thread.
+    unsafe { UIAccessibilityDarkerSystemColorsEnabled() }
+}
+
+#[cfg(test)]
 pub fn system_prefers_contrast() -> bool {
     false
 }

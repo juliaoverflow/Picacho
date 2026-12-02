@@ -1,0 +1,39 @@
+kind: message
+reader: en
+---
+From: Priya Raman <priya.raman@northwind-logistics.example>
+Date: Mon, 30 Nov 2026 08:41:12 +0100
+Subject: Q4 freight contract renewal - need your sign-off by Thursday
+
+Hi Julia,
+
+Hope you had a good weekend. Quick update on the freight contract, since the
+current one with Baltic Carriers runs out on 31 December.
+
+We got three offers back. Baltic wants to raise the per-pallet rate from EUR 41
+to EUR 47 (+14.6%), citing fuel and the new toll rules. Kestrel Freight came in
+at EUR 43 but only covers the northern routes, so we'd still need Baltic or a
+third carrier for the south. Orbis Transport offered EUR 44 for everything,
+with a 12-month fixed price, but their on-time rate last year was 91% against
+Baltic's 97%.
+
+My recommendation is Orbis for a one-year term with a penalty clause if
+on-time delivery drops below 95%. Their account manager already said they can
+accept that clause. That would save us roughly EUR 38,000 over the year
+compared to Baltic's new rate.
+
+Legal has reviewed the Orbis draft and is fine with it apart from the
+liability cap, which they want raised from EUR 250k to EUR 500k. Orbis hasn't
+answered on that yet; I'll chase them today.
+
+Could you sign off on the recommendation by Thursday 3 December? If we don't
+confirm by the 10th, Orbis can't guarantee capacity for January. Happy to jump
+on a call if you want to go through the numbers - I'm free Tuesday after 2pm.
+
+Thanks,
+Priya
+
+--
+Priya Raman
+Procurement Lead, Northwind Logistics
++49 40 5550 1234

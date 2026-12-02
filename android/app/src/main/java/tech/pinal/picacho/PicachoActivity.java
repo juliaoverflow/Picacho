@@ -42,6 +42,11 @@ public final class PicachoActivity extends GpuiInputActivity {
     private static boolean started;
     /** The activity showing Picacho's window, for Rust's calls. */
     private static volatile PicachoActivity current;
+    /**
+     * Whether its window is on screen (started, not yet stopped), so what
+     * it starts, such as the print dialog, may show. UI thread only.
+     */
+    private boolean onScreen;
     /** The back callback, and whether it is registered. UI thread only. */
     private OnBackInvokedCallback back;
     private boolean backRegistered;
@@ -67,6 +72,7 @@ public final class PicachoActivity extends GpuiInputActivity {
         started = true;
         Native.beforeActivity();
         nightMode(getResources().getConfiguration());
+        hardwareKeyboard(getResources().getConfiguration());
         // A tapped notification's target, before the window starts: it opens
         // there once it's up.
         if (savedInstanceState == null) {
@@ -93,12 +99,23 @@ public final class PicachoActivity extends GpuiInputActivity {
         super.onConfigurationChanged(newConfig);
         if (current == this) {
             nightMode(newConfig);
+            hardwareKeyboard(newConfig);
         }
     }
 
     private static void nightMode(Configuration config) {
         Native.nightMode((config.uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES);
+    }
+
+    /**
+     * Tells Rust whether a hardware keyboard is connected: a QWERTY
+     * keyboard that isn't hidden (a keyboard cover folded behind the
+     * tablet hides its keys). A tablet then offers Keyboard Shortcuts.
+     */
+    private static void hardwareKeyboard(Configuration config) {
+        Native.hardwareKeyboard(config.keyboard == Configuration.KEYBOARD_QWERTY
+                && config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES);
     }
 
     /** Hands the system bars', cutout's and keyboard's insets to Rust, in points. */
@@ -253,6 +270,23 @@ public final class PicachoActivity extends GpuiInputActivity {
         return current;
     }
 
+    /** Whether its window is on screen. UI thread only. */
+    boolean onScreen() {
+        return onScreen;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        onScreen = true;
+    }
+
+    @Override
+    protected void onStop() {
+        onScreen = false;
+        super.onStop();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -273,8 +307,9 @@ public final class PicachoActivity extends GpuiInputActivity {
     }
 
     /**
-     * Hands a tapped notification's target to Rust, once; and what another
-     * app handed Picacho (a mailto: link, an email file, a share), once.
+     * Hands a tapped notification's target to Rust, once; a widget's view
+     * or a search result's message, once; and what another app handed
+     * Picacho (a mailto: link, an email file, a share), once.
      */
     private static void opened(android.content.Context context, Intent intent) {
         String target = Notifier.targetOf(context, intent);
@@ -288,6 +323,13 @@ public final class PicachoActivity extends GpuiInputActivity {
             intent.removeExtra(WidgetStore.EXTRA_WIDGET);
             intent.removeExtra(WidgetStore.EXTRA_KEY);
             Native.launch(widgetUri);
+        }
+        // A message chosen in the phone's search (AppSearch).
+        String found = AppSearch.resultOf(context, intent);
+        if (found != null) {
+            intent.removeExtra(AppSearch.EXTRA_LINK);
+            intent.removeExtra(AppSearch.EXTRA_KEY);
+            Native.launch(found);
         }
         boolean handled;
         try {
@@ -394,13 +436,21 @@ public final class PicachoActivity extends GpuiInputActivity {
         }
     }
 
+    /** A widget's view, or a search result's message, verified; or null. */
+    private static String widgetOrSearchResult(android.content.Context context, Intent intent) {
+        String widgetUri = WidgetStore.widgetUriOf(context, intent);
+        return widgetUri != null ? widgetUri : AppSearch.resultOf(context, intent);
+    }
+
     private void restartProcess() {
         Native.shutdown();
         Intent restart = new Intent(this, RestartActivity.class)
                 .putExtra(RestartActivity.EXTRA_PID, Process.myPid())
-                // A tapped notification's or widget's target goes to the new process.
+                // A tapped notification's, widget's or search result's
+                // target goes to the new process (a search result's message
+                // link is a widget view).
                 .putExtra(Notifier.EXTRA_OPEN, Notifier.targetOf(this, getIntent()))
-                .putExtra(WidgetStore.EXTRA_WIDGET, WidgetStore.widgetUriOf(this, getIntent()))
+                .putExtra(WidgetStore.EXTRA_WIDGET, widgetOrSearchResult(this, getIntent()))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         startActivity(restart);
         finish();

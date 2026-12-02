@@ -45,6 +45,32 @@ pub fn to_eml_within(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
         .unwrap_or_else(|_| bail!(t!("sync-msg-this-msg-file-couldnt-be-read")))
 }
 
+/// The streams at the top of compound file `bytes` whose names are among
+/// `names` (compared without regard to case), each with its contents: for
+/// reading legacy Office documents (Word's `WordDocument` and `1Table`,
+/// Excel's `Workbook`, PowerPoint's `PowerPoint Document`), which are
+/// compound files as `.msg` files are. Read within the same bounds as a
+/// `.msg` file's streams; none where `bytes` isn't a compound file, or
+/// can't be read.
+pub(crate) fn root_streams(bytes: &[u8], names: &[&str]) -> Vec<(String, Vec<u8>)> {
+    std::panic::catch_unwind(|| {
+        let Ok(cf) = CompoundFile::parse(bytes) else {
+            return Vec::new();
+        };
+        cf.children(0)
+            .into_iter()
+            .filter_map(|i| {
+                let e = &cf.entries[i];
+                if e.obj_type != 2 || !names.iter().any(|n| e.name.eq_ignore_ascii_case(n)) {
+                    return None;
+                }
+                Some((e.name.clone(), cf.read_stream(i).ok()?))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 fn to_eml_depth(bytes: &[u8], depth: usize, limit: usize) -> Result<Vec<u8>> {
     ensure!(
         depth <= MAX_DEPTH,
@@ -67,6 +93,7 @@ fn eml_size_at_most(msg: &ParsedMsg) -> usize {
     let headers = [
         &msg.subject,
         &msg.from,
+        &msg.reply_to,
         &msg.to,
         &msg.cc,
         &msg.bcc,
@@ -89,28 +116,44 @@ fn eml_size_at_most(msg: &ParsedMsg) -> usize {
     )
 }
 
+/// A message's parts, as `build_eml` writes them: headers already in
+/// their RFC 5322 form (addresses as `format_mailbox` writes them, the
+/// date as RFC 2822's), the text, and the attachments. Importers that read
+/// messages kept as fields (Outlook for Mac's archives) fill one in and
+/// write it with `eml_from_parts`.
 #[derive(Debug, Default)]
-struct ParsedMsg {
-    subject: String,
-    from: String,
-    to: String,
-    cc: String,
-    bcc: String,
-    date: Option<String>,
-    message_id: String,
-    in_reply_to: String,
-    references: String,
-    plain: String,
-    html: String,
-    attachments: Vec<MsgAttachment>,
+pub(crate) struct ParsedMsg {
+    pub(crate) subject: String,
+    pub(crate) from: String,
+    pub(crate) reply_to: String,
+    pub(crate) to: String,
+    pub(crate) cc: String,
+    pub(crate) bcc: String,
+    pub(crate) date: Option<String>,
+    pub(crate) message_id: String,
+    pub(crate) in_reply_to: String,
+    pub(crate) references: String,
+    pub(crate) plain: String,
+    pub(crate) html: String,
+    pub(crate) attachments: Vec<MsgAttachment>,
 }
 
 #[derive(Debug, Default)]
-struct MsgAttachment {
-    name: String,
-    mime: String,
-    content_id: String,
-    data: Vec<u8>,
+pub(crate) struct MsgAttachment {
+    pub(crate) name: String,
+    pub(crate) mime: String,
+    pub(crate) content_id: String,
+    pub(crate) data: Vec<u8>,
+}
+
+/// A message written from its parts (`ParsedMsg`), refusing one that would
+/// come to more than `limit` bytes.
+pub(crate) fn eml_from_parts(msg: &ParsedMsg, limit: usize) -> Result<Vec<u8>> {
+    ensure!(
+        eml_size_at_most(msg) <= limit,
+        t!("sync-msg-this-msg-file-is-too-large")
+    );
+    Ok(build_eml(msg))
 }
 
 #[derive(Debug, Clone)]
@@ -546,7 +589,7 @@ fn read_props(
     (strings, binaries)
 }
 
-fn format_mailbox(name: &str, email: &str) -> String {
+pub(crate) fn format_mailbox(name: &str, email: &str) -> String {
     let name = name.trim();
     let email = email.trim();
     if email.is_empty() {
@@ -907,6 +950,7 @@ fn parsed_from_mapi(msg: &MapiMessage, depth: usize) -> ParsedMsg {
     ParsedMsg {
         subject,
         from,
+        reply_to: String::new(),
         to,
         cc,
         bcc,
@@ -918,6 +962,41 @@ fn parsed_from_mapi(msg: &MapiMessage, depth: usize) -> ParsedMsg {
         html,
         attachments,
     }
+}
+
+/// A MAPI item's text, as plain text: its plain body (`PR_BODY`), else its
+/// HTML body (`PR_HTML`), else its compressed RTF (`PR_RTF_COMPRESSED`),
+/// the HTML in it where it was written from HTML. For calendar items',
+/// tasks' and contacts' notes, which are text. Untrusted: a panic reading
+/// it is no text.
+pub(crate) fn mapi_body_text(props: &MapiProps) -> String {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let plain = props.strings.get(&0x1000).cloned().unwrap_or_default();
+        if !plain.trim().is_empty() {
+            return plain;
+        }
+        let html = props
+            .strings
+            .get(&0x1013)
+            .cloned()
+            .or_else(|| props.binaries.get(&0x1013).map(|b| decode_ansi(b)))
+            .unwrap_or_default();
+        if !html.trim().is_empty() {
+            return crate::sync::mime::html_to_text(&html);
+        }
+        let Some(rtf) = props
+            .binaries
+            .get(&0x1009)
+            .and_then(|c| decompress_rtf(c).ok())
+        else {
+            return String::new();
+        };
+        match extract_html_from_rtf(&rtf) {
+            Some(html) => crate::sync::mime::html_to_text(&html),
+            None => strip_rtf_to_text(&rtf),
+        }
+    }))
+    .unwrap_or_default()
 }
 
 /// Decompresses Outlook's LZFu-compressed RTF (`PR_RTF_COMPRESSED`, MS-OXRTFCP).
@@ -1098,99 +1177,12 @@ fn extract_html_from_rtf(rtf: &str) -> Option<String> {
     (!trimmed.is_empty() && trimmed.contains('<')).then(|| trimmed.to_owned())
 }
 
+/// An RTF body's text (`attachment_text`'s reader: code pages, fonts'
+/// charsets and `\u` characters, destinations that aren't text left out).
 fn strip_rtf_to_text(rtf: &str) -> String {
-    let mut out = String::new();
-    let bytes = rtf.as_bytes();
-    let mut i = 0;
-    let mut depth = 0usize;
-    let mut skip_depth: Option<usize> = None;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => {
-                depth += 1;
-                if skip_depth.is_none()
-                    && (bytes[i..].starts_with(b"{\\fonttbl")
-                        || bytes[i..].starts_with(b"{\\colortbl")
-                        || bytes[i..].starts_with(b"{\\stylesheet")
-                        || bytes[i..].starts_with(b"{\\*\\"))
-                {
-                    skip_depth = Some(depth);
-                }
-                i += 1;
-            }
-            b'}' => {
-                if skip_depth == Some(depth) {
-                    skip_depth = None;
-                }
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            b'\\' => {
-                i += 1;
-                if i >= bytes.len() {
-                    break;
-                }
-                if matches!(bytes[i], b'\\' | b'{' | b'}') {
-                    if skip_depth.is_none() {
-                        out.push(bytes[i] as char);
-                    }
-                    i += 1;
-                } else if bytes[i] == b'\'' {
-                    // `\'hh`: a byte in the document's code page. The two
-                    // digits are read with `get`, as what follows may not be
-                    // ASCII (slicing inside a character would panic).
-                    match rtf.get(i + 1..i + 3).map(|h| u8::from_str_radix(h, 16)) {
-                        Some(Ok(val)) => {
-                            if skip_depth.is_none() {
-                                out.push_str(&encoding_rs::WINDOWS_1252.decode(&[val]).0);
-                            }
-                            i += 3;
-                        }
-                        _ => i += 1,
-                    }
-                } else {
-                    let start = i;
-                    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-                        i += 1;
-                    }
-                    let word = &rtf[start..i];
-                    if i < bytes.len() && (bytes[i] == b'-' || bytes[i].is_ascii_digit()) {
-                        i += 1;
-                        while i < bytes.len() && bytes[i].is_ascii_digit() {
-                            i += 1;
-                        }
-                    }
-                    if i < bytes.len() && bytes[i] == b' ' {
-                        i += 1;
-                    }
-                    if skip_depth.is_none() {
-                        match word {
-                            "par" | "line" => out.push('\n'),
-                            "tab" => out.push('\t'),
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            b'\r' | b'\n' => i += 1,
-            c if c.is_ascii() => {
-                if skip_depth.is_none() {
-                    out.push(c as char);
-                }
-                i += 1;
-            }
-            // Text that isn't ASCII (the RTF was UTF-8): the whole character,
-            // which also keeps `i` on a character boundary.
-            _ => {
-                let ch = rtf[i..].chars().next().unwrap_or('\u{FFFD}');
-                if skip_depth.is_none() {
-                    out.push(ch);
-                }
-                i += ch.len_utf8().max(1);
-            }
-        }
-    }
-    out.trim().to_owned()
+    crate::manage::attachment_text::rtf_text(rtf.as_bytes(), MAX_STREAM_BYTES)
+        .trim()
+        .to_owned()
 }
 
 fn sanitize_header(v: &str) -> String {
@@ -1219,6 +1211,28 @@ fn b64_wrapped(bytes: &[u8]) -> String {
     out
 }
 
+/// An attachment's name as Content-Type's `name` and Content-Disposition's
+/// `filename` parameters: quoted where it's ASCII; otherwise an encoded
+/// word for `name` (as mail apps read it) and RFC 2231's UTF-8 form for
+/// `filename`.
+fn name_params(name: &str) -> (String, String) {
+    let safe = sanitize_header(name).replace(['"', '\\'], "");
+    if safe.is_ascii() {
+        return (format!("name=\"{safe}\""), format!("filename=\"{safe}\""));
+    }
+    const ATTR: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'.')
+        .remove(b'-')
+        .remove(b'_');
+    (
+        format!("name=\"{}\"", encode_header_utf8(&safe)),
+        format!(
+            "filename*=UTF-8''{}",
+            percent_encoding::utf8_percent_encode(&safe, ATTR)
+        ),
+    )
+}
+
 /// Builds a standard RFC 5322 MIME message from `ParsedMsg`.
 fn build_eml(msg: &ParsedMsg) -> Vec<u8> {
     let mut out = String::new();
@@ -1230,6 +1244,7 @@ fn build_eml(msg: &ParsedMsg) -> Vec<u8> {
         }
     };
     push_hdr("From", &msg.from, false);
+    push_hdr("Reply-To", &msg.reply_to, false);
     push_hdr("To", &msg.to, false);
     push_hdr("Cc", &msg.cc, false);
     push_hdr("Bcc", &msg.bcc, false);
@@ -1312,11 +1327,11 @@ fn build_eml(msg: &ParsedMsg) -> Vec<u8> {
         out.push_str(&format!("--{mixed}\r\n"));
         write_related(&mut out);
         for a in &regular_atts {
-            let safe_name = sanitize_header(&a.name).replace('"', "");
+            let (name, filename) = name_params(&a.name);
             out.push_str(&format!(
-                "--{mixed}\r\nContent-Type: {}; name=\"{safe_name}\"\r\n\
+                "--{mixed}\r\nContent-Type: {}; {name}\r\n\
                  Content-Transfer-Encoding: base64\r\n\
-                 Content-Disposition: attachment; filename=\"{safe_name}\"\r\n\r\n",
+                 Content-Disposition: attachment; {filename}\r\n\r\n",
                 sanitize_header(&a.mime)
             ));
             out.push_str(&b64_wrapped(&a.data));
@@ -1328,12 +1343,12 @@ fn build_eml(msg: &ParsedMsg) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Minimal CFBF v3 builder for unit tests: supports storages and streams
     /// (both MiniStream and regular FAT sectors).
-    struct CfbfBuilder {
+    pub(crate) struct CfbfBuilder {
         nodes: Vec<TestNode>,
     }
     struct TestNode {
@@ -1343,7 +1358,7 @@ mod tests {
         children: Vec<usize>,
     }
     impl CfbfBuilder {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self {
                 nodes: vec![TestNode {
                     name: "Root Entry".into(),
@@ -1364,7 +1379,7 @@ mod tests {
             self.nodes[parent].children.push(idx);
             idx
         }
-        fn add_stream(&mut self, parent: usize, name: &str, data: Vec<u8>) {
+        pub(crate) fn add_stream(&mut self, parent: usize, name: &str, data: Vec<u8>) {
             let idx = self.nodes.len();
             self.nodes.push(TestNode {
                 name: name.into(),
@@ -1377,7 +1392,7 @@ mod tests {
         fn utf16(s: &str) -> Vec<u8> {
             s.encode_utf16().flat_map(u16::to_le_bytes).collect()
         }
-        fn build(self) -> Vec<u8> {
+        pub(crate) fn build(self) -> Vec<u8> {
             // Put all streams directly into regular 512-byte sectors (mini_cutoff = 0)
             // OR mini-stream if small: use mini_cutoff = 4096 to exercise MiniStream too!
             let mut sectors: Vec<[u8; 512]> = Vec::new();

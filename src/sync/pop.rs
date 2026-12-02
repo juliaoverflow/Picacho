@@ -577,9 +577,12 @@ fn pop_connect(a: &Account, tls: &native_tls::TlsConnector) -> Result<native_tls
         &a.incoming_host,
         a.incoming_port,
     )?;
+    // The account's client certificate, where it has one.
+    let certificate = super::client_tls::of(&a.id, !a.client_certificate.is_empty())?;
     if !a.incoming_starttls {
-        return Ok(super::trust::connect(
+        return Ok(super::trust::connect_as(
             tls,
+            certificate.as_deref(),
             &a.incoming_host,
             a.incoming_port,
             super::trust::Upgrade::None,
@@ -606,8 +609,9 @@ fn pop_connect(a: &Account, tls: &native_tls::TlsConnector) -> Result<native_tls
         t!("sync-pop-unexpected-data-from-the-pop3-server")
     );
     let socket = plain.reader.into_inner();
-    super::trust::connect(
+    super::trust::connect_as(
         tls,
+        certificate.as_deref(),
         &a.incoming_host,
         a.incoming_port,
         super::trust::Upgrade::Pop,
@@ -674,6 +678,23 @@ pub(crate) fn pop_login(
         binding: binding.clone(),
         service: "pop",
     };
+    // The client certificate signs in where the server takes it (RFC 4422
+    // Appendix A), as itself: no authorization identity, and no password.
+    if !a.client_certificate.is_empty()
+        && Mechanism::choose(&[Mechanism::External], offered.iter().copied()).is_some()
+    {
+        s.authenticate(&mut sasl::Exchange::new(
+            Mechanism::External,
+            sasl::Credentials {
+                user: String::new(),
+                secret: String::new(),
+                ..credentials
+            },
+        ))
+        .map_err(rejected)?;
+        s.capabilities_after_login();
+        return Ok(s);
+    }
     if a.oauth {
         // An access token (single sign-on): OAUTHBEARER, else XOAUTH2;
         // never the token as a password.

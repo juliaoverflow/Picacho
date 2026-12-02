@@ -13,6 +13,9 @@
 //!   access on top of mail (incremental authorization);
 //! - a Proton account signed in without Bridge: Proton Calendar and Proton
 //!   Contacts, end-to-end encrypted with the account's own keys;
+//! - a zero-access Pinal Mail account: its calendars and contacts, sealed
+//!   to the account's own keys at Pinal Mail (`sync::za`), opened here;
+//!   Pinal is asked once, in the browser, for calendar and contacts access;
 //! - any other mail account with a password: its domain's CalDAV and
 //!   CardDAV, found as for any server (SRV and `.well-known`, RFC 6764),
 //!   with the account's password. iCloud, Fastmail, mailbox.org,
@@ -35,6 +38,8 @@ pub enum MailProvider {
     Google,
     /// Proton Calendar and Proton Contacts, with the account's session.
     Proton,
+    /// A zero-access Pinal account's sealed calendars and contacts.
+    Pinal,
     /// The domain's CalDAV and CardDAV, with the account's password.
     Dav,
 }
@@ -42,6 +47,9 @@ pub enum MailProvider {
 impl MailProvider {
     /// What `a` can provide, if anything (see the module comment).
     pub fn of(a: &Account) -> Option<Self> {
+        if a.zero_access() {
+            return Some(Self::Pinal);
+        }
         match a.provider {
             Provider::Jmap => Some(Self::Jmap),
             Provider::Outlook if a.graph() => Some(Self::Graph),
@@ -87,6 +95,9 @@ impl Backend {
             MailProvider::Proton => {
                 bail!("Proton calendars are set up with connect_proton_calendar.")
             }
+            MailProvider::Pinal => {
+                bail!("Pinal calendars are set up with connect_pinal_calendar.")
+            }
             MailProvider::Dav => caldav::Server {
                 url: mail_domain(a)?,
                 user: a.login().to_owned(),
@@ -112,6 +123,9 @@ impl Backend {
             }
             MailProvider::Proton => {
                 bail!("Proton contacts are set up with connect_proton_contacts.")
+            }
+            MailProvider::Pinal => {
+                bail!("Pinal contacts are set up with connect_pinal_contacts.")
             }
             MailProvider::Dav => carddav::Server {
                 url: mail_domain(a)?,
@@ -150,7 +164,7 @@ impl Backend {
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default()
     }
-    fn granted(&self, a: &Account, scope: &str) -> bool {
+    pub(super) fn granted(&self, a: &Account, scope: &str) -> bool {
         self.granted_scopes(a).iter().any(|s| s == scope)
     }
 
@@ -171,6 +185,10 @@ impl Backend {
                 self.connect_google_calendar(a)
             }
             Some(MailProvider::Proton) => self.connect_proton_calendar(a),
+            Some(MailProvider::Pinal) => {
+                self.grant_pinal_pim(a, cancel)?;
+                self.connect_pinal_calendar(a)
+            }
             _ => {
                 let server = self.mail_caldav(a)?;
                 let secret = self.mail_account_secret(&a.id)?;
@@ -194,6 +212,10 @@ impl Backend {
                 self.connect_google_contacts(a)
             }
             Some(MailProvider::Proton) => self.connect_proton_contacts(a),
+            Some(MailProvider::Pinal) => {
+                self.grant_pinal_pim(a, cancel)?;
+                self.connect_pinal_contacts(a)
+            }
             _ => {
                 let server = self.mail_carddav(a)?;
                 let secret = self.mail_account_secret(&a.id)?;

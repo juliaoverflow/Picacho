@@ -180,6 +180,9 @@ impl MailApp {
                                         }
                                         .to_owned(),
                                     );
+                                    if key.autocrypt {
+                                        facts.push(t!("encryption-from-autocrypt").to_owned());
+                                    }
                                     facts.push(short.clone());
                                     facts.join(" · ")
                                 }),
@@ -220,6 +223,18 @@ impl MailApp {
                     false,
                     cx,
                 ))
+                // Autocrypt 1.1 §2.3: a key only Autocrypt gave goes with
+                // its owner's peer state, so their next message starts afresh.
+                .when(key.autocrypt && !key.addresses.is_empty(), |row| {
+                    row.child(self.button(
+                        format!("openpgp-reset-autocrypt-{fp}"),
+                        t!("encryption-reset-autocrypt"),
+                        "",
+                        Action::ResetAutocrypt(key.addresses.clone()),
+                        false,
+                        cx,
+                    ))
+                })
                 .child(self.button(
                     format!("openpgp-remove-{fp}"),
                     t!("encryption-remove"),
@@ -419,7 +434,32 @@ impl MailApp {
                         )
                     }),
             )
-            .row(find);
+            .row(find)
+            .row(
+                self.setting_row(
+                    t!("encryption-reset-autocrypt-for"),
+                    t!("encryption-reset-autocrypt-caption"),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("autocrypt-reset-address")
+                                .w(px(220.))
+                                .max_w_full()
+                                .child(field(Input::new(&self.autocrypt_reset), c, false)),
+                        )
+                        .child(self.button(
+                            "autocrypt-reset",
+                            t!("encryption-reset-autocrypt"),
+                            "",
+                            Action::ResetAutocrypt(Vec::new()),
+                            false,
+                            cx,
+                        )),
+                ),
+            );
         let smime = Rows::new()
             .row(self.setting_row(
                 t!("encryption-import-certificates"),
@@ -444,7 +484,11 @@ impl MailApp {
                 .child(list)
         };
         self.settings_column()
-            .child(self.security_keys_section(cx))
+            // Phones and tablets reach no smart card service or PKCS#11
+            // module: the section is the desktop's.
+            .when(self.security_keys_available(), |page| {
+                page.child(self.security_keys_section(cx))
+            })
             .child(
                 div()
                     .flex()
@@ -917,6 +961,55 @@ impl MailApp {
                     self.key_error = Some(format!("{e:#}"));
                 }
             }
+            Action::ResetAutocrypt(addresses) => {
+                use crate::manage::backend::autocrypt_address;
+                // None given: the address typed in the reset field. A
+                // key's addresses that aren't plain ones are left out.
+                let typed = addresses.is_empty();
+                let addresses: Vec<String> = if typed {
+                    let email = self.autocrypt_reset.read(cx).value();
+                    autocrypt_address(&email).into_iter().collect()
+                } else {
+                    let mut plain: Vec<String> = addresses
+                        .iter()
+                        .filter_map(|a| autocrypt_address(a))
+                        .collect();
+                    plain.dedup();
+                    plain
+                };
+                if addresses.is_empty() {
+                    self.key_error = Some(t!("encryption-enter-an-email-address-to-reset").into());
+                    cx.notify();
+                    return;
+                }
+                if typed {
+                    self.autocrypt_reset
+                        .update(cx, |i, cx| i.set_text("", w, cx));
+                }
+                self.key_error = None;
+                let named = addresses.join(", ");
+                self.task(
+                    cx,
+                    move |b| {
+                        let mut forgot = false;
+                        for email in &addresses {
+                            forgot |= b.reset_autocrypt_peer(email)?;
+                        }
+                        Ok(forgot)
+                    },
+                    move |this, result, cx| match result {
+                        Ok(true) => {
+                            this.notice(t!("encryption-autocrypt-reset", email = named), false, cx)
+                        }
+                        Ok(false) => this.notice(
+                            t!("encryption-autocrypt-nothing-to-reset", email = named),
+                            false,
+                            cx,
+                        ),
+                        Err(e) => this.key_error = Some(format!("{e:#}")),
+                    },
+                );
+            }
             Action::RemoveKey(fp) => {
                 let mut ring = Keyring::clone(&self.backend.keyring());
                 ring.remove(&fp);
@@ -927,25 +1020,27 @@ impl MailApp {
             }
             Action::ExportPublicKeys => {
                 let ring = self.backend.keyring();
-                let picker = cx.prompt_for_new_path(&self.save_start(), Some("public-key.asc"));
-                cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(path))) = picker.await else {
-                        return;
-                    };
-                    let mut text = String::new();
-                    for public in ring.own_public_keys() {
-                        if let Ok(armored) = public.to_armored_string(Default::default()) {
-                            text.push_str(&armored);
-                            text.push('\n');
-                        }
-                    }
-                    let result = std::fs::write(&path, text);
-                    let _ = this.update(cx, |this, cx| match result {
-                        Ok(()) => this.notice(t!("encryption-public-key-saved"), false, cx),
-                        Err(e) => this.notice(format!("{e:#}"), true, cx),
-                    });
-                })
-                .detach();
+                let start = self.save_start();
+                self.ask_save_file(start, "public-key.asc", cx, move |this, mut target, cx| {
+                    this.task(
+                        cx,
+                        move |_| {
+                            let mut text = String::new();
+                            for public in ring.own_public_keys() {
+                                if let Ok(armored) = public.to_armored_string(Default::default()) {
+                                    text.push_str(&armored);
+                                    text.push('\n');
+                                }
+                            }
+                            std::fs::write(target.path(), text)?;
+                            target.commit()
+                        },
+                        |this, result, cx| match result {
+                            Ok(()) => this.notice(t!("encryption-public-key-saved"), false, cx),
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        },
+                    );
+                });
             }
             Action::SaveRevocationCertificate(fp) => {
                 let ring = self.backend.keyring();
@@ -954,33 +1049,32 @@ impl MailApp {
                     .get(fp.len().saturating_sub(8)..)
                     .unwrap_or_default()
                     .to_owned();
-                let picker = cx.prompt_for_new_path(
-                    &self.save_start(),
-                    Some(&format!("revocation-certificate-{short}.asc")),
-                );
-                cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(path))) = picker.await else {
-                        return;
-                    };
-                    // RFC 9580 §5.2.3.31: made ahead of time, it gives no
-                    // reason ("no reason specified").
-                    let result = ring
-                        .revocation_certificate(
-                            &fp,
-                            crate::manage::openpgp::keys::RevocationReason::Unspecified,
-                            "",
-                        )
-                        .and_then(|text| Ok(std::fs::write(&path, text)?));
-                    let _ = this.update(cx, |this, cx| match result {
-                        Ok(()) => this.notice(
-                            t!("encryption-revocation-certificate-saved-keep-it-somewhere"),
-                            false,
-                            cx,
-                        ),
-                        Err(e) => this.notice(format!("{e:#}"), true, cx),
-                    });
-                })
-                .detach();
+                let start = self.save_start();
+                let name = format!("revocation-certificate-{short}.asc");
+                self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+                    this.task(
+                        cx,
+                        move |_| {
+                            // RFC 9580 §5.2.3.31: made ahead of time, it
+                            // gives no reason ("no reason specified").
+                            let text = ring.revocation_certificate(
+                                &fp,
+                                crate::manage::openpgp::keys::RevocationReason::Unspecified,
+                                "",
+                            )?;
+                            std::fs::write(target.path(), text)?;
+                            target.commit()
+                        },
+                        |this, result, cx| match result {
+                            Ok(()) => this.notice(
+                                t!("encryption-revocation-certificate-saved-keep-it-somewhere"),
+                                false,
+                                cx,
+                            ),
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        },
+                    );
+                });
             }
             Action::FindKey => {
                 let email = self.key_lookup.read(cx).value().trim().to_owned();
@@ -1496,6 +1590,103 @@ mod tests {
     use super::super::tests::{act, frame, two_accounts};
     use super::*;
     use std::prelude::v1::test;
+
+    /// Settings → Encryption: a key only Autocrypt gave says so and offers
+    /// Reset Autocrypt, which forgets it with its owner's peer state
+    /// (Autocrypt 1.1 §2.3); the reset field does the same for an address
+    /// typed, refuses what isn't one, and says when there was nothing.
+    #[gpui::test]
+    fn autocrypt_is_reset_from_settings(cx: &mut gpui::TestAppContext) {
+        use crate::manage::openpgp::{Peer, peer_preference_key};
+        use pgp::ser::Serialize as _;
+        let (view, cx, store) = two_accounts(cx);
+        let fp = view.update(cx, |this, _| {
+            let bo = crate::manage::openpgp::test_key("Bo <bo@example.se>", "");
+            let mut ring = Keyring::clone(&this.backend.keyring());
+            ring.add_autocrypt(
+                "bo@example.se",
+                &pgp::composed::SignedPublicKey::from(bo).to_bytes().unwrap(),
+            )
+            .unwrap();
+            this.backend.set_keyring(ring).unwrap();
+            this.backend.keyring().list()[0].fingerprint.clone()
+        });
+        let state = Peer {
+            last_seen: 2,
+            autocrypt_timestamp: 1,
+            mutual: true,
+            fingerprint: fp.clone(),
+        };
+        for who in ["bo@example.se", "cy@example.net"] {
+            store
+                .set_preference(&peer_preference_key(who), &state.to_preference())
+                .unwrap();
+        }
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Encryption), cx);
+        frame(cx);
+        let key = view.read_with(cx, |this, _| this.backend.keyring().list()[0].clone());
+        assert!(
+            key.autocrypt && key.addresses == ["bo@example.se"],
+            "{key:?}"
+        );
+        let reset: &'static str = format!("openpgp-reset-autocrypt-{fp}").leak();
+        assert!(
+            cx.debug_bounds(reset).is_some(),
+            "Reset Autocrypt on its row"
+        );
+        assert!(cx.debug_bounds("autocrypt-reset").is_some());
+
+        act(&view, Action::ResetAutocrypt(key.addresses.clone()), cx);
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            assert!(this.backend.keyring().list().is_empty(), "the key went");
+            assert!(this.status.contains("bo@example.se"), "{}", this.status);
+            assert!(this.key_error.is_none());
+        });
+        assert!(
+            store
+                .preference(&peer_preference_key("bo@example.se"))
+                .is_none()
+        );
+        frame(cx);
+        assert!(cx.debug_bounds(reset).is_none());
+
+        // Typed: not an address is refused, and nothing is forgotten.
+        let typed = |text: &str, cx: &mut gpui::VisualTestContext| {
+            let text = text.to_owned();
+            view.update_in(cx, |this, w, cx| {
+                this.autocrypt_reset
+                    .update(cx, |i, cx| i.set_text(text, w, cx))
+            });
+            act(&view, Action::ResetAutocrypt(Vec::new()), cx);
+            cx.run_until_parked();
+        };
+        typed("cy at example.net", cx);
+        assert!(view.read_with(cx, |this, _| this.key_error.is_some()));
+        assert!(
+            store
+                .preference(&peer_preference_key("cy@example.net"))
+                .is_some()
+        );
+        // An address: its peer state goes, and the field empties.
+        typed(" Cy@Example.net ", cx);
+        view.read_with(cx, |this, cx| {
+            assert!(this.key_error.is_none());
+            assert!(this.autocrypt_reset.read(cx).value().is_empty());
+            assert!(this.status.contains("Autocrypt reset"), "{}", this.status);
+        });
+        assert!(
+            store
+                .preference(&peer_preference_key("cy@example.net"))
+                .is_none()
+        );
+        // Again: nothing left to forget.
+        typed("cy@example.net", cx);
+        view.read_with(cx, |this, _| {
+            assert!(this.status.contains("nothing"), "{}", this.status)
+        });
+    }
 
     /// Settings → Encryption: the expiry choice (Never by default) makes a
     /// key that expires, shown in its row; Renew… extends it for the

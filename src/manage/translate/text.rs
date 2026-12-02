@@ -5,6 +5,9 @@
 //! styles, code, addresses, numbers) is left alone. Plain text: each
 //! paragraph, its hard-wrapped lines joined, with quoting (`> `) and list
 //! markers kept.
+//!
+//! Also a message's text as a reader sees it (`html_text`), for what reads
+//! mail rather than translating it in place (summaries).
 use anyhow::Result;
 use html5ever::tendril::TendrilSink as _;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -222,6 +225,324 @@ pub fn translate_plain(
         out.push('\n');
     }
     Ok(out)
+}
+
+/// What `html_text` does with an element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visit {
+    /// Its text is read.
+    Read,
+    /// It, and all in it, is left out.
+    Skip,
+    /// It, and everything after it in the document, is left out.
+    Stop,
+}
+
+/// Elements whose text a reader never sees.
+const UNSEEN: &[&str] = &[
+    "script", "style", "head", "title", "template", "noscript", "svg", "math", "textarea",
+    "select", "object", "iframe", "img",
+];
+
+/// Elements set apart as paragraphs (a blank line around them).
+const PARAGRAPHS: &[&str] = &[
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
+    "table",
+    "ul",
+    "ol",
+    "dl",
+    "hr",
+    "figure",
+];
+
+/// Elements on lines of their own.
+const LINES: &[&str] = &[
+    "div",
+    "li",
+    "tr",
+    "dt",
+    "dd",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "aside",
+    "nav",
+    "main",
+    "address",
+    "center",
+    "caption",
+    "details",
+    "summary",
+    "form",
+    "fieldset",
+    "legend",
+    "figcaption",
+    "body",
+];
+
+/// Whether an element's own markup hides it: the `hidden` attribute, or a
+/// style that shows nothing (display or visibility, no size, no height
+/// with overflow hidden, nothing opaque). Mail hides text this way for
+/// list previews, and to carry words for a machine that the reader never
+/// sees.
+fn hidden(attrs: &[html5ever::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        let name: &str = &a.name.local;
+        if name == "hidden" || (name == "aria-hidden" && a.value.trim() == "true") {
+            return true;
+        }
+        if name != "style" {
+            return false;
+        }
+        let style: String = a
+            .value
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let has = |rule: &str| {
+            style.split(';').any(|d| {
+                d.strip_suffix("!important").unwrap_or(d) == rule
+                    || d.split_once(':').is_some_and(|(k, v)| {
+                        let v = v.strip_suffix("!important").unwrap_or(v);
+                        format!("{k}:{v}") == rule
+                    })
+            })
+        };
+        let zero = |property: &str| {
+            ["0", "0px", "0pt", "0em", "0rem", "0%"]
+                .iter()
+                .any(|z| has(&format!("{property}:{z}")))
+        };
+        has("display:none")
+            || has("visibility:hidden")
+            || has("opacity:0")
+            || zero("font-size")
+            || ((zero("max-height") || zero("height")) && has("overflow:hidden"))
+    })
+}
+
+/// An element as `html_text`'s `visit` sees it.
+pub struct Element<'a> {
+    node: &'a Handle,
+    name: &'a str,
+    attrs: &'a [html5ever::Attribute],
+}
+
+impl Element<'_> {
+    /// Its local name, lowercase ("div").
+    pub fn name(&self) -> &str {
+        self.name
+    }
+
+    /// The value of its attribute `name`, where it has one.
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find(|a| &*a.name.local == name)
+            .map(|a| &*a.value)
+    }
+
+    /// The start of its text, at most `max` bytes, a line for each element
+    /// that has text (what's unseen left out).
+    pub fn lead(&self, max: usize) -> String {
+        let mut out = String::new();
+        let mut stack = vec![self.node.clone()];
+        while let Some(node) = stack.pop() {
+            match &node.data {
+                NodeData::Text { contents } => {
+                    let text = contents.borrow();
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        for c in text.chars() {
+                            if out.len() + c.len_utf8() > max {
+                                return out;
+                            }
+                            out.push(c);
+                        }
+                        out.push('\n');
+                    }
+                }
+                NodeData::Element { name, .. } if UNSEEN.contains(&&*name.local) => continue,
+                NodeData::Element { .. } => {
+                    stack.extend(node.children.borrow().iter().rev().cloned());
+                }
+                _ => {}
+            }
+            if out.len() >= max {
+                break;
+            }
+        }
+        out
+    }
+}
+
+/// What `html_text` builds: text with whitespace as a browser shows it.
+struct Writer {
+    out: String,
+    limit: usize,
+    /// A space is owed before the next word.
+    space: bool,
+    /// Line breaks owed before the next word (at most two: one blank line).
+    breaks: usize,
+}
+
+impl Writer {
+    fn full(&self) -> bool {
+        self.out.len() >= self.limit
+    }
+
+    fn lines(&mut self, n: usize) {
+        self.breaks = self.breaks.max(n).min(2);
+    }
+
+    /// A line break of its own (`<br>`): two in a row leave a blank line.
+    fn line_break(&mut self) {
+        self.breaks = (self.breaks + 1).min(2);
+    }
+
+    fn owed(&mut self) {
+        if self.out.is_empty() {
+            self.breaks = 0;
+            self.space = false;
+        }
+        if self.breaks > 0 {
+            self.out.push_str(&"\n\n"[..self.breaks]);
+        } else if self.space {
+            self.out.push(' ');
+        }
+        self.breaks = 0;
+        self.space = false;
+    }
+
+    fn text(&mut self, text: &str, pre: bool) {
+        for c in text.chars() {
+            if self.full() {
+                return;
+            }
+            if pre && c == '\n' {
+                self.line_break();
+            } else if pre && c.is_whitespace() {
+                // Kept as written (as a space), except at the very start.
+                if !self.out.is_empty() {
+                    self.owed();
+                    self.out.push(' ');
+                }
+            } else if c.is_whitespace() {
+                self.space = true;
+            } else {
+                self.owed();
+                self.out.push(c);
+            }
+        }
+    }
+}
+
+/// `html`'s text as a reader sees it, at most `limit` bytes: no scripts,
+/// styles or hidden elements, block elements on lines of their own (list
+/// items marked "- "), whitespace as a browser shows it. `visit` says what
+/// is done with each element besides.
+/// The document is walked without recursion, so nesting can't exhaust the
+/// stack.
+pub fn html_text(html: &str, limit: usize, visit: impl Fn(&Element) -> Visit) -> String {
+    enum Step {
+        Enter(Handle),
+        /// Leaving an element: the line breaks after it, and whether it
+        /// was `pre`.
+        Leave(usize, bool),
+    }
+    let dom = parse(html);
+    let mut w = Writer {
+        out: String::new(),
+        limit,
+        space: false,
+        breaks: 0,
+    };
+    let mut pre = 0usize;
+    let mut steps = vec![Step::Enter(dom.document.clone())];
+    while let Some(step) = steps.pop() {
+        if w.full() {
+            break;
+        }
+        let node = match step {
+            Step::Leave(breaks, was_pre) => {
+                w.lines(breaks);
+                pre -= usize::from(was_pre);
+                continue;
+            }
+            Step::Enter(node) => node,
+        };
+        let mut breaks = 0;
+        let mut is_pre = false;
+        match &node.data {
+            NodeData::Text { contents } => {
+                w.text(&contents.borrow(), pre > 0);
+                continue;
+            }
+            NodeData::Element { name, attrs, .. } => {
+                let local: &str = &name.local;
+                let attrs = attrs.borrow();
+                if UNSEEN.contains(&local) || hidden(&attrs) {
+                    continue;
+                }
+                let element = Element {
+                    node: &node,
+                    name: local,
+                    attrs: &attrs,
+                };
+                match visit(&element) {
+                    Visit::Read => {}
+                    Visit::Skip => continue,
+                    Visit::Stop => break,
+                }
+                match local {
+                    "br" => w.line_break(),
+                    "td" | "th" => w.space = true,
+                    "li" => {
+                        w.lines(1);
+                        w.owed();
+                        w.out.push_str("- ");
+                        breaks = 1;
+                    }
+                    _ if PARAGRAPHS.contains(&local) => {
+                        w.lines(2);
+                        breaks = 2;
+                        is_pre = local == "pre";
+                    }
+                    _ if LINES.contains(&local) => {
+                        w.lines(1);
+                        breaks = 1;
+                    }
+                    _ => {}
+                }
+            }
+            NodeData::Document => {}
+            _ => continue,
+        }
+        pre += usize::from(is_pre);
+        steps.push(Step::Leave(breaks, is_pre));
+        for child in node.children.borrow().iter().rev() {
+            steps.push(Step::Enter(child.clone()));
+        }
+    }
+    let mut out = w.out;
+    if out.len() > limit {
+        let mut end = limit;
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
+    }
+    out
 }
 
 /// A plain message's prose, for telling its language: quoted lines left out.

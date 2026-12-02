@@ -31,6 +31,9 @@ use std::{
 
 /// The argument that starts this process; the data directory follows.
 pub const FLAG: &str = "--background";
+/// The argument the session bus starts this process with for a push
+/// (`push_activation`); the data directory follows, or the default one.
+pub const PUSHED_FLAG: &str = "--pushed";
 /// The argument that opens the window on a data directory (it follows), as
 /// this process does when handing over.
 pub const DATA_DIR_FLAG: &str = "--data-dir";
@@ -42,6 +45,18 @@ const CHECK_WAIT: Duration = Duration::from_secs(10);
 /// opened or quit. Returns at once if another Picacho already runs there or
 /// running in the background has been turned off.
 pub fn run(dir: &Path) -> anyhow::Result<()> {
+    run_as(dir, false)
+}
+
+/// Runs Picacho in the background for `dir` because the session bus
+/// started it for a push (`push_activation`): as `run`, but only where a
+/// push may start it (`unified_push::starts_for_push`: not after Picacho
+/// was quit, nor with instant notifications off).
+pub fn run_pushed(dir: &Path) -> anyhow::Result<()> {
+    run_as(dir, true)
+}
+
+fn run_as(dir: &Path, pushed: bool) -> anyhow::Result<()> {
     let Some(listener) = instance::claim_resident(dir) else {
         return Ok(());
     };
@@ -52,12 +67,21 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
             return Err(e);
         }
     };
-    if !background::enabled(&store) {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    let refused = pushed && !crate::manage::unified_push::starts_for_push(&store);
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    let refused = pushed;
+    if refused || !background::enabled(&store) {
         listener.abandon();
         return Ok(());
     }
     let backend = super::ui::new_backend(store.clone());
+    // Linux's docks keep showing the unread count meanwhile (macOS and
+    // Windows show none: this process has no Dock icon or taskbar button).
+    super::badge::start(&store);
     let backend_for_notifications = backend.clone();
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    let backend_for_push = backend.clone();
     let announce: background::Announce = Box::new(super::notify::announce);
     let monitor = match Monitor::start(backend, announce) {
         Ok(monitor) => monitor,
@@ -84,6 +108,10 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
     // window on it.
     let _ = OPENS.set(commands.clone());
     crate::manage::system_search::start(store.clone(), open_result);
+    // Pushes from the desktop's UnifiedPush distributor reach this process
+    // while it runs, and start it when it doesn't.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    crate::manage::unified_push::start(&backend_for_push, super::push_activation::set);
     let launches = commands.clone();
     let socket = listener.serve(move || launches.unbounded_send(TrayCommand::Open).is_ok());
     let state = State {
@@ -123,6 +151,11 @@ impl State {
     /// without one). The caller exits after.
     fn finish(self, command: TrayCommand, before_spawn: impl FnOnce()) {
         self.monitor.stop_and_wait(CHECK_WAIT);
+        // Quitting for good: a push doesn't start it again.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if command == TrayCommand::Quit {
+            crate::manage::unified_push::quitting(&self.store);
+        }
         self.store.flush();
         instance::release(&self.socket);
         // What later launches (or tapped notifications) asked to open goes to
@@ -146,6 +179,11 @@ impl State {
                 eprintln!("Picacho: could not open the mail window: {e}");
             }
         } else {
+            // Quitting: no count left in the dock, and not started again
+            // for a push.
+            super::badge::clear_now();
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            super::push_activation::forget(&self.dir);
             before_spawn();
         }
     }
@@ -168,6 +206,7 @@ fn event_loop(
             Some(TrayCommand::Workspace(id)) => {
                 crate::manage::workspaces::Workspaces::switch_in(&state.store, id)
             }
+            Some(TrayCommand::Refresh) => tray::apply(),
             command => break command.unwrap_or(TrayCommand::Quit),
         }
     };
@@ -184,7 +223,8 @@ fn event_loop(
 }
 
 /// macOS and Windows: the tray icon needs the system's event loop on the
-/// main thread. On macOS the process has no Dock icon, and opening Picacho
+/// main thread, where its counts and workspaces are updated and workspaces
+/// switched too. On macOS the process has no Dock icon, and opening Picacho
 /// from Finder or the Dock while it runs reaches it as a reopen.
 #[cfg(any(target_os = "macos", windows))]
 fn event_loop(
@@ -222,6 +262,9 @@ fn event_loop(
                 }
             }
         })?;
+    // The tooltip's count and the workspace menu follow the snapshots the
+    // monitor publishes (`TrayCommand::Refresh`).
+    tray::follow(&state.store);
     let mut state = Some(state);
     // Kept for its `Drop`, which removes the icon.
     let mut tray: Option<tray::Tray> = None;
@@ -243,8 +286,18 @@ fn event_loop(
                 }
                 Some(TrayCommand::Open)
             }
-            // Only Linux's tray switches workspaces.
-            Event::UserEvent(TrayCommand::Workspace(_)) => None,
+            // Switched here, as the window would: a quick write, whose
+            // snapshot then updates the tray.
+            Event::UserEvent(TrayCommand::Workspace(id)) => {
+                if let Some(state) = &state {
+                    crate::manage::workspaces::Workspaces::switch_in(&state.store, id);
+                }
+                None
+            }
+            Event::UserEvent(TrayCommand::Refresh) => {
+                tray::apply();
+                None
+            }
             Event::UserEvent(command) => Some(command),
             _ => None,
         };
@@ -265,7 +318,9 @@ fn event_loop(
 fn spawn(args: &[OsString], activation: Option<&str>) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     const TOKEN: &str = "XDG_ACTIVATION_TOKEN";
-    let exe = std::env::current_exe()?;
+    // From an AppImage, the AppImage file: the folder it mounts for this
+    // process is gone once this process ends.
+    let exe = crate::display::appimage::launcher()?;
     // In a Flatpak, a child ends with the sandbox of the process that
     // started it; the portal starts it in a sandbox of its own instead.
     let mut command = if std::env::var_os("FLATPAK_ID").is_some() {

@@ -46,14 +46,20 @@ impl MailApp {
             .flex()
             .flex_col()
             .bg(rgb(c.bg))
-            .child(self.nav_bar(
-                "mobile-mailboxes-bar",
-                insets,
-                None,
-                t!("mobile-mailboxes-mailboxes"),
-                None,
-                self.mobile_reorder_button(cx).into_iter().collect(),
-            ))
+            .child(
+                self.nav_bar(
+                    "mobile-mailboxes-bar",
+                    insets,
+                    None,
+                    t!("mobile-mailboxes-mailboxes"),
+                    None,
+                    (!self.mobile.reordering)
+                        .then(|| self.palette_button(cx))
+                        .into_iter()
+                        .chain(self.mobile_reorder_button(cx))
+                        .collect(),
+                ),
+            )
             .child(super::super::panes::scroll_frame(
                 body,
                 &self.mobile.mailboxes_scroll,
@@ -188,6 +194,19 @@ impl MailApp {
                 false,
                 super::chrome::push(Action::Calendar(calendar_views::CalAction::Open(
                     calendar_views::AppView::Tasks,
+                ))),
+                cx,
+            )
+            .into_any_element(),
+            self.cell(
+                "mobile-open-notes",
+                icon_el("notebook-pen", 22., c.accent).into_any_element(),
+                t!("notes-notes"),
+                None,
+                true,
+                false,
+                super::chrome::push(Action::Calendar(calendar_views::CalAction::Open(
+                    calendar_views::AppView::Notes,
                 ))),
                 cx,
             )

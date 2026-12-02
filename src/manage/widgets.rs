@@ -35,11 +35,17 @@ pub const SNAPSHOT_FILE: &str = "widget-snapshot.json";
 /// - v2: per-account Packages & Receipts (up to 6 per account), receipt
 ///   `updated` timestamps, and `account_label` metadata.
 pub const SCHEMA_VERSION: u32 = 2;
-/// Maximum inbox messages pulled per account so per-account widgets always
-/// have plenty of rows even when another account is busy.
+/// Inbox messages kept for each account: its newest, and its newest unread
+/// ones however old, so a widget set to one account (or to its unread mail
+/// alone: the Inbox widget's filter, the Unread Mail widget's latest) has as
+/// many rows as Android's scrolling Inbox widget lists, however busy the
+/// other accounts are. All Accounts' lists are the newest of these.
 const PER_ACCOUNT: usize = 25;
-/// Maximum total inbox messages kept in the snapshot.
-const MAX_MESSAGES: usize = 40;
+/// Inbox messages kept in all: with many accounts each keeps fewer
+/// (`messages_per_account`), so the snapshot stays small.
+const MAX_MESSAGES: usize = 600;
+/// What each account keeps however many accounts there are.
+const MIN_PER_ACCOUNT: usize = 5;
 /// Maximum upcoming calendar occurrences kept in the snapshot.
 const MAX_EVENTS: usize = 30;
 /// Recent packages and receipts kept per account. Widgets list as many as
@@ -450,6 +456,7 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
     let mut total_unread = 0usize;
     let mut account_summaries = Vec::with_capacity(accounts.len());
     let mut raw_messages: Vec<(Mail, String)> = Vec::new();
+    let per_account = messages_per_account(accounts.len());
 
     for a in &accounts {
         let unread = unread_map
@@ -470,28 +477,12 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
             receipts: 0,
             shown,
         });
-        if let Ok(list) = store.newest(&a.id, Folder::Inbox, PER_ACCOUNT) {
-            for m in list {
-                if !m.pending {
-                    raw_messages.push((m, label.clone()));
-                }
-            }
+        for m in account_messages(store, &a.id, unread, per_account) {
+            raw_messages.push((m, label.clone()));
         }
     }
 
     raw_messages.sort_by(|(a, _), (b, _)| b.date.cmp(&a.date).then_with(|| a.id.cmp(&b.id)));
-    // The newest of the workspace's, for All Accounts, and as many of the
-    // others', for widgets set to one of them.
-    let (mut kept_shown, mut kept_other) = (0, 0);
-    raw_messages.retain(|(m, _)| {
-        let kept = if shows(&m.account) {
-            &mut kept_shown
-        } else {
-            &mut kept_other
-        };
-        *kept += 1;
-        *kept <= MAX_MESSAGES
-    });
     let workspace_list: Vec<WidgetWorkspace> = workspaces
         .list
         .iter()
@@ -596,6 +587,54 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
     snap
 }
 
+/// How many inbox messages each of `accounts` accounts keeps in the
+/// snapshot (newest and, as many again at most, unread).
+fn messages_per_account(accounts: usize) -> usize {
+    (MAX_MESSAGES / accounts.max(1) / 2).clamp(MIN_PER_ACCOUNT, PER_ACCOUNT)
+}
+
+/// An account's inbox rows for the snapshot: its newest `limit`, and its
+/// newest `limit` unread ones not among them (none looked for when every
+/// unread message, `unread` of them, is already there). Rows waiting to be
+/// written to the server (`pending`) are left out, as the inbox lists them
+/// only once there.
+fn account_messages(store: &Store, account: &str, unread: usize, limit: usize) -> Vec<Mail> {
+    let mut rows: Vec<Mail> = store
+        .newest(account, Folder::Inbox, limit)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| !m.pending)
+        .collect();
+    let unread_listed = rows.iter().filter(|m| m.unread).count();
+    if unread > unread_listed {
+        let listed: std::collections::HashSet<String> = rows.iter().map(|m| m.id.clone()).collect();
+        let older = store
+            .newest_unread(account, Folder::Inbox, limit)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| !m.pending && !listed.contains(&m.id));
+        rows.extend(older);
+    }
+    rows
+}
+
+/// Unread inbox mail in the accounts the workspace on shows: the snapshot's
+/// `total_unread`, without building the rest of it. For the app icon's
+/// count where a whole snapshot is too much (the Notification Service
+/// Extension's push, `ios::push`).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub fn inbox_unread(store: &Store) -> usize {
+    let accounts = store.accounts().unwrap_or_default();
+    let workspaces = Workspaces::load(store);
+    let current = workspaces.current_at(&Local::now());
+    let all_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+    accounts
+        .iter()
+        .filter(|a| current.is_none_or(|w| w.shows_account_among(&a.id, &all_ids)))
+        .map(|a| store.inbox_unread(&a.id).unwrap_or(0))
+        .fold(0, usize::saturating_add)
+}
+
 /// Shows senders, subjects and the rest in widgets though the database is
 /// encrypted ("true"): the snapshot is a plain file beside it, and in
 /// backups, so by default an encrypted database's mail stays out of it.
@@ -643,6 +682,10 @@ fn labels(snap: &Snapshot) -> BTreeMap<String, String> {
             t!("widgets-show-unread-messages-only").to_owned(),
         ),
         ("title-unread", t!("widgets-title-unread", title = "%1")),
+        (
+            "hide-when-read",
+            t!("widgets-hide-when-nothing-is-unread").to_owned(),
+        ),
         ("refresh", t!("widgets-refresh").to_owned()),
         ("compose", t!("widgets-compose").to_owned()),
         ("unknown-sender", t!("widgets-unknown-sender").to_owned()),
@@ -656,6 +699,10 @@ fn labels(snap: &Snapshot) -> BTreeMap<String, String> {
         (
             "no-messages-in-inbox",
             t!("widgets-no-messages-in-inbox").to_owned(),
+        ),
+        (
+            "no-unread-messages",
+            t!("widgets-no-unread-messages").to_owned(),
         ),
         ("today", t!("widgets-today").to_owned()),
         ("tomorrow", t!("widgets-tomorrow").to_owned()),
@@ -1096,7 +1143,7 @@ fn truncate_chars(s: &str, max: usize) -> String {
 
 /// Reads cached calendar events from `store` and expands upcoming occurrences
 /// from the start of today (local time) through `AGENDA_DAYS` ahead.
-fn calendar_agenda(
+pub fn calendar_agenda(
     store: &Store,
     now: i64,
     shown: impl Fn(&str) -> bool,
@@ -1321,24 +1368,15 @@ pub fn waybar_json(snap: &Snapshot) -> String {
 /// Copies `widget-snapshot.json` into the macOS App Group container (for the
 /// WidgetKit extension `PicachoWidgets.appex`) and reloads the widgets'
 /// timelines. The group is the one `scripts/bundle.sh` names in the app's
-/// Info.plist (`PicachoAppGroup`, "<TEAM ID>.tech.pinal.picacho"); a build
-/// without it (ad-hoc signed, no widgets) has nothing to do here.
+/// Info.plist (`group_container`); a build without it (ad-hoc signed, no
+/// widgets) has nothing to do here. The snapshot's `language` is also the
+/// Share extension's.
 #[cfg(target_os = "macos")]
 fn publish_macos(json: &[u8]) {
-    use objc2_foundation::{NSBundle, NSFileManager, NSString};
-    let Some(group_id) = NSBundle::mainBundle()
-        .objectForInfoDictionaryKey(&NSString::from_str("PicachoAppGroup"))
-        .and_then(|value| value.downcast::<NSString>().ok())
-        .map(|value| value.to_string())
-        .filter(|value| !value.trim().is_empty())
-    else {
+    use objc2_foundation::NSString;
+    let Some(dir) = crate::manage::group_container::path() else {
         return;
     };
-    let container = NSFileManager::defaultManager()
-        .containerURLForSecurityApplicationGroupIdentifier(&NSString::from_str(&group_id))
-        .and_then(|url| url.path())
-        .map(|p| PathBuf::from(p.to_string()));
-    let Some(dir) = container else { return };
     let Ok(written) = write_snapshot_file(&dir, json) else {
         return;
     };
@@ -1430,6 +1468,9 @@ pub fn publish_force(store: &Store) -> bool {
 fn publish_inner(store: &Store, force: bool) -> bool {
     let now = Utc::now().timestamp();
     let snap = snapshot(store, now);
+    // The app icon's count follows each snapshot, whether or not the
+    // widgets need it written again.
+    crate::display::badge::show_unread(store, snap.total_unread);
     let local_day = Local
         .timestamp_opt(now, 0)
         .single()
@@ -1759,6 +1800,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A widget set to a quiet account, or to its unread mail alone, has
+    /// rows however busy the other accounts are, and the snapshot stays
+    /// bounded however many accounts there are.
+    #[test]
+    fn each_account_keeps_its_newest_and_its_unread_mail() {
+        let (store, dir) = temp_store();
+        store
+            .save_account(&account("busy", "busy@example.com", "Busy"))
+            .unwrap();
+        store
+            .save_account(&account("quiet", "quiet@example.com", "Quiet"))
+            .unwrap();
+        let template = demo_mail().remove(0);
+        let mail = |id: String, account: &str, date: i64, unread: bool| Mail {
+            id,
+            account: account.into(),
+            folder: Folder::Inbox,
+            date,
+            unread,
+            ..template.clone()
+        };
+        let mut rows: Vec<Mail> = (0..80)
+            .map(|i| mail(format!("busy:{i}"), "busy", 1_000 + i, false))
+            .collect();
+        // Busy's unread mail is older than its newest 25.
+        rows.extend((0..3).map(|i| mail(format!("busy:old-unread:{i}"), "busy", 10 + i, true)));
+        // Quiet's three messages are older than all of Busy's read mail.
+        rows.extend((0..3).map(|i| mail(format!("quiet:{i}"), "quiet", 100 + i, i == 0)));
+        store.save_messages(&rows).unwrap();
+
+        let snap = snapshot(&store, 1_700_000_000);
+        let quiet = filtered_messages(&snap, Some("quiet"), false, 25);
+        assert_eq!(quiet.len(), 3, "the quiet account's mail is all there");
+        assert_eq!(quiet[0].id, "quiet:2", "newest first");
+        assert_eq!(filtered_messages(&snap, Some("quiet"), true, 25).len(), 1);
+        assert_eq!(
+            filtered_messages(&snap, Some("busy"), false, 100).len(),
+            25 + 3
+        );
+        let busy_unread = filtered_messages(&snap, Some("busy"), true, 25);
+        assert_eq!(
+            busy_unread.len(),
+            3,
+            "older unread mail is kept for the unread filter"
+        );
+        assert_eq!(busy_unread[0].id, "busy:old-unread:2");
+        assert_eq!(unread_for(&snap, Some("busy")), 3);
+        // All Accounts' newest first, across both.
+        let all = filtered_messages(&snap, None, false, 25);
+        assert_eq!(all[0].id, "busy:79");
+        assert!(
+            snap.messages.windows(2).all(|w| w[0].date >= w[1].date),
+            "sorted newest first"
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn messages_per_account_shrinks_with_many_accounts() {
+        assert_eq!(messages_per_account(0), PER_ACCOUNT);
+        assert_eq!(messages_per_account(1), PER_ACCOUNT);
+        assert_eq!(messages_per_account(12), PER_ACCOUNT);
+        assert_eq!(messages_per_account(20), 15);
+        assert_eq!(messages_per_account(1_000), MIN_PER_ACCOUNT);
+        for n in 1..200 {
+            // Newest and unread, each at most this many.
+            assert!(n * 2 * messages_per_account(n) <= MAX_MESSAGES.max(n * 2 * MIN_PER_ACCOUNT));
+        }
+    }
+
     #[test]
     fn all_accounts_in_widgets_is_the_workspaces() {
         let (store, dir) = temp_store();
@@ -1793,6 +1905,8 @@ mod tests {
         let snap = snapshot(&store, 1_700_000_600);
         assert_eq!(snap.workspace, "Office");
         assert_eq!(snap.total_unread, 1, "only Work's unread mail");
+        // The app icon's count, without a snapshot, is the same.
+        assert_eq!(inbox_unread(&store), 1);
         assert!(snap.shown("work") && !snap.shown("home"));
         let all: Vec<&str> = filtered_messages(&snap, None, false, 10)
             .iter()
@@ -1811,6 +1925,7 @@ mod tests {
         ws.save(&store);
         let snap = snapshot(&store, 1_700_000_600);
         assert!(snap.workspace.is_empty() && snap.total_unread == 3);
+        assert_eq!(inbox_unread(&store), 3);
         assert!(!snap.workspaces[0].on);
         drop(store);
         let _ = std::fs::remove_dir_all(dir);

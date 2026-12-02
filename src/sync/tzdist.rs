@@ -60,7 +60,7 @@ impl Service {
     /// The service at `url`: a context path, or a host whose
     /// `/.well-known/timezone` leads to one (RFC 7808 §4.2.1.3). Reads its
     /// capabilities.
-    pub fn open(url: &str, tls: native_tls::TlsConnector) -> Result<Self> {
+    pub fn open(url: &str, tls: impl Into<crate::sync::trust::Tls>) -> Result<Self> {
         let mut base = url::Url::parse(url.trim())
             .or_else(|_| url::Url::parse(&format!("https://{}", url.trim())))
             .context(t!("sync-tzdist-the-address-isnt-valid"))?;
@@ -73,7 +73,15 @@ impl Service {
         } else if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
+        let tls = tls.into();
+        // Presenting a client certificate, redirects stay on the server.
+        let redirects = if tls.presents() {
+            crate::sync::trust::same_server_redirects(10)
+        } else {
+            reqwest::redirect::Policy::default()
+        };
         let http = crate::sync::trust::http_client(tls)
+            .redirect(redirects)
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))

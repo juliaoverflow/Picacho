@@ -614,8 +614,8 @@ impl MailApp {
                     "theme-contrast-low",
                     fore = i.fore.label(),
                     back = i.back.label(),
-                    ratio = format!("{:.1}", i.ratio),
-                    needed = format!("{:.1}", i.needed)
+                    ratio = crate::i18n::decimal(i.ratio.into(), 1),
+                    needed = crate::i18n::decimal(i.needed.into(), 1)
                 )
                 .to_owned()
             })

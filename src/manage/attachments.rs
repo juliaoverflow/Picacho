@@ -306,6 +306,8 @@ pub fn file_names<'a>(names: impl IntoIterator<Item = &'a str>, dir: &Path) -> V
 #[derive(Debug, Default)]
 pub struct Saved {
     pub saved: usize,
+    /// The files written, in order.
+    pub written: Vec<PathBuf>,
     /// Those that couldn't be: their names and why.
     pub failed: Vec<(String, String)>,
 }
@@ -460,12 +462,23 @@ impl Backend {
 
     /// Saves one attachment as `path`, downloading its message first if
     /// needed, as the reader's Save does.
-    pub fn save_library_attachment(&self, a: &Account, item: &Item, path: &Path) -> Result<()> {
+    /// Saves `item` as `path`; `remember`: the file stays there (not only
+    /// staged to be copied elsewhere), so opening the attachment again
+    /// may use it.
+    pub fn save_library_attachment(
+        &self,
+        a: &Account,
+        item: &Item,
+        path: &Path,
+        remember: bool,
+    ) -> Result<()> {
         let m = self.attachments_ready(a, &item.mail)?;
         let part = same_part(&m, item.attachment())?;
         let written = self.attachment_to(a, &m, part, path)?;
         crate::manage::backend::opened::mark_from_internet(path);
-        self.note_saved_attachment(&m, part, path, &written);
+        if remember {
+            self.note_saved_attachment(&m, part, path, &written);
+        }
         Ok(())
     }
 
@@ -473,8 +486,15 @@ impl Backend {
     pub fn attachment_preview_text(&self, a: &Account, item: &Item) -> Result<String> {
         let bytes = self.library_attachment(a, item)?;
         let attachment = item.attachment();
+        // With OCR on, a scan's (or a picture's) text as it reads it.
+        let ocr = crate::manage::ocr::for_store(&self.store);
         std::panic::catch_unwind(|| {
-            crate::manage::attachment_text::part_text(&bytes, &attachment.mime, &attachment.name)
+            crate::manage::attachment_text::part_text(
+                &bytes,
+                &attachment.mime,
+                &attachment.name,
+                ocr,
+            )
         })
         .map_err(|_| anyhow::anyhow!(t!("manage-attachments-couldnt-read")))
     }
@@ -483,7 +503,8 @@ impl Backend {
     /// name, numbered apart from the others and from what is there. A
     /// message is downloaded once for all its attachments; one that fails
     /// leaves the others to be saved.
-    pub fn save_attachments(&self, items: &[(Account, Item)], dir: &Path) -> Saved {
+    /// `remember`: as `save_library_attachment`.
+    pub fn save_attachments(&self, items: &[(Account, Item)], dir: &Path, remember: bool) -> Saved {
         let paths = file_names(items.iter().map(|(_, i)| i.attachment().name.as_str()), dir);
         let mut ready: HashMap<String, Result<Mail, String>> = HashMap::new();
         let mut out = Saved::default();
@@ -500,11 +521,16 @@ impl Backend {
                 let part = same_part(&m, item.attachment())?;
                 let written = self.attachment_to(account, &m, part, &path)?;
                 crate::manage::backend::opened::mark_from_internet(&path);
-                self.note_saved_attachment(&m, part, &path, &written);
+                if remember {
+                    self.note_saved_attachment(&m, part, &path, &written);
+                }
                 Ok(())
             });
             match result {
-                Ok(()) => out.saved += 1,
+                Ok(()) => {
+                    out.saved += 1;
+                    out.written.push(path);
+                }
                 Err(e) => out.failed.push((name, format!("{e:#}"))),
             }
         }

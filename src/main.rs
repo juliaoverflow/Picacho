@@ -17,8 +17,9 @@ mod sync;
 fn main() -> anyhow::Result<()> {
     // Before any other thread starts. The background process (see below)
     // keeps fewer of the allocator's arenas than the window's.
-    let background = std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new(display::resident::FLAG));
+    let background = std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == display::resident::FLAG || a == display::resident::PUSHED_FLAG);
     manage::memory::configure(!background);
     // Before any window, tray icon or notification.
     #[cfg(windows)]
@@ -44,6 +45,21 @@ fn main() -> anyhow::Result<()> {
         if let Some(dir) = args.next() {
             manage::paths::start_log("background");
             return display::resident::run(std::path::Path::new(&dir));
+        }
+        return Ok(());
+    }
+    // Started by the session bus for a push from the desktop's UnifiedPush
+    // distributor (`display::push_activation`): the background process, if
+    // a push may start it. Without a directory (a Flatpak's exported
+    // service), the default one.
+    if first.as_deref() == Some(std::ffi::OsStr::new(display::resident::PUSHED_FLAG)) {
+        let dir = args
+            .next()
+            .map(std::path::PathBuf::from)
+            .or_else(manage::paths::data_dir);
+        if let Some(dir) = dir {
+            manage::paths::start_log("background");
+            return display::resident::run_pushed(&dir);
         }
         return Ok(());
     }

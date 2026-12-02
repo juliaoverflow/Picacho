@@ -1,11 +1,11 @@
 //! Mail in the system's search: Spotlight on macOS and iOS, Windows Search
-//! on Windows, GNOME's and KDE Plasma's searches on Linux (Settings →
-//! Privacy, off until turned on).
+//! on Windows, AppSearch on Android, GNOME's and KDE Plasma's searches on
+//! Linux (Settings → Privacy, off until turned on).
 //!
 //! Linux's searches ask apps as one types (`desktop_search`): Picacho
 //! answers from its own full-text index, while it runs, and gives nothing
-//! away ahead. Spotlight and Windows Search keep indexes of their own,
-//! which are given copies:
+//! away ahead. Spotlight, Windows Search and AppSearch keep indexes of
+//! their own, which are given copies:
 //!
 //! The store's triggers queue a message whenever it is added, removed,
 //! moved, or its words change, while this is on (`Store::system_search_items`).
@@ -23,6 +23,11 @@
 //!   locations. Windows indexes `.eml` files with its own MIME filter.
 //!   Opened with Picacho, such a file opens the message it stands for
 //!   (`link_in_file`).
+//! - Android 12 and later (`app_search`): AppSearch documents in Picacho's
+//!   own database, of a type the system's search surfaces may show, made
+//!   by the app's Java side (`AppSearch.java`). Choosing one starts Picacho
+//!   with the message's link and this install's search key. Older Android
+//!   has no AppSearch, and the setting isn't offered there (`available`).
 //!
 //! Mail never goes to the system's search while it is hidden outside
 //! Picacho, nor copies of it while the database is encrypted: turning
@@ -34,6 +39,8 @@ use anyhow::Result;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+#[cfg(any(target_os = "android", test))]
+pub mod app_search;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod desktop_search;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -41,17 +48,37 @@ pub mod spotlight;
 #[cfg(windows)]
 pub mod windows_search;
 
-/// Whether this system has a search Picacho can show mail in.
+/// Whether this system may have a search Picacho can show mail in (on
+/// Android, only from Android 12: see `available`).
 pub const AVAILABLE: bool = cfg!(any(
     target_os = "macos",
     target_os = "ios",
     windows,
+    target_os = "android",
     target_os = "linux",
     target_os = "freebsd"
 ));
 /// Whether that search is given copies of messages to index (Spotlight,
-/// Windows Search), rather than asking Picacho (Linux).
-pub const PUSHES: bool = cfg!(any(target_os = "macos", target_os = "ios", windows));
+/// Windows Search, AppSearch), rather than asking Picacho (Linux).
+pub const PUSHES: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "ios",
+    windows,
+    target_os = "android"
+));
+
+/// Whether this device has a search Picacho can show mail in: on Android,
+/// AppSearch, which came with Android 12.
+pub fn available() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        app_search::available()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        AVAILABLE
+    }
+}
 
 /// Messages handed over at a time.
 const BATCH: usize = 100;
@@ -64,7 +91,7 @@ pub const LINK_HEADER: &str = "X-Picacho-Link";
 
 /// Whether mail goes to the system's search (as set).
 pub fn enabled(store: &Store) -> bool {
-    AVAILABLE && store.preference(SYSTEM_SEARCH_PREFERENCE).as_deref() == Some("true")
+    available() && store.preference(SYSTEM_SEARCH_PREFERENCE).as_deref() == Some("true")
 }
 
 /// Whether it may be turned on: not while mail is hidden outside Picacho
@@ -77,7 +104,7 @@ pub fn enabled(store: &Store) -> bool {
 /// (`WHEN_ENCRYPTED`): any program on the session bus could otherwise
 /// search what encrypting it keeps out of reach.
 pub fn allowed(store: &Store) -> bool {
-    AVAILABLE
+    available()
         && !crate::manage::applock::hides_contents(store)
         && !(store.encrypted()
             && (PUSHES || store.preference(WHEN_ENCRYPTED).as_deref() != Some("true")))
@@ -172,7 +199,7 @@ pub fn poke() {
     allow(unused_variables)
 )]
 pub fn start(store: Arc<Store>, open: fn(String)) {
-    if !AVAILABLE {
+    if !available() {
         return;
     }
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -250,6 +277,7 @@ fn run_round(store: &Store) -> Result<()> {
     // Windows Search's indexed locations yet (and Spotlight may be
     // unavailable), which Settings should say.
     platform::prepare()?;
+    follow_index(store)?;
     let waiting = store.system_search_waiting()?;
     set_status(|s| s.waiting = waiting);
     if waiting == 0 {
@@ -296,10 +324,25 @@ fn run_round(store: &Store) -> Result<()> {
             })
             .collect();
         store.system_search_done(&done)?;
+        follow_index(store)?;
         let waiting = store.system_search_waiting()?;
         set_status(|s| s.waiting = waiting);
         // The cache and the system's indexer get room in between.
         std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// Brings the store in step with what the system's index did by itself:
+/// emptied (everything is given again), or messages taken out to make room
+/// for newer ones (no longer listed).
+fn follow_index(store: &Store) -> Result<()> {
+    if platform_index::take_lost() {
+        store.system_search_relist()?;
+    }
+    let evicted = platform_index::take_evicted();
+    if !evicted.is_empty() {
+        store.system_search_unlist(&evicted)?;
     }
     Ok(())
 }
@@ -322,7 +365,7 @@ pub fn link(account: &str, id: &str) -> String {
 
 /// A message to put in the system's search.
 #[cfg_attr(
-    not(any(target_os = "macos", target_os = "ios", windows)),
+    not(any(target_os = "macos", target_os = "ios", windows, target_os = "android")),
     allow(dead_code)
 )]
 pub struct Entry {
@@ -334,7 +377,7 @@ pub struct Entry {
 
 /// What the system's search should have of one queued message.
 #[cfg_attr(
-    not(any(target_os = "macos", target_os = "ios", windows)),
+    not(any(target_os = "macos", target_os = "ios", windows, target_os = "android")),
     allow(dead_code)
 )]
 pub struct Change {
@@ -346,13 +389,29 @@ pub struct Change {
     pub listed: Option<(String, String)>,
 }
 
+#[cfg(target_os = "android")]
+use app_search as platform;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use spotlight as platform;
 #[cfg(windows)]
 use windows_search as platform;
 
+/// What only AppSearch's index does by itself: emptied by the system, or
+/// out of room. Elsewhere, never.
+#[cfg(target_os = "android")]
+use app_search as platform_index;
+#[cfg(not(target_os = "android"))]
+mod platform_index {
+    pub fn take_lost() -> bool {
+        false
+    }
+    pub fn take_evicted() -> Vec<(String, String)> {
+        Vec::new()
+    }
+}
+
 /// Where the system isn't given copies, nothing is ever listed.
-#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows, target_os = "android")))]
 mod platform {
     use super::Change;
     use anyhow::Result;
@@ -406,6 +465,7 @@ pub fn link_for_file(path: &std::path::Path) -> Option<String> {
     not(any(
         target_os = "macos",
         target_os = "ios",
+        target_os = "android",
         target_os = "linux",
         target_os = "freebsd",
         test
@@ -426,7 +486,7 @@ fn person(name: &str, address: &str) -> String {
 
 /// Separates a header's people ("Ana <ana@x>, bo@y") into names and addresses.
 #[cfg_attr(
-    not(any(target_os = "macos", target_os = "ios", test)),
+    not(any(target_os = "macos", target_os = "ios", target_os = "android", test)),
     allow(dead_code)
 )]
 fn people(header: &str) -> (Vec<String>, Vec<String>) {
@@ -760,6 +820,72 @@ mod tests {
         let (names, addresses) = people("\"Ana N\" <ana@x.org>, bo@y.org, Team");
         assert_eq!(names, ["Ana N", "Team"]);
         assert_eq!(addresses, ["ana@x.org", "bo@y.org"]);
+    }
+
+    /// Newest mail is queued first; what the index took out by itself
+    /// (to make room) is no longer listed, and an emptied index gets
+    /// everything again.
+    #[test]
+    fn the_store_follows_what_the_index_did() -> Result<()> {
+        use crate::manage::model::{Folder, Mail};
+        let dir =
+            std::env::temp_dir().join(format!("picacho-system-index-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(&dir)?;
+        let mail = |id: &str, date: i64| Mail {
+            id: id.into(),
+            account: "a".into(),
+            folder: Folder::Inbox,
+            subject: id.into(),
+            from: "ana@example.org".into(),
+            date,
+            ..Mail::default()
+        };
+        store.save_messages(&[mail("old", 1_000), mail("new", 2_000), mail("mid", 1_500)])?;
+        store.set_preference(SYSTEM_SEARCH_PUSH_PREFERENCE, "true")?;
+        store.system_search_queue_all()?;
+        let items = store.system_search_items(10)?;
+        assert_eq!(
+            items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["new", "mid", "old"]
+        );
+        store.system_search_done(
+            &items
+                .iter()
+                .map(|i| {
+                    (
+                        i.id.clone(),
+                        i.queued,
+                        Some(("a".into(), format!("n-{}", i.id))),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        store
+            .system_search_unlist(&[("a".into(), "n-old".into()), ("b".into(), "n-mid".into())])?;
+        let mut listed: Vec<String> = store
+            .system_search_listed()?
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
+        listed.sort();
+        assert_eq!(listed, ["mid", "new"], "only that account's name goes");
+        assert_eq!(store.system_search_waiting()?, 0, "nor is it given again");
+        // Turned on again: what is listed but gone is queued too, once.
+        store.system_search_queue_all()?;
+        assert_eq!(store.system_search_waiting()?, 3);
+        store.system_search_forget()?;
+        store.system_search_done(&[("new".into(), 0, Some(("a".into(), "n-new".into())))])?;
+        store.system_search_relist()?;
+        assert!(store.system_search_listed()?.is_empty());
+        let items = store.system_search_items(10)?;
+        assert_eq!(
+            items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["new", "mid", "old"]
+        );
+        assert!(items.iter().all(|i| i.listed.is_none()));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     /// The store's triggers queue what changes, only while this is on, and

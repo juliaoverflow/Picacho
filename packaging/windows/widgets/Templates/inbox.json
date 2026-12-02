@@ -17,6 +17,31 @@
               "size": "Medium",
               "wrap": false
             }
+          ],
+          "selectAction": {
+            "type": "Action.OpenUrl",
+            "url": "${inboxUrl}"
+          }
+        },
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "isVisible": "${hasMultipleAccounts}",
+          "selectAction": {
+            "type": "Action.Execute",
+            "verb": "cycleAccount",
+            "tooltip": "${accountLabel}"
+          },
+          "items": [
+            {
+              "type": "TextBlock",
+              "text": "${accountLabel}",
+              "size": "Small",
+              "color": "Accent",
+              "wrap": false,
+              "maxLines": 1
+            }
           ]
         },
         {
@@ -30,13 +55,14 @@
               "color": "Accent",
               "isVisible": "${unreadCount > 0}"
             }
-          ]
+          ],
+          "selectAction": {
+            "type": "Action.OpenUrl",
+            "url": "${inboxUrl}"
+          },
+          "verticalContentAlignment": "Center"
         }
-      ],
-      "selectAction": {
-        "type": "Action.OpenUrl",
-        "url": "${inboxUrl}"
-      }
+      ]
     },
     {
       "type": "Container",

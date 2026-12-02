@@ -2,7 +2,7 @@
 //! Its fields and editor are the desktop's; the header becomes a navigation
 //! bar (Close, the title) and the footer, with Send, rides on top of the
 //! keyboard where a thumb reaches it.
-use super::composer::ComposerEvent;
+use super::composer::{ComposerEvent, Placement};
 use super::*;
 
 impl MailApp {
@@ -46,8 +46,8 @@ impl MailApp {
 
 impl Composer {
     /// The composer's bar on a phone: Close (keeping the draft, as the
-    /// desktop's Save and close does), the
-    /// message's title and its preview switch.
+    /// desktop's Save and close does), the message's title, its preview
+    /// switch, and on an iPad, moving it into a window of its own.
     pub(in crate::display::ui) fn mobile_header(
         &self,
         _: &mut Window,
@@ -56,6 +56,12 @@ impl Composer {
         let c = self.colors;
         let title = self.title(cx);
         let formatted = self.draft.formatted;
+        // The title stays centered, clear of the buttons on either side.
+        let side = if crate::display::scenes::supported() {
+            TOUCH * 3.
+        } else {
+            TOUCH * 2.
+        };
         div()
             .id("compose-header")
             .debug_selector(|| "compose-header".into())
@@ -70,8 +76,8 @@ impl Composer {
             .child(
                 div()
                     .absolute()
-                    .left(px(TOUCH * 2.))
-                    .right(px(TOUCH * 2.))
+                    .left(px(side))
+                    .right(px(side))
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -103,6 +109,27 @@ impl Composer {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Close))),
             )
             .child(div().flex_1())
+            // An iPad shows each window as a scene: the message being
+            // written may go into one, beside the mail.
+            .when(crate::display::scenes::supported(), |d| {
+                d.child(
+                    div()
+                        .id("compose-new-window")
+                        .debug_selector(|| "compose-new-window".into())
+                        .role(Role::Button)
+                        .aria_label(t!("composer-open-in-new-window"))
+                        .size(px(TOUCH))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .active(|s| s.opacity(0.5))
+                        .child(icon_el("popout", 20., c.accent))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ComposerEvent::Place(Placement::Window))
+                        })),
+                )
+            })
             .when(formatted, |d| {
                 d.child(
                     div()

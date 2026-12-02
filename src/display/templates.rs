@@ -264,7 +264,7 @@ impl MailApp {
                                     .tooltip(|w, cx| {
                                         Tooltip::new(t!(
                                             "templates-placeholders-fill-in-as-a-template",
-                                            placeholders = crate::manage::composing::PLACEHOLDERS
+                                            placeholders = crate::manage::composing::placeholders()
                                                 .iter()
                                                 .map(|(p, what)| format!("{p} {what}"))
                                                 .collect::<Vec<_>>()

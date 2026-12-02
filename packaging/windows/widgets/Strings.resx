@@ -130,4 +130,35 @@
     <value>View all {0}</value>
     <comment>Opens the whole list. {0}: how many there are</comment>
   </data>
+  <data name="NoUnreadMessages" xml:space="preserve">
+    <value>No unread messages</value>
+    <comment>The Inbox widget, set to show unread messages only, when there are none</comment>
+  </data>
+  <data name="TitleUnread" xml:space="preserve">
+    <value>{0} · Unread</value>
+    <comment>The Inbox widget's title when it shows only unread messages. {0}: the account, or Inbox</comment>
+  </data>
+  <data name="UnreadMail" xml:space="preserve">
+    <value>Unread Mail</value>
+    <comment>The Unread Mail widget's name, atop its settings</comment>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Account:</value>
+    <comment>Labels the account choice in a widget's settings</comment>
+  </data>
+  <data name="AccountName" xml:space="preserve">
+    <value>{0} ({1})</value>
+    <comment>An account in a widget's settings. {0}: its name; {1}: its address</comment>
+  </data>
+  <data name="ShowUnreadOnly" xml:space="preserve">
+    <value>Show unread messages only</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Save</value>
+    <comment>Button: keeps a widget's settings</comment>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancel</value>
+    <comment>Button: leaves a widget's settings unchanged</comment>
+  </data>
 </root>

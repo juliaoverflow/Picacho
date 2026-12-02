@@ -24,6 +24,12 @@ const RENEW_IDLE: Duration = Duration::from_secs(9 * 60);
 /// Waits after a failure, doubling up to the longest.
 const FIRST_RETRY: Duration = Duration::from_secs(30);
 const LONGEST_RETRY: Duration = Duration::from_secs(15 * 60);
+/// How often a JMAP account whose pushes come through a desktop
+/// distributor is looked at even without one (`jmap_await_pushes`).
+const PUSH_FALLBACK: Duration = Duration::from_secs(10 * 60);
+/// How many of those looks in a row may find changes no push announced
+/// before the subscription is made again.
+const UNANNOUNCED_CHANGES: u8 = 2;
 
 pub(super) struct Watcher {
     stop: Arc<AtomicBool>,
@@ -122,8 +128,9 @@ impl Backend {
             return;
         }
         // The Gmail API and Microsoft Graph: their pushes can't reach a
-        // desktop app, so a small question every half minute stands in.
-        if a.native_api() {
+        // desktop app, so a small question every half minute stands in. So
+        // for zero-access Pinal Mail: its inbox's mod-sequence.
+        if a.native_api() || a.zero_access() {
             self.stop_watching(&a.id);
             if let Some(w) = self.spawn_api_watch(a, Arc::new(changed)) {
                 self.keep_watcher(&self.watchers, &a.id, w);
@@ -444,7 +451,9 @@ impl Backend {
     }
     /// Something that changes whenever an API account's mail does.
     fn mailbox_signature(&self, a: &Account) -> Result<String> {
-        if a.gmail_api() {
+        if a.zero_access() {
+            self.za_signature(a)
+        } else if a.gmail_api() {
             self.with_gmail(a, |s| Ok(s.profile()?.history_id))
         } else if a.ews() {
             self.with_ews(a, |s| s.inbox_signature())
@@ -511,26 +520,34 @@ impl Backend {
     ) -> Result<()> {
         let mut since = self.with_jmap(a, |s| s.state())?;
         *watched = true;
-        let tell = |since: &mut String| -> Result<()> {
+        // Says which mailboxes changed since `since`; returns whether any did.
+        let tell = |since: &mut String| -> Result<bool> {
             let (boxes, next) = self.with_jmap(a, |s| self.jmap_changed_mailboxes(a, s, since))?;
             if !next.is_empty() {
                 *since = next;
             }
+            let any = !boxes.is_empty();
             if !stop.load(Ordering::Acquire) {
                 for b in boxes {
                     changed(b);
                 }
             }
-            Ok(())
+            Ok(any)
         };
         loop {
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
+            // A desktop distributor's pushes stand in for the event source
+            // (`jmap_push`): no connection is held for the account.
+            if self.jmap_push_live(a) {
+                self.jmap_await_pushes(a, stop, &mut || tell(&mut since))?;
+                continue;
+            }
             let pushes = self.with_jmap(a, |s| Ok(s.pushes()))?;
             let wait = if pushes {
                 let started = std::time::Instant::now();
-                self.with_jmap(a, |s| s.listen(stop, &mut || tell(&mut since)))?;
+                self.with_jmap(a, |s| s.listen(stop, &mut || tell(&mut since).map(drop)))?;
                 // A stream the server keeps ending at once isn't reopened
                 // in a hurry.
                 if started.elapsed() < Duration::from_secs(10) {
@@ -550,6 +567,43 @@ impl Backend {
             // The stream ended, or a minute passed: something may have
             // changed meanwhile.
             tell(&mut since)?;
+        }
+    }
+    /// Waits for the distributor's pushes for JMAP account `a` (as long as
+    /// they stand in for its event source, `jmap_push_live`), calling
+    /// `tell` for each, and every `PUSH_FALLBACK` regardless. Changes that
+    /// came without a push, twice running, mean pushes stopped coming: the
+    /// subscription is made again (`jmap_push_distrust`), and until it's
+    /// verified the event source is followed. Returns once stopped, or
+    /// once pushes no longer stand in for the event source.
+    fn jmap_await_pushes(
+        &self,
+        a: &Account,
+        stop: &AtomicBool,
+        tell: &mut dyn FnMut() -> Result<bool>,
+    ) -> Result<()> {
+        let listening = jmap_push::Listening::new(&a.id);
+        // Whatever changed while switching over is said first.
+        tell()?;
+        let mut unannounced = 0u8;
+        loop {
+            let pushed = listening.wait(stop, PUSH_FALLBACK);
+            if stop.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let changed = tell()?;
+            if pushed {
+                unannounced = 0;
+            } else if changed {
+                unannounced += 1;
+                if unannounced >= UNANNOUNCED_CHANGES {
+                    unannounced = 0;
+                    self.jmap_push_distrust(a);
+                }
+            }
+            if !self.jmap_push_live(a) {
+                return Ok(());
+            }
         }
     }
     fn spawn_watch(

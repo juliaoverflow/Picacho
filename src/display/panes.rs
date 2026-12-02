@@ -554,9 +554,9 @@ impl MailApp {
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                         cx.stop_propagation();
-                        this.begin_resize(pane, f32::from(e.position.x), cx);
+                        this.begin_resize(pane, layout_x(e.position.x, w), cx);
                     }),
                 ),
         )
@@ -576,9 +576,9 @@ impl MailApp {
             .absolute()
             .size_0(),
         )
-        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
             if e.pressed_button == Some(MouseButton::Left) {
-                this.resize_to(f32::from(e.position.x), cx);
+                this.resize_to(layout_x(e.position.x, w), cx);
             } else {
                 this.end_resize(cx);
             }
@@ -951,6 +951,18 @@ pub(super) fn minimap_lines(text: &str) -> Vec<Option<f32>> {
 
 /// A vertically scrolling area with a scrollbar over its right edge. The
 /// content tracks `handle` and keeps its own layout inside the frame.
+/// The pointer's distance along the layout, `x` being the window's: from
+/// the left, or from the right in a mirrored (right-to-left) layout, so
+/// dragging a pane's edge toward its start narrows it either way.
+pub(super) fn layout_x(x: Pixels, window: &Window) -> f32 {
+    let x = f32::from(x);
+    if window.layout_direction().is_rtl() {
+        f32::from(window.viewport_size().width) - x
+    } else {
+        x
+    }
+}
+
 pub(super) fn scroll_frame(
     content: impl IntoElement,
     handle: &(impl gpui_component::scroll::ScrollbarHandle + Clone),
@@ -963,12 +975,20 @@ pub(super) fn scroll_frame(
         .flex()
         .flex_col()
         .child(content)
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .child(gpui_component::scroll::Scrollbar::vertical(handle)),
-        )
+        .child(div().absolute().inset_0().child(
+            gpui_component::scroll::Scrollbar::vertical(handle).placement(scrollbar_placement()),
+        ))
+}
+
+/// Where vertical scrollbars go: at the end of the line, on the right, or
+/// on the left in a right-to-left layout (the scrollbar places itself on
+/// the screen, unmirrored).
+pub(super) fn scrollbar_placement() -> gpui_component::scroll::ScrollbarPlacement {
+    if crate::i18n::direction().is_rtl() {
+        gpui_component::scroll::ScrollbarPlacement::BottomLeft
+    } else {
+        gpui_component::scroll::ScrollbarPlacement::BottomRight
+    }
 }
 
 #[cfg(test)]

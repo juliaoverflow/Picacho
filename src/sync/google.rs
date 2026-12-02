@@ -14,8 +14,17 @@
 //! else. Google sends invitations, updates and cancellations itself
 //! (`sendUpdates`), as Exchange does.
 //!
+//! Contacts' photos are uploaded and removed through the People API's own
+//! calls (`updateContactPhoto`, `deleteContactPhoto`): a photo set here
+//! (embedded, a `data:` address) is sent as a JPEG made from it, at most
+//! `PHOTO_SIDE` pixels a side and without its metadata. A Google Workspace
+//! account's directory (its organization's people and shared contacts) is
+//! searched with `searchDirectoryPeople`, which needs the directory scope
+//! (`oauth::GOOGLE_DIRECTORY`).
+//!
 //! These helpers only talk to Google; Manage keeps the result
 //! (`manage/google_pim.rs`).
+pub mod share;
 pub mod tasks;
 
 use super::rest::{Rest, escape};
@@ -32,7 +41,24 @@ const CALENDAR: &str = "/calendar/v3";
 pub const GOOGLE_ID: &str = "X-PICACHO-GOOGLE-ID:";
 /// What a contact read shows, and what saving one writes.
 const PERSON_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,biographies,addresses,birthdays,photos,nicknames,urls,metadata";
+/// Photos aren't among them: Google takes them only through their own
+/// calls (`updateContactPhoto`, `deleteContactPhoto`).
 const UPDATE_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,biographies,addresses,birthdays,nicknames,urls";
+/// What a directory search reads of each person.
+const DIRECTORY_FIELDS: &str = "names,emailAddresses,phoneNumbers,organizations,photos";
+/// Where a card found in a Workspace directory says it came from: kept
+/// until contacts are next read, never written back (a directory profile
+/// isn't a contact of the person's).
+pub const DIRECTORY_HREF: &str = "google-directory:";
+/// The most people a directory search asks for (Google's page limit).
+const DIRECTORY_MOST: usize = 500;
+/// The largest photo read for uploading, as it came (embedded, decoded).
+const PHOTO_MOST: usize = 20 * 1024 * 1024;
+/// The longest side of a photo sent to Google, in pixels; larger ones
+/// are made smaller.
+pub const PHOTO_SIDE: u32 = 1024;
+/// The largest picture decoded for that, in pixels a side.
+const PHOTO_DECODE_SIDE: u32 = 16_384;
 
 /// A calendar in the person's list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,6 +69,8 @@ pub struct GoogleCalendar {
     pub color: String,
     /// The account's own calendar (its id is the address).
     pub primary: bool,
+    /// The account owns it (`accessRole` owner): only owners may share it.
+    pub owner: bool,
     /// The reminders its events have unless they say otherwise, in
     /// seconds before.
     pub default_alarms: Vec<i64>,
@@ -394,6 +422,8 @@ pub fn card_of(v: &Value) -> Card {
             .map(|a| a.replace('\n', ", "))
             .collect(),
         birthday,
+        // What it was as read: a photo set here differs.
+        photo_read: photo.clone(),
         photo,
         nicknames: all("nicknames", "value"),
         urls: all("urls", "value"),
@@ -438,6 +468,81 @@ pub fn person_json(c: &Card) -> Value {
         v["etag"] = c.etag.clone().into();
     }
     v
+}
+
+/// What saving a contact does with its photo.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PhotoChange {
+    /// As Google has it (unchanged, or an address Google can't be sent).
+    Keep,
+    /// A new photo: the JPEG to send.
+    Upload(Vec<u8>),
+    /// Taken off.
+    Remove,
+}
+
+/// What saving `c` does with its photo: one set here (embedded) is
+/// uploaded, one taken off removed; a photo by address (another
+/// service's) isn't downloaded to be sent on.
+pub fn photo_change(c: &Card) -> Result<PhotoChange> {
+    if c.photo.trim() == c.photo_read.trim() {
+        return Ok(PhotoChange::Keep);
+    }
+    if c.photo.trim().is_empty() {
+        return Ok(if c.photo_read.trim().is_empty() {
+            PhotoChange::Keep
+        } else {
+            PhotoChange::Remove
+        });
+    }
+    // Base64 is four characters for three octets.
+    anyhow::ensure!(
+        c.photo.len() <= PHOTO_MOST / 3 * 4 + 64,
+        t!("sync-google-photo-too-large")
+    );
+    match c.photo_bytes() {
+        Some(bytes) => Ok(PhotoChange::Upload(photo_for_upload(&bytes)?)),
+        None => Ok(PhotoChange::Keep),
+    }
+}
+
+/// A photo as it's sent to Google: decoded (within bounds), turned the
+/// way it's meant to be seen, at most `PHOTO_SIDE` pixels a side, and
+/// written as a JPEG, without the metadata it came with (where it was
+/// taken, the camera).
+pub fn photo_for_upload(bytes: &[u8]) -> Result<Vec<u8>> {
+    use image::ImageReader;
+    anyhow::ensure!(bytes.len() <= PHOTO_MOST, t!("sync-google-photo-too-large"));
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(PHOTO_DECODE_SIDE);
+    limits.max_image_height = Some(PHOTO_DECODE_SIDE);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .context(t!("sync-google-photo-unreadable"))?;
+    reader.limits(limits);
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|_| anyhow::anyhow!(t!("sync-google-photo-unreadable")))?;
+    let orientation = image::ImageDecoder::orientation(&mut decoder)
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = image::DynamicImage::from_decoder(decoder)
+        .map_err(|_| anyhow::anyhow!(t!("sync-google-photo-unreadable")))?;
+    picture.apply_orientation(orientation);
+    if picture.width().max(picture.height()) > PHOTO_SIDE {
+        picture = picture.resize(
+            PHOTO_SIDE,
+            PHOTO_SIDE,
+            image::imageops::FilterType::CatmullRom,
+        );
+    }
+    let mut out = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
+    picture
+        .to_rgb8()
+        .write_with_encoder(encoder)
+        .map_err(|_| anyhow::anyhow!(t!("sync-google-photo-unreadable")))?;
+    Ok(out)
 }
 
 impl Session {
@@ -492,6 +597,7 @@ impl Session {
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| text(&c["summary"])),
                 writable: matches!(c["accessRole"].as_str(), Some("owner" | "writer")),
+                owner: c["accessRole"].as_str() == Some("owner"),
                 color: text(&c["backgroundColor"]),
                 primary: c["primary"].as_bool().unwrap_or(false),
                 default_alarms: c["defaultReminders"]
@@ -699,13 +805,12 @@ impl Session {
             .filter(|c| !c.uid.is_empty())
             .collect())
     }
-    /// Adds a contact, or changes one read from Google; returns it as saved.
+    /// Adds a contact, or changes one read from Google, with its photo
+    /// (`photo_change`); returns it as saved.
     pub fn save_contact(&self, c: &Card) -> Result<Card> {
-        let resource = c
-            .href
-            .strip_prefix("google:")
-            .filter(|r| r.starts_with("people/"));
-        let saved = match resource {
+        // Checked first: a photo that can't be sent leaves the rest unsaved.
+        let photo = photo_change(c)?;
+        let saved = match resource_name(&c.href) {
             Some(resource) => self.people.patch(
                 &format!("/v1/{resource}:updateContact?updatePersonFields={UPDATE_FIELDS}&personFields={PERSON_FIELDS}"),
                 &person_json(c),
@@ -718,20 +823,88 @@ impl Session {
                 self.people.post(&format!("/v1/people:createContact?personFields={PERSON_FIELDS}"), &body)?
             }
         };
+        let resource = text(&saved["resourceName"]);
+        let saved = match (photo, valid_resource(&resource)) {
+            (PhotoChange::Upload(jpeg), true) => {
+                use base64::Engine as _;
+                let answer = self.people.patch(
+                    &format!("/v1/{resource}:updateContactPhoto"),
+                    &json!({
+                        "photoBytes": base64::engine::general_purpose::STANDARD.encode(jpeg),
+                        "personFields": PERSON_FIELDS,
+                    }),
+                )?;
+                person_or(answer, saved)
+            }
+            (PhotoChange::Remove, true) => {
+                let answer = self.people.delete_json(&format!(
+                    "/v1/{resource}:deleteContactPhoto?personFields={PERSON_FIELDS}"
+                ))?;
+                person_or(answer, saved)
+            }
+            _ => saved,
+        };
         Ok(card_of(&saved))
     }
     pub fn delete_contact(&self, c: &Card) -> Result<()> {
-        let Some(resource) = c
-            .href
-            .strip_prefix("google:")
-            .filter(|r| r.starts_with("people/"))
-        else {
+        let Some(resource) = resource_name(&c.href) else {
             return Ok(());
         };
         match self.people.delete(&format!("/v1/{resource}:deleteContact")) {
             Err(e) if super::rest::not_found(&e) => Ok(()),
             other => other,
         }
+    }
+
+    /// People in the person's Google Workspace directory (its
+    /// organization's profiles and shared contacts) whose name or address
+    /// has `text`, with an address, as cards found in a directory
+    /// (`DIRECTORY_HREF`), at most `most`.
+    pub fn search_directory(&self, text: &str, most: usize) -> Result<Vec<Card>> {
+        let size = most.clamp(1, DIRECTORY_MOST);
+        let answer = self.people.get(&format!(
+            "/v1/people:searchDirectoryPeople?query={}&readMask={DIRECTORY_FIELDS}&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_CONTACT&pageSize={size}",
+            escape(text.trim())
+        ))?;
+        Ok(answer["people"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(card_of)
+            .filter(|c| !c.emails.is_empty() && valid_resource(&c.uid))
+            .take(most)
+            .map(|c| Card {
+                href: format!("{DIRECTORY_HREF}{}", c.uid),
+                uid: format!("google-directory-{}", c.uid.trim_start_matches("people/")),
+                etag: String::new(),
+                ..c
+            })
+            .collect())
+    }
+}
+
+/// Whether `resource` is a person's name at Google (`people/<id>`), as
+/// goes in a path.
+fn valid_resource(resource: &str) -> bool {
+    resource.strip_prefix("people/").is_some_and(|id| {
+        !id.is_empty()
+            && id.len() <= 256
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    })
+}
+
+/// The person a card read from Google names (`google:people/<id>`).
+fn resource_name(href: &str) -> Option<&str> {
+    href.strip_prefix("google:").filter(|r| valid_resource(r))
+}
+
+/// The person in a photo call's answer, else the one saved before it.
+fn person_or(answer: Value, saved: Value) -> Value {
+    match answer.get("person") {
+        Some(p) if p.is_object() => p.clone(),
+        _ => saved,
     }
 }
 

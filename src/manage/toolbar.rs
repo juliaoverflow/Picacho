@@ -88,6 +88,8 @@ impl Bar {
                 AddToTasks,
                 ToggleRead,
                 Star,
+                // Shown where the system prints (src/display-mobile/reader.rs).
+                Print,
                 ShowOriginal,
                 More,
             ],
@@ -398,25 +400,28 @@ mod tests {
     fn a_phone_bar_has_room_for_a_few_and_no_spacers() {
         let mut bars = Toolbars::default();
         assert!(!bars.add(Bar::MobileReader, Tool::Spacer));
-        assert!(!bars.add(Bar::MobileReader, Tool::Print));
+        assert!(!bars.add(Bar::MobileReader, Tool::OpenWindow));
         // The default fills it.
         assert!(!bars.add(Bar::MobileReader, Tool::Star));
         bars.remove(Bar::MobileReader, 0);
         assert!(bars.add(Bar::MobileReader, Tool::Star));
+        // Phones print now, from their bar too.
+        bars.remove(Bar::MobileReader, 0);
+        assert!(bars.add(Bar::MobileReader, Tool::Print));
     }
 
     #[test]
     fn saved_layouts_drop_what_this_version_cant_show() {
         let bars: Toolbars = serde_json::from_str(
             r#"{"reader":["reply","teleport","reply","spacer","spacer","print"],
-                "mobile_reader":["print","archive"],"labels":"icons_only"}"#,
+                "mobile_reader":["open_window","print","archive"],"labels":"icons_only"}"#,
         )
         .unwrap();
         assert_eq!(
             bars.tools(Bar::Reader),
             [Tool::Reply, Tool::Spacer, Tool::Spacer, Tool::Print]
         );
-        assert_eq!(bars.tools(Bar::MobileReader), [Tool::Archive]);
+        assert_eq!(bars.tools(Bar::MobileReader), [Tool::Print, Tool::Archive]);
         assert_eq!(bars.labels, Labels::IconsOnly);
     }
 }

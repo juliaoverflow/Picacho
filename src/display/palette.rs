@@ -15,8 +15,13 @@ use crate::manage::composing::{describe_later, snooze_choices};
 use calendar_views::{AppView, CalAction};
 use unicode_normalization::UnicodeNormalization;
 
-/// A result row's height.
+/// A result row's height; on a touch screen, `mobile::TOUCH`.
 const ROW: f32 = 38.;
+/// What the panel has besides its rows: the field and the space around
+/// the list.
+const PANEL_CHROME: f32 = 70.;
+/// The key hints under the rows.
+const HINTS: f32 = 34.;
 /// The most rows shown before the list scrolls.
 const ROWS_SHOWN: usize = 10;
 /// The panel's width, where the window has room.
@@ -216,6 +221,10 @@ impl MailApp {
             return;
         }
         self.menu = None;
+        // The searches kept on the open account's server, offered once read.
+        if let Some(a) = self.server_searchable() {
+            self.load_kept_searches(&a.id, false, cx);
+        }
         self.palette.open = true;
         self.palette.anim += 1;
         self.palette.target = self.palette_target();
@@ -566,6 +575,26 @@ impl MailApp {
                 .detail(s.query.clone()),
             );
         }
+        // The searches kept on the open account's server, run on the
+        // open folder (FILTERS), as the filter menu offers them.
+        if let Some((account, kept)) = self.kept_search_choices() {
+            for k in kept {
+                items.push(
+                    Item::new(
+                        Kind::SavedSearch,
+                        Self::kept_search_label(k),
+                        "cloud",
+                        Run::action(Action::ServerExtras(
+                            server_extras::ExtraAction::RunKeptSearch(
+                                account.clone(),
+                                k.name.clone(),
+                            ),
+                        )),
+                    )
+                    .detail(Self::kept_search_about(k)),
+                );
+            }
+        }
         items.extend(self.commands(cx));
         // Folders: every account's, and All Accounts' standard ones.
         if self.shows_all_mail() {
@@ -690,7 +719,7 @@ impl MailApp {
             item.keys = shortcuts::current(b.name, cx);
             items.push(item);
         }
-        let more: [(&'static str, &'static str, Run); 12] = [
+        let more: [(&'static str, &'static str, Run); 13] = [
             (
                 t!("palette-mark-all-as-read"),
                 "mail-open",
@@ -735,6 +764,11 @@ impl MailApp {
                 t!("palette-open-tasks"),
                 "tasks",
                 Run::action(Action::Calendar(CalAction::Open(AppView::Tasks))),
+            ),
+            (
+                t!("palette-open-notes"),
+                "notebook-pen",
+                Run::action(Action::Calendar(CalAction::Open(AppView::Notes))),
             ),
             (
                 t!("palette-open-local-folders"),
@@ -895,9 +929,32 @@ impl MailApp {
         }
         let c = self.colors();
         let frame = window::content_size(window);
-        let width = px(WIDTH).min((frame.width - px(32.)).max(px(0.)));
+        // On a phone or tablet: below the status bar, above the keyboard,
+        // with rows a fingertip tall, and key hints only for a hardware
+        // keyboard.
+        let touch = self.mobile.on;
+        let insets = if touch {
+            self.mobile_insets(window)
+        } else {
+            mobile::Insets::default()
+        };
+        let hints = !touch || self.hardware_keyboard();
+        let row_height = self.palette_row_height();
+        let top = if touch {
+            insets.top + 12.
+        } else {
+            (TITLEBAR_HEIGHT + 44.).min(f32::from(frame.height) / 6.)
+        };
+        let width = px(WIDTH).min((frame.width - px(32. + insets.left + insets.right)).max(px(0.)));
         let count = self.palette.found.len();
-        let list_height = px(ROW * count.clamp(1, ROWS_SHOWN) as f32);
+        let room = f32::from(frame.height)
+            - top
+            - insets.below()
+            - 12.
+            - PANEL_CHROME
+            - if hints { HINTS } else { 0. };
+        let fits = ((room / row_height).floor().max(1.) as usize).min(ROWS_SHOWN);
+        let list_height = px(row_height * count.clamp(1, fits) as f32);
         let mode = self.palette.mode;
         let entity = cx.entity();
         let list = if count == 0 {
@@ -945,7 +1002,7 @@ impl MailApp {
                 .role(Role::Button)
                 .aria_label(t!("palette-back-to-everything"))
                 .flex_shrink_0()
-                .h(px(24.))
+                .h(px(if touch { mobile::TOUCH } else { 24. }))
                 .px_2()
                 .flex()
                 .items_center()
@@ -1037,42 +1094,46 @@ impl MailApp {
                             Input::new(&self.palette.input)
                                 .appearance(false)
                                 .prefix(icon_el("search", 15., c.muted))
-                                .h(px(36.))
+                                .h(px(if touch { mobile::TOUCH } else { 36. }))
                                 .text_size(px(15.)),
                         ),
                     ),
             )
             .child(div().w_full().py_1().child(list))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(rgb(c.border))
-                    .text_size(px(11.))
-                    .text_color(rgb(c.muted))
-                    .child(hint("↑↓", t!("palette-to-move")))
-                    .child(hint(
-                        if cfg!(target_os = "macos") {
-                            "↩"
-                        } else {
-                            t!("shortcuts-enter")
-                        },
-                        t!("palette-to-choose"),
-                    ))
-                    .child(hint(
-                        t!("shortcuts-esc"),
-                        if mode == Mode::All {
-                            t!("palette-to-close")
-                        } else {
-                            t!("palette-to-go-back")
-                        },
-                    )),
-            );
+            .when(hints, |panel| {
+                panel.child(
+                    div()
+                        .id("palette-hints")
+                        .debug_selector(|| "palette-hints".into())
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(rgb(c.border))
+                        .text_size(px(11.))
+                        .text_color(rgb(c.muted))
+                        .child(hint("↑↓", t!("palette-to-move")))
+                        .child(hint(
+                            if shortcuts::MAC_KEYS {
+                                "↩"
+                            } else {
+                                t!("shortcuts-enter")
+                            },
+                            t!("palette-to-choose"),
+                        ))
+                        .child(hint(
+                            t!("shortcuts-esc"),
+                            if mode == Mode::All {
+                                t!("palette-to-close")
+                            } else {
+                                t!("palette-to-go-back")
+                            },
+                        )),
+                )
+            });
         let corners = window::window_corners(window);
         Some(
             div()
@@ -1088,8 +1149,9 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .pt(px(TITLEBAR_HEIGHT + 44.).min(frame.height / 6.))
-                .px_4()
+                .pt(px(top))
+                .pl(px(16. + insets.left))
+                .pr(px(16. + insets.right))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, w, cx| {
@@ -1107,6 +1169,11 @@ impl MailApp {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// A result row's height: a fingertip's on a touch screen.
+    fn palette_row_height(&self) -> f32 {
+        if self.mobile.on { mobile::TOUCH } else { ROW }
     }
 
     /// One result's row.
@@ -1166,7 +1233,7 @@ impl MailApp {
             // Laid out on its own by the list (`layout_as_root`): without a
             // width it takes its whole title's, past a narrow panel's edge.
             .w_full()
-            .h(px(ROW))
+            .h(px(self.palette_row_height()))
             .px_2()
             .flex()
             .items_center()

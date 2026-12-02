@@ -700,3 +700,133 @@ fn graph_snoozes_are_shared_with_other_computers() -> Result<()> {
     let _ = std::fs::remove_dir_all(path2);
     Ok(())
 }
+
+/// iOS's instant notifications for Microsoft 365 and Outlook: the inbox is
+/// subscribed to the push relay's endpoint (a Graph one), kept while it
+/// lasts, extended when it expires within a day and made again where Graph
+/// lost it; a push (which carries nothing of the notification) has the
+/// account checked; turned off, the subscription goes.
+#[test]
+fn graph_inboxes_are_subscribed_through_the_relay() -> Result<()> {
+    use crate::manage::apns_push::{self, Received};
+    use crate::sync::push_relay::{Kind, tests::relay};
+    let mut fake = Fake::new();
+    fake.add("Budget", "inbox", 5);
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(server.port)?;
+    let b = Arc::new(b);
+    apns_push::keep_device(&b.store, &"0f".repeat(32), false)?;
+    let token = b.graph_push_token(&a.id)?;
+    assert_ne!(token, a.id);
+    let (address, served) = relay("200 OK", |address| {
+        serde_json::json!({ "endpoint": format!("{address}/v1/push/graph-sealed") }).to_string()
+    });
+    let endpoint = format!("{address}/v1/push/graph-sealed");
+    apns_push::register_now(
+        &b,
+        &address,
+        "tech.pinal.picacho",
+        &token,
+        None,
+        Kind::Graph,
+    )?;
+    let asked = served.join().unwrap();
+    assert!(asked.contains(r#""kind":"graph""#), "{asked}");
+    assert!(asked.contains(&format!(r#""instance":"{token}""#)));
+    let made = fake.lock().unwrap().subscriptions.clone();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0]["notificationUrl"], endpoint.as_str());
+    assert!(!made[0]["clientState"].as_str().unwrap().is_empty());
+    let now = chrono::Utc::now().timestamp();
+    let expires = crate::sync::graph::time(&made[0]["expirationDateTime"]);
+    assert!(expires > now + 4000 * 60 && expires <= now + 4230 * 60);
+    // Kept: neither the relay (gone) nor Graph is asked again.
+    apns_push::register_now(
+        &b,
+        &address,
+        "tech.pinal.picacho",
+        &token,
+        None,
+        Kind::Graph,
+    )?;
+    assert_eq!(fake.lock().unwrap().subscriptions, made);
+    // Within a day of expiring: extended.
+    let key = format!("graph_push:{}", a.id);
+    let soon = |b: &Backend| {
+        let mut kept: serde_json::Value =
+            serde_json::from_str(&b.store.preference(&key).unwrap()).unwrap();
+        kept["expires"] = (chrono::Utc::now().timestamp() + 3600).into();
+        b.store.set_preference(&key, &kept.to_string()).unwrap();
+    };
+    soon(&b);
+    fake.lock().unwrap().subscriptions[0]["expirationDateTime"] = "2000-01-01T00:00:00Z".into();
+    apns_push::register_now(
+        &b,
+        &address,
+        "tech.pinal.picacho",
+        &token,
+        None,
+        Kind::Graph,
+    )?;
+    let renewed = fake.lock().unwrap().subscriptions.clone();
+    assert_eq!(renewed.len(), 1);
+    assert_eq!(renewed[0]["id"], made[0]["id"]);
+    assert!(crate::sync::graph::time(&renewed[0]["expirationDateTime"]) > now + 4000 * 60);
+    // Lost by Graph: made again.
+    soon(&b);
+    fake.lock().unwrap().subscriptions.clear();
+    apns_push::register_now(
+        &b,
+        &address,
+        "tech.pinal.picacho",
+        &token,
+        None,
+        Kind::Graph,
+    )?;
+    let again = fake.lock().unwrap().subscriptions.clone();
+    assert_eq!(again.len(), 1);
+    assert_ne!(again[0]["id"], made[0]["id"]);
+    // A push names the account: checked.
+    let push =
+        serde_json::json!({ "aps": { "mutable-content": 1 }, "picacho": { "v": 1, "i": token } });
+    let pushed = apns_push::read_payload(push.to_string().as_bytes())?;
+    assert_eq!(pushed.body, None);
+    let announce: crate::manage::background::Announce = Box::new(|_| {});
+    assert_eq!(
+        apns_push::receive(&b, &pushed, &announce, Arc::default())?,
+        Received::Checked(true)
+    );
+    // Turned off: gone from Graph, and a new token next time.
+    b.graph_push_disable_all();
+    assert!(fake.lock().unwrap().subscriptions.is_empty());
+    assert_ne!(b.graph_push_token(&a.id)?, token);
+    drop(b);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn graph_mail_with_attachments_is_read_ahead_without_them() -> Result<()> {
+    use super::api_parts::{TEST_PDF, check_text_apart};
+    let mut fake = Fake::new();
+    let report = fake.add_with_pdf("Report", "inbox", TEST_PDF);
+    let memo = fake.add_with_pdf("Memo", "inbox", TEST_PDF);
+    let large = fake.add_with_pdf("Large", "inbox", TEST_PDF);
+    fake.add("Lunch", "inbox", 5);
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(server.port)?;
+    b.sync(&a, Folder::Inbox, 50)?;
+    let listed = |id: &str| b.store.message(&graph::row_id(&a, id)).unwrap().unwrap();
+    let counts = || {
+        let f = fake.lock().unwrap();
+        (f.raws, f.attachment_reads)
+    };
+    check_text_apart(
+        &b,
+        &a,
+        [&listed(&report), &listed(&memo), &listed(&large)],
+        &counts,
+    )?;
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

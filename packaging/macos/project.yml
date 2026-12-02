@@ -1,7 +1,15 @@
-# macOS WidgetKit extension for Notification Center and macOS 14+ Desktop widgets.
-# Reuses the SwiftUI views from packaging/ios/Widgets. Built and embedded into
-# dist/Picacho.app/Contents/PlugIns/PicachoWidgets.appex by scripts/bundle.sh.
-name: PicachoMacWidgets
+# The macOS app's extensions, generated into PicachoMacExtensions.xcodeproj by
+# XcodeGen (`brew install xcodegen`). scripts/bundle.sh builds them and embeds
+# them into dist/Picacho.app/Contents/PlugIns (the app itself is Cargo's
+# build, not Xcode's):
+# - PicachoWidgets.appex: WidgetKit widgets for Notification Center and
+#   macOS 14+ Desktop widgets, reusing the SwiftUI views from
+#   packaging/ios/Widgets.
+# - PicachoShare.appex: Picacho in the Share menu; what's shared starts a new
+#   message (ShareExtension/ShareViewController.swift, src/manage/shares.rs).
+# Both share an App Group with Picacho, which macOS grants only to apps signed
+# by a team, so they're built only with a team's signing identity.
+name: PicachoMacExtensions
 options:
   deploymentTarget:
     macOS: "14.0"
@@ -16,6 +24,8 @@ targets:
   PicachoWidgets:
     type: app-extension
     platform: macOS
+    # A shared scheme, which scripts/bundle.sh builds by name.
+    scheme: {}
     sources:
       - path: ../ios/Widgets/WidgetSnapshot.swift
       - path: ../ios/Widgets/PicachoWidgets.swift
@@ -50,3 +60,60 @@ targets:
     dependencies:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
+
+  # The Share menu's Picacho: shared text, links, pictures and files are
+  # copied into the App Group container (Shares/<id>/, share.json last) and
+  # Picacho is opened with picacho://share/<id>, which takes them
+  # (src/manage/shares.rs) and starts a message. Sandboxed, as every app
+  # extension is; it reaches nothing but what it was handed and the group.
+  PicachoShare:
+    type: app-extension
+    platform: macOS
+    # As far back as Picacho itself runs (packaging/Info.plist's
+    # LSMinimumSystemVersion).
+    deploymentTarget: "12.0"
+    scheme: {}
+    sources:
+      - path: ShareExtension/ShareViewController.swift
+      # The language Picacho shows, shared with the widgets and iOS.
+      - path: ../ios/Shared/PicachoLanguage.swift
+      # The extension's text, by language: the same as iOS's Share extension.
+      - path: ../ios/ShareExtension/Localizable.xcstrings
+    entitlements:
+      # Used as it is (sandbox and App Group); scripts/bundle.sh signs the
+      # extension with a copy naming the group.
+      path: PicachoShare.entitlements
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Picacho
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        # The App Group the share is left in, and whose widget snapshot
+        # says which language Picacho shows.
+        PicachoAppGroup: $(PICACHO_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 5
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsAttachmentsWithMaxCount: 20
+    settings:
+      base:
+        PRODUCT_NAME: PicachoShare
+        PRODUCT_BUNDLE_IDENTIFIER: $(PICACHO_BUNDLE_ID).share
+        MARKETING_VERSION: 0.2.0
+        CURRENT_PROJECT_VERSION: 1
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        ENABLE_HARDENED_RUNTIME: YES
+    dependencies:
+      - sdk: AppKit.framework
+      - sdk: UniformTypeIdentifiers.framework

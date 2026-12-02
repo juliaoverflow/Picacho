@@ -1,12 +1,48 @@
 //! Keyboard shortcuts the person can change: a text file in Picacho's
 //! settings folder, a line per action (`reply = secondary-shift-r`), read
 //! when Picacho starts and reloaded automatically whenever the file changes.
-//! `secondary` is ⌘ on macOS and Ctrl elsewhere; several shortcuts for one
+//! `secondary` is ⌘ on macOS and iPadOS and Ctrl elsewhere; several shortcuts for one
 //! action are separated by commas, and `none` takes an action's shortcut away.
 //! Lines that don't parse keep the default.
 use super::*;
 
 const FILE: &str = "shortcuts.txt";
+
+/// Whether shortcuts are written and shown as on a Mac, `secondary` being
+/// ⌘: on macOS, and on an iPad's keyboard, whose shortcuts are ⌘'s too
+/// (GPUI takes `secondary` for Ctrl everywhere but macOS: see `for_gpui`).
+pub(super) const MAC_KEYS: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+
+/// A shortcut as GPUI is to read it: on iPadOS, where GPUI would take
+/// `secondary` for Ctrl, with ⌘ spelled out. Elsewhere it is unchanged.
+pub(super) fn for_gpui(keys: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "ios") {
+        std::borrow::Cow::Owned(secondary_as_cmd(keys))
+    } else {
+        std::borrow::Cow::Borrowed(keys)
+    }
+}
+
+/// `keys` with each `secondary` modifier written `cmd`. Only modifiers
+/// are matched: `secondary--` (⌘ and the minus key) keeps its key.
+fn secondary_as_cmd(keys: &str) -> String {
+    keys.split(' ')
+        .map(|stroke| {
+            stroke
+                .split('-')
+                .map(|part| {
+                    if part.eq_ignore_ascii_case("secondary") {
+                        "cmd"
+                    } else {
+                        part
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("-")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// Key bindings registered by GPUI components before Picacho adds its own,
 /// kept so reloading `shortcuts.txt` clears and rebuilds Picacho's bindings
@@ -481,11 +517,7 @@ pub(super) fn bindable() -> Vec<Bindable> {
             App,
             "toggle-sidebar",
             t!("shortcuts-show-hide-sidebar"),
-            if cfg!(target_os = "macos") {
-                "ctrl-cmd-s"
-            } else {
-                "ctrl-alt-s"
-            },
+            if MAC_KEYS { "ctrl-cmd-s" } else { "ctrl-alt-s" },
             ToggleSidebar,
         ),
         b(
@@ -550,12 +582,12 @@ pub(super) fn bindable() -> Vec<Bindable> {
 
 /// What the mouse does that isn't a shortcut to change, shown with them.
 pub(super) fn gestures() -> [(&'static str, String); 2] {
-    let secondary = if cfg!(target_os = "macos") {
+    let secondary = if MAC_KEYS {
         "⌘"
     } else {
         t!("shortcuts-ctrl")
     };
-    let shift = if cfg!(target_os = "macos") {
+    let shift = if MAC_KEYS {
         "⇧"
     } else {
         t!("shortcuts-shift")
@@ -592,9 +624,9 @@ pub(super) fn overrides_from(path: &std::path::Path) -> HashMap<String, String> 
 /// The file's header, above a line per action.
 const HEADER: &str = "# Picacho's keyboard shortcuts, also changed in Settings → Keyboard Shortcuts.\n\
      # Take the # off a line and change its keys; changes apply without restarting.\n\
-     # `secondary` is Cmd on macOS and Ctrl elsewhere; other modifiers are ctrl,\n\
-     # alt, shift and cmd. Separate several shortcuts with commas; `none` takes\n\
-     # an action's shortcut away.\n";
+     # `secondary` is Cmd on macOS and iPadOS and Ctrl elsewhere; other\n\
+     # modifiers are ctrl, alt, shift and cmd. Separate several shortcuts\n\
+     # with commas; `none` takes an action's shortcut away.\n";
 
 /// The file, written with every action and its default (commented out)
 /// if there is none yet.
@@ -670,9 +702,10 @@ fn set_at(path: &std::path::Path, name: &str, keys: Option<&str>) -> std::io::Re
     std::fs::write(path, with_line(&text, name, &line))
 }
 
-/// The host's operating system, for reading `secondary`.
+/// The host's operating system, for reading `secondary`: an iPad's
+/// shortcuts are read as a Mac's.
 fn os() -> gpui::OperatingSystem {
-    if cfg!(target_os = "macos") {
+    if MAC_KEYS {
         gpui::OperatingSystem::Mac
     } else if cfg!(windows) {
         gpui::OperatingSystem::Windows
@@ -786,7 +819,7 @@ pub(super) fn written(strokes: &[Keystroke]) -> String {
 /// and Ctrl elsewhere.
 fn written_one(k: &Keystroke) -> String {
     let m = &k.modifiers;
-    let mac = cfg!(target_os = "macos");
+    let mac = MAC_KEYS;
     let mut out = String::new();
     if (mac && m.platform) || (!mac && m.control) {
         out.push_str("secondary-");
@@ -826,7 +859,7 @@ pub(super) fn shown_strokes(strokes: &[Keystroke]) -> String {
 
 fn shown_one(k: &Keystroke) -> String {
     let m = &k.modifiers;
-    let mac = cfg!(target_os = "macos");
+    let mac = MAC_KEYS;
     let key = match k.key.as_str() {
         "enter" if mac => "↩".to_owned(),
         "enter" => t!("shortcuts-enter").to_owned(),
@@ -964,8 +997,15 @@ fn bindings_for(custom: &HashMap<String, String>, cx: &App) -> (Vec<KeyBinding>,
                         KeyBindingContextPredicate::parse(context).ok()?,
                     ));
                     bindings.push(
-                        KeyBinding::load(&k, action.boxed_clone(), context, false, None, cx)
-                            .ok()?,
+                        KeyBinding::load(
+                            &for_gpui(&k),
+                            action.boxed_clone(),
+                            context,
+                            false,
+                            None,
+                            cx,
+                        )
+                        .ok()?,
                     );
                 }
             }
@@ -1193,7 +1233,7 @@ impl MailApp {
             && typed
             && !(m.control || m.alt || m.platform || m.function)
         {
-            self.keys_ui.hint = Some(if cfg!(target_os = "macos") {
+            self.keys_ui.hint = Some(if MAC_KEYS {
                 t!("shortcuts-add-or-to-that-key").into()
             } else {
                 t!("shortcuts-add-ctrl-or-alt-to-that").into()
@@ -1289,6 +1329,9 @@ impl MailApp {
         let all = bindable();
         let custom = custom(cx);
         let changed = all.iter().any(|b| !is_default(b, &custom));
+        // On a tablet, every control takes a fingertip.
+        let touch = self.mobile.on;
+        let button_size = if touch { mobile::TOUCH } else { 24. };
         let chip = move |text: String| {
             div()
                 .px_2()
@@ -1310,7 +1353,7 @@ impl MailApp {
                     .aria_label(tip)
                     .focusable()
                     .tab_stop(true)
-                    .size(px(24.))
+                    .size(px(button_size))
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -1329,7 +1372,11 @@ impl MailApp {
                 .px_1()
                 .text_size(px(12.))
                 .text_color(rgb(c.muted))
-                .child(t!("shortcuts-click-a-shortcut-and-press-the")),
+                .child(if touch {
+                    t!("shortcuts-tap-a-shortcut-and-press-the")
+                } else {
+                    t!("shortcuts-click-a-shortcut-and-press-the")
+                }),
         );
         for group in Group::ALL {
             let mut rows = div()
@@ -1357,7 +1404,7 @@ impl MailApp {
                     .tab_stop(true)
                     .focus_visible(move |s| s.border_color(rgb(c.accent)))
                     .min_w(px(120.))
-                    .min_h(px(30.))
+                    .min_h(px(if touch { mobile::TOUCH } else { 30. }))
                     .px_1()
                     .flex()
                     .flex_wrap()
@@ -1435,35 +1482,32 @@ impl MailApp {
                     )
                     .child(keys_el)
                     // Kept in place when hidden, so the shortcuts line up.
-                    .child(
-                        div()
-                            .size(px(24.))
-                            .flex_shrink_0()
-                            .when(!is_default(b, &custom), |d| {
-                                d.child(icon_button(
-                                    format!("shortcut-reset-{name}"),
-                                    "undo",
-                                    t!("shortcuts-use-the-default-shortcut"),
-                                    KeyAction::Reset(name),
-                                ))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .size(px(24.))
-                            .flex_shrink_0()
-                            .when(!keys.is_empty(), |d| {
-                                d.child(icon_button(
-                                    format!("shortcut-remove-{name}"),
-                                    "close",
-                                    t!("shortcuts-no-shortcut"),
-                                    KeyAction::Remove(name),
-                                ))
-                            }),
-                    );
+                    .child(div().size(px(button_size)).flex_shrink_0().when(
+                        !is_default(b, &custom),
+                        |d| {
+                            d.child(icon_button(
+                                format!("shortcut-reset-{name}"),
+                                "undo",
+                                t!("shortcuts-use-the-default-shortcut"),
+                                KeyAction::Reset(name),
+                            ))
+                        },
+                    ))
+                    .child(div().size(px(button_size)).flex_shrink_0().when(
+                        !keys.is_empty(),
+                        |d| {
+                            d.child(icon_button(
+                                format!("shortcut-remove-{name}"),
+                                "close",
+                                t!("shortcuts-no-shortcut"),
+                                KeyAction::Remove(name),
+                            ))
+                        },
+                    ));
                 rows = rows.child(row);
             }
-            if group == Group::Mailbox {
+            // What a mouse does, which a touch screen doesn't have.
+            if group == Group::Mailbox && !touch {
                 for (label, keys) in gestures() {
                     rows = rows.child(
                         div()
@@ -1499,6 +1543,21 @@ impl MailApp {
                     .child(self.section(group.title()))
                     .child(rows),
             );
+        }
+        // A tablet has no text editor to open the file in: only resetting.
+        if touch {
+            return page
+                .when(changed, |page| {
+                    page.child(div().flex().child(self.button(
+                        "reset-shortcuts",
+                        t!("shortcuts-reset-all-shortcuts"),
+                        "undo",
+                        Action::Keys(KeyAction::ResetAll),
+                        false,
+                        cx,
+                    )))
+                })
+                .into_any_element();
         }
         page.child(
             self.settings_group(
@@ -1606,11 +1665,29 @@ mod tests {
     }
 
     #[test]
+    fn an_ipads_secondary_key_is_command() {
+        assert_eq!(secondary_as_cmd("secondary-shift-r"), "cmd-shift-r");
+        assert_eq!(secondary_as_cmd("secondary--"), "cmd--");
+        assert_eq!(secondary_as_cmd("Secondary-k secondary-s"), "cmd-k cmd-s");
+        assert_eq!(secondary_as_cmd("ctrl-alt-s"), "ctrl-alt-s");
+        assert_eq!(secondary_as_cmd("escape"), "escape");
+        // Read as GPUI reads it: ⌘, whatever the host.
+        let k =
+            Keystroke::parse_with_os(&secondary_as_cmd("secondary-k"), gpui::OperatingSystem::Ios)
+                .unwrap();
+        assert!(k.modifiers.platform && !k.modifiers.control);
+        // Elsewhere the shortcut goes to GPUI as written.
+        if !cfg!(target_os = "ios") {
+            assert_eq!(for_gpui("secondary-k"), "secondary-k");
+        }
+    }
+
+    #[test]
     fn pressed_keys_are_written_and_shown_for_this_platform() {
         let k = Keystroke::parse_with_os("secondary-shift-r", os()).unwrap();
         assert_eq!(written(std::slice::from_ref(&k)), "secondary-shift-r");
         let shown = shown("secondary-shift-r");
-        if cfg!(target_os = "macos") {
+        if MAC_KEYS {
             assert_eq!(shown, "⇧⌘R");
         } else {
             assert_eq!(shown, "Ctrl+Shift+R");
@@ -1706,11 +1783,7 @@ mod tests {
         view.read_with(cx, |this, _| {
             assert_eq!(this.keys_ui.recording, Some("forward"))
         });
-        let secondary = if cfg!(target_os = "macos") {
-            "cmd"
-        } else {
-            "ctrl"
-        };
+        let secondary = if MAC_KEYS { "cmd" } else { "ctrl" };
         cx.simulate_keystrokes(&format!("{secondary}-shift-r"));
         // Waiting for another key of a sequence, until a pause.
         view.read_with(cx, |this, _| assert_eq!(this.keys_ui.pressed.len(), 1));

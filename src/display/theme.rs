@@ -722,7 +722,8 @@ impl Library {
     pub(super) fn get(&self, id: &str) -> Option<&Stored> {
         self.themes.iter().find(|t| t.id == id)
     }
-    /// Whether the folder changed since it was read.
+    /// Whether the folder changed since it was read (desktops' theme editor).
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(super) fn changed(&self) -> bool {
         stamp(&self.dir) != self.stamp
     }

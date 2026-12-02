@@ -236,12 +236,14 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
                     label: "Projects".into(),
                     depth: 0,
                     nestable: true,
+                    subscribed: None,
                 },
                 RemoteFolder {
                     name: "Projects/2026".into(),
                     label: "2026".into(),
                     depth: 1,
                     nestable: true,
+                    subscribed: None,
                 },
             ],
             "Standard and non-selectable mailboxes are not listed as folders"
@@ -1332,6 +1334,224 @@ fn imap_mail_moves_into_server_folders() -> Result<()> {
         server.join().unwrap(),
         ["UID MOVE 7 \"Receipts\"", "UID MOVE 8 \"Receipts\""]
     );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// RFC 8474 §4.1 with RFC 5819: a folder another client renamed is
+/// recognized in the listing itself, by the MAILBOXID its LIST-STATUS
+/// counters carry, before any folder is checked: its cache follows it,
+/// sources included, without its new name being selected. A folder whose
+/// MAILBOXID matches but whose UIDVALIDITY doesn't is not followed, and a
+/// cached folder without a saved MAILBOXID gets the listing's.
+#[test]
+fn folders_renamed_elsewhere_are_followed_from_the_listing() -> Result<()> {
+    listed_rename_fixture(false)
+}
+
+/// A server listing OBJECTID that refuses MAILBOXID in LIST-STATUS is
+/// listed again without it, and nothing is followed from that listing.
+#[test]
+fn a_listing_refusing_mailboxid_is_asked_again_without_it() -> Result<()> {
+    listed_rename_fixture(true)
+}
+
+fn listed_rename_fixture(refuse_mailboxid: bool) -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut commands = Vec::new();
+        let (socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut r = BufReader::new(acceptor.accept(socket).unwrap());
+        r.get_mut().write_all(b"* OK local IMAP ready\r\n").unwrap();
+        loop {
+            let mut line = String::new();
+            if !matches!(r.read_line(&mut line), Ok(n) if n > 0) {
+                break;
+            }
+            let (tag, command) = line.trim_end().split_once(' ').unwrap();
+            let upper = command.to_ascii_uppercase();
+            commands.push(command.to_owned());
+            let mut out = String::new();
+            if upper == "CAPABILITY" {
+                out.push_str("* CAPABILITY IMAP4rev1 OBJECTID LIST-STATUS\r\n");
+            } else if upper.starts_with("LIST") {
+                let with_id = upper.contains("MAILBOXID");
+                if with_id && refuse_mailboxid {
+                    r.get_mut()
+                        .write_all(format!("{tag} BAD unknown status item\r\n").as_bytes())
+                        .unwrap();
+                    continue;
+                }
+                let id = |id: &str| {
+                    if with_id {
+                        format!(" MAILBOXID ({id})")
+                    } else {
+                        String::new()
+                    }
+                };
+                for (name, counters, mailbox_id) in [
+                    ("INBOX", "UIDVALIDITY 1 UIDNEXT 1 MESSAGES 0", "F0"),
+                    // "Old", renamed elsewhere.
+                    ("New", "UIDVALIDITY 42 UIDNEXT 3 MESSAGES 2", "F1"),
+                    // "Stale", by its id, but another generation of it.
+                    ("Moved", "UIDVALIDITY 8 UIDNEXT 1 MESSAGES 0", "F2"),
+                    ("Kept", "UIDVALIDITY 5 UIDNEXT 1 MESSAGES 0", "F3"),
+                    // Two cached folders had this id: which one moved?
+                    ("Twin", "UIDVALIDITY 9 UIDNEXT 1 MESSAGES 0", "F4"),
+                ] {
+                    out.push_str(&format!("* LIST () \"/\" \"{name}\"\r\n"));
+                    out.push_str(&format!(
+                        "* STATUS \"{name}\" ({counters}{})\r\n",
+                        id(mailbox_id)
+                    ));
+                }
+            } else if upper.starts_with("SELECT") {
+                // Only the inbox is checked here.
+                assert!(upper.starts_with("SELECT \"INBOX\""), "{command}");
+                out.push_str(
+                    "* 0 EXISTS\r\n* OK [UIDVALIDITY 1] stable\r\n* OK [UIDNEXT 1] next\r\n",
+                );
+            } else if upper.starts_with("UID FETCH") {
+                panic!("nothing is fetched: {command}");
+            } else if upper.starts_with("LOGOUT") {
+                r.get_mut()
+                    .write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes())
+                    .unwrap();
+                break;
+            }
+            out.push_str(&format!("{tag} OK done\r\n"));
+            r.get_mut().write_all(out.as_bytes()).unwrap();
+        }
+        commands
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let mail = |folder: &str, validity: u32, uid: u32| Mail {
+        id: format!("{}:{folder}:{validity}:{uid}", a.id),
+        account: a.id.clone(),
+        folder: Folder::Other,
+        remote_folder: folder.into(),
+        uid,
+        date: 1_700_000_000 + i64::from(uid),
+        ..Mail::default()
+    };
+    b.store
+        .save_messages(&[mail("Old", 42, 1), mail("Old", 42, 2), mail("Stale", 7, 1)])?;
+    b.store.save_raw(
+        &mail("Old", 42, 1).id,
+        b"From: a@example.com\r\n\r\nKept.\r\n",
+    )?;
+    let state = |validity: u32, uid_next: u32, exists: u32, mailbox_id: &str| {
+        crate::manage::store::MailboxState {
+            validity,
+            uid_next,
+            exists,
+            days: a.sync.days,
+            mailbox_id: mailbox_id.into(),
+            ..Default::default()
+        }
+    };
+    b.store
+        .save_mailbox_state(&a.id, "Old", Some(&state(42, 3, 2, "F1")))?;
+    b.store
+        .save_mailbox_state(&a.id, "Stale", Some(&state(7, 2, 1, "F2")))?;
+    b.store
+        .save_mailbox_state(&a.id, "Kept", Some(&state(5, 1, 0, "")))?;
+    for twin in ["Twin1", "Twin2"] {
+        b.store
+            .save_mailbox_state(&a.id, twin, Some(&state(9, 1, 0, "F4")))?;
+    }
+    // A favorite and a cleanup rule on the folder.
+    let old = Mailbox::Remote("Old".into());
+    let mut org = crate::manage::organize::Organizing::load(&b.store);
+    assert!(org.toggle_favorite(&a.id, &old));
+    org.save(&b.store);
+    let mut rules = crate::manage::backend::retention::RetentionSettings::load(&b.store);
+    rules
+        .policies
+        .push(crate::manage::backend::retention::Policy {
+            account: a.id.clone(),
+            mailbox: old.clone(),
+            older_than_days: Some(30),
+            ..Default::default()
+        });
+    rules.save(&b.store)?;
+    b.sync(&a, Folder::Inbox, 50)?;
+    let new = Mailbox::Remote("New".into());
+    let org = crate::manage::organize::Organizing::load(&b.store);
+    let rules = crate::manage::backend::retention::RetentionSettings::load(&b.store);
+    let moved = format!("{}:New:42:1", a.id);
+    if refuse_mailboxid {
+        // Without MAILBOXID in the listing, nothing moves until "New" is
+        // first checked (see the SELECT test above).
+        assert!(b.store.message(&mail("Old", 42, 1).id)?.is_some());
+        assert!(b.store.message(&moved)?.is_none());
+        assert!(b.store.mailbox_state(&a.id, "Old")?.is_some());
+        assert_eq!(
+            b.store.mailbox_state(&a.id, "Kept")?.unwrap().mailbox_id,
+            ""
+        );
+        assert!(org.is_favorite(&a.id, &old));
+        assert_eq!(rules.policies[0].mailbox, old);
+        assert!(b.take_renamed_elsewhere(&a.id).is_empty());
+    } else {
+        // The favorite and the rule follow it, and the window is told.
+        assert!(org.is_favorite(&a.id, &new) && !org.is_favorite(&a.id, &old));
+        assert_eq!(rules.policies[0].mailbox, new);
+        assert_eq!(
+            b.take_renamed_elsewhere(&a.id),
+            [("Old".to_owned(), "New".to_owned())]
+        );
+        assert!(b.take_renamed_elsewhere(&a.id).is_empty(), "told once");
+        assert!(
+            b.store.message(&moved)?.is_some(),
+            "the cache follows the rename"
+        );
+        assert!(b.store.message(&format!("{}:New:42:2", a.id))?.is_some());
+        assert!(b.store.raw(&moved)?.is_some(), "its source too");
+        assert!(b.store.message(&mail("Old", 42, 1).id)?.is_none());
+        assert!(b.store.mailbox_state(&a.id, "Old")?.is_none());
+        assert_eq!(
+            b.store.mailbox_state(&a.id, "New")?,
+            Some(state(42, 3, 2, "F1"))
+        );
+        // Another generation under the same id isn't the same folder.
+        assert!(b.store.message(&mail("Stale", 7, 1).id)?.is_some());
+        assert!(b.store.mailbox_state(&a.id, "Stale")?.is_some());
+        assert!(b.store.mailbox_state(&a.id, "Moved")?.is_none());
+        // An id two cached folders share says nothing.
+        assert!(b.store.mailbox_state(&a.id, "Twin1")?.is_some());
+        assert!(b.store.mailbox_state(&a.id, "Twin2")?.is_some());
+        assert!(b.store.mailbox_state(&a.id, "Twin")?.is_none());
+        // A folder saved without its id gets the listing's.
+        assert_eq!(
+            b.store.mailbox_state(&a.id, "Kept")?,
+            Some(state(5, 1, 0, "F3"))
+        );
+    }
+    b.disconnect(&a.id);
+    let commands = server.join().unwrap();
+    let lists: Vec<&String> = commands
+        .iter()
+        .filter(|c| c.to_ascii_uppercase().starts_with("LIST"))
+        .collect();
+    assert_eq!(
+        lists[0],
+        "LIST \"\" \"*\" RETURN (STATUS (UIDVALIDITY UIDNEXT MESSAGES MAILBOXID))"
+    );
+    if refuse_mailboxid {
+        assert_eq!(
+            lists[1],
+            "LIST \"\" \"*\" RETURN (STATUS (UIDVALIDITY UIDNEXT MESSAGES))"
+        );
+    }
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

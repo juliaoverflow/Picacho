@@ -34,7 +34,7 @@ pub const PREFERENCE: &str = "inbox-control";
 /// entry; asked for the address itself, then `@domain` for its
 /// domain and each domain it is under. A few lookups, rather than going
 /// through every entry (and making a string for each) per message.
-fn listed(address: &str, has: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn listed(address: &str, has: impl Fn(&str) -> bool) -> bool {
     if address.is_empty() {
         return false;
     }

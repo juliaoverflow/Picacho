@@ -221,3 +221,90 @@ fn contacts_list_each_address_book_alone_and_new_ones_choose_theirs(cx: &mut Tes
     assert!(cx.debug_bounds("contact-book").is_some());
     assert!(cx.debug_bounds("contact-book-0").is_none());
 }
+
+#[gpui::test]
+fn a_reminder_tapped_opens_its_event_on_its_day_and_a_task_in_tasks(cx: &mut TestAppContext) {
+    use crate::display::notify::{Reminded, Target};
+    let store = several();
+    let tomorrow = chrono::Utc::now().timestamp() + 86_400;
+    store
+        .set_preference(
+            "calendar_tasks",
+            &serde_json::to_string(&[Stored {
+                event: Event {
+                    uid: "Taxes".into(),
+                    summary: "Taxes".into(),
+                    start: tomorrow,
+                    end: tomorrow,
+                    task: true,
+                    utc: true,
+                    ..Default::default()
+                },
+                calendar: HOME.into(),
+                href: format!("{HOME}Taxes.ics"),
+                ..Default::default()
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+    let (view, cx) = open(store, cx);
+    let tapped = |reminded: Reminded| Target {
+        account: String::new(),
+        mailbox: Folder::Inbox.into(),
+        message: None,
+        messages: Vec::new(),
+        action: Some(reminded.action()),
+    };
+    let day = chrono::DateTime::from_timestamp(tomorrow, 0)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .date_naive();
+    // Over Settings, as a tap may find the window.
+    view.update(cx, |this, _| this.modal = Some(Modal::Settings));
+    let event = tapped(Reminded::Event {
+        uid: "Standup".into(),
+        day,
+        occurrence: None,
+    });
+    view.update_in(cx, |this, w, cx| this.open_notified(event, w, cx));
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.modal.is_none());
+        assert_eq!(this.app_view, Some(AppView::Calendar));
+        assert_eq!(this.cal.view, super::calendar_views::CalendarView::Day);
+        assert_eq!(this.cal.anchor, day);
+        assert_eq!(this.event_editing.as_deref(), Some("Standup"));
+        assert_eq!(this.item_editors.event_calendar, WORK);
+    });
+    act(&view, Action::CancelEventEdit, cx);
+    // An event since deleted: its day, nothing open.
+    let gone = tapped(Reminded::Event {
+        uid: "Gone".into(),
+        day,
+        occurrence: None,
+    });
+    view.update_in(cx, |this, w, cx| this.open_notified(gone, w, cx));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.cal.anchor, day);
+        assert_eq!(this.event_editing, None);
+    });
+    // A task's: Tasks, the task open.
+    let task = tapped(Reminded::Task {
+        uid: "Taxes".into(),
+    });
+    view.update_in(cx, |this, w, cx| this.open_notified(task, w, cx));
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.app_view, Some(AppView::Tasks));
+        assert_eq!(this.task_editing.as_deref(), Some("Taxes"));
+    });
+    // A target naming no account and no reminder opens nothing.
+    let nothing = Target {
+        action: Some("event:not-a-day||Standup".into()),
+        ..tapped(Reminded::Task { uid: "x".into() })
+    };
+    view.update_in(cx, |this, w, cx| this.open_notified(nothing, w, cx));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.app_view, Some(AppView::Tasks))
+    });
+}

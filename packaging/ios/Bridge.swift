@@ -63,16 +63,35 @@ func picachoOnMain<R: Sendable>(_ body: @MainActor () -> R) -> R {
     return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
 }
 
-/// The view controller in front, to present a sheet over.
+/// The view controller in front, to present a sheet over: the mail
+/// window's while its scene is on screen (sign-in happens there; an iPad
+/// shows several of Picacho's windows), else the key window's in a scene in
+/// front.
 @MainActor
 func picachoTopController() -> UIViewController? {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    let windows = scenes.flatMap(\.windows)
-    var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
+    var top: UIViewController?
+    if let main = picacho_ios_presenting_controller() {
+        top = Unmanaged<UIViewController>.fromOpaque(main).takeUnretainedValue()
+    } else {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .sorted { rank($0.activationState) < rank($1.activationState) }
+        let windows = scenes.flatMap(\.windows)
+        top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
+    }
     while let presented = top?.presentedViewController, !presented.isBeingDismissed {
         top = presented
     }
     return top
+}
+
+/// Scenes in front first, then on screen, then the rest.
+private func rank(_ state: UIScene.ActivationState) -> Int {
+    switch state {
+    case .foregroundActive: return 0
+    case .foregroundInactive: return 1
+    default: return 2
+    }
 }
 
 /// The App Group container Picacho shares with its extensions:

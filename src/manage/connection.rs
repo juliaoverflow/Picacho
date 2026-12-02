@@ -501,6 +501,12 @@ impl Connection {
         self.extensions = Some(e);
         Ok(e)
     }
+    /// Keeps `rights` (MYRIGHTS, just asked) as this sign-in's in
+    /// `mailbox`, for `require_rights`.
+    pub(super) fn note_rights(&mut self, mailbox: &str, rights: Option<String>) {
+        self.rights
+            .insert(mailbox.to_owned(), (rights, Instant::now()));
+    }
     /// Forgets what was learned of the session (capabilities, folders,
     /// rights, the selected mailbox), after signing in again on it.
     pub(super) fn forget_session_state(&mut self) {
@@ -541,6 +547,7 @@ impl Connection {
                 special_use: ext.special_use,
                 list_status: ext.list_status,
                 condstore: ext.condstore,
+                objectid: ext.objectid,
                 subscribed_only: self.subscribed_only,
             };
             let others = self
@@ -838,6 +845,10 @@ impl Backend {
             connection.names = None;
         }
         let result = work(&mut connection);
+        // Whether the server shares mailboxes, for the window to offer it.
+        if let Some(ext) = connection.extensions {
+            self.note_acl_offer(a, ext.acl);
+        }
         // The server's [ALERT]s are shown to the person (RFC 3501 §7.1).
         let alerts = std::mem::take(&mut connection.alerts);
         if !alerts.is_empty()
@@ -1158,19 +1169,20 @@ fn status_size(heard: &[u8]) -> Option<u64> {
     })
 }
 
-/// The URL in a GENURLAUTH reply: `* GENURLAUTH "imap://…:internal:…"`.
+/// The URL in a GENURLAUTH reply: `* GENURLAUTH "imap://…:internal:…"`,
+/// a quoted string or a literal (RFC 4467 §7; RFC 9051 §4.3).
 fn authorized_url(heard: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(heard);
-    let line = text
-        .lines()
-        .find(|l| l.to_ascii_uppercase().starts_with("* GENURLAUTH "))?;
-    let rest = line["* GENURLAUTH ".len()..].trim();
-    let url = rest
-        .strip_prefix('"')
-        .and_then(|r| r.strip_suffix('"'))
-        .unwrap_or(rest);
-    url.starts_with("imap://")
-        .then(|| url.replace("\\\"", "\"").replace("\\\\", "\\"))
+    use crate::sync::transport::{Token, tokens, untagged_replies};
+    untagged_replies(heard).iter().find_map(|reply| {
+        let rest = reply
+            .get(..11)
+            .filter(|p| p.eq_ignore_ascii_case("GENURLAUTH "))
+            .map(|_| &reply[11..])?;
+        match tokens(rest).into_iter().next() {
+            Some(Token::Text(url)) if url.starts_with("imap://") => Some(url),
+            _ => None,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1195,6 +1207,11 @@ mod url_tests {
             )
         );
         assert_eq!(authorized_url(b"a5 NO no\r\n"), None);
+        assert_eq!(
+            authorized_url(b"* GENURLAUTH {22}\r\nimap://a@b/S;urlauth=x\r\na5 OK done\r\n")
+                .as_deref(),
+            Some("imap://a@b/S;urlauth=x")
+        );
         assert_eq!(
             status_size(b"* STATUS \"Sent Items\" (SIZE 44827)\r\na3 OK\r\n"),
             Some(44827)

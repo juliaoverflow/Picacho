@@ -956,3 +956,326 @@ fn long_receipt_pages_build_only_what_shows(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("summary-receipt-239").is_some());
 }
+
+/// Opens `id`'s Summary in a window `width` wide.
+fn open_overview(view: &Entity<MailApp>, id: &str, width: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(width), px(1400.)));
+    act(view, Action::OpenSummary(id.into()), cx);
+    frame(cx);
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    frame(cx);
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} was not drawn"))
+        .center();
+    cx.simulate_click(at, Modifiers::none());
+}
+
+/// The briefing's text, and each link's text and where it leads.
+fn brief(view: &Entity<MailApp>, cx: &mut VisualTestContext) -> (String, Vec<(String, Action)>) {
+    view.read_with(cx, |this, _| {
+        let b = this.overview_brief();
+        let links = b
+            .links
+            .iter()
+            .map(|(r, a, _)| (b.text[r.clone()].to_owned(), a.clone()))
+            .collect();
+        (b.text, links)
+    })
+}
+
+fn link_to(links: &[(String, Action)], text: &str) -> Action {
+    links
+        .iter()
+        .find(|(t, _)| t == text)
+        .unwrap_or_else(|| {
+            panic!(
+                "no link {text:?} in {:?}",
+                links.iter().map(|l| &l.0).collect::<Vec<_>>()
+            )
+        })
+        .1
+        .clone()
+}
+
+#[gpui::test]
+fn the_briefing_says_whats_there_and_each_fact_leads_where_its_found(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    let first = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    let now = chrono::Utc::now().timestamp();
+    let mut receipt = shipping(&first, "receipt", now - 60, "Order total: $54.20", None);
+    receipt.subject = "Your receipt from Corner Café".into();
+    store.save_messages(&[receipt]).unwrap();
+    view.update(cx, |this, _| {
+        this.follow_ups.insert(
+            first.clone(),
+            vec![crate::manage::backend::FollowUp {
+                message_id: "<late@x>".into(),
+                subject: "Budget".into(),
+                to: "alex@example.com".into(),
+                sent: now - 3 * 86_400,
+                due: now - 60,
+                reminded: true,
+                changed: 0,
+            }],
+        );
+    });
+    open_overview(&view, &first, 1500., cx);
+    for selector in [
+        "overview-greeting",
+        "summary-account",
+        "overview-brief",
+        "overview-activity",
+        "summary-packages-widget",
+        "summary-receipts-widget",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    let unread = view.read_with(cx, |this, _| {
+        let inbox = Mailbox::from(Folder::Inbox).key();
+        this.unread
+            .get(&(first.clone(), inbox))
+            .copied()
+            .unwrap_or(0)
+    });
+    assert!(unread > 0, "the demo mail is unread");
+    let (text, links) = brief(&view, cx);
+    // Prose, each fact once, and what there's nothing to say about left out.
+    assert!(
+        text.starts_with(&format!(
+            "{unread} unread messages are waiting in your inbox."
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("You're waiting on a reply, and it's overdue."),
+        "{text}"
+    );
+    assert!(
+        text.contains("You've spent $54.20 this month, on one receipt."),
+        "{text}"
+    );
+    for absent in ["package", "snoozed", "Next up", "digest"] {
+        assert!(!text.contains(absent), "{absent} in {text}");
+    }
+    // The overdue one stands out.
+    view.read_with(cx, |this, _| {
+        let b = this.overview_brief();
+        let late: Vec<&str> = b
+            .links
+            .iter()
+            .filter(|(_, _, tone)| *tone == super::overview::Tone::Late)
+            .map(|(r, _, _)| &b.text[r.clone()])
+            .collect();
+        assert_eq!(late, ["it's overdue"]);
+    });
+    // Each fact opens where it's found.
+    act(&view, link_to(&links, "$54.20"), cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.summary_open && this.summary_receipts)
+    });
+    act(&view, Action::SummaryReceipts(false), cx);
+    act(&view, link_to(&links, "a reply"), cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.waiting_open && !this.summary_open)
+    });
+    open_overview(&view, &first, 1500., cx);
+    act(
+        &view,
+        link_to(&links, &format!("{unread} unread messages")),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert!(!this.summary_open && !this.waiting_open);
+        assert_eq!(this.account.as_deref(), Some(first.as_str()));
+        assert_eq!(this.folder, Folder::Inbox);
+    });
+    // Nothing left to tell of: one quiet sentence.
+    view.update(cx, |this, _| {
+        this.follow_ups.clear();
+        this.unread.clear();
+        this.receipts.clear();
+    });
+    open_overview(&view, &first, 1500., cx);
+    view.update(cx, |this, _| {
+        this.unread.clear();
+        this.receipts.clear();
+    });
+    let (text, links) = brief(&view, cx);
+    assert_eq!(
+        text,
+        "You're all caught up. Nothing is waiting on you today."
+    );
+    assert!(links.is_empty());
+}
+
+#[gpui::test]
+fn follow_ups_and_snoozed_mail_show_in_the_overview(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let first = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    let now = chrono::Utc::now().timestamp();
+    view.update(cx, |this, _| {
+        let follow = |id: &str, due: i64| crate::manage::backend::FollowUp {
+            message_id: format!("<{id}@x>"),
+            subject: format!("About {id}"),
+            to: "Alex Morgan <alex@example.com>".into(),
+            sent: now - 3 * 86_400,
+            due,
+            reminded: false,
+            changed: 0,
+        };
+        this.follow_ups.insert(
+            first.clone(),
+            vec![follow("late", now - 60), follow("soon", now + 86_400)],
+        );
+        let snoozed: Vec<crate::manage::backend::Snoozed> =
+            serde_json::from_value(serde_json::json!([
+                {"message_id": "<z@x>", "subject": "Back later", "sender": "Daniel",
+                 "until": now + 3600, "folder": "Picacho/Snoozed"},
+                {"message_id": "<far@x>", "subject": "Much later", "sender": "Daniel",
+                 "until": now + 30 * 86_400, "folder": "Picacho/Snoozed"}
+            ]))
+            .unwrap();
+        this.snoozed.insert(first.clone(), snoozed);
+    });
+    open_overview(&view, &first, 1500., cx);
+    for selector in [
+        "overview-waiting",
+        "overview-waiting-0",
+        "overview-waiting-1",
+        "overview-coming-up",
+        "overview-snoozed-0",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    let (text, _) = brief(&view, cx);
+    assert!(text.contains("A snoozed message comes back at "), "{text}");
+    assert!(
+        text.contains("You're waiting on 2 replies, and one is overdue."),
+        "{text}"
+    );
+    // Coming back within the week only; and no calendar to open.
+    assert!(cx.debug_bounds("overview-snoozed-1").is_none());
+    assert!(cx.debug_bounds("overview-open-calendar").is_none());
+    // A row of Waiting for Replies opens Waiting For.
+    click(cx, "overview-waiting-0");
+    view.read_with(cx, |this, _| assert!(this.waiting_open));
+}
+
+#[gpui::test]
+fn the_overview_shows_the_calendars_next_events_and_the_inboxs_activity(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    let first = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    let now = chrono::Utc::now().timestamp();
+    let calendars = serde_json::json!([{"href": "/cal/w/", "name": "Work", "color": "#3B82F6"},
+                                       {"href": "/cal/h/", "name": "Hidden", "color": "#000000"}]);
+    store
+        .set_preference("calendars", &calendars.to_string())
+        .unwrap();
+    let event = |uid: &str, cal: &str| {
+        serde_json::json!({"calendar": cal, "href": format!("/{uid}"), "etag": "",
+            "event": {"uid": uid, "summary": format!("Event {uid}"), "location": "", "description": "",
+                      "start": now + 3600, "end": now + 7200, "all_day": false, "organizer": null,
+                      "attendees": [], "sequence": 0, "recurrence": "", "cancelled": false, "utc": true}})
+    };
+    store
+        .set_preference(
+            "calendar_events",
+            &serde_json::json!([event("a", "/cal/w/"), event("b", "/cal/h/")]).to_string(),
+        )
+        .unwrap();
+    // The Calendar view hides one calendar: so does the overview.
+    store
+        .set_preference(
+            super::calendar_views::HIDDEN_CALENDARS,
+            &serde_json::json!(["/cal/h/"]).to_string(),
+        )
+        .unwrap();
+    // Inbox mail of today and two days ago, from one sender and another.
+    let mail = |id: &str, age: i64, from: &str| Mail {
+        id: format!("{first}:act-{id}"),
+        account: first.clone(),
+        folder: Folder::Inbox,
+        remote_folder: "INBOX".into(),
+        from: from.into(),
+        sender: from.split('@').next().unwrap_or_default().into(),
+        subject: format!("Hello {id}"),
+        date: now - age,
+        message_id: format!("<act-{id}@x>"),
+        ..Mail::default()
+    };
+    store
+        .save_messages(&[
+            mail("1", 60, "ana@example.com"),
+            mail("2", 120, "ana@example.com"),
+            mail("3", 2 * 86_400, "bo@example.com"),
+        ])
+        .unwrap();
+    open_overview(&view, &first, 1500., cx);
+    for selector in [
+        "overview-coming-up",
+        "overview-event-0",
+        "overview-open-calendar",
+        "overview-activity",
+        "overview-bar-13",
+        "overview-sender-0",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    assert!(cx.debug_bounds("overview-event-1").is_none(), "hidden");
+    let (text, links) = brief(&view, cx);
+    assert!(text.contains("Next up is Event a at "), "{text}");
+    assert!(matches!(
+        links
+            .iter()
+            .find(|(t, _)| t.starts_with("Event a"))
+            .map(|l| &l.1),
+        Some(Action::Calendar(_))
+    ));
+    view.read_with(cx, |this, _| {
+        let a = this.summary_overview.activity.as_ref().unwrap();
+        // The demo mail counts too: at least what was added here.
+        assert!(a.this_week >= 3);
+        assert!(a.days[ACTIVITY_DAYS_FOR_TESTS - 1] >= 2, "today's");
+        assert!(a.senders.iter().any(|(name, n)| name == "ana" && *n == 2));
+    });
+    // An event opens the Calendar.
+    click(cx, "overview-event-0");
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.app_view,
+            Some(super::calendar_views::AppView::Calendar)
+        )
+    });
+}
+
+const ACTIVITY_DAYS_FOR_TESTS: usize = super::overview::ACTIVITY_DAYS;
+
+#[gpui::test]
+fn the_overview_makes_two_columns_where_theres_room(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let first = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    open_overview(&view, &first, 1600., cx);
+    let activity = cx.debug_bounds("overview-activity").unwrap();
+    let receipts = cx.debug_bounds("summary-receipts-widget").unwrap();
+    let packages = cx.debug_bounds("summary-packages-widget").unwrap();
+    let page = cx.debug_bounds("summary-page").unwrap();
+    // Nothing coming up or waited on: the left column takes Activity from
+    // the right's top, and Packages and Receipts stand beside it.
+    assert!(packages.left() > activity.left() + px(300.), "{packages:?}");
+    assert!(activity.left() < page.left() + px(100.), "{activity:?}");
+    assert_eq!(receipts.left(), packages.left());
+    assert_eq!(packages.top(), activity.top());
+    // Narrow, one column, every widget at its left.
+    open_overview(&view, &first, 820., cx);
+    let activity = cx.debug_bounds("overview-activity").unwrap();
+    let brief = cx.debug_bounds("overview-brief").unwrap();
+    assert_eq!(activity.left(), brief.left());
+    for s in ["overview-brief", "summary-receipts-widget"] {
+        let b = cx.debug_bounds(s).unwrap();
+        let page = cx.debug_bounds("summary-page").unwrap();
+        assert!(b.right() <= page.right(), "{s} {b:?} in {page:?}");
+    }
+}

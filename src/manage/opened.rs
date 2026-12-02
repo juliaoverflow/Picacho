@@ -125,10 +125,10 @@ impl Backend {
         Ok(path)
     }
 
-    /// Writes `m`'s attachment `part` to the file `path`. One of a message
-    /// too large to keep, from an IMAP server, goes to the file as it
-    /// downloads and is never held whole in memory; others as `attachment`
-    /// gives them. A file left half-written by a failure is removed.
+    /// Writes `m`'s attachment `part` to the file `path`. One downloading
+    /// apart from its message from an IMAP or JMAP server or Microsoft
+    /// Graph goes to the file as it downloads and is never held whole in
+    /// memory; others as `attachment` gives them. A file left half-written by a failure is removed.
     pub fn attachment_to(
         &self,
         a: &Account,
@@ -156,6 +156,10 @@ impl Backend {
                 let attachment = attachment.clone();
                 if a.provider == Provider::Jmap {
                     return self.jmap_attachment_into(a, &attachment, &mut out);
+                }
+                // Gmail's API, Graph and EWS, by the id each gave it.
+                if a.native_api() || a.ews() {
+                    return self.api_attachment_into(a, m, &attachment, &mut out);
                 }
                 return self.with_imap(a, |c| {
                     c.select_for(m)?;

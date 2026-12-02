@@ -1,0 +1,28 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Checked for new mail: nothing new." : {
+      "comment" : "A quiet note in Notification Center when an instant notification brought no new mail (builds that can't drop it)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se buscó correo nuevo: no hay nada nuevo."
+          }
+        }
+      }
+    },
+    "Picacho" : {
+      "comment" : "The app's name, as the title of that note",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

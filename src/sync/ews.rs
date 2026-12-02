@@ -19,12 +19,15 @@
 //! These helpers only talk to the server; Manage keeps the result
 //! (`manage/ews.rs`).
 use crate::manage::status::AccessFailure;
+use crate::sync::apart::Parts;
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use roxmltree::Node;
 use std::time::Duration;
 
 pub mod ntlm;
+pub mod share;
+pub mod tasks;
 
 const SOAP: &str = "http://schemas.xmlsoap.org/soap/envelope/";
 const TYPES: &str = "http://schemas.microsoft.com/exchange/services/2006/types";
@@ -37,6 +40,12 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 const MOST: u64 = 160 * 1024 * 1024;
 /// Items asked about in one request.
 const BATCH: usize = 100;
+/// Items read with their text in one request: the answer, held whole
+/// while it is read, has all of it.
+const PARTS_BATCH: usize = 20;
+/// The largest message read whole (`MimeContent`): it comes base64 in
+/// XML, and no answer is read past `MOST`.
+pub const WHOLE_MOST: usize = (MOST as usize) / 4 * 3 - 64 * 1024;
 /// What the message list shows of a message.
 const ITEM_PROPERTIES: &str = r#"<t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="message:From"/><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURI FieldURI="message:IsRead"/><t:FieldURI FieldURI="item:Size"/><t:FieldURI FieldURI="item:HasAttachments"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="item:DisplayTo"/><t:FieldURI FieldURI="item:DisplayCc"/><t:FieldURI FieldURI="item:ParentFolderId"/><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="item:Importance"/><t:FieldURI FieldURI="item:ConversationId"/><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x1081" PropertyType="Integer"/>"#;
 
@@ -524,7 +533,7 @@ pub struct Session {
     /// The kind of item (`Message`, `MeetingRequest`, `CalendarItem`…) each
     /// id was last seen as: changes name it, as Exchange's schema wants.
     kinds: std::sync::Mutex<std::collections::HashMap<String, String>>,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 }
 
 /// The binding data of the server's TLS channel, where it is known.
@@ -533,11 +542,11 @@ type Binding = std::sync::Mutex<Option<Vec<u8>>>;
 /// The HTTP client for a server: one kept connection (NTLM and Negotiate
 /// authenticate a connection), no redirects, the server's certificate
 /// kept with each answer (for channel binding).
-fn client(tls: native_tls::TlsConnector) -> Result<reqwest::blocking::Client> {
+fn client(tls: crate::sync::trust::Tls) -> Result<reqwest::blocking::Client> {
     client_timing(tls, REQUEST_TIMEOUT)
 }
 fn client_timing(
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     timeout: Duration,
 ) -> Result<reqwest::blocking::Client> {
     Ok(crate::sync::trust::http_client(tls)
@@ -849,7 +858,7 @@ fn send(
 }
 
 impl Session {
-    pub fn open(url: &str, email: &str, auth: Auth, tls: native_tls::TlsConnector) -> Result<Self> {
+    pub fn open(url: &str, email: &str, auth: Auth, tls: crate::sync::trust::Tls) -> Result<Self> {
         Ok(Self {
             http: client(tls.clone())?,
             url: url.to_owned(),
@@ -1206,6 +1215,57 @@ impl Session {
             }
         }
         Ok(out)
+    }
+    /// The text or HTML of each of `ids` that is still there, and the
+    /// files it carries, without their contents (`item:Body` and
+    /// `item:Attachments`): (id, parts).
+    pub fn parts_of(&self, ids: &[String]) -> Result<Vec<(String, Parts)>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(PARTS_BATCH) {
+            let answer = self.call(
+                &format!(r#"<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:BodyType>HTML</t:BodyType><t:AdditionalProperties><t:FieldURI FieldURI="item:Body"/><t:FieldURI FieldURI="item:Attachments"/></t:AdditionalProperties></m:ItemShape><m:ItemIds>{}</m:ItemIds></m:GetItem>"#, item_ids(chunk)),
+                &["ErrorItemNotFound", "ErrorInvalidIdMalformed"],
+            )?;
+            let doc = roxmltree::Document::parse(&answer)?;
+            for items in doc.descendants().filter(|n| named(*n, "Items")) {
+                for item in items.children().filter(|n| n.is_element()) {
+                    let id = ItemId::of(item).id;
+                    if id.is_empty() || !chunk.contains(&id) {
+                        continue;
+                    }
+                    out.push((id, item_parts(item)));
+                }
+            }
+        }
+        Ok(out)
+    }
+    /// One item's `parts_of`.
+    pub fn parts(&self, id: &str) -> Result<Parts> {
+        self.parts_of(&[id.to_owned()])?
+            .into_iter()
+            .next()
+            .map(|(_, p)| p)
+            .ok_or_else(|| anyhow::Error::new(crate::sync::rest::NotFound))
+    }
+    /// One file an item carries, by its attachment id (`parts_of`): a
+    /// file's bytes, or an attached item's MIME.
+    pub fn attachment(&self, id: &str) -> Result<Vec<u8>> {
+        let answer = self.call(
+            &format!(r#"<m:GetAttachment><m:AttachmentShape><t:IncludeMimeContent>true</t:IncludeMimeContent></m:AttachmentShape><m:AttachmentIds><t:AttachmentId Id="{}"/></m:AttachmentIds></m:GetAttachment>"#, esc(id)),
+            &[],
+        )?;
+        let doc = roxmltree::Document::parse(&answer)?;
+        let attachments = find(doc.root(), "Attachments").ok_or(crate::sync::rest::NotFound)?;
+        let first = attachments
+            .children()
+            .find(|n| n.is_element())
+            .ok_or(crate::sync::rest::NotFound)?;
+        let content = if named(first, "FileAttachment") {
+            child(first, "Content")
+        } else {
+            find(first, "MimeContent")
+        };
+        unb64(content.and_then(|c| c.text()).unwrap_or_default())
     }
     /// Notes the kind each item in `items` (an answer's `t:Items`) is.
     fn note_kinds<'a>(&self, items: impl Iterator<Item = Node<'a, 'a>>) {
@@ -2063,6 +2123,64 @@ fn checked(status: u16, answer: String, allow: &[&str]) -> Result<String> {
     Ok(answer)
 }
 
+/// An item's text or HTML and the files it carries, from its `t:Body`
+/// and `t:Attachments` (`parts_of`).
+fn item_parts(item: Node) -> Parts {
+    let mut parts = Parts {
+        complete: true,
+        ..Default::default()
+    };
+    if let Some(body) = child(item, "Body") {
+        let html = body
+            .attribute("BodyType")
+            .is_some_and(|t| t.eq_ignore_ascii_case("HTML"));
+        // Its text, which a parser may give in several pieces.
+        let content: String = body
+            .children()
+            .filter(|c| c.is_text())
+            .filter_map(|c| c.text())
+            .collect();
+        if body.attribute("IsTruncated") == Some("true") {
+            parts.complete = false;
+        }
+        parts.set_text(html, content);
+    }
+    for a in child(item, "Attachments")
+        .into_iter()
+        .flat_map(|a| a.children().filter(|c| c.is_element()))
+    {
+        let id = child(a, "AttachmentId")
+            .and_then(|i| i.attribute("Id"))
+            .unwrap_or_default();
+        let name = text(a, "Name");
+        let size = text(a, "Size").trim().parse::<usize>().unwrap_or_default();
+        if named(a, "ItemAttachment") {
+            // An attached message (or event, or contact): its MIME.
+            let name = if name.contains('.') {
+                name
+            } else {
+                format!("{}.eml", if name.is_empty() { "message" } else { &name })
+            };
+            parts.add_file(id, &name, "message/rfc822", size);
+        } else if named(a, "FileAttachment") {
+            let mime = text(a, "ContentType");
+            let mime = if mime.trim().is_empty() {
+                "application/octet-stream".to_owned()
+            } else {
+                mime
+            };
+            // A note left where an attachment was removed isn't one.
+            if crate::sync::mime::strip::is_removed(&crate::sync::apart::clean_mime(&mime)) {
+                continue;
+            }
+            parts.add_file(id, &name, &mime, size);
+        }
+        // Anything else (a link to a file kept elsewhere) isn't a file of
+        // the message.
+    }
+    parts
+}
+
 fn text_of_any(n: Node, names: &[&str]) -> String {
     names
         .iter()
@@ -2092,7 +2210,7 @@ fn html_to_text(html: &str) -> String {
 pub fn autodiscover(
     email: &str,
     auth: &Auth,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<Option<String>> {
     autodiscover_with(
         email,
@@ -2171,7 +2289,7 @@ enum Found {
 fn autodiscover_with(
     email: &str,
     auth: &Auth,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     places: &Places,
 ) -> Result<Option<String>> {
     let http = client(tls.clone())?;

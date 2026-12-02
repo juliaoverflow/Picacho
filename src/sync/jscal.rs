@@ -7,6 +7,8 @@
 //!
 //! What Picacho doesn't show is kept: an event or card read from the server
 //! keeps its JSON, and a change patches only the properties Picacho edits.
+use crate::sync::caldav::Share;
+use crate::sync::dav::{Access, FoundPrincipal};
 use crate::sync::{carddav::Card, ical, jmap::Session};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
@@ -365,11 +367,55 @@ pub fn collection_limits(caps: &Value, kind: &str) -> CollectionLimits {
     }
 }
 
-/// Who a calendar or address book is shared with, and what each may do
-/// (`shareWith`, RFC 9670 §3): by principal id, the rights given.
-// Backend-only until the UI calls it: sharing a calendar or address book.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn share_with(s: &Session, kind: &str, id: &str, with: &Map<String, Value>) -> Result<()> {
+/// The most people one calendar or address book is shown shared with, and
+/// the most a directory search lists: bounds against a server's answer,
+/// whatever its size.
+const MOST_SHARES: usize = 1_000;
+pub const DIRECTORY_MOST: usize = 50;
+/// The longest text a directory is searched for, in characters.
+const LONGEST_SEARCH: usize = 200;
+/// The longest refusal shown from a server, in characters.
+const LONGEST_REFUSAL: usize = 300;
+
+/// What a server said when it refused a change (`notUpdated`'s
+/// SetError, RFC 8620 §5.3): its description, else its type, kept short.
+fn refusal(e: &Value) -> String {
+    let text = e["description"]
+        .as_str()
+        .filter(|d| !d.trim().is_empty())
+        .or(e["type"].as_str())
+        .unwrap_or(t!("sync-jscal-refused"));
+    let mut out: String = text
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(LONGEST_REFUSAL)
+        .collect();
+    if text.chars().count() > LONGEST_REFUSAL {
+        out.push('…');
+    }
+    out
+}
+
+/// An id a server gave, checked before it's sent back or put in a patch
+/// path: not empty, no longer than RFC 8620 §1.2 allows, and without
+/// control characters.
+fn checked_id(id: &str) -> Result<&str> {
+    ensure!(
+        !id.is_empty() && id.len() <= 255 && !id.chars().any(char::is_control),
+        t!("sync-jscal-not-an-id-the-server-gave")
+    );
+    Ok(id)
+}
+
+/// `key` as one part of a patch's JSON Pointer (RFC 6901 §3): `~` and `/`
+/// escaped.
+fn pointer_part(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// The sign-in's account for what may be shared (calendars, address
+/// books), where the server shares (it has a directory, RFC 9670 §3).
+fn sharing_account(s: &Session, kind: &str) -> Result<String> {
     let account = match kind {
         "Calendar" => s.calendars_account(),
         "AddressBook" => s.contacts_account(),
@@ -377,20 +423,223 @@ pub fn share_with(s: &Session, kind: &str, id: &str, with: &Map<String, Value>) 
     }
     .with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?
     .to_owned();
+    ensure!(
+        s.principals_account().is_some(),
+        t!("sync-jscal-this-jmap-server-doesnt-share")
+    );
+    Ok(account)
+}
+
+/// Changes one calendar or address book (`Foo/set`'s `update`), failing
+/// with what the server said where it refused.
+fn update_collection(
+    s: &Session,
+    kind: &str,
+    account: &str,
+    id: &str,
+    patch: Map<String, Value>,
+) -> Result<()> {
     let v = s.call_one(
         &format!("{kind}/set"),
-        json!({ "accountId": account, "update": { id: { "shareWith": with } } }),
+        json!({ "accountId": account, "update": { id: patch } }),
     )?;
     if let Some(e) = v["notUpdated"].get(id) {
         bail!(t!(
             "sync-jscal-the-server-didnt-share-it",
-            error = e["description"]
-                .as_str()
-                .or(e["type"].as_str())
-                .unwrap_or(t!("sync-jscal-refused"))
+            error = refusal(e)
         ));
     }
     Ok(())
+}
+
+/// Who a calendar or address book is shared with, and what each may do
+/// (`shareWith`, RFC 9670 §3): by principal id, the rights given. Replaces
+/// whom it was shared with before.
+pub fn share_with(s: &Session, kind: &str, id: &str, with: &Map<String, Value>) -> Result<()> {
+    let account = sharing_account(s, kind)?;
+    let mut patch = Map::new();
+    patch.insert("shareWith".into(), Value::Object(with.clone()));
+    update_collection(s, kind, &account, checked_id(id)?, patch)
+}
+
+/// The rights of a calendar (JMAP for Calendars' CalendarRights) and of an
+/// address book (RFC 9610 §2's AddressBookRights) that Picacho's three
+/// kinds of access set; others the server keeps stay as they were.
+const CALENDAR_RIGHTS: [&str; 6] = [
+    "mayReadFreeBusy",
+    "mayReadItems",
+    "mayWriteAll",
+    "mayWriteOwn",
+    "mayUpdatePrivate",
+    "mayRSVP",
+];
+const BOOK_RIGHTS: [&str; 2] = ["mayRead", "mayWrite"];
+
+/// `access` as the rights `shareWith` gives a principal (RFC 9670 §3),
+/// over `kept`, the rights they have now. Rights Picacho doesn't show
+/// (sharing it on, deleting it) are kept where they read and write, and
+/// taken away where they're given less.
+pub fn share_rights(kind: &str, access: Access, kept: Option<&Value>) -> Result<Value> {
+    let (all, given): (&[&str], &[&str]) = match (kind, access) {
+        ("Calendar", Access::FreeBusy) => (&CALENDAR_RIGHTS, &["mayReadFreeBusy"]),
+        ("Calendar", Access::Read) => (
+            &CALENDAR_RIGHTS,
+            &["mayReadFreeBusy", "mayReadItems", "mayUpdatePrivate"],
+        ),
+        ("Calendar", Access::ReadWrite) => (&CALENDAR_RIGHTS, &CALENDAR_RIGHTS),
+        ("AddressBook", Access::Read) => (&BOOK_RIGHTS, &["mayRead"]),
+        ("AddressBook", Access::ReadWrite) => (&BOOK_RIGHTS, &BOOK_RIGHTS),
+        ("AddressBook", Access::FreeBusy) => {
+            bail!(t!("sync-jscal-address-books-have-no-free-busy"))
+        }
+        _ => bail!(t!("sync-jscal-only-calendars-and-address-books-are")),
+    };
+    let mut rights: Map<String, Value> = kept
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| v.is_boolean())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if access != Access::ReadWrite {
+        for v in rights.values_mut() {
+            *v = Value::Bool(false);
+        }
+    }
+    for right in all {
+        rights.insert((*right).to_owned(), Value::Bool(given.contains(right)));
+    }
+    Ok(Value::Object(rights))
+}
+
+/// The access a principal's rights in `shareWith` amount to, if any.
+pub fn access_of(kind: &str, rights: &Value) -> Option<Access> {
+    let has = |k: &str| rights[k].as_bool() == Some(true);
+    match kind {
+        "Calendar" if has("mayWriteAll") => Some(Access::ReadWrite),
+        "Calendar" if has("mayReadItems") => Some(Access::Read),
+        "Calendar" if has("mayReadFreeBusy") => Some(Access::FreeBusy),
+        "AddressBook" if has("mayWrite") => Some(Access::ReadWrite),
+        "AddressBook" if has("mayRead") => Some(Access::Read),
+        _ => None,
+    }
+}
+
+/// A calendar's or address book's `shareWith` as the server has it now:
+/// `None` where it's shared with no one (null).
+fn share_map(
+    s: &Session,
+    kind: &str,
+    account: &str,
+    id: &str,
+) -> Result<Option<Map<String, Value>>> {
+    let v = s.call_one(
+        &format!("{kind}/get"),
+        json!({ "accountId": account, "ids": [id], "properties": ["id", "shareWith"] }),
+    )?;
+    let found = v["list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["id"] == id)
+        .with_context(|| t!("sync-jscal-the-server-no-longer-has-it"))?;
+    Ok(found["shareWith"].as_object().cloned())
+}
+
+/// Who a calendar or address book (`kind`, `id`) is shared with, with their
+/// names and addresses where the directory gives them, by name. The
+/// sign-in itself, and rights that give nothing Picacho shows, aren't
+/// listed.
+pub fn shares(s: &Session, kind: &str, id: &str) -> Result<Vec<Share>> {
+    let account = sharing_account(s, kind)?;
+    let with = share_map(s, kind, &account, checked_id(id)?)?.unwrap_or_default();
+    let me = s.current_principal();
+    let entries: Vec<(String, Access)> = with
+        .iter()
+        .filter(|(p, _)| Some(p.as_str()) != me && checked_id(p).is_ok())
+        .filter_map(|(p, rights)| Some((p.clone(), access_of(kind, rights)?)))
+        .take(MOST_SHARES)
+        .collect();
+    let ids: Vec<String> = entries.iter().map(|(p, _)| p.clone()).collect();
+    // Named where the directory says; by id alone where it can't.
+    let named: std::collections::HashMap<String, Principal> = if ids.is_empty() {
+        Default::default()
+    } else {
+        principals(s, Some(&ids), Some(NAMING))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (p.id.clone(), p))
+            .collect()
+    };
+    let mut out: Vec<Share> = entries
+        .into_iter()
+        .map(|(principal, access)| {
+            let p = named.get(&principal);
+            Share {
+                name: p.map(|p| p.name.clone()).unwrap_or_default(),
+                addresses: p
+                    .map(|p| p.email.clone())
+                    .filter(|e| !e.is_empty())
+                    .into_iter()
+                    .collect(),
+                principal,
+                access,
+            }
+        })
+        .collect();
+    out.sort_by_cached_key(|s| {
+        let shown = if s.name.is_empty() {
+            s.addresses.first().unwrap_or(&s.principal)
+        } else {
+            &s.name
+        };
+        (shown.to_lowercase(), s.principal.clone())
+    });
+    Ok(out)
+}
+
+/// Shares a calendar or address book (`kind`, `id`) with `principal`, with
+/// `access`; `None` stops sharing it with them. Only their entry changes
+/// (a patch of `shareWith/<id>`, RFC 8620 §5.3), so others' sharing,
+/// changed meanwhile elsewhere, stays.
+pub fn share_one(
+    s: &Session,
+    kind: &str,
+    id: &str,
+    principal: &str,
+    access: Option<Access>,
+) -> Result<()> {
+    let account = sharing_account(s, kind)?;
+    let (id, principal) = (checked_id(id)?, checked_id(principal)?);
+    ensure!(
+        s.current_principal() != Some(principal),
+        t!("sync-jscal-its-yours-already")
+    );
+    let mut patch = Map::new();
+    match (share_map(s, kind, &account, id)?, access) {
+        // Shared with no one: a patch inside shareWith would be refused
+        // (RFC 8620 §5.3: its parts must be there), so the whole of it.
+        (None, None) => return Ok(()),
+        (None, Some(a)) => {
+            let mut with = Map::new();
+            with.insert(principal.to_owned(), share_rights(kind, a, None)?);
+            return share_with(s, kind, id, &with);
+        }
+        (Some(with), None) if !with.contains_key(principal) => return Ok(()),
+        (Some(_), None) => {
+            patch.insert(
+                format!("shareWith/{}", pointer_part(principal)),
+                Value::Null,
+            );
+        }
+        (Some(with), Some(a)) => {
+            patch.insert(
+                format!("shareWith/{}", pointer_part(principal)),
+                share_rights(kind, a, with.get(principal))?,
+            );
+        }
+    }
+    update_collection(s, kind, &account, id, patch)
 }
 
 /// A principal in the server's directory (RFC 9670 §2).
@@ -404,35 +653,198 @@ pub struct Principal {
     /// The accounts it has that the sign-in may reach, by id.
     pub accounts: Vec<String>,
 }
-/// Principals by id (Principal/get, RFC 9670 §2.1), or all (`None`).
-// Backend-only until the UI calls it: the directory of people.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn principals(s: &Session, ids: Option<&[String]>) -> Result<Vec<Principal>> {
+impl Principal {
+    /// Whether it can be shared with: a person or a group (or another kind
+    /// the server names), not a room or a resource.
+    pub fn shareable(&self) -> bool {
+        !matches!(self.kind.as_str(), "resource" | "location")
+    }
+}
+/// What a principal is named by, asked for where its accounts aren't
+/// needed (their capabilities can be large).
+const NAMING: &[&str] = &["id", "type", "name", "email"];
+
+/// A directory's address, where it is one: an address, without spaces or
+/// control characters, no longer than SMTP allows.
+fn address_of(v: &Value) -> String {
+    v.as_str()
+        .map(str::trim)
+        .filter(|e| {
+            e.len() <= 254
+                && e.split_once('@')
+                    .is_some_and(|(local, host)| !local.is_empty() && !host.is_empty())
+                && !e.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
+        .unwrap_or_default()
+        .to_owned()
+}
+fn principal_of(p: &Value) -> Option<Principal> {
+    let id = p["id"].as_str().filter(|id| checked_id(id).is_ok())?;
+    Some(Principal {
+        id: id.to_owned(),
+        kind: p["type"].as_str().unwrap_or("individual").to_owned(),
+        name: p["name"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(256)
+            .collect(),
+        email: address_of(&p["email"]),
+        accounts: p["accounts"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, _)| k.clone())
+            .collect(),
+    })
+}
+/// Principals by id (Principal/get, RFC 9670 §2.1), in pieces the server
+/// takes, or all (`None`); with only `properties` where given.
+pub fn principals(
+    s: &Session,
+    ids: Option<&[String]>,
+    properties: Option<&[&str]>,
+) -> Result<Vec<Principal>> {
     let account = s
         .principals_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-directory"))?
         .to_owned();
-    let v = s.call_one("Principal/get", json!({ "accountId": account, "ids": ids }))?;
-    Ok(v["list"]
-        .as_array()
+    let get = |ids: Option<&[String]>| -> Result<Vec<Principal>> {
+        let v = s.call_one(
+            "Principal/get",
+            json!({ "accountId": account, "ids": ids, "properties": properties }),
+        )?;
+        Ok(v["list"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(principal_of)
+            .collect())
+    };
+    match ids {
+        None => get(None),
+        Some(ids) => {
+            let mut out = Vec::with_capacity(ids.len());
+            for chunk in ids.chunks(s.max_get()) {
+                out.extend(get(Some(chunk))?);
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// People in the server's directory whose name or address has `text`
+/// (Principal/query's `text` filter, RFC 9670 §2.3), at most `most`, in
+/// the server's order; the sign-in itself isn't one. A server that can't
+/// search its directory has it read whole and searched here.
+pub fn find_principals(s: &Session, text: &str, most: usize) -> Result<Vec<Principal>> {
+    let text: String = text.trim().chars().take(LONGEST_SEARCH).collect();
+    ensure!(
+        !text.is_empty(),
+        t!("sync-caldav-share-type-a-name-or-address")
+    );
+    let account = s
+        .principals_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-directory"))?
+        .to_owned();
+    let most = most.clamp(1, DIRECTORY_MOST * 4);
+    let me = s.current_principal().map(str::to_owned);
+    let queried = match s.call_one(
+        "Principal/query",
+        // One more than wanted: the sign-in may be among them.
+        json!({ "accountId": account, "filter": { "text": text }, "limit": most + 1 }),
+    ) {
+        Ok(v) => Some(
+            v["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| i.as_str().filter(|i| checked_id(i).is_ok()))
+                .filter(|i| me.as_deref() != Some(*i))
+                .take(most)
+                .map(str::to_owned)
+                .collect::<Vec<String>>(),
+        ),
+        Err(e)
+            if refused(&e, "unknownMethod")
+                || refused(&e, "unsupportedFilter")
+                || refused(&e, "invalidArguments") =>
+        {
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let mut found = match queried {
+        Some(ids) if ids.is_empty() => Vec::new(),
+        Some(ids) => {
+            let order: std::collections::HashMap<&str, usize> = ids
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (id.as_str(), i))
+                .collect();
+            let mut list: Vec<Principal> = principals(s, Some(&ids), Some(NAMING))?
+                .into_iter()
+                .filter(|p| order.contains_key(p.id.as_str()))
+                .collect();
+            list.sort_by_key(|p| order[p.id.as_str()]);
+            list.dedup_by(|a, b| a.id == b.id);
+            list
+        }
+        None => {
+            let needle = text.to_lowercase();
+            principals(s, None, Some(NAMING))?
+                .into_iter()
+                .filter(|p| {
+                    p.name.to_lowercase().contains(&needle)
+                        || p.email.to_lowercase().contains(&needle)
+                })
+                .collect()
+        }
+    };
+    found.retain(|p| me.as_deref() != Some(p.id.as_str()));
+    found.truncate(most);
+    Ok(found)
+}
+
+/// People to share a calendar or address book with, found in the
+/// directory by `text`: as CalDAV's principals are, their id in `href`.
+pub fn find_people(s: &Session, text: &str) -> Result<Vec<FoundPrincipal>> {
+    Ok(find_principals(s, text, DIRECTORY_MOST)?
         .into_iter()
-        .flatten()
-        .filter_map(|p| {
-            Some(Principal {
-                id: p["id"].as_str()?.to_owned(),
-                kind: p["type"].as_str().unwrap_or("individual").to_owned(),
-                name: p["name"].as_str().unwrap_or_default().to_owned(),
-                email: p["email"].as_str().unwrap_or_default().to_owned(),
-                accounts: p["accounts"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(k, _)| k.clone())
-                    .collect(),
-            })
+        .filter(Principal::shareable)
+        .map(|p| FoundPrincipal {
+            href: p.id,
+            addresses: (!p.email.is_empty())
+                .then_some(p.email)
+                .into_iter()
+                .collect(),
+            name: p.name,
         })
         .collect())
 }
+
+/// Where a card found in a JMAP server's directory says it came from:
+/// kept until contacts are next read, never written back.
+pub const DIRECTORY_HREF: &str = "jmap-directory:";
+
+/// People and groups in the directory with an address, found by `text`,
+/// as cards for the address book (as Microsoft 365's directory is
+/// searched).
+pub fn directory_cards(s: &Session, text: &str, most: usize) -> Result<Vec<Card>> {
+    Ok(find_principals(s, text, most)?
+        .into_iter()
+        .filter(|p| matches!(p.kind.as_str(), "individual" | "group") && !p.email.is_empty())
+        .map(|p| Card {
+            uid: format!("jmap-directory-{}", p.id),
+            href: format!("{DIRECTORY_HREF}{}", p.id),
+            name: p.name,
+            emails: vec![p.email],
+            ..Default::default()
+        })
+        .collect())
+}
+
 /// Changes the sign-in's own principal: its name and description (RFC
 /// 9670 §2.3; the server decides what else may change).
 // Backend-only until the UI calls it: editing one's own directory entry.
@@ -449,10 +861,7 @@ pub fn update_principal(s: &Session, id: &str, patch: &Map<String, Value>) -> Re
     if let Some(e) = v["notUpdated"].get(id) {
         bail!(t!(
             "sync-jscal-the-server-didnt-change-it",
-            error = e["description"]
-                .as_str()
-                .or(e["type"].as_str())
-                .unwrap_or(t!("sync-jscal-refused"))
+            error = refusal(e)
         ));
     }
     Ok(())
@@ -2771,6 +3180,49 @@ pub fn create_task_list(s: &Session, name: &str) -> Result<String> {
         .with_context(|| t!("sync-jscal-no-task-list-id"))?
         .to_owned())
 }
+/// Renames task list `id`.
+pub fn rename_task_list(s: &Session, id: &str, name: &str) -> Result<()> {
+    let account = s
+        .tasks_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let v = s.call_one(
+        "TaskList/set",
+        json!({ "accountId": account, "update": { id: { "name": name } } }),
+    )?;
+    if let Some(e) = v["notUpdated"].get(id) {
+        bail!(t!(
+            "sync-jscal-the-server-didnt-rename-the-task-list",
+            error = e["description"]
+                .as_str()
+                .or(e["type"].as_str())
+                .unwrap_or(t!("sync-jscal-refused"))
+        ));
+    }
+    Ok(())
+}
+/// Deletes task list `id` with its tasks (`onDestroyRemoveTasks`); one
+/// already gone is fine.
+pub fn delete_task_list(s: &Session, id: &str) -> Result<()> {
+    let account = s
+        .tasks_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let v = s.call_one(
+        "TaskList/set",
+        json!({ "accountId": account, "destroy": [id], "onDestroyRemoveTasks": true }),
+    )?;
+    if let Some(e) = v["notDestroyed"].get(id)
+        && e["type"] != "notFound"
+    {
+        bail!(t!(
+            "sync-jscal-the-server-didnt-delete-the-task-list",
+            error = e["description"]
+                .as_str()
+                .or(e["type"].as_str())
+                .unwrap_or(t!("sync-jscal-refused"))
+        ));
+    }
+    Ok(())
+}
 /// A task read from a JMAP server.
 pub struct JmapTask {
     pub id: String,
@@ -3678,6 +4130,68 @@ pub fn ensure_contacts(s: &Session) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_is_given_as_rights_and_read_back() -> Result<()> {
+        for kind in ["Calendar", "AddressBook"] {
+            for access in [Access::FreeBusy, Access::Read, Access::ReadWrite] {
+                if kind == "AddressBook" && access == Access::FreeBusy {
+                    assert!(share_rights(kind, access, None).is_err());
+                    continue;
+                }
+                let rights = share_rights(kind, access, None)?;
+                assert_eq!(access_of(kind, &rights), Some(access), "{kind} {access:?}");
+            }
+        }
+        assert!(share_rights("Mailbox", Access::Read, None).is_err());
+        // Read and write keeps rights not shown; less takes them away.
+        let kept = json!({ "mayShare": true, "mayReadItems": true, "odd": "x" });
+        let more = share_rights("Calendar", Access::ReadWrite, Some(&kept))?;
+        assert_eq!(more["mayShare"], true);
+        assert_eq!(more["mayRSVP"], true);
+        assert!(
+            more.get("odd").is_none(),
+            "only rights, which are true or false"
+        );
+        let less = share_rights("Calendar", Access::FreeBusy, Some(&kept))?;
+        assert_eq!(less["mayShare"], false);
+        assert_eq!(less["mayReadItems"], false);
+        assert_eq!(less["mayReadFreeBusy"], true);
+        // Rights that give nothing shown: no access.
+        assert_eq!(access_of("Calendar", &json!({ "mayRSVP": true })), None);
+        assert_eq!(access_of("AddressBook", &json!({ "mayRead": "yes" })), None);
+        Ok(())
+    }
+
+    #[test]
+    fn ids_refusals_and_directory_entries_are_checked() {
+        assert_eq!(pointer_part("a/b~c"), "a~1b~0c");
+        assert!(checked_id("P1").is_ok());
+        assert!(checked_id("").is_err());
+        assert!(checked_id("a\u{0}b").is_err());
+        assert!(checked_id(&"x".repeat(256)).is_err());
+        assert_eq!(
+            refusal(&json!({ "type": "forbidden", "description": "" })),
+            "forbidden"
+        );
+        let long = refusal(&json!({ "description": "no\n".repeat(500) }));
+        assert!(long.chars().count() <= LONGEST_REFUSAL + 1 && !long.contains('\n'));
+        assert_eq!(address_of(&json!(" bo@example.se ")), "bo@example.se");
+        for bad in [
+            json!("bo"),
+            json!("@x"),
+            json!("a b@c"),
+            json!(7),
+            Value::Null,
+        ] {
+            assert_eq!(address_of(&bad), "", "{bad}");
+        }
+        let p =
+            principal_of(&json!({ "id": "P9", "type": "location", "name": "Room\u{7}" })).unwrap();
+        assert_eq!(p.name, "Room");
+        assert!(!p.shareable());
+        assert!(principal_of(&json!({ "id": "" })).is_none());
+    }
 
     /// A day that isn't ASCII is left out, not cut inside a character.
     #[test]

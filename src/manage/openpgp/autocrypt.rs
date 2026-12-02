@@ -145,8 +145,6 @@ impl Keyring {
     /// allows ("keys from other sources (e.g., a local keyring)"). A key
     /// known only from Autocrypt-Gossip (Autocrypt's, but not the one their
     /// own header gave) is discouraged, as §2.3 does for `gossip_key`.
-    // Backend-only until the UI calls it: see `Backend::autocrypt_recommendation`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn recommend(
         &self,
         recipients: &[(String, Option<Peer>)],
@@ -175,7 +173,6 @@ impl Keyring {
         }
     }
     /// §2.3, "Recommendations for single-recipient messages".
-    #[cfg_attr(not(test), allow(dead_code))]
     fn recommend_one(
         &self,
         email: &str,

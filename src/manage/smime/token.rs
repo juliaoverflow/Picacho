@@ -54,9 +54,32 @@ impl TokenIdentity {
     }
 }
 
+/// How long `suggested_modules` keeps what it found: Settings → Encryption
+/// draws it with every frame, and looking costs a file system call per
+/// candidate, but a module installed meanwhile still shows up soon.
+const SUGGESTED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Where PKCS#11 modules usually are, of those that exist here: OpenSC's
-/// and Yubico's ykcs11.
+/// and Yubico's ykcs11. None on phones and tablets, which load no modules.
 pub fn suggested_modules() -> Vec<String> {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return Vec::new();
+    }
+    type Found = Option<(std::time::Instant, Vec<String>)>;
+    static FOUND: std::sync::Mutex<Found> = std::sync::Mutex::new(None);
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, modules)) = found.as_ref()
+        && at.elapsed() < SUGGESTED_FOR
+    {
+        return modules.clone();
+    }
+    let modules = existing_modules();
+    *found = Some((std::time::Instant::now(), modules.clone()));
+    modules
+}
+
+/// The candidate modules that exist now.
+fn existing_modules() -> Vec<String> {
     let candidates: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/Library/OpenSC/lib/opensc-pkcs11.so",

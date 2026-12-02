@@ -1,0 +1,42 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "PICACHO_PUSH_BODY" : {
+      "comment" : "An instant notification's own text (APNs loc-key), shown only if the Notification Service Extension couldn't check the account in time",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You may have new mail."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que tengas correo nuevo."
+          }
+        }
+      }
+    },
+    "PICACHO_PUSH_TITLE" : {
+      "comment" : "That notification's title (APNs title-loc-key)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

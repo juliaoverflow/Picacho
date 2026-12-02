@@ -23,7 +23,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 /// Where every Envoy Translate model is published, in Picacho's models on
 /// Hugging Face (`local_ai::MODELS_URL`).
-pub const REPO: &str = "envoy-translate";
+pub const REPO: &str = "pinaltech/envoy-translate";
 
 /// The file format's first bytes.
 pub const MAGIC: &[u8; 8] = b"PICAMT01";
@@ -89,7 +89,8 @@ static CATALOG: LazyLock<(Vec<&'static Model>, Vec<Pair>)> = LazyLock::new(|| {
     let catalog: Catalog =
         serde_json::from_str(include_str!("../../../../models/translation/catalog.json"))
             .unwrap_or_default();
-    let local_ok = cfg!(debug_assertions) || std::env::var_os("PICACHO_LOCAL_MODELS").is_some();
+    let local_ok =
+        cfg!(debug_assertions) || crate::sync::app_config::get("PICACHO_LOCAL_MODELS").is_some();
     let packed_here = |l: &Listed| {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("models/translation/out")
@@ -109,6 +110,7 @@ static CATALOG: LazyLock<(Vec<&'static Model>, Vec<Pair>)> = LazyLock::new(|| {
                 features: &["Translate mail"],
                 // Every model is a file in the one repository.
                 repo: REPO,
+                revision: "main",
                 kind: Kind::Translator,
                 file,
                 local: !l.published,

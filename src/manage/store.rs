@@ -18,6 +18,137 @@ const READERS: usize = 3;
 /// another connection, before giving up.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Set in a process whose memory is small (iOS's Notification Service
+/// Extension, a few tens of megabytes in all): one reading connection and
+/// small page caches.
+static CONSTRAINED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Opens stores from now on as for a process with little memory.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn set_constrained() {
+    CONSTRAINED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn constrained() -> bool {
+    CONSTRAINED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What a process does while the store is being written: on iOS, where the
+/// store is in the App Group container it shares with its extension, the
+/// app asks for background time, as iOS ends an app suspended while it
+/// holds a lock on a file there (a write transaction's).
+pub trait WriteActivity: Send + Sync {
+    /// A write began, none being under way.
+    fn begin(&self);
+    /// No write has been under way for a moment.
+    fn end(&self);
+}
+
+static ACTIVITY: std::sync::OnceLock<Box<dyn WriteActivity>> = std::sync::OnceLock::new();
+
+/// Sets what this process does while writing, once.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub fn set_write_activity(activity: Box<dyn WriteActivity>) {
+    let _ = ACTIVITY.set(activity);
+}
+
+/// How many writes are under way, whether `WriteActivity::begin` was told,
+/// and when the last write ended.
+struct Writing {
+    count: usize,
+    begun: bool,
+    idle_since: Option<std::time::Instant>,
+    ender: bool,
+}
+
+static WRITING: Mutex<Writing> = Mutex::new(Writing {
+    count: 0,
+    begun: false,
+    idle_since: None,
+    ender: false,
+});
+static WRITING_IDLE: std::sync::Condvar = std::sync::Condvar::new();
+/// How long after the last write the activity ends: writes come in bursts
+/// (a check's batches), and asking iOS for time for each would be many.
+const ACTIVITY_GRACE: Duration = Duration::from_millis(1500);
+
+/// Held by a write while it runs (`Store::write`, the preference writer).
+struct WriteGuard(bool);
+
+impl WriteGuard {
+    fn new() -> Self {
+        let Some(activity) = ACTIVITY.get() else {
+            return Self(false);
+        };
+        let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        writing.count += 1;
+        writing.idle_since = None;
+        if !writing.begun {
+            writing.begun = true;
+            activity.begin();
+        }
+        Self(true)
+    }
+}
+
+impl Drop for WriteGuard {
+    fn drop(&mut self) {
+        if !self.0 {
+            return;
+        }
+        let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        writing.count = writing.count.saturating_sub(1);
+        if writing.count > 0 {
+            return;
+        }
+        writing.idle_since = Some(std::time::Instant::now());
+        if !writing.ender {
+            // One thread ends the activity once writes have stopped a while.
+            let started = std::thread::Builder::new()
+                .name("picacho-write-activity".into())
+                .spawn(end_write_activity);
+            writing.ender = started.is_ok();
+            if !writing.ender
+                && let Some(activity) = ACTIVITY.get()
+            {
+                writing.begun = false;
+                activity.end();
+            }
+        }
+        WRITING_IDLE.notify_all();
+    }
+}
+
+/// The thread ending the write activity: waits for writes to stop for
+/// `ACTIVITY_GRACE`, ends it, and waits for the next.
+fn end_write_activity() {
+    let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        match writing.idle_since {
+            Some(since) if writing.begun && writing.count == 0 => {
+                let waited = since.elapsed();
+                if waited >= ACTIVITY_GRACE {
+                    writing.begun = false;
+                    writing.idle_since = None;
+                    if let Some(activity) = ACTIVITY.get() {
+                        activity.end();
+                    }
+                } else {
+                    writing = WRITING_IDLE
+                        .wait_timeout(writing, ACTIVITY_GRACE - waited)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                }
+            }
+            _ => {
+                writing = WRITING_IDLE
+                    .wait(writing)
+                    .unwrap_or_else(|e| e.into_inner());
+            }
+        }
+    }
+}
+
 /// The local cache.
 ///
 /// Writes go through one connection, one at a time; reads use a small pool
@@ -55,6 +186,9 @@ pub struct Store {
     /// What `widget_scans` last summarized, with what it summarized: the
     /// accounts' generations, the parcel version and the hour.
     widget_summary: Mutex<Option<WidgetSummary>>,
+    /// The writing connection's `data_version` when last looked at
+    /// (`refresh_after_outside_writes`); -1 before.
+    data_version: std::sync::atomic::AtomicI64,
     /// How many times an account's messages were listed for `parcels` and
     /// `receipts` (`scan_rows`), for tests.
     #[cfg(test)]
@@ -86,12 +220,24 @@ mod store_maildir;
 pub use store_maildir::MaildirStatus;
 #[path = "store_junk.rs"]
 mod store_junk;
-pub use store_junk::{JunkStats, Lesson};
+pub use store_junk::{JunkStats, Lesson, portable_lesson};
+#[path = "store_digests.rs"]
+mod store_digests;
 #[path = "store_local.rs"]
 mod store_local;
+#[path = "store_notes.rs"]
+mod store_notes;
+pub use store_notes::{JournalRow, JournalState, journal_revision};
 #[path = "store_rules.rs"]
 mod store_rules;
+#[path = "store_summaries.rs"]
+mod store_summaries;
+#[path = "store_za.rs"]
+mod store_za;
+pub use store_digests::DigestRow;
 pub use store_local::LocalIndexRow;
+pub use store_summaries::QueuedSummary;
+pub use store_za::ZaRow;
 
 /// Preferences waiting to be written, newest value per key. Reads see them
 /// before they reach the database.
@@ -130,6 +276,8 @@ impl PrefState {
 struct Writer<'a> {
     db: MutexGuard<'a, Connection>,
     store: &'a Store,
+    /// Background time asked for while it writes (iOS).
+    _activity: WriteGuard,
 }
 impl std::ops::Deref for Writer<'_> {
     type Target = Connection;
@@ -182,7 +330,13 @@ fn connect(file: &Path, key: Option<&DatabaseKey>) -> Result<Connection> {
         })
         .context(vault::KeyProblem::Wrong)?;
     }
-    db.busy_timeout(BUSY_TIMEOUT)?;
+    // A process with little time (iOS's extension, about 30 seconds a push)
+    // gives up sooner on a write lock the app holds.
+    db.busy_timeout(if constrained() {
+        Duration::from_secs(5)
+    } else {
+        BUSY_TIMEOUT
+    })?;
     // The write-ahead log is cut back to this after each checkpoint; left
     // alone it stayed as large as it had ever grown (24 MB here).
     db.pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)?;
@@ -194,7 +348,9 @@ fn connect(file: &Path, key: Option<&DatabaseKey>) -> Result<Connection> {
     // encrypted, every page read again past it is decrypted again. More on
     // a computer than a phone; temporary B-trees (sorts, DISTINCT) in
     // memory rather than in files.
-    let cache_kib: i64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    let cache_kib: i64 = if constrained() {
+        512
+    } else if cfg!(any(target_os = "android", target_os = "ios")) {
         4096
     } else {
         16384
@@ -279,6 +435,19 @@ impl Store {
     /// Opens the store in `path`, keeping its database key (when it has
     /// one, or is given one by `set_encrypted`) in `keys`.
     pub fn open_with_keys(path: &Path, keys: Arc<dyn KeyStore>) -> Result<Self> {
+        Self::open_inner(path, keys, false)
+    }
+
+    /// Opens the store in `path` beside the process that owns it (iOS's
+    /// Notification Service Extension beside the app): what an interrupted
+    /// encryption switch left is left to the owner, which may be in the
+    /// middle of one.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub fn open_secondary(path: &Path) -> Result<Self> {
+        Self::open_inner(path, Arc::new(vault::Keychain), true)
+    }
+
+    fn open_inner(path: &Path, keys: Arc<dyn KeyStore>, secondary: bool) -> Result<Self> {
         std::fs::create_dir_all(path)?;
         #[cfg(unix)]
         {
@@ -295,7 +464,9 @@ impl Store {
         let file = path.join(vault::DATABASE_FILE);
         // What a switch cut short by a crash left; the database it was
         // made from is whole.
-        remove_database_files(&path.join(vault::CONVERTING_FILE));
+        if !secondary {
+            remove_database_files(&path.join(vault::CONVERTING_FILE));
+        }
         let key = if vault::is_encrypted(&file)? {
             Some(vault::load_key(path, &*keys)?)
         } else {
@@ -306,7 +477,9 @@ impl Store {
         // that a crash or a failure cut short carries on now, whichever
         // state the database is in. Not a reason not to open: it is tried
         // again on the next opening or switch.
-        if let Err(e) = crate::manage::sealed_files::resume(path, &*keys, key.as_ref()) {
+        if !secondary
+            && let Err(e) = crate::manage::sealed_files::resume(path, &*keys, key.as_ref())
+        {
             eprintln!(
                 "Picacho: draft files haven't all followed the database's encryption yet: {e:#}"
             );
@@ -315,6 +488,7 @@ impl Store {
         // encrypted database (`large.rs` seals them), even ones an older
         // version left.
         if key.is_some()
+            && !secondary
             && let Err(e) = crate::manage::sealed_files::discard_plain_partials(path)
         {
             eprintln!("Picacho: couldn't remove partial downloads: {e}");
@@ -324,6 +498,7 @@ impl Store {
         // `pack_saved_sources`). Takes effect for a new database; an older
         // one is switched by the VACUUM of `compact_on_quit`.
         db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
+        upgrade_unread_index(&db)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, date INTEGER NOT NULL, data TEXT NOT NULL);
@@ -332,7 +507,8 @@ impl Store {
             -- (sidebar counts, on every check and download batch) and mail from
             -- subscriptions. Without them each scanned every message's JSON.
             -- Their conditions must match those queries' WHERE word for word.
-            CREATE INDEX IF NOT EXISTS unread ON messages(account, folder) WHERE json_extract(data,'$.unread');
+            -- Unread mail's by date too, for the newest unread (`newest_unread`).
+            CREATE INDEX IF NOT EXISTS unread ON messages(account, folder, date DESC) WHERE json_extract(data,'$.unread');
             CREATE INDEX IF NOT EXISTS subscribed ON messages(account) WHERE json_extract(data,'$.list_unsubscribe') IS NOT NULL;
             CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, account TEXT NOT NULL, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -343,6 +519,22 @@ impl Store {
             -- What each message was found to say about receipts (see `receipts`).
             CREATE TABLE IF NOT EXISTS receipt_scan (id TEXT PRIMARY KEY, account TEXT NOT NULL, state INTEGER NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS receipt_scan_account ON receipt_scan(account);
+            -- Summaries of mail (see `summarize::cache`, `store_summaries.rs`):
+            -- one per message, thread or digest, model and language, never of
+            -- encrypted mail; the least recently used go past a bound.
+            CREATE TABLE IF NOT EXISTS summaries (key BLOB PRIMARY KEY, account TEXT NOT NULL, fingerprint BLOB NOT NULL, service TEXT NOT NULL, summary TEXT NOT NULL, used INTEGER NOT NULL) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS summaries_used ON summaries(used);
+            CREATE INDEX IF NOT EXISTS summaries_account ON summaries(account);
+            -- Threads waiting to be summarized as mail arrives (see
+            -- `summarize::ahead`): store ids only, bounded, newest first.
+            CREATE TABLE IF NOT EXISTS summary_queue (key TEXT PRIMARY KEY, account TEXT NOT NULL, ids TEXT NOT NULL, tries INTEGER NOT NULL, noted INTEGER NOT NULL) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS summary_queue_noted ON summary_queue(noted);
+            CREATE INDEX IF NOT EXISTS summary_queue_account ON summary_queue(account);
+            -- Daily digests (see `summarize::digest`, `store_digests.rs`): one
+            -- per scope (empty for every inbox), day and period; those of
+            -- encrypted mail hold no data (kept in memory only).
+            CREATE TABLE IF NOT EXISTS digests (account TEXT NOT NULL, day TEXT NOT NULL, period TEXT NOT NULL, claimed INTEGER NOT NULL, built INTEGER NOT NULL, memory_only INTEGER NOT NULL, data TEXT, PRIMARY KEY (account, day, period)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS digests_day ON digests(day);
             -- Changes made offline, one row each, in order (see `offline.rs`):
             -- the whole queue was one preference, read and written again for
             -- every change.
@@ -363,6 +555,21 @@ impl Store {
         // sources in their rows (`raw`, and since compression `source`):
         // they are moved over below, and the emptied columns dropped as the
         // store closes (`drop_legacy_sources`).
+        // Queued offline work besides message changes (`offline.rs`): what
+        // kind of action a row is ('' for a message change) and the item it
+        // is for (an event's or card's uid), so the folder list's pending
+        // changes and an item's earlier edits are found without reading
+        // every queued row.
+        if !has_column(&db, "offline_changes", "kind")? {
+            db.execute_batch(
+                "ALTER TABLE offline_changes ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE offline_changes ADD COLUMN item TEXT NOT NULL DEFAULT '';",
+            )?;
+        }
+        db.execute_batch(
+            "CREATE INDEX IF NOT EXISTS offline_changes_kind ON offline_changes(account, kind, seq) WHERE kind<>'';
+             CREATE INDEX IF NOT EXISTS offline_changes_item ON offline_changes(account, item) WHERE item<>'';",
+        )?;
         let legacy_sources = has_column(&db, "messages", "raw")?;
         if legacy_sources && !has_column(&db, "messages", "source")? {
             db.execute_batch("ALTER TABLE messages ADD COLUMN source BLOB;")?;
@@ -469,7 +676,10 @@ impl Store {
              CREATE INDEX IF NOT EXISTS starred ON messages(account, date) WHERE json_extract(data,'$.starred');
              CREATE INDEX IF NOT EXISTS with_attachments ON messages(account) WHERE json_extract(data,'$.has_attachments');
              -- The Attachments view's newest first (`attachment_mail`).
-             CREATE INDEX IF NOT EXISTS with_attachments_date ON messages(account, date) WHERE json_extract(data,'$.has_attachments');"
+             CREATE INDEX IF NOT EXISTS with_attachments_date ON messages(account, date) WHERE json_extract(data,'$.has_attachments');
+             -- A server conversation's rows (`thread_folders`: where the
+             -- reader looks for the rest of an open conversation).
+             CREATE INDEX IF NOT EXISTS server_thread_folders ON messages(account, json_extract(data,'$.thread_id'), json_extract(data,'$.remote_folder')) WHERE json_extract(data,'$.thread_id') <> '';"
         ))?;
         // When each sender was first heard from (`first_heard_from`, for
         // RRVS, RFC 7293): the earliest date of mail from them, kept by
@@ -565,7 +775,7 @@ impl Store {
             "CREATE VIRTUAL TABLE IF NOT EXISTS message_text USING fts5(subject, people, body, attachments, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
              CREATE TABLE IF NOT EXISTS message_text_ids (id TEXT PRIMARY KEY, rid INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS message_text_rid ON message_text_ids(rid);
-             CREATE TABLE IF NOT EXISTS message_attachment_text (id TEXT PRIMARY KEY, text TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS message_attachment_text (id TEXT PRIMARY KEY, text TEXT NOT NULL, reader INTEGER NOT NULL DEFAULT 0, ocr INTEGER NOT NULL DEFAULT 0);
              CREATE TRIGGER IF NOT EXISTS message_text_insert AFTER INSERT ON messages BEGIN
                DELETE FROM message_text WHERE rowid=(SELECT rid FROM message_text_ids WHERE id=NEW.id);
                DELETE FROM message_text_ids WHERE id=NEW.id;
@@ -591,12 +801,37 @@ impl Store {
                INSERT INTO message_text_ids VALUES (NEW.id, last_insert_rowid());
              END;"
         ))?;
-        // The system's search (Spotlight, Windows Search; see
-        // `system_search`): what it was given of each message, and the
+        // Which reader read each message's attachments
+        // (`attachment_text::READER`; 0 before readers were counted), and
+        // whether they had pictures or scans (`ocr`: 0 none, 1 not read
+        // with OCR, 2 read): text read by an older reader, or without OCR
+        // once it is on, is read again (`index_attachments`).
+        for (column, ddl) in [
+            (
+                "reader",
+                "ALTER TABLE message_attachment_text ADD COLUMN reader INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "ocr",
+                "ALTER TABLE message_attachment_text ADD COLUMN ocr INTEGER NOT NULL DEFAULT 0",
+            ),
+        ] {
+            let has: i64 = db.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('message_attachment_text') WHERE name=?1",
+                [column],
+                |r| r.get(0),
+            )?;
+            if has == 0 {
+                db.execute_batch(ddl)?;
+            }
+        }
+        // The system's search (Spotlight, Windows Search, AppSearch; see
+        // `system_search`): what it was given of each message (by account
+        // and name too, for what AppSearch takes out by itself), and the
         // messages to give it again. Triggers queue a message when it is
         // added, removed, moved, or its words change, and only while that
         // search is on where it is given copies (`SYSTEM_SEARCH_PUSH_PREFERENCE`:
-        // Spotlight, Windows Search; Linux's ask Picacho instead), so flags
+        // Spotlight, Windows Search, AppSearch; Linux's ask Picacho instead), so flags
         // and the like cost nothing. A message queued
         // again goes to the back with a new `seq` (never one used before),
         // so one handed over meanwhile is seen to have changed. Removed and
@@ -608,6 +843,7 @@ impl Store {
              DROP TRIGGER IF EXISTS system_search_update;
              CREATE TABLE IF NOT EXISTS system_search (id TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS system_search_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE);
+             CREATE INDEX IF NOT EXISTS system_search_name ON system_search(account, name);
              CREATE TRIGGER IF NOT EXISTS system_search_push_insert AFTER INSERT ON messages WHEN {on} BEGIN
                {queue_new}
              END;
@@ -706,7 +942,7 @@ impl Store {
         prepare_writer(&mut db, &list_dirty)?;
         let preference_changes: Arc<std::sync::atomic::AtomicU64> = Arc::default();
         watch_preferences(&db, &preference_changes)?;
-        let readers = (0..READERS)
+        let readers = (0..if constrained() { 1 } else { READERS })
             .map(|_| Ok(Mutex::new(connect_reader(&file, key.as_ref())?)))
             .collect::<Result<Vec<_>>>()?;
         let prefs = Arc::new(PrefQueue::default());
@@ -734,6 +970,7 @@ impl Store {
             pref_thread: Mutex::new(Some(thread)),
             widget_scans: Default::default(),
             widget_summary: Default::default(),
+            data_version: std::sync::atomic::AtomicI64::new(-1),
             #[cfg(test)]
             scan_rows_calls: Default::default(),
             key: Mutex::new(key),
@@ -759,8 +996,14 @@ impl Store {
         if let Err(e) = store.open_rules() {
             eprintln!("Picacho: couldn't set up the rules' tables: {e:#}");
         }
+        if let Err(e) = store.open_notes() {
+            eprintln!("Picacho: couldn't set up the notes' tables: {e:#}");
+        }
         if let Err(e) = store.open_local() {
             eprintln!("Picacho: couldn't set up Local Folders' index: {e:#}");
+        }
+        if let Err(e) = store.open_za() {
+            eprintln!("Picacho: couldn't set up zero-access mail's tables: {e:#}");
         }
         store.move_preferences_out();
         if let Err(e) = store.split_records() {
@@ -779,7 +1022,45 @@ impl Store {
         // certificates it lists.
         crate::sync::proxy::load(&store);
         crate::sync::trust::load(&store);
+        // And with the values Settings → Developer sets over the build's.
+        crate::sync::app_config::load(&store);
+        // And the phone layout preview's choices (Settings → Developer).
+        crate::manage::developer::load(&store);
         Ok(store)
+    }
+    /// Whether another process wrote to the database since this was last
+    /// asked (iOS's Notification Service Extension, which checks an
+    /// account when its server pushes): every account's lists are then
+    /// read again, and the preferences. SQLite's `data_version` changes
+    /// with any other connection's commit, this process's preference
+    /// writer's too: at worst a list is read again for nothing.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub fn refresh_after_outside_writes(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        let version = {
+            let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            match db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0)) {
+                Ok(v) => v,
+                Err(_) => return false,
+            }
+        };
+        let before = self.data_version.swap(version, Ordering::AcqRel);
+        if before < 0 || before == version {
+            return false;
+        }
+        let accounts = self.accounts().unwrap_or_default();
+        let change = self.list_changes.fetch_add(1, Ordering::AcqRel) + 1;
+        {
+            let mut revisions = self
+                .list_revisions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for a in accounts {
+                revisions.insert(a.id, change);
+            }
+        }
+        self.preference_changes.fetch_add(1, Ordering::AcqRel);
+        true
     }
     /// Whether the database is encrypted (Settings → Privacy).
     pub fn encrypted(&self) -> bool {
@@ -963,9 +1244,11 @@ impl Store {
     }
     /// The writing connection, held until the returned guard is dropped.
     fn write(&self) -> Writer<'_> {
+        let db = self.db.lock().unwrap();
         Writer {
-            db: self.db.lock().unwrap(),
+            db,
             store: self,
+            _activity: WriteGuard::new(),
         }
     }
     /// Changes whenever a committed write changes what `account`'s message
@@ -1042,16 +1325,26 @@ impl Store {
             // will never come, the picture, and traffic and folder order.
             format!("offline_changes:{id}"),
             format!("draft_removals:{id}"),
+            // What couldn't be applied of them, the folder layout new
+            // folders are named by offline, and the filter server's
+            // capabilities shown with filters saved offline.
+            format!("offline_problems:{id}"),
+            format!("folder_layout:{id}"),
+            format!("filters_meta:{id}"),
             format!("avatar:{id}"),
             format!("avatar_source:{id}"),
             format!("traffic:{id}"),
             format!("folder_order:{id}"),
             format!("jmap_submissions:{id}"),
+            // Its subscribed JMAP folders and their query state.
+            format!("jmap_subscribed:{id}"),
             // Sent mail's tracking secrets (RFC 3885), and the domains
             // whose mail waits at a relay (RFC 1985, RFC 2645).
             format!("mtrk:{id}"),
             format!("relay_domains:{id}"),
             format!("relay_offer:{id}"),
+            // Whether its server shares mailboxes (ACL).
+            format!("imap_acl:{id}"),
             // Sent mail waited on for a reply.
             format!("follow_ups:{id}"),
             format!("follow_ups_gone:{id}"),
@@ -1060,6 +1353,10 @@ impl Store {
             format!("snoozed:{id}"),
             format!("snoozed_gone:{id}"),
             format!("snoozed_synced:{id}"),
+            // Notes on its messages, as shared, and whether its server
+            // keeps notes itself (ANNOTATE).
+            format!("message_notes_synced:{id}"),
+            format!("message_notes_annotate:{id}"),
         ] {
             tx.execute("DELETE FROM preferences WHERE key=?1", [key])?;
         }
@@ -1073,6 +1370,10 @@ impl Store {
         tx.execute(
             "DELETE FROM preferences WHERE substr(key,1,8)='reading:' AND json_valid(substr(key,9)) AND json_extract(substr(key,9),'$[0]')=?1", [id],
         )?;
+        // The text encodings chosen for its messages.
+        tx.execute(
+            "DELETE FROM preferences WHERE substr(key,1,8)='charset:' AND json_valid(substr(key,9)) AND json_extract(substr(key,9),'$[0]')=?1", [id],
+        )?;
         for table in [
             "accounts",
             "messages",
@@ -1082,6 +1383,14 @@ impl Store {
             "receipt_scan",
             "offline_changes",
             "first_heard",
+            "summaries",
+            "summary_queue",
+            "digests",
+            "za_messages",
+            "za_mailboxes",
+            "message_notes",
+            "message_notes_gone",
+            "message_note_cache",
         ] {
             tx.execute(
                 &format!(
@@ -1091,6 +1400,8 @@ impl Store {
                 [id],
             )?;
         }
+        // Digests of every inbox held its mail too.
+        tx.execute("DELETE FROM digests WHERE account=''", [])?;
         tx.commit()?;
         Ok(())
     }
@@ -1104,6 +1415,8 @@ impl Store {
         for key in [
             format!("folders:{id}"),
             format!("offline_changes:{id}"),
+            format!("offline_problems:{id}"),
+            format!("folder_layout:{id}"),
             format!("draft_removals:{id}"),
             format!("folder_order:{id}"),
             format!("gmail_history:{id}"),
@@ -1120,9 +1433,16 @@ impl Store {
             "offline_changes",
             "parcel_scan",
             "receipt_scan",
+            "summaries",
+            "summary_queue",
+            "digests",
+            "za_messages",
+            "za_mailboxes",
         ] {
             tx.execute(&format!("DELETE FROM {table} WHERE account=?1"), [id])?;
         }
+        // Digests of every inbox held its mail too.
+        tx.execute("DELETE FROM digests WHERE account=''", [])?;
         tx.commit()?;
         drop(db);
         for mut d in self.drafts(id)? {
@@ -1175,8 +1495,8 @@ impl Store {
     }
 }
 
-/// The system's search (`system_search`), which phones don't have.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+/// The system's search (`system_search`).
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 impl Store {
     /// Up to `limit` messages waiting for the system's search, first queued
     /// first: each as it is now and as it was listed there before.
@@ -1263,13 +1583,47 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    /// Queues every message for the system's search, and every one it
-    /// has (as when it is turned on, or its index was lost).
+    /// Queues every message for the system's search, newest first (so
+    /// recent mail is found first, and kept where the index has no room
+    /// for all), and every one it has (as when it is turned on).
     pub fn system_search_queue_all(&self) -> Result<()> {
         self.write().execute_batch(
-            "INSERT OR REPLACE INTO system_search_queue(id) SELECT id FROM messages;
-             INSERT OR REPLACE INTO system_search_queue(id) SELECT id FROM system_search;",
+            "INSERT OR REPLACE INTO system_search_queue(id) SELECT id FROM messages ORDER BY date DESC;
+             INSERT OR REPLACE INTO system_search_queue(id) SELECT id FROM system_search WHERE id NOT IN (SELECT id FROM messages);",
         )?;
+        Ok(())
+    }
+    /// The system's index was emptied by itself (AppSearch's): nothing is
+    /// listed there any more, and every message is given again, newest
+    /// first.
+    #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+    pub fn system_search_relist(&self) -> Result<()> {
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "DELETE FROM system_search;
+             INSERT OR REPLACE INTO system_search_queue(id) SELECT id FROM messages ORDER BY date DESC;",
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// What the system's index took out by itself (AppSearch, to make room
+    /// for newer mail): each `(account, name)` is no longer listed.
+    #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+    pub fn system_search_unlist(&self, gone: &[(String, String)]) -> Result<()> {
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        {
+            let mut forget =
+                tx.prepare_cached("DELETE FROM system_search WHERE account=?1 AND name=?2")?;
+            for (account, name) in gone {
+                forget.execute(params![account, name])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
     /// How many messages wait for the system's search.
@@ -1309,31 +1663,84 @@ impl Store {
     /// Sources are read one at a time, each let go before the next is read,
     /// and a batch stops once it has read `SOURCE_BATCH_BYTES` of them: what
     /// `batch` limits is rows, and a source may be tens of megabytes.
+    ///
+    /// Text read before by an older reader (`attachment_text::READER`) is
+    /// read again where the message's attachments may now give more (from
+    /// their list, without the source); and with OCR on (`ocr::for_store`),
+    /// that of messages whose pictures or scans weren't read with it. A
+    /// batch that reads with OCR stops after `OCR_BATCH_TIME`, as OCR takes
+    /// seconds a picture.
     pub fn index_attachments(&self, after: &mut String, batch: usize) -> Result<usize> {
+        use crate::manage::attachment_text::{self, Pictures};
+        let engine = crate::manage::ocr::for_store(self);
         // Which, and how large, first: their sizes without their contents
-        // (SQLite's length() of a blob doesn't read it).
-        let candidates: Vec<(String, usize)> = {
+        // (SQLite's length() of a blob doesn't read it); for text read by
+        // an older reader, the attachments listed.
+        type Candidate = (String, usize, bool, Option<String>);
+        let candidates: Vec<Candidate> = {
             let db = self.read();
             let mut q = db.prepare_cached(&format!(
-                "SELECT s.id, ifnull(length(s.raw),0)+ifnull(length(s.source),0)
+                "SELECT s.id, ifnull(length(s.raw),0)+ifnull(length(s.source),0), a.id IS NOT NULL,
+                   CASE WHEN a.reader < ?3 THEN json_extract(m.data,'$.attachments') END
                  FROM message_sources s JOIN messages m ON m.id=s.id
                  LEFT JOIN message_attachment_text a ON a.id=s.id
-                 WHERE s.id>?1 AND a.id IS NULL AND json_extract(m.data,'$.has_attachments') AND {DOWNLOADED_M}
+                 WHERE s.id>?1 AND (a.id IS NULL OR a.reader < ?3 OR (?4 AND a.ocr = 1))
+                   AND json_extract(m.data,'$.has_attachments') AND {DOWNLOADED_M}
                  ORDER BY s.id LIMIT ?2"
             ))?;
-            q.query_map(params![after.as_str(), batch as i64], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize))
-            })?
+            q.query_map(
+                params![
+                    after.as_str(),
+                    batch as i64,
+                    attachment_text::READER,
+                    engine.is_some()
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?.max(0) as usize,
+                        r.get::<_, bool>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )?
             .collect::<rusqlite::Result<_>>()?
         };
         // Read without the write lock, nor a reader held while parsing:
         // inflating and parsing sources takes a while, and checks and
         // downloads write meanwhile.
-        let mut found: Vec<(String, String)> = Vec::new();
+        let mut found: Vec<(String, String, Pictures, bool)> = Vec::new();
+        // Text read before that this reader would read the same: only
+        // marked as read by it (and whether it may have pictures).
+        let mut same: Vec<(String, Pictures)> = Vec::new();
         let mut bytes = 0;
-        for (id, size) in candidates {
+        let started = std::time::Instant::now();
+        for (id, size, existed, listed) in candidates {
             if !found.is_empty() && bytes + size > SOURCE_BATCH_BYTES {
                 break;
+            }
+            if engine.is_some() && started.elapsed() > OCR_BATCH_TIME {
+                break;
+            }
+            if let Some(listed) = listed
+                && let Ok(list) = serde_json::from_str::<Vec<Attachment>>(&listed)
+            {
+                let (differently, pictures) = list.iter().fold((false, false), |acc, a| {
+                    let (d, p) = attachment_text::read_differently(&a.mime, &a.name);
+                    (acc.0 || d, acc.1 || p)
+                });
+                let ocr_now = engine.is_some() && pictures;
+                if !differently && !ocr_now && !list.is_empty() {
+                    same.push((
+                        id,
+                        if pictures {
+                            Pictures::Unread
+                        } else {
+                            Pictures::None
+                        },
+                    ));
+                    continue;
+                }
             }
             bytes += size;
             let source = {
@@ -1347,33 +1754,56 @@ impl Store {
             // A source that can't be read has no text to find. Nor has one
             // whose reading panics: it is kept as read (with no text) rather
             // than tried, and panicking, every time.
-            let text = source
+            let extracted = source
                 .and_then(|(raw, source)| unpack(raw, source).ok().flatten())
                 .and_then(|raw| {
-                    std::panic::catch_unwind(|| crate::manage::attachment_text::extract(&raw)).ok()
+                    std::panic::catch_unwind(|| attachment_text::extract(&raw, engine)).ok()
                 })
                 .unwrap_or_default();
-            found.push((id, text));
+            found.push((id, extracted.text, extracted.pictures, existed));
         }
-        let Some((last, _)) = found.last() else {
-            return Ok(0);
+        // Where the batch ended: the last message looked at, read or not.
+        let last = match (found.last(), same.last()) {
+            (Some((a, ..)), Some((b, _))) => a.max(b).clone(),
+            (Some((a, ..)), None) => a.clone(),
+            (None, Some((b, _))) => b.clone(),
+            (None, None) => return Ok(0),
         };
-        let last = last.clone();
+        let ocr_column = |p: Pictures| match p {
+            Pictures::None => 0i64,
+            Pictures::Unread => 1,
+            Pictures::Read => 2,
+        };
         let mut db = self.write();
         let tx = db.transaction()?;
         {
             let mut keep = tx.prepare_cached(
-                "INSERT OR REPLACE INTO message_attachment_text (id, text) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM messages WHERE id=?1)",
+                "INSERT OR REPLACE INTO message_attachment_text (id, text, reader, ocr) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM messages WHERE id=?1)",
             )?;
-            for (id, text) in &found {
-                if keep.execute(params![id, text])? > 0 && !text.is_empty() {
+            for (id, text, pictures, existed) in &found {
+                // Indexed again where there's text, or was (text read
+                // again may differ).
+                if keep.execute(params![
+                    id,
+                    text,
+                    attachment_text::READER,
+                    ocr_column(*pictures)
+                ])? > 0
+                    && (!text.is_empty() || *existed)
+                {
                     index_text(&tx, id)?;
                 }
+            }
+            let mut mark = tx.prepare_cached(
+                "UPDATE message_attachment_text SET reader=?2, ocr=max(ocr, ?3) WHERE id=?1",
+            )?;
+            for (id, pictures) in &same {
+                mark.execute(params![id, attachment_text::READER, ocr_column(*pictures)])?;
             }
         }
         tx.commit()?;
         *after = last;
-        Ok(found.len())
+        Ok(found.len() + same.len())
     }
     /// Messages whose subject, people, text or attachments' text hold every
     /// one of `words` (each a phrase, its last word's start enough) and
@@ -1454,6 +1884,35 @@ impl Store {
                 ..Default::default()
             })
         })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// What came to `account`'s Inbox since `since` (Unix seconds), newest
+    /// first, for the Summary's activity: each message's date, sender's
+    /// name and address, and whether it's unread. From the mailbox's index;
+    /// no message is parsed whole.
+    pub fn inbox_activity(&self, account: &str, since: i64) -> Result<Vec<ActivityRow>> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT date, COALESCE(json_extract(data,'$.sender'),''), \
+             COALESCE(json_extract(data,'$.from'),''), COALESCE(json_extract(data,'$.unread'),0) \
+             FROM messages WHERE account=?1 AND folder=?2 AND date>=?3 ORDER BY date DESC LIMIT ?4",
+        )?;
+        let rows = q.query_map(
+            params![
+                account,
+                Mailbox::from(Folder::Inbox).key(),
+                since,
+                ACTIVITY_ROWS as i64
+            ],
+            |r| {
+                Ok(ActivityRow {
+                    date: r.get(0)?,
+                    sender: r.get(1)?,
+                    from: r.get(2)?,
+                    unread: r.get::<_, i64>(3)? != 0,
+                })
+            },
+        )?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     /// The newest `limit` cached messages in a mailbox, without bodies: what
@@ -1586,6 +2045,29 @@ impl Store {
         )?;
         Ok(())
     }
+    /// The newest `limit` unread messages of an ordinary mailbox, without
+    /// bodies: a search of the `unread` index (by date), however much read
+    /// mail is newer and however much unread mail is older.
+    pub fn newest_unread(&self, account: &str, folder: Folder, limit: usize) -> Result<Vec<Mail>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let db = self.read();
+        let mut q = db.prepare_cached(NEWEST_UNREAD)?;
+        let mut rows = q.query(params![
+            account,
+            folder.key(),
+            i64::try_from(limit).unwrap_or(i64::MAX)
+        ])?;
+        let mut out = Vec::with_capacity(limit.min(64));
+        while let Some(row) = rows.next()? {
+            let mut mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+            mail.body = None;
+            mail.html = None;
+            out.push(mail);
+        }
+        Ok(out)
+    }
     /// The unread messages of `mailbox`, without bodies, newest first:
     /// what marking it read changes. Read mail isn't read at all.
     pub fn unread_summaries(
@@ -1678,6 +2160,22 @@ impl Store {
     /// `old`), reading choices, and snoozed mail waiting in it. Nothing
     /// survives naming the old prefix. See docs/design-mailboxid-renames.md.
     pub fn rename_mailbox(&self, account: &str, old: &str, new: &str) -> Result<()> {
+        self.rename_mailbox_with(account, old, new, true)
+    }
+    /// `rename_mailbox` for a folder renamed offline, before the server
+    /// has it: the cache follows the new name, but changes queued before
+    /// the rename still name the old one, which the server has until the
+    /// rename reaches it.
+    pub fn rename_mailbox_cache(&self, account: &str, old: &str, new: &str) -> Result<()> {
+        self.rename_mailbox_with(account, old, new, false)
+    }
+    fn rename_mailbox_with(
+        &self,
+        account: &str,
+        old: &str,
+        new: &str,
+        queued_too: bool,
+    ) -> Result<()> {
         let from = format!("{account}:{old}:");
         let to = format!("{account}:{new}:");
         let end = format!("{from}\u{10FFFF}");
@@ -1753,59 +2251,38 @@ impl Store {
             }
         }
         // Changes queued offline replay against the new name, with the same
-        // UIDs; a move into the old name moves into the new one.
-        let queued: Vec<(i64, String)> = {
-            let mut q = tx.prepare("SELECT seq, data FROM offline_changes WHERE account=?1")?;
-            q.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        for (seq, data) in queued {
-            let mut change: crate::manage::backend::offline::QueuedChange =
-                serde_json::from_str(&data)?;
-            let mut touched = false;
-            for m in &mut change.mails {
-                if let Some(next) = rekey(&m.id) {
-                    m.id = next;
-                    touched = true;
-                }
-                if m.remote_folder == old {
-                    m.remote_folder = new.to_owned();
-                    touched = true;
-                }
-            }
-            if let crate::manage::backend::Change::MoveTo(target) = &mut change.change
-                && target.as_str() == old
-            {
-                *target = new.to_owned();
-                touched = true;
-            }
-            if touched {
-                tx.execute(
-                    "UPDATE offline_changes SET data=?2 WHERE seq=?1",
-                    params![seq, serde_json::to_string(&change)?],
-                )?;
-            }
+        // UIDs; a move into the old name moves into the new one, and folder
+        // changes naming it (or a folder inside it) name the new one.
+        if queued_too {
+            rewrite_queued(&tx, account, old, new, Some(&rekey))?;
         }
-        // Reading choices, keyed by (account, message id).
-        let readings: Vec<(String, String)> = {
-            let lo = format!("reading:[{},", serde_json::to_string(account)?);
-            let hi = format!("{lo}\u{10FFFF}");
-            let mut q =
-                tx.prepare("SELECT key, value FROM preferences WHERE key >= ?1 AND key < ?2")?;
-            q.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        for (key, value) in readings {
-            let Ok((acct, id)) = serde_json::from_str::<(String, String)>(&key["reading:".len()..])
-            else {
-                continue;
+        // Reading choices and chosen text encodings, keyed by (account,
+        // message id).
+        type Key = fn(&str, &str) -> String;
+        for (prefix, key_of) in [
+            ("reading:", crate::manage::reading::message_key as Key),
+            ("charset:", crate::manage::reading::charset_key as Key),
+        ] {
+            let readings: Vec<(String, String)> = {
+                let lo = format!("{prefix}[{},", serde_json::to_string(account)?);
+                let hi = format!("{lo}\u{10FFFF}");
+                let mut q =
+                    tx.prepare("SELECT key, value FROM preferences WHERE key >= ?1 AND key < ?2")?;
+                q.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?
             };
-            if let Some(next) = rekey(&id) {
-                tx.execute("DELETE FROM preferences WHERE key=?1", [&key])?;
-                tx.execute(
-                    "INSERT OR REPLACE INTO preferences VALUES (?1, ?2)",
-                    params![crate::manage::reading::message_key(&acct, &next), value],
-                )?;
+            for (key, value) in readings {
+                let Ok((acct, id)) = serde_json::from_str::<(String, String)>(&key[prefix.len()..])
+                else {
+                    continue;
+                };
+                if let Some(next) = rekey(&id) {
+                    tx.execute("DELETE FROM preferences WHERE key=?1", [&key])?;
+                    tx.execute(
+                        "INSERT OR REPLACE INTO preferences VALUES (?1, ?2)",
+                        params![key_of(&acct, &next), value],
+                    )?;
+                }
             }
         }
         // Snoozed mail waits in a folder by name.
@@ -1837,18 +2314,53 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    /// Moves the cached rows of server folder `old` to `new` (a rename),
-    /// in the database itself rather than reading each message whole.
-    pub fn rename_remote(&self, account: &str, old: &str, new: &str) -> Result<()> {
-        self.write().execute(
-            "UPDATE messages SET folder=?3, data=json_set(data,'$.remote_folder',?4) WHERE account=?1 AND folder=?2",
-            params![
-                account,
-                Mailbox::Remote(old.to_owned()).key(),
-                Mailbox::Remote(new.to_owned()).key(),
-                new
-            ],
-        )?;
+    /// Moves the cached rows of server folders to their new names, (old,
+    /// new) in order: a folder and those inside it, moved or renamed
+    /// together, in the database itself rather than reading each message
+    /// whole. One
+    /// transaction, so a failure leaves every row where it was rather than
+    /// some folders moved and others not; each statement uses the
+    /// `mailbox` index.
+    pub fn rename_remotes(&self, account: &str, moved: &[(String, String)]) -> Result<()> {
+        self.rename_remotes_with(account, moved, true)
+    }
+    /// `rename_remotes` for folders renamed or moved offline, before the
+    /// server has them: changes queued before still name the old folders
+    /// (see `rename_mailbox_cache`).
+    pub fn rename_remotes_cache(&self, account: &str, moved: &[(String, String)]) -> Result<()> {
+        self.rename_remotes_with(account, moved, false)
+    }
+    fn rename_remotes_with(
+        &self,
+        account: &str,
+        moved: &[(String, String)],
+        queued_too: bool,
+    ) -> Result<()> {
+        if moved.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        // Changes queued offline name the folders' new names.
+        if queued_too {
+            for (old, new) in moved {
+                rewrite_queued(&tx, account, old, new, None)?;
+            }
+        }
+        {
+            let mut update = tx.prepare_cached(
+                "UPDATE messages SET folder=?3, data=json_set(data,'$.remote_folder',?4) WHERE account=?1 AND folder=?2",
+            )?;
+            for (old, new) in moved {
+                update.execute(params![
+                    account,
+                    Mailbox::Remote(old.clone()).key(),
+                    Mailbox::Remote(new.clone()).key(),
+                    new
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
     /// Saves what reading a message found, keeping its flags and place as
@@ -3133,6 +3645,29 @@ impl Store {
         }
         Ok(out)
     }
+    /// The server mailboxes `account`'s messages in server conversation
+    /// `thread` are listed in here, at most `most` (by the
+    /// `server_thread_folders` index alone, without reading the rows).
+    pub fn thread_folders(&self, account: &str, thread: &str, most: usize) -> Result<Vec<String>> {
+        if thread.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT DISTINCT json_extract(data,'$.remote_folder') FROM messages WHERE account=?1 AND json_extract(data,'$.thread_id')=?2 AND json_extract(data,'$.thread_id') <> '' LIMIT ?3",
+        )?;
+        let rows = q.query_map(
+            params![account, thread, i64::try_from(most).unwrap_or(i64::MAX)],
+            |r| r.get::<_, Option<String>>(0),
+        )?;
+        let mut out = Vec::new();
+        for row in rows {
+            if let Some(folder) = row?.filter(|f| !f.is_empty()) {
+                out.push(folder);
+            }
+        }
+        Ok(out)
+    }
     /// The server conversation id of `account`'s message with this
     /// Message-ID, where a copy of it has one.
     pub fn thread_of(&self, account: &str, message_id: &str) -> Result<Option<String>> {
@@ -3512,7 +4047,26 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    /// Adds an action made offline (not a message change) to the end of
+    /// `queue`: of `kind`, for `item` (empty: none in particular), counted
+    /// as `count` changes, `data` (JSON). Returns its number.
+    pub fn queue_action(
+        &self,
+        queue: &str,
+        kind: &str,
+        item: &str,
+        count: usize,
+        data: &str,
+    ) -> Result<i64> {
+        let db = self.write();
+        db.execute(
+            "INSERT INTO offline_changes (account, messages, data, kind, item) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![queue, count, data, kind, item],
+        )?;
+        Ok(db.last_insert_rowid())
+    }
     /// `account`'s queued changes, oldest first: (its number, JSON).
+    #[cfg(test)]
     pub fn queued_changes(&self, account: &str) -> Result<Vec<(i64, String)>> {
         let db = self.read();
         let mut q = db.prepare_cached(
@@ -3522,6 +4076,68 @@ impl Store {
             .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
+    }
+    /// Up to `limit` of `queue`'s rows after number `after`, oldest first:
+    /// (number, kind, JSON). A queue is gone through a page at a time, so
+    /// a long one is never read into memory whole.
+    pub fn queued_page(
+        &self,
+        queue: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, String, String)>> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT seq, kind, data FROM offline_changes WHERE account=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
+        )?;
+        let rows = q
+            .query_map(params![queue, after, limit], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+    /// `queue`'s rows of `kind`, oldest first: (number, JSON). From the
+    /// `offline_changes_kind` index.
+    pub fn queued_of_kind(&self, queue: &str, kind: &str) -> Result<Vec<(i64, String)>> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT seq, data FROM offline_changes WHERE account=?1 AND kind=?2 AND kind<>'' ORDER BY seq",
+        )?;
+        let rows = q
+            .query_map(params![queue, kind], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+    /// `queue`'s rows for `item`, oldest first: (number, JSON). From the
+    /// `offline_changes_item` index.
+    pub fn queued_for_item(&self, queue: &str, item: &str) -> Result<Vec<(i64, String)>> {
+        if item.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT seq, data FROM offline_changes WHERE account=?1 AND item=?2 AND item<>'' ORDER BY seq",
+        )?;
+        let rows = q
+            .query_map(params![queue, item], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+    /// How many rows `queue` has, and how many changes they count.
+    pub fn queue_size(&self, queue: &str) -> Result<(usize, usize)> {
+        let (rows, count): (i64, i64) = self.read().query_row(
+            "SELECT COUNT(*), COALESCE(SUM(messages),0) FROM offline_changes WHERE account=?1",
+            [queue],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((rows.max(0) as usize, count.max(0) as usize))
+    }
+    /// Empties `queue` (its source was disconnected).
+    pub fn clear_queue(&self, queue: &str) -> Result<()> {
+        self.write()
+            .execute("DELETE FROM offline_changes WHERE account=?1", [queue])?;
+        Ok(())
     }
     /// How many messages `account`'s queued changes are for, without
     /// reading them (the account list shows it).
@@ -3785,6 +4401,28 @@ impl Store {
             .optional()?;
         Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
     }
+    /// What the last synchronization saw of each of the account's server
+    /// mailboxes, by name, in one query (the table's primary key starts
+    /// with the account).
+    pub fn mailbox_states(
+        &self,
+        account: &str,
+    ) -> Result<std::collections::HashMap<String, MailboxState>> {
+        let db = self.read();
+        let mut q = db.prepare_cached("SELECT remote, data FROM mailbox_state WHERE account=?1")?;
+        let mut out = std::collections::HashMap::new();
+        for row in q.query_map([account], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (remote, data) = row?;
+            // A state an older version wrote differently counts as none,
+            // as `mailbox_state` reads it.
+            if let Ok(state) = serde_json::from_str(&data) {
+                out.insert(remote, state);
+            }
+        }
+        Ok(out)
+    }
     /// RFC 8474 §4.1: the account's mailboxes with a known MAILBOXID, as
     /// (name, id), for recognizing a rename made elsewhere.
     pub fn mailbox_ids(&self, account: &str) -> Result<Vec<(String, String)>> {
@@ -3991,6 +4629,15 @@ impl Store {
         .map(|r| Ok(r?))
         .collect()
     }
+    /// `account`'s unread inbox mail: a search of the `unread` index for
+    /// the inbox's rows alone, not every unread message's.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub fn inbox_unread(&self, account: &str) -> Result<usize> {
+        let db = self.read();
+        let mut q = db.prepare_cached(INBOX_UNREAD)?;
+        let count: i64 = q.query_row(params![account, Folder::Inbox.key()], |r| r.get(0))?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
     /// How many unread messages of `account` are in any of `mailboxes`,
     /// each counted once however many of them hold it (a message under
     /// several of Gmail's labels, copies in two folders), as a virtual
@@ -4062,7 +4709,26 @@ impl Store {
             .map(|r| Ok(r?))
             .collect()
     }
+    /// The account's folders as shown: as the server last listed them,
+    /// with the folder changes made offline that haven't reached it yet
+    /// (made, renamed, moved, deleted) applied, in the order they were made.
     pub fn folders(&self, account: &str) -> Vec<RemoteFolder> {
+        let listed = self.listed_folders(account);
+        let pending = self
+            .queued_of_kind(account, crate::manage::backend::offline::KIND_FOLDER)
+            .unwrap_or_default();
+        if pending.is_empty() {
+            return listed;
+        }
+        crate::manage::backend::offline::overlay_folders(
+            listed,
+            pending
+                .iter()
+                .filter_map(|(_, data)| crate::manage::backend::offline::parse_action(data)),
+        )
+    }
+    /// The account's folders as the server last listed them.
+    pub fn listed_folders(&self, account: &str) -> Vec<RemoteFolder> {
         self.preference(&format!("folders:{account}"))
             .and_then(|s| serde_json::from_str::<Vec<RemoteFolder>>(&s).ok())
             .unwrap_or_default()
@@ -4528,6 +5194,33 @@ const FULL_DATA: &str = "CASE WHEN b.body IS NULL AND b.html IS NULL THEN messag
 /// `messages` rows' text and HTML, as `b`, for `FULL_DATA`. `USING`, so an
 /// unqualified `id` still names the message's.
 const BODIES: &str = "LEFT JOIN message_bodies b USING (id)";
+/// An account's (?1) unread mail in one folder (?2), by the `unread` index.
+const INBOX_UNREAD: &str = "SELECT COUNT(*) FROM messages
+     WHERE account=?1 AND folder=?2 AND json_extract(data,'$.unread')";
+/// A mailbox's newest unread messages (`Store::newest_unread`), from the
+/// `unread` index in its order.
+const NEWEST_UNREAD: &str = "SELECT data FROM messages
+     WHERE account=?1 AND folder=?2 AND json_extract(data,'$.unread')
+     ORDER BY date DESC LIMIT ?3";
+
+/// Databases from before the `unread` index held each row's date have it
+/// made again with it (by the schema's `CREATE INDEX IF NOT EXISTS`), once:
+/// the newest unread mail is then found in it rather than by sorting every
+/// unread message of the mailbox.
+fn upgrade_unread_index(db: &Connection) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    let sql: Option<String> = db
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='unread' AND tbl_name='messages'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if sql.is_some_and(|sql| !sql.contains("date")) {
+        db.execute_batch("DROP INDEX unread;")?;
+    }
+    Ok(())
+}
 /// The same, joined after another table (`SOURCES`), by `messages.id`.
 const BODIES_ON: &str = "LEFT JOIN message_bodies b ON b.id=messages.id";
 /// Saved sources' columns, in the order `unpack` and `unpack_head` take
@@ -4551,10 +5244,6 @@ pub enum Prefetch {
     /// Its text alone (`Mail::partial`, with its body kept): attachments
     /// download when it is opened.
     Text,
-    /// Its whole source, but only where the server listed no attachments:
-    /// the rest download when opened. For servers whose text isn't read
-    /// apart from their attachments here.
-    NoAttachments,
 }
 impl Prefetch {
     /// The condition (`AND …`, on `messages`' columns) leaving out what
@@ -4563,10 +5252,6 @@ impl Prefetch {
         match self {
             Prefetch::Whole => "",
             Prefetch::Text => "AND NOT coalesce(json_extract(messages.data,'$.partial'),0)",
-            Prefetch::NoAttachments => {
-                "AND NOT coalesce(json_extract(messages.data,'$.partial'),0) \
-                 AND NOT coalesce(json_extract(messages.data,'$.has_attachments'),0)"
-            }
         }
     }
 }
@@ -4703,6 +5388,19 @@ struct ReceiptsFound {
 }
 
 /// A message as `Store::parcels` lists it, without its text.
+/// A message of the Inbox, as the Summary's activity counts it
+/// (`Store::inbox_activity`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivityRow {
+    pub date: i64,
+    pub sender: String,
+    pub from: String,
+    pub unread: bool,
+}
+
+/// Inbox messages `inbox_activity` reads at most for one account.
+const ACTIVITY_ROWS: usize = 5_000;
+
 struct ScanRow {
     id: String,
     folder: String,
@@ -4741,6 +5439,10 @@ const PARCEL_BATCH: usize = 400;
 /// batch of `Store::source_batches`: a count alone let 400 large
 /// messages be held at once.
 const SOURCE_BATCH_BYTES: usize = 32 * 1024 * 1024;
+/// How long a batch of `Store::index_attachments` that reads pictures with
+/// OCR goes on reading messages (one message may take up to
+/// `attachment_text`'s OCR time on its own).
+const OCR_BATCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 /// The most of a message's text the Summary's package search looks
 /// through (`Store::parcel_search_texts`): a long newsletter's tail says
 /// nothing of a parcel.
@@ -4975,6 +5677,47 @@ fn unpack_head(
 /// out first and its row emptied and marked `downloaded` in one write, so
 /// the row, source and all, isn't written twice. Returns how many moved.
 /// Whether `table` has a column `column`.
+/// Rewrites `account`'s queued offline rows that name folder `old` to
+/// name `new` (and message ids by `rekey`, where a folder's name is in
+/// them): see `offline::rename_in_row`. Only rows whose text holds the old
+/// name are read.
+fn rewrite_queued(
+    tx: &rusqlite::Transaction,
+    account: &str,
+    old: &str,
+    new: &str,
+    rekey: crate::manage::backend::offline::Rekey<'_>,
+) -> Result<()> {
+    if old.is_empty() || old == new {
+        return Ok(());
+    }
+    // The name as it is written inside a JSON string.
+    let quoted = serde_json::to_string(old)?;
+    let inner = &quoted[1..quoted.len() - 1];
+    let mut changed: Vec<(i64, String)> = Vec::new();
+    {
+        let mut q = tx.prepare(
+            "SELECT seq, kind, data FROM offline_changes WHERE account=?1 AND instr(data, ?2)>0",
+        )?;
+        let mut rows = q.query(params![account, inner])?;
+        while let Some(row) = rows.next()? {
+            let (seq, kind, data): (i64, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            if let Some(next) =
+                crate::manage::backend::offline::rename_in_row(&kind, &data, old, new, rekey)
+            {
+                changed.push((seq, next));
+            }
+        }
+    }
+    for (seq, data) in changed {
+        tx.execute(
+            "UPDATE offline_changes SET data=?2 WHERE seq=?1",
+            params![seq, data],
+        )?;
+    }
+    Ok(())
+}
+
 fn has_column(db: &Connection, table: &str, column: &str) -> Result<bool> {
     let n: i64 = db.query_row(
         "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
@@ -5285,6 +6028,7 @@ fn read_records(db: &Connection, key: &str) -> Result<String> {
 fn write_preferences(db: &Mutex<Connection>, queue: &PrefQueue, rx: mpsc::Receiver<()>) {
     let write = |batch: &HashMap<String, String>| -> Result<()> {
         let db = db.lock().unwrap_or_else(|e| e.into_inner());
+        let _activity = WriteGuard::new();
         let db = db.unchecked_transaction()?;
         for (key, value) in batch {
             put_preference(&db, key, value)?;
@@ -5330,7 +6074,7 @@ fn write_preferences(db: &Mutex<Connection>, queue: &PrefQueue, rx: mpsc::Receiv
 }
 // The service name predates the Picacho name; keep it so saved credentials
 // stay readable.
-const SECRET_SERVICE: &str = "com.pinal.native-mail";
+pub(crate) const SECRET_SERVICE: &str = "com.pinal.native-mail";
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn secret_entry(id: &str) -> Result<keyring::Entry> {
     // Inside Flatpak: the Secret portal's keyring, not the host's whole
@@ -5344,15 +6088,19 @@ pub fn secret_entry(id: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(SECRET_SERVICE, id)
         .with_context(|| t!("manage-store-cannot-access-the-system-keychain"))
 }
-/// iOS keeps credentials in the app's own Keychain (Protected Data); Android
-/// keeps them in the app's SharedPreferences, encrypted with a key held by the
-/// Android Keystore. keyring's own Entry has a default store on neither.
+/// iOS keeps credentials in the Keychain (Protected Data), in the access
+/// group the app shares with its Notification Service Extension
+/// (`keychain_share`); Android keeps them in the app's SharedPreferences,
+/// encrypted with a key held by the Android Keystore. keyring's own Entry
+/// has a default store on neither.
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn secret_entry(id: &str) -> Result<keyring_core::Entry> {
     static STORE: std::sync::LazyLock<std::result::Result<(), String>> =
         std::sync::LazyLock::new(|| {
             #[cfg(target_os = "ios")]
-            let store = apple_native_keyring_store::protected::Store::new();
+            let store = crate::manage::keychain_share::ios_store(
+                crate::manage::keychain_share::access_group(),
+            );
             // Needs ndk-context, which android-activity sets up before android_main.
             #[cfg(target_os = "android")]
             let store = android_native_keyring_store::Store::new();
@@ -5485,10 +6233,298 @@ pub fn write_secret(id: &str, s: &Secret) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// iOS's Notification Service Extension opens the app's store beside
+    /// it: what it writes is noticed by the app (`data_version`), which
+    /// reads its lists again; and it leaves an encryption switch the app
+    /// may be in the middle of alone.
+    #[test]
+    fn another_process_writes_are_noticed() -> Result<()> {
+        let (p, app) = temp_store()?;
+        let mut a = Account::new(Provider::Imap);
+        a.email = "qa@example.com".into();
+        app.save_account(&a)?;
+        assert!(
+            !app.refresh_after_outside_writes(),
+            "the first look only notes"
+        );
+        let converting = p.join(vault::CONVERTING_FILE);
+        std::fs::write(&converting, b"the app's switch")?;
+        let extension = Store::open_secondary(&p)?;
+        assert!(converting.exists());
+        // Opening it may write (what a newer version adds): noticed or not.
+        app.refresh_after_outside_writes();
+        let before = app.list_revision(&a.id);
+        assert!(!app.refresh_after_outside_writes());
+        extension.set_preference("written-elsewhere", "1")?;
+        assert!(app.refresh_after_outside_writes());
+        assert_ne!(app.list_revision(&a.id), before);
+        assert_eq!(app.preference("written-elsewhere").as_deref(), Some("1"));
+        assert!(!app.refresh_after_outside_writes());
+        drop(extension);
+        drop(app);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+
+    /// While the store is written, the process's write activity is on
+    /// (iOS asks for background time then), and it ends a moment after
+    /// writes stop, once for a burst of them.
+    #[test]
+    fn writes_keep_the_activity_on_until_they_stop() -> Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static BEGUN: AtomicUsize = AtomicUsize::new(0);
+        static ENDED: AtomicUsize = AtomicUsize::new(0);
+        struct Counting;
+        impl WriteActivity for Counting {
+            fn begin(&self) {
+                BEGUN.fetch_add(1, Ordering::SeqCst);
+            }
+            fn end(&self) {
+                ENDED.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        set_write_activity(Box::new(Counting));
+        let (p, store) = temp_store()?;
+        for i in 0..20 {
+            store.set_preference("burst", &i.to_string())?;
+        }
+        assert!(BEGUN.load(Ordering::SeqCst) >= 1);
+        // Other tests write too: what matters is that it ends once they stop.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let writing = WRITING.lock().unwrap();
+            if !writing.begun && writing.count == 0 {
+                break;
+            }
+            drop(writing);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the activity never ended"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(ENDED.load(Ordering::SeqCst) >= 1);
+        drop(store);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+
     fn temp_store() -> Result<(std::path::PathBuf, Store)> {
         let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let s = Store::open(&p)?;
         Ok((p, s))
+    }
+
+    /// A server conversation's folders, by the index, its account's alone.
+    #[test]
+    fn a_conversations_folders() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let row = |id: &str, account: &str, folder: &str, thread: &str| {
+            let mut m = Mail {
+                id: id.into(),
+                account: account.into(),
+                remote_folder: folder.into(),
+                ..Mail::default()
+            };
+            m.set_thread_id(thread);
+            m
+        };
+        store.save_messages(&[
+            row("a:1", "a", "INBOX", "oid:T1"),
+            row("a:2", "a", "Projects", "oid:T1"),
+            row("a:3", "a", "Projects", "oid:T1"),
+            row("a:4", "a", "Old", "oid:T2"),
+            row("b:1", "b", "Elsewhere", "oid:T1"),
+        ])?;
+        let mut found = store.thread_folders("a", "oid:T1", 10)?;
+        found.sort();
+        assert_eq!(found, ["INBOX", "Projects"]);
+        assert_eq!(store.thread_folders("a", "oid:T1", 1)?.len(), 1);
+        assert!(store.thread_folders("a", "", 10)?.is_empty());
+        let plan: String = store
+            .read()
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT DISTINCT json_extract(data,'$.remote_folder') FROM messages WHERE account='a' AND json_extract(data,'$.thread_id')='oid:T1' AND json_extract(data,'$.thread_id') <> ''",
+                [],
+                |r| r.get(3),
+            )?;
+        assert!(
+            plan.contains("COVERING INDEX server_thread_folders"),
+            "{plan}"
+        );
+        drop(store);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+
+    /// A mailbox's newest unread mail, newest first, its account's and
+    /// mailbox's alone, from the `unread` index in its order (no sorting).
+    #[test]
+    fn newest_unread_comes_from_the_unread_index_by_date() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let row = |id: &str, account: &str, folder: Folder, date: i64, unread: bool| Mail {
+            id: id.into(),
+            account: account.into(),
+            folder,
+            date,
+            unread,
+            body: Some("text".into()),
+            ..Mail::default()
+        };
+        let mut rows = vec![
+            row("a:old", "a", Folder::Inbox, 10, true),
+            row("a:mid", "a", Folder::Inbox, 20, true),
+            row("a:archived", "a", Folder::Archive, 40, true),
+            row("b:new", "b", Folder::Inbox, 50, true),
+        ];
+        // Much read mail newer than any unread.
+        rows.extend(
+            (0..50).map(|i| row(&format!("a:read{i}"), "a", Folder::Inbox, 100 + i, false)),
+        );
+        store.save_messages(&rows)?;
+        let ids = |list: Vec<Mail>| list.into_iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(store.newest_unread("a", Folder::Inbox, 5)?),
+            ["a:mid", "a:old"]
+        );
+        assert_eq!(ids(store.newest_unread("a", Folder::Inbox, 1)?), ["a:mid"]);
+        assert!(store.newest_unread("a", Folder::Inbox, 0)?.is_empty());
+        assert!(store.newest_unread("nobody", Folder::Inbox, 5)?.is_empty());
+        assert!(
+            store
+                .newest_unread("a", Folder::Inbox, 5)?
+                .iter()
+                .all(|m| m.body.is_none())
+        );
+        let plan: Vec<String> = {
+            let db = store.read();
+            let mut q = db.prepare(&format!("EXPLAIN QUERY PLAN {NEWEST_UNREAD}"))?;
+            q.query_map(params!["a", "inbox", 5], |r| r.get(3))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let plan = plan.join("; ");
+        assert!(
+            plan.contains("INDEX unread (account=? AND folder=?)"),
+            "{plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "sorted by the index: {plan}");
+        drop(store);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+
+    /// A database whose `unread` index was made before it held dates gets
+    /// it made again with them, keeping what it finds.
+    #[test]
+    fn an_older_unread_index_is_made_again_with_dates() -> Result<()> {
+        let (p, store) = temp_store()?;
+        store.save_messages(&[Mail {
+            id: "a:1".into(),
+            account: "a".into(),
+            folder: Folder::Inbox,
+            unread: true,
+            ..Mail::default()
+        }])?;
+        store.write().execute_batch(
+            "DROP INDEX unread;
+             CREATE INDEX unread ON messages(account, folder) WHERE json_extract(data,'$.unread');",
+        )?;
+        drop(store);
+        let store = Store::open(&p)?;
+        let sql: String = store.read().query_row(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='unread'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert!(sql.contains("date DESC"), "{sql}");
+        assert_eq!(store.inbox_unread("a")?, 1);
+        assert_eq!(store.newest_unread("a", Folder::Inbox, 3)?.len(), 1);
+        drop(store);
+        // Opening it again leaves it be.
+        let store = Store::open(&p)?;
+        assert_eq!(store.inbox_unread("a")?, 1);
+        drop(store);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+
+    /// Unread inbox mail by account (the app icon's count), searched for in
+    /// the `unread` partial index.
+    #[test]
+    fn inbox_unread_comes_from_the_unread_index() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let row = |id: &str, account: &str, folder: Folder, unread: bool| Mail {
+            id: id.into(),
+            account: account.into(),
+            folder,
+            unread,
+            ..Mail::default()
+        };
+        store.save_messages(&[
+            row("a:1", "a", Folder::Inbox, true),
+            row("a:2", "a", Folder::Inbox, true),
+            row("a:3", "a", Folder::Inbox, false),
+            row("a:4", "a", Folder::Archive, true),
+            row("b:1", "b", Folder::Inbox, true),
+            row("c:1", "c", Folder::Sent, true),
+        ])?;
+        assert_eq!(store.inbox_unread("a")?, 2);
+        assert_eq!(store.inbox_unread("b")?, 1);
+        assert_eq!(store.inbox_unread("c")?, 0);
+        assert_eq!(store.inbox_unread("nobody")?, 0);
+        let plan: String = store.read().query_row(
+            &format!("EXPLAIN QUERY PLAN {INBOX_UNREAD}"),
+            params!["a", "inbox"],
+            |r| r.get(3),
+        )?;
+        assert!(
+            plan.contains("SEARCH messages USING INDEX unread (account=? AND folder=?)"),
+            "{plan}"
+        );
+        drop(store);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+
+    /// A folder renamed or moved with those inside it: their rows follow
+    /// in one transaction, other accounts' and folders' rows stay; and an
+    /// account removed takes its JMAP subscriptions' list with it.
+    #[test]
+    fn remote_folders_rows_follow_renames() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let row = |id: &str, account: &str, folder: &str| Mail {
+            id: id.into(),
+            account: account.into(),
+            folder: Folder::Other,
+            remote_folder: folder.into(),
+            ..Mail::default()
+        };
+        store.save_messages(&[
+            row("a:1", "a", "Work"),
+            row("a:2", "a", "Work/Clients"),
+            row("a:3", "a", "Workshop"),
+            row("b:1", "b", "Work"),
+        ])?;
+        store.rename_remotes(
+            "a",
+            &[
+                ("Work".into(), "Archive/Work".into()),
+                ("Work/Clients".into(), "Archive/Work/Clients".into()),
+            ],
+        )?;
+        let folder_of = |id: &str| store.message(id).unwrap().unwrap().remote_folder;
+        assert_eq!(folder_of("a:1"), "Archive/Work");
+        assert_eq!(folder_of("a:2"), "Archive/Work/Clients");
+        assert_eq!(folder_of("a:3"), "Workshop");
+        assert_eq!(folder_of("b:1"), "Work");
+        store.rename_remotes("a", &[])?;
+        store.set_preference("jmap_subscribed:a", "[[],\"q1\"]")?;
+        store.remove_account("a")?;
+        assert!(store.preference("jmap_subscribed:a").is_none());
+        drop(store);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
     }
 
     /// Messages' text lives in `message_bodies`, not their rows' JSON: a
@@ -6086,6 +7122,10 @@ mod tests {
             &crate::manage::reading::message_key("demo", &b.id),
             "remote",
         )?;
+        s.set_preference(
+            &crate::manage::reading::charset_key("demo", &b.id),
+            "windows-1251",
+        )?;
         let snoozed = vec![crate::manage::backend::snooze::Snoozed {
             message_id: "<s@x>".into(),
             subject: "s".into(),
@@ -6133,6 +7173,14 @@ mod tests {
             ))
             .as_deref(),
             Some("remote")
+        );
+        assert_eq!(
+            s.preference(&crate::manage::reading::charset_key(
+                "demo",
+                &format!("demo:{new}:7:2")
+            ))
+            .as_deref(),
+            Some("windows-1251")
         );
         assert!(s.preference("snoozed:demo").unwrap().contains(new));
         // Nothing names the old prefix anywhere.
@@ -6230,6 +7278,69 @@ mod tests {
         assert!(batches.iter().all(|b| b.len() <= 3), "{batches:?}");
         let all: Vec<String> = batches.concat();
         assert_eq!(all, ms.iter().map(|m| m.id.clone()).collect::<Vec<_>>());
+        drop(s);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+    /// Text read by an older reader is read again only where the
+    /// message's attachments may now give more; the rest is marked as read
+    /// by this one, noting pictures for OCR.
+    #[test]
+    fn attachment_text_read_by_an_older_reader() -> Result<()> {
+        use crate::manage::attachment_text::READER;
+        let (p, s) = temp_store()?;
+        let raw = |name: &str, mime: &str, body: &str| {
+            format!(
+                "From: a@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: {mime}; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n\r\n{body}\r\n--b--\r\n"
+            )
+        };
+        let mut ms = demo_mail();
+        ms.truncate(3);
+        let listed = [
+            ("q3.csv", "text/csv", "region,revenue"),
+            ("old.rtf", "application/rtf", r"{\rtf1 Lease agreement}"),
+            ("scan.png", "image/png", "x"),
+        ];
+        for (m, (name, mime, _)) in ms.iter_mut().zip(listed) {
+            m.has_attachments = true;
+            m.set_attachments(vec![Attachment {
+                name: name.into(),
+                mime: mime.into(),
+                size: 10,
+                part: 1,
+                section: String::new(),
+                encoding: String::new(),
+            }]);
+        }
+        s.save_messages(&ms)?;
+        for (m, (name, mime, body)) in ms.iter().zip(listed) {
+            s.save_raw(&m.id, raw(name, mime, body).as_bytes())?;
+        }
+        while s.index_attachments(&mut String::new(), 10)? > 0 {}
+        let row = |id: &str| -> Result<(String, i64, i64)> {
+            Ok(s.read().query_row(
+                "SELECT text, reader, ocr FROM message_attachment_text WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        };
+        assert_eq!(row(&ms[0].id)?.1, READER);
+        assert!(row(&ms[1].id)?.0.contains("Lease agreement"));
+        assert_eq!(row(&ms[2].id)?.2, 1, "a picture, not read without OCR");
+        // As an older reader left them.
+        s.write()
+            .execute_batch("UPDATE message_attachment_text SET reader=0, ocr=0, text='stale'")?;
+        let mut at = String::new();
+        assert_eq!(s.index_attachments(&mut at, 10)?, 3);
+        assert_eq!(s.index_attachments(&mut at, 10)?, 0);
+        // A CSV is read the same: marked, not read again.
+        assert_eq!(row(&ms[0].id)?, ("stale".to_string(), READER, 0));
+        // Rich Text wasn't read before: read again.
+        assert!(row(&ms[1].id)?.0.contains("Lease agreement"));
+        assert_eq!(row(&ms[1].id)?.1, READER);
+        // A picture: marked for OCR.
+        assert_eq!(row(&ms[2].id)?, ("stale".to_string(), READER, 1));
+        assert_eq!(s.index_attachments(&mut String::new(), 10)?, 0, "all read");
         drop(s);
         std::fs::remove_dir_all(p)?;
         Ok(())
@@ -6725,11 +7836,9 @@ mod tests {
         let mut text = vec![ms[1].id.clone(), ms[2].id.clone()];
         text.sort();
         assert_eq!(ids(Prefetch::Text)?, text);
-        assert_eq!(ids(Prefetch::NoAttachments)?, [ms[2].id.clone()]);
         let counts = |prefetch| s.download_counts(1 << 20, &[("demo".into(), i64::MIN, prefetch)]);
         assert_eq!(counts(Prefetch::Whole)?, (3, 3));
         assert_eq!(counts(Prefetch::Text)?, (3, 2));
-        assert_eq!(counts(Prefetch::NoAttachments)?, (3, 1));
         let _ = std::fs::remove_dir_all(p);
         Ok(())
     }
@@ -6777,6 +7886,7 @@ mod tests {
             label: "2026".into(),
             depth: 1,
             nestable: true,
+            subscribed: None,
         }];
         s.save_folders("demo", &folders)?;
         assert_eq!(s.folders("demo"), folders);
@@ -6796,8 +7906,11 @@ mod tests {
         s.set_preference(&reading, "{}")?;
         s.set_preference(&other_reading, "{}")?;
         s.set_preference("reading_defaults", "{}")?;
+        let charset = crate::manage::reading::charset_key("demo", "demo-0");
+        s.set_preference(&charset, "koi8-r")?;
         s.remove_account("demo")?;
         assert!(s.preference(&reading).is_none());
+        assert!(s.preference(&charset).is_none());
         assert!(s.preference(&other_reading).is_some());
         assert!(s.preference("reading_defaults").is_some());
         drop(s);
@@ -6888,14 +8001,14 @@ pub const SYSTEM_SEARCH_PUSH_PREFERENCE: &str = "system_search_push";
 const SYSTEM_SEARCH_ON: &str =
     "(SELECT value FROM preferences WHERE key='system_search_push')='true'";
 /// The longest text of a message given to the system's search, in characters.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 const SYSTEM_SEARCH_TEXT: i64 = 32 * 1024;
 
 /// What the system's search now has of a queued message: its id, its
 /// place in the queue, and what it is listed as (account, name), if anything.
 pub type SystemSearchDone = (String, i64, Option<(String, String)>);
 /// A message as the system's search is given it (`Store::system_search_items`).
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SystemSearchMessage {
     pub account: String,
@@ -6914,7 +8027,6 @@ pub struct SystemSearchMessage {
 
 /// A message as `SystemSearchMessage`, by id (?1), with at most ?2
 /// characters of its text.
-#[cfg_attr(target_os = "android", allow(dead_code))]
 const SYSTEM_SEARCH_MESSAGE: &str = "SELECT account, folder, date,
    coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.from'),''),
    coalesce(json_extract(data,'$.sender'),''), coalesce(json_extract(data,'$.to'),''),
@@ -6923,7 +8035,6 @@ const SYSTEM_SEARCH_MESSAGE: &str = "SELECT account, folder, date,
    coalesce(json_extract(data,'$.message_id'),'')
  FROM messages WHERE id=?1";
 
-#[cfg_attr(target_os = "android", allow(dead_code))]
 fn system_search_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<SystemSearchMessage> {
     Ok(SystemSearchMessage {
         account: r.get(0)?,
@@ -6941,7 +8052,7 @@ fn system_search_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<SystemSearch
 
 /// A message queued for the system's search: what it is now, and what
 /// the system's search was given of it before.
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemSearchItem {
     pub id: String,
@@ -7386,7 +8497,7 @@ mod snapshot_tests {
         // The queries themselves, as the store runs them, still answer.
         store.unread_counts()?;
         store.subscriptions(&["a".into()])?;
-        for prefetch in [Prefetch::Whole, Prefetch::Text, Prefetch::NoAttachments] {
+        for prefetch in [Prefetch::Whole, Prefetch::Text] {
             store.download_counts(9, &[("a".into(), 0, prefetch)])?;
             store.missing("a", 9, 5, 0, prefetch)?;
             let skipped = prefetch.skipped();

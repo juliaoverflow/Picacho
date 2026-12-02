@@ -169,6 +169,9 @@ shortcuts-no-longer-has = { $actions } no longer has { $keys }
 
 shortcuts-click-a-shortcut-and-press-the = Click a shortcut, then press the keys you want.
 
+# The same on a tablet, with its hardware keyboard.
+shortcuts-tap-a-shortcut-and-press-the = Tap a shortcut, then press the keys you want on the keyboard.
+
 shortcuts-change-the-shortcut-for = Change the shortcut for { $label }
 
 shortcuts-press-keys-esc-cancels = Press keys… (Esc cancels)

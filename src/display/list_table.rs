@@ -139,6 +139,35 @@ fn cell(width: u16, flexible: bool) -> Div {
     }
 }
 
+/// A right-to-left table's sideways scroll as its scrollbar sees it. The
+/// scrollbar draws its thumb from the left, as far along as the offset
+/// says; a right-to-left table's offset counts from its right edge (where
+/// its first column is), so it's turned around: unscrolled, the thumb is
+/// on the right.
+#[derive(Clone)]
+struct ScrollFromLeft(ScrollHandle);
+
+impl gpui_component::scroll::ScrollbarHandle for ScrollFromLeft {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.0.bounds()
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        let offset = self.0.offset();
+        point(-self.0.max_offset().x - offset.x, offset.y)
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let max = self.0.max_offset().x;
+        let from_start = (-max - offset.x).clamp(-max, px(0.));
+        self.0.set_offset(point(from_start, offset.y));
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        (self.0.max_offset() + self.0.bounds().size.into()).into()
+    }
+}
+
 impl MailApp {
     /// Whether the list shows the table: chosen, and not on a phone.
     pub(super) fn shows_table(&self) -> bool {
@@ -219,17 +248,22 @@ impl MailApp {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .child(gpui_component::scroll::Scrollbar::vertical(
-                        &self.list_scroll,
-                    )),
+                    .child(
+                        gpui_component::scroll::Scrollbar::vertical(&self.list_scroll)
+                            .placement(super::panes::scrollbar_placement()),
+                    ),
             )
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .child(gpui_component::scroll::Scrollbar::horizontal(
-                        &self.table_scroll,
-                    )),
+                    .child(if crate::i18n::direction().is_rtl() {
+                        gpui_component::scroll::Scrollbar::horizontal(&ScrollFromLeft(
+                            self.table_scroll.clone(),
+                        ))
+                    } else {
+                        gpui_component::scroll::Scrollbar::horizontal(&self.table_scroll)
+                    }),
             )
             .into_any_element()
     }
@@ -432,9 +466,9 @@ impl MailApp {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
-                    this.begin_resize(pane, f32::from(e.position.x), cx);
+                    this.begin_resize(pane, super::panes::layout_x(e.position.x, w), cx);
                 }),
             )
             // A click on the edge isn't a click on the header (sorting).
@@ -851,7 +885,13 @@ impl MailApp {
             OrgAction::ColumnsMenu => {
                 let b = self.filter_anchor.get();
                 let entries = self.column_entries(None);
-                self.open_menu(point(b.left(), b.bottom() + px(4.)), entries, cx);
+                // Under the button's leading edge (its right, right to left).
+                let x = if crate::i18n::direction().is_rtl() {
+                    b.right()
+                } else {
+                    b.left()
+                };
+                self.open_menu(point(x, b.bottom() + px(4.)), entries, cx);
             }
             // The rest are `org_action`'s own.
             _ => {}

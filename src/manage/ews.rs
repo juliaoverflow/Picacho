@@ -114,6 +114,7 @@ pub(super) fn remote_folders(folders: &[MailFolder]) -> Vec<RemoteFolder> {
             label: f.name.clone(),
             depth: f.depth,
             nestable: true,
+            subscribed: None,
         })
         .collect()
 }
@@ -156,7 +157,7 @@ impl Backend {
             &a.ews_endpoint(),
             &a.email,
             auth(a, &secret),
-            self.tls_connector()?,
+            self.account_tls(a)?,
         )?);
         // A token's session lasts as long as the token.
         let expires = if a.sso.is_some() && secret.expires_at > 0 {
@@ -193,7 +194,7 @@ impl Backend {
             && let Ok(Some(found)) = ews::autodiscover(
                 &a.email,
                 &autodiscover_auth(a, secret),
-                self.tls_connector()?,
+                self.account_tls(a)?,
             )
         {
             a.ews_url = found;
@@ -209,7 +210,7 @@ impl Backend {
             &a.ews_endpoint(),
             &a.email,
             auth(a, secret),
-            self.tls_connector()?,
+            self.account_tls(a)?,
         )?;
         s.reload_folders()?;
         Ok(())
@@ -463,11 +464,22 @@ impl Backend {
     }
 
     pub(super) fn download_batch_ews(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
-        let missing =
-            self.store
-                .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch_for(a))?;
+        let prefetch = prefetch_for(a);
+        let missing = self
+            .store
+            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?;
         if missing.is_empty() {
             return Ok(0);
+        }
+        // Mail listed with attachments: its text alone now, in one request;
+        // the attachments when it is opened (`Prefetch::Text`).
+        let (texts, missing): (Vec<Mail>, Vec<Mail>) = missing
+            .into_iter()
+            .partition(|m| prefetch == Prefetch::Text && m.has_attachments);
+        let (texts_kept, whole) = self.keep_api_texts(a, texts)?;
+        let missing: Vec<Mail> = missing.into_iter().chain(whole).collect();
+        if missing.is_empty() || (texts_kept > 0 && self.someone_waiting(&a.id)) {
+            return Ok(texts_kept);
         }
         // As many as come to about 12 MB at most (one, if it's larger):
         // GetItem answers with all of them at once, base64 in XML, held
@@ -484,7 +496,7 @@ impl Backend {
             .collect();
         let asked = ids(a, &missing);
         let got = self.with_ews(a, |s| s.mimes(&asked))?;
-        let mut stored = 0;
+        let mut stored = texts_kept;
         for (id, raw) in got {
             if raw.len() > large::MAX_DOWNLOAD {
                 continue;
@@ -955,9 +967,7 @@ impl Backend {
             })
         })?;
         self.store.save_folders(&a.id, &change.folders)?;
-        for (old, new) in &change.moved {
-            self.store.rename_remote(&a.id, old, new)?;
-        }
+        self.store.rename_remotes(&a.id, &change.moved)?;
         Ok(change)
     }
     pub(super) fn delete_folder_ews(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {

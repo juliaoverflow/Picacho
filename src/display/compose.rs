@@ -123,6 +123,17 @@ impl MailApp {
             self.notice(t!("compose-that-email-link-isnt-valid"), true, cx);
             return;
         };
+        self.compose_link(m, w, cx);
+    }
+
+    /// A new message from a `mailto:` link's parts (or a share's, macOS's
+    /// Share menu: `tools::open_share`).
+    pub(super) fn compose_link(
+        &mut self,
+        m: super::links::Mailto,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.compose_with(0, None, None, Some(m.to.clone()), None, w, cx);
         // The composer just opened is the newest.
         if let Some(composer) = self.composers.last().cloned() {
@@ -655,11 +666,12 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Composer>> {
-        // A phone has one window: every composer covers it.
-        let placement = if self.mobile.on {
-            Placement::Maximized
-        } else {
-            placement
+        // A phone has one window: every composer covers it. An iPad opens
+        // one in a window of its own (a scene) where asked to.
+        let placement = match placement {
+            Placement::Window if self.has_windows() => Placement::Window,
+            _ if self.mobile.on => Placement::Maximized,
+            placement => placement,
         };
         let answers = answers.filter(|_| placement == Placement::Inline);
         let accounts = self.accounts.clone();
@@ -693,6 +705,7 @@ impl MailApp {
                             c.window = Some(window.window_handle());
                             c.focus_first(window, cx);
                         });
+                        window::detached_opened(window);
                         *out.borrow_mut() = Some(composer.clone());
                         let view = cx.new(|_| ComposeWindow { composer });
                         cx.new(|cx| Root::new(view, window, cx))
@@ -700,6 +713,19 @@ impl MailApp {
                 )
                 .ok()?;
             let composer = made.borrow_mut().take()?;
+            // An iPad's scene for it shows the draft again should the
+            // system restore it (it is saved as it is written).
+            if self.mobile.on {
+                let link = crate::display::scenes::SceneLink::Draft {
+                    account: composer.read(cx).draft.account.clone(),
+                    id: composer.read(cx).draft.id.clone(),
+                };
+                crate::display::scenes::remember(
+                    AnyWindowHandle::from(handle).window_id(),
+                    None,
+                    Some(link.to_link()),
+                );
+            }
             let app = cx.weak_entity();
             let watched = composer.clone();
             let _ = handle.update(cx, |_, window, cx| {
@@ -871,7 +897,12 @@ impl MailApp {
             },
             move |this, result, cx| {
                 this.draft_syncs.remove(&id);
-                this.account_result(&id, IssueSource::Sync(Folder::Drafts.key().into()), &result);
+                this.account_result(
+                    &id,
+                    IssueSource::Sync(Folder::Drafts.key().into()),
+                    &result,
+                    cx,
+                );
                 if result.is_ok() {
                     this.refresh_drafts(cx);
                 }
@@ -890,10 +921,15 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         let from = composer.read(cx).placement;
-        // A phone keeps composers full screen.
-        if self.mobile.on && placement != Placement::Maximized {
-            return;
-        }
+        // A phone keeps composers full screen. An iPad also moves one into
+        // a window of its own (a scene) and back, covering the mail window.
+        let placement = match placement {
+            _ if !self.mobile.on => placement,
+            Placement::Maximized => Placement::Maximized,
+            Placement::Window if self.has_windows() => Placement::Window,
+            _ if from == Placement::Window => Placement::Maximized,
+            _ => return,
+        };
         let windowed = |p: Placement| p == Placement::Window;
         if !windowed(from) && !windowed(placement) {
             self.inline_replies
@@ -1031,6 +1067,8 @@ impl MailApp {
             placement,
             delivering: false,
         });
+        // The composer is gone from where focus was: what became of it.
+        announce::announce(cx, t!("compose-sending"), announce::Politeness::Polite);
         let delay = Duration::from_secs(u64::from(self.compose_options.undo_send_seconds));
         let timer = cx.background_executor().timer(delay);
         cx.spawn(async move |this, cx| {
@@ -1088,7 +1126,7 @@ impl MailApp {
                     .cloned();
                 // A deleted alias is not a problem with the mailbox.
                 if gone.is_none() {
-                    this.account_result(&account_id, IssueSource::Send, &result);
+                    this.account_result(&account_id, IssueSource::Send, &result, cx);
                 }
                 match (result, gone) {
                     (Ok(notes), _) => {
@@ -1223,6 +1261,16 @@ impl MailApp {
                 cx.notify();
             });
         }
+        // How far, sparingly; how it ended is `merge_done`'s.
+        let current = (total - left + 1).min(total);
+        announce::progress(
+            cx,
+            announce::Work::Merge,
+            total - left,
+            total,
+            || t!("composer-merge-sending", current = current, count = total),
+            String::new,
+        );
         let d = Draft {
             account: a.id.clone(),
             ..d
@@ -1278,6 +1326,8 @@ impl MailApp {
         let Some(queue) = self.merge_queue.take() else {
             return;
         };
+        // Its end is said below, as a notice or the composer's error.
+        announce::forget(cx, &announce::Work::Merge);
         let composer = self.merge_composer.take();
         let _ = crate::manage::authoring::merge::Queue::clear(&self.backend.store);
         let (count, failed) = (queue.total, queue.failed);
@@ -1682,7 +1732,17 @@ impl MailApp {
                     let w = FLOAT_W.min(vw - 32.);
                     let h = FLOAT_H.min(vh - TITLEBAR_HEIGHT - 24.).max(BAR_H);
                     let (x, y) = match state.origin {
-                        Some(o) => clamp_origin(o, w, h, vw, vh),
+                        // Where it was dragged to, on the screen: placed
+                        // from the right in a mirrored (right-to-left)
+                        // layout, so its left edge stays there.
+                        Some(o) => {
+                            let (x, y) = clamp_origin(o, w, h, vw, vh);
+                            if window.layout_direction().is_rtl() {
+                                (vw - w - x, y)
+                            } else {
+                                (x, y)
+                            }
+                        }
                         None => {
                             let x = (vw - right - w).max(16.);
                             right += w + GAP;

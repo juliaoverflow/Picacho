@@ -288,8 +288,10 @@ pub struct SyncSettings {
     /// unless turned on.
     #[serde(default)]
     pub proton_push: bool,
-    /// IMAP: only the folders subscribed to on the server are shown (as
-    /// other mail apps show them), unless none of them is.
+    /// IMAP and JMAP: only the folders subscribed to on the server are
+    /// shown (as other mail apps show them), unless none of them is. IMAP
+    /// lists only those; JMAP marks each folder (`RemoteFolder::subscribed`)
+    /// and the sidebar and folder pickers leave the others out.
     #[serde(default)]
     pub subscribed_only: bool,
     /// POP3: delete a message from the server this many days after it was
@@ -439,6 +441,15 @@ pub struct Account {
     /// whose servers use Kerberos. Off by default; never chosen on its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kerberos: bool,
+    /// Presents a TLS client certificate to the account's servers
+    /// (`sync::client_tls`): an IMAP or POP3 account's incoming, outgoing
+    /// and filter servers, signing in with it (SASL EXTERNAL) where they
+    /// offer that; a JMAP or Exchange account's server; and the CalDAV and
+    /// CardDAV servers signing in as the account. Who the certificate
+    /// names, its key being in the keychain. Empty: none
+    /// (`takes_client_certificate` says which accounts can).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_certificate: String,
     /// An organization's own single sign-on (OpenID Connect / OAuth 2.0)
     /// for an IMAP or POP3 account: the identity provider (Keycloak, Okta,
     /// Entra ID, ADFS, Authentik…) that issues tokens the mail servers take
@@ -465,6 +476,35 @@ pub struct Account {
     /// else, and only as the person chose; never a silent fallback.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ews_basic: bool,
+    /// Pinal Mail: the mailbox is zero-access (Private or Open mode at
+    /// Pinal Accounts) and this device was granted its keys, which are in
+    /// the keychain (`Secret::za_keys`). Mail, calendars and contacts are
+    /// then read and written as ciphertext over Pinal Mail's REST API,
+    /// opened here (`manage::zero_access`). None: IMAP and SMTP as usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zero_access: Option<ZeroAccess>,
+}
+/// A zero-access Pinal Mail account's state, as the last key grant and the
+/// server said. Nothing here is secret.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZeroAccess {
+    /// The mode Mail is in at Pinal Accounts, as the last grant said
+    /// (switched only there, in the Privacy tab).
+    pub mode: crate::sync::za::grant::Mode,
+    /// The mail service key's current version: what Picacho seals to.
+    pub version: u64,
+    /// The account's number at the mail server, which sealed content keys
+    /// are bound to (`item:z/<number>/<blob>`); 0 until the server said.
+    #[serde(default)]
+    pub server_account: i64,
+    /// Open mode only: the mailbox is read over IMAP and SMTP with an app
+    /// password (in the keychain as the password) instead of the REST API.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app_password: bool,
+    /// Key versions older than `version` whose messages are all resealed
+    /// to it, and retired at Pinal Accounts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired: Vec<u64>,
 }
 /// Where an account's single sign-on happens and how Picacho is known there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -628,10 +668,12 @@ impl Account {
             credentials_of: String::new(),
             server_send_later: false,
             kerberos: false,
+            client_certificate: String::new(),
             sso: None,
             api: false,
             ews_url: String::new(),
             ews_basic: false,
+            zero_access: None,
         }
     }
     /// An Exchange account's server as typed: its whole EWS address
@@ -682,6 +724,11 @@ impl Account {
             port => format!("{scheme}://{}:{port}/EWS/Exchange.asmx", self.incoming_host),
         }
     }
+    /// Whether it is a zero-access Pinal Mail account read through Pinal
+    /// Mail's REST API, its mail opened here (`manage::zero_access`).
+    pub fn zero_access(&self) -> bool {
+        self.service == Service::Pinal && self.zero_access.as_ref().is_some_and(|z| !z.app_password)
+    }
     /// Whether it reads and sends through the Gmail API.
     pub fn gmail_api(&self) -> bool {
         self.api && self.provider == Provider::Gmail && self.sso.is_none()
@@ -694,6 +741,16 @@ impl Account {
     pub fn ews(&self) -> bool {
         self.provider == Provider::Ews
     }
+    /// Whether it can present a TLS client certificate to its servers
+    /// (`sync::client_tls`): IMAP, POP3, JMAP and Exchange Server accounts,
+    /// whose servers an organization runs; not those signing in to a
+    /// provider's own API (Gmail, Outlook, Proton, Pinal's zero-access).
+    pub fn takes_client_certificate(&self) -> bool {
+        matches!(
+            self.provider,
+            Provider::Imap | Provider::Pop3 | Provider::Jmap | Provider::Ews
+        ) && !self.zero_access()
+    }
     /// Whether it uses its provider's own API (`api`).
     pub fn native_api(&self) -> bool {
         self.gmail_api() || self.graph()
@@ -701,11 +758,11 @@ impl Account {
     /// Whether its mail comes over IMAP (`Provider::imap`, unless it uses
     /// its provider's API).
     pub fn imap(&self) -> bool {
-        self.provider.imap() && !self.native_api()
+        self.provider.imap() && !self.native_api() && !self.zero_access()
     }
     /// Whether it sends through an API rather than SMTP.
     pub fn api_sending(&self) -> bool {
-        self.provider.api_sending() || self.native_api()
+        self.provider.api_sending() || self.native_api() || self.zero_access()
     }
     /// The name shown for the account: its nickname, if it has one.
     pub fn label(&self) -> &str {
@@ -962,6 +1019,11 @@ pub struct RemoteFolder {
     /// Whether the server allows folders inside this one.
     #[serde(default)]
     pub nestable: bool,
+    /// JMAP (RFC 8621 §2: `isSubscribed`): whether it is subscribed to;
+    /// `None` where the server keeps no subscriptions this way (IMAP lists
+    /// only subscribed folders when asked, rather than marking them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscribed: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Attachment {
@@ -1043,6 +1105,9 @@ pub struct Mail {
 pub struct MailExtra {
     /// Copied recipients; empty in cache entries from before it was kept.
     cc: String,
+    /// Blind-copied recipients, where the copy still names them (the
+    /// sender's own: Sent, Drafts); empty elsewhere and in older entries.
+    bcc: String,
     attachments: Vec<Attachment>,
     /// The thread's earlier message ids (References, or In-Reply-To).
     references: String,
@@ -1089,6 +1154,7 @@ pub struct MailExtra {
 impl MailExtra {
     fn is_empty(&self) -> bool {
         self.cc.is_empty()
+            && self.bcc.is_empty()
             && self.attachments.is_empty()
             && self.references.is_empty()
             && self.labels.is_empty()
@@ -1111,6 +1177,11 @@ impl Mail {
     /// Copied recipients.
     pub fn cc(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.cc)
+    }
+    /// Blind-copied recipients, where the copy names them (see
+    /// `MailExtra::bcc`).
+    pub fn bcc(&self) -> &str {
+        self.extra.as_ref().map_or("", |e| &e.bcc)
     }
     pub fn attachments(&self) -> &[Attachment] {
         self.extra.as_ref().map_or(&[], |e| &e.attachments)
@@ -1162,6 +1233,10 @@ impl Mail {
     pub fn set_cc(&mut self, cc: impl Into<String>) {
         let cc = cc.into();
         self.change_extra(cc.is_empty(), |e| e.cc = cc);
+    }
+    pub fn set_bcc(&mut self, bcc: impl Into<String>) {
+        let bcc = bcc.into();
+        self.change_extra(bcc.is_empty(), |e| e.bcc = bcc);
     }
     pub fn set_attachments(&mut self, attachments: Vec<Attachment>) {
         self.change_extra(attachments.is_empty(), |e| e.attachments = attachments);
@@ -1273,6 +1348,8 @@ struct MailRecord {
     #[serde(default)]
     cc: String,
     #[serde(default)]
+    bcc: String,
+    #[serde(default)]
     reply_to: String,
     subject: String,
     snippet: String,
@@ -1373,6 +1450,8 @@ struct MailRecordRef<'a> {
     to: &'a str,
     cc: &'a str,
     #[serde(skip_serializing_if = "no_text")]
+    bcc: &'a str,
+    #[serde(skip_serializing_if = "no_text")]
     reply_to: &'a str,
     subject: &'a str,
     snippet: &'a str,
@@ -1438,6 +1517,7 @@ impl From<MailRecord> for Mail {
     fn from(r: MailRecord) -> Self {
         let extra = MailExtra {
             cc: r.cc,
+            bcc: r.bcc,
             attachments: r.attachments,
             references: r.references,
             labels: r.labels,
@@ -1501,6 +1581,7 @@ impl Serialize for Mail {
             sender: &self.sender,
             to: &self.to,
             cc: self.cc(),
+            bcc: self.bcc(),
             reply_to: &self.reply_to,
             subject: &self.subject,
             snippet: &self.snippet,
@@ -1746,6 +1827,15 @@ pub struct Secret {
     /// Microsoft renews only what is named.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub extra_scopes: String,
+    /// Pinal zero-access: the mail service's private keys by version
+    /// (`KeyRing::to_json`), from the key grant made at sign-in. Kept here,
+    /// in the keychain, and never in the database.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub za_keys: String,
+    /// Pinal zero-access: the Ed25519 identity key (base64url) the first
+    /// grant was signed with; later grants must be signed with it too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub za_identity: String,
 }
 /// Says which secrets are there, never what they are: one printed for
 /// debugging (`{:?}`, an error's details) would otherwise put passwords
@@ -1763,6 +1853,8 @@ impl std::fmt::Debug for Secret {
             .field("mail_key", &kept(&self.mail_key))
             .field("proton_uid", &self.proton_uid)
             .field("proton_key", &kept(&self.proton_key))
+            .field("za_keys", &kept(&self.za_keys))
+            .field("za_identity", &self.za_identity)
             .finish()
     }
 }

@@ -632,3 +632,78 @@ fn deleting_an_attachment_asks_then_shows_the_message_without_it(cx: &mut TestAp
         );
     });
 }
+
+/// On a tablet the preview goes beside the list (narrower upright); on a
+/// phone it takes the list's place, and Back goes back to the list before
+/// leaving the browser.
+#[gpui::test]
+fn a_tablet_previews_attachments_beside_the_list(cx: &mut TestAppContext) {
+    let (view, cx, _store, _, _) = seeded(cx);
+    view.update(cx, |this, cx| {
+        this.mobile.on = true;
+        this.mobile.fake_insets = Some(mobile::Insets::default());
+        cx.notify();
+    });
+    act(
+        &view,
+        Action::Attachments(LibAction::Open {
+            account: ALL_MAIL.into(),
+            mailbox: None,
+            person: None,
+        }),
+        cx,
+    );
+    let item = view.read_with(cx, |this, _| this.library_item("minutes.docx"));
+    act(&view, Action::Attachments(LibAction::Focus(item)), cx);
+    // An iPad in landscape, an iPad mini upright, a phone.
+    for (width, height, beside) in [
+        (1180., 820., Some(380.)),
+        (744., 1133., Some(300.)),
+        (390., 844., None),
+    ] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        frame(cx);
+        frame(cx);
+        let preview = cx.debug_bounds("attachment-preview").expect("the preview");
+        assert_eq!(
+            cx.debug_bounds("attachment-row-0").is_some(),
+            beside.is_some(),
+            "{width}×{height}"
+        );
+        if let Some(beside) = beside {
+            assert!(
+                // Less its border.
+                (f32::from(preview.size.width) - beside).abs() <= 1.5,
+                "{width}×{height}: {preview:?}"
+            );
+        }
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.attachments_back().is_some(), beside.is_none())
+        });
+    }
+    // Back on the phone: the list again, still in the browser.
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    frame(cx);
+    assert!(cx.debug_bounds("attachment-row-0").is_some());
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.app_view, Some(calendar_views::AppView::Attachments));
+        assert!(this.attachments_back().is_none());
+    });
+    // Then out of it.
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    view.read_with(cx, |this, _| assert_eq!(this.app_view, None));
+}
+
+#[test]
+fn the_preview_goes_beside_the_list_where_there_is_room() {
+    use super::attachments::preview_beside;
+    assert_eq!(preview_beside(1000., false), Some(380.));
+    assert_eq!(preview_beside(820., false), Some(380.));
+    assert_eq!(preview_beside(744., false), None);
+    assert_eq!(preview_beside(820., true), Some(380.));
+    assert_eq!(preview_beside(744., true), Some(300.));
+    assert_eq!(preview_beside(680., true), Some(300.));
+    assert_eq!(preview_beside(679., true), None);
+    assert_eq!(preview_beside(0., true), None);
+}

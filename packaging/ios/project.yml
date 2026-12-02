@@ -14,6 +14,11 @@ settings:
     # extensions so App Group IDs and the extensions' bundle IDs follow
     # `PICACHO_IOS_BUNDLE_ID`.
     PICACHO_BUNDLE_ID: tech.pinal.picacho
+    # Whether the Notification Service Extension may drop a push that
+    # brought nothing new (Apple's filtering entitlement, granted on
+    # request); NO for a team without it (scripts/bundle-ios.sh,
+    # PICACHO_IOS_PUSH_FILTERING=0): such a push then shows quietly.
+    PICACHO_PUSH_FILTERING: "YES"
     SWIFT_VERSION: "5.9"
 targets:
   Picacho:
@@ -29,51 +34,128 @@ targets:
       - Notifications.swift
       # Checking for mail in the background (background app refresh).
       - BackgroundRefresh.swift
+      # Instant notifications: the store in the App Group container, and
+      # the device's APNs token (src/ios/push.rs).
+      - Push.swift
       # Proton's human verification (CAPTCHA), in a WKWebView sheet.
       - Verify.swift
       # Proton's security keys over NFC (Core NFC).
       - SecurityKeys.swift
       # What the Share extension hands over.
       - Shares.swift
+      # Email files (.eml, .msg) opened in Picacho (CFBundleDocumentTypes).
+      - Documents.swift
+      # Picacho as the default mail app: its page in the Settings app.
+      - DefaultMailApp.swift
+      # Printing a message: the system's print dialog (UIPrintInteractionController).
+      - Print.swift
+      # Whether a hardware keyboard is connected (GameController's GCKeyboard).
+      - Keyboards.swift
+      # Announcements for VoiceOver: notices, sync progress and errors.
+      - Accessibility.swift
       # Apple's Translation framework, for translating mail on the device
       # (src/manage/translate/system.rs); shared with the macOS app.
       - path: ../apple/translation.swift
+      # Apple's Foundation Models, for summarizing mail on the device
+      # (src/manage/summarize/system.rs); shared with the macOS app.
+      - path: ../apple/summarize.swift
       - Assets.xcassets
       # The permission prompts' text (Info.plist's usage descriptions), by
       # language. The extensions' text is in their folders' Localizable.xcstrings.
       - InfoPlist.xcstrings
+      # An instant notification's own text (its APNs loc-keys), shown only
+      # if the Notification Service Extension couldn't run.
+      - Localizable.xcstrings
     dependencies:
       # Translation.framework is iOS 17.4 and later; Picacho runs on 17.0.
       - sdk: Translation.framework
+        weak: true
+      # FoundationModels.framework is iOS 26 and later (Xcode 26's SDK);
+      # elsewhere summaries come from Picacho's own model.
+      - sdk: FoundationModels.framework
         weak: true
       - target: PicachoWidgets
         embed: true
       - target: PicachoShare
         embed: true
+      # Instant notifications: checks the account a push names, and shows
+      # what arrived (NotificationService/).
+      - target: PicachoNotificationService
+        embed: true
     entitlements:
       path: Picacho.entitlements
       properties:
+        # Instant notifications through APNs (Push.swift). Xcode signs App
+        # Store and TestFlight builds for production; a team without push
+        # builds with PICACHO_IOS_PUSH=0 (scripts/bundle-ios.sh).
+        aps-environment: development
+        # Credentials the Notification Service Extension reads too
+        # (src/manage/keychain_share.rs): the app's own identifier, which
+        # stays its default access group.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PICACHO_BUNDLE_ID)
         com.apple.security.application-groups:
           - group.$(PICACHO_BUNDLE_ID)
         # Security keys held to the iPhone (SecurityKeys.swift).
         com.apple.developer.nfc.readersession.formats:
           - TAG
+        # Picacho as the default mail app (Settings → Apps → Default Apps →
+        # Email): `mailto:` links open here (CFBundleURLTypes below). A
+        # managed entitlement Apple grants on request; a team without it
+        # builds with PICACHO_IOS_MAIL_CLIENT=0 (scripts/bundle-ios.sh).
+        com.apple.developer.mail-client: true
+        # Large attachments shared from iCloud Drive
+        # (src/manage/cloud/icloud.rs): Picacho's own iCloud container,
+        # which iCloud Drive shows as "Picacho". Xcode registers it with
+        # the team (-allowProvisioningUpdates); a team without the iCloud
+        # capability builds with PICACHO_IOS_ICLOUD=0 (scripts/bundle-ios.sh).
+        com.apple.developer.icloud-container-identifiers:
+          - iCloud.$(PICACHO_BUNDLE_ID)
+        com.apple.developer.ubiquity-container-identifiers:
+          - iCloud.$(PICACHO_BUNDLE_ID)
+        com.apple.developer.icloud-services:
+          - CloudDocuments
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: Picacho
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The keychain access group shared with the Notification Service
+        # Extension (keychain-access-groups above), for Rust.
+        PicachoKeychainGroup: $(AppIdentifierPrefix)$(PICACHO_BUNDLE_ID)
+        # The iCloud container (entitlements above), for Rust, and how
+        # iCloud Drive shows its Documents folder: as "Picacho".
+        PicachoICloudContainer: iCloud.$(PICACHO_BUNDLE_ID)
+        NSUbiquitousContainers:
+          iCloud.$(PICACHO_BUNDLE_ID):
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: Picacho
+            NSUbiquitousContainerSupportedFolderLevels: Any
         # The languages Picacho has (locales/), so iOS offers them in its
         # per-app language setting. A test (src/i18n/tests.rs) keeps this
         # list the same as Picacho's.
-        CFBundleLocalizations: [en]
+        CFBundleLocalizations: [en, es]
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: ""
+        # Each window in a scene of its own on an iPad (multitasking, Stage
+        # Manager): the mail window, and messages and messages being written
+        # opened in windows of their own (main.m). iPhones have one scene
+        # whatever this says. Scenes are configured in code (main.m's
+        # configurationForConnectingSceneSession).
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          UIApplicationSupportsMultipleScenes: true
+        # What scenes are asked for and restored with (main.m): a window
+        # Picacho opened, the mail window, a window shown again from its
+        # link (a message, a draft), and a window not restored. The bundle
+        # ID's own, as main.m builds them.
+        NSUserActivityTypes:
+          - $(PICACHO_BUNDLE_ID).window
+          - $(PICACHO_BUNDLE_ID).main
+          - $(PICACHO_BUNDLE_ID).restore
+          - $(PICACHO_BUNDLE_ID).transient
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -88,6 +170,31 @@ targets:
             # The bundle ID's own too: the Share extension opens Picacho
             # with it (<bundle ID>://share/<id>).
             CFBundleURLSchemes: [picacho, tech.pinal.picacho, $(PICACHO_BUNDLE_ID)]
+          # Picacho as the default mail app: `mailto:` links (RFC 6068)
+          # start a message (main.m, src/display/launch.rs).
+          - CFBundleURLName: tech.pinal.picacho.mailto
+            CFBundleURLSchemes: [mailto]
+        # Email files opened in Picacho from Files, Mail or a share sheet's
+        # Open in Picacho: shown as a message (Documents.swift). Not opened
+        # in place: iOS hands Picacho a copy (Documents/Inbox), which
+        # Documents.swift copies into its caches and removes.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Email Message
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.email-message
+              - com.apple.mail.email
+              - com.microsoft.outlook.msg
+        LSSupportsOpeningDocumentsInPlace: false
+        # Outlook's .msg, which iOS doesn't declare itself.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.microsoft.outlook.msg
+            UTTypeDescription: Outlook Message
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [msg]
+              public.mime-type: [application/vnd.ms-outlook]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         # The app lock's Face ID unlock (src/display/biometric.rs).
@@ -171,6 +278,107 @@ targets:
           # main.m's results chosen).
           - -framework
           - CoreSpotlight
+          # Whether a hardware keyboard is connected (Keyboards.swift).
+          - -framework
+          - GameController
+
+  # Instant notifications: iOS runs this for each push the relay passes on
+  # through APNs; the Rust library (the app's own, libpicacho.a) checks the
+  # account it names with the store in the App Group container and says
+  # what to show (NotificationService/NotificationService.swift).
+  PicachoNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+        excludes:
+          - "*.entitlements"
+    entitlements:
+      path: NotificationService/PicachoNotificationService.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(PICACHO_BUNDLE_ID)
+        # The app's credentials and the store's key (the app's identifier
+        # as access group: src/manage/keychain_share.rs).
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PICACHO_BUNDLE_ID)
+        # Drops a push that brought nothing new (a verification, mail
+        # filed away by a rule). A managed entitlement Apple grants on
+        # request; without it, PICACHO_IOS_PUSH_FILTERING=0.
+        com.apple.developer.usernotifications.filtering: true
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Picacho Notifications
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        PicachoAppBundleID: $(PICACHO_BUNDLE_ID)
+        PicachoKeychainGroup: $(AppIdentifierPrefix)$(PICACHO_BUNDLE_ID)
+        PicachoPushFiltering: $(PICACHO_PUSH_FILTERING)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_NAME: PicachoNotificationService
+        PRODUCT_BUNDLE_IDENTIFIER: $(PICACHO_BUNDLE_ID).notifications
+        MARKETING_VERSION: 0.2.0
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CLANG_ENABLE_OBJC_ARC: YES
+        # Only what handling a push reaches of the Rust library is kept;
+        # the rest of the app's (its window) is left out.
+        DEAD_CODE_STRIPPING: YES
+        SWIFT_OBJC_BRIDGING_HEADER: NotificationService/NotificationServiceBridge.h
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/../../target/aarch64-apple-ios/$(RUST_PROFILE)
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)
+        "ARCHS[sdk=iphonesimulator*]": arm64
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+        # What the Rust library links against, as the app's (the window's
+        # own frameworks too: dead code stripping drops the calls, not
+        # the libraries).
+        OTHER_LDFLAGS:
+          - -lpicacho
+          - -lc++
+          - -lresolv
+          - -framework
+          - UIKit
+          - -framework
+          - QuartzCore
+          - -framework
+          - Metal
+          - -framework
+          - CoreText
+          - -framework
+          - CoreGraphics
+          - -framework
+          - CoreFoundation
+          - -framework
+          - CoreVideo
+          - -framework
+          - Security
+          - -framework
+          - SystemConfiguration
+          - -framework
+          - AudioToolbox
+          - -framework
+          - LocalAuthentication
+          - -framework
+          - UserNotifications
+          - -framework
+          - CoreBluetooth
+          - -framework
+          - CoreSpotlight
+    dependencies:
+      - sdk: UserNotifications.framework
 
   # The Share sheet's Picacho: shared text, links and files start a message
   # (ShareExtension/ShareViewController.swift, Shares.swift).

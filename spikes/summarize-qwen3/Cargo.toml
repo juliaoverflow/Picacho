@@ -1,0 +1,19 @@
+[package]
+name = "summarize-qwen3-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not part of Picacho's build: a standalone spike.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+candle-transformers = "0.11.1"
+# The version candle-core 0.11.1 builds its GGUF tokenizer with.
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+
+[profile.release]
+debug = false

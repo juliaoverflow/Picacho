@@ -25,8 +25,11 @@ PlasmoidItem {
     property bool showAccountLabel: false
     property color accentColor: Kirigami.Theme.highlightColor
     property var execSource: null
-    // The snapshot file's time and size when last read: unchanged, it
-    // isn't read (nor parsed) again.
+    // The account shown: the one chosen while the snapshot still lists it,
+    // else "" (All Accounts), which its links open too.
+    property string scope: Plasmoid.configuration.accountId || ""
+    // The snapshot file's modification time (to the nanosecond) and size
+    // when last read: unchanged, it isn't read (nor parsed) again.
     property string snapshotStamp: ""
 
     preferredRepresentation: Plasmoid.formFactor === 2 || Plasmoid.formFactor === 3
@@ -55,7 +58,7 @@ PlasmoidItem {
     }
 
     function packagesUri() {
-        var acc = Plasmoid.configuration.accountId || "";
+        var acc = root.scope;
         return acc ? ("picacho://widget/packages?account=" + encodeURIComponent(acc)) : "picacho://widget/packages";
     }
 
@@ -93,6 +96,16 @@ PlasmoidItem {
         if (!snapshot) return;
         var accId = Plasmoid.configuration.accountId || "";
         var accs = snapshot.accounts || [];
+        // All Accounts takes in the accounts the workspace on shows; a
+        // widget set to a removed account shows All Accounts.
+        var hidden = {};
+        var known = false;
+        for (var h = 0; h < accs.length; h++) {
+            if (accs[h].shown === false) hidden[accs[h].id] = true;
+            if (accs[h].id === accId) known = true;
+        }
+        if (!known) accId = "";
+        root.scope = accId;
         root.accentColor = rgb24ToColor(isDarkTheme() ? (snapshot.accent_dark || 0x86cfaa) : (snapshot.accent_light || 0x246846));
 
         var title = word("packages", "Packages");
@@ -112,13 +125,13 @@ PlasmoidItem {
         var all = snapshot.packages || [];
         var out = [];
         for (var j = 0; j < all.length; j++) {
-            if (accId && all[j].account_id !== accId) continue;
+            if (accId ? all[j].account_id !== accId : hidden[all[j].account_id]) continue;
             out.push(all[j]);
         }
         root.packages = out;
         var total = 0;
         for (var k = 0; k < accs.length; k++) {
-            if (!accId || accs[k].id === accId) total += accs[k].packages || 0;
+            if (accId ? accs[k].id === accId : !hidden[accs[k].id]) total += accs[k].packages || 0;
         }
         root.totalCount = Math.max(total, out.length);
     }
@@ -164,8 +177,8 @@ PlasmoidItem {
                 // nothing has been shown yet: it was started every few
                 // seconds, under Flatpak always.
                 "f=" + shellQuote(snapshotPath()) + "; [ -r \"$f\" ] || f=" + shellQuote(flatpakSnapshotPath()) + "; "
-                + "if [ -r \"$f\" ]; then s=$(stat -c %Y.%s \"$f\" 2>/dev/null); echo \"$s\"; "
-                + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || cat \"$f\" 2>/dev/null; "
+                + "if [ -r \"$f\" ]; then s=$(stat -c '%y %s' \"$f\" 2>/dev/null); echo \"$s\"; "
+                + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || head -c 8388608 \"$f\" 2>/dev/null; "
                 + (root.snapshot ? "" : "else echo; picacho --widget-json 2>/dev/null; ")
                 + "fi"
             );

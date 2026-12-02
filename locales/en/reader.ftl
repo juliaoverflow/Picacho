@@ -255,3 +255,5 @@ reader-converted-by = { $known ->
 reader-converted-a-server = A server
 
 reader-converted-another-form = another form
+
+reader-remote-content-for-this-sender = Remote content for this sender

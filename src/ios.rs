@@ -16,9 +16,19 @@
 //! does one pass of the background monitor's work (`background::check_once`)
 //! and announces new mail. iOS decides how often, by how Picacho is used.
 //!
+//! Instant notifications (`push`, `manage::apns_push`): accounts whose
+//! server pushes are subscribed to Picacho's push relay, which passes their
+//! pushes on through APNs; the Notification Service Extension
+//! (packaging/ios/NotificationService) checks the account, on the store
+//! the app shares with it, and shows what arrived.
+//!
 //! Notifications go through UserNotifications (Notifications.swift): tapping
 //! one opens what it tells of, and its buttons (Mark as Read, Archive,
 //! Delete, Reply) act as on the other systems (`notification_action`).
+//!
+//! Windows (`scenes`): an iPad shows each of Picacho's windows in a scene of
+//! its own (main.m keeps them); the mail window is the one opened here, and
+//! messages and messages being written may open in windows of their own.
 
 use crate::{
     display,
@@ -37,7 +47,9 @@ use std::{
 };
 
 pub(crate) mod keys;
+mod push;
 mod requests;
+pub(crate) mod scenes;
 
 /// Writes log records to standard error, which Xcode's console and
 /// `xcrun devicectl device process launch --console` show.
@@ -71,11 +83,12 @@ fn init() {
     });
 }
 
-/// Accounts and mail live in the app's sandbox; main.m keeps this folder
-/// out of backups before it is opened.
+/// Accounts and mail live in the App Group container the app shares with
+/// its Notification Service Extension (moved there from the app's own the
+/// first time, `push::data_dir`); Push.swift keeps the folder out of
+/// backups before it is opened.
 fn data_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/picacho"))
+    push::data_dir()
 }
 
 /// The process's backend, once opened: one store and one set of
@@ -91,6 +104,10 @@ fn backend() -> anyhow::Result<Arc<Backend>> {
         return Ok(backend.clone());
     }
     let path = data_dir().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+    // The store is in the App Group container: iOS ends an app suspended
+    // in the middle of writing there, so background time is asked for
+    // while it writes.
+    manage::store::set_write_activity(Box::new(WriteActivity));
     let store = Arc::new(Store::open(&path)?);
     manage::widgets::publish_soon(store.clone());
     // Mail in Spotlight, when turned on (Settings → Privacy). A result
@@ -104,7 +121,28 @@ fn backend() -> anyhow::Result<Arc<Backend>> {
         open: None,
     });
     *opened = Some(backend.clone());
+    drop(opened);
+    // Instant notifications: the push relay as JMAP push's distributor.
+    push::opened(&backend);
     Ok(backend)
+}
+
+/// Background time while the store is written (Push.swift).
+struct WriteActivity;
+impl manage::store::WriteActivity for WriteActivity {
+    fn begin(&self) {
+        // Safety: no arguments; Swift moves to the main thread.
+        unsafe { picacho_ios_write_begin() };
+    }
+    fn end(&self) {
+        // Safety: as above.
+        unsafe { picacho_ios_write_end() };
+    }
+}
+
+/// The process's backend, if something opened it already.
+fn opened_backend() -> Option<Arc<Backend>> {
+    BACKEND.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Opens the store and the mail window. Returns false if Picacho could not
@@ -156,6 +194,13 @@ unsafe extern "C" {
     /// Notifications.swift: the notification categories, by JSON (see
     /// `register_categories`).
     fn picacho_ios_notification_categories(json: *const u8, len: usize);
+    /// Notifications.swift: the number on Picacho's Home Screen icon (0:
+    /// none).
+    fn picacho_ios_set_badge(count: isize);
+    /// Accessibility.swift: says the `len` bytes of UTF-8 at `text` to
+    /// VoiceOver (copied before it returns), ahead of what it is saying if
+    /// `assertive`.
+    fn picacho_ios_announce(text: *const u8, len: usize, assertive: bool);
     /// BackgroundRefresh.swift: asks for background app refresh, or stops.
     fn picacho_ios_set_background(on: bool);
     /// Verify.swift: shows Proton's verification page at `url` for request
@@ -169,12 +214,102 @@ unsafe extern "C" {
     ) -> bool;
     /// Verify.swift: closes request `id`'s page, if it still shows.
     fn picacho_ios_verify_close(id: i32);
+    /// DefaultMailApp.swift: opens Picacho's page in the Settings app.
+    fn picacho_ios_open_app_settings();
+    /// Push.swift: asks iOS for background time while the store is
+    /// written, and gives it back.
+    fn picacho_ios_write_begin();
+    fn picacho_ios_write_end();
+    /// Print.swift: whether this device prints
+    /// (`UIPrintInteractionController.isPrintingAvailable`).
+    fn picacho_ios_print_available() -> bool;
+    /// Print.swift: shows the system's print dialog
+    /// (`UIPrintInteractionController`) for the `len` bytes of PDF at `pdf`
+    /// (copied before it returns), as print job `title`, turned to
+    /// landscape if `landscape`: a `print_answer`.
+    fn picacho_ios_print(
+        pdf: *const u8,
+        len: usize,
+        title: *const u8,
+        title_len: usize,
+        landscape: bool,
+    ) -> i32;
+}
+
+/// `picacho_ios_print`'s answers (Print.swift's `PicachoPrintAnswer`).
+mod print_answer {
+    pub const SHOWN: i32 = 0;
+    pub const UNAVAILABLE: i32 = 1;
+    pub const NO_WINDOW: i32 = 2;
+    pub const UNPRINTABLE: i32 = 3;
+}
+
+/// Whether this device prints, once asked: AirPrint is there or not for
+/// the app's life.
+static PRINT_AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Whether the system can print here, so Print is offered. Asked of UIKit
+/// once; cheap after (the interface asks as it draws).
+pub fn print_available() -> bool {
+    // Safety: no pointers; Swift moves to the main thread.
+    *PRINT_AVAILABLE.get_or_init(|| unsafe { picacho_ios_print_available() })
+}
+
+/// Shows the system's print dialog (`UIPrintInteractionController`, over
+/// the window in front) for `pdf`, as print job `job`, turned as its pages
+/// (`landscape`). Returns once the dialog is showing: the print system
+/// reports on the job itself. From any thread but the main one, which it
+/// waits for.
+pub fn print_pdf(pdf: &[u8], job: &str, landscape: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !pdf.is_empty(),
+        t!("html-print-couldnt-show-the-print-dialog")
+    );
+    // Safety: `pdf` and `job` are valid for the call; Swift copies both
+    // before it returns.
+    let answer =
+        unsafe { picacho_ios_print(pdf.as_ptr(), pdf.len(), job.as_ptr(), job.len(), landscape) };
+    match answer {
+        print_answer::SHOWN => Ok(()),
+        print_answer::UNAVAILABLE => {
+            anyhow::bail!(t!("html-print-printing-isnt-available-on-this-device"))
+        }
+        print_answer::NO_WINDOW => anyhow::bail!(t!("html-print-open-picacho-to-print")),
+        print_answer::UNPRINTABLE => anyhow::bail!(t!("html-print-the-pdf-cant-be-printed")),
+        _ => anyhow::bail!(t!("html-print-couldnt-show-the-print-dialog")),
+    }
+}
+
+/// Opens Picacho's page in the Settings app, where iOS offers it as the
+/// default mail app (Default Mail App). From any thread.
+pub fn open_app_settings() {
+    // Safety: no pointers; Swift moves to the main thread.
+    unsafe { picacho_ios_open_app_settings() };
 }
 
 /// Copies `json` into the iOS App Group container and reloads WidgetKit.
 pub fn publish_widgets(json: &str) {
     // Safety: `json` points to `json.len()` valid UTF-8 bytes for the call's duration.
     unsafe { picacho_ios_publish_widgets(json.as_ptr(), json.len()) };
+}
+
+/// Says `text` to VoiceOver while it runs and Picacho is in front
+/// (`display::announce`). From any thread.
+pub fn announce(text: &str, assertive: bool) {
+    if text.is_empty() {
+        return;
+    }
+    // Safety: `text` points to `text.len()` valid UTF-8 bytes for the call's
+    // duration; Swift copies them before it returns.
+    unsafe { picacho_ios_announce(text.as_ptr(), text.len(), assertive) };
+}
+
+/// Shows `count` on Picacho's Home Screen icon, or no badge for none
+/// (`display::badge`). From any thread.
+pub fn set_badge(count: usize) {
+    let count = isize::try_from(count).unwrap_or(isize::MAX);
+    // Safety: no pointers; Swift moves to the notification center.
+    unsafe { picacho_ios_set_badge(count) };
 }
 
 /// Shows a notification. `key` picks it: one with the same key replaces it
@@ -195,6 +330,11 @@ pub fn notify(key: &str, title: &str, subtitle: &str, body: &str, target: &str, 
         "thread": subtitle,
     })
     .to_string();
+    // In the Notification Service Extension, what a push announced is
+    // shown in its place (`push`).
+    if push::capture(&json) {
+        return;
+    }
     // Safety: `json` is valid for the call; Swift copies what it keeps.
     unsafe { picacho_ios_notify(json.as_ptr(), json.len()) };
 }
@@ -475,7 +615,13 @@ pub extern "C" fn picacho_ios_background_refresh(
                 let ok = match backend() {
                     Ok(backend) if background::enabled(&backend.store) => {
                         let announce: background::Announce = Box::new(display::notify::announce);
-                        let ok = background::check_once(backend.clone(), &announce, cancel);
+                        let ok = background::check_once(backend.clone(), &announce, cancel.clone());
+                        // Instant notifications' subscriptions are kept
+                        // going (extended, made again where lost) with the
+                        // time left: the app may not run otherwise for days.
+                        if !cancel.load(Ordering::Relaxed) {
+                            manage::apns_push::reconcile(&backend);
+                        }
                         backend.store.flush();
                         ok
                     }
@@ -509,9 +655,11 @@ pub extern "C" fn picacho_ios_background_expire() {
 }
 
 /// Something to open (Shares.swift: what the Share extension handed over;
-/// main.m: a Spotlight result chosen): a `mailto:` address, `attach:` and a
-/// file's path, or a message's `picacho://widget/message` link. The window takes
-/// it (`display::launch`); requests pushed together start one message.
+/// Documents.swift: an email file opened in Picacho, copied; main.m: a
+/// Spotlight result chosen): a `mailto:` address, `attach:` and a file's
+/// path, `file:` and an email file's path, or a message's
+/// `picacho://widget/message` link. The window takes it (`display::launch`);
+/// requests pushed together start one message.
 ///
 /// # Safety
 /// `request` points to `len` readable bytes for the call.
@@ -525,5 +673,35 @@ pub unsafe extern "C" fn picacho_ios_launch(request: *const u8, len: usize) {
         {
             display::launch::push(request);
         }
+    })
+}
+
+/// A URL Picacho was opened with (main.m): a `mailto:` link (Picacho as
+/// the default mail app) or a widget's link, which the window takes
+/// (`display::launch`), or a sign-in's redirect, which the sign-in waiting
+/// for it claims (`oauth::opened`). Anything else is dropped. Any app or web
+/// page can open these, so each is checked as a link from anywhere would be.
+///
+/// # Safety
+/// `url` points to `len` readable bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn picacho_ios_open_url(url: *const u8, len: usize) {
+    guarded("picacho_ios_open_url", (), move || {
+        init();
+        // Safety: as the caller promises.
+        if let Some(url) = unsafe { text(url, len) } {
+            display::launch::opened_link(url);
+        }
+    })
+}
+
+/// Whether a hardware keyboard is connected (Keyboards.swift, from
+/// GameController's keyboard notifications): a tablet then offers Settings
+/// → Keyboard Shortcuts. Told at launch and at each change, on the main
+/// thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn picacho_ios_hardware_keyboard(connected: bool) {
+    guarded("picacho_ios_hardware_keyboard", (), move || {
+        display::hardware_keyboard::set_connected(connected);
     })
 }

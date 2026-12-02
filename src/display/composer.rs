@@ -10,6 +10,8 @@ use gpui_component::input::RopeExt as _;
 
 #[path = "composer/authoring.rs"]
 mod authoring;
+#[path = "composer/autocrypt.rs"]
+mod autocrypt;
 #[path = "composer/message_options.rs"]
 mod message_options;
 #[path = "composer/spelling.rs"]
@@ -241,6 +243,9 @@ pub(super) struct Composer {
     /// The preview of hand-written HTML, made once for each version of it
     /// (`message_options::source_preview`): a hash of the HTML, and it.
     source_preview: std::cell::RefCell<(u64, SharedString)>,
+    /// Autocrypt's encryption recommendation for the draft (Autocrypt 1.1
+    /// §2.3), as last worked out.
+    autocrypt: autocrypt::AutocryptHint,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -489,6 +494,7 @@ impl Composer {
             headers: None,
             source_files,
             source_preview: Default::default(),
+            autocrypt: Default::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -1538,6 +1544,7 @@ impl Composer {
             doubts.push(t!("composer-the-message-mentions-an-attachment-but").to_owned());
         }
         let answering = !d.forwarding && !(d.original.is_empty() && d.reply_id.is_empty());
+        doubts.extend(self.autocrypt_doubt(d));
         let large = answering && o.confirm_reply_to > 0;
         if !o.warn_external_recipients && !large {
             return doubts;
@@ -2019,7 +2026,7 @@ impl Composer {
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.muted))
-                    .child("TEMPLATES"),
+                    .child(t!("composer-templates-heading")),
             );
         if self.options.templates.is_empty() {
             menu = menu.child(
@@ -2231,9 +2238,10 @@ impl Composer {
 
     pub(super) fn add_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         for p in paths {
-            // The picker's copies in the app's cache are pruned after a
-            // week; the draft keeps its own.
-            #[cfg(target_os = "android")]
+            // The picker's copies in the app's cache (Android), and files
+            // from the Share menu (macOS), are pruned after a week; the
+            // draft keeps its own.
+            #[cfg(any(target_os = "android", target_os = "macos"))]
             let p = self.backend.adopt_picked(&self.draft.id, p);
             if p.is_file() && !self.draft.attachments.contains(&p) {
                 self.draft.attachments.push(p);
@@ -3836,6 +3844,7 @@ impl Composer {
             .on_click(cx.listener(|this, _, w, cx| this.request_send(w, cx)));
         let status = if let Some((sent, of)) = self.merge_progress {
             div()
+                .id("composer-merge-progress")
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(c.muted))
@@ -3845,13 +3854,22 @@ impl Composer {
                     count = of
                 ))
         } else if let Some(error) = &self.error {
+            // A live region: why it didn't send (or save) is said at once,
+            // where focus is (in the composer), as it appears or changes.
             div()
+                .id("composer-error")
+                .debug_selector(|| "composer-error".into())
+                .role(Role::Label)
+                .aria_value(error.clone())
+                .aria_live(Live::Assertive)
+                .aria_atomic(true)
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(c.danger))
                 .child(error.clone())
         } else {
             div()
+                .id("composer-status")
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(c.muted))
@@ -4011,15 +4029,27 @@ impl Composer {
                         .child(self.icon_button(
                             "encrypt",
                             "lock",
-                            match (self.draft.encrypt, smime) {
-                                (true, false) => {
-                                    t!("composer-encrypted-to-each-recipients-openpgp-key")
+                            {
+                                let tip = match (self.draft.encrypt, smime) {
+                                    (true, false) => {
+                                        t!("composer-encrypted-to-each-recipients-openpgp-key")
+                                    }
+                                    (false, false) => {
+                                        t!("composer-encrypt-with-openpgp-picacho-looks-up")
+                                    }
+                                    (true, true) => {
+                                        t!("composer-encrypted-to-each-recipients-s-mime")
+                                    }
+                                    (false, true) => {
+                                        t!("composer-encrypt-with-s-mime-recipients-must")
+                                    }
+                                };
+                                // Autocrypt 1.1 §2.3: what it recommends,
+                                // for OpenPGP.
+                                match self.autocrypt_tip().filter(|_| !smime) {
+                                    Some(more) => format!("{tip}. {more}"),
+                                    None => tip.to_owned(),
                                 }
-                                (false, false) => {
-                                    t!("composer-encrypt-with-openpgp-picacho-looks-up")
-                                }
-                                (true, true) => t!("composer-encrypted-to-each-recipients-s-mime"),
-                                (false, true) => t!("composer-encrypt-with-s-mime-recipients-must"),
                             },
                             self.draft.encrypt,
                             cx,
@@ -4219,6 +4249,7 @@ impl Render for Composer {
             return root;
         }
         self.sync_spelling(cx);
+        self.refresh_autocrypt(cx);
         root = root.children(self.schedule_banner(cx));
         root = root.children(self.follow_up_banner(cx));
         root = root.children(self.sender_row(cx));
@@ -4235,6 +4266,7 @@ impl Render for Composer {
         if !inline {
             root = root.child(self.row(t!("composer-subject"), self.input(&self.subject)));
         }
+        root = root.children(self.autocrypt_banner(cx));
         if self.draft.formatted {
             let (look, sending, files) = (
                 look_of(c, self.mobile),
@@ -4286,6 +4318,7 @@ impl Render for ComposeWindow {
         div()
             .key_context("Detached")
             .map(|d| super::window::window_frame(d, c, window))
+            .map(|d| super::window::detached_insets(d, window))
             .size_full()
             .flex()
             .flex_col()
@@ -4296,6 +4329,7 @@ impl Render for ComposeWindow {
             .font_family(theme::ui_font())
             .text_size(px(14.))
             .child(self.composer.clone())
+            .children(super::announce::live_regions(window, cx))
             .into_any_element()
     }
 }

@@ -74,6 +74,61 @@ fn inline_variables(inline: &ast::InlineExpression<&str>, out: &mut BTreeSet<Str
     }
 }
 
+/// The plural categories (CLDR) a variant key may be.
+const PLURAL_CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
+
+/// A select expression: the variables it selects on, and its variants'
+/// keys that are words (`[accepted]`, `[one]`), not numbers.
+type Select = (BTreeSet<String>, BTreeSet<String>);
+
+/// Each message's select expressions.
+fn selects(language: &str) -> BTreeMap<String, Vec<Select>> {
+    fn pattern(p: &ast::Pattern<&str>, out: &mut Vec<Select>) {
+        for element in &p.elements {
+            if let ast::PatternElement::Placeable { expression } = element {
+                expr(expression, out);
+            }
+        }
+    }
+    fn expr(e: &ast::Expression<&str>, out: &mut Vec<Select>) {
+        match e {
+            ast::Expression::Select { selector, variants } => {
+                let mut on = BTreeSet::new();
+                inline_variables(selector, &mut on);
+                let words = variants
+                    .iter()
+                    .filter_map(|v| match &v.key {
+                        ast::VariantKey::Identifier { name } => Some((*name).to_owned()),
+                        ast::VariantKey::NumberLiteral { .. } => None,
+                    })
+                    .collect();
+                out.push((on, words));
+                for v in variants {
+                    pattern(&v.value, out);
+                }
+            }
+            ast::Expression::Inline(ast::InlineExpression::Placeable { expression }) => {
+                expr(expression, out)
+            }
+            ast::Expression::Inline(_) => {}
+        }
+    }
+    let mut all = BTreeMap::new();
+    for text in catalog::files(language) {
+        let resource = FluentResource::try_new(text.to_owned()).unwrap();
+        for entry in resource.entries() {
+            if let ast::Entry::Message(m) = entry
+                && let Some(value) = &m.value
+            {
+                let mut found = Vec::new();
+                pattern(value, &mut found);
+                all.insert(m.id.name.to_owned(), found);
+            }
+        }
+    }
+    all
+}
+
 /// Every Rust file under `dir`.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
@@ -256,6 +311,167 @@ fn translations_have_only_englishs_messages_and_variables() {
 }
 
 #[test]
+fn every_translation_has_every_english_message_with_englishs_variant_words() {
+    let english = messages(catalog::SOURCE);
+    let english_selects = selects(catalog::SOURCE);
+    for (code, _) in catalog::LANGUAGES
+        .iter()
+        .filter(|(c, _)| *c != catalog::SOURCE)
+    {
+        let translated = messages(code);
+        let missing: Vec<&String> = english
+            .keys()
+            .filter(|id| !translated.contains_key(*id))
+            .collect();
+        assert!(missing.is_empty(), "locales/{code} lacks {missing:#?}");
+        let translated_selects = selects(code);
+        for (id, source) in &english_selects {
+            let ours = &translated_selects[id];
+            // Words that aren't plural forms ([accepted], [week]) are what
+            // Picacho passes: each must still have its variant.
+            for (on, words) in source {
+                let needed: BTreeSet<&String> = words
+                    .iter()
+                    .filter(|w| !PLURAL_CATEGORIES.contains(&w.as_str()))
+                    .collect();
+                if needed.is_empty() {
+                    continue;
+                }
+                assert!(
+                    ours.iter()
+                        .any(|(o, w)| o == on && needed.iter().all(|n| w.contains(*n))),
+                    "{code}: {id} needs the variants {needed:?} on {on:?}"
+                );
+            }
+            // Its own words are plural forms, or English's words.
+            for (on, words) in ours {
+                let english_words: BTreeSet<&String> = source
+                    .iter()
+                    .filter(|(o, _)| o == on)
+                    .flat_map(|(_, w)| w)
+                    .collect();
+                for word in words {
+                    assert!(
+                        PLURAL_CATEGORIES.contains(&word.as_str()) || english_words.contains(word),
+                        "{code}: {id} has a variant [{word}] English doesn't"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_message_formats_without_errors_in_every_language() {
+    let english = messages(catalog::SOURCE);
+    for &(code, _) in catalog::LANGUAGES {
+        let bundle = bundle(code);
+        for (id, vars) in &english {
+            let message = bundle
+                .get_message(id)
+                .unwrap_or_else(|| panic!("{code}: no {id}"));
+            let pattern = message.value().unwrap();
+            // Each variable as a number (singular and plural forms) and as
+            // text (the default variants of word keys).
+            let values: [fn() -> FluentValue<'static>; 3] = [
+                || FluentValue::from(1),
+                || FluentValue::from(7),
+                || FluentValue::from("x"),
+            ];
+            for value in values {
+                let mut args = FluentArgs::new();
+                for var in vars {
+                    args.set(var.clone(), value());
+                }
+                let mut errors = Vec::new();
+                let text = bundle.format_pattern(pattern, Some(&args), &mut errors);
+                assert!(errors.is_empty(), "{code}: {id}: {errors:?}");
+                assert!(
+                    !text.trim().is_empty() || id == "ui-thousands-separator",
+                    "{code}: {id} is empty"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dates_are_patterns_chrono_can_write_in_every_language() {
+    use chrono::{NaiveDate, TimeZone, Utc};
+    let at = Utc.with_ymd_and_hms(2026, 11, 24, 15, 5, 0).unwrap();
+    let day = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+    for &(code, _) in catalog::LANGUAGES {
+        let bundle = bundle(code);
+        for (id, vars) in messages(code) {
+            if !id.starts_with("dates-") || !vars.is_empty() {
+                continue;
+            }
+            let message = bundle.get_message(&id).unwrap();
+            let pattern = bundle
+                .format_pattern(message.value().unwrap(), None, &mut Vec::new())
+                .into_owned();
+            assert!(dates::is_pattern(&pattern), "{code}: {id} = {pattern:?}");
+            // As chrono writes it, with a time of day: never the fallback.
+            let written = in_language(code, || dates::format(&at, &pattern));
+            assert!(
+                !written.starts_with("2026-11-24"),
+                "{code}: {id} = {written:?}"
+            );
+            // Patterns without a time of day work for a date alone too.
+            if !pattern.contains(['H', 'I', 'M', 'p']) {
+                let written = in_language(code, || dates::format(&day, &pattern));
+                assert!(
+                    !written.starts_with("2026-11-24"),
+                    "{code}: {id} = {written:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn spanish_reads_in_spanish() {
+    let (settings, one, many, sentences) = in_language("es", || {
+        (
+            t!("settings-settings"),
+            t!("tray-unread", count = 1),
+            t!("tray-unread", count = 3),
+            sentences("Uno.", "Dos."),
+        )
+    });
+    assert_eq!(settings, "Ajustes");
+    assert_eq!(one, "1 mensaje sin leer");
+    assert_eq!(many, "3 mensajes sin leer");
+    assert_eq!(sentences, "Uno. Dos.");
+    assert_eq!(in_language("es", || decimal(1.5, 1)), "1,5");
+    assert_eq!(decimal(1.5, 1), "1.5");
+    assert_eq!(in_language("es", || decimal(-12.0, 0)), "-12");
+    // Kept apart from English's.
+    assert_eq!(t!("settings-settings"), "Settings");
+    assert!(!std::ptr::eq(settings, t!("settings-settings")));
+    // A word the window keeps, shown again in the language shown now.
+    assert_eq!(reword(settings), Some("Settings"));
+    // Each language's name, in its own words.
+    assert_eq!(languages(), &[("en", "English"), ("es", "Español")]);
+}
+
+#[test]
+fn replies_and_forwards_written_in_spanish_are_read_back() {
+    use crate::manage::composing::{introduces_quote, starts_forward};
+    let (wrote, forwarded) = in_language("es", || {
+        (
+            t!("outgoing-wrote", date = "24 nov 2026 · 15:05", name = "Ana"),
+            t!("outgoing-forwarded-message").to_owned(),
+        )
+    });
+    assert_eq!(wrote, "El 24 nov 2026 · 15:05, Ana escribió:");
+    assert!(introduces_quote(&wrote));
+    assert!(starts_forward(&forwarded));
+    assert!(introduces_quote("On Nov 24, 2026, Ana wrote:"));
+    assert!(!introduces_quote("Ana escribió algo"));
+}
+
+#[test]
 fn messages_read_in_english_with_their_variables() {
     assert_eq!(language(), "en");
     assert_eq!(t!("app-name"), "Picacho");
@@ -264,6 +480,23 @@ fn messages_read_in_english_with_their_variables() {
     assert_eq!(negotiate(["en-US"]), Some("en"));
     assert_eq!(negotiate(["en_GB.UTF-8"]), Some("en"));
     assert_eq!(negotiate(["tlh"]), None);
+    // Spanish wherever it's spoken, from BCP 47 tags or POSIX locales.
+    for wanted in [
+        "es",
+        "es-MX",
+        "es-419",
+        "es_ES.UTF-8",
+        "es_ES@euro",
+        " es-AR ",
+    ] {
+        assert_eq!(negotiate([wanted]), Some("es"), "{wanted}");
+    }
+    // The first Picacho has, in the reader's order.
+    assert_eq!(negotiate(["fr-FR", "es-ES", "en-US"]), Some("es"));
+    assert_eq!(negotiate(["en-GB", "es"]), Some("en"));
+    // Nothing usable.
+    assert_eq!(negotiate(["", "C", "POSIX"]), None);
+    assert_eq!(negotiate([format!("es-{}", "x".repeat(100))]), None);
     // Plurals and variables, without isolation marks around them.
     let bundle = {
         let mut b = FluentBundle::new_concurrent(vec!["en".parse().unwrap()]);
@@ -342,6 +575,121 @@ fn the_platforms_list_the_languages_picacho_has() {
     assert_eq!(ios, ours, "packaging/ios/project.yml");
 }
 
+/// Windows' culture for a language Picacho has: its installer's and its
+/// widgets' manifest resources are named by it.
+fn windows_culture(code: &str) -> &'static str {
+    match code {
+        "en" => "en-US",
+        "es" => "es-ES",
+        other => panic!("give {other} a Windows culture (picacho.<culture>.wxl)"),
+    }
+}
+
+#[test]
+fn every_language_has_the_platforms_own_words() {
+    let read = |path: &str| {
+        std::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let names = |text: &str, start: &str| -> BTreeSet<String> {
+        text.split(start)
+            .skip(1)
+            .map(|rest| rest[..rest.find('"').unwrap()].to_owned())
+            .collect()
+    };
+    let android_source = read("android/app/src/main/res/values/strings.xml");
+    let resx_source = read("packaging/windows/widgets/Strings.resx");
+    let resw_source = read("packaging/windows/widgets/Strings/en-US/Resources.resw");
+    let manifest = read("packaging/windows/widgets/AppxManifest.xml");
+    let xcstrings = [
+        "packaging/ios/InfoPlist.xcstrings",
+        "packaging/ios/Localizable.xcstrings",
+        "packaging/ios/Widgets/Localizable.xcstrings",
+        "packaging/ios/ShareExtension/Localizable.xcstrings",
+        "packaging/ios/NotificationService/Localizable.xcstrings",
+    ];
+    for (code, _) in catalog::LANGUAGES {
+        let culture = windows_culture(code);
+        // The app stores' listing.
+        let listing = read(&format!("locales/{code}/store/listing.ftl"));
+        for id in [
+            "listing-summary",
+            "listing-description",
+            "listing-caption-compose",
+        ] {
+            assert!(
+                listing.contains(&format!("{id} = ")),
+                "{code}: store/listing.ftl lacks {id}"
+            );
+        }
+        // macOS's Info.plist words.
+        let lproj = read(&format!("packaging/macos/{code}.lproj/InfoPlist.strings"));
+        for key in [
+            "\"NSBluetoothAlwaysUsageDescription\" = ",
+            "\"Email Message\" = ",
+        ] {
+            assert!(lproj.contains(key), "{code}.lproj lacks {key}");
+        }
+        // Windows: the installer, the widgets' text and their manifest's.
+        let wxl = read(&format!("packaging/windows/picacho.{culture}.wxl"));
+        assert!(
+            wxl.contains(&format!("Culture=\"{culture}\"")),
+            "picacho.{culture}.wxl"
+        );
+        assert_eq!(
+            names(&wxl, "<String Id=\""),
+            names(
+                &read("packaging/windows/picacho.en-US.wxl"),
+                "<String Id=\""
+            ),
+            "picacho.{culture}.wxl"
+        );
+        assert!(
+            manifest.contains(&format!(
+                "<Resource Language=\"{}\" />",
+                culture.to_lowercase()
+            )),
+            "AppxManifest.xml lacks {culture}"
+        );
+        let resw = read(&format!(
+            "packaging/windows/widgets/Strings/{culture}/Resources.resw"
+        ));
+        assert_eq!(
+            names(&resw, "<data name=\""),
+            names(&resw_source, "<data name=\"")
+        );
+        if *code == catalog::SOURCE {
+            continue;
+        }
+        let resx = read(&format!("packaging/windows/widgets/Strings.{code}.resx"));
+        assert_eq!(
+            names(&resx, "<data name=\""),
+            names(&resx_source, "<data name=\""),
+            "Strings.{code}.resx"
+        );
+        // Android's notifications and widgets.
+        let android = read(&format!(
+            "android/app/src/main/res/values-{code}/strings.xml"
+        ));
+        assert_eq!(
+            names(&android, "name=\""),
+            names(&android_source, "name=\""),
+            "values-{code}/strings.xml"
+        );
+        // Apple's widgets, extensions and Info.plist.
+        for path in xcstrings {
+            let json: serde_json::Value = serde_json::from_str(&read(path)).unwrap();
+            for (key, entry) in json["strings"].as_object().unwrap() {
+                let ours = &entry["localizations"][*code];
+                assert!(
+                    ours["stringUnit"]["value"].is_string()
+                        || ours["variations"]["plural"]["other"]["stringUnit"]["value"].is_string(),
+                    "{path}: {key:?} has no {code}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn outgoing_mail_follows_its_own_choice() {
     assert_eq!(in_outgoing(language), "en");
@@ -350,7 +698,7 @@ fn outgoing_mail_follows_its_own_choice() {
     set_outgoing(Some("tlh"));
     assert_eq!(in_outgoing(language), current().language);
     set_outgoing(None);
-    assert_eq!(in_every_language(language), ["en"]);
+    assert_eq!(in_every_language(language), ["en", "es"]);
 }
 
 #[test]
@@ -358,4 +706,117 @@ fn words_kept_from_before_are_worded_again() {
     let shown = t!("settings-language");
     assert_eq!(reword(shown), Some(shown));
     assert_eq!(reword("Not one of Picacho's messages"), None);
+}
+
+#[test]
+fn right_to_left_languages_are_told_by_language_and_script() {
+    for rtl in [
+        "ar",
+        "ar-EG",
+        "he",
+        "he_IL.UTF-8",
+        "fa-IR",
+        "ur",
+        "yi",
+        "ckb",
+        "az-Arab",
+        "pa-Arab",
+    ] {
+        assert_eq!(language_direction(rtl), Direction::RightToLeft, "{rtl}");
+    }
+    for ltr in [
+        "en",
+        "es-MX",
+        "az",
+        "az-Latn",
+        "pa",
+        "ja",
+        "",
+        "C",
+        "x".repeat(100).as_str(),
+    ] {
+        assert_eq!(language_direction(ltr), Direction::LeftToRight, "{ltr}");
+    }
+    // Picacho's own languages read left to right.
+    for &(code, _) in catalog::LANGUAGES {
+        assert_eq!(language_direction(code), Direction::LeftToRight, "{code}");
+    }
+}
+
+#[test]
+fn the_layout_direction_follows_settings_else_the_language() {
+    // (The choice itself is the process's: worked out here without it, as
+    // other tests lay windows out meanwhile.)
+    for (chosen, choice, name) in [
+        (None, 0, ""),
+        (Some(""), 0, ""),
+        (Some("ltr"), 1, "ltr"),
+        (Some(" rtl "), 2, "rtl"),
+        (Some("sideways"), 0, ""),
+    ] {
+        assert_eq!(direction_choice_of(chosen), choice, "{chosen:?}");
+        assert_eq!(direction_choice_name(choice), name);
+    }
+    assert_eq!(resolve_direction(0, "en"), Direction::LeftToRight);
+    assert_eq!(resolve_direction(0, "ar"), Direction::RightToLeft);
+    assert_eq!(resolve_direction(1, "he"), Direction::LeftToRight);
+    assert_eq!(resolve_direction(2, "es"), Direction::RightToLeft);
+    // Unchosen, as tests run: English's.
+    assert_eq!(direction(), Direction::LeftToRight);
+}
+
+#[test]
+fn text_reads_the_way_its_first_letter_does() {
+    assert_eq!(text_direction("שלום, John"), Some(Direction::RightToLeft));
+    assert_eq!(text_direction("John: שלום"), Some(Direction::LeftToRight));
+    assert_eq!(text_direction("123 — مرحبا"), Some(Direction::RightToLeft));
+    assert_eq!(text_direction("1234 !?"), None);
+    // An isolated run doesn't decide.
+    assert_eq!(
+        text_direction("\u{2068}שלום\u{2069} hello"),
+        Some(Direction::LeftToRight)
+    );
+    // Past the first 64 KiB isn't read.
+    let long = format!("{}שלום", " ".repeat(70 * 1024));
+    assert_eq!(text_direction(&long), None);
+    assert!(has_right_to_left("abc שלום"));
+    assert!(has_right_to_left("a\u{202B}b"));
+    assert!(!has_right_to_left("Ünïcödé, 日本語, \u{2068}x\u{2069}"));
+}
+
+#[test]
+fn variables_are_isolated_only_where_it_matters() {
+    // Left-to-right text throughout: exactly as before, no marks.
+    let plain = t!("app-sentences", first = "One.", second = "Two.");
+    assert_eq!(plain, "One. Two.");
+    // A right-to-left name keeps its place in an English sentence.
+    let mixed = t!("app-sentences", first = "שלום.", second = "Two.");
+    assert_eq!(mixed, "\u{2068}שלום.\u{2069} \u{2068}Two.\u{2069}");
+    // Text written for others never carries them.
+    let outgoing = in_outgoing(|| t!("app-sentences", first = "שלום.", second = "Two."));
+    assert_eq!(outgoing, "שלום. Two.");
+    let in_english = in_language("en", || {
+        t!("app-sentences", first = "שלום.", second = "Two.")
+    });
+    assert_eq!(in_english, "שלום. Two.");
+    // Back to isolating after.
+    assert!(t!("app-sentences", first = "שלום.", second = "x").contains('\u{2068}'));
+    // A right-to-left language keeps them around left-to-right values too.
+    assert_eq!(
+        settle_isolation("\u{2068}ana@example.com\u{2069} كتب".into(), "ar"),
+        "\u{2068}ana@example.com\u{2069} كتب"
+    );
+    assert_eq!(
+        settle_isolation("\u{2068}ana@example.com\u{2069} wrote".into(), "en"),
+        "ana@example.com wrote"
+    );
+    // An override in a value (a spoofed sender name) ends at its isolate's
+    // end, rather than reversing the text after it.
+    assert_eq!(
+        t!("app-sentences", first = "evil\u{202E}gpj", second = "Two."),
+        "\u{2068}evil\u{202E}gpj\u{2069} \u{2068}Two.\u{2069}"
+    );
+    // Selections on a variable's value still match (they see the value,
+    // not the marks).
+    assert_eq!(t!("app-sentences", first = 1, second = 2), "1 2");
 }

@@ -51,6 +51,7 @@ sync-caldav-this-event-has-as-many-attachments = This event has as many attachme
 sync-caldav-this-attachment-isnt-kept-by-the = This attachment isn't kept by the calendar server.
 
 sync-caldav-this-event-has-no-resource-name = This event has no resource name.
+sync-caldav-this-calendar-server-cant-show-one-event = This calendar server can't show one event in several calendars.
 
 sync-caldav-this-file-is-too-large-to-mb = This file is too large to attach to this event ({ $megabytes } MB at most).
 
@@ -108,6 +109,7 @@ sync-dav-the-server-didnt-all-of-it = { $action ->
     }
 
 sync-dav-the-server-didnt-say-the-locks = The server didn't say the lock's token.
+sync-dav-someone-else-is-editing-this-on = Someone else is editing this on the server. Try again once they're done.
 
 sync-dav-the-servers-answer-is-too-large = The server's answer is too large.
 
@@ -653,6 +655,7 @@ sync-imap-ext-the-message-no-longer-exists-on = The message no longer exists on 
 sync-imap-ext-the-server-named-an-invalid-transfer = The server named an invalid transfer encoding.
 
 sync-imap-ext-this-connection-cant-send-text-with = This connection can't send text with accents to the server's search.
+sync-imap-extra-this-connection-cant-send-this-note = This connection can't send a note of several lines, or with accents, to the server.
 
 # src/sync/jmap.rs
 
@@ -917,6 +920,16 @@ sync-jscal-the-server-didnt-share-it = The server didn't share it: { $error }
 
 sync-jscal-this-jmap-server-has-no-directory = This JMAP server has no directory of people.
 
+sync-jscal-this-jmap-server-doesnt-share = This JMAP server doesn't share calendars or address books: it has no directory of people.
+
+sync-jscal-not-an-id-the-server-gave = That isn't an id this server gave.
+
+sync-jscal-address-books-have-no-free-busy = Address books are shared to read, or to read and write; free/busy is a calendar's.
+
+sync-jscal-the-server-no-longer-has-it = The server no longer has it. Read your calendars or address books again.
+
+sync-jscal-its-yours-already = It's yours already: share it with someone else.
+
 sync-jscal-the-server-didnt-change-it = The server didn't change it: { $error }
 
 sync-jscal-the-server-didnt-change-the-event = The server didn't change the event: { $error }
@@ -987,6 +1000,8 @@ sync-jscal-refused = refused
 sync-jscal-this-jmap-server-has-no-tasks = This JMAP server has no tasks.
 
 sync-jscal-the-server-didnt-make-the-task-list = The server didn't make the task list: { $error }
+sync-jscal-the-server-didnt-rename-the-task-list = The server didn't rename the task list: { $error }
+sync-jscal-the-server-didnt-delete-the-task-list = The server didn't delete the task list: { $error }
 
 sync-jscal-no-task-list-id = No task list id.
 
@@ -1907,7 +1922,13 @@ sync-feed-is-too-large = The calendar at { $host } is too large to subscribe to.
 
 sync-feed-isnt-a-calendar = What { $host } sent isn't a calendar.
 
+sync-feed-proton-booking-page = That's a Proton Calendar booking page, for booking a time in a browser, not a calendar to subscribe to. A Proton calendar's public link ends in calendar.ics.
+
 sync-google-youre-not-a-guest-of-this-event = Google doesn't list you as a guest of this event.
+
+sync-google-photo-too-large = This contact's photo is too large to send to Google. Use a smaller one.
+
+sync-google-photo-unreadable = This contact's photo isn't a picture Picacho can read, so it isn't sent to Google.
 
 sync-proton-pim-proton-answered = Proton answered { $status } (code { $code }): { $message }
 
@@ -1921,9 +1942,25 @@ sync-proton-pim-this-calendars-keys-couldnt-be = This calendar's keys couldn't b
 
 sync-proton-pim-this-proton-calendar-is-read-only = This Proton calendar is read-only.
 
-sync-proton-pim-events-with-guests-are-made-in = Events with guests are made and changed in Proton Calendar, which sends their invitations.
-
 sync-proton-pim-proton-didnt-delete-the-contact = Proton didn't delete the contact.
+
+# src/sync/proton/calendar.rs: Proton Calendar. "Proton" stays as it is.
+
+sync-proton-calendar-not-a-proton-id = Proton answered with an identifier Picacho doesn't take.
+
+sync-proton-calendar-name-too-long = A Proton calendar's name is { $most } characters at most.
+
+sync-proton-calendar-no-address-for-a-calendar = This Proton account has no address that can have a calendar.
+
+sync-proton-calendar-not-an-address = Proton doesn't take { $email } as a guest's address.
+
+sync-proton-calendar-too-many-guests = A Proton Calendar event has { $most } guests at most.
+
+sync-proton-calendar-uid-unusable = This event's identifier can't be kept in Proton Calendar.
+
+sync-proton-calendar-not-an-answer = Proton Calendar takes accepting, maybe and declining as answers.
+
+sync-proton-calendar-not-a-guest = Proton Calendar doesn't list you as a guest of this event.
 
 # src/sync/proton/aliases.rs: Proton's own aliases (hide-my-email aliases,
 # kept in Proton Pass). "Proton Pass" stays as it is.
@@ -2127,6 +2164,8 @@ sync-ldap-the-directory-closed-the-connection = The directory closed the connect
 sync-ldap-couldnt-connect-securely-to-the-directory = Couldn't connect securely to the directory: { $error }
 
 # $message: what the server said
+sync-ldap-a-client-certificate-needs-tls = Signing in with a client certificate needs an encrypted connection: an ldaps:// address, or a directory offering StartTLS.
+
 sync-ldap-the-directory-doesnt-offer-starttls = The directory doesn't offer StartTLS, so its connection can't be encrypted. Use an ldaps:// address if it has one. { $message }
 
 sync-ldap-sign-in-with-both-a-user-and = Give both a user (a DN, or user@domain for Active Directory) and a password, or neither to read the directory without signing in.
@@ -2138,3 +2177,52 @@ sync-ldap-type-part-of-a-name-or-address = Type part of a name or address to sea
 sync-ldap-no-directory-server-was-found = No directory server was found.
 
 sync-ldap-name-the-directorys-server-or-its = Name the directory's server (ldaps://ldap.example.com), or give a base DN with its domain (ldap:///dc=example,dc=com) or sign in as user@domain so it can be found.
+
+# src/sync/google/share.rs, src/sync/graph/share.rs and src/sync/ews/share.rs:
+# sharing calendars and contacts at Google, Microsoft 365 and Exchange.
+# "Google Workspace" stays as it is.
+
+sync-google-share-not-someone-to-share-with = That isn't someone to share with: type their address.
+
+sync-google-share-its-yours-already = It's yours already; share it with someone else.
+
+# Who a calendar shared publicly is shared with.
+sync-google-share-anyone = Anyone (public)
+
+# $domain: an organization's domain, such as example.org
+sync-google-share-everyone-at = Everyone at { $domain }
+
+sync-google-share-contacts-arent-delegated = Google doesn't let this account delegate its contacts: Google Workspace lets only accounts its administrators allow do that, and other Google accounts can't.
+
+sync-graph-share-exchange-doesnt-allow-that-access = Exchange doesn't allow that access for them.
+
+sync-graph-share-your-organization = Your organization
+
+sync-graph-share-its-yours-already = It's yours already; share it with someone else.
+
+sync-graph-share-not-an-address = Type the address of the person to share with.
+
+sync-ews-share-only-calendars-have-free-busy = Only calendars are shared as free/busy; share this to read, or to read and write.
+
+sync-ews-share-no-such-folder = Exchange didn't find that folder.
+
+sync-ews-share-this-folder-isnt-shared = Only calendars and contact folders are shared from here.
+
+# $most: a number
+sync-ews-share-too-many-entries = This folder is shared with more than { $most } people and groups; change its sharing in Outlook.
+
+sync-ews-share-an-entry-names-no-one = Exchange listed someone this folder is shared with without saying who, so its sharing isn't changed here; change it in Outlook.
+
+sync-ews-share-everyone-in-your-organization = Everyone in your organization
+
+sync-ews-share-people-outside-your-organization = People outside your organization
+
+sync-ews-share-its-yours-already = It's yours already; share it with someone else.
+
+sync-ews-share-not-an-address = Type the address of the person to share with.
+
+sync-oauth-dropbox-port-busy = Another app is using port { $port }, where Dropbox sends its sign-in back. Close it and try again.
+
+sync-oauth-dropbox-not-registered = This build of Picacho has no Dropbox app key (PICACHO_DROPBOX_APP_KEY in Settings → Developer → Config).
+
+sync-proton-drive-no-access = Proton gives the session Picacho signed in with ({ $app }) no Proton Drive access. Its scopes: { $scopes }.

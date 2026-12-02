@@ -3,7 +3,10 @@
 //! metadata, such as where they were taken, left behind). A message too
 //! large for its outgoing server, with cloud storage set up (Settings →
 //! Composing), has its largest files shared as links instead: uploaded to
-//! Nextcloud or a WebDAV folder, and listed with their links in the text.
+//! Nextcloud, a WebDAV folder, a mail account's Google Drive or OneDrive,
+//! Dropbox, an S3-compatible bucket or a Mac's iCloud Drive (those three in
+//! `manage::cloud`), and listed with their links in the text. Files are
+//! read from disk as they are sent, never whole into memory.
 //!
 //! The draft itself is unchanged: what is sent is a copy, its smaller
 //! pictures in a folder of their own beside the database (sealed while
@@ -242,7 +245,8 @@ pub fn downscale(bytes: &[u8], max: u32) -> Option<Vec<u8>> {
 /// A size as people read it, in the language of outgoing mail.
 fn size_text(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / 1_048_576.)
+        let mb = crate::i18n::in_outgoing(|| crate::i18n::decimal(bytes as f64 / 1_048_576., 1));
+        format!("{mb} MB")
     } else {
         format!("{} KB", bytes.div_ceil(1024).max(1))
     }
@@ -462,9 +466,24 @@ impl Cloud {
         let folder = self.folder()?;
         let mut segments = folder.clone();
         segments.push(name.clone());
-        let bytes = crate::manage::sealed_files::read(local)?;
+        let upload = crate::manage::cloud::Upload::open(local)?;
         let url = self.dav(&segments)?;
-        let response = self.request("PUT", url.clone())?.body(bytes).send()?;
+        // Up to a few megabytes in memory, so a redirect (on the same
+        // server) can send it again; larger files read as they are sent.
+        const IN_MEMORY: usize = 8 * 1024 * 1024;
+        let body = if upload.len <= IN_MEMORY as u64 {
+            upload
+                .into_bytes(IN_MEMORY)
+                .map_err(|_| anyhow::anyhow!(t!("manage-cloud-file-changed")))?
+                .into()
+        } else {
+            upload.body()
+        };
+        let response = self
+            .request("PUT", url.clone())?
+            .header("Content-Type", crate::manage::cloud::content_type(&name))
+            .body(body)
+            .send()?;
         Self::check_status(response, &[200, 201, 204])?;
         match self.storage.kind {
             CloudKind::Nextcloud => self.nextcloud_link(&segments),
@@ -520,7 +539,7 @@ impl Cloud {
             .form(&form)
             .send()?;
         let status = response.status();
-        let answer: serde_json::Value = response.json().unwrap_or_default();
+        let answer = crate::manage::cloud::answer_json(response);
         // Refused (a policy wants links to have passwords, sharing is off):
         // what Nextcloud says why.
         if let Some(message) = answer["ocs"]["meta"]["message"]
@@ -601,13 +620,13 @@ impl AccountCloud {
         if !response.status().is_success() {
             return Err(Self::refused(response));
         }
-        Ok(response.json().unwrap_or_default())
+        Ok(crate::manage::cloud::answer_json(response))
     }
 
     /// What a refusal says: signed out, full, or the service's message.
     fn refused(response: reqwest::blocking::Response) -> anyhow::Error {
         let status = response.status().as_u16();
-        let answer: serde_json::Value = response.json().unwrap_or_default();
+        let answer = crate::manage::cloud::answer_json(response);
         let message = answer["error"]["message"]
             .as_str()
             .unwrap_or_default()
@@ -635,10 +654,10 @@ impl AccountCloud {
 
     pub fn share(&self, local: &Path, name: &str) -> Result<String> {
         let name = crate::manage::backend::opened::safe_file_name(name);
-        let bytes = crate::manage::sealed_files::read(local)?;
+        let upload = crate::manage::cloud::Upload::open(local)?;
         match self.storage.kind {
-            CloudKind::GoogleDrive => self.share_drive(&name, bytes),
-            _ => self.share_onedrive(&name, bytes),
+            CloudKind::GoogleDrive => self.share_drive(&name, upload),
+            _ => self.share_onedrive(&name, upload),
         }
     }
 
@@ -685,7 +704,7 @@ impl AccountCloud {
         Ok(id)
     }
 
-    fn share_drive(&self, name: &str, bytes: Vec<u8>) -> Result<String> {
+    fn share_drive(&self, name: &str, upload: crate::manage::cloud::Upload) -> Result<String> {
         let folder = self.drive_folder()?;
         // A resumable upload: the file's details, then its bytes where told.
         let response = self
@@ -695,7 +714,7 @@ impl AccountCloud {
                 self.base
             ))
             .bearer_auth(&self.token)
-            .header("X-Upload-Content-Length", bytes.len().to_string())
+            .header("X-Upload-Content-Length", upload.len.to_string())
             .json(&serde_json::json!({"name": name, "parents": [folder]}))
             .send()?;
         if !response.status().is_success() {
@@ -707,7 +726,25 @@ impl AccountCloud {
             .and_then(|v| v.to_str().ok())
             .context(t!("manage-outgoing-cloud-no-link"))?
             .to_owned();
-        let file = Self::send(self.http.put(location).bearer_auth(&self.token).body(bytes))?;
+        // The token goes only to Google's own upload servers.
+        let session = url::Url::parse(&location).context(t!("manage-outgoing-cloud-no-link"))?;
+        let base = url::Url::parse(&self.base)?;
+        let same = session.host_str() == base.host_str()
+            && session.port_or_known_default() == base.port_or_known_default();
+        let google = session.scheme() == "https"
+            && session
+                .host_str()
+                .is_some_and(|h| h == "googleapis.com" || h.ends_with(".googleapis.com"));
+        ensure!(
+            (same && session.scheme() == base.scheme()) || google,
+            t!("manage-outgoing-cloud-no-link")
+        );
+        let file = Self::send(
+            self.http
+                .put(session)
+                .bearer_auth(&self.token)
+                .body(upload.body()),
+        )?;
         let id = file["id"]
             .as_str()
             .context(t!("manage-outgoing-cloud-no-link"))?
@@ -724,7 +761,11 @@ impl AccountCloud {
             .unwrap_or_else(|| format!("https://drive.google.com/file/d/{id}/view")))
     }
 
-    fn share_onedrive(&self, name: &str, bytes: Vec<u8>) -> Result<String> {
+    fn share_onedrive(
+        &self,
+        name: &str,
+        mut upload: crate::manage::cloud::Upload,
+    ) -> Result<String> {
         let folder = {
             let mut f = self.folder.borrow_mut();
             f.get_or_insert_with(|| {
@@ -758,17 +799,28 @@ impl AccountCloud {
             Self::send(self.http.post(url).bearer_auth(&self.token).json(
                 &serde_json::json!({"item": {"@microsoft.graph.conflictBehavior": "rename"}}),
             ))?;
-        let upload = session["uploadUrl"]
+        let upload_address = session["uploadUrl"]
             .as_str()
             .context(t!("manage-outgoing-cloud-no-link"))?
             .to_owned();
-        let total = bytes.len();
+        // The upload address is its own authorization: no token is sent,
+        // and only to https (Microsoft's storage) outside tests.
+        let upload_url =
+            url::Url::parse(&upload_address).context(t!("manage-outgoing-cloud-no-link"))?;
+        ensure!(
+            upload_url.scheme() == "https" || cfg!(test),
+            t!("manage-outgoing-cloud-no-link")
+        );
+        let total = upload.len;
         let mut item = serde_json::Value::Null;
-        let mut at = 0;
-        // The upload address is its own authorization: no token is sent.
+        let mut at: u64 = 0;
         while at < total || total == 0 {
-            let end = (at + ONEDRIVE_PIECE).min(total);
-            let piece = bytes[at..end].to_vec();
+            let piece = upload.chunk(ONEDRIVE_PIECE)?;
+            ensure!(
+                !piece.is_empty() || total == 0,
+                t!("manage-cloud-file-changed")
+            );
+            let end = at + piece.len() as u64;
             let range = if total == 0 {
                 "bytes */0".to_owned()
             } else {
@@ -776,7 +828,7 @@ impl AccountCloud {
             };
             item = Self::send(
                 self.http
-                    .put(&upload)
+                    .put(upload_url.clone())
                     .header("Content-Range", range)
                     .body(piece),
             )?;
@@ -827,22 +879,34 @@ impl AccountCloud {
 }
 
 /// Where a message's large files are shared from.
-pub enum Sharer {
+pub enum Sharer<'a> {
     Dav(Cloud),
     Account(AccountCloud),
+    S3(crate::manage::cloud::s3::S3),
+    Dropbox(crate::manage::cloud::dropbox::Dropbox),
+    ICloud(crate::manage::cloud::icloud::ICloud),
+    ProtonDrive(Box<crate::manage::backend::ProtonDriveSharer<'a>>),
 }
 
-impl Sharer {
+impl Sharer<'_> {
     pub fn share(&self, local: &Path, name: &str) -> Result<String> {
         match self {
             Sharer::Dav(c) => c.share(local, name),
             Sharer::Account(c) => c.share(local, name),
+            Sharer::S3(c) => c.share(local, name),
+            Sharer::Dropbox(c) => c.share(local, name),
+            Sharer::ICloud(c) => c.share(local, name),
+            Sharer::ProtonDrive(c) => c.share(local, name),
         }
     }
     pub fn check(&self) -> Result<()> {
         match self {
             Sharer::Dav(c) => c.check(),
             Sharer::Account(c) => c.check(),
+            Sharer::S3(c) => c.check(),
+            Sharer::Dropbox(c) => c.check().map(|_| ()),
+            Sharer::ICloud(c) => c.check(),
+            Sharer::ProtonDrive(c) => c.check(),
         }
     }
 }
@@ -876,8 +940,8 @@ pub(crate) fn test_nextcloud(
 
 /// A web server for one test, answering each request with `answer`
 /// (method, path, its own address → status, more headers, body), and what
-/// it was asked: "METHOD path body-length auth" (auth: basic, bearer or
-/// none), with its Content-Range after where it had one.
+/// it was asked: "METHOD path body-length auth" (auth: basic, bearer,
+/// aws4 or none), with its Content-Range after where it had one.
 #[cfg(test)]
 pub(crate) fn test_server(
     answer: impl Fn(&str, &str, &str) -> (String, String, String) + Send + Sync + 'static,
@@ -920,6 +984,8 @@ pub(crate) fn test_server(
                             auth = "basic";
                         } else if h.starts_with("authorization: bearer") {
                             auth = "bearer";
+                        } else if h.starts_with("authorization: aws4-hmac-sha256 ") {
+                            auth = "aws4";
                         }
                     }
                     let mut body = vec![0; length];

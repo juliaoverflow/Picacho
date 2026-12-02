@@ -15,6 +15,11 @@
 //! on the server) every `SYNC_EVERY`; an empty one once a day, only to
 //! notice another computer starting to keep one, and not at all where a
 //! note would be needed and there is no Picacho folder.
+//!
+//! A list may be sealed (`Codec`): what the server keeps is then opaque,
+//! and a list that can't be opened is never merged or written over. A list
+//! too long for an annotation (`METADATA_MAX`), or one the server won't
+//! annotate, goes in a note instead, the annotation saying so (`POINTER`).
 use super::*;
 
 /// An entry of a shared list.
@@ -68,6 +73,16 @@ pub(crate) const RETRY_SHARING: i64 = 60;
 pub(crate) const DISCOVER_EVERY: i64 = 86_400;
 /// How long a removed entry is remembered.
 pub(crate) const GONE_FOR_MS: i64 = 60 * 86_400 * 1000;
+/// The longest SETMETADATA command a list is kept in an annotation by
+/// (quoting included); longer, it's kept in a note. Inside the 64 KB
+/// `get_metadata` reads back and the line lengths servers take (Dovecot's
+/// 64 KB).
+pub(crate) const METADATA_MAX: usize = 60 * 1024;
+/// What the annotation holds when the list is in a note. Earlier versions
+/// read it as an empty list.
+pub(crate) const POINTER: &str = r#"{"in_note":true}"#;
+/// The longest list (annotation or note) read.
+pub(crate) const MAX_LIST: usize = 8 * 1024 * 1024;
 
 pub(crate) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -134,6 +149,45 @@ pub(crate) struct SyncState {
     pub remote: bool,
 }
 
+/// How a sealed list is kept on the server: sealed as it's written, and
+/// opened as it's read (an error, never an empty list, when it can't be).
+pub(crate) struct Codec {
+    /// The list's text (JSON) as the server keeps it, for list `name`.
+    pub seal: fn(&Backend, &str, &str) -> Result<String>,
+    /// The list's text from what the server keeps.
+    pub open: fn(&Backend, &str, &str) -> Result<Opened>,
+}
+
+/// A sealed list opened.
+#[derive(Debug)]
+pub(crate) struct Opened {
+    pub json: String,
+    /// Sealed with a key this computer no longer writes with: written again.
+    pub stale: bool,
+}
+
+/// How a list's sharing went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListOutcome {
+    /// It was shared with the server (not skipped: not due, account busy).
+    pub ran: bool,
+    /// The list here changed.
+    pub changed: bool,
+}
+
+/// Whether an annotation's value says the list is in a note.
+pub(crate) fn is_pointer(value: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Pointer {
+        in_note: bool,
+    }
+    serde_json::from_str::<Pointer>(value).is_ok_and(|p| p.in_note)
+}
+
+/// A look at the server's list before it's merged (`ListKind::check`).
+pub(crate) type ListCheck<T> = fn(&Backend, &Stamped<T>) -> Result<()>;
+
 /// A kind of shared list: where it is kept, and how it is read and written
 /// here.
 pub(crate) struct ListKind<T: 'static> {
@@ -154,6 +208,13 @@ pub(crate) struct ListKind<T: 'static> {
     /// Whether sharing takes the account's lock: always, or where reaching
     /// the account does (one IMAP connection or Proton session at a time).
     pub always_lock: bool,
+    /// How it's sealed on the server; `None`: kept as JSON.
+    pub codec: Option<&'static Codec>,
+    /// Looks at the server's list before anything is merged or written:
+    /// an error stops sharing it, leaving both sides as they are.
+    pub check: Option<ListCheck<T>>,
+    /// How often it's shared when nothing changed here (`SYNC_EVERY`).
+    pub every: i64,
 }
 
 impl Backend {
@@ -197,7 +258,7 @@ impl Backend {
         if ours.fingerprint() != state.shared {
             RETRY_SHARING
         } else if !ours.is_empty() || state.remote {
-            SYNC_EVERY
+            kind.every
         } else {
             DISCOVER_EVERY
         }
@@ -213,19 +274,61 @@ impl Backend {
         kind: &ListKind<T>,
         force: bool,
     ) -> Result<bool> {
+        Ok(self.sync_list_outcome(a, kind, force)?.changed)
+    }
+
+    /// The server's text of a list as a list: opened where sealed (an
+    /// error where it can't be), and leniently parsed where not (what
+    /// can't be read is no list). Also whether it's to be written again.
+    fn decode_list<T: Stampable>(
+        &self,
+        kind: &ListKind<T>,
+        raw: &str,
+    ) -> Result<(Stamped<T>, bool)> {
+        ensure!(raw.len() <= MAX_LIST, t!("manage-shared-list-too-long"));
+        match kind.codec {
+            None => Ok((serde_json::from_str(raw).unwrap_or_default(), false)),
+            Some(codec) => {
+                let opened = (codec.open)(self, kind.note, raw)?;
+                if opened.json.trim().is_empty() {
+                    return Ok((Stamped::default(), opened.stale));
+                }
+                let list = serde_json::from_str(&opened.json)
+                    .with_context(|| t!("manage-shared-list-unreadable"))?;
+                Ok((list, opened.stale))
+            }
+        }
+    }
+
+    /// A list's text as the server keeps it.
+    fn encode_list<T: Stampable>(&self, kind: &ListKind<T>, list: &Stamped<T>) -> Result<String> {
+        let json = serde_json::to_string(list)?;
+        match kind.codec {
+            None => Ok(json),
+            Some(codec) => (codec.seal)(self, kind.note, &json),
+        }
+    }
+
+    /// As `sync_list`, saying whether it ran.
+    pub(crate) fn sync_list_outcome<T: Stampable>(
+        &self,
+        a: &Account,
+        kind: &ListKind<T>,
+        force: bool,
+    ) -> Result<ListOutcome> {
         if !Self::shares_lists(a) {
-            return Ok(false);
+            return Ok(ListOutcome::default());
         }
         let state = self.list_state(&a.id, kind);
         let now = chrono::Utc::now().timestamp();
         if !force && now - state.at < self.list_sync_wait(&a.id, kind, &state) {
-            return Ok(false);
+            return Ok(ListOutcome::default());
         }
         let lock = self.account_lock(&a.id);
         let _operation = if kind.always_lock || a.imap() || a.provider == Provider::Proton {
             match lock.try_lock() {
                 Ok(guard) => Some(guard),
-                Err(_) => return Ok(false),
+                Err(_) => return Ok(ListOutcome::default()),
             }
         } else {
             None
@@ -234,9 +337,29 @@ impl Backend {
         // again at every look.
         self.save_list_state(&a.id, kind, SyncState { at: now, ..state })?;
         let metadata = a.imap() && self.with_imap(a, |c| Ok(c.extensions()?.metadata))?;
-        let (mut theirs, notes) = if metadata {
+        // Whether the annotation pointed at a note.
+        let mut pointed = false;
+        // Sealed with a key no longer written with: written again.
+        let mut stale = false;
+        let (mut theirs, notes) = if metadata && kind.gone_entry.is_some() {
             let theirs = self.with_imap(a, |c| read_metadata(c, kind))?;
             (theirs, Vec::new())
+        } else if metadata {
+            let raw = self.with_imap(a, |c| read_metadata_value(c, kind))?;
+            match raw {
+                Some(raw) if is_pointer(&raw) => {
+                    pointed = true;
+                    let (theirs, ids, old) = self.read_list_notes(a, kind)?;
+                    stale |= old;
+                    (theirs, ids)
+                }
+                Some(raw) => {
+                    let (theirs, old) = self.decode_list(kind, &raw)?;
+                    stale |= old;
+                    (theirs, Vec::new())
+                }
+                None => (Stamped::default(), Vec::new()),
+            }
         } else if !force
             && (kind.load)(self, &a.id).is_empty()
             && !state.remote
@@ -253,20 +376,19 @@ impl Backend {
                     remote: false,
                 },
             )?;
-            return Ok(false);
+            return Ok(ListOutcome {
+                ran: true,
+                changed: false,
+            });
         } else {
-            // Every note found, merged (two computers may each have left one).
-            let mut theirs = Stamped::default();
-            let mut ids = Vec::new();
-            for (id, data) in self.read_notes(a, kind.note)?.unwrap_or_default() {
-                if let Ok(note) = serde_json::from_str::<Stamped<T>>(&data) {
-                    theirs = theirs.merge(note, now_ms());
-                }
-                ids.push(id);
-            }
+            let (theirs, ids, old) = self.read_list_notes(a, kind)?;
+            stale |= old;
             (theirs, ids)
         };
         theirs.normalize();
+        if let Some(check) = kind.check {
+            check(self, &theirs)?;
+        }
         let (changed, merged) = {
             let _held = kind.guard.lock().unwrap_or_else(|e| e.into_inner());
             let mut ours = (kind.load)(self, &a.id);
@@ -278,15 +400,21 @@ impl Backend {
             }
             (changed, merged)
         };
-        if metadata {
+        if metadata && kind.gone_entry.is_some() {
             if merged != theirs {
                 self.with_imap(a, |c| write_metadata(c, kind, &merged))?;
             }
-        } else if (merged != theirs || notes.len() > 1) && !(merged.is_empty() && notes.is_empty())
+        } else if metadata {
+            if merged != theirs || stale {
+                self.write_list_metadata(a, kind, &merged, pointed, &notes)?;
+            }
+        } else if (merged != theirs || notes.len() > 1 || stale)
+            && !(merged.is_empty() && notes.is_empty())
         {
             // A new note, then the ones it replaces; no folder is made
             // while there's nothing to keep.
-            self.write_note(a, kind.note, &serde_json::to_string(&merged)?, &notes)?;
+            let data = self.encode_list(kind, &merged)?;
+            self.write_note(a, kind.note, &data, &notes)?;
         }
         self.save_list_state(
             &a.id,
@@ -297,8 +425,85 @@ impl Backend {
                 remote: !merged.is_empty(),
             },
         )?;
-        Ok(changed)
+        Ok(ListOutcome { ran: true, changed })
     }
+
+    /// Every note of a list found, merged (two computers may each have
+    /// left one), with their ids, and whether any is to be written again.
+    /// A sealed note that can't be opened is an error: nothing is merged.
+    fn read_list_notes<T: Stampable>(
+        &self,
+        a: &Account,
+        kind: &ListKind<T>,
+    ) -> Result<(Stamped<T>, Vec<String>, bool)> {
+        let mut theirs = Stamped::default();
+        let mut ids = Vec::new();
+        let mut stale = false;
+        for (id, data) in self.read_notes(a, kind.note)?.unwrap_or_default() {
+            let (note, old) = self.decode_list(kind, &data)?;
+            stale |= old;
+            theirs = theirs.merge(note, now_ms());
+            ids.push(id);
+        }
+        Ok((theirs, ids, stale))
+    }
+
+    /// Writes a list (with no removals entry of its own) where a server
+    /// with METADATA keeps it: in the annotation where it fits and the
+    /// server takes it, otherwise in a note with the annotation pointing
+    /// at it. Notes it no longer needs (`notes`, as read) are removed.
+    fn write_list_metadata<T: Stampable>(
+        &self,
+        a: &Account,
+        kind: &ListKind<T>,
+        list: &Stamped<T>,
+        pointed: bool,
+        notes: &[String],
+    ) -> Result<()> {
+        if list.is_empty() {
+            self.with_imap(a, |c| {
+                set_metadata(&mut c.session, "INBOX", kind.entry, None)
+            })?;
+            if pointed && !notes.is_empty() {
+                self.erase_notes(a, notes)?;
+            }
+            return Ok(());
+        }
+        let data = super::notes::ascii_json(&self.encode_list(kind, list)?);
+        // As sent: quoted, `"` and `\` escaped, after the command and entry.
+        let quoted = data.len() + data.bytes().filter(|b| matches!(b, b'"' | b'\\')).count();
+        if quoted + kind.entry.len() + 64 <= METADATA_MAX {
+            let kept = self.with_imap(a, |c| {
+                set_metadata(&mut c.session, "INBOX", kind.entry, Some(&data))
+            })?;
+            if kept {
+                if pointed && !notes.is_empty() {
+                    self.erase_notes(a, notes)?;
+                }
+                return Ok(());
+            }
+        }
+        // Too long, or refused (a server's own limit): a note, then the
+        // pointer, so the list is never missing.
+        self.write_note(a, kind.note, &data, notes)?;
+        self.with_imap(a, |c| {
+            set_metadata(&mut c.session, "INBOX", kind.entry, Some(POINTER))
+        })?;
+        Ok(())
+    }
+}
+
+/// The value of a list's annotation (with no removals entry of its own),
+/// if any.
+pub(super) fn read_metadata_value<T: Stampable>(
+    c: &mut Connection,
+    kind: &ListKind<T>,
+) -> Result<Option<String>> {
+    let values = get_metadata(&mut c.session, "INBOX", &[kind.entry])?;
+    Ok(values
+        .into_iter()
+        .find(|(e, _)| e.eq_ignore_ascii_case(kind.entry))
+        .and_then(|(_, v)| v))
 }
 
 /// A list as a server with METADATA keeps it.

@@ -1,9 +1,14 @@
 //! Sync: provider discovery, authentication, and incoming/outgoing protocols.
 //! Protocol helpers never depend on Display and never mutate the message database.
+/// A message's text read apart from its attachments (Gmail's API, Graph, EWS).
+pub(crate) mod apart;
+/// Values builds take from `.env`, set in Settings → Developer → Config.
+pub mod app_config;
 pub mod auth;
 pub(crate) mod bimi;
 pub mod caldav;
 pub mod carddav;
+pub(crate) mod client_tls;
 /// CTAP2 over NFC, for security keys held to a phone.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) mod ctap_nfc;
@@ -41,6 +46,8 @@ pub(crate) mod proton_push;
 /// The proxy connections go through (Settings → Network).
 pub mod proxy;
 pub(crate) mod public_net;
+/// The relay that gives iPhones and iPads Web Push endpoints (APNs).
+pub(crate) mod push_relay;
 pub(crate) mod rest;
 pub(crate) mod retry;
 pub(crate) mod sasl;
@@ -58,3 +65,5 @@ pub(crate) mod tzdist;
 pub(crate) mod webpush;
 pub(crate) mod websocket;
 pub(crate) mod wire;
+/// Pinal Mail's zero-access storage: sealed mail, calendars and contacts.
+pub(crate) mod za;

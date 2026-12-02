@@ -258,3 +258,172 @@ fn a_session_reads_and_writes_calendars_and_contacts() {
     assert_eq!(edited.uid, "people/c1");
     s.delete_contact(&cards[0]).unwrap();
 }
+
+/// A PNG of `w`×`h`, as a contact's embedded photo.
+fn png_photo(w: u32, h: u32) -> String {
+    use base64::Engine as _;
+    let picture = image::RgbImage::from_fn(w, h, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])
+    });
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(picture)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+/// A photo set here is sent as a JPEG no larger than Google needs; one
+/// taken off is removed; one by address (another service's) and an
+/// unchanged one are left as they are; one that isn't a picture is refused.
+#[test]
+fn contact_photos_are_uploaded_removed_or_kept() {
+    let read = card_of(&json!({
+        "resourceName": "people/c7",
+        "photos": [{"url": "https://lh3.googleusercontent.com/a/me"}],
+    }));
+    assert_eq!(read.photo_read, read.photo, "as read: unchanged");
+    assert_eq!(photo_change(&read).unwrap(), PhotoChange::Keep);
+    let removed = Card {
+        photo: String::new(),
+        ..read.clone()
+    };
+    assert_eq!(photo_change(&removed).unwrap(), PhotoChange::Remove);
+    let elsewhere = Card {
+        photo: "https://example.org/bo.jpg".into(),
+        ..read.clone()
+    };
+    assert_eq!(photo_change(&elsewhere).unwrap(), PhotoChange::Keep);
+    let set = Card {
+        photo: png_photo(2000, 1000),
+        ..read.clone()
+    };
+    let PhotoChange::Upload(jpeg) = photo_change(&set).unwrap() else {
+        panic!("a new photo is uploaded");
+    };
+    let sent = image::load_from_memory(&jpeg).unwrap();
+    assert_eq!(
+        image::guess_format(&jpeg).unwrap(),
+        image::ImageFormat::Jpeg
+    );
+    assert_eq!((sent.width(), sent.height()), (PHOTO_SIDE, PHOTO_SIDE / 2));
+    let small_card = Card {
+        photo: png_photo(40, 30),
+        ..Default::default()
+    };
+    let small = photo_for_upload(&small_card.photo_bytes().unwrap()).unwrap();
+    let small = image::load_from_memory(&small).unwrap();
+    assert_eq!(
+        (small.width(), small.height()),
+        (40, 30),
+        "small ones keep their size"
+    );
+    let garbage = Card {
+        photo: "data:image/png;base64,aGVsbG8=".into(),
+        ..read
+    };
+    assert!(photo_change(&garbage).is_err());
+}
+
+/// Against a server: a contact's photo uploaded after it's saved, and
+/// removed; a Workspace directory searched, its people found as cards
+/// that are never written back.
+#[test]
+fn photos_and_the_directory_go_to_their_own_calls() {
+    let server = start(|r| {
+        let path = r.path.as_str();
+        match (r.method.as_str(), path.split('?').next().unwrap()) {
+            ("POST", "/v1/people:createContact") => {
+                let mut v = r.json();
+                v["resourceName"] = "people/c9".into();
+                answer(200, v)
+            }
+            ("PATCH", "/v1/people/c9:updateContactPhoto") => {
+                let body = r.json();
+                assert!(body["photoBytes"].as_str().is_some_and(|b| !b.is_empty()));
+                assert!(body["personFields"].as_str().unwrap().contains("photos"));
+                answer(
+                    200,
+                    json!({"person": {"resourceName": "people/c9", "names": [{"displayName": "Cy"}],
+                        "photos": [{"url": "https://lh3/c9"}]}}),
+                )
+            }
+            ("PATCH", "/v1/people/c9:updateContact") => {
+                let fields = path
+                    .split(['?', '&'])
+                    .find_map(|q| q.strip_prefix("updatePersonFields="))
+                    .unwrap();
+                assert!(
+                    !fields.contains("photos"),
+                    "photos aren't updated with the rest: {path}"
+                );
+                let mut v = r.json();
+                v["resourceName"] = "people/c9".into();
+                v["photos"] = json!([{"url": "https://lh3/c9"}]);
+                answer(200, v)
+            }
+            ("DELETE", "/v1/people/c9:deleteContactPhoto") => {
+                assert!(path.contains("personFields="), "{path}");
+                answer(
+                    200,
+                    json!({"person": {"resourceName": "people/c9", "names": [{"displayName": "Cy"}]}}),
+                )
+            }
+            ("GET", "/v1/people:searchDirectoryPeople") => {
+                assert!(
+                    path.contains("query=ana%20l")
+                        && path.contains("sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE")
+                        && path.contains("readMask="),
+                    "{path}"
+                );
+                answer(
+                    200,
+                    json!({"people": [
+                        {"resourceName": "people/1234", "names": [{"displayName": "Ana Lind"}],
+                         "emailAddresses": [{"value": "ana@example.org"}]},
+                        {"resourceName": "people/5678", "names": [{"displayName": "No Address"}]},
+                    ]}),
+                )
+            }
+            _ => answer(404, json!({"error": {"code": 404, "message": "no"}})),
+        }
+    });
+    let s = Session::open(&server.base, &server.base, "token", tls()).unwrap();
+    let made = s
+        .save_contact(&Card {
+            name: "Cy".into(),
+            photo: png_photo(64, 64),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(made.href, "google:people/c9");
+    assert_eq!(made.photo, "https://lh3/c9");
+    assert_eq!(made.photo_read, made.photo);
+    let cleared = s
+        .save_contact(&Card {
+            photo: String::new(),
+            ..made
+        })
+        .unwrap();
+    assert!(cleared.photo.is_empty());
+    let found = s.search_directory("ana l", 10).unwrap();
+    assert_eq!(found.len(), 1, "people without an address aren't offered");
+    assert_eq!(found[0].href, format!("{DIRECTORY_HREF}people/1234"));
+    assert_eq!(found[0].emails, ["ana@example.org"]);
+    assert_eq!(found[0].uid, "google-directory-1234");
+}
+
+#[test]
+fn only_people_go_in_paths() {
+    assert!(valid_resource("people/c42"));
+    assert!(!valid_resource("people/"));
+    assert!(!valid_resource("people/../calendars"));
+    assert!(!valid_resource("people/c1?x=y"));
+    assert_eq!(resource_name("google:people/c1"), Some("people/c1"));
+    assert_eq!(resource_name("google:otherContacts/c1"), None);
+}

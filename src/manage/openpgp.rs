@@ -93,6 +93,11 @@ pub struct KeyInfo {
     pub revoked: bool,
     /// Its secret parts are on this OpenPGP card (its name), not here.
     pub card: Option<String>,
+    /// Known only from Autocrypt headers or Gossip and not checked, so
+    /// resetting its owner's Autocrypt state forgets it (`reset_peer`).
+    pub autocrypt: bool,
+    /// The addresses its live user ids name, lowercased (`addresses`).
+    pub addresses: Vec<String>,
 }
 
 /// What a message's OpenPGP protection turned out to be when read.
@@ -278,17 +283,32 @@ fn fingerprint(key: &impl KeyDetails) -> String {
         .collect()
 }
 
+/// The address a user id names, lowercased: what is between its last
+/// `<` and `>` ("Ana <ana@example.org>"), or the whole id, trimmed.
+fn user_address(user: &str) -> String {
+    let address = match (user.rfind('<'), user.rfind('>')) {
+        (Some(a), Some(b)) if a < b => &user[a + 1..b],
+        _ => user,
+    };
+    address.trim().to_lowercase()
+}
+
 /// Whether one of the key's user ids is `email`.
 fn has_address(key: &SignedPublicKey, email: &str) -> bool {
     let email = email.trim().to_lowercase();
-    live_users(key).iter().any(|u| {
-        let u = u.to_lowercase();
-        let address = match (u.rfind('<'), u.rfind('>')) {
-            (Some(a), Some(b)) if a < b => &u[a + 1..b],
-            _ => u.trim(),
-        };
-        address == email
-    })
+    live_users(key).iter().any(|u| user_address(u) == email)
+}
+
+/// The distinct email addresses of the key's live user ids, lowercased, in
+/// the key's order; ids that name no address (no `@`) are left out.
+fn addresses(key: &SignedPublicKey) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for address in live_users(key).iter().map(|u| user_address(u)) {
+        if address.contains('@') && !out.contains(&address) {
+            out.push(address);
+        }
+    }
+    out
 }
 
 /// Keys as parsed, by the SHA-256 of their armored text: lookups (one or
@@ -514,6 +534,8 @@ impl Keyring {
                     expires: keys::expires(&public),
                     revoked: !public.details.revocation_signatures.is_empty(),
                     card: None,
+                    autocrypt: false,
+                    addresses: addresses(&public),
                 }
             })
             .collect();
@@ -530,6 +552,8 @@ impl Keyring {
                 expires: keys::expires(&public),
                 revoked: !public.details.revocation_signatures.is_empty(),
                 card: Some(c.name.clone()),
+                autocrypt: false,
+                addresses: addresses(&public),
             });
         }
         for k in self.public.iter().filter_map(|k| read_public(k)) {
@@ -539,6 +563,8 @@ impl Keyring {
                 revoked: !k.details.revocation_signatures.is_empty(),
                 found: self.found.contains(&fp),
                 verified: !self.found.contains(&fp) || self.checked(&fp),
+                autocrypt: self.autocrypt.contains(&fp) && !self.checked(&fp),
+                addresses: addresses(&k),
                 fingerprint: fp,
                 users: users(&k),
                 secret: false,
@@ -767,6 +793,184 @@ impl Keyring {
                     .chain(self.cards.iter().filter_map(card::CardKey::certificate))
                     .find(|k| usable(k))
             })
+    }
+}
+
+/// What another app decided about someone's key (Thunderbird's
+/// acceptance): accepted (verified or not), rejected, or nothing yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Acceptance {
+    Accepted,
+    Undecided,
+    Rejected,
+}
+
+/// What adding another app's keyrings did (`Keyring::import_keyrings`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeysImported {
+    /// Your keys added (or replaced), unlocked.
+    pub secret: usize,
+    /// Other people's keys added that the app had accepted.
+    pub public: usize,
+    /// Other people's keys added that it hadn't decided about: kept as
+    /// found, unverified.
+    pub undecided: usize,
+    /// Keys it had rejected, left out.
+    pub rejected: usize,
+    /// Your keys none of the passphrases opened, left out.
+    pub locked: usize,
+    /// Keys that couldn't be read, or whose signatures don't check out.
+    pub unreadable: usize,
+    /// The app's Primary Password is needed to open your keys (set by
+    /// the importer).
+    pub needs_password: bool,
+}
+
+/// The most keys read from one keyring file.
+const MOST_KEYRING_KEYS: usize = 100_000;
+
+/// The keys of keyring files (binary or armored): (secret keys, public
+/// keys), each read or not.
+fn keyring_keys(
+    public: &[u8],
+    secret: &[u8],
+) -> (
+    Vec<pgp::errors::Result<SignedSecretKey>>,
+    Vec<pgp::errors::Result<SignedPublicKey>>,
+) {
+    let secrets = if secret.is_empty() {
+        Vec::new()
+    } else {
+        match SignedSecretKey::from_reader_many(secret) {
+            Ok((keys, _)) => keys.take(MOST_KEYRING_KEYS).collect(),
+            Err(e) => vec![Err(e)],
+        }
+    };
+    let publics = if public.is_empty() {
+        Vec::new()
+    } else {
+        match SignedPublicKey::from_reader_many(public) {
+            Ok((keys, _)) => keys.take(MOST_KEYRING_KEYS).collect(),
+            Err(e) => vec![Err(e)],
+        }
+    };
+    (secrets, publics)
+}
+
+/// How many keys keyring files hold: (other people's public keys, your
+/// secret keys), a secret key's public copy not counted again.
+pub fn count_keyrings(public: &[u8], secret: &[u8]) -> (usize, usize) {
+    let (secrets, publics) = keyring_keys(public, secret);
+    let own: std::collections::HashSet<String> = secrets
+        .iter()
+        .flatten()
+        .map(|k| fingerprint(&SignedPublicKey::from(k.clone())))
+        .collect();
+    let others = publics
+        .iter()
+        .flatten()
+        .filter(|k| !own.contains(&fingerprint(*k)))
+        .count();
+    (others, own.len())
+}
+
+impl Keyring {
+    /// Adds the keys of another app's keyring files (binary or armored, as
+    /// GnuPG's and Thunderbird's are): your secret keys, each opened with
+    /// the first of `passphrases` that opens it (left out, and counted,
+    /// where none does), and other people's public keys as `acceptance`
+    /// says the app had them (by fingerprint): accepted ones as if
+    /// imported by hand, undecided ones as found (unverified), rejected
+    /// ones not at all. A key already here is merged with, never losing
+    /// what it had; one key that can't be read doesn't keep the rest out.
+    pub fn import_keyrings(
+        &mut self,
+        public: &[u8],
+        secret: &[u8],
+        passphrases: &[&str],
+        acceptance: &dyn Fn(&str) -> Acceptance,
+    ) -> Result<KeysImported> {
+        let mut done = KeysImported::default();
+        let (secrets, publics) = keyring_keys(public, secret);
+        let mut own = std::collections::HashSet::new();
+        for key in secrets {
+            let Ok(key) = key else {
+                done.unreadable += 1;
+                continue;
+            };
+            let fp = fingerprint(&SignedPublicKey::from(key.clone()));
+            own.insert(fp.clone());
+            if key.verify_bindings().is_err() {
+                done.unreadable += 1;
+                continue;
+            }
+            let Some(key) = passphrases
+                .iter()
+                .find_map(|p| unprotect(key.clone(), p).ok())
+            else {
+                done.locked += 1;
+                continue;
+            };
+            self.secret.retain(|k| {
+                parsed_secret(k).is_none_or(|k| {
+                    fingerprint(&SignedPublicKey::from(SignedSecretKey::clone(&k))) != fp
+                })
+            });
+            self.secret
+                .push(key.to_armored_string(ArmorOptions::default())?);
+            // Its public copy, if it was kept as someone's, goes.
+            self.public
+                .retain(|k| parsed_public(k).is_none_or(|k| fingerprint(&*k) != fp));
+            self.found.retain(|f| *f != fp);
+            done.secret += 1;
+        }
+        for key in publics {
+            let Ok(key) = key else {
+                done.unreadable += 1;
+                continue;
+            };
+            let fp = fingerprint(&key);
+            // Your own keys' public copies are those keys'.
+            if own.contains(&fp) {
+                continue;
+            }
+            if key.verify_bindings().is_err() {
+                done.unreadable += 1;
+                continue;
+            }
+            let decided = acceptance(&fp);
+            if decided == Acceptance::Rejected {
+                done.rejected += 1;
+                continue;
+            }
+            let earlier = self.each_public().find(|k| fingerprint(&**k) == fp);
+            let had = earlier.is_some();
+            let key = match earlier {
+                Some(old) => merge_public((*old).clone(), key),
+                None => key,
+            };
+            self.public
+                .retain(|k| parsed_public(k).is_none_or(|k| fingerprint(&*k) != fp));
+            self.public
+                .push(key.to_armored_string(ArmorOptions::default())?);
+            if decided == Acceptance::Accepted {
+                // Accepted there: as one imported by hand.
+                self.found.retain(|f| *f != fp);
+                self.autocrypt.retain(|f| *f != fp);
+                done.public += 1;
+            } else {
+                // Not decided: found, unless it was here imported by hand.
+                if !had && !self.found.contains(&fp) {
+                    self.found.push(fp);
+                }
+                done.undecided += 1;
+            }
+        }
+        ensure!(
+            done.secret + done.public + done.undecided + done.locked + done.rejected > 0,
+            t!("manage-openpgp-no-openpgp-keys-were-found-keys")
+        );
+        Ok(done)
     }
 }
 

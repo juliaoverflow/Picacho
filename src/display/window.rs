@@ -251,6 +251,11 @@ fn control(id: &'static str, icon: &str, label: &'static str, c: Colors) -> Stat
 
 /// Options for a message or compose window: Picacho draws its title bar.
 pub(super) fn detached_options(title: SharedString, bounds: Bounds<Pixels>) -> WindowOptions {
+    let title = if hides_titles() {
+        SharedString::from("Picacho")
+    } else {
+        title
+    };
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(420.), px(360.))),
@@ -279,12 +284,29 @@ pub(super) fn detached_bar(id: &'static str, c: Colors) -> Stateful<Div> {
         .items_center()
         .gap_1()
         // Room for the macOS window buttons.
-        .pl(px(if cfg!(target_os = "macos") { 80. } else { 12. }))
-        .pr_2()
+        .map(|bar| with_button_room(bar, 12., 8.))
         .bg(rgb(c.bg))
         .border_b_1()
         .border_color(rgb(c.border))
         .on_click(on_titlebar_double_click)
+}
+
+/// Pads a title bar `start` at its start and `end` at its end, with room
+/// for macOS's window buttons instead at its start. Those stay on the
+/// window's left whichever way the interface reads, so in a right-to-left
+/// layout (mirrored, its start on the right) their room is its end.
+pub(super) fn with_button_room<E: Styled>(bar: E, start: f32, end: f32) -> E {
+    const BUTTONS: f32 = 80.;
+    let room = if cfg!(target_os = "macos") {
+        BUTTONS
+    } else {
+        start
+    };
+    if crate::i18n::direction().is_rtl() && cfg!(target_os = "macos") {
+        bar.pl(px(start)).pr(px(room.max(end)))
+    } else {
+        bar.pl(px(room)).pr(px(end))
+    }
 }
 
 /// Makes a finished bar the window's title bar: it moves the window and,
@@ -298,6 +320,16 @@ pub(super) fn detached_titlebar(
 ) -> Stateful<Div> {
     if is_client_decorated(w) {
         return client_titlebar(bar, c, true, on_close, w, cx);
+    }
+    // An iPad scene: iPadOS's own window controls close it too, but they
+    // are small, and out of sight full screen; Close is in the bar, as big
+    // as a finger.
+    if cfg!(target_os = "ios") {
+        return bar.child(
+            control("window-close", "window-close", t!("window-close"), c)
+                .size(px(super::mobile::TOUCH))
+                .on_click(on_close),
+        );
     }
     if cfg!(target_os = "windows") {
         // Windows hit-tests these areas itself: dragging, snapping and the
@@ -334,16 +366,67 @@ pub(super) fn detached_titlebar(
     bar
 }
 
+thread_local! {
+    /// The title each open window was last given (`set_title`).
+    static TITLES: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, String>> =
+        Default::default();
+}
+
+/// Forgets the title of a window that closed.
+pub(super) fn forget_title(id: gpui::WindowId) {
+    TITLES.with(|set| set.borrow_mut().remove(&id));
+}
+
+/// A message or compose window just opened: on iOS (an iPad scene), its
+/// text fields raise the software keyboard as they take focus, as the mail
+/// window raises it itself (`mobile::platform`).
+pub(super) fn detached_opened(window: &mut Window) {
+    #[cfg(target_os = "ios")]
+    gpui_mobile::set_automatic_keyboard(window, true);
+    #[cfg(not(target_os = "ios"))]
+    let _ = window;
+}
+
+/// A message, compose or Settings window's root on iOS (an iPad scene):
+/// its content stays inside the safe area (the status bar, Stage Manager's
+/// window controls, the home indicator) and above the software keyboard.
+/// Unchanged elsewhere, where the window has no such areas.
+pub(super) fn detached_insets<E: Styled>(root: E, w: &Window) -> E {
+    #[cfg(target_os = "ios")]
+    {
+        let insets = w.insets();
+        let safe = insets.safe_area;
+        root.pt(safe.top)
+            .pl(safe.left)
+            .pr(safe.right)
+            .pb(safe.bottom.max(insets.ime.bottom))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = w;
+        root
+    }
+}
+
+/// A window's title as the system may show it: on iOS, where App Exposé
+/// and Stage Manager show it outside Picacho, no subject while Settings →
+/// Privacy hides mail outside Picacho. Unchanged elsewhere.
+fn shown_title(title: &str) -> &str {
+    if hides_titles() { "Picacho" } else { title }
+}
+
+/// Whether windows' titles leave out what mail says (see `shown_title`).
+fn hides_titles() -> bool {
+    cfg!(target_os = "ios") && crate::manage::applock::hiding()
+}
+
 /// Sets `window`'s title, only when it differs from the one set last: each
 /// set is a request to the window system, and views call this as they draw,
 /// on every frame.
 pub(super) fn set_title(window: &mut gpui::Window, title: &str) {
-    thread_local! {
-        static SET: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, String>> =
-            Default::default();
-    }
+    let title = shown_title(title);
     let id = window.window_handle().window_id();
-    let changed = SET.with(|set| {
+    let changed = TITLES.with(|set| {
         let mut set = set.borrow_mut();
         if set.get(&id).is_some_and(|t| t == title) {
             return false;

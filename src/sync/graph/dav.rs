@@ -37,6 +37,9 @@ pub struct GraphCalendar {
     pub writable: bool,
     pub color: String,
     pub default: bool,
+    /// The account may share it (`canShare`): its own, not one shared
+    /// with it.
+    pub can_share: bool,
 }
 
 /// An event as read: the event (a series' own, for a repeating one), the
@@ -514,7 +517,7 @@ impl Session {
     pub fn calendars(&self) -> Result<Vec<GraphCalendar>> {
         Ok(self
             .all_pages(
-                "/me/calendars?$top=250&$select=id,name,canEdit,hexColor,isDefaultCalendar",
+                "/me/calendars?$top=250&$select=id,name,canEdit,canShare,hexColor,isDefaultCalendar",
                 1000,
             )?
             .iter()
@@ -524,6 +527,7 @@ impl Session {
                 writable: c["canEdit"].as_bool().unwrap_or(true),
                 color: text(&c["hexColor"]),
                 default: c["isDefaultCalendar"].as_bool().unwrap_or(false),
+                can_share: c["canShare"].as_bool().unwrap_or(false),
             })
             .collect())
     }
@@ -943,6 +947,9 @@ pub(crate) mod tests {
                 ok(json!({"value": f.people.iter().filter(|p| {
                     p["displayName"].as_str().unwrap_or_default().to_lowercase().contains(&q)
                 }).cloned().collect::<Vec<_>>()}))
+            }
+            (_, ["me", "calendars", _, "calendarPermissions", ..]) => {
+                crate::sync::graph::share::tests::respond(f, r, parts)
             }
             _ => answer(
                 400,

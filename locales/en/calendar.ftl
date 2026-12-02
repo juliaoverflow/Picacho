@@ -298,6 +298,8 @@ calendar-due-2026-11-24-17-00 = Due (2026-11-24 17:00, a date, words like “tom
 
 calendar-notes = Notes
 
+calendar-notes-too-long = The notes are too long to save: keep them under 1 MB.
+
 calendar-save = Save
 
 calendar-held-to-send-later = Held to send later
@@ -363,6 +365,11 @@ calendar-yearly = Yearly
 calendar-as-it-was = As it was
 
 calendar-attach-file = Attach File
+calendar-locked-while-you-edit = No one else can change this event on the server while you edit it.
+calendar-someone-else-is-editing-it = Someone else is editing this event on the server. Saving it may not work until they're done.
+calendar-also-in = Also In
+calendar-also-in-working = Changing…
+calendar-the-same-event-in-each = The same event in each calendar: a change in one is in all of them.
 
 calendar-coming-up = Coming up
 

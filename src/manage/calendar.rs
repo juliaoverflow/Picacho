@@ -48,8 +48,9 @@ const DEFAULT: &str = "calendar_default";
 const ANSWERS: &str = "calendar_answers";
 /// Open tasks (VTODO), as JSON.
 const TASKS: &str = "calendar_tasks";
-/// A JMAP server's task lists (JMAP for Task Lists), apart from its calendars:
-/// the list new tasks go to by default first.
+/// A JMAP server's task lists (JMAP for Task Lists), apart from its calendars
+/// (and a task service's, and Exchange's task folders): the list new tasks
+/// go to by default first.
 const TASK_LISTS: &str = "calendar_task_lists";
 /// A JMAP server's Task state when its tasks were last read, after what
 /// the task lists were then ("lists@state"): only changes are read while
@@ -62,10 +63,18 @@ const TASKS_DONE: &str = "calendar_tasks_done";
 /// (`tasks::Kept`): a Google task's priority and tags, a due time, a To Do
 /// step's notes and due date.
 const TASK_EXTRAS: &str = "calendar_task_extras";
+/// A zero-access Pinal account's tasks (VTODO), open and done, as JSON:
+/// read with its events, incrementally (`sync_pinal_calendar`); the open
+/// ones are `TASKS`, the done ones its Completed history.
+const PINAL_TASKS: &str = "calendar_pinal_tasks";
 /// Reminders already shown: "uid@start@before".
 const REMINDED: &str = "calendar_reminded";
 #[cfg_attr(test, allow(dead_code))]
 const PASSWORD: &str = "calendar:caldav";
+/// Who the client certificate of the source's own presents names (its
+/// subject), where it has one: kept apart from its server, which syncing
+/// writes again, and in the keychain under `calendar_certificate_owner`.
+const CLIENT_CERTIFICATE: &str = "calendar_client_certificate";
 
 /// How far around today the server is read.
 const BEHIND: i64 = 31 * 86_400;
@@ -95,10 +104,37 @@ const SOURCE_KEYS: &[&str] = &[
     PARTICIPANTS,
     FEED_STATE,
     FEED_TRIED,
+    PINAL_TASKS,
+    CLIENT_CERTIFICATE,
 ];
 
 /// One source's parsed events, shared.
 type Events = Arc<Vec<Stored>>;
+
+thread_local! {
+    /// Events are being imported on this thread (`quietly`).
+    static IMPORTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work` as an import: events it saves tell nobody (no invitations
+/// sent by the server or asked of it), as the meetings among them were
+/// sent, if ever, when they were made. Saves left for later (offline)
+/// stay quiet when they're sent.
+pub(super) fn quietly<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            IMPORTING.with(|i| i.set(self.0));
+        }
+    }
+    let _restore = Restore(IMPORTING.with(|i| i.replace(true)));
+    work()
+}
+
+/// Whether events are being imported on this thread (`quietly`).
+fn importing() -> bool {
+    IMPORTING.with(std::cell::Cell::get)
+}
 
 /// The parsed events of each source, by the key their text is kept under,
 /// and every source's put together (`cached_events`).
@@ -113,6 +149,12 @@ pub struct EventCache {
 /// `base`'s key in the calendar source worked within (`pim_sources`).
 fn key(base: &str) -> String {
     pim_sources::key(Pim::Calendar, base)
+}
+/// Whose client certificate the calendar source worked in presents, as
+/// `sync::client_tls` keeps it: its password's key (`calendar:caldav`, or
+/// `calendar:caldav@<source>`), never an account's id.
+pub(super) fn calendar_certificate_owner() -> String {
+    key(PASSWORD)
 }
 /// Whether this thread works within one calendar source, rather than
 /// outside all of them (where reading puts them together).
@@ -209,7 +251,7 @@ impl Backend {
     }
     /// Outside any source: the one to work on event `uid` within (the one
     /// that has it, else where new events go). `None` within one already.
-    fn route_event(&self, uid: &str) -> Option<String> {
+    pub(super) fn route_event(&self, uid: &str) -> Option<String> {
         (!within_one()).then(|| {
             self.calendar_source_of_event(uid)
                 .unwrap_or_else(|| self.default_calendar_source())
@@ -297,7 +339,7 @@ impl Backend {
     /// The events, parsed only when their saved text changed (see
     /// `calendar_cache`): whatever wrote it, the text read now decides.
     /// Outside any source, every source's together.
-    fn cached_events(&self) -> Arc<Vec<Stored>> {
+    pub(super) fn cached_events(&self) -> Arc<Vec<Stored>> {
         if !within_one() {
             let parts: Vec<Arc<Vec<Stored>>> = self
                 .calendar_source_ids()
@@ -381,11 +423,11 @@ impl Backend {
                 });
         }
         let server = self.calendar_server();
-        // JMAP, Microsoft To Do and Google Tasks keep task lists of their own.
-        if server
-            .as_ref()
-            .is_some_and(|s| !s.jmap_account.is_empty() || s.tasks_only)
-        {
+        // JMAP, Exchange, Microsoft To Do and Google Tasks keep task lists
+        // of their own.
+        if server.as_ref().is_some_and(|s| {
+            !s.jmap_account.is_empty() || !s.ews_account.is_empty() || s.tasks_only
+        }) {
             let lists = self.task_lists();
             let chosen = self.cal_pref(DEFAULT).unwrap_or_default();
             return lists
@@ -394,8 +436,12 @@ impl Backend {
                 .or_else(|| lists.iter().find(|l| l.writable))
                 .cloned();
         }
-        // Google, Exchange, Proton and feeds keep no tasks here.
-        if server.as_ref().is_some_and(|s| !s.dav()) {
+        // Google, Proton and feeds keep no tasks here; sealed Pinal
+        // calendars do.
+        if server
+            .as_ref()
+            .is_some_and(|s| !s.dav() && s.pinal_account.is_empty())
+        {
             return None;
         }
         let takes = |c: &caldav::Calendar| {
@@ -428,7 +474,7 @@ impl Backend {
         }
         self.set_cal_pref(DEFAULT, href)
     }
-    fn calendar_password(&self) -> Result<String> {
+    pub(super) fn calendar_password(&self) -> Result<String> {
         #[cfg(test)]
         if let Some(s) = &self.test_secret {
             return Ok(s.password.clone());
@@ -442,6 +488,31 @@ impl Backend {
         }
         store::read_secret_text(&key(PASSWORD))?
             .with_context(|| t!("manage-calendar-the-calendar-servers-password-is-missing"))
+    }
+    /// The TLS settings for `server` (a CalDAV server or feed, of the
+    /// calendar source worked in): presenting the client certificate of the
+    /// mail account it signs in as, or its own (`Backend::source_tls`).
+    pub(super) fn calendar_tls(&self, server: &caldav::Server) -> Result<crate::sync::trust::Tls> {
+        self.source_tls(
+            &server.mail_account,
+            server.mail_account.is_empty() && !self.calendar_client_certificate().is_empty(),
+            &calendar_certificate_owner(),
+        )
+    }
+    /// Keeps `server` as the calendar source worked in's.
+    #[cfg(test)]
+    pub(super) fn keep_calendar_server(&self, server: &caldav::Server) -> Result<()> {
+        self.set_cal_pref(SERVER, &serde_json::to_string(server)?)
+    }
+    /// Who the calendar source worked in's own client certificate names;
+    /// empty where it has none.
+    pub(super) fn calendar_client_certificate(&self) -> String {
+        self.cal_pref(CLIENT_CERTIFICATE).unwrap_or_default()
+    }
+    /// Notes (or, empty, forgets) who the calendar source worked in's own
+    /// client certificate names.
+    pub(super) fn note_calendar_client_certificate(&self, label: &str) -> Result<()> {
+        self.set_cal_pref(CLIENT_CERTIFICATE, label)
     }
     /// Adds another calendar source beside those set up, set up by `work`
     /// (one of the `connect_…` functions, or `subscribe_calendar_feed`)
@@ -466,7 +537,7 @@ impl Backend {
         if let Some(id) = self.route_first() {
             return self.in_calendar_source(&id, || self.connect_calendar(server, password));
         }
-        let cals = caldav::calendars(&server, password, self.tls_connector()?)?;
+        let cals = caldav::calendars(&server, password, self.calendar_tls(&server)?)?;
         // Shared with a mail account: its sign-in is read from it each time.
         #[cfg(not(test))]
         if server.mail_account.is_empty() {
@@ -479,7 +550,7 @@ impl Backend {
         // the calendar new events go to unless one was chosen. Not every
         // server schedules: not worth failing for.
         if let Ok((addresses, default)) =
-            caldav::scheduling_identity(&server, password, self.tls_connector()?)
+            caldav::scheduling_identity(&server, password, self.calendar_tls(&server)?)
         {
             if !addresses.is_empty() {
                 self.set_cal_pref(PARTICIPANTS, &serde_json::to_string(&addresses)?)?;
@@ -507,7 +578,8 @@ impl Backend {
             !server.feed,
             t!("manage-calendar-subscribed-calendars-are-read-only")
         );
-        // Proton's invitations are Proton Calendar's to send.
+        // Proton's servers send no invitations: Picacho mails them from the
+        // calendar's address, as Proton's own apps do.
         ensure!(
             !on || server.proton_account.is_empty(),
             t!("manage-calendar-proton-calendar-doesnt-send-invitations")
@@ -527,7 +599,11 @@ impl Backend {
             );
         } else if on {
             ensure!(
-                caldav::schedules(&server, &self.calendar_password()?, self.tls_connector()?)?,
+                caldav::schedules(
+                    &server,
+                    &self.calendar_password()?,
+                    self.calendar_tls(&server)?
+                )?,
                 t!("manage-calendar-this-calendar-server-doesnt-send-invitations")
             );
         }
@@ -538,6 +614,11 @@ impl Backend {
     /// server scheduling, the server sends its invitations. Invitations
     /// from others are still answered by mail, so the organizer isn't
     /// answered twice.
+    /// Whether saving `e` tells its attendees (invitations sent by the
+    /// server, or asked of it): organized here, and not being imported.
+    fn tells_attendees(&self, e: &Event) -> bool {
+        !importing() && self.organized_here(e)
+    }
     fn organized_here(&self, e: &Event) -> bool {
         let Some(o) = &e.organizer else { return true };
         let known: Vec<String> = self
@@ -552,6 +633,32 @@ impl Backend {
                 || a.identities
                     .iter()
                     .any(|i| i.email.trim().eq_ignore_ascii_case(&o.email))
+        })
+    }
+    /// The account that organizes events as `email` where no account has
+    /// that address or identity: the Proton account whose calendars are
+    /// read (its every address organizes its events), or the JMAP one
+    /// whose server names it as yours.
+    pub fn organizing_account(&self, email: &str) -> Option<Account> {
+        let email = email.trim();
+        if email.is_empty() {
+            return None;
+        }
+        self.calendar_source_ids().into_iter().find_map(|id| {
+            self.in_calendar_source(&id, || {
+                let server = self.calendar_server()?;
+                let known: Vec<String> = self
+                    .cal_pref(PARTICIPANTS)
+                    .and_then(|j| serde_json::from_str(&j).ok())
+                    .unwrap_or_default();
+                if !known.iter().any(|k| k.eq_ignore_ascii_case(email)) {
+                    return None;
+                }
+                let owner = [&server.proton_account, &server.jmap_account]
+                    .into_iter()
+                    .find(|id| !id.is_empty())?;
+                self.calendar_account(owner).ok().flatten()
+            })
         })
     }
     /// Whether invitations for events you organize are the server's to send.
@@ -653,7 +760,15 @@ impl Backend {
         };
         self.set_cal_pref(SERVER, &serde_json::to_string(&server)?)?;
         self.set_cal_pref(CALENDARS, "[]")?;
-        self.sync_calendar()
+        // The last server's tasks aren't this one's: Exchange's own come
+        // with its calendars.
+        self.set_cal_pref(TASKS, "[]")?;
+        self.set_cal_pref(TASK_LISTS, "[]")?;
+        self.set_cal_pref(TASK_STATE, "")?;
+        let count = self.sync_calendar()?;
+        // Tasks aren't worth failing the calendars for.
+        let _ = self.sync_tasks();
+        Ok(count)
     }
     /// The Exchange account calendars come from, if they come from one.
     fn calendar_ews(&self, server: &caldav::Server) -> Result<Option<Account>> {
@@ -727,6 +842,7 @@ impl Backend {
                 writable: c.writable,
                 color: c.color,
                 components: vec!["VEVENT".into()],
+                no_sharing: !c.can_share,
                 ..Default::default()
             })
             .collect();
@@ -768,6 +884,10 @@ impl Backend {
     fn calendar_proton(&self, server: &caldav::Server) -> Result<Option<Account>> {
         self.calendar_account(&server.proton_account)
     }
+    /// The zero-access Pinal account calendars come from, if any.
+    fn calendar_pinal(&self, server: &caldav::Server) -> Result<Option<Account>> {
+        self.calendar_account(&server.pinal_account)
+    }
     /// What a calendar source is called in Settings and messages: the name
     /// given, its account's address, or its server.
     pub fn calendar_source_label(&self, id: &str) -> String {
@@ -799,7 +919,7 @@ impl Backend {
     /// Starts a source afresh for `server`: what the last one kept goes.
     fn start_source(&self, server: &caldav::Server) -> Result<()> {
         self.set_cal_pref(SERVER, &serde_json::to_string(server)?)?;
-        for base in [CALENDARS, TASKS, TASK_LISTS] {
+        for base in [CALENDARS, TASKS, TASK_LISTS, PINAL_TASKS] {
             self.set_cal_pref(base, "[]")?;
         }
         for base in [DEFAULT, TASK_STATE, JMAP_STATE, FEED_STATE] {
@@ -850,6 +970,7 @@ impl Backend {
                 writable: c.writable,
                 color: c.color,
                 components: vec!["VEVENT".into()],
+                no_sharing: !c.owner,
                 ..Default::default()
             })
             .collect();
@@ -969,14 +1090,17 @@ impl Backend {
     /// decrypted.
     fn sync_proton_calendar(&self, a: &Account) -> Result<usize> {
         let now = chrono::Utc::now().timestamp();
-        let (cals, events) = self.with_proton_calendars(a, |s| {
+        let (cals, events, addresses) = self.with_proton_calendars(a, |s| {
             let cals = s.calendars()?;
             let mut events = Vec::new();
             for c in &cals {
                 events.extend(s.events_in(c, now - BEHIND, now + AHEAD)?);
             }
-            Ok((cals, events))
+            Ok((cals, events, s.own_addresses()))
         })?;
+        // Every address of the account organizes its events (a calendar's
+        // is its member address), identities or not.
+        self.set_cal_pref(PARTICIPANTS, &serde_json::to_string(&addresses)?)?;
         if let Some(first) = cals.iter().find(|c| c.writable)
             && self.cal_pref(DEFAULT).is_none_or(|d| d.is_empty())
         {
@@ -1026,33 +1150,63 @@ impl Backend {
             )
             .collect()
     }
-    /// Saves an event to a Proton calendar, encrypted and signed, in place
-    /// of what it was there.
+    /// Saves an event to a Proton calendar, encrypted and signed: in place
+    /// of what it was there, moved there from the account's other Proton
+    /// calendar it was in (`stored.calendar`), else new. Its guests are
+    /// listed as Proton keeps them; the invitations go by mail
+    /// (`send_invitations`), as Proton's apps send them.
     fn proton_save_event(&self, a: &Account, calendar: &str, stored: &Stored) -> Result<Stored> {
-        let replacing = if stored.calendar == calendar {
-            Self::proton_ids(stored)
-        } else {
-            Vec::new()
-        };
-        let (id, occurrences) = self.with_proton_calendars(a, |s| {
-            let cal = Self::proton_calendar(s, calendar)?;
-            s.save_event(&cal, &replacing, &stored.event, &stored.overrides)
+        let series_id = stored
+            .href
+            .strip_prefix("proton:")
+            .filter(|i| !i.is_empty());
+        // Its changed occurrences at Proton as last read: those no longer
+        // changed go.
+        let known: Vec<String> = self
+            .stored_event(&stored.event.uid)
+            .filter(|b| series_id.is_some() && b.href == stored.href)
+            .map(|b| Self::proton_ids(&b).into_iter().skip(1).collect())
+            .unwrap_or_default();
+        let organized_here = self.organized_here(&stored.event);
+        let saved = self.with_proton_calendars(a, |s| {
+            let cals = s.calendars()?;
+            let find = |href: &str| {
+                let id = href.strip_prefix("proton:")?;
+                cals.iter().find(|c| c.id == id)
+            };
+            let cal = find(calendar)
+                .cloned()
+                .with_context(|| t!("manage-calendar-this-calendar-is-no-longer-on"))?;
+            // Where it is so far: here, or the calendar it moves from;
+            // gone with that calendar, it's made anew.
+            let from = (series_id.is_some() && stored.calendar != calendar)
+                .then(|| find(&stored.calendar).cloned())
+                .flatten();
+            let in_place = series_id.is_some() && (stored.calendar == calendar || from.is_some());
+            let (series_id, known) = if in_place {
+                (series_id, known.as_slice())
+            } else {
+                (None, &[][..])
+            };
+            s.save_event(
+                &cal,
+                &crate::sync::proton::EventWrite {
+                    series: &stored.event,
+                    overrides: &stored.overrides,
+                    series_id,
+                    known_occurrences: known,
+                    from: from.as_ref(),
+                    organized_here,
+                },
+            )
         })?;
-        let mut saved = stored.clone();
-        saved.calendar = calendar.to_owned();
-        saved.href = format!("proton:{id}");
-        saved.etag = String::new();
-        for (o, own) in saved.overrides.iter_mut().zip(occurrences) {
-            o.kept = o
-                .kept
-                .lines()
-                .filter(|l| !l.starts_with(crate::sync::proton::PROTON_ID))
-                .map(|l| format!("{l}\r\n"))
-                .collect();
-            o.kept
-                .push_str(&format!("{}{own}\r\n", crate::sync::proton::PROTON_ID));
-        }
-        Ok(saved)
+        let mut out = stored.clone();
+        out.calendar = calendar.to_owned();
+        out.href = format!("proton:{}", saved.series_id);
+        out.etag = String::new();
+        out.event = saved.series;
+        out.overrides = saved.overrides;
+        Ok(out)
     }
     fn proton_delete_event(&self, a: &Account, stored: &Stored) -> Result<()> {
         let ids = Self::proton_ids(stored);
@@ -1063,6 +1217,222 @@ impl Backend {
             let cal = Self::proton_calendar(s, &stored.calendar)?;
             s.delete_events(&cal, &ids)
         })
+    }
+
+    /// Uses the calendars of a zero-access Pinal account: kept sealed at
+    /// Pinal Mail, opened and sealed here with the account's keys.
+    pub fn connect_pinal_calendar(&self, a: &Account) -> Result<usize> {
+        if let Some(id) = self.route_first() {
+            return self.in_calendar_source(&id, || self.connect_pinal_calendar(a));
+        }
+        ensure!(a.zero_access(), t!("zero-access-only-zero-access-accounts"));
+        self.start_source(&caldav::Server {
+            url: crate::sync::za::api::base(),
+            user: a.email.clone(),
+            pinal_account: a.id.clone(),
+            ..Default::default()
+        })?;
+        self.sync_calendar()
+    }
+    /// The events (the series and its changed occurrences) of a sealed
+    /// calendar object, opened; tasks aren't kept here.
+    fn pinal_stored(
+        calendar: &str,
+        collection: &str,
+        name: &str,
+        etag: &str,
+        text: &str,
+    ) -> Option<Stored> {
+        let mut events = crate::sync::ical::parse(text).events;
+        events.retain(|e| !e.task);
+        if events.is_empty() {
+            return None;
+        }
+        let series = events
+            .iter()
+            .position(|e| e.recurrence_id.is_none())
+            .unwrap_or(0);
+        let event = events.remove(series);
+        Some(Stored {
+            event,
+            overrides: events,
+            calendar: calendar.to_owned(),
+            href: format!("za:{collection}/{name}"),
+            etag: etag.to_owned(),
+            schedule_tag: String::new(),
+        })
+    }
+    /// The task (VTODO) of a sealed calendar object, opened.
+    fn pinal_task(
+        calendar: &str,
+        collection: &str,
+        name: &str,
+        etag: &str,
+        text: &str,
+    ) -> Option<Stored> {
+        let event = crate::sync::ical::parse_tasks(text).into_iter().next()?;
+        Some(Stored {
+            event,
+            overrides: Vec::new(),
+            calendar: calendar.to_owned(),
+            href: format!("za:{collection}/{name}"),
+            etag: etag.to_owned(),
+            schedule_tag: String::new(),
+        })
+    }
+    /// A zero-access account's tasks done since `since`, as last read.
+    pub(super) fn pinal_done_tasks(&self, since: i64) -> Vec<Stored> {
+        self.pinal_tasks()
+            .into_iter()
+            .filter(|t| t.event.completed && t.event.completed_at >= since)
+            .collect()
+    }
+    /// A zero-access account's tasks as last read, open and done.
+    fn pinal_tasks(&self) -> Vec<Stored> {
+        self.cal_pref(PINAL_TASKS)
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default()
+    }
+    /// Reads the sealed calendars: for each, only what changed since its
+    /// last sync token, opened here; their events, and their tasks.
+    fn sync_pinal_calendar(&self, a: &Account) -> Result<usize> {
+        let now = chrono::Utc::now().timestamp();
+        let previous = self.calendars();
+        let mut events = self.calendar_events();
+        let mut tasks = self.pinal_tasks();
+        let (s, _, collections) = self.za_collections(a, "calendar")?;
+        let mut calendars = Vec::new();
+        for c in &collections {
+            let href = format!("za:{}", c.id);
+            let known = previous.iter().find(|p| p.href == href);
+            let since: i64 = known
+                .and_then(|k| k.state.sync_token.parse().ok())
+                .unwrap_or(0);
+            let mut token = since;
+            if since == 0 || since != c.sync_token {
+                let delta = self.za_dav_changes(&s, c, since)?;
+                token = delta.token;
+                let replaced: HashSet<String> = delta
+                    .changed
+                    .iter()
+                    .map(|(name, _, _)| format!("za:{}/{name}", c.id))
+                    .chain(
+                        delta
+                            .deleted
+                            .iter()
+                            .map(|name| format!("za:{}/{name}", c.id)),
+                    )
+                    .collect();
+                let kept = |e: &Stored| {
+                    e.calendar != href || (!delta.whole && !replaced.contains(&e.href))
+                };
+                events.retain(kept);
+                tasks.retain(kept);
+                events.extend(delta.changed.iter().filter_map(|(name, etag, text)| {
+                    Self::pinal_stored(&href, &c.id, name, etag, text)
+                }));
+                tasks.extend(delta.changed.iter().filter_map(|(name, etag, text)| {
+                    Self::pinal_task(&href, &c.id, name, etag, text)
+                }));
+            }
+            calendars.push(caldav::Calendar {
+                href,
+                name: c.name.clone(),
+                writable: true,
+                color: c.color.clone(),
+                state: crate::sync::dav::State {
+                    sync_token: token.to_string(),
+                    ctag: String::new(),
+                },
+                components: c
+                    .components
+                    .split(',')
+                    .map(|x| x.trim().to_owned())
+                    .filter(|x| !x.is_empty())
+                    .collect(),
+                ..Default::default()
+            });
+        }
+        // Calendars gone at the server take their events and tasks along.
+        let hrefs: HashSet<&str> = calendars.iter().map(|c| c.href.as_str()).collect();
+        events.retain(|e| hrefs.contains(e.calendar.as_str()));
+        tasks.retain(|t| hrefs.contains(t.calendar.as_str()));
+        let mut open: Vec<Stored> = tasks
+            .iter()
+            .filter(|t| !t.event.completed)
+            .cloned()
+            .collect();
+        caldav::sort_tasks(&mut open);
+        self.set_cal_pref(PINAL_TASKS, &serde_json::to_string(&tasks)?)?;
+        self.set_cal_pref(TASKS, &serde_json::to_string(&open)?)?;
+        if let Some(first) = calendars.iter().find(|c| c.writable)
+            && self
+                .cal_pref(DEFAULT)
+                .is_none_or(|d| d.is_empty() || !hrefs.contains(d.as_str()))
+        {
+            self.set_cal_pref(DEFAULT, &first.href)?;
+        }
+        let count = events.len();
+        self.save_events(events)?;
+        self.set_cal_pref(CALENDARS, &serde_json::to_string(&calendars)?)?;
+        self.set_cal_pref(SYNCED, &now.to_string())?;
+        Ok(count)
+    }
+    /// Saves an event to a sealed calendar: sealed here, in place of what
+    /// it was (moved from another calendar: removed there once saved).
+    fn pinal_save_event(&self, a: &Account, calendar: &str, stored: &Stored) -> Result<Stored> {
+        ensure!(
+            !stored.event.uid.is_empty(),
+            t!("sync-caldav-the-event-has-no-identifier")
+        );
+        let collection = super::zero_access::dav_collection(calendar)?.to_owned();
+        let existing = super::zero_access::dav_object(&stored.href, ".ics");
+        let same = existing.as_ref().filter(|(c, _)| *c == collection);
+        let name = same
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| super::zero_access::new_object_name(".ics"));
+        let text = if stored.event.task {
+            crate::sync::ical::task_to_store(&stored.event)
+        } else if stored.overrides.is_empty() {
+            crate::sync::ical::to_store(&stored.event)
+        } else {
+            crate::sync::ical::to_store_all(&stored.event, &stored.overrides)
+        };
+        // Picacho emails invitations itself (iMIP): the server can't read
+        // sealed events to schedule them.
+        let text = crate::sync::ical::without_schedule_status(
+            &crate::sync::ical::scheduled_by_client(&text),
+        );
+        let (s, _, _) = self.za_collections(a, "calendar")?;
+        let etag = self.za_dav_put(
+            &s,
+            &collection,
+            "calendar",
+            &name,
+            &text,
+            same.map(|_| stored.etag.as_str()).filter(|e| !e.is_empty()),
+        )?;
+        if let Some((old, old_name)) = existing.filter(|(c, _)| *c != collection) {
+            s.api.delete_object(&old, &old_name, Some(&stored.etag))?;
+        }
+        let mut saved = stored.clone();
+        saved.calendar = calendar.to_owned();
+        saved.href = format!("za:{collection}/{name}");
+        saved.etag = etag;
+        Ok(saved)
+    }
+    fn pinal_delete_event(&self, a: &Account, stored: &Stored) -> Result<()> {
+        let Some((collection, name)) = super::zero_access::dav_object(&stored.href, ".ics") else {
+            return Ok(());
+        };
+        let (s, _, _) = self.za_collections(a, "calendar")?;
+        s.api.delete_object(
+            &collection,
+            &name,
+            Some(&stored.etag)
+                .filter(|e| !e.is_empty())
+                .map(String::as_str),
+        )
     }
 
     /// Subscribes to a calendar feed (`webcal://`, or an `.ics` address),
@@ -1116,7 +1486,7 @@ impl Backend {
             self.cal_pref(FEED_STATE).unwrap_or_default()
         };
         self.set_cal_pref(FEED_TRIED, &now.to_string())?;
-        match feed::fetch(&server.url, &validators, self.tls_connector()?)? {
+        match feed::fetch(&server.url, &validators, self.calendar_tls(server)?)? {
             feed::Fetched::Unchanged => {
                 self.set_cal_pref(SYNCED, &now.to_string())?;
                 Ok(self.cached_events().len())
@@ -1127,7 +1497,10 @@ impl Backend {
                     .ok()
                     .and_then(|u| u.host_str().map(str::to_owned))
                     .unwrap_or_default();
-                let name = [server.label.clone(), read.name, host]
+                let proton = feed::default_name(&server.url)
+                    .unwrap_or_default()
+                    .to_owned();
+                let name = [server.label.clone(), read.name, proton, host]
                     .into_iter()
                     .find(|n| !n.is_empty())
                     .unwrap_or_default();
@@ -1184,7 +1557,9 @@ impl Backend {
         }
         read
     }
-    /// Saves an event where the calendars are: CalDAV, or a JMAP server.
+    /// Saves an event (or task) where the calendars are. Changes made
+    /// offline go first; offline, it is kept here as saved and saved on
+    /// the server with the next connection (`offline.rs`).
     pub(super) fn calendar_save(
         &self,
         server: &caldav::Server,
@@ -1195,18 +1570,181 @@ impl Backend {
             !server.feed,
             t!("manage-calendar-subscribed-calendars-are-read-only")
         );
+        let queue = offline::calendar_queue();
+        let item = offline::event_item(&stored.event.uid, calendar);
+        self.with_queue(&queue, |first| {
+            // Its saves waiting still are this one's past: this one holds
+            // the whole of it.
+            self.drop_queued(&queue, &item, |a| {
+                matches!(a, offline::Action::SaveEvent { .. })
+            })?;
+            let result = if first {
+                self.replay_calendar_locked(&queue, server)
+            } else {
+                Ok(())
+            };
+            // Saved offline and sent just now: where the server keeps it.
+            let stored = self.on_server_as(calendar, stored);
+            match result.and_then(|()| self.calendar_save_now(server, calendar, &stored)) {
+                Err(e) if crate::sync::retry::later(&e) => {
+                    self.enqueue(
+                        &queue,
+                        offline::Action::SaveEvent {
+                            server: server.url.clone(),
+                            calendar: calendar.to_owned(),
+                            stored: stored.clone(),
+                            quiet: importing(),
+                        },
+                    )?;
+                    Ok(Stored {
+                        calendar: calendar.to_owned(),
+                        ..stored
+                    })
+                }
+                other => other,
+            }
+        })
+    }
+    /// `stored` with where the server keeps it, where it isn't known yet
+    /// but a copy kept here knows (it was saved offline and has been sent
+    /// since).
+    fn on_server_as(&self, calendar: &str, stored: &Stored) -> Stored {
+        let mut out = stored.clone();
+        if out.href.is_empty() && !out.event.uid.is_empty() {
+            let known = self
+                .cached_events()
+                .iter()
+                .chain(self.calendar_tasks().iter())
+                .find(|k| {
+                    k.event.uid == out.event.uid && k.calendar == calendar && !k.href.is_empty()
+                })
+                .cloned();
+            if let Some(k) = known {
+                out.href = k.href;
+                out.etag = k.etag;
+                out.schedule_tag = k.schedule_tag;
+            }
+        }
+        out
+    }
+    /// Sends the calendar source's changes made offline, oldest first:
+    /// before it is read again, so the server has them first.
+    fn replay_calendar(&self, server: &caldav::Server) -> Result<()> {
+        if server.feed {
+            return Ok(());
+        }
+        let queue = offline::calendar_queue();
+        self.with_queue(&queue, |first| {
+            if first {
+                self.replay_calendar_locked(&queue, server)
+            } else {
+                Ok(())
+            }
+        })
+    }
+    /// `replay_calendar`, its queue's lock held.
+    fn replay_calendar_locked(&self, queue: &str, server: &caldav::Server) -> Result<()> {
+        self.replay_queue(queue, None, |row| {
+            let offline::Queued::Action(q) = row else {
+                bail!(t!("manage-offline-this-change-isnt-for-this-account"));
+            };
+            match &q.action {
+                offline::Action::SaveEvent {
+                    server: url,
+                    calendar,
+                    stored,
+                    quiet,
+                } => {
+                    ensure!(
+                        *url == server.url,
+                        t!("manage-offline-the-server-is-another-now")
+                    );
+                    let save = || self.calendar_save_now(server, calendar, stored);
+                    let saved = if *quiet { quietly(save) } else { save() }?;
+                    self.keep_saved_event(calendar, stored, &saved)
+                }
+                offline::Action::DeleteEvent {
+                    server: url,
+                    stored,
+                } => {
+                    ensure!(
+                        *url == server.url,
+                        t!("manage-offline-the-server-is-another-now")
+                    );
+                    self.calendar_delete_now(server, stored)
+                }
+                _ => bail!(t!("manage-offline-this-change-isnt-for-this-account")),
+            }
+        })
+    }
+    /// After an event saved offline reached the server: its copy here
+    /// takes where the server keeps it and its version.
+    fn keep_saved_event(&self, calendar: &str, queued: &Stored, saved: &Stored) -> Result<()> {
+        let same = |s: &Stored| {
+            s.event.uid == queued.event.uid && s.calendar == calendar && s.href == queued.href
+        };
+        if queued.event.task {
+            let mut tasks = self.calendar_tasks();
+            if let Some(t) = tasks.iter_mut().find(|t| same(t)) {
+                *t = saved.clone();
+                self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
+            }
+        }
+        let mut events = self.calendar_events();
+        if let Some(e) = events.iter_mut().find(|e| same(e)) {
+            *e = saved.clone();
+            self.save_events(events)?;
+        }
+        Ok(())
+    }
+    /// How many of the calendars' changes made offline wait for a
+    /// connection, every source's.
+    pub fn calendar_changes_waiting(&self) -> usize {
+        self.calendar_queues()
+            .iter()
+            .map(|q| self.queued_messages(q))
+            .sum()
+    }
+    /// What couldn't be done of the calendars' changes made offline.
+    pub fn calendar_offline_problems(&self) -> Vec<String> {
+        self.calendar_queues()
+            .iter()
+            .flat_map(|q| self.offline_problems(q))
+            .collect()
+    }
+    /// `calendar_save`, on the server.
+    pub(super) fn calendar_save_now(
+        &self,
+        server: &caldav::Server,
+        calendar: &str,
+        stored: &Stored,
+    ) -> Result<Stored> {
+        ensure!(
+            !server.feed,
+            t!("manage-calendar-subscribed-calendars-are-read-only")
+        );
+        // Exchange's tasks are in its task folders (`ewstasks:`), not its
+        // calendars.
+        if (stored.event.task || server.tasks_only)
+            && let Some(a) = self.calendar_ews(server)?
+        {
+            return self.ews_save_task(&a, calendar, stored);
+        }
         if server.tasks_only {
             return self.save_remote_task(server, calendar, stored);
         }
         if let Some(a) = self.calendar_google(server)? {
-            let invite = !stored.event.attendees.is_empty() && self.organized_here(&stored.event);
+            let invite = !stored.event.attendees.is_empty() && self.tells_attendees(&stored.event);
             return self.google_save_event(&a, calendar, stored, invite);
         }
         if let Some(a) = self.calendar_proton(server)? {
             return self.proton_save_event(&a, calendar, stored);
         }
+        if let Some(a) = self.calendar_pinal(server)? {
+            return self.pinal_save_event(&a, calendar, stored);
+        }
         if let Some(a) = self.calendar_ews(server)? {
-            let invite = !stored.event.attendees.is_empty() && self.organized_here(&stored.event);
+            let invite = !stored.event.attendees.is_empty() && self.tells_attendees(&stored.event);
             return self.ews_save_event(&a, calendar, stored, invite);
         }
         if let Some(a) = self.calendar_graph(server)? {
@@ -1220,8 +1758,21 @@ impl Backend {
                 .stored_event(&stored.event.uid)
                 .filter(|b| b.href == stored.href);
             let mut saved = stored.clone();
+            // Microsoft 365 invites whoever an event it's given names: an
+            // imported meeting goes in without its attendees, so none of
+            // them hears of it again.
+            let quiet_event;
+            let event = if importing() && !stored.event.attendees.is_empty() {
+                quiet_event = Event {
+                    attendees: Vec::new(),
+                    ..stored.event.clone()
+                };
+                &quiet_event
+            } else {
+                &stored.event
+            };
             self.with_graph_calendars(&a, |s| {
-                let id = s.save_event(calendar_id, event_id, &stored.event)?;
+                let id = s.save_event(calendar_id, event_id, event)?;
                 saved.href = format!("graph:{id}");
                 saved.etag = String::new();
                 if event_id.is_none() || stored.event.recurrence.is_empty() {
@@ -1274,7 +1825,7 @@ impl Backend {
             return Ok(saved);
         }
         let Some(a) = self.calendar_jmap(server)? else {
-            let organized_here = self.organized_here(&stored.event);
+            let organized_here = self.tells_attendees(&stored.event);
             let target = self.calendars().into_iter().find(|c| c.href == calendar);
             if let Some(c) = &target {
                 caldav::check_limits(&c.limits, stored)?;
@@ -1282,7 +1833,7 @@ impl Backend {
             return caldav::save(
                 server,
                 &self.calendar_password()?,
-                self.tls_connector()?,
+                self.calendar_tls(server)?,
                 calendar,
                 stored,
                 organized_here,
@@ -1338,12 +1889,57 @@ impl Backend {
             ..stored.clone()
         })
     }
-    /// Removes an event where the calendars are.
+    /// Removes an event where the calendars are. Offline, it is deleted
+    /// there with the next connection; one saved offline that hasn't
+    /// reached the server yet just isn't sent.
     fn calendar_delete(&self, server: &caldav::Server, stored: &Stored) -> Result<()> {
         ensure!(
             !server.feed,
             t!("manage-calendar-subscribed-calendars-are-read-only")
         );
+        let queue = offline::calendar_queue();
+        let item = offline::event_item(&stored.event.uid, &stored.calendar);
+        self.with_queue(&queue, |first| {
+            self.drop_queued(&queue, &item, |a| {
+                matches!(a, offline::Action::SaveEvent { .. })
+            })?;
+            let result = if first {
+                self.replay_calendar_locked(&queue, server)
+            } else {
+                Ok(())
+            };
+            let stored = self.on_server_as(&stored.calendar, stored);
+            // Never on the server: nothing to delete there, whether or not
+            // the rest of the queue could go.
+            if stored.href.is_empty() {
+                return match result {
+                    Err(e) if crate::sync::retry::later(&e) => Ok(()),
+                    other => other,
+                };
+            }
+            match result.and_then(|()| self.calendar_delete_now(server, &stored)) {
+                Err(e) if crate::sync::retry::later(&e) => self.enqueue(
+                    &queue,
+                    offline::Action::DeleteEvent {
+                        server: server.url.clone(),
+                        stored,
+                    },
+                ),
+                other => other,
+            }
+        })
+    }
+    /// `calendar_delete`, on the server.
+    fn calendar_delete_now(&self, server: &caldav::Server, stored: &Stored) -> Result<()> {
+        ensure!(
+            !server.feed,
+            t!("manage-calendar-subscribed-calendars-are-read-only")
+        );
+        if (stored.event.task || server.tasks_only)
+            && let Some(a) = self.calendar_ews(server)?
+        {
+            return self.ews_delete_task(&a, stored);
+        }
         if server.tasks_only {
             return self.delete_remote_task(server, stored);
         }
@@ -1366,6 +1962,9 @@ impl Backend {
         if let Some(a) = self.calendar_proton(server)? {
             return self.proton_delete_event(&a, stored);
         }
+        if let Some(a) = self.calendar_pinal(server)? {
+            return self.pinal_delete_event(&a, stored);
+        }
         if let Some(a) = self.calendar_ews(server)? {
             let Some(id) = stored.href.strip_prefix("ews:").filter(|i| !i.is_empty()) else {
                 return Ok(());
@@ -1383,7 +1982,7 @@ impl Backend {
             return caldav::delete(
                 server,
                 &self.calendar_password()?,
-                self.tls_connector()?,
+                self.calendar_tls(server)?,
                 stored,
             );
         };
@@ -1406,14 +2005,14 @@ impl Backend {
         server: &caldav::Server,
         event: &Event,
     ) -> crate::sync::jscal::Scheduling {
-        if server.server_schedules && self.organized_here(event) {
+        if server.server_schedules && self.tells_attendees(event) {
             crate::sync::jscal::Scheduling::ByServer
         } else {
             crate::sync::jscal::Scheduling::ByPicacho
         }
     }
-    /// Makes a new calendar on the server (MKCALENDAR, or Calendar/set),
-    /// returning it.
+    /// Makes a new calendar on the server (MKCALENDAR, Calendar/set, or
+    /// Proton Calendar's with a key of its own), returning it.
     pub fn create_calendar(&self, name: &str, color: &str) -> Result<caldav::Calendar> {
         ensure!(
             !name.trim().is_empty(),
@@ -1429,11 +2028,28 @@ impl Backend {
             !server.feed,
             t!("manage-calendar-subscribed-calendars-are-read-only")
         );
-        ensure!(
-            server.proton_account.is_empty(),
-            t!("manage-calendar-proton-calendars-are-made-in-proton")
-        );
-        let made = if let Some(a) = self.calendar_google(&server)? {
+        let made = if let Some(a) = self.calendar_proton(&server)? {
+            let c = self.with_proton_calendars(&a, |s| s.create_calendar(name.trim(), color))?;
+            caldav::Calendar {
+                href: format!("proton:{}", c.id),
+                name: c.name,
+                writable: c.writable,
+                color: c.color,
+                components: vec!["VEVENT".into()],
+                ..Default::default()
+            }
+        } else if let Some(a) = self.calendar_pinal(&server)? {
+            let (s, _, _) = self.za_collections(&a, "calendar")?;
+            let c = s.api.create_collection("calendar", name.trim(), color)?;
+            caldav::Calendar {
+                href: format!("za:{}", c.id),
+                name: c.name,
+                writable: true,
+                color: c.color,
+                components: vec!["VEVENT".into(), "VTODO".into()],
+                ..Default::default()
+            }
+        } else if let Some(a) = self.calendar_google(&server)? {
             let id = self.with_google(&a, |s| {
                 let id = s.create_calendar(name.trim())?;
                 if !color.is_empty() {
@@ -1484,7 +2100,7 @@ impl Backend {
                 None => caldav::create_calendar(
                     &server,
                     &self.calendar_password()?,
-                    self.tls_connector()?,
+                    self.calendar_tls(&server)?,
                     name.trim(),
                     color,
                     // RFC 4791 §5.2.2: the calendar's floating times and
@@ -1649,20 +2265,30 @@ impl Backend {
         let server = self
             .calendar_server()
             .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        // Changes made offline reach the server before it is read.
+        self.replay_calendar(&server)?;
         if server.tasks_only {
             return self.sync_remote_tasks(&server);
         }
         if let Some(a) = self.calendar_jmap(&server)? {
             return self.sync_jmap_tasks(&a);
         }
-        // Exchange's, Google's and Proton's tasks aren't kept here; feeds have none.
+        if let Some(a) = self.calendar_ews(&server)? {
+            return self.sync_ews_tasks(&a);
+        }
+        // A zero-access account's: read with its events.
+        if let Some(a) = self.calendar_pinal(&server)? {
+            self.sync_pinal_calendar(&a)?;
+            return Ok(self.calendar_tasks().len());
+        }
+        // Google's and Proton's tasks aren't kept here; feeds have none.
         if !server.dav() {
             return Ok(0);
         }
         let tasks = caldav::tasks(
             &server,
             &self.calendar_password()?,
-            self.tls_connector()?,
+            self.calendar_tls(&server)?,
             &self.calendars(),
         )?;
         let count = tasks.len();
@@ -1757,6 +2383,7 @@ impl Backend {
                 writable: l.writable,
                 color: l.color,
                 components: vec!["VTODO".into()],
+                primary: l.default,
                 ..Default::default()
             })
             .collect();
@@ -1825,7 +2452,9 @@ impl Backend {
         let calendar = task.calendar.clone();
         *task = self.calendar_save(&server, &calendar, task)?;
         let repeats = !task.event.recurrence.is_empty();
-        if done {
+        // Exchange's repeating task came back to do, due next: it stays.
+        let moved_on = done && repeats && !task.event.completed;
+        if done && !moved_on {
             let finished = task.clone();
             tasks.retain(|t| t.event.uid != uid);
             // A To Do task's steps are listed only while it's to do.
@@ -1833,11 +2462,12 @@ impl Backend {
                 tasks.retain(|t| !(t.event.parent == uid && t.href.starts_with("todo:")));
             }
             // A repeating one goes on: only the occurrences of other
-            // tasks are history.
-            if !repeats {
+            // tasks are history; an Exchange series over is done too.
+            if !repeats || finished.href.starts_with(tasks::EWS_PREFIX) {
                 self.remember_done(finished)?;
             }
         }
+        caldav::sort_tasks(&mut tasks);
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         // A repeating JMAP task: only that occurrence is done (or not), so
         // the one to do next is read.
@@ -1915,13 +2545,7 @@ impl Backend {
     pub fn add_task(&self, summary: &str, due: i64) -> Result<Stored> {
         if !within_one() {
             // Where new events go, where it keeps tasks; else the first that does.
-            let takes = |id: &String| {
-                self.in_calendar_source(id, || {
-                    self.calendar_server()
-                        .is_some_and(|s| !s.jmap_account.is_empty())
-                        || self.task_calendar().is_some()
-                })
-            };
+            let takes = |id: &String| self.in_calendar_source(id, || self.takes_tasks());
             let first = self.default_calendar_source();
             let id = std::iter::once(first.clone())
                 .chain(self.calendar_source_ids())
@@ -1936,13 +2560,14 @@ impl Backend {
         let server = self
             .calendar_server()
             .with_context(|| t!("manage-calendar-set-up-a-calendar-server-in"))?;
-        let calendar = match self.calendar_jmap(&server)? {
-            Some(a) => self.jmap_task_list(&a)?,
-            None => {
-                self.task_calendar()
-                    .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take"))?
-                    .href
-            }
+        let calendar = if let Some(a) = self.calendar_jmap(&server)? {
+            self.jmap_task_list(&a)?
+        } else if let Some(a) = self.calendar_ews(&server)? {
+            self.ews_task_list(&a)?
+        } else {
+            self.task_calendar()
+                .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take"))?
+                .href
         };
         let stored = Stored {
             event: Event {
@@ -2063,7 +2688,7 @@ impl Backend {
             let mut busy = caldav::own_free_busy(
                 &server,
                 &password,
-                self.tls_connector()?,
+                self.calendar_tls(&server)?,
                 &self.calendars(),
                 from,
                 to,
@@ -2091,7 +2716,7 @@ impl Backend {
             out.extend(caldav::free_busy(
                 &server,
                 &password,
-                self.tls_connector()?,
+                self.calendar_tls(&server)?,
                 organizer,
                 &others,
                 from,
@@ -2113,6 +2738,8 @@ impl Backend {
         if server.feed {
             return self.sync_feed(&server);
         }
+        // Changes made offline reach the server before it is read.
+        self.replay_calendar(&server)?;
         if server.tasks_only {
             return self.sync_remote_tasks(&server);
         }
@@ -2121,6 +2748,9 @@ impl Backend {
         }
         if let Some(a) = self.calendar_proton(&server)? {
             return self.sync_proton_calendar(&a);
+        }
+        if let Some(a) = self.calendar_pinal(&server)? {
+            return self.sync_pinal_calendar(&a);
         }
         if let Some(a) = self.calendar_jmap(&server)? {
             return self.sync_jmap_calendar(&a);
@@ -2133,14 +2763,14 @@ impl Backend {
         }
         let password = self.calendar_password()?;
         let previous = self.calendars();
-        let cals = caldav::calendars(&server, &password, self.tls_connector()?)?;
+        let cals = caldav::calendars(&server, &password, self.calendar_tls(&server)?)?;
         let now = chrono::Utc::now().timestamp();
         // Only what changed since the last sync is downloaded, where the
         // server can say (sync token or ctag).
         let (cals, events) = caldav::sync(
             &server,
             &password,
-            self.tls_connector()?,
+            self.calendar_tls(&server)?,
             &cals,
             &previous,
             &self.calendar_events(),
@@ -2163,7 +2793,7 @@ impl Backend {
     /// (and put invitations in your calendar, which the sync just read), so
     /// each is noted for showing, then removed from the inbox as handled.
     fn read_schedule_inbox(&self, server: &caldav::Server, password: &str) -> Result<usize> {
-        let items = caldav::inbox(server, password, self.tls_connector()?)?;
+        let items = caldav::inbox(server, password, self.calendar_tls(server)?)?;
         if items.is_empty() {
             return Ok(0);
         }
@@ -2218,14 +2848,14 @@ impl Backend {
         }
         keep_recent(&mut notes);
         self.set_cal_pref(NOTICES, &serde_json::to_string(&notes)?)?;
-        let tls = self.tls_connector()?;
+        let tls = self.calendar_tls(server)?;
         for item in &handled {
             let _ = caldav::remove_from_inbox(server, password, tls.clone(), item);
         }
         Ok(handled.len())
     }
     /// Renames a calendar (and changes its colour; empty: as it is), on its
-    /// server: PROPPATCH, or Calendar/set.
+    /// server: PROPPATCH, Calendar/set, or the Proton member's own name.
     pub fn rename_calendar(&self, href: &str, name: &str, color: &str) -> Result<()> {
         ensure!(
             !name.trim().is_empty(),
@@ -2242,8 +2872,19 @@ impl Backend {
             let mut server = server;
             server.label = name.trim().to_owned();
             self.set_cal_pref(SERVER, &serde_json::to_string(&server)?)?;
-        } else if !server.proton_account.is_empty() {
-            bail!(t!("manage-calendar-proton-calendars-are-made-in-proton"));
+        } else if let Some(a) = self.calendar_proton(&server)? {
+            self.with_proton_calendars(&a, |s| {
+                let cal = Self::proton_calendar(s, href)?;
+                s.update_calendar(&cal, name.trim(), Some(color).filter(|c| !c.is_empty()))
+            })?;
+        } else if let Some(a) = self.calendar_pinal(&server)? {
+            let id = super::zero_access::dav_collection(href)?;
+            let (s, _, _) = self.za_collections(&a, "calendar")?;
+            s.api.update_collection(
+                id,
+                Some(name.trim()),
+                Some(color).filter(|c| !c.is_empty()),
+            )?;
         } else if let Some(a) = self.calendar_google(&server)? {
             let id = href
                 .strip_prefix("google:")
@@ -2272,7 +2913,7 @@ impl Backend {
                 None => caldav::rename_calendar(
                     &server,
                     &self.calendar_password()?,
-                    self.tls_connector()?,
+                    self.calendar_tls(&server)?,
                     href,
                     name,
                     color,
@@ -2283,12 +2924,18 @@ impl Backend {
         for c in cals.iter_mut().filter(|c| c.href == href) {
             c.name = name.trim().to_owned();
             if !color.is_empty() {
-                c.color = color.to_owned();
+                // Proton takes the nearest of its own colours.
+                c.color = match href.strip_prefix("proton:") {
+                    Some(_) => crate::sync::proton::spec::closest_color(color)
+                        .map_or_else(|| c.color.clone(), str::to_owned),
+                    None => color.to_owned(),
+                };
             }
         }
         self.set_cal_pref(CALENDARS, &serde_json::to_string(&cals)?)
     }
-    /// Deletes a calendar and its events from the server.
+    /// Deletes a calendar and its events from the server (on Proton, one
+    /// shared with the account is left instead).
     pub fn delete_calendar(&self, href: &str) -> Result<()> {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.delete_calendar(href));
@@ -2305,11 +2952,16 @@ impl Backend {
                 self.remove_calendar_source(&id)
             };
         }
-        ensure!(
-            server.proton_account.is_empty(),
-            t!("manage-calendar-proton-calendars-are-made-in-proton")
-        );
-        if let Some(a) = self.calendar_google(&server)? {
+        if let Some(a) = self.calendar_proton(&server)? {
+            self.with_proton_calendars(&a, |s| {
+                let cal = Self::proton_calendar(s, href)?;
+                s.delete_calendar(&cal)
+            })?;
+        } else if let Some(a) = self.calendar_pinal(&server)? {
+            let id = super::zero_access::dav_collection(href)?;
+            let (s, _, _) = self.za_collections(&a, "calendar")?;
+            s.api.delete_collection(id)?;
+        } else if let Some(a) = self.calendar_google(&server)? {
             let id = href
                 .strip_prefix("google:")
                 .with_context(|| t!("manage-calendar-not-a-google-calendar"))?;
@@ -2335,7 +2987,7 @@ impl Backend {
                 None => caldav::delete_calendar(
                     &server,
                     &self.calendar_password()?,
-                    self.tls_connector()?,
+                    self.calendar_tls(&server)?,
                     href,
                 )?,
             }
@@ -2363,7 +3015,11 @@ impl Backend {
         if !server.dav() {
             return Ok(None);
         }
-        caldav::quota(&server, &self.calendar_password()?, self.tls_connector()?)
+        caldav::quota(
+            &server,
+            &self.calendar_password()?,
+            self.calendar_tls(&server)?,
+        )
     }
     /// Attaches a file to an event on a calendar that keeps attachments
     /// itself (RFC 8607), then reads the calendar again to show it.
@@ -2384,7 +3040,7 @@ impl Backend {
         caldav::attach(
             &server,
             &self.calendar_password()?,
-            self.tls_connector()?,
+            self.calendar_tls(&server)?,
             &stored,
             path,
             None,
@@ -2412,7 +3068,7 @@ impl Backend {
         caldav::remove_attachment(
             &server,
             &self.calendar_password()?,
-            self.tls_connector()?,
+            self.calendar_tls(&server)?,
             &stored,
             managed_id,
             None,
@@ -2428,8 +3084,13 @@ impl Backend {
         }
         let id = pim_sources::current(Pim::Calendar).unwrap_or_default();
         self.clear_source_keys(&id, SOURCE_KEYS)?;
+        // Its changes waiting are for a server it no longer has.
+        self.forget_queue(&offline::calendar_queue_of(&id))?;
         #[cfg(not(test))]
         store::delete_secret(&key(PASSWORD))?;
+        // Its own client certificate goes with it; a missing keychain
+        // doesn't keep it connected.
+        let _ = crate::sync::client_tls::forget(&calendar_certificate_owner());
         crate::manage::widgets::publish_soon(self.store.clone());
         Ok(())
     }
@@ -2467,6 +3128,10 @@ impl Backend {
         if event.tzid.is_empty() && !event.all_day && !event.utc {
             event.tzid = local_zone().unwrap_or_default();
         }
+        if event.uid.is_empty() && !server.proton_account.is_empty() {
+            // As Proton Calendar names its events.
+            event.uid = crate::sync::proton::spec::new_uid();
+        }
         if event.uid.is_empty() {
             let domain = self
                 .store
@@ -2477,8 +3142,8 @@ impl Backend {
             event.uid = format!("{}@{domain}", uuid::Uuid::new_v4());
         }
         let mut events = self.calendar_events();
-        let existing = events.iter().find(|s| s.event.uid == event.uid).cloned();
-        let target = match (calendar, &existing) {
+        let first = events.iter().find(|s| s.event.uid == event.uid).cloned();
+        let target = match (calendar, &first) {
             (Some(c), _) => c.to_owned(),
             (None, Some(s)) => s.calendar.clone(),
             (None, None) => {
@@ -2487,10 +3152,23 @@ impl Backend {
                     .href
             }
         };
+        // Shown in several calendars (bound, `calendar_edits.rs`): saved
+        // through its address in the one chosen, where it's there already;
+        // the others are the same event, and stay.
+        let existing = events
+            .iter()
+            .find(|s| s.event.uid == event.uid && s.calendar == target)
+            .cloned()
+            .or(first);
         let mut stored = existing.unwrap_or_default();
         // Where it was, for taking it out of a calendar it moves from.
         let before = stored.clone();
         let moving = !stored.href.is_empty() && stored.calendar != target;
+        // A lock taken while it was edited is on the address it had: let
+        // go of before it's written at another.
+        if !stored.href.is_empty() {
+            self.yield_event_lock(&event.uid, (!moving).then_some(stored.href.as_str()));
+        }
         // The old copy is left to delete where the server didn't move it.
         let mut left_behind = false;
         if moving {
@@ -2525,27 +3203,52 @@ impl Backend {
         if left_behind {
             let _ = self.calendar_delete(&server, &before);
         }
-        events.retain(|s| s.event.uid != saved.event.uid);
+        // Its other calendars' listings stay: the same event where it's
+        // bound, read again below.
+        let elsewhere = |s: &Stored| s.calendar != saved.calendar && s.calendar != before.calendar;
+        let bound = events
+            .iter()
+            .any(|s| s.event.uid == saved.event.uid && elsewhere(s));
+        events.retain(|s| s.event.uid != saved.event.uid || elsewhere(s));
         events.push(saved.clone());
         self.save_events(events)?;
+        self.read_bound_again(&server, bound);
         Ok(saved)
     }
+    /// After a change to an event shown in several calendars of a CalDAV
+    /// server (`bound`): the calendars read again, so each listing shows
+    /// the change and its new ETag (incrementally, by sync token). Not
+    /// worth failing the change over.
+    fn read_bound_again(&self, server: &caldav::Server, bound: bool) {
+        if bound && server.dav() {
+            let _ = self.sync_calendar();
+        }
+    }
     /// Moves an event's resource to the calendar `target` on the server
-    /// (MOVE, RFC 4918 §9.9), returning it there. `None` where it can't
-    /// be (JMAP), so it is saved anew instead.
+    /// (MOVE, RFC 4918 §9.9), returning it there; on Proton, as it is,
+    /// for saving it to move it. `None` where it can't be (JMAP), so it is
+    /// saved anew instead.
     fn calendar_move(
         &self,
         server: &caldav::Server,
         stored: &Stored,
         target: &str,
     ) -> Result<Option<Stored>> {
+        // Proton moves an event between its calendars as it's saved there
+        // (`proton_save_event`), keeping it whole, its guests' copies too.
+        if !server.proton_account.is_empty()
+            && target.starts_with("proton:")
+            && stored.href.starts_with("proton:")
+        {
+            return Ok(Some(stored.clone()));
+        }
         if !server.dav() || target.starts_with("jmap:") {
             return Ok(None);
         }
         caldav::move_event(
             server,
             &self.calendar_password()?,
-            self.tls_connector()?,
+            self.calendar_tls(server)?,
             stored,
             target,
         )
@@ -2559,10 +3262,22 @@ impl Backend {
     }
     /// `agenda`, of the calendars (hrefs) `shown` keeps.
     pub fn agenda_in(&self, from: i64, to: i64, shown: impl Fn(&str) -> bool) -> Vec<Event> {
-        let mut out: Vec<Event> = self
-            .cached_events()
+        // An event in several of the calendars shown (bound) shows once;
+        // separate copies with the same UID show apart where they differ.
+        let events = self.cached_events();
+        let mut seen = HashSet::new();
+        let mut out: Vec<Event> = events
             .iter()
             .filter(|s| shown(&s.calendar))
+            .filter(|s| {
+                s.event.uid.is_empty()
+                    || seen.insert((
+                        s.event.uid.as_str(),
+                        s.event.start,
+                        s.event.end,
+                        s.event.recurrence.as_str(),
+                    ))
+            })
             .flat_map(|s| ical::occurrences(&s.event, &s.overrides, from, to))
             .collect();
         out.sort_by_key(|e| e.start);
@@ -2620,7 +3335,17 @@ impl Backend {
         let calendar = stored.calendar.clone();
         let saved = self.calendar_save(&server, &calendar, stored)?;
         *stored = saved;
-        self.save_events(events)
+        let bound = Self::bound_elsewhere(&events, uid, &calendar);
+        self.save_events(events)?;
+        self.read_bound_again(&server, bound);
+        Ok(())
+    }
+    /// Whether event `uid` is listed in another calendar than `calendar`
+    /// too (bound there, `calendar_edits.rs`).
+    fn bound_elsewhere(events: &[Stored], uid: &str, calendar: &str) -> bool {
+        events
+            .iter()
+            .any(|s| s.event.uid == uid && s.calendar != calendar)
     }
     /// Takes one repeat of a repeating event out (EXDATE), leaving the others.
     pub fn delete_occurrence(&self, uid: &str, occurrence: i64) -> Result<()> {
@@ -2646,17 +3371,54 @@ impl Backend {
         let calendar = stored.calendar.clone();
         let saved = self.calendar_save(&server, &calendar, stored)?;
         *stored = saved;
-        self.save_events(events)
+        let bound = Self::bound_elsewhere(&events, uid, &calendar);
+        self.save_events(events)?;
+        self.read_bound_again(&server, bound);
+        Ok(())
     }
     pub fn delete_event(&self, uid: &str) -> Result<()> {
         if let Some(id) = self.route_event(uid) {
             return self.in_calendar_source(&id, || self.delete_event(uid));
         }
         let mut events = self.calendar_events();
-        if let Some(stored) = events.iter().find(|s| s.event.uid == uid)
-            && let Some(server) = self.calendar_server()
-        {
-            self.calendar_delete(&server, stored)?;
+        if let Some(server) = self.calendar_server() {
+            if server.dav() {
+                // Every calendar it's bound in (RFC 5842 §2.6: the event
+                // goes with its last binding), its lock released first.
+                // Separate copies with the same UID (another resource each)
+                // are other events, and stay.
+                self.yield_event_lock(uid, None);
+                let listings: Vec<Stored> = events
+                    .iter()
+                    .filter(|s| s.event.uid == uid)
+                    .cloned()
+                    .collect();
+                if let Some((first, others)) = listings.split_first() {
+                    let bound = if others.is_empty() {
+                        Vec::new()
+                    } else {
+                        caldav::bindings_of(
+                            &server,
+                            &self.calendar_password()?,
+                            self.calendar_tls(&server)?,
+                            first,
+                            others,
+                        )
+                    };
+                    self.calendar_delete(&server, first)?;
+                    let mut gone = vec![first.href.clone()];
+                    for (other, bound) in others.iter().zip(bound) {
+                        if bound {
+                            self.calendar_delete(&server, other)?;
+                            gone.push(other.href.clone());
+                        }
+                    }
+                    events.retain(|s| s.event.uid != uid || !gone.contains(&s.href));
+                    return self.save_events(events);
+                }
+            } else if let Some(stored) = events.iter().find(|s| s.event.uid == uid) {
+                self.calendar_delete(&server, stored)?;
+            }
         }
         events.retain(|s| s.event.uid != uid);
         self.save_events(events)
@@ -2763,7 +3525,17 @@ impl Backend {
                 vouched_for(m, verdict)?;
             }
         }
-        let reply = ical::reply(&event, &me, &my_name, status)?;
+        let mut reply = ical::reply(&event, &me, &my_name, status)?;
+        // From a Proton account, with Proton's PRODID; between Proton
+        // users, marked so the organizer's Proton Calendar takes it as
+        // already recorded at Proton.
+        let internal = a.provider == Provider::Proton && self.proton_invite(&event.uid);
+        if a.provider == Provider::Proton {
+            reply = crate::sync::proton::with_proton_prodid(&reply);
+            if internal {
+                reply = crate::sync::proton::spec::with_internal_reply(&reply);
+            }
+        }
         let raw = imip_message(
             &me,
             &my_name,
@@ -2773,6 +3545,15 @@ impl Backend {
             &reply,
             &m.message_id,
         );
+        if internal && self.calendar_server().is_some() {
+            // Between Proton users the calendar's answer comes first and
+            // the mail is bookkeeping, as in Proton's apps: when Proton
+            // doesn't take the answer, nothing is sent.
+            self.file_answer(&event, &me, status, take_version)?;
+            self.send_raw(a, &me, &organizer.email, &raw)?;
+            self.note_answer(&event.uid, status)?;
+            return Ok(None);
+        }
         self.send_raw(a, &me, &organizer.email, &raw)?;
         self.note_answer(&event.uid, status)?;
         // The calendar, where there is one.
@@ -2862,6 +3643,32 @@ impl Backend {
             };
             self.with_graph_calendars(&a, |s| s.respond_event(&id, status))?;
             return self.sync_calendar().map(drop);
+        }
+        // Proton Calendar records the answer itself (the guest's status
+        // at Proton), where the invitation is in one of its calendars, as
+        // Proton puts invitations between its users there at once.
+        if let Some(server) = self.calendar_server()
+            && let Some(a) = self.calendar_proton(&server)?
+        {
+            let answered = self.with_proton_calendars(&a, |s| {
+                let mut mine = s.own_addresses();
+                mine.push(me.to_owned());
+                let cals: Vec<_> = s.calendars()?.into_iter().filter(|c| c.writable).collect();
+                s.answer(&cals, &event.uid, event.recurrence_id, &mine, status)
+            })?;
+            if answered {
+                return self.sync_calendar().map(drop);
+            }
+            // One repeat of a series in a Proton calendar that isn't an
+            // event of its own there: a guest can't make it one, so the
+            // calendar keeps the series' answer (the organizer has this).
+            if event.recurrence_id.is_some()
+                && self
+                    .stored_event(&event.uid)
+                    .is_some_and(|s| s.href.starts_with("proton:"))
+            {
+                bail!(t!("manage-calendar-proton-keeps-the-series-answer"));
+            }
         }
         match (status, event.recurrence_id) {
             (PartStat::Declined, Some(at)) => self.cancel_occurrence(&event.uid, at),
@@ -2971,6 +3778,20 @@ impl Backend {
             .stored_event(&answer.uid)
             .with_context(|| t!("manage-calendar-the-event-this-answers-isnt-in"))?;
         self.require_vouched(a, m)?;
+        let who = if guest.name.is_empty() {
+            guest.email.clone()
+        } else {
+            guest.name.clone()
+        };
+        // Answered in Proton Calendar to an event in a Proton calendar:
+        // Proton has the answer already (the guest's status there), so the
+        // calendar is read again rather than written over.
+        if crate::sync::proton::spec::is_internal_reply(answer)
+            && stored.href.starts_with("proton:")
+        {
+            self.sync_calendar()?;
+            return Ok(format!("{who}: {}", status.verb().to_lowercase()));
+        }
         let target = match answer.recurrence_id {
             Some(at) => stored
                 .overrides
@@ -3005,11 +3826,6 @@ impl Backend {
             None => with_partstat(&mut stored.event, &guest.email, status),
         }
         self.store_updated(stored)?;
-        let who = if guest.name.is_empty() {
-            &guest.email
-        } else {
-            &guest.name
-        };
         Ok(format!("{who}: {}", status.verb().to_lowercase()))
     }
 
@@ -3457,7 +4273,8 @@ impl Backend {
             .into_iter()
             .find(|s| s.event.uid == uid)
             .with_context(|| t!("manage-calendar-this-event-is-no-longer-in-2"))?;
-        self.invite(a, &stored.event, &stored.overrides, false)
+        let a = self.inviting_account(a)?;
+        self.invite(&a, &stored.event, &stored.overrides, false)
     }
     /// Sends an event's invitations again, though nothing changed: by mail,
     /// or on a scheduling server by saving it with SCHEDULE-FORCE-SEND
@@ -3529,7 +4346,31 @@ impl Backend {
             .into_iter()
             .find(|s| s.event.uid == uid)
             .with_context(|| t!("manage-calendar-this-event-is-no-longer-in-2"))?;
-        self.invite(a, &stored.event, &[], true)
+        let a = self.inviting_account(a)?;
+        self.invite(&a, &stored.event, &[], true)
+    }
+    /// The account a calendar's invitations go from: a Proton calendar's
+    /// own (its address organizes the events with guests), else `a`.
+    fn inviting_account(&self, a: &Account) -> Result<Account> {
+        let proton = match self.calendar_server() {
+            Some(server) => self.calendar_proton(&server)?,
+            None => None,
+        };
+        Ok(proton.unwrap_or_else(|| a.clone()))
+    }
+    /// Whether event `uid` is an invitation between Proton users, in a
+    /// Proton calendar (`PROTON_INVITE`, as read).
+    fn proton_invite(&self, uid: &str) -> bool {
+        if let Some(id) = self.route_event(uid) {
+            return self.in_calendar_source(&id, || self.proton_invite(uid));
+        }
+        self.calendar_server()
+            .is_some_and(|s| !s.proton_account.is_empty())
+            && self.stored_event(uid).is_some_and(|s| {
+                std::iter::once(&s.event)
+                    .chain(&s.overrides)
+                    .any(|e| e.kept.contains(crate::sync::proton::PROTON_INVITE))
+            })
     }
     fn invite(
         &self,
@@ -3538,11 +4379,18 @@ impl Backend {
         overrides: &[Event],
         cancel: bool,
     ) -> Result<usize> {
+        // A Proton account's addresses are all its own, identities or not.
+        let proton: Vec<String> = if a.provider == Provider::Proton {
+            self.with_proton(a, |s| Ok(s.own_addresses()))?
+        } else {
+            Vec::new()
+        };
         let mine = |e: &str| {
             e.eq_ignore_ascii_case(&a.email)
                 || a.identities
                     .iter()
                     .any(|i| i.email.trim().eq_ignore_ascii_case(e))
+                || proton.iter().any(|p| p.eq_ignore_ascii_case(e))
         };
         ensure!(
             event.organizer.as_ref().is_none_or(|o| mine(&o.email)),
@@ -3571,7 +4419,10 @@ impl Backend {
                 ..Default::default()
             });
         }
-        let calendar = ical::request(&event, overrides, cancel);
+        let mut calendar = ical::request(&event, overrides, cancel);
+        if a.provider == Provider::Proton {
+            calendar = crate::sync::proton::with_proton_prodid(&calendar);
+        }
         let when = crate::sync::ical::describe_when(&event);
         let (subject, text) = crate::i18n::in_outgoing(|| {
             if cancel {
@@ -4018,8 +4869,11 @@ impl Backend {
             .calendar_server()
             .filter(|s| s.dav())
             .with_context(|| t!("manage-calendar-only-caldav-servers-keep-working-hours"))?;
-        let list =
-            caldav::availability(&server, &self.calendar_password()?, self.tls_connector()?)?;
+        let list = caldav::availability(
+            &server,
+            &self.calendar_password()?,
+            self.calendar_tls(&server)?,
+        )?;
         self.set_cal_pref(AVAILABILITY, &serde_json::to_string(&list)?)?;
         Ok(list)
     }
@@ -4050,7 +4904,7 @@ impl Backend {
         caldav::set_availability(
             &server,
             &self.calendar_password()?,
-            self.tls_connector()?,
+            self.calendar_tls(&server)?,
             &list,
         )?;
         self.set_cal_pref(AVAILABILITY, &serde_json::to_string(&list)?)
@@ -4064,32 +4918,92 @@ impl Backend {
             None => dav(),
         }
     }
-    /// Whether calendar `href` can be shared: it's on a CalDAV server.
+    /// Where the calendars of the source worked in are shared: a CalDAV
+    /// server (its ACLs, RFC 3744), a JMAP account's (`shareWith`, RFC
+    /// 9670 §3), or Google's, Microsoft 365's or Exchange's own
+    /// (`pim_sharing.rs`).
+    fn calendar_sharing(&self) -> Result<SharedOn<caldav::Server>> {
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-this-calendar-isnt-shared-from-here"))?;
+        ensure!(
+            !server.feed && !server.tasks_only,
+            t!("manage-calendar-this-calendar-isnt-shared-from-here")
+        );
+        if let Some(a) = self.calendar_jmap(&server)? {
+            return Ok(SharedOn::Jmap(Box::new(a)));
+        }
+        if let Some(a) = self.calendar_google(&server)? {
+            return Ok(SharedOn::Google(Box::new(a)));
+        }
+        if let Some(a) = self.calendar_graph(&server)? {
+            return Ok(SharedOn::Graph(Box::new(a)));
+        }
+        if let Some(a) = self.calendar_ews(&server)? {
+            return Ok(SharedOn::Ews(Box::new(a)));
+        }
+        ensure!(
+            server.dav(),
+            t!("manage-calendar-this-calendar-isnt-shared-from-here")
+        );
+        Ok(SharedOn::Dav(server))
+    }
+    /// Whether calendar `href` can be shared: it's on a CalDAV server, a
+    /// JMAP server with a directory of people, or Google's, Microsoft
+    /// 365's or Exchange's, and the account may share it (it's not
+    /// someone else's that it only uses).
     pub fn shares_calendar(&self, href: &str) -> bool {
-        let dav = || self.calendar_server().is_some_and(|s| s.dav());
+        let shares = || {
+            let on_server = self.calendar_server().is_some_and(|s| {
+                !s.feed
+                    && !s.tasks_only
+                    && (s.dav()
+                        || (!s.jmap_account.is_empty()
+                            && href.starts_with("jmap:")
+                            && self.jmap_has_directory(&s.jmap_account))
+                        || (!s.google_account.is_empty() && href.starts_with("google:"))
+                        || (!s.graph_account.is_empty() && href.starts_with("graph:"))
+                        || (!s.ews_account.is_empty() && href.starts_with("ews:")))
+            });
+            on_server
+                && !self
+                    .calendars()
+                    .iter()
+                    .any(|c| c.href == href && c.no_sharing)
+        };
         match self.route_calendar(href) {
-            Some(id) => self.in_calendar_source(&id, dav),
-            None => dav(),
+            Some(id) => self.in_calendar_source(&id, shares),
+            None => shares(),
         }
     }
-    /// Who calendar `href` is shared with (its ACL, RFC 3744).
+    /// Who calendar `href` is shared with (its ACL, RFC 3744, its
+    /// `shareWith`, or its service's own list).
     pub fn calendar_shares(&self, href: &str) -> Result<Vec<caldav::Share>> {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.calendar_shares(href));
         }
-        let server = self
-            .calendar_server()
-            .filter(|s| s.dav())
-            .with_context(|| t!("manage-calendar-only-caldav-calendars-are-shared-here"))?;
-        caldav::shares(
-            &server,
-            &self.calendar_password()?,
-            self.tls_connector()?,
-            href,
-        )
+        match self.calendar_sharing()? {
+            SharedOn::Jmap(a) => {
+                let id = jmap_calendar_id(href)?;
+                self.with_jmap_calendars(&a, |s| crate::sync::jscal::shares(s, "Calendar", id))
+            }
+            SharedOn::Google(a) => {
+                self.google_calendar_shares(&a, api_calendar_id(href, "google:")?)
+            }
+            SharedOn::Graph(a) => self.graph_calendar_shares(&a, api_calendar_id(href, "graph:")?),
+            SharedOn::Ews(a) => self.ews_folder_shares(&a, api_calendar_id(href, "ews:")?),
+            SharedOn::Dav(server) => caldav::shares(
+                &server,
+                &self.calendar_password()?,
+                self.calendar_tls(&server)?,
+                href,
+            ),
+        }
     }
     /// People on the server of calendar `href` matching `text`, to share
-    /// it with.
+    /// it with: its principals, a JMAP server's directory, or for Google,
+    /// Microsoft 365 and Exchange the address typed and the people they
+    /// (and the contacts here) know by it.
     pub fn find_calendar_people(
         &self,
         href: &str,
@@ -4098,16 +5012,20 @@ impl Backend {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.find_calendar_people(href, text));
         }
-        let server = self
-            .calendar_server()
-            .filter(|s| s.dav())
-            .with_context(|| t!("manage-calendar-only-caldav-calendars-are-shared-here"))?;
-        caldav::find_people(
-            &server,
-            &self.calendar_password()?,
-            self.tls_connector()?,
-            text,
-        )
+        match self.calendar_sharing()? {
+            SharedOn::Jmap(a) => {
+                self.with_jmap_calendars(&a, |s| crate::sync::jscal::find_people(s, text))
+            }
+            SharedOn::Google(a) => self.google_people(&a, text, true),
+            SharedOn::Graph(a) => self.graph_people(&a, text),
+            SharedOn::Ews(a) => self.ews_people(&a, text),
+            SharedOn::Dav(server) => caldav::find_people(
+                &server,
+                &self.calendar_password()?,
+                self.calendar_tls(&server)?,
+                text,
+            ),
+        }
     }
     /// Shares calendar `href` with `principal` (as found), with `access`;
     /// `None` stops sharing it with them.
@@ -4120,19 +5038,66 @@ impl Backend {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.share_calendar(href, principal, access));
         }
-        let server = self
-            .calendar_server()
-            .filter(|s| s.dav())
-            .with_context(|| t!("manage-calendar-only-caldav-calendars-are-shared-here"))?;
-        caldav::share(
-            &server,
-            &self.calendar_password()?,
-            self.tls_connector()?,
-            href,
-            principal,
-            access,
-        )
+        ensure!(
+            !principal.is_empty() && principal.len() <= MOST_PRINCIPAL,
+            t!("manage-calendar-not-someone-to-share-with")
+        );
+        match self.calendar_sharing()? {
+            SharedOn::Jmap(a) => {
+                let id = jmap_calendar_id(href)?;
+                self.with_jmap_calendars(&a, |s| {
+                    crate::sync::jscal::share_one(s, "Calendar", id, principal, access)
+                })
+            }
+            SharedOn::Google(a) => {
+                self.google_share_calendar(&a, api_calendar_id(href, "google:")?, principal, access)
+            }
+            SharedOn::Graph(a) => {
+                self.graph_share_calendar(&a, api_calendar_id(href, "graph:")?, principal, access)
+            }
+            SharedOn::Ews(a) => {
+                self.ews_share_folder(&a, api_calendar_id(href, "ews:")?, principal, access)
+            }
+            SharedOn::Dav(server) => caldav::share(
+                &server,
+                &self.calendar_password()?,
+                self.calendar_tls(&server)?,
+                href,
+                principal,
+                access,
+            ),
+        }
     }
+}
+
+/// The longest principal shared with (a WebDAV principal's href, an
+/// address, a Google rule's scope).
+pub(crate) const MOST_PRINCIPAL: usize = 2048;
+
+/// Where a calendar or address book is shared from: a WebDAV server (its
+/// ACLs), a JMAP account (`shareWith`), or a Google, Microsoft 365
+/// (Graph) or Exchange (EWS) account's own API.
+pub(crate) enum SharedOn<S> {
+    Dav(S),
+    Jmap(Box<Account>),
+    Google(Box<Account>),
+    Graph(Box<Account>),
+    Ews(Box<Account>),
+}
+
+/// The id at Google, Microsoft 365 or Exchange of calendar `href`
+/// (`prefix` and the id).
+fn api_calendar_id<'a>(href: &'a str, prefix: &str) -> Result<&'a str> {
+    href.strip_prefix(prefix)
+        .filter(|id| !id.is_empty())
+        .with_context(|| t!("manage-calendar-this-calendar-isnt-shared-from-here"))
+}
+
+/// The id at the JMAP server of calendar `href` (`jmap:<id>`).
+fn jmap_calendar_id(href: &str) -> Result<&str> {
+    href.strip_prefix("jmap:")
+        .filter(|id| !id.is_empty())
+        .with_context(|| t!("manage-calendar-not-a-jmap-calendar"))
 }
 
 #[cfg(test)]
@@ -4391,13 +5356,17 @@ mod tests {
                 ..Default::default()
             })?,
         )?;
-        let cals = caldav::calendars(&b.calendar_server().unwrap(), "secret", b.tls_connector()?)?;
+        let cals = caldav::calendars(
+            &b.calendar_server().unwrap(),
+            "secret",
+            b.tls_connector()?.into(),
+        )?;
         b.store
             .set_preference(CALENDARS, &serde_json::to_string(&cals)?)?;
         let events = caldav::events(
             &b.calendar_server().unwrap(),
             "secret",
-            b.tls_connector()?,
+            b.tls_connector()?.into(),
             &cals,
             0,
             2_000_000_000,
@@ -4476,7 +5445,11 @@ mod tests {
                 ..Default::default()
             })?,
         )?;
-        let cals = caldav::calendars(&b.calendar_server().unwrap(), "secret", b.tls_connector()?)?;
+        let cals = caldav::calendars(
+            &b.calendar_server().unwrap(),
+            "secret",
+            b.tls_connector()?.into(),
+        )?;
         b.store
             .set_preference(CALENDARS, &serde_json::to_string(&cals)?)?;
         let at = |uid: &str| Stored {
@@ -4561,13 +5534,17 @@ mod tests {
                 ..Default::default()
             })?,
         )?;
-        let cals = caldav::calendars(&b.calendar_server().unwrap(), "secret", b.tls_connector()?)?;
+        let cals = caldav::calendars(
+            &b.calendar_server().unwrap(),
+            "secret",
+            b.tls_connector()?.into(),
+        )?;
         b.store
             .set_preference(CALENDARS, &serde_json::to_string(&cals)?)?;
         let events = caldav::events(
             &b.calendar_server().unwrap(),
             "secret",
-            b.tls_connector()?,
+            b.tls_connector()?.into(),
             &cals,
             0,
             2_000_000_000,
@@ -4667,7 +5644,11 @@ mod tests {
                 ..Default::default()
             })?,
         )?;
-        let cals = caldav::calendars(&b.calendar_server().unwrap(), "secret", b.tls_connector()?)?;
+        let cals = caldav::calendars(
+            &b.calendar_server().unwrap(),
+            "secret",
+            b.tls_connector()?.into(),
+        )?;
         b.store
             .set_preference(CALENDARS, &serde_json::to_string(&cals)?)?;
         let guest = |email: &str| ical::Attendee {

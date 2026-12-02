@@ -1,0 +1,53 @@
+# Picacho's RPM, built by scripts/package-linux.sh from the tree it staged
+# (@STAGE@), the same files the .deb installs. Not for building from
+# source: the binary is built (and stripped) before rpmbuild runs.
+#
+# rpmbuild finds the libraries Picacho links (AutoReq); those it opens
+# itself are named below, as capabilities every RPM distribution provides
+# (Fedora, openSUSE, RHEL and their relatives).
+
+%global debug_package %{nil}
+%global _build_id_links none
+# Stripped already, by Cargo's release profile.
+%global __strip /bin/true
+%global __brp_check_rpaths %{nil}
+
+Name:           picacho
+Version:        @VERSION@
+Release:        @RELEASE@
+Summary:        Fast, native email for every inbox you have
+License:        MIT
+URL:            https://pinal.tech/apps/picacho
+Packager:       @PACKAGER@
+Vendor:         Pinal Tech
+
+# wgpu draws with Vulkan, opening its loader itself.
+Requires:       libvulkan.so.1()(64bit)
+# The desktop's icon theme, for the icon Picacho installs in it.
+Requires:       hicolor-icon-theme
+# Kerberos sign-in (opened when first used), OpenPGP cards over PC/SC,
+# fingerprint unlock and spelling dictionaries.
+Suggests:       krb5-libs
+Suggests:       pcsc-lite
+Suggests:       fprintd
+Suggests:       hunspell
+
+%description
+Picacho is a fast, native email client written in Rust with GPUI. It runs
+without Electron or a webview, and it works with the mail you already
+have: IMAP, POP, JMAP, Exchange, Gmail, Outlook, Fastmail and Proton Mail,
+with calendars, contacts and tasks. It brings KDE Plasma widgets (Inbox,
+Unread Mail, Calendar, Packages and Receipts), mail in GNOME's and KDE's
+searches, and Picacho's polkit action for unlocking the app lock with the
+computer's sign-in.
+
+%prep
+
+%build
+
+%install
+mkdir -p %{buildroot}
+cp -a "@STAGE@/." "%{buildroot}/"
+
+%files
+@FILES@

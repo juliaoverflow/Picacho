@@ -12,9 +12,67 @@
 //! whichever way the list runs. Messages with nothing to sort by (no
 //! sender, no subject) go last either way, as do placeholders for mail
 //! not listed yet, which have nothing at all.
+//!
+//! By sender, recipient, subject or size, a single IMAP folder whose
+//! server sorts so (SORT, RFC 5256; by a name, SORT=DISPLAY, RFC 5957) is
+//! listed in the server's order (`ServerRanks`): it places every message
+//! the folder has, rows not listed yet too (which scrolling to them then
+//! fills), and orders names as other mail apps on the account do. Mail
+//! with nothing to sort by still goes last, and mail the server didn't
+//! place (arrived since it was asked) follows, ordered here, until it is
+//! asked again.
 use super::thread::conversation_subject;
 use crate::manage::model::{Mail, Priority};
+use crate::sync::transport::SortBy;
 use std::cmp::Ordering;
+use std::collections::HashMap;
+
+/// Each message's place in the server's order for one mailbox, by UID,
+/// for one generation of the mailbox (its UIDVALIDITY).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ServerRanks {
+    /// The ids of the generation's messages start with this
+    /// (`account:mailbox:validity:`).
+    prefix: String,
+    /// The mailbox on the server.
+    remote: String,
+    account: String,
+    ranks: HashMap<u32, u32>,
+}
+
+impl ServerRanks {
+    /// The order `uids` gives, for the messages whose ids start with
+    /// `prefix`, of `account`'s mailbox `remote`.
+    pub(super) fn new(account: &str, prefix: String, remote: String, uids: &[u32]) -> Self {
+        let mut ranks = HashMap::with_capacity(uids.len());
+        for (place, uid) in (0u32..).zip(uids) {
+            ranks.entry(*uid).or_insert(place);
+        }
+        Self {
+            prefix,
+            remote,
+            account: account.to_owned(),
+            ranks,
+        }
+    }
+
+    /// `m`'s place, where the server placed it: a placeholder's too.
+    fn rank(&self, m: &Mail) -> Option<u32> {
+        if !m.id.starts_with(&self.prefix) {
+            return None;
+        }
+        self.ranks.get(&m.uid).copied()
+    }
+
+    /// Whether `m` is mail of the ordered mailbox the server didn't place:
+    /// it came since, or the mailbox began a new generation.
+    pub(super) fn misses(&self, m: &Mail) -> bool {
+        m.uid != 0
+            && m.account == self.account
+            && m.remote_folder == self.remote
+            && self.rank(m).is_none()
+    }
+}
 
 /// What the list is sorted by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -197,10 +255,68 @@ impl ListSort {
         if self.descending { desc } else { asc }
     }
 
+    /// `apply_with` without a server's order.
+    #[cfg(test)]
+    pub(super) fn apply(self, messages: &[Mail], rows: &mut Vec<usize>, open: Option<&str>) {
+        self.apply_with(messages, rows, open, None);
+    }
+
+    /// The server's order that stands for this one, where one can.
+    pub(super) fn server_sort(self) -> Option<SortBy> {
+        match self.field {
+            SortField::Sender => Some(SortBy::Sender),
+            SortField::Recipient => Some(SortBy::Recipient),
+            SortField::Subject => Some(SortBy::Subject),
+            SortField::Size => Some(SortBy::Size),
+            _ => None,
+        }
+    }
+
     /// Orders `rows` (indexes into `messages`, newest first) as chosen.
     /// The message `open` (an id), read by opening it, keeps its place
     /// among unread mail while it is open, rather than jumping away.
-    pub(super) fn apply(self, messages: &[Mail], rows: &mut Vec<usize>, open: Option<&str>) {
+    /// The server's order where it gave one (`ranks`, asked for this
+    /// field and direction): the messages it placed (placeholders too) in
+    /// its order, then the rest ordered here, those with nothing to sort
+    /// by last.
+    pub(super) fn apply_with(
+        self,
+        messages: &[Mail],
+        rows: &mut Vec<usize>,
+        open: Option<&str>,
+        ranks: Option<&ServerRanks>,
+    ) {
+        if let Some(ranks) = ranks.filter(|_| self.server_sort().is_some()) {
+            let text = !matches!(self.field, SortField::Size);
+            let mut keyed: Vec<(usize, Result<u32, Key>)> = rows
+                .iter()
+                .map(|&i| {
+                    let m = &messages[i];
+                    let local = || Key::of(self.field, m, open == Some(m.id.as_str()));
+                    let key = match ranks.rank(m) {
+                        // No name or subject: last, as anywhere else (the
+                        // server sorts empty ones first).
+                        Some(rank) if text && !m.pending => match local() {
+                            Key::Text(t) if t.is_empty() => Err(Key::Text(t)),
+                            _ => Ok(rank),
+                        },
+                        Some(rank) => Ok(rank),
+                        None => Err(local()),
+                    };
+                    (i, key)
+                })
+                .collect();
+            let descending = self.descending;
+            keyed.sort_by(|(_, a), (_, b)| match (a, b) {
+                (Ok(a), Ok(b)) => a.cmp(b),
+                (Ok(_), Err(_)) => Ordering::Less,
+                (Err(_), Ok(_)) => Ordering::Greater,
+                (Err(a), Err(b)) => a.compare(b, descending),
+            });
+            rows.clear();
+            rows.extend(keyed.into_iter().map(|(i, _)| i));
+            return;
+        }
         if self.field == SortField::Date {
             if !self.descending {
                 rows.reverse();
@@ -580,6 +696,87 @@ mod tests {
             descending: false,
         };
         assert_eq!(order(smallest, &messages), ["small", "big", "p"]);
+    }
+
+    #[test]
+    fn the_servers_order_comes_first_placeholders_too_then_the_rest_ordered_here() {
+        let at = |validity: u32, uid: u32, date: i64, sender: &str| Mail {
+            id: format!("acct:INBOX:{validity}:{uid}"),
+            account: "acct".into(),
+            remote_folder: "INBOX".into(),
+            uid,
+            date,
+            sender: sender.into(),
+            from: sender.into(),
+            ..Mail::default()
+        };
+        let mut messages = vec![
+            at(7, 1, 5, "Zed"),
+            at(7, 2, 4, "Émile"),
+            at(7, 3, 3, "Bo"),
+            // Came after the server was asked: ordered here, after.
+            at(7, 4, 9, "Al"),
+            at(7, 5, 8, "Cy"),
+            // Not listed yet, but placed by the server.
+            at(7, 6, 0, ""),
+            // The mailbox's previous generation: not placed.
+            at(6, 2, 1, "Aaron"),
+            // Placed by the server, first, but without a name: last.
+            at(7, 8, 2, ""),
+            // Another mailbox's placeholder: last.
+            mail("placeholder", 10),
+        ];
+        messages[5].pending = true;
+        messages[8].pending = true;
+        // The server orders Émile among the Es, as people read the name.
+        let ranks = ServerRanks::new(
+            "acct",
+            "acct:INBOX:7:".into(),
+            "INBOX".into(),
+            &[8, 3, 6, 2, 1, 2],
+        );
+        let label = |m: &Mail| -> String {
+            if m.pending {
+                format!("…{}", m.uid)
+            } else if m.sender.is_empty() {
+                "(none)".into()
+            } else {
+                m.sender.clone()
+            }
+        };
+        let order = |sort: ListSort| -> Vec<String> {
+            let mut rows: Vec<usize> = (0..messages.len()).collect();
+            rows.sort_by(|&a, &b| Mail::newest_first(&messages[a], &messages[b]));
+            sort.apply_with(&messages, &mut rows, None, Some(&ranks));
+            rows.iter().map(|&i| label(&messages[i])).collect()
+        };
+        assert_eq!(
+            order(ListSort::by(SortField::Sender)),
+            [
+                "Bo", "…6", "Émile", "Zed", "Aaron", "Al", "Cy", "(none)", "…0"
+            ]
+        );
+        assert!(!ranks.misses(&messages[0]));
+        assert!(!ranks.misses(&messages[5]));
+        assert!(ranks.misses(&messages[3]));
+        assert!(ranks.misses(&messages[6]));
+        assert!(!ranks.misses(&messages[8]));
+        // By size, nothing is ever empty: the server's order whole.
+        assert_eq!(
+            order(ListSort::by(SortField::Size))[..4],
+            ["(none)", "Bo", "…6", "Émile"]
+        );
+        // A field the server can't sort by keeps its own order.
+        let mut by_unread: Vec<usize> = (0..messages.len()).collect();
+        ListSort::by(SortField::Unread).apply_with(&messages, &mut by_unread, None, Some(&ranks));
+        let mut plain: Vec<usize> = (0..messages.len()).collect();
+        ListSort::by(SortField::Unread).apply(&messages, &mut plain, None);
+        assert_eq!(by_unread, plain);
+        assert_eq!(ListSort::by(SortField::Unread).server_sort(), None);
+        assert_eq!(
+            ListSort::by(SortField::Subject).server_sort(),
+            Some(SortBy::Subject)
+        );
     }
 
     #[test]

@@ -186,6 +186,7 @@ pub(super) fn remote_folders(folders: &[proton::Folder]) -> Vec<RemoteFolder> {
             label: f.path.rsplit('/').next().unwrap_or(&f.path).to_owned(),
             depth: f.depth,
             nestable: true,
+            subscribed: None,
         })
         .collect()
 }
@@ -522,6 +523,26 @@ impl Backend {
             .with_context(|| t!("manage-proton-the-proton-account-its-aliases-come"))?;
         self.with_proton(&a, work)
     }
+    /// What shares large attachments from the Proton Drive of `storage`'s
+    /// account, over the account's session.
+    pub(super) fn proton_drive_sharer(
+        &self,
+        storage: &crate::manage::composing::CloudStorage,
+    ) -> Result<ProtonDriveSharer<'_>> {
+        let a = self
+            .store
+            .accounts()?
+            .into_iter()
+            .find(|a| a.id == storage.account && a.provider == Provider::Proton)
+            .with_context(|| t!("manage-outgoing-cloud-account-gone"))?;
+        let folder = crate::manage::cloud::message_folder(&storage.folder);
+        let share = self.with_proton(&a, |s| s.drive_sharer(folder, storage.expire_days))?;
+        Ok(ProtonDriveSharer {
+            backend: self,
+            account: a,
+            share,
+        })
+    }
     fn keep_proton_tokens(&self, a: &Account, session: &Session) {
         // The newest tokens taken and saved in one step. The session is
         // shared (the event watcher and syncs): two threads could take
@@ -600,6 +621,7 @@ impl Backend {
             mail.date = m.time;
         }
         mail.set_cc(addresses(&m.cc_list));
+        mail.set_bcc(addresses(&m.bcc_list));
         mail.folder = folder;
         mail.remote_folder = remote;
         mail.unread = m.unread;
@@ -1345,9 +1367,7 @@ impl Backend {
             Ok(FolderChange { moved, folders })
         })?;
         // Rows keep their ids; only the folder they show in is renamed.
-        for (old, new) in &change.moved {
-            self.store.rename_remote(&a.id, old, new)?;
-        }
+        self.store.rename_remotes(&a.id, &change.moved)?;
         Ok(change)
     }
 
@@ -1480,6 +1500,29 @@ impl Backend {
     }
 }
 
+/// Shares one message's large attachments from a Proton account's Proton
+/// Drive: each request in the account's session, whose renewed tokens are
+/// saved after it (`with_proton`).
+pub struct ProtonDriveSharer<'a> {
+    backend: &'a Backend,
+    account: Account,
+    share: proton::drive::DriveShare,
+}
+
+impl ProtonDriveSharer<'_> {
+    /// Uploads `local` as `name` and returns its public link.
+    pub fn share(&self, local: &std::path::Path, name: &str) -> Result<String> {
+        let name = crate::manage::backend::opened::safe_file_name(name);
+        let upload = crate::manage::cloud::Upload::open(local)?;
+        self.backend
+            .with_proton(&self.account, |_| self.share.share(upload, &name))
+    }
+    /// Checks Proton Drive can be reached and written to.
+    pub fn check(&self) -> Result<()> {
+        self.backend.with_proton(&self.account, |s| s.drive_check())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1573,3 +1616,4 @@ mod tests {
         assert_eq!(list[0].depth, 1);
     }
 }
+

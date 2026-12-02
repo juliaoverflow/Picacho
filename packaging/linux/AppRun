@@ -1,0 +1,8 @@
+#!/bin/sh
+# Picacho's AppImage starts here (scripts/package-linux.sh). The AppImage's
+# runtime sets APPDIR (where it is mounted) and APPIMAGE (the file), which
+# Picacho reads itself (src/display/appimage.rs). Nothing else is set: the
+# libraries inside find each other through their RUNPATH, so the programs
+# Picacho opens (a browser, a file's app) run with the system's own.
+here=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+exec "$here/usr/bin/picacho" "$@"

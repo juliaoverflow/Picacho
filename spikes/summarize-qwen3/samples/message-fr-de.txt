@@ -1,0 +1,32 @@
+kind: message
+reader: de
+---
+From: Claire Dubois <claire.dubois@atelier-vercors.example>
+Date: Fri, 27 Nov 2026 17:32:09 +0100
+Subject: Commande n° 2026-0457 – retard de livraison
+
+Bonjour Madame,
+
+Je vous écris au sujet de votre commande n° 2026-0457 (deux chaises en chêne
+massif et une table de 180 cm). Notre fournisseur de bois nous a prévenus
+hier que la livraison du chêne, prévue le 1er décembre, est repoussée au 18
+décembre à cause d'un problème de transport.
+
+Nous ne pourrons donc pas vous livrer le 9 décembre comme convenu. La
+nouvelle date de livraison serait le 13 janvier. Nous sommes vraiment
+désolés pour ce contretemps.
+
+Nous vous proposons deux solutions :
+1. Garder la commande telle quelle, avec une remise de 10 % sur le total
+   (soit 312 € de moins) pour compenser le retard ;
+2. Remplacer le chêne par du frêne, que nous avons en stock : la livraison
+   pourrait alors se faire le 11 décembre, au même prix.
+
+Si vous préférez annuler, nous vous rembourserons intégralement l'acompte de
+900 € sous cinq jours ouvrés.
+
+Pourriez-vous nous indiquer votre choix d'ici le mercredi 2 décembre ?
+
+Bien cordialement,
+Claire Dubois
+Atelier du Vercors

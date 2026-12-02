@@ -379,7 +379,14 @@ impl MailApp {
                 }),
             )
             .on_click(cx.listener(move |this, _, w, cx| this.handle(open.clone(), w, cx)))
-            .child(icon_el("receipt", 16., c.accent))
+            .child(super::avatar(
+                &crate::manage::model::initials(&l.merchant),
+                28.,
+                l.merchant
+                    .bytes()
+                    .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)),
+                c,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -391,7 +398,7 @@ impl MailApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(c.ts(12.))
+                                .text_size(c.ts(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(l.merchant.clone()),
                         ),
@@ -708,10 +715,12 @@ impl MailApp {
             .single()
             .map(|d| d.local(t!("dates-month-year")))
             .unwrap_or_default();
-        div()
+        // Spaced from the month before by padding, not a margin: the list
+        // measures each row's own box, so a margin overlapped the next row.
+        let heading = div()
             .id(SharedString::from(format!("summary-receipts-month-{m}")))
             .debug_selector(move || format!("summary-receipts-month-{m}"))
-            .mt_3()
+            .w_full()
             .px_3()
             .py_2()
             .flex()
@@ -740,8 +749,8 @@ impl MailApp {
                         .text_color(rgb(c.muted))
                         .child(show_totals(&spent)),
                 )
-            })
-            .into_any_element()
+            });
+        div().w_full().pt_3().child(heading).into_any_element()
     }
 
     /// A receipt on the Receipts page: who was paid, its email's subject,
@@ -1002,7 +1011,7 @@ fn open_email(l: &Listed) -> Action {
 }
 
 /// The first second of the local month `t` is in.
-fn month_start(t: i64) -> i64 {
+pub(super) fn month_start(t: i64) -> i64 {
     let Some(d) = chrono::Local.timestamp_opt(t, 0).single() else {
         return t;
     };
@@ -1022,7 +1031,7 @@ fn date_day(t: i64) -> String {
 }
 
 /// What was spent in each currency: "$412.30 + €18.00".
-fn show_totals(totals: &[Amount]) -> String {
+pub(super) fn show_totals(totals: &[Amount]) -> String {
     totals
         .iter()
         .map(Amount::show)

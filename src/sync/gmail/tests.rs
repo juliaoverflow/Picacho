@@ -33,6 +33,9 @@ pub(crate) struct Fake {
     pub next: u64,
     /// Requests made to the batch endpoint.
     pub batches: usize,
+    /// Sources read (`format=raw`), and files read by attachment id.
+    pub raws: usize,
+    pub attachment_reads: usize,
 }
 
 impl Fake {
@@ -83,6 +86,29 @@ impl Fake {
             labels: labels.iter().map(|l| l.to_string()).collect(),
             raw: raw.into_bytes(),
             internal: (now - minutes_ago * 60) * 1000,
+        });
+        self.changed(&id, false);
+        id
+    }
+    /// A message with its text, HTML and a PDF of `size` bytes.
+    pub fn add_with_pdf(&mut self, subject: &str, labels: &[&str], size: usize) -> String {
+        let id = self.id("m");
+        let now = chrono::Utc::now().timestamp();
+        let date = chrono::DateTime::from_timestamp(now, 0)
+            .unwrap()
+            .to_rfc2822();
+        let raw = crate::sync::apart::fake::with_pdf(
+            &format!(
+                "From: Ana Lima <ana@example.org>\r\nTo: qa@example.com\r\nSubject: {subject}\r\nDate: {date}\r\nMessage-ID: <{id}@example.org>\r\n"
+            ),
+            size,
+        );
+        self.messages.push(FakeMessage {
+            id: id.clone(),
+            thread: format!("t{id}"),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            raw,
+            internal: now * 1000,
         });
         self.changed(&id, false);
         id
@@ -150,6 +176,39 @@ impl Fake {
             "sizeEstimate": m.raw.len(), "historyId": self.history_id.to_string(),
             "payload": {"mimeType": parsed.ctype.mimetype, "headers": headers},
         })
+    }
+
+    /// A message as `format=full` gives it: its parts' headers, the text
+    /// in the answer, and files by attachment id (`att-N`, N its leaf).
+    fn full(&self, m: &FakeMessage) -> Value {
+        fn part(
+            p: &mailparse::ParsedMail,
+            leaves: &[crate::sync::apart::fake::Leaf],
+            next: &mut usize,
+        ) -> Value {
+            let headers: Vec<Value> = p
+                .headers
+                .iter()
+                .map(|h| json!({"name": h.get_key(), "value": h.get_value()}))
+                .collect();
+            if !p.subparts.is_empty() {
+                let parts: Vec<Value> = p.subparts.iter().map(|s| part(s, leaves, next)).collect();
+                return json!({"mimeType": p.ctype.mimetype, "filename": "", "headers": headers, "body": {"size": 0}, "parts": parts});
+            }
+            let leaf = &leaves[*next];
+            *next += 1;
+            let body = if leaf.file {
+                json!({"attachmentId": format!("att-{}", leaf.index), "size": leaf.bytes.len()})
+            } else {
+                json!({"data": b64url(&leaf.bytes), "size": leaf.bytes.len()})
+            };
+            json!({"mimeType": leaf.mime, "filename": leaf.name, "headers": headers, "body": body})
+        }
+        let parsed = mailparse::parse_mail(&m.raw).unwrap();
+        let leaves = crate::sync::apart::fake::leaves(&m.raw);
+        let mut v = self.metadata(m);
+        v["payload"] = part(&parsed, &leaves, &mut 0);
+        v
     }
 
     pub fn respond(&mut self, r: &Request) -> Answer {
@@ -262,8 +321,10 @@ impl Fake {
                     }
                     if let Some(rest) = line.strip_prefix("GET ") {
                         let path = rest.split_once('?').map_or(rest, |(p, _)| p);
+                        let full = rest.contains("format=full");
                         let mid = path.rsplit('/').next().unwrap();
                         let (status, json) = match self.message(mid) {
+                            Some(m) if full => ("200 OK", self.full(m).to_string()),
                             Some(m) => ("200 OK", self.metadata(m).to_string()),
                             None => ("404 Not Found", json!({"error": {"code": 404}}).to_string()),
                         };
@@ -360,12 +421,33 @@ impl Fake {
                     ok(json!({"id": id, "messages": messages}))
                 }
             }
+            ("GET", p)
+                if p.starts_with(&format!("{base}/messages/")) && p.contains("/attachments/") =>
+            {
+                let (mid, aid) = p[base.len() + 10..].split_once("/attachments/").unwrap();
+                let Some(m) = self.message(mid) else {
+                    return missing();
+                };
+                let Some(leaf) = aid
+                    .strip_prefix("att-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .and_then(|n| crate::sync::apart::fake::leaves(&m.raw).into_iter().nth(n))
+                else {
+                    return missing();
+                };
+                self.attachment_reads += 1;
+                ok(json!({"size": leaf.bytes.len(), "data": b64url(&leaf.bytes)}))
+            }
             ("GET", p) if p.starts_with(&format!("{base}/messages/")) => {
                 let id = &p[base.len() + 10..];
+                if param("format").as_deref() == Some("raw") {
+                    self.raws += 1;
+                }
                 match self.message(id) {
                     Some(m) if param("format").as_deref() == Some("raw") => {
                         ok(json!({"id": id, "raw": b64url(&m.raw)}))
                     }
+                    Some(m) if param("format").as_deref() == Some("full") => ok(self.full(m)),
                     Some(m) => ok(self.metadata(m)),
                     None => missing(),
                 }
@@ -526,5 +608,93 @@ fn batch_answers_are_taken_apart() -> Result<()> {
         (200, &b"{\"id\":\"a\"}"[..])
     );
     assert!(batch_parts("multipart/mixed", body).is_err());
+    Ok(())
+}
+
+#[test]
+fn full_payloads_give_text_and_files_apart() {
+    let data = |s: &str| json!({"data": b64url(s.as_bytes()), "size": s.len()});
+    let payload = json!({
+        "mimeType": "multipart/mixed",
+        "parts": [
+            {"mimeType": "multipart/alternative", "parts": [
+                {"mimeType": "text/plain", "filename": "", "headers": [
+                    {"name": "Content-Type", "value": "text/plain; charset=\"iso-8859-1\""}
+                ], "body": {"data": b64url(b"caf\xe9"), "size": 4}},
+                // Long HTML, kept as an attachment of its own.
+                {"mimeType": "text/html", "filename": "", "body": {"attachmentId": "big", "size": 900}},
+            ]},
+            // A note where an attachment was removed: neither.
+            {"mimeType": "text/x-moz-deleted", "filename": "gone.pdf", "body": data("x")},
+            {"mimeType": "application/pdf", "filename": "a\r\n.pdf",
+             "body": {"attachmentId": "f1", "size": 10}},
+            // An attached message, whatever Gmail shows of its parts.
+            {"mimeType": "message/rfc822", "filename": "fwd.eml",
+             "body": {"attachmentId": "f2", "size": 20},
+             "parts": [{"mimeType": "text/plain", "body": data("inner")}]},
+            // Named text is a file too.
+            {"mimeType": "text/plain", "filename": "notes.txt",
+             "body": {"attachmentId": "f3", "size": 5}},
+        ]
+    });
+    let (parts, external) = full_parts(&payload);
+    assert!(parts.complete);
+    assert_eq!(parts.text.as_deref(), Some("café"));
+    assert_eq!(parts.html, None);
+    assert_eq!(
+        external
+            .iter()
+            .map(|e| (e.html, e.id.as_str()))
+            .collect::<Vec<_>>(),
+        [(true, "big")]
+    );
+    assert_eq!(
+        parts
+            .files
+            .iter()
+            .map(|f| (f.id.as_str(), f.name.as_str(), f.mime.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("f1", "a.pdf", "application/pdf"),
+            ("f2", "fwd.eml", "message/rfc822"),
+            ("f3", "notes.txt", "text/plain"),
+        ]
+    );
+    // A file Gmail gave whole, without an id: read whole instead.
+    let (parts, _) = full_parts(&json!({"mimeType": "multipart/mixed", "parts": [
+        {"mimeType": "text/plain", "body": data("hi")},
+        {"mimeType": "application/pgp-encrypted", "body": data("Version: 1")},
+    ]}));
+    assert!(!parts.complete);
+    // Nested past any message's depth: read whole.
+    let mut deep = json!({"mimeType": "text/plain", "body": data("hi")});
+    for _ in 0..PARTS_DEPTH + 2 {
+        deep = json!({"mimeType": "multipart/mixed", "parts": [deep]});
+    }
+    assert!(!full_parts(&deep).0.complete);
+}
+
+#[test]
+fn text_and_files_are_read_apart() -> Result<()> {
+    let mut fake = Fake::new();
+    let id = fake.add_with_pdf("Report", &["INBOX"], 2_000);
+    let (server, fake) = serve(fake);
+    let s = Session::open(&server.base, "token", native_tls::TlsConnector::new()?)?;
+    let parts = s.parts(&id)?;
+    assert!(parts.complete);
+    assert_eq!(
+        parts.text.as_deref().map(str::trim),
+        Some("The report, café.")
+    );
+    assert_eq!(parts.files.len(), 1);
+    assert_eq!(
+        s.attachment(&id, &parts.files[0].id)?,
+        crate::sync::apart::fake::pdf(2_000)
+    );
+    // Gone ones are left out of a batch, and one alone is NotFound.
+    let read = s.parts_of(&[id.clone(), "gone".into()])?;
+    assert_eq!(read.len(), 1);
+    assert!(super::super::rest::not_found(&s.parts("gone").unwrap_err()));
+    assert_eq!(fake.lock().unwrap().raws, 0);
     Ok(())
 }

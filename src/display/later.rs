@@ -7,7 +7,11 @@ use crate::manage::backend::{ServerResults, Snoozed};
 pub(super) struct ServerSearch {
     pub(super) account: String,
     pub(super) mailbox: Mailbox,
+    /// What was typed; empty for a search kept on the server.
     pub(super) query: String,
+    /// The name of the search kept on the server that was run (FILTERS,
+    /// RFC 5466), rather than what was typed.
+    pub(super) filter: Option<String>,
     pub(super) running: bool,
     pub(super) ids: HashSet<String>,
     pub(super) total: usize,
@@ -122,7 +126,7 @@ impl MailApp {
                     Ok(b.snoozed(&a.id))
                 },
                 move |this, result, cx| {
-                    this.account_result(&account_id, IssueSource::Change, &result);
+                    this.account_result(&account_id, IssueSource::Change, &result, cx);
                     match result {
                         Ok(list) => {
                             this.snoozed.insert(account_id.clone(), list);
@@ -359,12 +363,20 @@ impl MailApp {
             .cloned()
     }
     /// The server search for the current query and mailbox, if one was made.
+    /// A search kept on the server shows while the search bar, where it
+    /// says so, is open.
     pub(super) fn current_server_search(&self, query: &str) -> Option<&ServerSearch> {
         self.server_search.as_ref().filter(|s| {
             s.query == query
+                && (s.filter.is_none() || self.search_open)
                 && Some(&s.account) == self.account.as_ref()
                 && s.mailbox == self.mailbox()
         })
+    }
+    /// The search kept on the server the list shows now, if one.
+    pub(super) fn current_kept_search(&self) -> Option<&ServerSearch> {
+        self.current_server_search("")
+            .filter(|s| s.filter.is_some())
     }
     /// The mailbox a search's `folder:` (or `in:`) names, where the list
     /// shows another: only it holds what is asked for. A standard folder
@@ -408,6 +420,38 @@ impl MailApp {
         self.handle(Action::SearchFor(query), w, cx);
         true
     }
+    /// Whether `m`'s conversation can be searched for on its server
+    /// (Show Whole Conversation): its server keeps conversations, and
+    /// says which `m` is in.
+    pub(super) fn searches_conversation(&self, m: &Mail) -> bool {
+        !m.pending
+            && crate::manage::search::thread_query(m.thread_id()).is_some()
+            && self.accounts.iter().any(|a| {
+                a.id == m.account
+                    && crate::manage::backend::server_thread::asks_server(a, m.thread_id())
+            })
+    }
+    /// Shows message `id`'s whole conversation: its account's All Mail,
+    /// searched for it (`thread:…`) here and on the server, which finds
+    /// what isn't downloaded or listed.
+    pub(super) fn search_conversation(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+            return;
+        };
+        if !self.searches_conversation(m) {
+            return;
+        }
+        let Some(query) = crate::manage::search::thread_query(m.thread_id()) else {
+            return;
+        };
+        let account = m.account.clone();
+        let all = Mailbox::from(Folder::All);
+        if self.account.as_deref() != Some(account.as_str()) || self.mailbox() != all {
+            self.open_mailbox(Some(account), all, w, cx);
+        }
+        self.handle(Action::SearchFor(query), w, cx);
+        self.search_server(cx);
+    }
     /// Searches the whole mailbox on the server for what is typed.
     pub(super) fn search_server(&mut self, cx: &mut Context<Self>) {
         let query = Self::value(&self.search, cx).trim().to_string();
@@ -428,6 +472,7 @@ impl MailApp {
             account: a.id.clone(),
             mailbox: mailbox.clone(),
             query: query.clone(),
+            filter: None,
             running: true,
             ids: HashSet::new(),
             total: 0,
@@ -440,43 +485,150 @@ impl MailApp {
             cx,
             move |b| b.search_server(&a, &mailbox, &asked, SERVER_RESULTS),
             move |this, result: anyhow::Result<ServerResults>, cx| {
-                if generation != this.load_generation {
-                    return;
-                }
-                let Some(search) = this
-                    .server_search
-                    .as_mut()
-                    .filter(|s| s.query == query && s.account == account_id)
-                else {
-                    return;
-                };
-                search.running = false;
-                match result {
-                    Ok(found) => {
-                        search.total = found.total;
-                        search.ids = found.mails.iter().map(|m| m.id.clone()).collect();
-                        let found = this.backend.with_readable_previews(found.mails);
-                        for m in found {
-                            if !this.messages.iter().any(|x| x.id == m.id) {
-                                this.messages.push(m);
-                            }
-                        }
-                        this.list_revision += 1;
-                    }
-                    Err(e) => search.error = Some(format!("{e:#}")),
-                }
-                this.apply_filter(cx);
-                this.scroll_list_to_top();
+                this.server_results(generation, &account_id, &query, None, result, cx);
             },
         );
         self.apply_filter(cx);
         cx.notify();
     }
+    /// Runs the search kept on the server as `name` on the open mailbox
+    /// of `account` (FILTERS, RFC 5466), or for All Mail and Starred its
+    /// folders, shown as a server search is; run again once shown, it's
+    /// put away.
+    pub(super) fn run_kept_search(
+        &mut self,
+        account: String,
+        name: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .server_searchable()
+            .is_some_and(|a| a.id == account && a.imap())
+        {
+            return;
+        }
+        // A virtual folder's or results' list holds other accounts' mail.
+        if self.local_results.is_some() {
+            self.notice(
+                t!("later-searches-on-the-server-look-in-an-accounts-folders"),
+                true,
+                cx,
+            );
+            return;
+        }
+        if let Some(s) = self
+            .current_kept_search()
+            .filter(|s| s.filter.as_deref() == Some(name.as_str()))
+        {
+            if s.running {
+                return;
+            }
+            if s.error.is_none() {
+                self.server_search = None;
+                self.apply_filter(cx);
+                cx.notify();
+                return;
+            }
+        }
+        // Shown in the search bar, which says what is shown; a search
+        // typed there replaces it.
+        if !self.search_open {
+            self.search_open = true;
+            self.search_anim += 1;
+        }
+        if !Self::value(&self.search, cx).is_empty() {
+            Self::set(&self.search, "", w, cx);
+        }
+        self.rerun_kept_search(account, name, cx);
+    }
+    /// Runs the search kept on the server as `name` on the open mailbox
+    /// of `account` (a tab reopened, or `run_kept_search`), the search
+    /// bar open already.
+    pub(super) fn rerun_kept_search(
+        &mut self,
+        account: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(a) = self
+            .server_searchable()
+            .filter(|a| a.id == account && a.imap())
+        else {
+            return;
+        };
+        if self.local_results.is_some() {
+            return;
+        }
+        let mailbox = self.mailbox();
+        self.server_search = Some(ServerSearch {
+            account: a.id.clone(),
+            mailbox: mailbox.clone(),
+            query: String::new(),
+            filter: Some(name.clone()),
+            running: true,
+            ids: HashSet::new(),
+            total: 0,
+            error: None,
+        });
+        let generation = self.load_generation;
+        let asked = name.clone();
+        self.task(
+            cx,
+            move |b| b.run_server_search(&a, &mailbox, &asked, SERVER_RESULTS),
+            move |this, result: anyhow::Result<ServerResults>, cx| {
+                this.server_results(generation, &account, "", Some(&name), result, cx);
+            },
+        );
+        self.apply_filter(cx);
+        self.scroll_list_to_top();
+        cx.notify();
+    }
+    /// Shows what a server search found (or why it couldn't), where the
+    /// list still shows the mailbox it searched.
+    fn server_results(
+        &mut self,
+        generation: u64,
+        account: &str,
+        query: &str,
+        filter: Option<&str>,
+        result: anyhow::Result<ServerResults>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.load_generation {
+            return;
+        }
+        let Some(search) = self
+            .server_search
+            .as_mut()
+            .filter(|s| s.query == query && s.account == account && s.filter.as_deref() == filter)
+        else {
+            return;
+        };
+        search.running = false;
+        match result {
+            Ok(found) => {
+                search.total = found.total;
+                search.ids = found.mails.iter().map(|m| m.id.clone()).collect();
+                let found = self.backend.with_readable_previews(found.mails);
+                let listed: HashSet<&str> = self.messages.iter().map(|m| m.id.as_str()).collect();
+                let new: Vec<Mail> = found
+                    .into_iter()
+                    .filter(|m| !listed.contains(m.id.as_str()))
+                    .collect();
+                self.messages.extend(new);
+                self.list_revision += 1;
+            }
+            Err(e) => search.error = Some(format!("{e:#}")),
+        }
+        self.apply_filter(cx);
+        self.scroll_list_to_top();
+    }
     /// Below the search field: search the server, or what it found.
     pub(super) fn server_search_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let query = Self::value(&self.search, cx).trim().to_string();
         if query.is_empty() {
-            return None;
+            return self.kept_search_bar(cx);
         }
         let a = self.server_searchable()?;
         let c = self.colors();
@@ -559,6 +711,82 @@ impl MailApp {
                     cx,
                 )))
                 .into_any_element(),
+        })
+    }
+    /// In the search bar, while a search kept on the server is shown:
+    /// which, what it found, and the way back to the whole list.
+    fn kept_search_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let s = self.current_kept_search()?;
+        let name = s.filter.clone().unwrap_or_default();
+        let c = self.colors();
+        let line = div()
+            .id("kept-search")
+            .debug_selector(|| "kept-search".into())
+            .pt_2()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .gap_y_1()
+            .text_size(c.ts(12.))
+            .text_color(rgb(c.muted));
+        let text = |t: String| div().flex_1().min_w(px(120.)).child(t);
+        let action = |link: Stateful<Div>| div().ml_auto().flex_shrink_0().child(link);
+        let show_all = action(self.link(
+            "kept-search-clear",
+            t!("later-show-all-mail"),
+            Action::ClearServerSearch,
+            cx,
+        ));
+        Some(if s.running {
+            line.child(spinner(12., c.accent))
+                .child(text(t!(
+                    "later-running-a-search-kept-on-the-server",
+                    name = name,
+                    mailbox_label = self.mailbox_label()
+                )))
+                .child(show_all)
+                .into_any_element()
+        } else if let Some(error) = &s.error {
+            line.child(icon_el("warning", 13., c.danger))
+                .child(div().flex_1().min_w_0().truncate().child(error.clone()))
+                .child(self.link(
+                    "kept-search-retry",
+                    t!("later-try-again"),
+                    Action::ServerExtras(server_extras::ExtraAction::RunKeptSearch(
+                        s.account.clone(),
+                        name,
+                    )),
+                    cx,
+                ))
+                .child(show_all)
+                .into_any_element()
+        } else {
+            let found = if s.total == 0 {
+                t!(
+                    "later-a-search-kept-on-the-server-found-nothing",
+                    name = name
+                )
+            } else if s.total > s.ids.len() {
+                t!(
+                    "later-the-newest-a-search-kept-on-the-server-found",
+                    name = name,
+                    newest = fmt_count(s.ids.len()),
+                    total = fmt_count(s.total),
+                    count = s.total
+                )
+            } else {
+                t!(
+                    "later-what-a-search-kept-on-the-server-found",
+                    name = name,
+                    shown = fmt_count(s.total),
+                    count = s.total
+                )
+            };
+            line.child(icon_el("cloud", 13., c.accent))
+                .child(text(found))
+                .child(show_all)
+                .into_any_element()
         })
     }
 

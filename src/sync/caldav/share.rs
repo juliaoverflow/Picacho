@@ -29,7 +29,7 @@ pub struct Share {
 pub fn shares(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendar: &str,
 ) -> Result<Vec<Share>> {
     let c = client(server, password, tls)?;
@@ -78,7 +78,7 @@ pub fn shares(
 pub fn find_people(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     text: &str,
 ) -> Result<Vec<dav::FoundPrincipal>> {
     ensure!(
@@ -97,7 +97,7 @@ pub fn find_people(
 pub fn share(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendar: &str,
     principal: &str,
     access: Option<dav::Access>,
@@ -115,7 +115,7 @@ pub fn share(
 pub fn availability(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<Vec<ical::Availability>> {
     let c = client(server, password, tls)?;
     let inbox = c.inbox(&server.url)?;
@@ -130,7 +130,7 @@ pub fn availability(
 pub fn set_availability(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     list: &[ical::Availability],
 ) -> Result<()> {
     let c = client(server, password, tls)?;
@@ -191,7 +191,7 @@ mod tests {
             user: "ana".into(),
             ..Default::default()
         };
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let week = ical::working_hours(
             "Europe/Berlin",
             &["MO", "FR"],
@@ -232,7 +232,7 @@ mod tests {
         let list = shares(
             &srv,
             "secret",
-            native_tls::TlsConnector::new()?,
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
             &format!("http://127.0.0.1:{port}/cal/ana/home/"),
         )?;
         assert_eq!(list.len(), 2, "{list:?}");

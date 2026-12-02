@@ -83,7 +83,7 @@ KCM.SimpleKCM {
             }
             execSource.connectSource(
                 "f=" + shellQuote(snapshotPath()) + "; [ -r \"$f\" ] || f=" + shellQuote(flatpakSnapshotPath()) + "; "
-                + "cat \"$f\" 2>/dev/null || picacho --widget-json 2>/dev/null"
+                + "head -c 8388608 \"$f\" 2>/dev/null || picacho --widget-json 2>/dev/null"
             );
         } catch (e) {}
     }

@@ -1,5 +1,6 @@
 //! GPUI input, clipping and strip caching for an HTML document whose work
 //! happens on its own thread (see `worker.rs`).
+use super::accessible::{self, AccessibleTree, Kind, Rect};
 use super::document::{Scroller, Tone, page_color};
 use super::worker::{self, Command, Output, Update, band_height};
 use crate::manage::model::InlineParts;
@@ -7,7 +8,7 @@ use blitz_traits::events::*;
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use gpui::{prelude::*, *};
 use gpui_component::Sizable as _;
-use std::{collections::HashMap, sync::Arc, sync::mpsc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, sync::mpsc};
 
 struct Tile {
     revision: u64,
@@ -122,8 +123,11 @@ pub struct HtmlView {
     /// The person's text zoom for emails (1: their own size).
     text_zoom: f32,
     /// What screen readers are given of the email (its painted strips say
-    /// nothing): its text, and its links (text, address).
-    accessible: Option<(SharedString, Vec<(String, String)>)>,
+    /// nothing), shared with the frame's accessibility tree and actions.
+    a11y: Rc<RefCell<A11yShared>>,
+    /// Whether the worker was asked for the email's structure (a screen
+    /// reader listens).
+    a11y_requested: bool,
     /// An element to bring into view once the document is laid out.
     pending_reveal: Option<String>,
 }
@@ -186,7 +190,8 @@ impl HtmlView {
             pressed_at: None,
             hovered: None,
             text_zoom: 1.,
-            accessible: None,
+            a11y: Default::default(),
+            a11y_requested: false,
             pending_reveal: None,
         }
     }
@@ -248,6 +253,9 @@ impl HtmlView {
         self.laid_out = false;
         self.selection = None;
         self.cursor = CursorStyle::Arrow;
+        // The next document is asked for its structure anew.
+        self.a11y_requested = false;
+        self.a11y.borrow_mut().set_tree(None, self.generation);
         self.hover(None, cx);
         if had_document {
             cx.notify();
@@ -287,7 +295,6 @@ impl HtmlView {
         let tone = Tone::for_email(html, dark);
         self.dark = dark;
         self.clear(cx);
-        self.accessible = None;
         self.source = source.clone();
         self.inline = inline.clone();
         self.blocked = blocked;
@@ -418,9 +425,14 @@ impl HtmlView {
             }
             Output::Hover(link) => self.hover(link, cx),
             Output::Open(url) => cx.emit(HtmlLink::Opened(url)),
-            Output::Accessible { text, links } => {
-                self.accessible = Some((text.into(), links));
+            Output::Accessible(tree) => {
+                self.a11y.borrow_mut().set_tree(Some(tree), self.generation);
                 cx.notify();
+            }
+            Output::AccessibleBounds(bounds) => {
+                if self.a11y.borrow_mut().set_bounds(bounds) {
+                    cx.notify();
+                }
             }
             Output::Failed => {
                 self.failed = true;
@@ -543,6 +555,7 @@ impl HtmlView {
     ) -> Vec<(Bounds<Pixels>, Arc<RenderImage>)> {
         self.release(window);
         self.bounds = bounds;
+        self.a11y.borrow_mut().place(bounds, window.scale_factor());
         if self.worker.is_none() {
             return Vec::new();
         }
@@ -678,62 +691,216 @@ impl HtmlView {
     }
 }
 
-/// The most links a screen reader is offered of one email: a newsletter's
-/// footer can hold hundreds, each a node in every frame's tree.
-const MAX_ACCESSIBLE_LINKS: usize = 200;
-
-/// The email's text for screen readers (see `EmailDocument::accessible_text`,
-/// a line a block) as its paragraphs: its non-blank lines.
-pub(super) fn accessible_paragraphs(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().map(str::trim).filter(|line| !line.is_empty())
+/// The email's accessibility tree (see `accessible.rs`), shared by the
+/// view, its element's synthetic children and its painting (its actions).
+#[derive(Default)]
+struct A11yShared {
+    tree: Option<AccessibleTree>,
+    /// Counts the changes of `tree`, so cached nodes and actions registered
+    /// for an older one are known.
+    version: u64,
+    /// The view's document, part of the nodes' ids.
+    generation: u64,
+    /// Where the email is in the window, and the window's scale.
+    bounds: Bounds<Pixels>,
+    scale: f32,
+    built: Option<Built>,
+    /// The nodes given this frame, for their actions: (id, node index).
+    given: Vec<(gpui::accesskit::NodeId, usize)>,
 }
 
-/// The email's paragraphs for screen readers, one text node each, so a
-/// reader moves through the email a paragraph at a time. Drawn nowhere.
-fn accessible_text(text: SharedString) -> impl IntoElement {
-    div()
-        .id("html-email-text")
-        .absolute()
-        .size_0()
-        .overflow_hidden()
-        .role(gpui::accesskit::Role::Group)
-        .a11y_synthetic_children(move |builder| {
-            for (i, paragraph) in accessible_paragraphs(&text).enumerate() {
-                let mut node = gpui::accesskit::Node::new(gpui::accesskit::Role::Label);
-                node.set_value(paragraph);
-                builder.push_child(builder.synthetic_node_id(i), node);
+/// AccessKit nodes made from a tree, kept while it and the scale last.
+struct Built {
+    version: u64,
+    scale: u32,
+    /// One id made by the element's builder: the element's id is in all of
+    /// them, so a different one means they are all different.
+    base: gpui::accesskit::NodeId,
+    ids: Vec<gpui::accesskit::NodeId>,
+    nodes: Vec<gpui::accesskit::Node>,
+    /// Said at the end of an email cut short.
+    cut: Option<(gpui::accesskit::NodeId, gpui::accesskit::Node)>,
+}
+
+impl A11yShared {
+    fn set_tree(&mut self, tree: Option<AccessibleTree>, generation: u64) {
+        if tree.is_none() && self.tree.is_none() && self.generation == generation {
+            return;
+        }
+        self.tree = tree;
+        self.generation = generation;
+        self.version += 1;
+        self.built = None;
+        self.given.clear();
+    }
+    /// The new boxes of the tree's nodes; whether any changed.
+    fn set_bounds(&mut self, bounds: Vec<Rect>) -> bool {
+        let changed = self.tree.as_mut().is_some_and(|t| t.set_bounds(bounds));
+        if changed {
+            self.version += 1;
+            self.built = None;
+        }
+        changed
+    }
+    fn place(&mut self, bounds: Bounds<Pixels>, scale: f32) {
+        self.bounds = bounds;
+        self.scale = scale;
+    }
+    /// Gives the frame's accessibility tree the email's nodes, under the
+    /// view's own, which is moved to where the email is: the nodes' boxes
+    /// are from the email's top left, so scrolling changes only that.
+    fn emit(&mut self, builder: &mut gpui::A11ySubtreeBuilder) {
+        use gpui::accesskit;
+        self.given.clear();
+        let Some(tree) = &self.tree else {
+            return;
+        };
+        let key = |i: usize| ("html-email-node", self.generation, i);
+        let base = builder.synthetic_node_id(key(usize::MAX));
+        let scale = self.scale.max(f32::MIN_POSITIVE);
+        let fresh = self.built.as_ref().is_some_and(|b| {
+            b.version == self.version && b.scale == scale.to_bits() && b.base == base
+        });
+        if !fresh {
+            let ids = (0..tree.nodes.len())
+                .map(|i| builder.synthetic_node_id(key(i)))
+                .collect();
+            let nodes = tree
+                .nodes
+                .iter()
+                .map(|n| accessible::accesskit_node(n, scale))
+                .collect();
+            let cut = tree.truncated.then(|| {
+                let mut node = accesskit::Node::new(accesskit::Role::Label);
+                node.set_value(t!("html-view-message-cut-short").to_string());
+                (
+                    builder.synthetic_node_id(("html-email-cut", self.generation)),
+                    node,
+                )
+            });
+            self.built = Some(Built {
+                version: self.version,
+                scale: scale.to_bits(),
+                base,
+                ids,
+                nodes,
+                cut,
+            });
+        }
+        let Some(built) = &self.built else { return };
+        // A node whose parent could not be given is left out with it.
+        let mut given = vec![false; built.nodes.len()];
+        for (i, node) in tree.nodes.iter().enumerate() {
+            let (id, made) = (built.ids[i], built.nodes[i].clone());
+            given[i] = match node.parent {
+                None => builder.push_child(id, made),
+                Some(p) if given.get(p) == Some(&true) => {
+                    builder.push_child_of(built.ids[p], id, made)
+                }
+                Some(_) => false,
+            };
+            if given[i] {
+                self.given.push((id, i));
             }
-        })
+        }
+        if let Some((id, node)) = &built.cut {
+            builder.push_child(*id, node.clone());
+        }
+        let (origin, size) = (self.bounds.origin, self.bounds.size);
+        let s = f64::from(scale);
+        let parent = builder.parent_node();
+        parent.set_transform(accesskit::Affine::translate((
+            f64::from(f32::from(origin.x)) * s,
+            f64::from(f32::from(origin.y)) * s,
+        )));
+        parent.set_bounds(accesskit::Rect::new(
+            0.,
+            0.,
+            f64::from(f32::from(size.width)) * s,
+            f64::from(f32::from(size.height)) * s,
+        ));
+    }
 }
 
-/// The email's links for screen readers (text, address), which open when
-/// activated. Drawn nowhere.
-fn accessible_links(
-    links: Vec<(String, String)>,
-    opener: WeakEntity<HtmlView>,
-) -> impl IntoElement {
-    let links = links.into_iter().take(MAX_ACCESSIBLE_LINKS).enumerate();
-    div()
-        .id("html-email-links")
-        .absolute()
-        .size_0()
-        .overflow_hidden()
-        .role(gpui::accesskit::Role::List)
-        .aria_label(t!("html-view-links-in-this-message"))
-        .children(links.map(move |(i, (label, href))| {
-            let opener = opener.clone();
-            // AccessKit's Click, handled here: GPUI's own presses the middle
-            // of the node's bounds, which for this undrawn node is the
-            // email's top left, not the link.
-            div()
-                .id(("html-email-link", i))
-                .role(gpui::accesskit::Role::Link)
-                .aria_label(label)
-                .aria_description(href.clone())
-                .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
-                    let _ = opener.update(cx, |_, cx| cx.emit(HtmlLink::Opened(href.clone())));
-                })
-        }))
+/// Lets assistive technology act on the email's nodes given this frame:
+/// scroll one into view, or open a link.
+fn listen_for_assistive_actions(
+    a11y: &Rc<RefCell<A11yShared>>,
+    view: &WeakEntity<HtmlView>,
+    window: &mut Window,
+) {
+    use gpui::accesskit::Action;
+    let (given, version, links) = {
+        let mut shared = a11y.borrow_mut();
+        let given = std::mem::take(&mut shared.given);
+        let links: Vec<bool> = match &shared.tree {
+            Some(tree) => given
+                .iter()
+                .map(|&(_, i)| matches!(tree.nodes[i].kind, Kind::Link(_)))
+                .collect(),
+            None => return,
+        };
+        (given, shared.version, links)
+    };
+    for ((id, index), link) in given.into_iter().zip(links) {
+        let target = view.clone();
+        window.on_a11y_action(id, Action::ScrollIntoView, move |_, _, cx| {
+            let _ = target.update(cx, |this, cx| this.reveal_accessible(index, version, cx));
+        });
+        if link {
+            // GPUI's own Click presses the middle of an element's bounds;
+            // these nodes have none of their own.
+            let target = view.clone();
+            window.on_a11y_action(id, Action::Click, move |_, _, cx| {
+                let _ = target.update(cx, |this, cx| this.open_accessible(index, version, cx));
+            });
+        }
+    }
+}
+
+impl HtmlView {
+    /// Brings node `index` of the tree at `version` into view, as a screen
+    /// reader moving to it asks.
+    fn reveal_accessible(&mut self, index: usize, version: u64, cx: &mut Context<Self>) {
+        let bounds = {
+            let shared = self.a11y.borrow();
+            if shared.version != version {
+                return;
+            }
+            match shared.tree.as_ref().and_then(|t| t.nodes.get(index)) {
+                Some(node) => node.bounds,
+                None => return,
+            }
+        };
+        cx.emit(HtmlReveal {
+            top: self.bounds.top() + px(bounds.y),
+            bottom: self.bounds.top() + px(bounds.y + bounds.height),
+            start: false,
+        });
+    }
+    /// Opens link `index` of the tree at `version`, as a click on it would:
+    /// a `#` link scrolls to its target, any other is for the view's owner
+    /// to open (with its warnings).
+    fn open_accessible(&mut self, index: usize, version: u64, cx: &mut Context<Self>) {
+        let href = {
+            let shared = self.a11y.borrow();
+            if shared.version != version {
+                return;
+            }
+            match shared.tree.as_ref().and_then(|t| t.nodes.get(index)) {
+                Some(accessible::AccessibleNode {
+                    kind: Kind::Link(href),
+                    ..
+                }) => href.clone(),
+                _ => return,
+            }
+        };
+        match href.trim().strip_prefix('#') {
+            Some(fragment) if !fragment.is_empty() => self.reveal_element(fragment.to_owned()),
+            Some(_) => {}
+            None => cx.emit(HtmlLink::Opened(href)),
+        }
+    }
 }
 
 /// GPUI's modifier keys as Blitz's.
@@ -760,7 +927,7 @@ pub fn thumbnail(view: Entity<HtmlView>) -> impl IntoElement {
 }
 
 impl Render for HtmlView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.failed {
             return div()
                 .id("html-email")
@@ -772,8 +939,20 @@ impl Render for HtmlView {
                 .child(t!("html-view-this-emails-formatting-couldnt-be-shown"))
                 .into_any_element();
         }
+        // The email's structure is built only while a screen reader listens.
+        let listening = window.is_a11y_active();
+        if self.worker.is_some() && listening != self.a11y_requested {
+            self.a11y_requested = listening;
+            self.send(Command::Accessible(listening));
+            if !listening {
+                self.a11y.borrow_mut().set_tree(None, self.generation);
+            }
+        }
         let view = cx.entity();
         let pressed = view.clone();
+        let opener = view.downgrade();
+        let a11y = self.a11y.clone();
+        let has_tree = a11y.borrow().tree.is_some();
         let loading = self.is_loading();
         div()
             .id("html-email")
@@ -886,16 +1065,15 @@ impl Render for HtmlView {
                     cx.stop_propagation();
                 }
             }))
-            // For screen readers: the email as a document of its paragraphs,
-            // then its links, which open when activated (WCAG 1.1.1, 1.3.1,
-            // 2.1.1). Both are drawn nowhere: the painted strips are what
-            // sighted readers see.
+            // For screen readers: the email as a document of its headings,
+            // paragraphs, lists and tables, its links where they are in its
+            // text, opening when activated, each where it is painted (WCAG
+            // 1.1.1, 1.3.1, 2.1.1; see `accessible.rs`).
             .role(gpui::accesskit::Role::Document)
             .aria_label(t!("html-view-message"))
-            .when_some(self.accessible.clone(), |d, (text, links)| {
-                let opener = cx.entity().downgrade();
-                d.child(accessible_text(text))
-                    .child(accessible_links(links, opener))
+            .when(has_tree, |d| {
+                let a11y = a11y.clone();
+                d.a11y_synthetic_children(move |builder| a11y.borrow_mut().emit(builder))
             })
             .child(
                 canvas(
@@ -904,6 +1082,9 @@ impl Render for HtmlView {
                         for (bounds, image) in tiles {
                             let _ =
                                 w.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                        }
+                        if w.is_a11y_active() {
+                            listen_for_assistive_actions(&a11y, &opener, w);
                         }
                         let visible = bounds.intersect(&w.content_mask().bounds);
                         let pressed = pressed.clone();

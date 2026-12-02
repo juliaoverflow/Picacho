@@ -22,8 +22,8 @@ PlasmoidItem {
     property bool calendarConnected: false
     property color accentColor: Kirigami.Theme.highlightColor
     property var execSource: null
-    // The snapshot file's time and size when last read: unchanged, it
-    // isn't read (nor parsed) again.
+    // The snapshot file's modification time (to the nanosecond) and size
+    // when last read: unchanged, it isn't read (nor parsed) again.
     property string snapshotStamp: ""
 
     preferredRepresentation: Plasmoid.formFactor === 2 || Plasmoid.formFactor === 3
@@ -129,8 +129,8 @@ PlasmoidItem {
                 // nothing has been shown yet: it was started every few
                 // seconds, under Flatpak always.
                 "f=" + shellQuote(snapshotPath()) + "; [ -r \"$f\" ] || f=" + shellQuote(flatpakSnapshotPath()) + "; "
-                + "if [ -r \"$f\" ]; then s=$(stat -c %Y.%s \"$f\" 2>/dev/null); echo \"$s\"; "
-                + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || cat \"$f\" 2>/dev/null; "
+                + "if [ -r \"$f\" ]; then s=$(stat -c '%y %s' \"$f\" 2>/dev/null); echo \"$s\"; "
+                + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || head -c 8388608 \"$f\" 2>/dev/null; "
                 + (root.snapshot ? "" : "else echo; picacho --widget-json 2>/dev/null; ")
                 + "fi"
             );

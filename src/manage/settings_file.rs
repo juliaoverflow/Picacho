@@ -36,6 +36,11 @@ pub(crate) const SETTINGS: &[&str] = &[
     "tray_icon",
     "start_in_background",
     "background",
+    // The unread count on the app icon (`display::badge`).
+    "app_badge",
+    // Instant notifications on iPhones and iPads (`apns_push`), and on
+    // Linux through the desktop's UnifiedPush distributor (`unified_push`).
+    "instant_notifications",
     "system_search",
     "proxy_blocks_local_network",
     "local_ai",
@@ -44,6 +49,18 @@ pub(crate) const SETTINGS: &[&str] = &[
     "local_ai_parcel",
     "local_ai_replies",
     "local_ai_when",
+    // Reading pictures and scans with Tesseract for the index (`manage::ocr`).
+    "attachment_ocr",
+    // Summaries, a Local AI feature (`manage::summarize`).
+    "summarize",
+    "summarize_local_first",
+    "summarize_arrivals",
+    "summarize_digest",
+    "summarize_digest_time",
+    // Names inboxes by account id only: one removed (or gone with Start
+    // Over) is passed over (`summarize::digest::due`).
+    "summarize_digest_schedule",
+    "summarize_digest_options",
     "print_options",
 ];
 

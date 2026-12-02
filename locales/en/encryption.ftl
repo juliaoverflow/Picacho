@@ -239,3 +239,17 @@ encryption-no-key-with-that-fingerprint-was = No key with that fingerprint was f
 encryption-the-key-found-couldnt-be-read = The key found couldn't be read.
 
 encryption-you-already-have-a-key-for-2 = You already have a key for { $email } that you imported yourself.
+
+encryption-from-autocrypt = From Autocrypt
+
+encryption-reset-autocrypt = Reset Autocrypt
+
+encryption-reset-autocrypt-for = Reset Autocrypt for someone
+
+encryption-reset-autocrypt-caption = Forgets what their mail’s Autocrypt headers told Picacho: whether they prefer encrypted mail, and a key only Autocrypt gave. Keys you imported, found on their domain or a keyserver, or checked stay. Their next message starts afresh.
+
+encryption-enter-an-email-address-to-reset = Enter the email address whose Autocrypt state to reset.
+
+encryption-autocrypt-reset = Autocrypt reset for { $email }
+
+encryption-autocrypt-nothing-to-reset = Autocrypt had learned nothing of { $email }

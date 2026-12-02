@@ -4,7 +4,9 @@
 //! history; tasks by list and by tag; a priority, tags, notes and subtasks;
 //! and tasks made from email ("Add to Tasks" on a message or the text
 //! chosen in it), which open that email again. Task services that aren't
-//! calendars (Microsoft To Do, Google Tasks) are added here too.
+//! calendars (Microsoft To Do, Google Tasks, an Exchange account's tasks)
+//! are added here too; their lists are made, renamed and deleted here, and
+//! Exchange's tasks can repeat.
 //!
 //! What tasks are and where they're kept is the backend's
 //! (`manage::backend::calendar::tasks`).
@@ -105,6 +107,27 @@ pub(super) enum TaskAction {
     RemoveSource(String),
     /// Shows the task services in place of the tasks, or hides them.
     Services(bool),
+    /// How the edited task repeats (an RRULE; empty: it doesn't).
+    Repeat(String),
+    /// Starts naming a new list.
+    NewList,
+    /// The source a new list goes to (its id).
+    ListSource(String),
+    /// Starts renaming a list (its href).
+    RenameList(String),
+    /// Makes or renames the list being named.
+    SaveList,
+    CancelList,
+    /// Deletes a list (its href) with its tasks.
+    DeleteList(String),
+}
+
+/// A list being named: a new one in a source (its id), or one (its href)
+/// being renamed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ListNaming {
+    New(String),
+    Rename(String),
 }
 
 /// The task editor: a new task, or the one being changed.
@@ -122,13 +145,20 @@ pub(super) struct TasksView {
     pub(super) quick_due: Entity<InputState>,
     pub(super) title: Entity<InputState>,
     pub(super) due: Entity<InputState>,
-    pub(super) notes: Entity<InputState>,
+    pub(super) notes: Entity<TextareaState>,
     pub(super) tags: super::multi_input::MultiInput,
     pub(super) editing: Option<Editing>,
     pub(super) priority: u8,
     pub(super) target: String,
     pub(super) parent: String,
     pub(super) url: String,
+    /// How the edited task repeats, and how it did when opened (a rule
+    /// changed only when chosen).
+    pub(super) repeat: String,
+    pub(super) repeat_before: String,
+    /// The list being named, and its name as typed.
+    pub(super) naming: Option<ListNaming>,
+    pub(super) list_name: Entity<InputState>,
     pub(super) busy: bool,
     pub(super) error: Option<String>,
     /// The task services shown in place of the tasks.
@@ -148,7 +178,7 @@ impl TasksView {
             quick_due: input(t!("tasks-due-placeholder"), false, window, cx),
             title: input(t!("tasks-title"), false, window, cx),
             due: input(t!("tasks-due-placeholder"), false, window, cx),
-            notes: input(t!("tasks-notes"), false, window, cx),
+            notes: super::notes_field::notes_area(t!("tasks-notes"), window, cx),
             tags: super::multi_input::MultiInput::new(
                 t!("multi-input-tag-placeholder"),
                 window,
@@ -159,6 +189,10 @@ impl TasksView {
             target: String::new(),
             parent: String::new(),
             url: String::new(),
+            repeat: String::new(),
+            repeat_before: String::new(),
+            naming: None,
+            list_name: input(t!("tasks-list-name"), false, window, cx),
             busy: false,
             error: None,
             services: false,
@@ -242,8 +276,8 @@ impl MailApp {
             .map(|(t, all_day, _)| (t, all_day))
     }
 
-    fn set_input(
-        input: &Entity<InputState>,
+    fn set_input<M: InputModeKind>(
+        input: &Entity<gpui_base::input::InputBaseState<M>>,
         text: impl Into<SharedString>,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -298,6 +332,7 @@ impl MailApp {
                     all_day,
                     list: self.tasks.list.clone().unwrap_or_default(),
                     tags: self.tasks.tag.iter().cloned().collect(),
+                    repeat: None,
                     ..Default::default()
                 };
                 self.tasks_run(cx, move |b| {
@@ -306,14 +341,17 @@ impl MailApp {
                 });
             }
             TaskAction::New(parent) => {
-                for input in [&self.tasks.title, &self.tasks.due, &self.tasks.notes] {
+                for input in [&self.tasks.title, &self.tasks.due] {
                     Self::set_input(input, "", w, cx);
                 }
+                Self::set_input(&self.tasks.notes, "", w, cx);
                 // In the tag shown, if one is.
                 let tag = self.tasks.tag.clone();
                 self.tasks.tags.set_values(tag, w, cx);
                 self.tasks.priority = 0;
                 self.tasks.url.clear();
+                self.tasks.repeat.clear();
+                self.tasks.repeat_before.clear();
                 // A subtask goes in its parent's list.
                 let parent_list = parent
                     .as_ref()
@@ -360,10 +398,89 @@ impl MailApp {
                 self.tasks.target = t.calendar.clone();
                 self.tasks.parent = t.event.parent.clone();
                 self.tasks.url = t.event.url.clone();
+                self.tasks.repeat = t.event.recurrence.clone();
+                self.tasks.repeat_before = t.event.recurrence.clone();
                 self.tasks.error = None;
                 self.tasks.editing = Some(Editing::Task(uid));
             }
             TaskAction::Priority(p) => self.tasks.priority = p,
+            TaskAction::Repeat(rule) => self.tasks.repeat = rule,
+            TaskAction::NewList => {
+                let sources = self.backend.task_list_sources();
+                // In the source of the list shown, else the first.
+                let shown = self
+                    .tasks
+                    .list
+                    .as_ref()
+                    .and_then(|l| self.backend.task_list_source(l));
+                let Some(source) = shown
+                    .filter(|s| sources.contains(s))
+                    .or_else(|| sources.first().cloned())
+                else {
+                    self.tasks.error =
+                        Some(t!("manage-tasks-this-account-cant-make-task-lists").into());
+                    cx.notify();
+                    return;
+                };
+                Self::set_input(&self.tasks.list_name, "", w, cx);
+                self.tasks.error = None;
+                self.tasks.naming = Some(ListNaming::New(source));
+            }
+            TaskAction::ListSource(id) => {
+                if matches!(self.tasks.naming, Some(ListNaming::New(_))) {
+                    self.tasks.naming = Some(ListNaming::New(id));
+                }
+            }
+            TaskAction::RenameList(href) => {
+                let name = self
+                    .backend
+                    .task_lists()
+                    .into_iter()
+                    .find(|l| l.href == href)
+                    .map(|l| l.name)
+                    .unwrap_or_default();
+                Self::set_input(&self.tasks.list_name, name, w, cx);
+                self.tasks.error = None;
+                self.tasks.naming = Some(ListNaming::Rename(href));
+            }
+            TaskAction::CancelList => {
+                self.tasks.naming = None;
+                self.tasks.error = None;
+            }
+            TaskAction::SaveList => {
+                let Some(naming) = self.tasks.naming.clone() else {
+                    return;
+                };
+                let name = self.tasks.list_name.read(cx).value().trim().to_owned();
+                if name.is_empty() {
+                    self.tasks.error = Some(t!("manage-tasks-give-the-list-a-name").into());
+                    cx.notify();
+                    return;
+                }
+                self.tasks.naming = None;
+                self.tasks_run(cx, move |b| match naming {
+                    ListNaming::New(source) => {
+                        let made = b.create_task_list(&source, &name)?;
+                        Ok(t!("tasks-list-made", name = made.name))
+                    }
+                    ListNaming::Rename(href) => {
+                        b.rename_task_list(&href, &name)?;
+                        Ok(t!("tasks-list-renamed", name = name))
+                    }
+                });
+            }
+            TaskAction::DeleteList(href) => {
+                if self.tasks.list.as_ref() == Some(&href) {
+                    self.tasks.list = None;
+                }
+                if self.tasks.naming == Some(ListNaming::Rename(href.clone())) {
+                    self.tasks.naming = None;
+                }
+                self.tasks_run(cx, move |b| {
+                    b.delete_task_list(&href)
+                        .map(|()| t!("tasks-list-deleted").into())
+                });
+            }
             TaskAction::TargetList(href) => self.tasks.target = href,
             TaskAction::Cancel => {
                 self.tasks.editing = None;
@@ -373,6 +490,11 @@ impl MailApp {
                 let Some(editing) = self.tasks.editing.clone() else {
                     return;
                 };
+                // Another job running (saved twice by Ctrl+Enter, say):
+                // `tasks_run` would drop this one with the editor closed.
+                if self.tasks.busy {
+                    return;
+                }
                 let summary = self.tasks.title.read(cx).value().trim().to_owned();
                 if summary.is_empty() {
                     self.tasks.error = Some(t!("manage-calendar-give-the-task-a-name").into());
@@ -396,9 +518,14 @@ impl MailApp {
                     cx.notify();
                     return;
                 };
+                let Some(notes) = Self::notes_value(&self.tasks.notes, cx) else {
+                    self.tasks.error = Some(t!("calendar-notes-too-long").into());
+                    cx.notify();
+                    return;
+                };
                 let draft = TaskDraft {
                     summary,
-                    notes: self.tasks.notes.read(cx).value().to_string(),
+                    notes,
                     due,
                     all_day,
                     priority: self.tasks.priority,
@@ -406,6 +533,9 @@ impl MailApp {
                     parent: self.tasks.parent.clone(),
                     url: self.tasks.url.clone(),
                     list: self.tasks.target.clone(),
+                    // Only a rule chosen here is written.
+                    repeat: (self.tasks.repeat != self.tasks.repeat_before)
+                        .then(|| self.tasks.repeat.clone()),
                 };
                 self.tasks.editing = None;
                 self.tasks_run(cx, move |b| {
@@ -720,6 +850,122 @@ impl MailApp {
                     cx,
                 )
             });
+        // Lists are made where a service keeps lists of its own; the one
+        // shown renamed or deleted where it's not the service's own.
+        let list_sources = self.backend.task_list_sources();
+        let makes_lists = !list_sources.is_empty() && !nowhere;
+        let changeable = self
+            .tasks
+            .list
+            .clone()
+            .filter(|l| self.backend.task_list_changeable(l));
+        let mut list_tools: Vec<Stateful<Div>> = default_link.take().into_iter().collect();
+        if let Some(href) = &changeable {
+            let name = shown_lists
+                .iter()
+                .find(|(h, _)| h == href)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_default();
+            list_tools.push(self.link(
+                "tasks-rename-list",
+                t!("tasks-rename-list"),
+                act(TaskAction::RenameList(href.clone())),
+                cx,
+            ));
+            list_tools.push(
+                self.link(
+                    "tasks-delete-list",
+                    t!("tasks-delete-list"),
+                    Self::ask(
+                        t!("tasks-delete-list-title"),
+                        t!("tasks-delete-list-body", name = Self::named(&name)),
+                        t!("calendar-delete"),
+                        act(TaskAction::DeleteList(href.clone())),
+                    ),
+                    cx,
+                )
+                .text_color(rgb(c.danger)),
+            );
+        }
+        // The list being named: its name, and for a new one where it goes.
+        let naming = self.tasks.naming.clone().map(|naming| {
+            let title = match &naming {
+                ListNaming::New(_) => t!("tasks-new-list"),
+                ListNaming::Rename(_) => t!("tasks-rename-list"),
+            };
+            // Each source's name only while one is chosen (it reads the
+            // accounts).
+            let sources = match &naming {
+                ListNaming::New(chosen) if list_sources.len() > 1 => Some(
+                    self.segmented(
+                        "tasks-list-source",
+                        list_sources
+                            .iter()
+                            .map(|id| {
+                                (
+                                    self.backend.calendar_source_label(id),
+                                    act(TaskAction::ListSource(id.clone())),
+                                    id == chosen,
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                ),
+                _ => None,
+            };
+            div()
+                .id("tasks-list-naming")
+                .debug_selector(|| "tasks-list-naming".into())
+                .role(Role::Group)
+                .aria_label(title)
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .rounded(px(radius_lg()))
+                .border_1()
+                .border_color(rgb(c.border))
+                .bg(rgb(c.raised))
+                .child(
+                    div()
+                        .text_size(c.ts(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .children(sources)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("tasks-list-name")
+                                .debug_selector(|| "tasks-list-name".into())
+                                .flex_1()
+                                .min_w(px(200.))
+                                .child(field(Input::new(&self.tasks.list_name), c, busy)),
+                        )
+                        .child(self.button(
+                            "tasks-list-cancel",
+                            t!("calendar-cancel"),
+                            "",
+                            act(TaskAction::CancelList),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            "tasks-list-save",
+                            t!("calendar-save"),
+                            "check",
+                            act(TaskAction::SaveList),
+                            true,
+                            cx,
+                        )),
+                )
+        });
 
         // The page's title: what's shown, and within which list and tag.
         let title = if services && !nowhere {
@@ -957,17 +1203,21 @@ impl MailApp {
                     ));
                 }
             }
-            let chips = chips.children(default_link.take());
-            above = Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(filters)
-                    .when(shown_lists.len() > 1 || !tags.is_empty(), |d| {
-                        d.child(chips)
-                    }),
-            );
+            if makes_lists {
+                chips = chips.child(chip(
+                    "tasks-new-list".into(),
+                    format!("+ {}", t!("tasks-new-list")),
+                    matches!(self.tasks.naming, Some(ListNaming::New(_))),
+                    TaskAction::NewList,
+                ));
+            }
+            let tools = std::mem::take(&mut list_tools);
+            let has_tools = !tools.is_empty();
+            let chips = chips.children(tools);
+            above = Some(div().flex().flex_col().gap_3().child(filters).when(
+                shown_lists.len() > 1 || !tags.is_empty() || makes_lists || has_tools,
+                |d| d.child(chips),
+            ));
         }
 
         let mut main = div()
@@ -978,6 +1228,7 @@ impl MailApp {
             .gap_5()
             .child(header)
             .children(above)
+            .children(naming)
             // An editor shows what went wrong saving itself.
             .children(
                 self.tasks
@@ -1105,7 +1356,7 @@ impl MailApp {
             .flex_col()
             .gap_5()
             .child(shown);
-        if shown_lists.len() > 1 {
+        if shown_lists.len() > 1 || makes_lists {
             let mut group = div()
                 .flex()
                 .flex_col()
@@ -1132,7 +1383,32 @@ impl MailApp {
                     TaskAction::List(Some(href.clone())),
                 ));
             }
-            side = side.child(group.children(default_link.take().map(|l| l.px_2().pt_1())));
+            if makes_lists {
+                group = group.child(item(
+                    "tasks-new-list".into(),
+                    "plus",
+                    t!("tasks-new-list").into(),
+                    None,
+                    matches!(self.tasks.naming, Some(ListNaming::New(_))),
+                    false,
+                    TaskAction::NewList,
+                ));
+            }
+            side = side.child(
+                group.children(
+                    std::mem::take(&mut list_tools)
+                        .into_iter()
+                        .map(|l| l.px_2().pt_1()),
+                ),
+            );
+        } else if !list_tools.is_empty() {
+            side = side.child(
+                div().flex().flex_col().gap(px(2.)).children(
+                    std::mem::take(&mut list_tools)
+                        .into_iter()
+                        .map(|l| l.px_2().pt_1()),
+                ),
+            );
         }
         if !tags.is_empty() {
             let mut group = div()
@@ -1389,6 +1665,15 @@ impl MailApp {
                     .child(priority_label(e.priority))
                     .into_any_element(),
             );
+        }
+        if !e.recurrence.is_empty() {
+            details.push(meta(
+                Some("refresh"),
+                crate::sync::ical::Rule::parse(&e.recurrence)
+                    .map(|r| r.describe())
+                    .unwrap_or_else(|| t!("tasks-repeats").to_owned()),
+                c.muted,
+            ));
         }
         // Its list, where every list's tasks are shown.
         let list = list_name(&t.calendar);
@@ -1768,6 +2053,62 @@ impl MailApp {
                 cx,
             )
         });
+        // How it repeats, where its list repeats tasks (Exchange's).
+        let target_list = if self.tasks.target.is_empty() {
+            match &editing {
+                Editing::Task(uid) => self
+                    .backend
+                    .calendar_tasks()
+                    .into_iter()
+                    .find(|t| &t.event.uid == uid)
+                    .map(|t| t.calendar)
+                    .unwrap_or_default(),
+                Editing::New => self
+                    .backend
+                    .default_task_list()
+                    .or_else(|| lists.first().map(|l| l.href.clone()))
+                    .unwrap_or_default(),
+            }
+        } else {
+            self.tasks.target.clone()
+        };
+        let repeat_choice = self.backend.task_list_repeats(&target_list).then(|| {
+            let repeat = self.tasks.repeat.trim().to_owned();
+            let labels = [
+                t!("tasks-repeat-daily"),
+                t!("tasks-repeat-weekly"),
+                t!("tasks-repeat-monthly"),
+                t!("tasks-repeat-yearly"),
+            ];
+            let mut options = vec![(
+                t!("tasks-repeat-never").to_owned(),
+                act(TaskAction::Repeat(String::new())),
+                repeat.is_empty(),
+            )];
+            for (rule, label) in model::REPEATS.iter().zip(labels) {
+                options.push((
+                    label.to_owned(),
+                    act(TaskAction::Repeat((*rule).to_owned())),
+                    repeat == *rule,
+                ));
+            }
+            // A rule made elsewhere, as it says it.
+            if !repeat.is_empty() && !model::REPEATS.contains(&repeat.as_str()) {
+                options.push((
+                    crate::sync::ical::Rule::parse(&repeat)
+                        .map(|r| r.describe())
+                        .unwrap_or_else(|| t!("tasks-repeats").to_owned()),
+                    act(TaskAction::Repeat(repeat.clone())),
+                    true,
+                ));
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label(t!("tasks-repeat")))
+                .child(self.segmented("task-repeat", options, cx))
+        });
         let mut buttons = div().flex().flex_wrap().items_center().gap_2();
         if let Editing::Task(uid) = &editing {
             buttons = buttons.child(
@@ -1825,7 +2166,21 @@ impl MailApp {
                     )
                     .child(self.multi_field(MultiField::TaskTags, t!("tasks-tags"), busy, cx)),
             )
-            .child(labelled(t!("tasks-notes"), "task-notes", &self.tasks.notes))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label(t!("tasks-notes")))
+                    .child(self.notes_field(
+                        "task-notes",
+                        t!("tasks-notes"),
+                        &self.tasks.notes,
+                        act(TaskAction::Save),
+                        busy,
+                        cx,
+                    )),
+            )
             .child(
                 div()
                     .flex()
@@ -1842,6 +2197,7 @@ impl MailApp {
                     .child(label(t!("tasks-list")))
                     .child(l)
             }))
+            .children(repeat_choice)
             .when(!self.tasks.url.is_empty(), |d| {
                 d.child(
                     div()
@@ -1912,16 +2268,21 @@ impl MailApp {
         }
         for a in self.backend.task_service_accounts() {
             let google = a.provider == Provider::Gmail;
+            let exchange = a.ews();
             rows = rows.row(self.setting_row(
                 &a.email,
-                if google {
+                if exchange {
+                    t!("tasks-exchange-tasks-caption")
+                } else if google {
                     t!("tasks-google-tasks-caption")
                 } else {
                     t!("tasks-microsoft-to-do-caption")
                 },
                 self.button(
                     SharedString::from(format!("tasks-connect-{}", a.id)),
-                    if google {
+                    if exchange {
+                        t!("tasks-add-exchange-tasks")
+                    } else if google {
                         t!("tasks-add-google-tasks")
                     } else {
                         t!("tasks-add-microsoft-to-do")

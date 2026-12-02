@@ -2,10 +2,26 @@
   "sourceLanguage" : "en",
   "strings" : {
     "%@ (%@)" : {
-      "comment" : "An account in a widget's settings: its name, then its address"
+      "comment" : "An account in a widget's settings: its name, then its address",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (%@)"
+          }
+        }
+      }
     },
     "%@ · Unread" : {
-      "comment" : "The Inbox widget's title when it shows only unread messages: the account, or All Inboxes"
+      "comment" : "The Inbox widget's title when it shows only unread messages: the account, or All Inboxes",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Sin leer"
+          }
+        }
+      }
     },
     "%lld unread" : {
       "comment" : "How many unread messages there are",
@@ -27,112 +43,572 @@
               }
             }
           }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sin leer"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sin leer"
+                }
+              }
+            }
+          }
         }
       }
     },
-    "(No subject)" : {},
-    "(Unknown sender)" : {},
-    "Account" : {},
+    "(No subject)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Sin asunto)"
+          }
+        }
+      }
+    },
+    "(Unknown sender)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Remitente desconocido)"
+          }
+        }
+      }
+    },
+    "Account" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuenta"
+          }
+        }
+      }
+    },
     "All Accounts" : {
-      "comment" : "The choice of every account in a widget's settings"
+      "comment" : "The choice of every account in a widget's settings",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las cuentas"
+          }
+        }
+      }
     },
     "All caught up" : {
-      "comment" : "No unread messages"
+      "comment" : "No unread messages",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo al día"
+          }
+        }
+      }
     },
     "All day" : {
-      "comment" : "An event that lasts all day, after its day"
+      "comment" : "An event that lasts all day, after its day",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo el día"
+          }
+        }
+      }
     },
-    "All Inboxes" : {},
+    "All Inboxes" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las bandejas de entrada"
+          }
+        }
+      }
+    },
     "Are we still on for Saturday morning?" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Seguimos con lo del sábado por la mañana?"
+          }
+        }
+      }
     },
-    "Calendar" : {},
+    "Calendar" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendario"
+          }
+        }
+      }
+    },
     "Camera Lens" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Objetivo de cámara"
+          }
+        }
+      }
     },
     "Caught up" : {
-      "comment" : "Under an unread count of 0, shown larger beside it"
+      "comment" : "Under an unread count of 0, shown larger beside it",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al día"
+          }
+        }
+      }
     },
-    "Choose an account and whether to show only unread messages." : {},
-    "Choose an account or All Accounts for recent packages." : {},
-    "Choose an account or All Accounts for recent receipts." : {},
-    "Choose which account's unread count to display." : {},
+    "Choose an account and whether to show only unread messages." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige una cuenta y si mostrar solo los mensajes sin leer."
+          }
+        }
+      }
+    },
+    "Choose an account or All Accounts for recent packages." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige una cuenta o Todas las cuentas para ver los paquetes recientes."
+          }
+        }
+      }
+    },
+    "Choose an account or All Accounts for recent receipts." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige una cuenta o Todas las cuentas para ver los recibos recientes."
+          }
+        }
+      }
+    },
+    "Choose which account's unread count to display." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige de qué cuenta mostrar el recuento de no leídos."
+          }
+        }
+      }
+    },
     "Coffee with Ana" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Café con Ana"
+          }
+        }
+      }
     },
-    "Connect a calendar in Settings" : {},
+    "Connect a calendar in Settings" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecta un calendario en Ajustes"
+          }
+        }
+      }
+    },
     "Delivered" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entregado"
+          }
+        }
+      }
     },
     "Design review" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisión del diseño"
+          }
+        }
+      }
     },
     "Design Team" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Equipo de diseño"
+          }
+        }
+      }
     },
     "Downtown Cafe" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Café del centro"
+          }
+        }
+      }
     },
     "Expected %@" : {
-      "comment" : "When a package should arrive, for example Expected Nov 26"
+      "comment" : "When a package should arrive, for example Expected Nov 26",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previsto el %@"
+          }
+        }
+      }
     },
     "Here is the revised layout for the release." : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí tienes la maqueta revisada para el lanzamiento."
+          }
+        }
+      }
     },
-    "Inbox" : {},
-    "No messages in Inbox" : {},
-    "No recent packages" : {},
-    "No recent receipts" : {},
-    "No upcoming events" : {},
+    "Inbox" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bandeja de entrada"
+          }
+        }
+      }
+    },
+    "No messages in Inbox" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay mensajes en la bandeja de entrada"
+          }
+        }
+      }
+    },
+    "No recent packages" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay paquetes recientes"
+          }
+        }
+      }
+    },
+    "No recent receipts" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay recibos recientes"
+          }
+        }
+      }
+    },
+    "No upcoming events" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay próximos eventos"
+          }
+        }
+      }
+    },
     "Notes from today's call" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notas de la llamada de hoy"
+          }
+        }
+      }
     },
-    "Open Picacho to sign in" : {},
+    "Open Picacho to sign in" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Picacho para iniciar sesión"
+          }
+        }
+      }
+    },
     "Order %@" : {
-      "comment" : "A receipt's order number"
+      "comment" : "A receipt's order number",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pedido %@"
+          }
+        }
+      }
     },
     "Order 402-8821" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pedido 402-8821"
+          }
+        }
+      }
     },
     "Out for delivery" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En reparto"
+          }
+        }
+      }
     },
     "Package" : {
-      "comment" : "Stands in for a package without a name"
+      "comment" : "Stands in for a package without a name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paquete"
+          }
+        }
+      }
     },
-    "Packages" : {},
+    "Packages" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paquetes"
+          }
+        }
+      }
+    },
     "Packages · %@" : {
-      "comment" : "The Packages widget's title when it shows one account's"
+      "comment" : "The Packages widget's title when it shows one account's",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paquetes · %@"
+          }
+        }
+      }
     },
     "Personal" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personal"
+          }
+        }
+      }
     },
     "Receipt" : {
-      "comment" : "Stands in for a receipt without a shop name"
+      "comment" : "Stands in for a receipt without a shop name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recibo"
+          }
+        }
+      }
     },
-    "Receipts" : {},
+    "Receipts" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recibos"
+          }
+        }
+      }
+    },
     "Receipts · %@" : {
-      "comment" : "The Receipts widget's title when it shows one account's"
+      "comment" : "The Receipts widget's title when it shows one account's",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recibos · %@"
+          }
+        }
+      }
     },
-    "Recent inbox messages, unread count, and quick compose." : {},
-    "Refund" : {},
+    "Recent inbox messages, unread count, and quick compose." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensajes recientes de la bandeja de entrada, recuento de no leídos y redacción rápida."
+          }
+        }
+      }
+    },
+    "Refund" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reembolso"
+          }
+        }
+      }
+    },
     "Room 4B" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sala 4B"
+          }
+        }
+      }
     },
     "Thanks everyone — action items below." : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gracias a todos: abajo están las tareas pendientes."
+          }
+        }
+      }
     },
-    "Today" : {},
-    "Tomorrow" : {},
+    "Today" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hoy"
+          }
+        }
+      }
+    },
+    "Tomorrow" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mañana"
+          }
+        }
+      }
+    },
     "unread" : {
-      "comment" : "Beside the unread count, which is shown larger"
+      "comment" : "Beside the unread count, which is shown larger",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sin leer"
+          }
+        }
+      }
     },
-    "Unread count, latest message, and quick compose." : {},
-    "Unread Mail" : {},
-    "Unread Only" : {},
-    "Upcoming events from your Picacho calendars." : {},
+    "Unread count, latest message, and quick compose." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recuento de no leídos, último mensaje y redacción rápida."
+          }
+        }
+      }
+    },
+    "Unread Mail" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Correo sin leer"
+          }
+        }
+      }
+    },
+    "Unread Only" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo sin leer"
+          }
+        }
+      }
+    },
+    "Upcoming events from your Picacho calendars." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Próximos eventos de tus calendarios de Picacho."
+          }
+        }
+      }
+    },
     "Updated mockups attached" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjunto las maquetas actualizadas"
+          }
+        }
+      }
     },
     "View all %lld" : {
       "comment" : "Opens the whole list; the number is how many there are",
@@ -154,17 +630,69 @@
               }
             }
           }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ver %lld"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ver los %lld"
+                }
+              }
+            }
+          }
         }
       }
     },
     "Weekend plans" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planes para el fin de semana"
+          }
+        }
+      }
     },
     "Work" : {
-      "comment" : "Sample data for the widget gallery"
+      "comment" : "Sample data for the widget gallery",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trabajo"
+          }
+        }
+      }
     },
-    "Your most recently updated packages and delivery progress." : {},
-    "Your most recently updated receipts and refunds." : {}
+    "Your most recently updated packages and delivery progress." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus paquetes actualizados más recientemente y el progreso de su entrega."
+          }
+        }
+      }
+    },
+    "Your most recently updated receipts and refunds." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus recibos y reembolsos actualizados más recientemente."
+          }
+        }
+      }
+    }
   },
   "version" : "1.0"
 }

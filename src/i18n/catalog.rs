@@ -5,249 +5,162 @@
 pub const SOURCE: &str = "en";
 
 /// Each language's code (BCP 47) and its files: name and text, as in
-/// `locales/<code>/`.
-pub const LANGUAGES: &[(&str, &[(&str, &str)])] = &[("en", EN)];
+/// `locales/<code>/`. English first.
+pub const LANGUAGES: &[(&str, &[(&str, &str)])] = &[("en", EN), ("es", ES)];
 
-/// Each language's name, in that language, for Settings.
-pub const NAMES: [(&str, &str); 1] = [("en", "English")];
+/// Each language's name, in that language, for Settings: in the order of
+/// `LANGUAGES`.
+pub const NAMES: [(&str, &str); 2] = [("en", "English"), ("es", "Español")];
+
+/// Languages written right to left (ISO 639 codes), whose interface is
+/// laid out mirrored: Arabic and the languages written in its script,
+/// Hebrew and Yiddish, Syriac, Thaana (Dhivehi) and N'Ko.
+const RIGHT_TO_LEFT_LANGUAGES: &[&str] = &[
+    "ar", "arc", "arz", "azb", "bal", "bqi", "ckb", "dv", "fa", "glk", "he", "iw", "khw", "ks",
+    "lrc", "mzn", "nqo", "pnb", "prs", "ps", "sd", "skr", "syr", "ug", "ur", "yi",
+];
+
+/// Scripts written right to left (ISO 15924), which decide where a tag
+/// names one (`az-Arab`, `pa-Arab`, `ku-Arab`).
+const RIGHT_TO_LEFT_SCRIPTS: &[&str] = &[
+    "Adlm", "Arab", "Hebr", "Mand", "Mend", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa", "Yezi",
+];
+
+/// Whether `language` (a BCP 47 tag, or a POSIX locale) is written right
+/// to left: by its script where it names one, else by its language.
+pub fn is_right_to_left(language: &str) -> bool {
+    let tag = language.split(['.', '@']).next().unwrap_or_default().trim();
+    if tag.is_empty() || tag.len() > 64 {
+        return false;
+    }
+    let Ok(id) = tag
+        .replace('_', "-")
+        .parse::<unic_langid::LanguageIdentifier>()
+    else {
+        return false;
+    };
+    match id.script {
+        Some(script) => RIGHT_TO_LEFT_SCRIPTS.contains(&script.as_str()),
+        None => RIGHT_TO_LEFT_LANGUAGES.contains(&id.language.as_str()),
+    }
+}
+
+/// `(name, text)` for each of the files every language has, from
+/// `locales/<code>/`: a language missing one doesn't build.
+macro_rules! files {
+    ($code:literal) => {
+        files!(
+            $code:
+            // (the list below is kept sorted, and is locales/en's)
+            "accounts.ftl",
+            "announce.ftl",
+            "app-config.ftl",
+            "app.ftl",
+            "applock.ftl",
+            "attachments.ftl",
+            "badge.ftl",
+            "bimi.ftl",
+            "biometric.ftl",
+            "calendar-views.ftl",
+            "calendar.ftl",
+            "categories.ftl",
+            "certificates.ftl",
+            "client-tls.ftl",
+            "cloud-settings.ftl",
+            "compose.ftl",
+            "composer.ftl",
+            "contact-panel.ftl",
+            "contacts.ftl",
+            "dates.ftl",
+            "datetime.ftl",
+            "desktop.ftl",
+            "encryption.ftl",
+            "filters.ftl",
+            "follow-up.ftl",
+            "forwarding.ftl",
+            "html.ftl",
+            "inbox-control.ftl",
+            "item-editors.ftl",
+            "jmap-extras.ftl",
+            "junk.ftl",
+            "label-colors.ftl",
+            "languages.ftl",
+            "later.ftl",
+            "links.ftl",
+            "list-sort.ftl",
+            "list-table.ftl",
+            "local-ai.ftl",
+            "local-folders.ftl",
+            "mailbox-sharing.ftl",
+            "manage.ftl",
+            "masked-email.ftl",
+            "message-window.ftl",
+            "migration.ftl",
+            "mobile.ftl",
+            "motion.ftl",
+            "multi-input.ftl",
+            "network.ftl",
+            "notes.ftl",
+            "notify.ftl",
+            "open-with.ftl",
+            "organize.ftl",
+            "outgoing.ftl",
+            "overview.ftl",
+            "palette.ftl",
+            "panes.ftl",
+            "platform.ftl",
+            "print.ftl",
+            "profiles.ftl",
+            "proton-login.ftl",
+            "quick-filter.ftl",
+            "reader.ftl",
+            "reading-choices.ftl",
+            "receipts.ftl",
+            "recovery.ftl",
+            "redirect.ftl",
+            "remote-folders.ftl",
+            "retention.ftl",
+            "rule-effects.ftl",
+            "security-keys.ftl",
+            "server-extras.ftl",
+            "settings.ftl",
+            "sharing.ftl",
+            "shortcuts.ftl",
+            "sounds.ftl",
+            "subscriptions.ftl",
+            "summarize.ftl",
+            "summary.ftl",
+            "sync.ftl",
+            "tabs.ftl",
+            "tasks.ftl",
+            "templates.ftl",
+            "theme.ftl",
+            "toolbar.ftl",
+            "tools.ftl",
+            "translate.ftl",
+            "tray.ftl",
+            "tree.ftl",
+            "ui.ftl",
+            "verify.ftl",
+            "views.ftl",
+            "widget-window.ftl",
+            "widgets.ftl",
+            "window.ftl",
+            "windows.ftl",
+            "workspaces.ftl",
+            "zero-access.ftl",
+        )
+    };
+    ($code:literal: $($file:literal,)+) => {
+        &[$(($file, include_str!(concat!("../../locales/", $code, "/", $file)))),+]
+    };
+}
 
 /// English, the source (`locales/en`).
-const EN: &[(&str, &str)] = &[
-    // @generated-en-files (the list below is kept sorted)
-    (
-        "accounts.ftl",
-        include_str!("../../locales/en/accounts.ftl"),
-    ),
-    ("app.ftl", include_str!("../../locales/en/app.ftl")),
-    ("applock.ftl", include_str!("../../locales/en/applock.ftl")),
-    (
-        "attachments.ftl",
-        include_str!("../../locales/en/attachments.ftl"),
-    ),
-    ("bimi.ftl", include_str!("../../locales/en/bimi.ftl")),
-    (
-        "biometric.ftl",
-        include_str!("../../locales/en/biometric.ftl"),
-    ),
-    (
-        "calendar-views.ftl",
-        include_str!("../../locales/en/calendar-views.ftl"),
-    ),
-    (
-        "calendar.ftl",
-        include_str!("../../locales/en/calendar.ftl"),
-    ),
-    (
-        "categories.ftl",
-        include_str!("../../locales/en/categories.ftl"),
-    ),
-    (
-        "certificates.ftl",
-        include_str!("../../locales/en/certificates.ftl"),
-    ),
-    (
-        "cloud-settings.ftl",
-        include_str!("../../locales/en/cloud-settings.ftl"),
-    ),
-    ("compose.ftl", include_str!("../../locales/en/compose.ftl")),
-    (
-        "composer.ftl",
-        include_str!("../../locales/en/composer.ftl"),
-    ),
-    (
-        "contact-panel.ftl",
-        include_str!("../../locales/en/contact-panel.ftl"),
-    ),
-    (
-        "contacts.ftl",
-        include_str!("../../locales/en/contacts.ftl"),
-    ),
-    ("dates.ftl", include_str!("../../locales/en/dates.ftl")),
-    (
-        "datetime.ftl",
-        include_str!("../../locales/en/datetime.ftl"),
-    ),
-    ("desktop.ftl", include_str!("../../locales/en/desktop.ftl")),
-    (
-        "encryption.ftl",
-        include_str!("../../locales/en/encryption.ftl"),
-    ),
-    ("filters.ftl", include_str!("../../locales/en/filters.ftl")),
-    (
-        "follow-up.ftl",
-        include_str!("../../locales/en/follow-up.ftl"),
-    ),
-    (
-        "forwarding.ftl",
-        include_str!("../../locales/en/forwarding.ftl"),
-    ),
-    ("html.ftl", include_str!("../../locales/en/html.ftl")),
-    (
-        "inbox-control.ftl",
-        include_str!("../../locales/en/inbox-control.ftl"),
-    ),
-    ("junk.ftl", include_str!("../../locales/en/junk.ftl")),
-    (
-        "languages.ftl",
-        include_str!("../../locales/en/languages.ftl"),
-    ),
-    (
-        "label-colors.ftl",
-        include_str!("../../locales/en/label-colors.ftl"),
-    ),
-    (
-        "item-editors.ftl",
-        include_str!("../../locales/en/item-editors.ftl"),
-    ),
-    (
-        "jmap-extras.ftl",
-        include_str!("../../locales/en/jmap-extras.ftl"),
-    ),
-    ("later.ftl", include_str!("../../locales/en/later.ftl")),
-    ("links.ftl", include_str!("../../locales/en/links.ftl")),
-    (
-        "list-sort.ftl",
-        include_str!("../../locales/en/list-sort.ftl"),
-    ),
-    (
-        "list-table.ftl",
-        include_str!("../../locales/en/list-table.ftl"),
-    ),
-    (
-        "local-ai.ftl",
-        include_str!("../../locales/en/local-ai.ftl"),
-    ),
-    (
-        "local-folders.ftl",
-        include_str!("../../locales/en/local-folders.ftl"),
-    ),
-    ("manage.ftl", include_str!("../../locales/en/manage.ftl")),
-    (
-        "masked-email.ftl",
-        include_str!("../../locales/en/masked-email.ftl"),
-    ),
-    (
-        "message-window.ftl",
-        include_str!("../../locales/en/message-window.ftl"),
-    ),
-    (
-        "migration.ftl",
-        include_str!("../../locales/en/migration.ftl"),
-    ),
-    ("mobile.ftl", include_str!("../../locales/en/mobile.ftl")),
-    ("motion.ftl", include_str!("../../locales/en/motion.ftl")),
-    (
-        "multi-input.ftl",
-        include_str!("../../locales/en/multi-input.ftl"),
-    ),
-    ("network.ftl", include_str!("../../locales/en/network.ftl")),
-    ("notify.ftl", include_str!("../../locales/en/notify.ftl")),
-    (
-        "open-with.ftl",
-        include_str!("../../locales/en/open-with.ftl"),
-    ),
-    (
-        "organize.ftl",
-        include_str!("../../locales/en/organize.ftl"),
-    ),
-    (
-        "outgoing.ftl",
-        include_str!("../../locales/en/outgoing.ftl"),
-    ),
-    ("palette.ftl", include_str!("../../locales/en/palette.ftl")),
-    ("panes.ftl", include_str!("../../locales/en/panes.ftl")),
-    (
-        "platform.ftl",
-        include_str!("../../locales/en/platform.ftl"),
-    ),
-    ("print.ftl", include_str!("../../locales/en/print.ftl")),
-    (
-        "profiles.ftl",
-        include_str!("../../locales/en/profiles.ftl"),
-    ),
-    (
-        "proton-login.ftl",
-        include_str!("../../locales/en/proton-login.ftl"),
-    ),
-    (
-        "quick-filter.ftl",
-        include_str!("../../locales/en/quick-filter.ftl"),
-    ),
-    ("reader.ftl", include_str!("../../locales/en/reader.ftl")),
-    (
-        "receipts.ftl",
-        include_str!("../../locales/en/receipts.ftl"),
-    ),
-    (
-        "recovery.ftl",
-        include_str!("../../locales/en/recovery.ftl"),
-    ),
-    (
-        "redirect.ftl",
-        include_str!("../../locales/en/redirect.ftl"),
-    ),
-    (
-        "retention.ftl",
-        include_str!("../../locales/en/retention.ftl"),
-    ),
-    (
-        "rule-effects.ftl",
-        include_str!("../../locales/en/rule-effects.ftl"),
-    ),
-    (
-        "security-keys.ftl",
-        include_str!("../../locales/en/security-keys.ftl"),
-    ),
-    (
-        "server-extras.ftl",
-        include_str!("../../locales/en/server-extras.ftl"),
-    ),
-    (
-        "settings.ftl",
-        include_str!("../../locales/en/settings.ftl"),
-    ),
-    ("sharing.ftl", include_str!("../../locales/en/sharing.ftl")),
-    (
-        "shortcuts.ftl",
-        include_str!("../../locales/en/shortcuts.ftl"),
-    ),
-    ("sounds.ftl", include_str!("../../locales/en/sounds.ftl")),
-    (
-        "subscriptions.ftl",
-        include_str!("../../locales/en/subscriptions.ftl"),
-    ),
-    ("summary.ftl", include_str!("../../locales/en/summary.ftl")),
-    ("sync.ftl", include_str!("../../locales/en/sync.ftl")),
-    ("tabs.ftl", include_str!("../../locales/en/tabs.ftl")),
-    ("tasks.ftl", include_str!("../../locales/en/tasks.ftl")),
-    (
-        "templates.ftl",
-        include_str!("../../locales/en/templates.ftl"),
-    ),
-    ("theme.ftl", include_str!("../../locales/en/theme.ftl")),
-    ("toolbar.ftl", include_str!("../../locales/en/toolbar.ftl")),
-    ("tools.ftl", include_str!("../../locales/en/tools.ftl")),
-    (
-        "translate.ftl",
-        include_str!("../../locales/en/translate.ftl"),
-    ),
-    ("tray.ftl", include_str!("../../locales/en/tray.ftl")),
-    ("tree.ftl", include_str!("../../locales/en/tree.ftl")),
-    ("ui.ftl", include_str!("../../locales/en/ui.ftl")),
-    ("verify.ftl", include_str!("../../locales/en/verify.ftl")),
-    ("views.ftl", include_str!("../../locales/en/views.ftl")),
-    (
-        "widget-window.ftl",
-        include_str!("../../locales/en/widget-window.ftl"),
-    ),
-    ("widgets.ftl", include_str!("../../locales/en/widgets.ftl")),
-    ("windows.ftl", include_str!("../../locales/en/windows.ftl")),
-    ("window.ftl", include_str!("../../locales/en/window.ftl")),
-    (
-        "workspaces.ftl",
-        include_str!("../../locales/en/workspaces.ftl"),
-    ),
-];
+const EN: &[(&str, &str)] = files!("en");
+
+/// Spanish (`locales/es`).
+const ES: &[(&str, &str)] = files!("es");
 
 /// The text of `language`'s files.
 pub fn files(language: &str) -> impl Iterator<Item = &'static str> {

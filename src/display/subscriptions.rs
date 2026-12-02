@@ -433,7 +433,7 @@ impl MailApp {
             },
             move |this, result, cx| {
                 this.subs_busy.remove(&key);
-                this.account_result(&account_id, IssueSource::Change, &result);
+                this.account_result(&account_id, IssueSource::Change, &result, cx);
                 this.refresh_counts(cx);
                 match result {
                     Ok(0) => {}

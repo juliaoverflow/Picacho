@@ -50,6 +50,33 @@ impl Target {
             action: None,
         }
     }
+    /// Where a calendar reminder's notification goes: no account or
+    /// message, only what was reminded of (as `Target::action`).
+    fn reminder(reminded: &Reminded) -> Self {
+        Self {
+            account: String::new(),
+            mailbox: Folder::Inbox.into(),
+            message: None,
+            messages: Vec::new(),
+            action: Some(reminded.action()),
+        }
+    }
+    /// What a reminder's notification tells of, if it's one.
+    pub fn reminded(&self) -> Option<Reminded> {
+        self.action.as_deref().and_then(Reminded::from_action)
+    }
+    /// Whether all it asks is to be opened (or replied to): what anyone who
+    /// can start Picacho may ask of the window (`launch::request`), unlike
+    /// the buttons that change mail.
+    pub fn opens_only(&self) -> bool {
+        match self.action.as_deref() {
+            None | Some("reply") => true,
+            Some(action) => {
+                Reminded::from_action(action).is_some()
+                    || crate::manage::summarize::digest::DigestId::from_action(action).is_some()
+            }
+        }
+    }
     /// The messages a button acts on: every one announced, or the one.
     pub fn message_ids(&self) -> Vec<String> {
         if self.messages.is_empty() {
@@ -63,6 +90,95 @@ impl Target {
 /// The most messages a notification's buttons act on: more are left as
 /// they are (and the notification says how many arrived).
 const MOST_MESSAGES: usize = 50;
+
+/// What a calendar reminder told of, which tapping its notification opens:
+/// an event on its day (one repeat of a repeating one), or a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reminded {
+    Event {
+        uid: String,
+        /// The day it's on, as the calendar shows it: its date for an
+        /// all-day event, this computer's for one at a time.
+        day: chrono::NaiveDate,
+        /// For one repeat of a repeating event, its original start
+        /// (RECURRENCE-ID), as the calendar opens it (`Action::EditEvent`).
+        occurrence: Option<i64>,
+    },
+    Task {
+        uid: String,
+    },
+}
+
+/// A reminder's target action naming an event: `event:<day>|<repeat>|<uid>`.
+const EVENT_ACTION: &str = "event";
+/// A reminder's target action naming a task: `task:<uid>`.
+const TASK_ACTION: &str = "task";
+/// The longest UID a reminder's target carries: calendars' are far
+/// shorter, and a target must fit a launch request (`launch::MAX_REQUEST`).
+const MOST_UID: usize = 1024;
+
+impl Reminded {
+    /// As a notification's target names it (`Target::action`).
+    pub fn action(&self) -> String {
+        match self {
+            Reminded::Event {
+                uid,
+                day,
+                occurrence,
+            } => format!(
+                "{EVENT_ACTION}:{}|{}|{uid}",
+                day.format("%Y-%m-%d"),
+                occurrence.map(|o| o.to_string()).unwrap_or_default()
+            ),
+            Reminded::Task { uid } => format!("{TASK_ACTION}:{uid}"),
+        }
+    }
+
+    /// What `action` (`action`'s) names, if it names a reminder's event or
+    /// task. Targets come back from the platform's side (and, through the
+    /// background process, from a file anyone running as the person could
+    /// write), so anything unexpected names nothing.
+    pub fn from_action(action: &str) -> Option<Reminded> {
+        let uid_ok = |uid: &str| {
+            !uid.is_empty() && uid.len() <= MOST_UID && !uid.chars().any(char::is_control)
+        };
+        if let Some(uid) = action
+            .strip_prefix(TASK_ACTION)
+            .and_then(|r| r.strip_prefix(':'))
+        {
+            return uid_ok(uid).then(|| Reminded::Task {
+                uid: uid.to_owned(),
+            });
+        }
+        let rest = action.strip_prefix(EVENT_ACTION)?.strip_prefix(':')?;
+        let mut parts = rest.splitn(3, '|');
+        let day = parts.next()?;
+        // Exactly as written: chrono's parser takes more than `action` makes.
+        if day.len() != 10 {
+            return None;
+        }
+        let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+        let occurrence = match parts.next()? {
+            "" => None,
+            o if o.len() <= 20 && o.bytes().all(|b| b.is_ascii_digit() || b == b'-') => {
+                Some(o.parse::<i64>().ok()?)
+            }
+            _ => return None,
+        };
+        let uid = parts.next()?;
+        uid_ok(uid).then(|| Reminded::Event {
+            uid: uid.to_owned(),
+            day,
+            occurrence,
+        })
+    }
+
+    fn uid(&self) -> &str {
+        match self {
+            Reminded::Event { uid, .. } | Reminded::Task { uid } => uid,
+        }
+    }
+}
 
 /// What a button other than Reply changes.
 pub fn quick_change(action: &str) -> Option<Change> {
@@ -522,6 +638,40 @@ pub fn announce(announcement: crate::manage::background::Announcement<'_>) {
             },
             Some(Target::new(account_id, Folder::Sent, None)),
         ),
+        Digest {
+            account_id,
+            scope,
+            day,
+            overview,
+            count,
+            needs_you,
+            action,
+        } => {
+            // Hiding mail outside Picacho, or a digest of encrypted mail:
+            // how much it holds, not what.
+            let body = match overview {
+                Some(text) if !crate::manage::applock::hiding() && !text.trim().is_empty() => {
+                    text.to_owned()
+                }
+                _ if needs_you > 0 => {
+                    t!(
+                        "notify-digest-ready-needs",
+                        count = count,
+                        needs = needs_you
+                    )
+                }
+                _ => t!("notify-digest-ready", count = count),
+            };
+            let mut target = Target::new(account_id, Folder::Inbox, None);
+            target.action = Some(action.to_owned());
+            show(
+                format!("digest:{action}"),
+                t!("notify-digest-title", day = day),
+                scope.to_owned(),
+                body,
+                Some(target),
+            );
+        }
         ScheduledFailed {
             account,
             account_id,
@@ -567,11 +717,16 @@ pub fn account_notice(account: &str, account_id: &str, title: &str, body: &str) 
     );
 }
 
-/// A calendar reminder: the event's title, and when and where.
-pub fn reminder(uid: &str, title: &str, body: &str) {
+/// A calendar reminder: the event's (or task's) title, and when and where.
+/// Tapping it opens what it reminds of (`MailApp::open_reminded`).
+pub fn reminder(reminded: &Reminded, title: &str, body: &str) {
     let hiding = crate::manage::applock::hiding();
+    // A UID too long to carry back (no calendar writes one) still shows,
+    // as notifications without a target do.
+    let target = Target::reminder(reminded);
+    let target = target.reminded().is_some().then_some(target);
     show(
-        format!("reminder:{uid}"),
+        format!("reminder:{}", reminded.uid()),
         if hiding {
             t!("notify-upcoming-event").to_owned()
         } else {
@@ -583,7 +738,7 @@ pub fn reminder(uid: &str, title: &str, body: &str) {
         } else {
             body.to_owned()
         },
-        None,
+        target,
     );
 }
 
@@ -656,205 +811,105 @@ fn show_with(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     std::thread::spawn(move || {
         let _ = key;
-        // Each notification waiting for a click holds this thread (and, on
-        // Linux, a D-Bus connection) until it is clicked or dismissed, which
-        // a notification center can put off for days. At most `WAITING` wait;
-        // past them a notification still shows, without opening on a click.
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "freebsd",
-            windows,
-            target_os = "macos"
-        ))]
-        let waiting = Waiting::take();
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "freebsd",
-            windows,
-            target_os = "macos"
-        ))]
-        let target = if waiting.is_some() {
-            target
-        } else {
-            String::new()
-        };
-        #[cfg(target_os = "macos")]
-        {
-            static APP: std::sync::Once = std::sync::Once::new();
-            APP.call_once(|| {
-                // Outside the app bundle macOS has no identity to show; keep the default.
-                if std::env::current_exe()
-                    .is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS"))
-                {
-                    let _ = notify_rust::set_application("tech.pinal.picacho");
-                }
-            });
-        }
-        let mut note = notify_rust::Notification::new();
-        sound_of(&mut note, &sound);
         // Picacho's own sounds play as the notification shows, silently.
         crate::manage::sounds::play(&sound, false);
-        // The icon installed with the desktop entry; see `desktop`.
+        let system_sound = sound == crate::manage::sounds::Sound::System;
+        // A notification waiting for a click holds no thread here: its
+        // click and buttons call back as they come (see each module), so
+        // any number wait at once.
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        note.icon(super::desktop::APP_ID);
+        {
+            // Clicking the notification is its default action.
+            let mut actions = vec![("default", t!("notify-open"))];
+            actions.extend(buttons.iter().copied());
+            let _ = xdg::show(
+                xdg::Note {
+                    app_name: "Picacho",
+                    // The icon installed with the desktop entry; see `desktop`.
+                    icon: super::desktop::APP_ID,
+                    summary: &title,
+                    body: &body,
+                    // The freedesktop sound theme's for new mail; servers
+                    // without sounds pass over it. Otherwise asked to keep quiet.
+                    sound: if system_sound {
+                        xdg::Sound::Named("message-new-email")
+                    } else {
+                        xdg::Sound::Silent
+                    },
+                    actions: &actions,
+                    target,
+                },
+                respond,
+            );
+            // The specification has no subtitle: the account isn't shown.
+            let _ = account;
+        }
         // Shown as Picacho's (its name and icon), not PowerShell's, the
         // default for apps without one; see `windows::set_app_identity`.
         #[cfg(windows)]
-        note.app_id(super::windows::APP_ID);
-        // Clicking the notification is its default action.
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        if !target.is_empty() {
-            note.action("default", t!("notify-open"));
-        }
-        // Buttons only where a press can be heard (`Waiting`).
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "freebsd",
-            windows,
-            target_os = "macos"
-        ))]
-        if !target.is_empty() {
-            for (key, label) in &buttons {
-                note.action(key, label);
-            }
-        }
-        // macOS shows several as a menu on one button.
+        let _ = toast::show(
+            toast::Note {
+                app_id: super::windows::APP_ID,
+                title: &title,
+                subtitle: &account,
+                body: &body,
+                // A toast without a sound named is silent; "Default" is the
+                // system's notification sound.
+                sound: system_sound.then_some("Default"),
+                buttons: &buttons,
+                target,
+            },
+            respond,
+        );
         #[cfg(target_os = "macos")]
-        if buttons.len() > 1 {
-            use notify_rust::NsNotificationExt;
-            note.actions_label(t!("notify-actions"));
-        }
+        let _ = macos::show(
+            macos::Note {
+                title: &title,
+                subtitle: &account,
+                body: &body,
+                sound: system_sound,
+                buttons: &buttons,
+                actions_label: t!("notify-actions"),
+                target,
+            },
+            respond,
+        );
         #[cfg(not(any(
             target_os = "linux",
             target_os = "freebsd",
             windows,
             target_os = "macos"
         )))]
-        let _ = buttons;
-        let shown = note
-            .appname("Picacho")
-            .summary(&title)
-            .subtitle(&account)
-            .body(&body)
-            .show();
-        // Waits (on this thread) until it is clicked or closed. On macOS the
-        // notification is delivered by this wait (or, without a target, as
-        // its handle is dropped); a click on it is "default".
-        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
-        if let Ok(handle) = shown
-            && !target.is_empty()
-        {
-            handle.wait_for_action(|action| {
-                if action == "default" {
-                    clicked(&target);
-                } else if is_quick(action) {
-                    quick(&target, action);
-                }
-            });
-        }
-        // A click on the toast's body is its default response; the toast
-        // calls back while it is shown, and while this process runs.
-        #[cfg(windows)]
-        if let Ok(handle) = shown
-            && !target.is_empty()
-        {
-            let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
-                match response {
-                    notify_rust::NotificationResponse::Default => clicked(&target),
-                    notify_rust::NotificationResponse::Action(action) if is_quick(action) => {
-                        quick(&target, action)
-                    }
-                    _ => {}
-                }
-            });
-        }
-        #[cfg(not(any(
-            target_os = "linux",
-            target_os = "freebsd",
-            windows,
-            target_os = "macos"
-        )))]
-        let _ = (shown, target);
+        let _ = (title, account, body, target, buttons, system_sound);
     });
 }
 
-/// Gives `note` the sound chosen: the system's own (as each system names
-/// it), or none, also where Picacho plays its own (`sounds::play`).
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn sound_of(note: &mut notify_rust::Notification, sound: &crate::manage::sounds::Sound) {
-    use crate::manage::sounds::Sound;
-    let system = *sound == Sound::System;
-    // The freedesktop sound theme's for new mail; servers without sounds
-    // pass over it. Otherwise asked to keep quiet.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    if system {
-        note.sound_name("message-new-email");
-    } else {
-        note.hint(notify_rust::Hint::SuppressSound(true));
+/// A notification's click ("default") or button, with what it acts on
+/// (`Target`'s JSON) as shown. Anything else (a server's own action, or
+/// one sent by someone other than it) does nothing.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    windows,
+    target_os = "macos"
+))]
+fn respond(target: &str, action: &str) {
+    if action == "default" {
+        clicked(target);
+    } else if is_quick(action) {
+        quick(target, action);
     }
-    #[cfg(target_os = "macos")]
-    if system {
-        note.sound_name("NSUserNotificationDefaultSoundName");
-    }
-    // A toast without a sound named is silent; "Default" is the system's
-    // notification sound.
-    #[cfg(windows)]
-    if system {
-        note.sound_name("Default");
-    }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "freebsd",
-        target_os = "macos",
-        windows
-    )))]
-    let _ = (note, system);
 }
 
-/// A place among the notifications waiting for a click (see `show`).
-#[cfg(any(
-    target_os = "linux",
-    target_os = "freebsd",
-    windows,
-    target_os = "macos"
-))]
-struct Waiting;
-#[cfg(any(
-    target_os = "linux",
-    target_os = "freebsd",
-    windows,
-    target_os = "macos"
-))]
-static WAITING_NOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-#[cfg(any(
-    target_os = "linux",
-    target_os = "freebsd",
-    windows,
-    target_os = "macos"
-))]
-impl Waiting {
-    const MOST: usize = 32;
-    fn take() -> Option<Self> {
-        use std::sync::atomic::Ordering;
-        WAITING_NOW
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < Self::MOST).then_some(n + 1)
-            })
-            .ok()
-            .map(|_| Waiting)
-    }
-}
-#[cfg(any(
-    target_os = "linux",
-    target_os = "freebsd",
-    windows,
-    target_os = "macos"
-))]
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        WAITING_NOW.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-    }
-}
+/// macOS's notifications.
+#[cfg(target_os = "macos")]
+mod macos;
+/// Windows' toasts.
+#[cfg(windows)]
+mod toast;
+/// Linux's and FreeBSD's notifications, over D-Bus.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod xdg;
 
 #[cfg(test)]
 mod tests {
@@ -881,6 +936,61 @@ mod tests {
         assert_eq!(quick_change("archive"), Some(Change::Move(Folder::Archive)));
         assert_eq!(quick_change("reply"), None);
         assert!(is_quick("trash") && !is_quick("default"));
+    }
+
+    #[test]
+    fn reminders_name_their_event_or_task_and_nothing_else() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        for reminded in [
+            Reminded::Event {
+                uid: "a|b@example.com".into(),
+                day,
+                occurrence: Some(1_796_000_000),
+            },
+            Reminded::Event {
+                uid: "plain".into(),
+                day,
+                occurrence: None,
+            },
+            Reminded::Event {
+                uid: "before-1970".into(),
+                day,
+                occurrence: Some(-86_400),
+            },
+            Reminded::Task { uid: "t:1".into() },
+        ] {
+            let target = Target::reminder(&reminded);
+            assert!(target.opens_only());
+            let json = serde_json::to_string(&target).unwrap();
+            let back: Target = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.reminded(), Some(reminded.clone()));
+            assert_eq!(Reminded::from_action(&reminded.action()), Some(reminded));
+        }
+        let long = format!("task:{}", "u".repeat(MOST_UID + 1));
+        for bad in [
+            "event:",
+            "event:2026-12-02",
+            "event:2026-12-02|",
+            "event:2026-12-02||",
+            "event:2026-12-2||u",
+            "event:2026-13-02||u",
+            "event:2026-12-02|1.5|u",
+            "event:2026-12-02|-|u",
+            "event:2026-12-02|99999999999999999999|u",
+            "event:2026-12-02||u\nv",
+            "events:2026-12-02||u",
+            "task:",
+            "task:a\u{0}b",
+            "tasks:u",
+            "reply",
+            long.as_str(),
+        ] {
+            assert_eq!(Reminded::from_action(bad), None, "{bad}");
+        }
+        // Buttons that change mail are no reminder, and aren't only opens.
+        let mut t = Target::new("a", Folder::Inbox, Some("m"));
+        t.action = Some("trash".into());
+        assert!(t.reminded().is_none() && !t.opens_only());
     }
 
     #[test]

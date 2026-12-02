@@ -442,3 +442,102 @@ fn a_new_contact_goes_to_the_address_book_chosen() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// Offline, contacts saved and deleted are kept as they were left and
+/// wait; one saved and deleted offline is never sent. The next read sends
+/// the rest first: the new card once, as last edited, and the deletion.
+#[test]
+fn contacts_changed_offline_wait_for_the_connection() -> Result<()> {
+    let (b, path) = backend()?;
+    let people = Arc::new(M::new(vec![json!({
+        "resourceName": "people/c1", "etag": "e1",
+        "names": [{"displayName": "Bo Berg"}], "emailAddresses": [{"value": "bo@example.se"}],
+    })]));
+    let kept = people.clone();
+    let google = test_server::start(move |r| {
+        let path = r.path.split('?').next().unwrap_or_default().to_owned();
+        let mut kept = kept.lock().unwrap();
+        match (r.method.as_str(), path.as_str()) {
+            ("GET", "/v1/people/me/connections") => answer(200, json!({"connections": *kept})),
+            ("POST", "/v1/people:createContact") => {
+                let mut p = r.json();
+                p["resourceName"] = format!("people/c{}", kept.len() + 10).into();
+                p["names"][0]["displayName"] = p["names"][0]["unstructuredName"].clone();
+                kept.push(p.clone());
+                answer(200, p)
+            }
+            ("DELETE", p) if p.ends_with(":deleteContact") => {
+                let resource = p
+                    .trim_start_matches("/v1/")
+                    .trim_end_matches(":deleteContact")
+                    .to_owned();
+                kept.retain(|x| x["resourceName"] != resource.as_str());
+                answer(200, json!({}))
+            }
+            _ => answer(404, json!({"error": {"message": "no such thing"}})),
+        }
+    });
+    let mut a = gmail(&b, google.port)?;
+    b.add_contacts_source(|| b.connect_google_contacts(&a))?;
+    // Offline: nothing listens where the account's APIs were.
+    a.incoming_port = std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port();
+    b.store.save_account(&a)?;
+    let ed = b.save_contact(Card {
+        name: "Ed".into(),
+        emails: vec!["ed@example.org".into()],
+        ..Default::default()
+    })?;
+    assert!(ed.href.is_empty(), "not on the server yet");
+    b.save_contact(Card {
+        phones: vec!["555 0100".into()],
+        ..ed
+    })?;
+    let fay = b.save_contact(Card {
+        name: "Fay".into(),
+        emails: vec!["fay@example.org".into()],
+        ..Default::default()
+    })?;
+    b.delete_contact(&fay.uid)?;
+    let bo = b
+        .contacts()
+        .into_iter()
+        .find(|c| c.name == "Bo Berg")
+        .unwrap();
+    b.delete_contact(&bo.uid)?;
+    let names: Vec<String> = b.contacts().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["Ed"]);
+    assert_eq!(b.contacts_changes_waiting(), 2, "Ed once, and Bo");
+    assert_eq!(people.lock().unwrap().len(), 1, "nothing sent");
+
+    // Online again: read, after the changes are sent.
+    a.incoming_port = google.port;
+    b.store.save_account(&a)?;
+    b.sync_contacts()?;
+    assert_eq!(b.contacts_changes_waiting(), 0);
+    assert!(b.contacts_offline_problems().is_empty());
+    let on_server: Vec<String> = people
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            p["names"][0]["displayName"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(on_server, ["Ed"]);
+    let cards = b.contacts();
+    assert_eq!(cards.len(), 1);
+    assert!(
+        cards[0].href.starts_with("google:people/"),
+        "{:?}",
+        cards[0]
+    );
+    assert_eq!(cards[0].phones, ["555 0100"]);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

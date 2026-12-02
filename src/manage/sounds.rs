@@ -146,6 +146,7 @@ pub fn load(store: &super::store::Store) {
 }
 
 /// The sound of a notification for `account` (an id), as last loaded.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub fn for_account(account: Option<&str>) -> Sound {
     CURRENT
         .lock()
@@ -218,9 +219,11 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// The sample rate built-in sounds are made at.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub const RATE: u32 = 44_100;
 
 /// A built-in sound's samples (mono, `RATE`), between -1 and 1.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub fn samples(sound: Builtin) -> Vec<f32> {
     // (frequency in Hz, start in seconds, length in seconds, loudness,
     // how fast it fades: higher is quicker)

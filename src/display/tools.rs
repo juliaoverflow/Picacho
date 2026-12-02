@@ -1026,87 +1026,75 @@ impl MailApp {
                 .detach();
             }
             ToolAction::ExportWkd => {
-                let picker = cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some(t!("tools-choose-folder-for-wkd-export").into()),
-                });
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(paths))) = picker.await
-                        && let Some(dir) = paths.into_iter().next()
-                    {
-                        let _ = this.update(cx, |this, cx| {
-                            this.task(
-                                cx,
-                                move |b| {
-                                    use pgp::ser::Serialize as _;
-                                    let ring = b.keyring();
-                                    let keys = ring.own_public_keys();
-                                    anyhow::ensure!(
-                                        !keys.is_empty(),
-                                        t!("tools-you-have-no-openpgp-key-of-2")
-                                    );
-                                    // Each address's file holds the key with that
-                                    // address's user ID alone, so a domain's
-                                    // directory doesn't list the person's others.
-                                    let mut pairs = Vec::new();
-                                    for public in keys {
-                                        let emails: Vec<String> = public
-                                            .details
-                                            .users
-                                            .iter()
-                                            .filter_map(|u| {
-                                                extract_uid_email(&String::from_utf8_lossy(
-                                                    u.id.id(),
-                                                ))
-                                            })
-                                            .collect();
-                                        for email in emails {
-                                            let mut only = public.clone();
-                                            only.details.users.retain(|u| {
-                                                extract_uid_email(&String::from_utf8_lossy(
-                                                    u.id.id(),
-                                                ))
-                                                .is_some_and(|e| e.eq_ignore_ascii_case(&email))
-                                            });
-                                            pairs.push((email, only.to_bytes()?));
-                                        }
-                                    }
-                                    let domains = crate::sync::keys::export_wkd(&pairs, &dir)?;
-                                    Ok((pairs.len(), domains))
-                                },
-                                move |this,
-                                      result: anyhow::Result<(usize, Vec<std::path::PathBuf>)>,
-                                      cx| match result {
-                                    Ok((n, domains)) => {
-                                        let names: Vec<String> = domains
-                                            .iter()
-                                            .filter_map(|d| {
-                                                d.file_name()
-                                                    .map(|n| n.to_string_lossy().into_owned())
-                                            })
-                                            .collect();
-                                        this.notice(
-                                            t!(
-                                                "tools-exported-wkd-files-for-address-put",
-                                                n = n,
-                                                domains = names.join(", ")
-                                            ),
-                                            false,
-                                            cx,
-                                        );
-                                        if let Some(first) = domains.first() {
-                                            cx.reveal_path(first);
-                                        }
-                                    }
-                                    Err(e) => this.notice(format!("{e:#}"), true, cx),
-                                },
+                let prompt = t!("tools-choose-folder-for-wkd-export").into();
+                self.ask_save_folder(prompt, cx, move |this, mut folder, cx| {
+                    this.task(
+                        cx,
+                        move |b| {
+                            use pgp::ser::Serialize as _;
+                            let ring = b.keyring();
+                            let keys = ring.own_public_keys();
+                            anyhow::ensure!(
+                                !keys.is_empty(),
+                                t!("tools-you-have-no-openpgp-key-of-2")
                             );
-                        });
-                    }
-                })
-                .detach();
+                            // Each address's file holds the key with that
+                            // address's user ID alone, so a domain's
+                            // directory doesn't list the person's others.
+                            let mut pairs = Vec::new();
+                            for public in keys {
+                                let emails: Vec<String> = public
+                                    .details
+                                    .users
+                                    .iter()
+                                    .filter_map(|u| {
+                                        extract_uid_email(&String::from_utf8_lossy(u.id.id()))
+                                    })
+                                    .collect();
+                                for email in emails {
+                                    let mut only = public.clone();
+                                    only.details.users.retain(|u| {
+                                        extract_uid_email(&String::from_utf8_lossy(u.id.id()))
+                                            .is_some_and(|e| e.eq_ignore_ascii_case(&email))
+                                    });
+                                    pairs.push((email, only.to_bytes()?));
+                                }
+                            }
+                            let domains = crate::sync::keys::export_wkd(&pairs, folder.dir())?;
+                            // Written over what an earlier export
+                            // left, as on desktops.
+                            folder.publish_all(true)?;
+                            // Shown in the file manager only where
+                            // they stay (on Android they were staged).
+                            Ok((pairs.len(), domains, folder.lasting().is_some()))
+                        },
+                        move |this,
+                              result: anyhow::Result<(usize, Vec<std::path::PathBuf>, bool)>,
+                              cx| match result {
+                            Ok((n, domains, lasting)) => {
+                                let names: Vec<String> = domains
+                                    .iter()
+                                    .filter_map(|d| {
+                                        d.file_name().map(|n| n.to_string_lossy().into_owned())
+                                    })
+                                    .collect();
+                                this.notice(
+                                    t!(
+                                        "tools-exported-wkd-files-for-address-put",
+                                        n = n,
+                                        domains = names.join(", ")
+                                    ),
+                                    false,
+                                    cx,
+                                );
+                                if lasting && let Some(first) = domains.first() {
+                                    cx.reveal_path(first);
+                                }
+                            }
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        },
+                    );
+                });
             }
             ToolAction::SetDefaultApp => {
                 self.task(
@@ -1395,65 +1383,49 @@ impl MailApp {
         }
         let name = printing::file_name(&items, format.extension());
         let start = self.save_start();
-        let picker = cx.prompt_for_new_path(&start, Some(&name));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = picker.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.notice(
-                    match format {
-                        SaveFormat::Pdf => t!("tools-saving-pdf"),
-                        SaveFormat::Html | SaveFormat::Text => t!("print-saving"),
-                    },
-                    false,
-                    cx,
-                );
-                this.task(
-                    cx,
-                    move |_| {
-                        let bytes = match format {
-                            SaveFormat::Pdf => {
-                                crate::display::html::print::messages_pdf(&items, &options, None)?
-                            }
-                            SaveFormat::Html => {
-                                printing::messages_html(&items, &options).into_bytes()
-                            }
-                            SaveFormat::Text => {
-                                printing::messages_text(&items, &options).into_bytes()
-                            }
-                        };
-                        std::fs::write(&path, bytes)?;
-                        Ok(())
-                    },
-                    move |this, result: anyhow::Result<()>, cx| match (result, format) {
-                        (Ok(()), SaveFormat::Pdf) => {
-                            this.notice(t!("tools-saved-as-pdf"), false, cx)
+        self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+            this.notice(
+                match format {
+                    SaveFormat::Pdf => t!("tools-saving-pdf"),
+                    SaveFormat::Html | SaveFormat::Text => t!("print-saving"),
+                },
+                false,
+                cx,
+            );
+            this.task(
+                cx,
+                move |_| {
+                    let bytes = match format {
+                        SaveFormat::Pdf => {
+                            crate::display::html::print::messages_pdf(&items, &options, None)?
                         }
-                        (Ok(()), SaveFormat::Html) => {
-                            this.notice(t!("print-saved-as-html"), false, cx)
-                        }
-                        (Ok(()), SaveFormat::Text) => {
-                            this.notice(t!("print-saved-as-text"), false, cx)
-                        }
-                        (Err(e), SaveFormat::Pdf) => this.notice(
-                            t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)),
-                            true,
-                            cx,
-                        ),
-                        (Err(e), _) => {
-                            this.notice(t!("print-couldnt-save", e = format!("{:#}", e)), true, cx)
-                        }
-                    },
-                );
-            });
-        })
-        .detach();
+                        SaveFormat::Html => printing::messages_html(&items, &options).into_bytes(),
+                        SaveFormat::Text => printing::messages_text(&items, &options).into_bytes(),
+                    };
+                    std::fs::write(target.path(), bytes)?;
+                    target.commit()
+                },
+                move |this, result: anyhow::Result<()>, cx| match (result, format) {
+                    (Ok(()), SaveFormat::Pdf) => this.notice(t!("tools-saved-as-pdf"), false, cx),
+                    (Ok(()), SaveFormat::Html) => this.notice(t!("print-saved-as-html"), false, cx),
+                    (Ok(()), SaveFormat::Text) => this.notice(t!("print-saved-as-text"), false, cx),
+                    (Err(e), SaveFormat::Pdf) => this.notice(
+                        t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)),
+                        true,
+                        cx,
+                    ),
+                    (Err(e), _) => {
+                        this.notice(t!("print-couldnt-save", e = format!("{:#}", e)), true, cx)
+                    }
+                },
+            );
+        });
     }
 
     /// Prints `items` as a PDF through the system's print dialog: AppKit's
     /// on macOS (on this thread), the desktop portal's on Linux (or the PDF
-    /// viewer, without one).
+    /// viewer, without one), the print framework's on Android and
+    /// `UIPrintInteractionController`'s on iOS.
     #[cfg(not(windows))]
     fn print_as_pdf(
         &mut self,
@@ -1462,6 +1434,18 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         if items.is_empty() {
+            return;
+        }
+        // Print isn't offered then, but a keyboard's shortcut still asks.
+        if !crate::display::html::print::printing_available() {
+            self.notice(
+                t!(
+                    "tools-couldnt-print-the-message",
+                    e = t!("html-print-printing-isnt-available-on-this-device")
+                ),
+                true,
+                cx,
+            );
             return;
         }
         let title = printing::title(&items);
@@ -1477,7 +1461,8 @@ impl MailApp {
                 return Ok((pdf, None));
                 #[cfg(not(target_os = "macos"))]
                 {
-                    let how = crate::display::html::print::print_pdf(&pdf, &title)?;
+                    let page = crate::display::html::print::page_for(&options);
+                    let how = crate::display::html::print::print_pdf(&pdf, &title, page)?;
                     Ok((Vec::new(), Some(how)))
                 }
             },
@@ -1618,8 +1603,13 @@ impl MailApp {
         }
         let mut started: Option<Entity<Composer>> = None;
         let mut files = Vec::new();
+        let mut shares = false;
         for request in requests {
-            if let Some(action) = crate::manage::widgets::WidgetAction::parse(&request) {
+            if crate::display::launch::is_shares(&request) {
+                // macOS's Share menu: collected off this thread, each share
+                // a message of its own.
+                shares = true;
+            } else if let Some(action) = crate::manage::widgets::WidgetAction::parse(&request) {
                 self.open_widget_action(action, w, cx);
             } else if let Some(target) = request.strip_prefix(crate::display::launch::NOTIFICATION)
             {
@@ -1659,7 +1649,72 @@ impl MailApp {
                 composer.update(cx, |c, cx| c.add_files(files, cx));
             }
         }
+        if shares {
+            self.take_shares(w, cx);
+        }
         w.activate_window();
+    }
+
+    /// Takes what macOS's Share extension left in the App Group container
+    /// (`manage::shares`): read and moved off this thread, then each share
+    /// starts a message with its subject, text and files.
+    #[cfg(target_os = "macos")]
+    fn take_shares(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let data = self.backend.store.path.clone();
+        let collecting = cx.background_spawn(async move {
+            use crate::manage::shares;
+            let taken = shares::collect(&data);
+            // Taken a few at a time: whether more wait.
+            let more = taken.len() >= shares::MAX_SHARES && shares::waiting();
+            (taken, more)
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let (shares, more) = collecting.await;
+            if shares.is_empty() {
+                return;
+            }
+            let _ = this.update_in(cx, |this, w, cx| {
+                for share in shares {
+                    this.open_share(share, w, cx);
+                }
+                w.activate_window();
+            });
+            if more {
+                crate::display::launch::push(crate::manage::shares::LINK.to_owned());
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn take_shares(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
+    /// A new message from one share: its subject and text, as a `mailto:`
+    /// link's would be (without a link's length limit), and its files.
+    #[cfg(target_os = "macos")]
+    fn open_share(
+        &mut self,
+        share: crate::manage::shares::Share,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.composers.len();
+        self.compose_link(
+            super::links::Mailto {
+                subject: share.subject,
+                body: share.text,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+        // None when no composer could open (still setting up an account).
+        if self.composers.len() > before
+            && let Some(composer) = self.composers.last().cloned()
+            && !share.files.is_empty()
+        {
+            composer.update(cx, |c, cx| c.add_files(share.files, cx));
+        }
     }
 
     /// Opens what a home-screen widget asked for: an inbox (one account or
@@ -1756,6 +1811,7 @@ impl MailApp {
                     self.open_summary(id, w, cx);
                     self.summary_packages = true;
                     self.summary_receipts = false;
+                    self.summary_digest = false;
                     if self.mobile.on {
                         self.mobile.mailboxes = false;
                         self.mobile_pushed(cx);
@@ -1772,6 +1828,7 @@ impl MailApp {
                     self.open_summary(id, w, cx);
                     self.summary_receipts = true;
                     self.summary_packages = false;
+                    self.summary_digest = false;
                     if self.mobile.on {
                         self.mobile.mailboxes = false;
                         self.mobile_pushed(cx);
@@ -2092,7 +2149,15 @@ fn set_default_mail_app() -> anyhow::Result<(String, Option<bool>)> {
             is_default_mail_app(),
         ))
     }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    // Apps can't make themselves the default: Picacho's page in the
+    // Settings app offers it (Default Mail App), with the mail client
+    // entitlement (packaging/ios/DefaultMailApp.swift).
+    #[cfg(target_os = "ios")]
+    {
+        crate::ios::open_app_settings();
+        Ok((t!("tools-in-settings-choose-default-mail-app").into(), None))
+    }
+    #[cfg(target_os = "android")]
     {
         anyhow::bail!(t!("tools-choose-your-default-email-app-in"))
     }

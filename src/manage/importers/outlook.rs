@@ -5,10 +5,12 @@
 //!
 //! A PST message becomes an RFC 5322 message as an Outlook `.msg` file
 //! does (`sync::msg::eml_from_mapi`): its properties, recipients and
-//! attachments (attached messages without their own attachments). Only
-//! mail is read (`IPM.Note`, meeting requests and reports); contacts,
-//! calendars and tasks in a PST are left out. Offline caches of Exchange
-//! (`.ost`) are not PST files, and are refused.
+//! attachments (attached messages without their own attachments). Its
+//! folders are told apart by their container class: mail folders are
+//! mailboxes (only mail is read from them: `IPM.Note`, meeting requests
+//! and reports); calendar and task folders are calendars, and contact
+//! folders address books, read as iCalendar and vCard (`items`). Offline
+//! caches of Exchange (`.ost`) are not PST files, and are refused.
 use super::*;
 use crate::sync::msg::{MapiAttachment, MapiMessage, MapiProps};
 use outlook_pst::{
@@ -26,6 +28,9 @@ use outlook_pst::{
     ndb::node_id::NodeId,
 };
 use std::rc::Rc;
+
+#[path = "outlook_items.rs"]
+mod items;
 
 /// How deep folders are followed.
 const MAX_DEPTH: usize = 32;
@@ -165,6 +170,107 @@ impl Opened {
     }
 }
 
+/// A calendar, task or contact item: its properties as they are, its
+/// recipients (a meeting's attendees), and a contact's picture.
+struct Item {
+    props: items::ItemProps,
+    recipients: Vec<MapiProps>,
+    photo: Option<Vec<u8>>,
+    /// A repeating appointment's changed occurrences' own items (its
+    /// exception attachments), where asked for.
+    exceptions: Vec<items::ItemProps>,
+}
+
+/// What of an item's attachments is read with it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Attached {
+    Nothing,
+    /// A contact's picture.
+    Photo,
+    /// A repeating appointment's changed occurrences.
+    Exceptions,
+}
+
+impl Opened {
+    /// Item `entry`, its properties `wanted` alone; and from its
+    /// attachments, a contact's picture (the one marked
+    /// `PR_ATTACHMENT_CONTACTPHOTO`; those too large to be one aren't
+    /// read) or a repeating appointment's changed occurrences (attached
+    /// messages, their properties `wanted` too; files aren't read).
+    fn item(&self, entry: &EntryId, wanted: &[u16], attached: Attached) -> Result<Item> {
+        macro_rules! read {
+            ($store:expr, $message:ty, $attachment:ty) => {{
+                let m = <$message>::read($store.clone(), entry, Some(wanted))?;
+                let props = items::ItemProps::of(m.properties().iter());
+                let recipients = rows(m.recipient_table().map(|t| t.as_ref()));
+                let mut picture = None;
+                let mut exceptions = Vec::new();
+                if attached == Attached::Exceptions
+                    && let Some(table) = m.attachment_table()
+                {
+                    for row in table.rows_matrix().take(items::MAX_EXCEPTIONS) {
+                        // Attached messages only (method 5), never files.
+                        let columns = row_props(table.as_ref(), row);
+                        if columns.fixed.get(&0x3705).is_some_and(|m| *m != 5)
+                            || columns.fixed.get(&0x0E20).copied().unwrap_or(0)
+                                > 4 * items::MAX_PHOTO as u64
+                        {
+                            continue;
+                        }
+                        let node = NodeId::from(u32::from(row.id()));
+                        let Ok(a) = <$attachment>::read(m.clone(), node, Some(wanted)) else {
+                            continue;
+                        };
+                        if let Some(AttachmentData::Message(nested)) = a.data() {
+                            exceptions.push(items::ItemProps::of(nested.properties().iter()));
+                        }
+                    }
+                }
+                if attached == Attached::Photo
+                    && let Some(table) = m.attachment_table()
+                {
+                    for row in table.rows_matrix().take(MAX_PARTS) {
+                        // Larger than a picture is kept: not read at all
+                        // (the table gives each one's size).
+                        let size = row_props(table.as_ref(), row)
+                            .fixed
+                            .get(&0x0E20)
+                            .copied()
+                            .unwrap_or(0);
+                        if size > 2 * items::MAX_PHOTO as u64 {
+                            continue;
+                        }
+                        let node = NodeId::from(u32::from(row.id()));
+                        let Ok(a) = <$attachment>::read(m.clone(), node, None) else {
+                            continue;
+                        };
+                        let flags = props_of(a.properties().iter());
+                        if flags.fixed.get(&0x7FFF).copied() != Some(1) {
+                            continue;
+                        }
+                        if let Some(AttachmentData::Binary(data)) = a.data()
+                            && data.buffer().len() <= items::MAX_PHOTO
+                        {
+                            picture = Some(data.buffer().to_vec());
+                        }
+                        break;
+                    }
+                }
+                Ok(Item {
+                    props,
+                    recipients,
+                    photo: picture,
+                    exceptions,
+                })
+            }};
+        }
+        match self {
+            Self::Unicode(s) => read!(s, UnicodeMessage, UnicodeAttachment),
+            Self::Ansi(s) => read!(s, AnsiMessage, AnsiAttachment),
+        }
+    }
+}
+
 /// A property's value kept as `MapiProps` keeps it.
 fn put(props: &mut MapiProps, id: u16, value: &PropertyValue) {
     match value {
@@ -236,8 +342,40 @@ fn row_props(table: &dyn TableContext, row: &TableRowData) -> MapiProps {
     props
 }
 
-/// A folder of a PST store: its path of names, its message count, and it.
-type PstFolderAt = (Vec<String>, usize, Rc<dyn PstFolder>);
+/// A folder of a PST store: its path of names, its message count, what it
+/// holds, and it.
+type PstFolderAt = (Vec<String>, usize, FolderKind, Rc<dyn PstFolder>);
+
+/// What a PST folder holds, by its container class (`PR_CONTAINER_CLASS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderKind {
+    Mail,
+    Calendar,
+    Tasks,
+    Contacts,
+    /// Notes, the journal and the like, not imported.
+    Other,
+}
+
+fn folder_kind(class: &str) -> FolderKind {
+    let class = class.trim().to_ascii_lowercase();
+    if class.is_empty() || class.starts_with("ipf.note") || class.starts_with("ipf.imap") {
+        FolderKind::Mail
+    } else if class.starts_with("ipf.appointment") {
+        FolderKind::Calendar
+    } else if class.starts_with("ipf.task") {
+        FolderKind::Tasks
+    } else if class.starts_with("ipf.contact") {
+        FolderKind::Contacts
+    } else if class.starts_with("ipf.stickynote")
+        || class.starts_with("ipf.journal")
+        || class.starts_with("ipf.configuration")
+    {
+        FolderKind::Other
+    } else {
+        FolderKind::Mail
+    }
+}
 
 /// A folder's subfolders.
 fn subfolders(store: &Rc<dyn PstStore>, folder: &dyn PstFolder) -> Vec<Rc<dyn PstFolder>> {
@@ -273,9 +411,14 @@ fn walk(
         let properties = child.properties();
         let name = properties.display_name().unwrap_or_default();
         let count = properties.content_count().unwrap_or(0).max(0) as usize;
+        let class = match properties.get(0x3613) {
+            Some(PropertyValue::Unicode(v)) => v.to_string(),
+            Some(PropertyValue::String8(v)) => String::from_utf8_lossy(v.buffer()).into_owned(),
+            _ => String::new(),
+        };
         let mut path = names.to_vec();
         path.push(name);
-        out.push((path.clone(), count, child.clone()));
+        out.push((path.clone(), count, folder_kind(&class), child.clone()));
         walk(store, child.as_ref(), &path, depth + 1, out);
     }
 }
@@ -316,21 +459,45 @@ fn scan_pst_unguarded(file: &Path) -> Result<FoundProfile> {
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| file_label(file));
     let mut profile = FoundProfile::new(App::Outlook, name.clone(), file);
-    for (path, count, _) in folders(&opened)? {
+    for (path, count, kind, _) in folders(&opened)? {
         if count == 0 {
             continue;
         }
         let mut shown = vec![name.clone()];
         shown.extend(path.iter().cloned());
-        profile.mailboxes.push(FoundMailbox {
-            path: shown,
-            source: MailSource::Pst {
-                file: file.to_owned(),
-                folder: path,
-            },
-            messages: count,
-            bytes: 0,
-        });
+        match kind {
+            FolderKind::Mail => profile.mailboxes.push(FoundMailbox {
+                path: shown,
+                source: MailSource::Pst {
+                    file: file.to_owned(),
+                    folder: path,
+                },
+                messages: count,
+                bytes: 0,
+            }),
+            FolderKind::Calendar | FolderKind::Tasks => profile.calendars.push(FoundCalendar {
+                name: shown.join(" › "),
+                events: if kind == FolderKind::Calendar {
+                    count
+                } else {
+                    0
+                },
+                tasks: if kind == FolderKind::Tasks { count } else { 0 },
+                source: CalendarSource::Pst {
+                    file: file.to_owned(),
+                    folder: path,
+                },
+            }),
+            FolderKind::Contacts => profile.address_books.push(FoundBook {
+                name: shown.join(" › "),
+                count,
+                source: BookSource::Pst {
+                    file: file.to_owned(),
+                    folder: path,
+                },
+            }),
+            FolderKind::Other => {}
+        }
     }
     Ok(profile)
 }
@@ -383,11 +550,7 @@ fn read_pst_folder_unguarded(
 ) -> Result<usize> {
     let opened = Opened::open(file)?;
     let store = opened.store();
-    let folder = folders(&opened)?
-        .into_iter()
-        .find(|(p, _, _)| p == path)
-        .map(|(_, _, f)| f)
-        .context(t!("manage-importers-pst-folder-gone"))?;
+    let folder = folder_at(&opened, path)?;
     let Some(contents) = folder.contents_table() else {
         return Ok(0);
     };
@@ -437,6 +600,36 @@ fn read_pst_folder_unguarded(
     Ok(too_large)
 }
 
+/// The PST file's folder at `path` (its names from the top of personal
+/// folders).
+fn folder_at(opened: &Opened, path: &[String]) -> Result<Rc<dyn PstFolder>> {
+    folders(opened)?
+        .into_iter()
+        .find(|(p, _, _, _)| p == path)
+        .map(|(_, _, _, f)| f)
+        .context(t!("manage-importers-pst-folder-gone"))
+}
+
+/// The calendar or task list in the PST file's folder at `path`, as one
+/// VCALENDAR, and how many of its items were left out.
+pub(crate) fn read_pst_calendar(file: &Path, path: &[String]) -> Result<(String, usize)> {
+    guarded(|| {
+        let opened = Opened::open(file)?;
+        let folder = folder_at(&opened, path)?;
+        items::read_calendar(&opened, folder.as_ref())
+    })
+}
+
+/// The contacts (and distribution lists, as groups) in the PST file's
+/// folder at `path`.
+pub(crate) fn read_pst_contacts(file: &Path, path: &[String]) -> Result<Vec<Card>> {
+    guarded(|| {
+        let opened = Opened::open(file)?;
+        let folder = folder_at(&opened, path)?;
+        items::read_contacts(&opened, folder.as_ref())
+    })
+}
+
 /// A Windows FILETIME (100-ns ticks since 1601) as seconds since 1970.
 fn filetime_to_unix(ft: u64) -> Option<i64> {
     const EPOCH_DIFF_SECS: u64 = 11_644_473_600;
@@ -465,8 +658,10 @@ mod registry {
         };
         let bytes: &[u8] = &value;
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .take_while(|&u| u != 0)
             .collect();
         String::from_utf16_lossy(&units)

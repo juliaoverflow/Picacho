@@ -20,9 +20,22 @@ pub struct Imported {
     pub added: usize,
     /// Events already there (by UID), replaced by the file's.
     pub replaced: usize,
+    /// Events the server had already, past the time read here (a new one
+    /// of the same UID was refused as there), left as they are.
+    pub already: usize,
     /// Events the server wouldn't take, and why the first wasn't.
     pub failed: usize,
     pub first_error: Option<String>,
+    /// Stopped before every item was saved (an import of another app's).
+    pub stopped: bool,
+}
+
+/// Whether saving a new item failed because the server has one of its
+/// UID already (its resource is there: 412 to If-None-Match), as an
+/// item imported before and since gone out of the time read here.
+pub(super) fn there_already(e: &anyhow::Error) -> bool {
+    e.chain()
+        .any(|c| c.downcast_ref::<crate::sync::dav::Changed>().is_some())
 }
 
 impl Backend {
@@ -35,33 +48,6 @@ impl Backend {
         paths: &[std::path::PathBuf],
         calendar: Option<&str>,
     ) -> Result<Imported> {
-        let target = match calendar {
-            Some(c) => c.to_owned(),
-            None => {
-                self.default_calendar()
-                    .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take-2"))?
-                    .href
-            }
-        };
-        if !pim_sources::inside(Pim::Calendar) {
-            let id = self
-                .calendar_source_of(&target)
-                .unwrap_or_else(|| self.default_calendar_source());
-            return self.in_calendar_source(&id, || self.import_ics(paths, Some(&target)));
-        }
-        let server = self
-            .calendar_server()
-            .with_context(|| t!("manage-calendar-set-up-a-calendar-server-in"))?;
-        ensure!(
-            !server.feed,
-            t!("manage-calendar-subscribed-calendars-are-read-only")
-        );
-        if let Some(cal) = self.calendars().into_iter().find(|c| c.href == target) {
-            ensure!(
-                cal.writable,
-                t!("manage-calendar-files-is-read-only", name = cal.name)
-            );
-        }
         let mut read = Vec::new();
         for path in paths {
             ensure!(
@@ -76,49 +62,101 @@ impl Backend {
             read.extend(ical::parse(&text).events);
         }
         ensure!(!read.is_empty(), t!("manage-calendar-files-no-events"));
+        self.import_events(read, calendar, None)
+    }
+
+    /// Adds events read from iCalendar (a file's, another app's) to
+    /// calendar `calendar` (an href; `None` for where new events go), as
+    /// `import_ics` does: by series (a repeating event with its changed
+    /// occurrences), each replacing the one of its UID where it is. No
+    /// invitations go out for meetings among them (`calendar::quietly`):
+    /// they were sent, if ever, when the meetings were made. A stop asked
+    /// for with `cancel` ends it with what was saved (`stopped`).
+    pub fn import_events(
+        &self,
+        read: Vec<Event>,
+        calendar: Option<&str>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Imported> {
+        let target = match calendar {
+            Some(c) => c.to_owned(),
+            None => {
+                self.default_calendar()
+                    .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take-2"))?
+                    .href
+            }
+        };
+        if !pim_sources::inside(Pim::Calendar) {
+            let id = self
+                .calendar_source_of(&target)
+                .unwrap_or_else(|| self.default_calendar_source());
+            return self
+                .in_calendar_source(&id, || self.import_events(read, Some(&target), cancel));
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-set-up-a-calendar-server-in"))?;
+        ensure!(
+            !server.feed,
+            t!("manage-calendar-subscribed-calendars-are-read-only")
+        );
+        if let Some(cal) = self.calendars().into_iter().find(|c| c.href == target) {
+            ensure!(
+                cal.writable,
+                t!("manage-calendar-files-is-read-only", name = cal.name)
+            );
+        }
+        ensure!(!read.is_empty(), t!("manage-calendar-files-no-events"));
         let mut kept = self.calendar_events();
         let mut done = Imported::default();
-        for (mut series, mut overrides) in files::grouped(read) {
-            if series.uid.trim().is_empty() {
-                series.uid = format!("{}@picacho", uuid::Uuid::new_v4());
-                series.source.clear();
-            }
-            for o in overrides.iter_mut() {
-                o.uid = series.uid.clone();
-            }
-            let existing = kept.iter().find(|s| s.event.uid == series.uid).cloned();
-            let replacing = existing.is_some();
-            let stored = match existing {
-                Some(s) => Stored {
-                    event: series,
-                    overrides,
-                    ..s
-                },
-                None => Stored {
-                    event: series,
-                    overrides,
-                    calendar: target.clone(),
-                    ..Default::default()
-                },
-            };
-            match self.calendar_save(&server, &stored.calendar, &stored) {
-                Ok(saved) => {
-                    kept.retain(|s| s.event.uid != saved.event.uid);
-                    kept.push(saved);
-                    if replacing {
-                        done.replaced += 1;
-                    } else {
-                        done.added += 1;
+        super::calendar::quietly(|| {
+            for (mut series, mut overrides) in files::grouped(read) {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    done.stopped = true;
+                    break;
+                }
+                if series.uid.trim().is_empty() {
+                    series.uid = format!("{}@picacho", uuid::Uuid::new_v4());
+                    series.source.clear();
+                }
+                for o in overrides.iter_mut() {
+                    o.uid = series.uid.clone();
+                }
+                let existing = kept.iter().find(|s| s.event.uid == series.uid).cloned();
+                let replacing = existing.is_some();
+                let stored = match existing {
+                    Some(s) => Stored {
+                        event: series,
+                        overrides,
+                        ..s
+                    },
+                    None => Stored {
+                        event: series,
+                        overrides,
+                        calendar: target.clone(),
+                        ..Default::default()
+                    },
+                };
+                match self.calendar_save(&server, &stored.calendar, &stored) {
+                    Ok(saved) => {
+                        kept.retain(|s| s.event.uid != saved.event.uid);
+                        kept.push(saved);
+                        if replacing {
+                            done.replaced += 1;
+                        } else {
+                            done.added += 1;
+                        }
+                    }
+                    Err(e) if !replacing && there_already(&e) => done.already += 1,
+                    Err(e) => {
+                        done.failed += 1;
+                        done.first_error.get_or_insert_with(|| format!("{e:#}"));
                     }
                 }
-                Err(e) => {
-                    done.failed += 1;
-                    done.first_error.get_or_insert_with(|| format!("{e:#}"));
-                }
             }
-        }
+        });
         self.save_events(kept)?;
-        if done.added + done.replaced == 0
+        if done.added + done.replaced + done.already == 0
             && let Some(e) = &done.first_error
         {
             bail!("{e}");

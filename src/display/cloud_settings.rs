@@ -1,6 +1,8 @@
 //! Settings → Composing → Large attachments: the cloud storage (Nextcloud,
-//! or any WebDAV folder) that attachments too large to send by mail are
-//! uploaded to and shared from as links (`manage::outgoing`).
+//! any WebDAV folder, a mail account's Google Drive or OneDrive, Dropbox,
+//! an S3-compatible bucket, or a Mac's iCloud Drive) that attachments too
+//! large to send by mail are uploaded to and shared from as links
+//! (`manage::outgoing`, `manage::cloud`).
 use super::*;
 use crate::manage::composing::{CloudKind, CloudStorage};
 use crate::manage::outgoing::CLOUD_SECRET;
@@ -22,6 +24,9 @@ pub(super) struct CloudUi {
     password: Entity<InputState>,
     folder: Entity<InputState>,
     public_url: Entity<InputState>,
+    /// S3: the bucket, and the region (empty: told from the endpoint).
+    bucket: Entity<InputState>,
+    region: Entity<InputState>,
     /// The kind chosen, before it is saved.
     kind: CloudKind,
     /// Google Drive and OneDrive: the mail account chosen.
@@ -73,7 +78,21 @@ impl CloudUi {
                 window,
                 cx,
             ),
-            kind: if saved.kind == CloudKind::None {
+            bucket: field(
+                t!("cloud-settings-bucket"),
+                &saved.bucket,
+                false,
+                window,
+                cx,
+            ),
+            region: field(
+                t!("cloud-settings-region-placeholder"),
+                &saved.region,
+                false,
+                window,
+                cx,
+            ),
+            kind: if saved.kind == CloudKind::None || !saved.kind.available_here() {
                 CloudKind::Nextcloud
             } else {
                 saved.kind
@@ -91,15 +110,26 @@ impl MailApp {
     /// The storage as the fields say.
     fn typed_cloud(&self, cx: &App) -> CloudStorage {
         let ui = &self.cloud;
+        let saved = &self.compose_options.cloud;
+        let password_kind = ui.kind.uses_password();
         CloudStorage {
             kind: ui.kind,
-            url: Self::value(&ui.url, cx).trim().to_owned(),
-            user: Self::value(&ui.user, cx).trim().to_owned(),
+            url: if password_kind {
+                Self::value(&ui.url, cx).trim().to_owned()
+            } else {
+                String::new()
+            },
+            user: match ui.kind {
+                k if k.uses_password() => Self::value(&ui.user, cx).trim().to_owned(),
+                // The Dropbox account connected (set once connected).
+                CloudKind::Dropbox if saved.kind == CloudKind::Dropbox => saved.user.clone(),
+                _ => String::new(),
+            },
             folder: Self::value(&ui.folder, cx)
                 .trim()
                 .trim_matches('/')
                 .to_owned(),
-            public_url: if ui.kind == CloudKind::WebDav {
+            public_url: if matches!(ui.kind, CloudKind::WebDav | CloudKind::S3) {
                 Self::value(&ui.public_url, cx).trim().to_owned()
             } else {
                 String::new()
@@ -110,7 +140,66 @@ impl MailApp {
             } else {
                 String::new()
             },
+            bucket: if ui.kind == CloudKind::S3 {
+                Self::value(&ui.bucket, cx).trim().to_owned()
+            } else {
+                String::new()
+            },
+            region: if ui.kind == CloudKind::S3 {
+                Self::value(&ui.region, cx).trim().to_owned()
+            } else {
+                String::new()
+            },
         }
+    }
+
+    /// The link lifetimes `kind` offers, in days (0: no end).
+    fn expire_choices(kind: CloudKind) -> &'static [u32] {
+        match kind {
+            CloudKind::S3 => &[1, 3, 7],
+            CloudKind::Nextcloud
+            | CloudKind::OneDrive
+            | CloudKind::Dropbox
+            | CloudKind::ProtonDrive => &[0, 7, 30, 90],
+            _ => &[],
+        }
+    }
+
+    /// Saves `storage` (and `password` in the keychain where one was
+    /// typed), disconnecting a Dropbox it replaces.
+    fn save_cloud(
+        &mut self,
+        storage: CloudStorage,
+        password: Option<zeroize::Zeroizing<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let was_dropbox = self.compose_options.cloud.kind == CloudKind::Dropbox
+            && storage.kind != CloudKind::Dropbox;
+        let mut options = self.compose_options.clone();
+        options.cloud = storage;
+        self.save_compose_options(options, cx);
+        self.cloud.status = None;
+        if password.is_none() && !was_dropbox {
+            self.notice(t!("cloud-settings-saved"), false, cx);
+            return;
+        }
+        self.task(
+            cx,
+            move |b| {
+                if was_dropbox {
+                    b.disconnect_dropbox();
+                    crate::manage::store::delete_secret(CLOUD_SECRET)?;
+                }
+                match password {
+                    Some(p) => crate::manage::store::write_secret_text(CLOUD_SECRET, &p),
+                    None => Ok(()),
+                }
+            },
+            |this, result, cx| match result {
+                Ok(()) => this.notice(t!("cloud-settings-saved"), false, cx),
+                Err(e) => this.notice(format!("{e:#}"), true, cx),
+            },
+        );
     }
 
     /// The accounts whose own storage `kind` can be: Gmail accounts for
@@ -123,6 +212,7 @@ impl MailApp {
                     a.provider == Provider::Gmail && a.oauth && a.sso.is_none()
                 }
                 CloudKind::OneDrive => a.provider == Provider::Outlook && a.graph() && a.oauth,
+                CloudKind::ProtonDrive => a.provider == Provider::Proton,
                 _ => false,
             })
             .collect()
@@ -138,6 +228,15 @@ impl MailApp {
             CloudAction::Kind(kind) => {
                 self.cloud.kind = kind;
                 self.cloud.status = None;
+                // A lifetime this storage offers.
+                let choices = Self::expire_choices(kind);
+                if !choices.is_empty() && !choices.contains(&self.cloud.expire_days) {
+                    self.cloud.expire_days = if kind == CloudKind::S3 {
+                        crate::manage::cloud::s3::MAX_LINK_DAYS
+                    } else {
+                        0
+                    };
+                }
                 // The only account that can be, chosen already.
                 if kind.uses_account()
                     && !self
@@ -193,31 +292,62 @@ impl MailApp {
                     },
                 );
             }
+            CloudAction::Save if self.cloud.kind == CloudKind::Dropbox => {
+                // Connected in the browser; its token replaces any password.
+                let mut storage = self.typed_cloud(cx);
+                self.cloud.connecting = true;
+                self.cloud.status = None;
+                self.task(
+                    cx,
+                    |b| b.connect_dropbox(Arc::new(std::sync::atomic::AtomicBool::new(false))),
+                    move |this, result, cx| {
+                        this.cloud.connecting = false;
+                        match result {
+                            Ok(account) => {
+                                storage.user = account;
+                                let mut options = this.compose_options.clone();
+                                options.cloud = storage;
+                                this.save_compose_options(options, cx);
+                                this.notice(t!("cloud-settings-saved"), false, cx);
+                            }
+                            Err(e) => this.cloud.status = Some((false, format!("{e:#}"))),
+                        }
+                    },
+                );
+            }
+            CloudAction::Save if self.cloud.kind == CloudKind::ICloudDrive => {
+                let storage = self.typed_cloud(cx);
+                self.save_cloud(storage, None, cx);
+            }
             CloudAction::Save => {
                 let storage = self.typed_cloud(cx);
                 if storage.url.is_empty() || storage.user.is_empty() {
-                    self.notice(t!("cloud-settings-needs-address-and-user"), true, cx);
+                    self.notice(
+                        if storage.kind == CloudKind::S3 {
+                            t!("cloud-settings-needs-endpoint-and-key")
+                        } else {
+                            t!("cloud-settings-needs-address-and-user")
+                        },
+                        true,
+                        cx,
+                    );
+                    return;
+                }
+                if storage.kind == CloudKind::S3
+                    && let Err(e) = crate::manage::cloud::s3::validate(&storage)
+                {
+                    self.notice(format!("{e:#}"), true, cx);
                     return;
                 }
                 let password = zeroize::Zeroizing::new(Self::value(&self.cloud.password, cx));
-                Self::set(&self.cloud.password, "", w, cx);
-                let mut options = self.compose_options.clone();
-                options.cloud = storage;
-                self.save_compose_options(options, cx);
-                if !password.is_empty() {
-                    let password = password.clone();
-                    self.task(
-                        cx,
-                        move |_| crate::manage::store::write_secret_text(CLOUD_SECRET, &password),
-                        |this, result, cx| match result {
-                            Ok(()) => this.notice(t!("cloud-settings-saved"), false, cx),
-                            Err(e) => this.notice(format!("{e:#}"), true, cx),
-                        },
-                    );
-                } else {
-                    self.notice(t!("cloud-settings-saved"), false, cx);
+                // What the keychain kept was Dropbox's token, not a password.
+                if password.is_empty() && self.compose_options.cloud.kind == CloudKind::Dropbox {
+                    self.notice(t!("cloud-settings-needs-password"), true, cx);
+                    return;
                 }
-                self.cloud.status = None;
+                Self::set(&self.cloud.password, "", w, cx);
+                let password = (!password.is_empty()).then_some(password);
+                self.save_cloud(storage, password, cx);
             }
             CloudAction::Check => {
                 let storage = self.typed_cloud(cx);
@@ -240,6 +370,7 @@ impl MailApp {
                 );
             }
             CloudAction::Remove => {
+                let dropbox = self.compose_options.cloud.kind == CloudKind::Dropbox;
                 let mut options = self.compose_options.clone();
                 options.cloud = CloudStorage::default();
                 self.save_compose_options(options, cx);
@@ -249,13 +380,20 @@ impl MailApp {
                     &self.cloud.password,
                     &self.cloud.folder,
                     &self.cloud.public_url,
+                    &self.cloud.bucket,
+                    &self.cloud.region,
                 ] {
                     Self::set(field, "", w, cx);
                 }
                 self.cloud.status = None;
                 self.task(
                     cx,
-                    |_| crate::manage::store::delete_secret(CLOUD_SECRET),
+                    move |b| {
+                        if dropbox {
+                            b.disconnect_dropbox();
+                        }
+                        crate::manage::store::delete_secret(CLOUD_SECRET)
+                    },
                     |_, _, _| {},
                 );
             }
@@ -277,8 +415,13 @@ impl MailApp {
                     ("WebDAV", CloudKind::WebDav),
                     ("Google Drive", CloudKind::GoogleDrive),
                     ("OneDrive", CloudKind::OneDrive),
+                    ("Proton Drive", CloudKind::ProtonDrive),
+                    ("Dropbox", CloudKind::Dropbox),
+                    ("S3", CloudKind::S3),
+                    ("iCloud Drive", CloudKind::ICloudDrive),
                 ]
                 .into_iter()
+                .filter(|(_, kind)| kind.available_here())
                 .map(|(label, kind)| {
                     (
                         label.to_owned(),
@@ -289,7 +432,7 @@ impl MailApp {
                 .collect(),
                 cx,
             )
-            .max_w(px(460.));
+            .max_w(px(560.));
         let text_field = |id: &'static str, state: &Entity<InputState>| {
             div()
                 .id(id)
@@ -299,26 +442,17 @@ impl MailApp {
                 .child(field(Input::new(state), c, false))
         };
         let state = if saved.configured() {
-            let host = match saved.kind {
-                CloudKind::GoogleDrive | CloudKind::OneDrive => {
-                    let email = self
-                        .accounts
-                        .iter()
-                        .find(|a| a.id == saved.account)
-                        .map(|a| a.email.clone())
-                        .unwrap_or_default();
-                    format!(
-                        "{} ({email})",
-                        if saved.kind == CloudKind::GoogleDrive {
-                            "Google Drive"
-                        } else {
-                            "OneDrive"
-                        }
-                    )
-                }
-                _ => saved.url.clone(),
-            };
-            t!("cloud-settings-in-use", host = host)
+            let host = saved.host_label(|id| {
+                self.accounts
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(|a| a.email.clone())
+            });
+            if saved.kind.available_here() {
+                t!("cloud-settings-in-use", host = host)
+            } else {
+                t!("cloud-settings-in-use-elsewhere", host = host)
+            }
         } else {
             t!("cloud-settings-not-set-up").to_owned()
         };
@@ -334,10 +468,10 @@ impl MailApp {
             let accounts = self.cloud_accounts(ui.kind);
             rows = if accounts.is_empty() {
                 rows.row(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
-                    if ui.kind == CloudKind::GoogleDrive {
-                        t!("cloud-settings-no-google-account")
-                    } else {
-                        t!("cloud-settings-no-graph-account")
+                    match ui.kind {
+                        CloudKind::GoogleDrive => t!("cloud-settings-no-google-account"),
+                        CloudKind::ProtonDrive => t!("cloud-settings-no-proton-account"),
+                        _ => t!("cloud-settings-no-graph-account"),
                     },
                 ))
             } else {
@@ -359,7 +493,11 @@ impl MailApp {
                     .max_w(px(460.));
                 rows.row(self.setting_row(
                     t!("cloud-settings-account"),
-                    t!("cloud-settings-account-caption"),
+                    if ui.kind == CloudKind::ProtonDrive {
+                        t!("cloud-settings-proton-account-caption")
+                    } else {
+                        t!("cloud-settings-account-caption")
+                    },
                     choices,
                 ))
             };
@@ -368,6 +506,88 @@ impl MailApp {
                 "",
                 text_field("cloud-folder", &ui.folder),
             ));
+        } else if ui.kind == CloudKind::Dropbox {
+            let connected = (saved.kind == CloudKind::Dropbox && saved.configured())
+                .then(|| saved.user.clone());
+            let registered = crate::sync::app_config::get(crate::manage::cloud::dropbox::APP_KEY)
+                .is_some_and(|k| !k.trim().is_empty());
+            rows = rows.row(
+                self.setting_row(
+                    t!("cloud-settings-account"),
+                    t!("cloud-settings-dropbox-caption"),
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(match connected {
+                            Some(account) => {
+                                t!("cloud-settings-dropbox-connected", account = account)
+                            }
+                            None if registered => {
+                                t!("cloud-settings-dropbox-not-connected").to_owned()
+                            }
+                            None => t!("cloud-settings-dropbox-not-registered").to_owned(),
+                        }),
+                ),
+            );
+            rows = rows.row(self.setting_row(
+                t!("cloud-settings-folder"),
+                t!("cloud-settings-folder-caption"),
+                text_field("cloud-folder", &ui.folder),
+            ));
+        } else if ui.kind == CloudKind::ICloudDrive {
+            rows = rows
+                .row(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("cloud-settings-icloud-explained")),
+                )
+                .row(self.setting_row(
+                    t!("cloud-settings-folder"),
+                    t!("cloud-settings-folder-caption"),
+                    text_field("cloud-folder", &ui.folder),
+                ));
+        } else if ui.kind == CloudKind::S3 {
+            rows = rows
+                .row(self.setting_row(
+                    t!("cloud-settings-endpoint"),
+                    t!("cloud-settings-endpoint-caption"),
+                    text_field("cloud-url", &ui.url),
+                ))
+                .row(self.setting_row(
+                    t!("cloud-settings-bucket"),
+                    "",
+                    text_field("cloud-bucket", &ui.bucket),
+                ))
+                .row(self.setting_row(
+                    t!("cloud-settings-region"),
+                    t!("cloud-settings-region-caption"),
+                    text_field("cloud-region", &ui.region),
+                ))
+                .row(self.setting_row(
+                    t!("cloud-settings-access-key"),
+                    "",
+                    text_field("cloud-user", &ui.user),
+                ))
+                .row(self.setting_row(
+                    t!("cloud-settings-secret-key"),
+                    if saved.configured() && saved.kind == CloudKind::S3 {
+                        t!("cloud-settings-password-kept")
+                    } else {
+                        ""
+                    },
+                    text_field("cloud-password", &ui.password),
+                ))
+                .row(self.setting_row(
+                    t!("cloud-settings-folder"),
+                    t!("cloud-settings-folder-caption"),
+                    text_field("cloud-folder", &ui.folder),
+                ))
+                .row(self.setting_row(
+                    t!("cloud-settings-public-address"),
+                    t!("cloud-settings-s3-public-address-caption"),
+                    text_field("cloud-public", &ui.public_url),
+                ));
         } else {
             rows = rows
                 .row(self.setting_row(
@@ -386,7 +606,7 @@ impl MailApp {
                 ))
                 .row(self.setting_row(
                     t!("cloud-settings-app-password"),
-                    if saved.configured() {
+                    if saved.configured() && saved.kind.uses_password() {
                         t!("cloud-settings-password-kept")
                     } else {
                         ""
@@ -405,13 +625,15 @@ impl MailApp {
                 t!("cloud-settings-public-address-caption"),
                 text_field("cloud-public", &ui.public_url),
             ));
-        } else if matches!(ui.kind, CloudKind::Nextcloud | CloudKind::OneDrive) {
+        }
+        let choices = Self::expire_choices(ui.kind);
+        if !choices.is_empty() {
             let expire = self
                 .segmented(
                     "cloud-expire",
-                    [0u32, 7, 30, 90]
-                        .into_iter()
-                        .map(|days| {
+                    choices
+                        .iter()
+                        .map(|&days| {
                             (
                                 if days == 0 {
                                     t!("cloud-settings-never").to_owned()
@@ -426,10 +648,19 @@ impl MailApp {
                     cx,
                 )
                 .max_w(px(360.));
-            rows = rows.row(self.setting_row(t!("cloud-settings-links-expire"), "", expire));
+            rows = rows.row(self.setting_row(
+                t!("cloud-settings-links-expire"),
+                match ui.kind {
+                    CloudKind::S3 => t!("cloud-settings-s3-links-expire-caption"),
+                    CloudKind::Dropbox => t!("cloud-settings-dropbox-links-expire-caption"),
+                    _ => "",
+                },
+                expire,
+            ));
         }
         let status = match (&ui.status, ui.checking || ui.connecting) {
-            (_, true) if ui.connecting => {
+            // Proton Drive: no browser, only a check over the session.
+            (_, true) if ui.connecting && ui.kind != CloudKind::ProtonDrive => {
                 Some((c.muted, t!("cloud-settings-connecting").to_owned()))
             }
             (_, true) => Some((c.muted, t!("cloud-settings-checking").to_owned())),
@@ -476,7 +707,7 @@ impl MailApp {
                 })
                 .child(self.button(
                     "cloud-save",
-                    if ui.kind.uses_account() {
+                    if ui.kind.uses_account() || ui.kind == CloudKind::Dropbox {
                         t!("cloud-settings-connect")
                     } else {
                         t!("cloud-settings-save")

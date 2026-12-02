@@ -12,7 +12,8 @@
 //!
 //! These helpers only talk to Microsoft; Manage keeps the result
 //! (`manage/graph.rs`).
-use super::rest::{Rest, escape};
+use super::apart::{self, Parts};
+use super::rest::{NotFound, Rest, escape};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -20,6 +21,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub mod dav;
+pub mod share;
 pub mod todo;
 
 pub const BASE: &str = "https://graph.microsoft.com";
@@ -27,12 +29,20 @@ const V: &str = "/v1.0";
 /// The most requests in one batch.
 const BATCH: usize = 20;
 /// What the message list shows of a message.
-const SELECT: &str = "id,conversationId,parentFolderId,subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,internetMessageId,isDraft,inferenceClassification,importance";
+const SELECT: &str = "id,conversationId,parentFolderId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,internetMessageId,isDraft,inferenceClassification,importance";
 /// Its size (PR_MESSAGE_SIZE) and what was last done with it
 /// (PR_LAST_VERB_EXECUTED: replied, replied to all, forwarded).
 /// Its size, last verb (replied, forwarded) and message class (which tells
 /// out-of-office replies and reports).
 const EXPAND: &str = "singleValueExtendedProperties($filter=id eq 'Integer 0x0E08' or id eq 'Integer 0x1081' or id eq 'String 0x001A')";
+/// The largest message read whole (`$value`): no answer is read past
+/// `rest::MOST`.
+pub const WHOLE_MOST: usize = super::rest::MOST as usize;
+/// Messages read with their text in one batch (two requests each): their
+/// text comes in the answer, which is held whole while it is read.
+const PARTS_BATCH: usize = 10;
+/// The pages of a message's attachments followed (`@odata.nextLink`).
+const ATTACHMENT_PAGES: usize = 20;
 /// The largest MIME message one request may carry, base64 and all: 4 MB.
 pub const MIME_MOST: usize = 4 * 1024 * 1024 * 3 / 4 - 64 * 1024;
 
@@ -110,6 +120,8 @@ pub struct Message {
     pub from: Option<Person>,
     pub to: Vec<Person>,
     pub cc: Vec<Person>,
+    /// Blind-copied, which only the sender's own copy names.
+    pub bcc: Vec<Person>,
     pub reply_to: Vec<Person>,
     /// When it arrived (Unix seconds).
     pub received: i64,
@@ -167,6 +179,7 @@ impl Message {
             from: Person::from_json(&v["from"]),
             to: Person::list(&v["toRecipients"]),
             cc: Person::list(&v["ccRecipients"]),
+            bcc: Person::list(&v["bccRecipients"]),
             reply_to: Person::list(&v["replyTo"]),
             received: time(&v["receivedDateTime"]),
             read: v["isRead"].as_bool().unwrap_or(false),
@@ -224,6 +237,20 @@ pub fn time(v: &Value) -> i64 {
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map_or(0, |d| d.timestamp())
 }
+/// A subscription's id as Graph gives it (a GUID), checked before it goes
+/// into a path.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn subscription_id(v: &Value) -> Result<String> {
+    let id = v.as_str().unwrap_or_default();
+    ensure!(
+        !id.is_empty()
+            && id.len() <= 128
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+        "Microsoft 365 gave a malformed subscription id"
+    );
+    Ok(id.to_owned())
+}
+
 /// Unix seconds as Graph writes a UTC time.
 pub fn graph_time(at: i64) -> String {
     chrono::DateTime::from_timestamp(at, 0)
@@ -264,6 +291,55 @@ impl Session {
             .or(v["userPrincipalName"].as_str())
             .unwrap_or_default();
         Ok((email.to_owned(), text(&v["displayName"])))
+    }
+
+    // Change notifications (instant notifications on iOS, `graph_push`).
+
+    /// Subscribes `url` to new mail in the inbox until `expires` (Unix
+    /// seconds; Graph keeps a mail subscription at most 4230 minutes),
+    /// each notification carrying `client_state`. Graph checks `url` before
+    /// it answers (the relay echoes its validation token). Returns the
+    /// subscription's id and when it expires.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub fn create_subscription(
+        &self,
+        url: &str,
+        expires: i64,
+        client_state: &str,
+    ) -> Result<(String, i64)> {
+        let v = self.rest.post(
+            &Self::p("/subscriptions"),
+            &json!({
+                "changeType": "created",
+                "notificationUrl": url,
+                "resource": "me/mailFolders('inbox')/messages",
+                "expirationDateTime": graph_time(expires),
+                "clientState": client_state,
+                "latestSupportedTlsVersion": "v1_2",
+            }),
+        )?;
+        let id = subscription_id(&v["id"])?;
+        let until = time(&v["expirationDateTime"]);
+        Ok((id, if until > 0 { until } else { expires }))
+    }
+
+    /// Extends subscription `id` until `expires`; returns when it expires.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub fn renew_subscription(&self, id: &str, expires: i64) -> Result<i64> {
+        let id = subscription_id(&Value::from(id))?;
+        let v = self.rest.patch(
+            &Self::p(&format!("/subscriptions/{id}")),
+            &json!({ "expirationDateTime": graph_time(expires) }),
+        )?;
+        let until = time(&v["expirationDateTime"]);
+        Ok(if until > 0 { until } else { expires })
+    }
+
+    /// Ends subscription `id`.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub fn delete_subscription(&self, id: &str) -> Result<()> {
+        let id = subscription_id(&Value::from(id))?;
+        self.rest.delete(&Self::p(&format!("/subscriptions/{id}")))
     }
 
     /// Every page of a listing, up to `most` items.
@@ -535,6 +611,106 @@ impl Session {
         }
         Ok(out)
     }
+    /// The text or HTML of each of `ids` that is still there, and the
+    /// files it carries, without their contents: its `body`, and its
+    /// attachments' names, types and sizes, two requests each in batches.
+    /// (id, parts). Links to files kept elsewhere (OneDrive's) aren't files
+    /// of the message.
+    pub fn parts_of(&self, ids: &[String]) -> Result<Vec<(String, Parts)>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(PARTS_BATCH) {
+            let requests: Vec<Value> = chunk
+                .iter()
+                .flat_map(|id| {
+                    [
+                        json!({"method": "GET", "url": format!("/me/messages/{}?$select=body,hasAttachments", escape(id))}),
+                        json!({"method": "GET", "url": format!("/me/messages/{}/attachments?$select=id,name,contentType,size,isInline", escape(id))}),
+                    ]
+                })
+                .collect();
+            let mut answers = self.batch(requests)?.into_iter();
+            for id in chunk {
+                let (Some((body_status, mut body)), Some((files_status, mut page))) =
+                    (answers.next(), answers.next())
+                else {
+                    break;
+                };
+                // Gone meanwhile.
+                if body_status == 404 || files_status == 404 {
+                    continue;
+                }
+                for (status, v) in [(body_status, &body), (files_status, &page)] {
+                    if !(200..300).contains(&status) {
+                        return Err(self.batch_problem(status, v));
+                    }
+                }
+                let mut parts = Parts {
+                    complete: true,
+                    ..Default::default()
+                };
+                let html = body["body"]["contentType"]
+                    .as_str()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("html"));
+                // Taken from the answer rather than copied.
+                let content = match body["body"]["content"].take() {
+                    Value::String(content) => content,
+                    _ => String::new(),
+                };
+                parts.set_text(html, content);
+                for pages in 1.. {
+                    add_files(&mut parts, &page);
+                    let Some(next) = page["@odata.nextLink"].as_str() else {
+                        break;
+                    };
+                    if pages >= ATTACHMENT_PAGES || !parts.complete {
+                        parts.complete = false;
+                        break;
+                    }
+                    page = self.rest.get(next)?;
+                }
+                out.push((id.clone(), parts));
+            }
+        }
+        Ok(out)
+    }
+    /// One message's `parts_of`.
+    pub fn parts(&self, id: &str) -> Result<Parts> {
+        self.parts_of(&[id.to_owned()])?
+            .into_iter()
+            .next()
+            .map(|(_, p)| p)
+            .ok_or_else(|| anyhow::Error::new(NotFound))
+    }
+    /// One file a message carries, by its attachment id (`parts_of`): a
+    /// file's bytes, or an attached item's MIME.
+    pub fn attachment(&self, message: &str, id: &str) -> Result<Vec<u8>> {
+        self.rest.get_bytes(&Self::p(&format!(
+            "/me/messages/{}/attachments/{}/$value",
+            escape(message),
+            escape(id)
+        )))
+    }
+
+    /// `attachment`, written to `out` as it downloads, at most `most`
+    /// bytes. Returns its size.
+    pub fn attachment_into(
+        &self,
+        message: &str,
+        id: &str,
+        out: &mut dyn std::io::Write,
+        most: u64,
+    ) -> Result<u64> {
+        self.rest.get_into(
+            &Self::p(&format!(
+                "/me/messages/{}/attachments/{}/$value",
+                escape(message),
+                escape(id)
+            )),
+            out,
+            most,
+        )
+    }
+
     /// A message's source.
     pub fn raw(&self, id: &str) -> Result<Vec<u8>> {
         self.rest
@@ -1066,6 +1242,37 @@ impl Session {
         let code =
             reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
         self.rest.problem(code, &body.to_string(), None)
+    }
+}
+
+/// The files one page of a message's attachments lists (`parts_of`).
+fn add_files(parts: &mut Parts, page: &Value) {
+    for a in page["value"].as_array().into_iter().flatten() {
+        let kind = a["@odata.type"].as_str().unwrap_or_default();
+        let size = a["size"].as_u64().unwrap_or_default() as usize;
+        let name = text(&a["name"]);
+        if kind.ends_with("referenceAttachment") {
+            continue;
+        }
+        if kind.ends_with("itemAttachment") {
+            // An attached message (or event, or contact): `$value` gives
+            // its MIME.
+            let name = if name.contains('.') {
+                name
+            } else {
+                format!("{}.eml", if name.is_empty() { "message" } else { &name })
+            };
+            parts.add_file(&text(&a["id"]), &name, "message/rfc822", size);
+            continue;
+        }
+        let mime = a["contentType"]
+            .as_str()
+            .unwrap_or("application/octet-stream");
+        // A note left where an attachment was removed isn't one.
+        if super::mime::strip::is_removed(&apart::clean_mime(mime)) {
+            continue;
+        }
+        parts.add_file(&text(&a["id"]), &name, mime, size);
     }
 }
 

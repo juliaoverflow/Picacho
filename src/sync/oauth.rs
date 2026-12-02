@@ -15,17 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A value set when the app was built, which the same environment variable
-/// overrides at run time in development builds only (for testing against
-/// other registrations and servers). A release build ignores it: anything
-/// that can set the app's environment could otherwise send its sign-ins,
-/// tokens and mail to servers of its choosing.
-fn setting(name: &str, built: Option<&'static str>) -> String {
-    std::env::var(name)
-        .ok()
-        .filter(|v| cfg!(debug_assertions) && !v.is_empty())
-        .or(built.map(Into::into))
-        .unwrap_or_default()
+/// A value set in Settings → Developer, else the build's (which the
+/// same environment variable overrides at run time in development builds
+/// only; see `app_config`). Empty when there is none.
+fn setting(name: &str) -> String {
+    crate::sync::app_config::get(name).unwrap_or_default()
 }
 /// The app's own registration with a provider. Desktop secrets are not
 /// confidential (RFC 8252 §8.5); Google still requires one for installed apps.
@@ -36,20 +30,11 @@ pub struct Client {
 pub fn client(provider: Provider) -> Client {
     match provider {
         Provider::Gmail => Client {
-            id: setting(
-                "PICACHO_GOOGLE_CLIENT_ID",
-                option_env!("PICACHO_GOOGLE_CLIENT_ID"),
-            ),
-            secret: setting(
-                "PICACHO_GOOGLE_CLIENT_SECRET",
-                option_env!("PICACHO_GOOGLE_CLIENT_SECRET"),
-            ),
+            id: setting("PICACHO_GOOGLE_CLIENT_ID"),
+            secret: setting("PICACHO_GOOGLE_CLIENT_SECRET"),
         },
         Provider::Outlook => Client {
-            id: setting(
-                "PICACHO_MICROSOFT_CLIENT_ID",
-                option_env!("PICACHO_MICROSOFT_CLIENT_ID"),
-            ),
+            id: setting("PICACHO_MICROSOFT_CLIENT_ID"),
             secret: String::new(),
         },
         _ => Client {
@@ -67,10 +52,7 @@ pub const FASTMAIL_JMAP: &str = "api.fastmail.com";
 /// The app's registration with Fastmail, if this build has one.
 pub fn fastmail() -> Client {
     Client {
-        id: setting(
-            "PICACHO_FASTMAIL_CLIENT_ID",
-            option_env!("PICACHO_FASTMAIL_CLIENT_ID"),
-        ),
+        id: setting("PICACHO_FASTMAIL_CLIENT_ID"),
         secret: String::new(),
     }
 }
@@ -501,11 +483,13 @@ fn registered(endpoint: &str, redirect: &str) -> Result<String> {
         _ => register(endpoint, redirect),
     }
 }
+/// Pinal Accounts' origin (`https://accounts.pinal.tech`, or the one set
+/// in Settings → Developer), where key grants are fetched from.
+pub(crate) fn pinal_origin() -> String {
+    pinal_accounts()
+}
 fn pinal_accounts() -> String {
-    let origin = setting(
-        "PICACHO_PINAL_ACCOUNTS",
-        option_env!("PICACHO_PINAL_ACCOUNTS"),
-    );
+    let origin = setting("PICACHO_PINAL_ACCOUNTS");
     if origin.is_empty() {
         "https://accounts.pinal.tech".into()
     } else {
@@ -513,10 +497,7 @@ fn pinal_accounts() -> String {
     }
 }
 fn pinal_client_id() -> String {
-    let id = setting(
-        "PICACHO_PINAL_CLIENT_ID",
-        option_env!("PICACHO_PINAL_CLIENT_ID"),
-    );
+    let id = setting("PICACHO_PINAL_CLIENT_ID");
     if id.is_empty() {
         "pinal-picacho-production".into()
     } else {
@@ -1243,6 +1224,15 @@ pub const GOOGLE_TASKS: &str = "https://www.googleapis.com/auth/tasks";
 /// Microsoft To Do through Microsoft Graph (`sync/graph/todo.rs`); asked
 /// only when chosen.
 pub const GRAPH_TASKS: &str = "https://graph.microsoft.com/Tasks.ReadWrite";
+/// Searching a Google Workspace account's directory: its organization's
+/// people and shared contacts (`searchDirectoryPeople`); asked only when
+/// the directory is first searched.
+pub const GOOGLE_DIRECTORY: &str = "https://www.googleapis.com/auth/directory.readonly";
+/// Delegating a Google Workspace account's contacts (the Admin SDK's
+/// Contact Delegation API, `sync/google/share.rs`); asked only when
+/// contacts are first shared.
+pub const GOOGLE_CONTACT_DELEGATION: &str =
+    "https://www.googleapis.com/auth/admin.contact.delegation";
 
 /// Signs in to Gmail or Outlook in the browser (the account's email may be
 /// empty: the provider's ID token says which account was chosen), asking
@@ -1306,6 +1296,58 @@ pub fn authorize_with(account: &Account, more: &[&str], cancel: Arc<AtomicBool>)
         issuer: None,
         client_auth: ClientAuth::Post,
         scope: scope.to_owned(),
+    })
+}
+
+/// The loopback address Dropbox sends its sign-in back to. Dropbox takes
+/// only the redirect addresses an app registered, exactly, port and all:
+/// Picacho's Dropbox app registers `http://127.0.0.1:47823/dropbox`.
+pub const DROPBOX_PORT: u16 = 47823;
+const DROPBOX_PATH: &str = "/dropbox";
+
+/// A browser sign-in's code and the values that redeem it.
+pub struct BrowserCode {
+    pub code: zeroize::Zeroizing<String>,
+    pub verifier: zeroize::Zeroizing<String>,
+    pub redirect: String,
+}
+
+/// The sign-in page Dropbox shows for Picacho's app `app_key` (PKCE, and
+/// a refresh token to keep: `token_access_type=offline`), and what
+/// listens for its answer.
+fn dropbox_request(authorize: &str, app_key: &str, port: u16) -> Result<(Browser, url::Url)> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|_| anyhow::anyhow!(t!("sync-oauth-dropbox-port-busy", port = port)))?;
+    let browser = Browser::listening(listener, "127.0.0.1", DROPBOX_PATH)?;
+    let mut url = url::Url::parse(authorize)?;
+    url.query_pairs_mut().extend_pairs([
+        ("client_id", app_key),
+        ("redirect_uri", &browser.redirect),
+        ("response_type", "code"),
+        ("token_access_type", "offline"),
+        ("state", &browser.state),
+        ("code_challenge", &browser.challenge),
+        ("code_challenge_method", "S256"),
+    ]);
+    Ok((browser, url))
+}
+
+/// Connects Dropbox in the browser: the code its sign-in hands back.
+pub fn authorize_dropbox(
+    authorize: &str,
+    app_key: &str,
+    cancel: Arc<AtomicBool>,
+) -> Result<BrowserCode> {
+    ensure!(
+        !app_key.trim().is_empty(),
+        t!("sync-oauth-dropbox-not-registered")
+    );
+    let (browser, url) = dropbox_request(authorize, app_key.trim(), DROPBOX_PORT)?;
+    let code = browser.code(&url, &cancel)?;
+    Ok(BrowserCode {
+        code: zeroize::Zeroizing::new(code),
+        verifier: zeroize::Zeroizing::new(browser.verifier.clone()),
+        redirect: browser.redirect.clone(),
     })
 }
 
@@ -1543,6 +1585,19 @@ pub fn redeem(account: &Account, grant: &Grant) -> Result<(Secret, Identity)> {
 /// addressed to its mail server, which accepts it over IMAP, SMTP and
 /// ManageSieve; `offline_access` keeps the account signed in.
 const PINAL_SCOPES: &str = "openid profile email offline_access mail.read mail.labels mail.compose mail.send mail.settings";
+/// What a zero-access account's calendars and contacts need on top
+/// (`sync::za::api`'s `/v1/dav/za` routes), asked for only when they are
+/// set up: Pinal's mail server reads neither in Private mode.
+pub const PINAL_PIM_SCOPES: [&str; 2] = ["calendar.write", "contacts.write"];
+
+/// A finished Pinal sign-in.
+pub struct PinalSignedIn {
+    pub secret: Secret,
+    pub who: Identity,
+    /// Pinal's id for the account (the ID token's `sub`), which its key
+    /// grant must name.
+    pub subject: String,
+}
 
 /// Pinal's sign-in and token endpoints, from its OpenID discovery document.
 /// Cached for the session: every token refresh needs the token endpoint.
@@ -1611,10 +1666,7 @@ fn pinal_endpoints(http: &reqwest::blocking::Client) -> Result<PinalEndpoints> {
 
 /// The domains Pinal Mail gives addresses on.
 fn pinal_domains() -> Vec<String> {
-    let domains = setting(
-        "PICACHO_PINAL_MAIL_DOMAINS",
-        option_env!("PICACHO_PINAL_MAIL_DOMAINS"),
-    );
+    let domains = setting("PICACHO_PINAL_MAIL_DOMAINS");
     let domains = if domains.is_empty() {
         "sonoran.exchange".to_owned()
     } else {
@@ -1627,8 +1679,8 @@ fn pinal_domains() -> Vec<String> {
         .collect()
 }
 /// A `host:port` override for one of Pinal Mail's servers (development).
-fn pinal_server(name: &str, built: Option<&'static str>) -> Option<(String, u16)> {
-    let value = setting(name, built);
+fn pinal_server(name: &str) -> Option<(String, u16)> {
+    let value = setting(name);
     let (host, port) = value.rsplit_once(':')?;
     Some((host.to_owned(), port.parse().ok()?))
 }
@@ -1641,15 +1693,11 @@ pub fn pinal_account(email: &str, name: &str) -> Account {
     } else {
         name.to_owned()
     };
-    if let Some((host, port)) =
-        pinal_server("PICACHO_PINAL_IMAP", option_env!("PICACHO_PINAL_IMAP"))
-    {
+    if let Some((host, port)) = pinal_server("PICACHO_PINAL_IMAP") {
         a.incoming_host = host;
         a.incoming_port = port;
     }
-    if let Some((host, port)) =
-        pinal_server("PICACHO_PINAL_SMTP", option_env!("PICACHO_PINAL_SMTP"))
-    {
+    if let Some((host, port)) = pinal_server("PICACHO_PINAL_SMTP") {
         a.smtp_host = host;
         a.smtp_port = port;
     }
@@ -1666,8 +1714,17 @@ struct PinalRequest {
     browser: Browser,
     /// The nonce the ID token must carry back.
     nonce: String,
+    /// The scopes asked for.
+    scope: String,
 }
-fn pinal_request(hint: &str, hosted: bool) -> Result<PinalRequest> {
+/// What a Pinal sign-in asks for beyond the mail scopes: a key grant to
+/// `zk_pub` (`sync::za::grant`), and `extra` scopes (`PINAL_PIM_SCOPES`).
+#[derive(Clone, Copy, Default)]
+pub struct PinalAsk<'a> {
+    pub zk_pub: Option<&'a str>,
+    pub extra: &'a [&'a str],
+}
+fn pinal_request(hint: &str, hosted: bool, ask: PinalAsk<'_>) -> Result<PinalRequest> {
     let endpoints = pinal_endpoints(&http()?)?;
     let browser = if hosted {
         Browser::hosted(format!("{}/native/callback", pinal_accounts()))
@@ -1677,11 +1734,19 @@ fn pinal_request(hint: &str, hosted: bool) -> Result<PinalRequest> {
     let mut url = endpoints.authorize.clone();
     let client_id = pinal_client_id();
     let nonce = random_url_token();
+    let mut scope = PINAL_SCOPES.to_owned();
+    for extra in ask.extra {
+        // Only the scopes Picacho knows to ask for.
+        if PINAL_PIM_SCOPES.contains(extra) && !scope.split(' ').any(|s| s == *extra) {
+            scope.push(' ');
+            scope.push_str(extra);
+        }
+    }
     url.query_pairs_mut().extend_pairs([
         ("client_id", client_id.as_str()),
         ("redirect_uri", &browser.redirect),
         ("response_type", "code"),
-        ("scope", PINAL_SCOPES),
+        ("scope", scope.as_str()),
         ("state", &browser.state),
         ("nonce", &nonce),
         ("code_challenge", &browser.challenge),
@@ -1690,15 +1755,21 @@ fn pinal_request(hint: &str, hosted: bool) -> Result<PinalRequest> {
     if !hint.is_empty() {
         url.query_pairs_mut().append_pair("login_hint", hint);
     }
+    // The spec's §7.5: the consent screen seals the keys of the services
+    // the scopes cover to this key, and shows the code derived from it.
+    if let Some(zk_pub) = ask.zk_pub {
+        url.query_pairs_mut().append_pair("zk_pub", zk_pub);
+    }
     Ok(PinalRequest {
         url,
         endpoints,
         browser,
         nonce,
+        scope,
     })
 }
 /// Turns Pinal's code into tokens and says whose mailbox they open.
-fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<(Secret, Identity)> {
+fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<PinalSignedIn> {
     let client_id = pinal_client_id();
     let (secret, value) = exchange(
         request.endpoints.token.as_str(),
@@ -1714,7 +1785,7 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<(Secret, Identity)
             auth: ClientAuth::Basic,
         },
     )?;
-    let (mut who, subject) = checked_identity(
+    let (mut who, mut subject) = checked_identity(
         value["id_token"].as_str().unwrap_or_default(),
         &client_id,
         request
@@ -1745,6 +1816,9 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<(Secret, Identity)
         if who.name.is_empty() {
             who.name = text("name");
         }
+        if subject.is_empty() {
+            subject = text("sub");
+        }
     }
     let domain = who
         .email
@@ -1770,7 +1844,48 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<(Secret, Identity)
         !secret.refresh_token.is_empty(),
         t!("sync-oauth-pinal-did-not-let-picacho-stay")
     );
-    Ok((secret, who))
+    let subject = if subject.is_empty() {
+        // Pinal keeps the ID token small; its userinfo names the account.
+        http()?
+            .get(request.endpoints.userinfo.clone())
+            .bearer_auth(&secret.access_token)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .with_context(|| t!("sync-oauth-could-not-reach-pinal-accounts-check"))?
+            .and_then_bounded_json()?["sub"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        subject
+    };
+    // What the token was given, kept to ask again with each renewal.
+    let mut secret = secret;
+    // A token answer without `scope` was given what was asked for (RFC 6749 §5.1).
+    let granted = if value["scope"].is_string() {
+        value_scopes(&value)
+    } else {
+        request.scope.split(' ').map(str::to_owned).collect()
+    };
+    secret.extra_scopes = granted
+        .into_iter()
+        .filter(|s| PINAL_PIM_SCOPES.contains(&s.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(PinalSignedIn {
+        secret,
+        who,
+        subject,
+    })
+}
+/// The scopes a token answer says were granted (RFC 6749 §5.1).
+fn value_scopes(value: &serde_json::Value) -> Vec<String> {
+    value["scope"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
 }
 /// Signs in to Pinal Accounts in the browser. The tokens it issues are
 /// accepted by Pinal's mail server directly, so no password is kept.
@@ -1778,10 +1893,11 @@ fn pinal_redeem(request: &PinalRequest, code: &str) -> Result<(Secret, Identity)
 /// the browser hands back its code.
 pub fn pinal(
     hint: &str,
+    ask: PinalAsk<'_>,
     cancel: Arc<AtomicBool>,
     answered: &dyn Fn(),
-) -> Result<(Secret, Identity)> {
-    let request = pinal_request(hint, bundled())?;
+) -> Result<PinalSignedIn> {
+    let request = pinal_request(hint, bundled(), ask)?;
     let code = request.browser.code(&request.url, &cancel)?;
     answered();
     let signed_in = pinal_redeem(&request, &code)?;
@@ -1796,9 +1912,10 @@ pub fn pinal(
 /// address that would be opened, on a thread of its own (live tests).
 #[cfg(test)]
 pub(crate) fn pinal_driven(
+    ask: PinalAsk<'_>,
     visit: impl FnOnce(url::Url) + Send + 'static,
-) -> Result<(Secret, Identity)> {
-    let request = pinal_request("", false)?;
+) -> Result<PinalSignedIn> {
+    let request = pinal_request("", false, ask)?;
     let url = request.url.clone();
     let visitor = std::thread::spawn(move || visit(url));
     let code = request.browser.wait(&AtomicBool::new(false));
@@ -1899,13 +2016,15 @@ fn exchange(
 }
 /// Scopes asked for on top of the mail ones, only when chosen: calendars,
 /// contacts, tasks, and storage for large attachments.
-const EXTRA_SCOPES: [&str; 7] = [
+const EXTRA_SCOPES: [&str; 9] = [
     GOOGLE_CALENDAR,
     GOOGLE_CONTACTS,
     GOOGLE_PEOPLE,
+    GOOGLE_DIRECTORY,
     GOOGLE_DRIVE,
     GRAPH_FILES,
     GOOGLE_TASKS,
+    GOOGLE_CONTACT_DELEGATION,
     GRAPH_TASKS,
 ];
 
@@ -2802,6 +2921,45 @@ mod tests {
             browser.wait(&AtomicBool::new(true)).is_err(),
             "cancel stops waiting"
         );
+    }
+    #[test]
+    fn dropbox_is_asked_for_a_refresh_token_with_pkce() {
+        // Any free port: the fixed one may be taken while tests run.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let (browser, url) =
+            dropbox_request("https://www.dropbox.com/oauth2/authorize", "appkey", port).unwrap();
+        let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(params["client_id"], "appkey");
+        assert_eq!(
+            params["redirect_uri"],
+            format!("http://127.0.0.1:{port}/dropbox")
+        );
+        assert_eq!(params["token_access_type"], "offline");
+        assert_eq!(params["code_challenge_method"], "S256");
+        assert_eq!(params["code_challenge"], browser.challenge);
+        assert_eq!(params["state"], browser.state);
+        // The port taken: said so, rather than another Dropbox won't take.
+        let e = dropbox_request("https://www.dropbox.com/oauth2/authorize", "k", port)
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains(&port.to_string()), "{e}");
+        assert!(authorize_dropbox("https://x", " ", Arc::new(AtomicBool::new(false))).is_err());
+        let state = browser.state.clone();
+        let visit = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(
+                s,
+                "GET /dropbox?code=C0DE&state={state} HTTP/1.1\r\nHost: x\r\n\r\n"
+            )
+            .unwrap();
+            let _ = s.read(&mut [0; 512]);
+        });
+        assert_eq!(browser.wait(&AtomicBool::new(false)).unwrap(), "C0DE");
+        visit.join().unwrap();
     }
     /// RFC 8252 §7.3: the IPv6 loopback address is a callback too.
     #[test]

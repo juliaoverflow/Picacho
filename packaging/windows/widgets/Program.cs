@@ -4,8 +4,15 @@ using WinRT;
 namespace Picacho.Widgets;
 
 /// <summary>
-/// Out-of-process COM host launched by the Windows 11 Widgets Board with
-/// -RegisterProcessAsComServer.
+/// PicachoWidgets.exe:
+///   -RegisterProcessAsComServer  the widget provider, started by the
+///                                Windows 11 Widgets Board (the package's
+///                                com:ExeServer)
+///   -RegisterPackage             registers the widgets' sparse package
+///                                (Picacho's installer, after copying files)
+///   -UnregisterPackage           removes it (Picacho's installer, before
+///                                removing files)
+/// Started any other way, it exits.
 /// </summary>
 internal static class Program
 {
@@ -16,7 +23,20 @@ internal static class Program
     // thread serving COM calls must do; the provider's calls come in on
     // the COM thread pool instead.
     [MTAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
+    {
+        if (Has(args, "-RegisterPackage")) return PackageRegistration.Register();
+        if (Has(args, "-UnregisterPackage")) return PackageRegistration.Unregister();
+        if (!Has(args, "-RegisterProcessAsComServer") && !Has(args, "-Embedding")) return 0;
+        RunComServer();
+        return 0;
+    }
+
+    private static bool Has(string[] args, string option) =>
+        args.Any(a => string.Equals(a, option, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(a, "/" + option.TrimStart('-'), StringComparison.OrdinalIgnoreCase));
+
+    private static void RunComServer()
     {
         ComWrappersSupport.InitializeComWrappers();
         var clsid = typeof(WidgetProvider).GUID;
@@ -41,7 +61,7 @@ internal static class Program
         }
         finally
         {
-            CoRevokeClassObject(cookie);
+            _ = CoRevokeClassObject(cookie);
         }
     }
 
@@ -72,7 +92,7 @@ internal static class Program
             if (unknown == IntPtr.Zero) return unchecked((int)0x80004002); // E_NOINTERFACE
             try
             {
-                return Marshal.QueryInterface(unknown, ref riid, out ppvObject);
+                return Marshal.QueryInterface(unknown, in riid, out ppvObject);
             }
             finally
             {

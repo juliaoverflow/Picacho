@@ -980,3 +980,162 @@ fn link_warnings_stress_only_the_registered_name_on_a_desktop(cx: &mut TestAppCo
     assert!(cx.debug_bounds("link-warning-host").is_some());
     assert!(cx.debug_bounds("link-warning-cancel").is_some());
 }
+
+/// Senders allowed in Settings → Reading (an address, or everyone at a
+/// domain) load remote content while it's blocked for everyone else; a
+/// message's own switch still wins for that message, also after its other
+/// switches are used; the list survives a restart.
+#[gpui::test]
+fn remote_content_loads_for_allowed_senders_and_domains(cx: &mut TestAppContext) {
+    use crate::manage::reading::REMOTE_CHOSEN;
+    let (view, cx, store) = two_accounts(cx);
+    let (first, second) = view.update_in(cx, |this, _, cx| {
+        this.messages[0].html = Some("<p>Hi <img src='https://example.com/a.png'></p>".into());
+        this.messages[0].from = "Ana <ana@news.example.com>".into();
+        this.messages[1].from = "Bo <bo@example.org>".into();
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+        (this.messages[0].clone(), this.messages[1].clone())
+    });
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.reading_options(&first).block_remote);
+        let offered: Vec<String> = this
+            .remote_sender_entries(&first)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item {
+                    action: Action::AllowRemoteFrom(entry),
+                    ..
+                } => Some(entry),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offered, ["ana@news.example.com", "@news.example.com"]);
+    });
+    assert!(cx.debug_bounds("remote-senders").is_some());
+    act(&view, Action::AllowRemoteFrom("@example.com".into()), cx);
+    view.read_with(cx, |this, _| {
+        assert!(
+            !this.reading_options(&first).block_remote,
+            "under the domain"
+        );
+        assert!(this.reading_options(&second).block_remote, "another domain");
+    });
+    // Its own switch blocks it again, for this message alone.
+    act(&view, Action::ToggleRemote, cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.reading_options(&first).block_remote)
+    });
+    act(&view, Action::ToggleEmailTheme, cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.reading_options(&first).block_remote)
+    });
+    let saved = store
+        .preference(&message_key(&first.account, &first.id))
+        .unwrap();
+    assert!(saved.contains(REMOTE_CHOSEN), "{saved}");
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Reading), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("remote-senders-setting").is_some());
+    let (restarted, cx) = open(store.clone(), cx);
+    restarted.read_with(cx, |this, _| {
+        assert!(this.remote_senders.allows("x@example.com"));
+        assert!(this.reading_options(&first).block_remote, "its own choice");
+    });
+    act(
+        &restarted,
+        Action::DisallowRemoteFrom("@example.com".into()),
+        cx,
+    );
+    restarted.read_with(cx, |this, _| assert!(this.remote_senders.is_empty()));
+}
+
+/// A message labelled in one encoding but written in another is read
+/// again in the one chosen from its menu, and as labelled once that's
+/// undone; the choice is kept per message.
+#[gpui::test]
+fn a_message_can_be_read_in_another_text_encoding(cx: &mut TestAppContext) {
+    use crate::manage::reading::charset_key;
+    let (view, cx, store) = two_accounts(cx);
+    let first = view.update_in(cx, |this, _, cx| {
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+        this.messages[0].clone()
+    });
+    // "Привет" in windows-1251, labelled ISO-8859-1.
+    let mut raw = b"From: Ana <ana@example.ru>\r\nSubject: Hi\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n".to_vec();
+    raw.extend_from_slice(&[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]);
+    store.save_raw(&first.id, &raw).unwrap();
+    act(&view, Action::SetCharset(Some("windows-1251".into())), cx);
+    view.read_with(cx, |this, _| {
+        let m = this.messages.iter().find(|m| m.id == first.id).unwrap();
+        assert_eq!(m.body.as_deref(), Some("Привет"));
+        assert_eq!(this.chosen_charset(m), Some("windows-1251"));
+        let checked: Vec<String> = this
+            .charset_entries(m)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, checked, .. } if checked => Some(label.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(checked, ["Cyrillic (windows-1251)"]);
+    });
+    assert_eq!(
+        store
+            .preference(&charset_key(&first.account, &first.id))
+            .as_deref(),
+        Some("windows-1251")
+    );
+    act(&view, Action::SetCharset(None), cx);
+    view.read_with(cx, |this, _| {
+        let m = this.messages.iter().find(|m| m.id == first.id).unwrap();
+        assert_ne!(m.body.as_deref(), Some("Привет"));
+        assert_eq!(this.chosen_charset(m), None);
+    });
+}
+
+/// A link whose text names another site than the one it goes to is held
+/// back with a warning that says so, on a desktop; one whose text names
+/// its own site opens.
+#[gpui::test]
+fn links_whose_text_names_another_site_are_held_back(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, _, cx| {
+        this.messages[0].html = Some(
+            r#"<p><a href="https://evil.example.net/login">https://www.mybank.com/login</a>
+            <a href="https://help.mybank.com/">mybank.com</a></p>"#
+                .into(),
+        );
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+    });
+    frame(cx);
+    let link = "https://evil.example.net/login";
+    view.update_in(cx, |this, _, cx| this.open_email_link(link.into(), cx));
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.modal == Some(Modal::LinkWarning(link.into())));
+        assert_eq!(this.links.says_for(link), Some("www.mybank.com"));
+    });
+    assert!(cx.debug_bounds("link-warning").is_some());
+    act(&view, Action::Close, cx);
+    view.update_in(cx, |this, _, cx| {
+        this.modal = None;
+        this.open_email_link("https://help.mybank.com/".into(), cx)
+    });
+    view.read_with(cx, |this, _| assert!(this.modal.is_none()));
+}
+
+/// Settings → Accounts offers an IMAP account a client certificate.
+#[gpui::test]
+fn imap_accounts_offer_a_client_certificate(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Account(id)), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("client-certificate").is_some());
+}

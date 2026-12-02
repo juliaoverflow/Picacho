@@ -37,6 +37,9 @@ widgets-all-caught-up = All caught up
 
 widgets-no-messages-in-inbox = No messages in Inbox
 
+# The Inbox widget, set to show unread messages only, when there are none
+widgets-no-unread-messages = No unread messages
+
 widgets-today = Today
 
 widgets-tomorrow = Tomorrow
@@ -85,6 +88,10 @@ widgets-view-all = { $count ->
        *[other] View all { $count }
     }
 
+# The KDE Plasma Unread Mail widget's setting: in the system tray, it is
+# out of sight while no mail is unread
+widgets-hide-when-nothing-is-unread = Hide in the system tray when nothing is unread
+
 # Under the unread count, which is shown larger above it
 widgets-unread = { $count ->
         [one] unread message
@@ -96,6 +103,10 @@ widgets-unread = { $count ->
 widgets-plasmoid-inbox = Picacho Inbox
 
 widgets-plasmoid-inbox-about = Recent inbox messages, unread count, and quick compose for Picacho
+
+widgets-plasmoid-unread = Picacho Unread Mail
+
+widgets-plasmoid-unread-about = Your unread mail count, the latest unread message, and quick compose for Picacho
 
 widgets-plasmoid-calendar = Picacho Calendar
 

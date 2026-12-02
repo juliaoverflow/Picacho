@@ -33,6 +33,13 @@ impl MailApp {
                     .toolbars
                     .addable(bar)
                     .into_iter()
+                    // A phone without the system's printing can't print
+                    // from its bar.
+                    .filter(|t| {
+                        *t != Tool::Print
+                            || bar != Bar::MobileReader
+                            || crate::display::html::print::printing_available()
+                    })
                     .map(|t| {
                         entry(
                             t.label(),
@@ -65,6 +72,11 @@ impl MailApp {
                     Action::ToggleDetails,
                 ));
                 entries.push(entry(t!("ui-show-raw"), "code", Action::ShowOriginal));
+                entries.push(entry(
+                    t!("ui-text-encoding"),
+                    "languages",
+                    Action::CharsetMenu,
+                ));
                 self.open_menu_here(entries, w, cx);
                 return;
             }

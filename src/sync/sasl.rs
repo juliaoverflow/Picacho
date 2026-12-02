@@ -16,15 +16,13 @@
 //!   ticket the system already has (`sync::gss`); no password is used or
 //!   sent. Only for accounts set to sign in with Kerberos
 //!   (`Account::kerberos`), never chosen otherwise.
-//! - EXTERNAL (RFC 4422 Appendix A): the exchange only. No account chooses
-//!   it yet: signing in with a TLS client certificate also needs, per
-//!   account, a PKCS#12 identity kept in the keychain (as a secret of its
-//!   own, `<account id>:client-certificate`, with its password), a choice
-//!   of it in the account's server settings, and each protocol's TLS
-//!   connector built with `native_tls::TlsConnectorBuilder::identity` from
-//!   it (IMAP, POP3, SMTP and ManageSieve share `Backend::tls_connector`,
-//!   which would take the account). Then a server offering `AUTH=EXTERNAL`
-//!   over that connection is asked with this mechanism before any other.
+//! - EXTERNAL (RFC 4422 Appendix A): the TLS client certificate signs in.
+//!   Only for accounts with one (`Account::client_certificate`, chosen in
+//!   Settings → Accounts and kept in the keychain by `sync::client_tls`),
+//!   whose IMAP, POP3, SMTP and ManageSieve connections present it
+//!   (`trust::connect_as`). A server offering EXTERNAL over such a
+//!   connection is asked with it before any other mechanism; one that
+//!   doesn't is signed in to as the account otherwise would be.
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
@@ -53,8 +51,6 @@ pub(crate) enum Mechanism {
     Gs2Krb5,
     /// EXTERNAL (RFC 4422 Appendix A): the TLS client certificate signs in.
     /// Only for a connection made with one (see the module's note).
-    // Backend-only until the UI calls it:
-    #[cfg_attr(not(test), allow(dead_code))]
     External,
 }
 

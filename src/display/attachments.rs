@@ -17,6 +17,25 @@ const ROW: f32 = 54.;
 const PREVIEW_WIDTH: f32 = 380.;
 /// Below this width the preview takes the list's place.
 const SIDE_BY_SIDE: f32 = 820.;
+/// On a tablet, a narrower preview still goes beside the list down to this
+/// width (an iPad mini upright is 744 points), leaving the list at least
+/// 380 points.
+const TABLET_SIDE_BY_SIDE: f32 = 680.;
+/// That narrower preview's width.
+const TABLET_PREVIEW_WIDTH: f32 = 300.;
+
+/// The preview's width beside the list, with `room` for both, or `None`
+/// when the preview takes the list's place. A tablet (`touch`) keeps
+/// them side by side down to a narrower width than a desktop window.
+pub(super) fn preview_beside(room: f32, touch: bool) -> Option<f32> {
+    if room >= SIDE_BY_SIDE {
+        Some(PREVIEW_WIDTH)
+    } else if touch && room >= TABLET_SIDE_BY_SIDE {
+        Some(TABLET_PREVIEW_WIDTH)
+    } else {
+        None
+    }
+}
 /// How long typing pauses before what attachments say is searched.
 const CONTENT_PAUSE: Duration = Duration::from_millis(300);
 /// The most of a document's text the preview shows.
@@ -612,22 +631,21 @@ impl MailApp {
             return;
         };
         let name = safe_file_name(&item.attachment().name);
-        let picker = cx.prompt_for_new_path(&self.save_start(), Some(&name));
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(path))) = picker.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.task(
-                        cx,
-                        move |b| b.save_library_attachment(&account, &item, &path),
-                        |this, result, cx| match result {
-                            Ok(()) => this.notice(t!("ui-attachment-saved"), false, cx),
-                            Err(e) => this.notice(format!("{e:#}"), true, cx),
-                        },
-                    )
-                });
-            }
-        })
-        .detach();
+        let start = self.save_start();
+        self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+            this.task(
+                cx,
+                move |b| {
+                    let remember = target.lasting().is_some();
+                    b.save_library_attachment(&account, &item, target.path(), remember)?;
+                    target.commit()
+                },
+                |this, result, cx| match result {
+                    Ok(()) => this.notice(t!("ui-attachment-saved"), false, cx),
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                },
+            )
+        });
     }
 
     /// The picked attachments still shown, each with its account.
@@ -755,69 +773,64 @@ impl MailApp {
         if todo.is_empty() {
             return;
         }
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(t!("attachments-save-here").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut dirs))) = picker.await else {
-                return;
-            };
-            let Some(dir) = dirs.pop() else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.library.saving = true;
-                let count = todo.len();
-                this.notice(
-                    t!(
-                        "attachments-saving",
-                        count = count,
-                        shown = fmt_count(count)
-                    ),
-                    false,
-                    cx,
-                );
-                this.task(
-                    cx,
-                    move |b| Ok(b.save_attachments(&todo, &dir)),
-                    move |this, result: anyhow::Result<lib::Saved>, cx| {
-                        this.library.saving = false;
-                        match result {
-                            Ok(saved) if saved.failed.is_empty() => {
-                                this.library.picked.clear();
-                                this.notice(
-                                    t!(
-                                        "attachments-saved",
-                                        count = saved.saved,
-                                        shown = fmt_count(saved.saved)
-                                    ),
-                                    false,
-                                    cx,
-                                );
-                            }
-                            Ok(saved) => {
-                                let (name, why) = &saved.failed[0];
-                                this.notice(
-                                    t!(
-                                        "attachments-saved-some",
-                                        saved = fmt_count(saved.saved),
-                                        count = count,
-                                        shown = fmt_count(count),
-                                        name = name.clone(),
-                                        e = why.clone()
-                                    ),
-                                    true,
-                                    cx,
-                                );
-                            }
-                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+        let prompt = t!("attachments-save-here").into();
+        self.ask_save_folder(prompt, cx, move |this, mut folder, cx| {
+            this.library.saving = true;
+            let count = todo.len();
+            this.notice(
+                t!(
+                    "attachments-saving",
+                    count = count,
+                    shown = fmt_count(count)
+                ),
+                false,
+                cx,
+            );
+            this.task(
+                cx,
+                move |b| {
+                    let remember = folder.lasting().is_some();
+                    let saved = b.save_attachments(&todo, folder.dir(), remember);
+                    // Those saved go where the person chose; those
+                    // that failed are told of as before.
+                    folder.publish(&saved.written, false)?;
+                    Ok(saved)
+                },
+                move |this, result: anyhow::Result<lib::Saved>, cx| {
+                    this.library.saving = false;
+                    match result {
+                        Ok(saved) if saved.failed.is_empty() => {
+                            this.library.picked.clear();
+                            this.notice(
+                                t!(
+                                    "attachments-saved",
+                                    count = saved.saved,
+                                    shown = fmt_count(saved.saved)
+                                ),
+                                false,
+                                cx,
+                            );
                         }
-                    },
-                );
-            });
-        })
-        .detach();
+                        Ok(saved) => {
+                            let (name, why) = &saved.failed[0];
+                            this.notice(
+                                t!(
+                                    "attachments-saved-some",
+                                    saved = fmt_count(saved.saved),
+                                    count = count,
+                                    shown = fmt_count(count),
+                                    name = name.clone(),
+                                    e = why.clone()
+                                ),
+                                true,
+                                cx,
+                            );
+                        }
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    }
+                },
+            );
+        });
     }
 
     /// Whose attachments can be browsed: All Accounts (the workspace's),
@@ -923,21 +936,15 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = self.colors();
-        let room = if mobile {
-            0.
-        } else {
-            let window = self.window_width.get();
-            window - self.layout(window, self.compact.get()).sidebar
-        };
-        let side_by_side = !mobile && room >= SIDE_BY_SIDE;
+        let beside = self.library_preview_beside(mobile);
         let previewing = self.library.focused.is_some();
         let list = self.library_list(cx);
         let body = div().flex().flex_1().min_h_0().min_w_0().map(|d| {
-            if side_by_side {
+            if let Some(preview_width) = beside {
                 d.child(list).when(previewing, |d| {
                     d.child(
                         div()
-                            .w(px(PREVIEW_WIDTH))
+                            .w(px(preview_width))
                             .flex_shrink_0()
                             .h_full()
                             .border_l_1()
@@ -968,6 +975,27 @@ impl MailApp {
             .child(self.library_controls(cx))
             .child(body)
             .into_any_element()
+    }
+
+    /// The preview's width beside the list here, if it goes beside it: in
+    /// the room beside the sidebar on a desktop, the window's on a tablet,
+    /// never on a phone (`mobile` is the phone or tablet's screen).
+    fn library_preview_beside(&self, mobile: bool) -> Option<f32> {
+        let room = if mobile {
+            self.mobile.pane_room
+        } else {
+            let window = self.window_width.get();
+            window - self.layout(window, self.compact.get()).sidebar
+        };
+        preview_beside(room, mobile)
+    }
+
+    /// What Back does in the attachment browser on a phone or tablet before
+    /// leaving it: the preview, where it took the list's place, goes back
+    /// to the list.
+    pub(super) fn attachments_back(&self) -> Option<Action> {
+        (self.library.focused.is_some() && self.library_preview_beside(true).is_none())
+            .then_some(Action::Attachments(LibAction::Unfocus))
     }
 
     fn library_title(&self, cx: &Context<Self>) -> Div {

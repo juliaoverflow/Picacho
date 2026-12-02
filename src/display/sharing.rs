@@ -1,8 +1,13 @@
 //! Sharing calendars and address books with other people on their server
-//! (WebDAV access control, RFC 3744), and the working hours the calendar
-//! server counts in free-busy answers (RFC 7953). Both live in Settings:
-//! a calendar's or address book's Share opens who it's shared with under
-//! it, to change their access, stop sharing, or find someone new.
+//! (WebDAV access control, RFC 3744, on CalDAV and CardDAV servers; a
+//! calendar's or address book's `shareWith`, RFC 9670 §3, on JMAP
+//! servers; and Google's, Microsoft 365's and Exchange's own sharing,
+//! `manage/pim_sharing.rs`), and the working hours the calendar server
+//! counts in free-busy answers (RFC 7953). Both live in Settings: a
+//! calendar's or address book's Share opens who it's shared with under
+//! it, to change their access, stop sharing, or find someone new among
+//! the server's principals (a JMAP server's directory of people, RFC 9670
+//! §2), or by their address and the people the service knows.
 use super::*;
 use crate::sync::caldav::Share;
 use crate::sync::dav::{Access, FoundPrincipal};
@@ -15,11 +20,13 @@ pub(super) enum ShareKind {
 }
 
 impl ShareKind {
-    /// The access it can be given: free-busy is a calendar's.
-    fn choices(self) -> &'static [Access] {
+    /// The access it can be given where it's shared: free-busy is a
+    /// calendar's, and some services share address books only to read and
+    /// write.
+    fn choices(self, backend: &crate::manage::backend::Backend) -> Vec<Access> {
         match self {
-            Self::Calendar => &[Access::FreeBusy, Access::Read, Access::ReadWrite],
-            Self::AddressBook => &[Access::Read, Access::ReadWrite],
+            Self::Calendar => vec![Access::FreeBusy, Access::Read, Access::ReadWrite],
+            Self::AddressBook => backend.address_book_access(),
         }
     }
 }
@@ -36,6 +43,8 @@ pub(super) struct Sharing {
     pub found: Vec<FoundPrincipal>,
     /// The access those shared with next are given.
     pub access: Access,
+    /// The access it may be given (`ShareKind::choices`).
+    pub choices: Vec<Access>,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -298,7 +307,7 @@ impl MailApp {
                             .child(
                                 self.segmented(
                                     &format!("share-access-{i}"),
-                                    kind.choices()
+                                    s.choices
                                         .iter()
                                         .map(|a| {
                                             (
@@ -363,7 +372,7 @@ impl MailApp {
                     .child(
                         self.segmented(
                             "share-new-access",
-                            kind.choices()
+                            s.choices
                                 .iter()
                                 .map(|a| {
                                     (
@@ -436,13 +445,20 @@ impl MailApp {
                     // Share again closes it.
                     self.sharing = None;
                 } else {
+                    let choices = kind.choices(&self.backend);
+                    let access = if choices.contains(&Access::Read) {
+                        Access::Read
+                    } else {
+                        choices.first().copied().unwrap_or(Access::Read)
+                    };
                     self.sharing = Some(Sharing {
                         kind,
                         href,
                         name,
                         shares: None,
                         found: Vec::new(),
-                        access: Access::Read,
+                        access,
+                        choices,
                         busy: false,
                         error: None,
                     });
@@ -451,7 +467,7 @@ impl MailApp {
             }
             Action::CloseSharing => self.sharing = None,
             Action::ShareAccess(a) => {
-                if let Some(s) = &mut self.sharing {
+                if let Some(s) = self.sharing.as_mut().filter(|s| s.choices.contains(&a)) {
                     s.access = a;
                 }
             }
@@ -735,6 +751,7 @@ mod tests {
                     },
                 ],
                 access: Access::FreeBusy,
+                choices: vec![Access::FreeBusy, Access::Read, Access::ReadWrite],
                 busy: false,
                 error: None,
             });
@@ -757,6 +774,231 @@ mod tests {
         act(&view, Action::CloseSharing, cx);
         frame(cx);
         assert!(cx.debug_bounds("sharing-close").is_none());
+    }
+
+    #[gpui::test]
+    fn jmap_calendars_and_address_books_are_shared_too(cx: &mut gpui::TestAppContext) {
+        let store = store();
+        let mut a = Account::new(crate::manage::model::Provider::Jmap);
+        a.email = "ana@example.org".into();
+        a.incoming_host = "127.0.0.1".into();
+        a.incoming_port = 9;
+        store.save_account(&a).unwrap();
+        // A JMAP account's calendars and address books, its server out of
+        // reach: whether it has a directory isn't known yet, so Share is
+        // offered (and says so if it hasn't).
+        for (key, value) in [
+            (
+                "calendar_server",
+                serde_json::to_string(&Server {
+                    url: "127.0.0.1".into(),
+                    user: a.email.clone(),
+                    jmap_account: a.id.clone(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+            (
+                "calendars",
+                serde_json::to_string(&[Calendar {
+                    href: "jmap:c1".into(),
+                    name: "Personal".into(),
+                    writable: true,
+                    ..Default::default()
+                }])
+                .unwrap(),
+            ),
+            (
+                "contacts_server",
+                serde_json::to_string(&crate::sync::carddav::Server {
+                    url: "127.0.0.1".into(),
+                    user: a.email.clone(),
+                    jmap_account: a.id.clone(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+        ] {
+            store.set_preference(key, &value).unwrap();
+        }
+        let (view, cx) = open(store, cx);
+        view.read_with(cx, |this, _| {
+            assert!(this.backend.shares_calendar("jmap:c1"));
+            assert!(this.backend.shares_address_books());
+            // Its working hours aren't kept on a JMAP server.
+            assert!(!this.backend.keeps_working_hours());
+            // Its directory can be searched for people.
+            assert!(this.backend.searches_server_contacts());
+        });
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Calendar), cx);
+        frame(cx);
+        assert!(cx.debug_bounds("calendar-share-jmap:c1").is_some());
+        act(&view, Action::SettingsPage(Page::Contacts), cx);
+        view.update(cx, |this, cx| {
+            this.address_books = Some(vec![("jmap:b1".into(), "Contacts".into(), true)]);
+            cx.notify();
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("address-book-share-jmap:b1").is_some());
+        // Its sharing, as read: people by their directory names.
+        view.update(cx, |this, cx| {
+            this.sharing = Some(Sharing {
+                kind: ShareKind::AddressBook,
+                href: "jmap:b1".into(),
+                name: "Contacts".into(),
+                shares: Some(vec![Share {
+                    principal: "P2".into(),
+                    name: "Cy Twombly".into(),
+                    addresses: vec!["cy@example.net".into()],
+                    access: Access::ReadWrite,
+                }]),
+                found: Vec::new(),
+                access: Access::Read,
+                choices: vec![Access::Read, Access::ReadWrite],
+                busy: false,
+                error: None,
+            });
+            cx.notify();
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("share-stop-0").is_some());
+        // An address book is read, or read and written: two choices.
+        assert!(cx.debug_bounds("share-access-0-1").is_some());
+        assert!(cx.debug_bounds("share-access-0-2").is_none());
+    }
+
+    #[gpui::test]
+    fn google_and_microsoft_365_share_what_they_can(cx: &mut gpui::TestAppContext) {
+        let store = store();
+        let mut a = Account::new(crate::manage::model::Provider::Gmail);
+        a.email = "ana@example.org".into();
+        a.oauth = true;
+        // Out of reach: nothing is read.
+        a.incoming_host = "127.0.0.1".into();
+        a.incoming_port = 9;
+        store.save_account(&a).unwrap();
+        let mut ms = Account::new(crate::manage::model::Provider::Outlook);
+        ms.email = "qa@corp.example".into();
+        ms.api = true;
+        store.save_account(&ms).unwrap();
+        for (key, value) in [
+            (
+                "calendar_server".to_owned(),
+                serde_json::to_string(&Server {
+                    url: crate::sync::google::CALENDAR_BASE.into(),
+                    user: a.email.clone(),
+                    google_account: a.id.clone(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+            (
+                "calendars".to_owned(),
+                serde_json::to_string(&[
+                    Calendar {
+                        href: "google:ana@example.org".into(),
+                        name: "Ana".into(),
+                        writable: true,
+                        ..Default::default()
+                    },
+                    Calendar {
+                        href: "google:team".into(),
+                        name: "Team".into(),
+                        writable: true,
+                        no_sharing: true,
+                        ..Default::default()
+                    },
+                ])
+                .unwrap(),
+            ),
+            (
+                "contacts_server".to_owned(),
+                serde_json::to_string(&crate::sync::carddav::Server {
+                    url: crate::sync::google::PEOPLE_BASE.into(),
+                    user: a.email.clone(),
+                    google_account: a.id.clone(),
+                    book: "google:contacts".into(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+            // Allowed before: Google isn't asked again in the browser.
+            (
+                format!("google_granted:{}", a.id),
+                serde_json::to_string(&[crate::sync::oauth::GOOGLE_CONTACT_DELEGATION]).unwrap(),
+            ),
+        ] {
+            store.set_preference(&key, &value).unwrap();
+        }
+        let (view, cx) = open(store.clone(), cx);
+        view.read_with(cx, |this, _| {
+            assert!(this.backend.shares_calendar("google:ana@example.org"));
+            assert!(
+                !this.backend.shares_calendar("google:team"),
+                "someone else's"
+            );
+            assert!(this.backend.shares_address_books());
+        });
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Calendar), cx);
+        frame(cx);
+        assert!(
+            cx.debug_bounds("calendar-share-google:ana@example.org")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("calendar-share-google:team").is_none());
+        act(&view, Action::SettingsPage(Page::Contacts), cx);
+        view.update(cx, |this, cx| {
+            this.address_books = Some(vec![("google:contacts".into(), "Contacts".into(), true)]);
+            cx.notify();
+        });
+        frame(cx);
+        assert!(
+            cx.debug_bounds("address-book-share-google:contacts")
+                .is_some()
+        );
+        // Google delegates contacts whole: read & write is the one choice.
+        act(
+            &view,
+            Action::OpenSharing(
+                ShareKind::AddressBook,
+                "google:contacts".into(),
+                "Contacts".into(),
+            ),
+            cx,
+        );
+        act(&view, Action::ShareAccess(Access::Read), cx);
+        view.read_with(cx, |this, _| {
+            let s = this.sharing.as_ref().unwrap();
+            assert_eq!(s.choices, [Access::ReadWrite]);
+            assert_eq!(s.access, Access::ReadWrite, "only what it may be given");
+        });
+        act(&view, Action::CloseSharing, cx);
+        // Microsoft 365's address book isn't shared from here.
+        store
+            .set_preference(
+                "contacts_server",
+                &serde_json::to_string(&crate::sync::carddav::Server {
+                    url: crate::sync::graph::BASE.into(),
+                    user: ms.email.clone(),
+                    graph_account: ms.id.clone(),
+                    book: "graph:contacts".into(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        view.update(cx, |this, cx| {
+            assert!(!this.backend.shares_address_books());
+            this.address_books = Some(vec![("graph:contacts".into(), "Contacts".into(), true)]);
+            cx.notify();
+        });
+        frame(cx);
+        assert!(
+            cx.debug_bounds("address-book-share-graph:contacts")
+                .is_none()
+        );
     }
 
     #[test]

@@ -62,7 +62,9 @@ mod imp {
     }
 
     fn entry(dir: &Path) -> std::io::Result<String> {
-        let exe = std::env::current_exe()?;
+        // The AppImage file, when Picacho runs from one: what it mounts is
+        // gone at the next sign-in.
+        let exe = crate::display::appimage::launcher()?;
         let exe = exe.to_string_lossy();
         let dir = dir.to_string_lossy();
         // A line break would end the Exec key and start keys of its own.

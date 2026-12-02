@@ -106,6 +106,8 @@ tools-could-not-set-default-email-app = Could not set default email app (xdg-mim
 
 tools-choose-your-default-email-app-in = Choose your default email app in your phone's Settings.
 
+tools-in-settings-choose-default-mail-app = In Settings, choose Default Mail App → Picacho.
+
 tools-no-window-to-print-from = there's no window to print from.
 
 tools-sent-to-the-printer = Sent to { $printer }

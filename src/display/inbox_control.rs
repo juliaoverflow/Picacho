@@ -769,14 +769,15 @@ impl MailApp {
         let item = |id: &'static str,
                     label: &'static str,
                     icon: &'static str,
-                    lens: Lens,
-                    count: usize| {
-            let active = self.lens == lens && self.lens_applies();
+                    active: bool,
+                    count: usize,
+                    action: Action| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
                 .role(Role::Link)
                 .aria_label(label)
+                .aria_selected(active)
                 .h(px(30.))
                 .px_2()
                 .rounded(px(radius_sm()))
@@ -806,14 +807,24 @@ impl MailApp {
                             .child(fmt_count(count)),
                     )
                 })
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    let lens = if this.lens == lens && this.lens_applies() {
-                        Lens::Inbox
-                    } else {
-                        lens
-                    };
-                    this.handle(Action::Control(ControlAction::Lens(lens)), w, cx)
-                }))
+                .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
+        };
+        // A lens's link: shows the inbox through it, or whole again.
+        let lens_item = |id: &'static str,
+                         label: &'static str,
+                         icon: &'static str,
+                         lens: Lens,
+                         count: usize| {
+            let active = self.lens == lens && self.lens_applies();
+            let to = if active { Lens::Inbox } else { lens };
+            item(
+                id,
+                label,
+                icon,
+                active,
+                count,
+                Action::Control(ControlAction::Lens(to)),
+            )
         };
         let mut list = div().flex().flex_col().gap(px(1.)).mt_3().child(
             div()
@@ -825,7 +836,7 @@ impl MailApp {
                 .child(t!("inbox-control-inbox-control")),
         );
         if !self.control.vips.is_empty() {
-            list = list.child(item(
+            list = list.child(lens_item(
                 "sidebar-vips",
                 t!("inbox-control-vips"),
                 "vip",
@@ -839,7 +850,7 @@ impl MailApp {
             } else {
                 0
             };
-            list = list.child(item(
+            list = list.child(lens_item(
                 "sidebar-screener",
                 t!("inbox-control-screener"),
                 "screener",

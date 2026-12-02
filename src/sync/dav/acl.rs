@@ -115,6 +115,34 @@ pub struct FoundPrincipal {
     pub addresses: Vec<String>,
 }
 
+/// The longest address shared with (RFC 5321 §4.5.3.1.3's path, less its
+/// brackets).
+const MOST_ADDRESS: usize = 254;
+
+/// `text` as an address to share with, where it is one: a local part and
+/// a domain, without spaces, controls or anything an API or SOAP body
+/// would read as more than an address. Services that share by address
+/// (Google, Microsoft 365, Exchange) are given only such text.
+pub fn plain_address(text: &str) -> Option<String> {
+    let t = text.trim().trim_start_matches("mailto:");
+    let (local, domain) = t.rsplit_once('@')?;
+    let fine = |s: &str| {
+        !s.is_empty()
+            && s.chars().all(|c| {
+                !c.is_whitespace()
+                    && !c.is_control()
+                    && !matches!(c, '<' | '>' | '"' | ',' | ';' | '/' | '\\' | '@')
+            })
+    };
+    (t.len() <= MOST_ADDRESS
+        && fine(local)
+        && fine(domain)
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !domain.contains(".."))
+    .then(|| t.to_owned())
+}
+
 fn in_dav(node: &roxmltree::Node, name: &str) -> bool {
     node.is_element() && node.tag_name().name() == name && node.tag_name().namespace() == Some(DAV)
 }
@@ -506,7 +534,11 @@ mod tests {
             }
             _ => ("404 Not Found", String::new()),
         });
-        let c = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let c = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let home = url::Url::parse(&format!("http://127.0.0.1:{port}/cal/ana/home/"))?;
         c.grant(&home, "/p/cy/", &Access::ReadWrite.privileges())?;
         c.revoke(&home, "/p/bo")?;

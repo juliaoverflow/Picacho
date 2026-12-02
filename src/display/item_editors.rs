@@ -127,6 +127,9 @@ pub(super) enum ItemAction {
     RemoveRow(MultiField, usize),
     /// The calendar the event being edited is saved in (href).
     EventCalendar(String),
+    /// Shows the event being edited in another calendar of its server too
+    /// (href, true), or takes it out of it (false).
+    EventAlsoIn(String, bool),
     /// The address book a new contact goes to (source, href).
     ContactBook(String, String),
 }
@@ -289,6 +292,7 @@ impl MailApp {
             ItemAction::AddRow(field) => self.add_row(field, w, cx),
             ItemAction::RemoveRow(field, i) => self.remove_row(field, i, w, cx),
             ItemAction::EventCalendar(href) => self.item_editors.event_calendar = href,
+            ItemAction::EventAlsoIn(href, on) => self.bind_open_event(href, on, cx),
             ItemAction::ContactBook(source, href) => {
                 self.item_editors.contact_book = (source, href);
             }
@@ -300,6 +304,8 @@ impl MailApp {
     /// of those back from a window of their own again. Before each drawing
     /// of the main window.
     pub(super) fn sync_item_editors(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // The event's lock on its server, taken and let go of with it.
+        self.follow_event_editor(cx);
         // Done: their windows close.
         let (open, done): (Vec<Placed>, Vec<Placed>) =
             std::mem::take(&mut self.item_editors.placed)
@@ -508,7 +514,13 @@ impl MailApp {
 
     /// Makes `kind`'s fields again in `window`, with their text.
     fn make_item_fields(&mut self, kind: ItemKind, window: &mut Window, cx: &mut App) {
-        let (fields, multis): (Vec<&mut Entity<InputState>>, Vec<&mut MultiInput>) = match kind {
+        // Single-line fields, notes (multi-line) and fields of several values.
+        type Fields<'a> = (
+            Vec<&'a mut Entity<InputState>>,
+            Option<&'a mut Entity<TextareaState>>,
+            Vec<&'a mut MultiInput>,
+        );
+        let (fields, notes, multis): Fields = match kind {
             ItemKind::Contact => (
                 vec![
                     &mut self.contact_name,
@@ -523,6 +535,7 @@ impl MailApp {
                     &mut self.contact_death_place,
                     &mut self.contact_death_date,
                 ],
+                None,
                 vec![
                     &mut self.contact_emails,
                     &mut self.contact_phones,
@@ -536,11 +549,8 @@ impl MailApp {
                 ],
             ),
             ItemKind::Task => (
-                vec![
-                    &mut self.tasks.title,
-                    &mut self.tasks.due,
-                    &mut self.tasks.notes,
-                ],
+                vec![&mut self.tasks.title, &mut self.tasks.due],
+                Some(&mut self.tasks.notes),
                 vec![&mut self.tasks.tags],
             ),
             ItemKind::Event => (
@@ -549,13 +559,13 @@ impl MailApp {
                     &mut self.event_start,
                     &mut self.event_end,
                     &mut self.event_location,
-                    &mut self.event_notes,
                     &mut self.event_zone,
                     &mut self.cal.interval,
                     &mut self.cal.month_day,
                     &mut self.cal.count,
                     &mut self.cal.until,
                 ],
+                Some(&mut self.event_notes),
                 vec![&mut self.event_guests],
             ),
         };
@@ -570,6 +580,15 @@ impl MailApp {
             let made = input(&placeholder, false, window, cx);
             made.update(cx, |state, cx| state.set_value(text, window, cx));
             *field = made;
+        }
+        if let Some(notes) = notes {
+            let (text, placeholder) = {
+                let state = notes.read(cx);
+                (state.value(), state.presentation().placeholder().clone())
+            };
+            let made = super::notes_field::notes_area(&placeholder, window, cx);
+            made.update(cx, |state, cx| state.set_value(text, window, cx));
+            *notes = made;
         }
     }
 
@@ -863,7 +882,16 @@ impl MailApp {
             }
             let (w, h) = Self::panel_size(kind, vw, vh);
             let (x, y) = match p.origin {
-                Some(o) => Self::clamp_panel(o, w, vw, vh),
+                // Where it was dragged to, on the screen, whichever way the
+                // layout reads (a right-to-left one places it from the right).
+                Some(o) => {
+                    let (x, y) = Self::clamp_panel(o, w, vw, vh);
+                    if window.layout_direction().is_rtl() {
+                        (vw - w - x, y)
+                    } else {
+                        (x, y)
+                    }
+                }
                 None => {
                     let at = point(
                         px((vw - w) / 2. + cascade),
@@ -976,6 +1004,7 @@ impl Render for ItemWindow {
         let base = div()
             .key_context("Detached")
             .map(|d| window::window_frame(d, c, window))
+            .map(|d| window::detached_insets(d, window))
             .size_full()
             .flex()
             .flex_col()
@@ -1035,6 +1064,8 @@ impl Render for ItemWindow {
         let body = app.update(cx, |this, cx| {
             this.item_panel(kind, ItemPlace::Window, form, Some(header), cx)
         });
-        base.child(body).into_any_element()
+        base.child(body)
+            .children(super::announce::live_regions(window, cx))
+            .into_any_element()
     }
 }

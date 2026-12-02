@@ -2100,11 +2100,11 @@ fn rev2_multisearch_within_and_fuzzy() -> Result<()> {
     Ok(())
 }
 
-/// Extension replies with literals (RFC 9051 §4.3) are read through the
-/// stream's framing: a NAMESPACE prefix sent as a literal is used; one
-/// that can't be read (a line break inside) fails NAMESPACE alone, and the
-/// session goes on with LIST "" "" and folders at the top. A METADATA
-/// value with a line break, which its own parser reads, comes through.
+/// Extension replies with literals (RFC 9051 §4.3) are read by the parser
+/// (imap-proto 0008): a NAMESPACE prefix sent as a literal is used; one
+/// with a line break inside is read too, not refused, but no mailbox can
+/// be named under it, so folders go at the top, without asking LIST "" "".
+/// A METADATA value with a line break comes through.
 #[test]
 fn extension_replies_with_literals_are_read() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
@@ -2162,9 +2162,10 @@ fn extension_replies_with_literals_are_read() -> Result<()> {
     assert_eq!(creates, ["CREATE \"INBOX.Travel\"", "CREATE \"Trips\""]);
     assert_eq!(
         seen.iter().filter(|c| *c == "LIST \"\" \"\"").count(),
-        1,
+        0,
         "{seen:?}"
     );
+    assert_eq!(seen.iter().filter(|c| *c == "NAMESPACE").count(), 2);
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -2674,27 +2675,60 @@ fn large_attachments_download_in_pieces_to_their_file() -> Result<()> {
     Ok(())
 }
 
-/// RFC 4314 §3: a mailbox's access list is read (GETACL), changed (SETACL,
-/// DELETEACL) and its grantable rights listed (LISTRIGHTS); rights that
-/// aren't letters are refused before anything is sent.
+/// RFC 4314 §3: a mailbox's access list is read with this sign-in's own
+/// rights (MYRIGHTS, then GETACL with `a`), changed (SETACL, DELETEACL,
+/// each read again after) and its grantable rights listed (LISTRIGHTS).
+/// Without `a` no GETACL is sent; names and rights that can't be sent are
+/// refused before anything is; folders resolve as the sidebar names them.
 #[test]
 fn mailbox_access_lists() -> Result<()> {
+    use crate::manage::backend::mailbox_acl::{AclEntry, Grantable, MailboxAcl};
     let (cert, acceptor) = tls_fixture()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
         'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
-            while let Some((tag, command, _)) = p.command() {
+            while let Some((tag, command, literal)) = p.command() {
+                // A name sent as a literal, shown where it went: before
+                // the rest of the line, or last.
+                let command = if literal.is_empty() {
+                    command
+                } else {
+                    let shown = format!("<{}>", String::from_utf8_lossy(&literal));
+                    match command.split_once("  ") {
+                        Some((before, after)) => format!("{before} {shown} {after}"),
+                        None => format!("{command}{shown}"),
+                    }
+                };
                 let upper = command.to_ascii_uppercase();
                 if upper.starts_with("LOGIN") {
                 } else if upper == "CAPABILITY" {
                     p.send("* CAPABILITY IMAP4rev1 ACL RIGHTS=texk\r\n");
+                } else if !upper.starts_with("LISTRIGHTS")
+                    && (upper.starts_with("LIST") || upper.starts_with("LSUB"))
+                {
+                    p.send("* LIST (\\HasNoChildren) \"/\" INBOX\r\n* LIST (\\HasNoChildren) \"/\" Team\r\n* LIST (\\HasNoChildren) \"/\" Private\r\n");
+                } else if upper.starts_with("MYRIGHTS") {
+                    seen.push(command.clone());
+                    if command.contains("\"Team\"") {
+                        p.send("* MYRIGHTS \"Team\" lrswipkxtecda\r\n");
+                    } else if command.contains("\"Private\"") {
+                        p.send("* MYRIGHTS \"Private\" lrs\r\n");
+                    } else {
+                        p.send(&format!("{tag} NO not here\r\n"));
+                        continue;
+                    }
                 } else if upper.starts_with("GETACL") {
                     seen.push(command.clone());
-                    p.send(
-                        "* ACL \"Team\" qa@example.com lrswipkxtecda \"-guest\" w anyone lr\r\n",
-                    );
+                    if command.contains("\"Team\"") {
+                        p.send(
+                            "* ACL \"Team\" qa@example.com lrswipkxtecda \"-guest\" w anyone lr\r\n",
+                        );
+                    } else {
+                        p.send(&format!("{tag} NO no admin right\r\n"));
+                        continue;
+                    }
                 } else if upper.starts_with("LISTRIGHTS") {
                     seen.push(command.clone());
                     p.send("* LISTRIGHTS \"Team\" \"bo@example.com\" \"\" l r s w i p k x t e c d a\r\n");
@@ -2703,6 +2737,11 @@ fn mailbox_access_lists() -> Result<()> {
                 } else if upper == "LOGOUT" {
                     p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
                     break 'connections;
+                } else if upper.starts_with("ENABLE")
+                    || upper.starts_with("NOOP")
+                    || upper.starts_with("ID")
+                    || upper.starts_with("NAMESPACE")
+                {
                 } else {
                     panic!("Unexpected IMAP command: {command}");
                 }
@@ -2713,40 +2752,96 @@ fn mailbox_access_lists() -> Result<()> {
     });
     let (b, mut a, path) = backend(&cert)?;
     a.incoming_port = port;
-    let acl = b.mailbox_acl(&a, "Team")?;
+    assert!(!b.offers_mailbox_sharing(&a), "not known before connecting");
+    let team = Mailbox::Remote("Team".into());
+    let listed = MailboxAcl {
+        mailbox: "Team".into(),
+        mine: Some("lrswipkxtecda".into()),
+        administers: true,
+        entries: vec![
+            AclEntry {
+                identifier: "qa@example.com".into(),
+                rights: "lrswipkxtecda".into(),
+            },
+            AclEntry {
+                identifier: "-guest".into(),
+                rights: "w".into(),
+            },
+            AclEntry {
+                identifier: "anyone".into(),
+                rights: "lr".into(),
+            },
+        ],
+        truncated: false,
+    };
+    assert_eq!(b.mailbox_acl(&a, &team)?, listed);
+    // Learned on connecting: the server shares mailboxes.
+    assert!(b.offers_mailbox_sharing(&a));
     assert_eq!(
-        acl,
-        [
-            ("qa@example.com".to_owned(), "lrswipkxtecda".to_owned()),
-            ("-guest".to_owned(), "w".to_owned()),
-            ("anyone".to_owned(), "lr".to_owned()),
-        ]
+        b.set_mailbox_acl(&a, &team, " bo@example.com ", Some("+lrs"))?,
+        listed
     );
-    b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("+lrs"))?;
-    b.set_mailbox_acl(&a, "Team", "guest", None)?;
+    b.set_mailbox_acl(&a, &team, "-guest", None)?;
+    // Each letter once.
+    b.set_mailbox_acl(&a, &team, "bo@example.com", Some("all"))?;
+    // Refused before anything is sent.
     assert!(
-        b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("all"))
-            .is_ok()
-    );
-    assert!(
-        b.set_mailbox_acl(&a, "Team", "bo@example.com", Some("l r"))
+        b.set_mailbox_acl(&a, &team, "bo@example.com", Some("l r"))
             .is_err()
     );
-    let (required, optional) = b.mailbox_listrights(&a, "Team", "bo@example.com")?.unwrap();
-    assert_eq!(required, "");
-    assert_eq!(optional.len(), 13);
+    assert!(
+        b.set_mailbox_acl(&a, &team, "bo\r\nA1 DELETE INBOX", Some("lr"))
+            .is_err()
+    );
+    assert!(b.set_mailbox_acl(&a, &team, "  ", None).is_err());
+    assert!(b.mailbox_listrights(&a, &team, "").is_err());
+    assert!(
+        b.mailbox_acl(&a, &Mailbox::Standard(Folder::Starred))
+            .is_err(),
+        "a folder made on this computer"
+    );
+    assert!(
+        b.mailbox_acl(&a, &Mailbox::Remote("Gone".into())).is_err(),
+        "a folder the server doesn't list"
+    );
+    let grantable: Grantable = b.mailbox_listrights(&a, &team, "bo@example.com")?.unwrap();
+    assert_eq!(grantable.required, "");
+    assert_eq!(grantable.groups.len(), 13);
+    assert!(grantable.offers('a'));
+    // A name that isn't ASCII goes as a literal (no UTF8=ACCEPT here, nor
+    // LITERAL+), sent once the server says to go ahead.
+    b.set_mailbox_acl(&a, &team, "José", Some("lrs"))?;
+    b.mailbox_listrights(&a, &team, "José")?;
+    // Without `a`, only this sign-in's own rights are asked.
+    let private = b.mailbox_acl(&a, &Mailbox::Remote("Private".into()))?;
+    assert_eq!(private.mine.as_deref(), Some("lrs"));
+    assert!(!private.administers && private.entries.is_empty());
+    // A standard folder by the server's name for it; no MYRIGHTS answer
+    // and a refused GETACL: not this sign-in's to see.
+    let inbox = b.mailbox_acl(&a, &Mailbox::Standard(Folder::Inbox))?;
+    assert_eq!(inbox.mailbox, "INBOX");
+    assert_eq!(inbox.mine, None);
+    assert!(!inbox.administers && inbox.entries.is_empty());
     b.disconnect(&a.id);
     let seen = server.join().unwrap();
-    assert_eq!(
-        seen,
-        [
-            "GETACL \"Team\"",
-            "SETACL \"Team\" \"bo@example.com\" \"+lrs\"",
-            "DELETEACL \"Team\" \"guest\"",
-            "SETACL \"Team\" \"bo@example.com\" \"all\"",
-            "LISTRIGHTS \"Team\" \"bo@example.com\"",
-        ]
-    );
+    let read_team = ["MYRIGHTS \"Team\"", "GETACL \"Team\""];
+    let mut wanted: Vec<&str> = read_team.to_vec();
+    wanted.push("SETACL \"Team\" \"bo@example.com\" \"+lrs\"");
+    wanted.extend(read_team);
+    wanted.push("DELETEACL \"Team\" \"-guest\"");
+    wanted.extend(read_team);
+    wanted.push("SETACL \"Team\" \"bo@example.com\" \"al\"");
+    wanted.extend(read_team);
+    wanted.push("LISTRIGHTS \"Team\" \"bo@example.com\"");
+    wanted.push("SETACL \"Team\" <José> \"lrs\"");
+    wanted.extend(read_team);
+    wanted.extend([
+        "LISTRIGHTS \"Team\" <José>",
+        "MYRIGHTS \"Private\"",
+        "MYRIGHTS \"INBOX\"",
+        "GETACL \"INBOX\"",
+    ]);
+    assert_eq!(seen, wanted);
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -2863,6 +2958,156 @@ fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
     Ok(())
 }
 
+/// RFC 5466, 5256 and 5957: the searches kept on the server, the
+/// person's own and shared ones, are read by name (a description sent as
+/// a literal); one is run on a folder with its FILTER key, the newest
+/// matches first, and on All Mail and Starred through the account's
+/// folders; the folder is ordered by the senders' names shown, ties
+/// newest first. A server without SORT=DISPLAY gives no order by name
+/// (its SORT orders by address), but does by size.
+#[test]
+fn kept_searches_run_on_the_server_and_mailboxes_are_sorted_there() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut connections = 0;
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            connections += 1;
+            let display = connections == 1;
+            while let Some((tag, command, _)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                if upper.starts_with("LOGIN") {
+                } else if upper == "CAPABILITY" {
+                    p.send(if display {
+                        "* CAPABILITY IMAP4rev1 METADATA FILTERS SORT SORT=DISPLAY\r\n"
+                    } else {
+                        "* CAPABILITY IMAP4rev1 SORT\r\n"
+                    });
+                } else if upper.starts_with("LIST") || upper.starts_with("LSUB") {
+                    p.send("* LIST (\\HasNoChildren) \"/\" INBOX\r\n");
+                } else if upper.starts_with("GETMETADATA") {
+                    seen.push(command.clone());
+                    p.send("* METADATA \"\" (/private/filters/values/work \"FROM boss\" /private/filters/descriptions/work {13}\r\nFrom the boss /private/filters/values/bills \"SUBJECT invoice\" /shared/filters/values/team \"KEYWORD team\")\r\n");
+                } else if upper.starts_with("SELECT") || upper.starts_with("EXAMINE") {
+                    p.send("* 3 EXISTS\r\n* OK [UIDVALIDITY 9] v\r\n* OK [UIDNEXT 8] n\r\n");
+                } else if upper.starts_with("UID SORT") {
+                    seen.push(command.clone());
+                    if upper.contains("FILTER") {
+                        p.send("* SORT 7 5\r\n");
+                    } else {
+                        p.send("* SORT 5 3 7\r\n");
+                    }
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    if !display {
+                        break 'connections;
+                    }
+                    break;
+                } else if upper.starts_with("ENABLE")
+                    || upper.starts_with("NOOP")
+                    || upper.starts_with("ID")
+                {
+                } else {
+                    panic!("Unexpected IMAP command: {command}");
+                }
+                p.ok(&tag);
+            }
+        }
+        seen
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let mail = |uid: u32, date: i64| Mail {
+        id: format!("{}:INBOX:9:{uid}", a.id),
+        account: a.id.clone(),
+        folder: Folder::Inbox,
+        remote_folder: "INBOX".into(),
+        uid,
+        date,
+        subject: format!("Message {uid}"),
+        ..Default::default()
+    };
+    b.store
+        .save_messages(&[mail(3, 30), mail(5, 50), mail(7, 70)])?;
+    let kept = b.kept_searches(&a)?;
+    assert_eq!(
+        kept,
+        [
+            KeptSearch {
+                name: "bills".into(),
+                criteria: "SUBJECT invoice".into(),
+                description: None,
+                shared: false,
+            },
+            KeptSearch {
+                name: "work".into(),
+                criteria: "FROM boss".into(),
+                description: Some("From the boss".into()),
+                shared: false,
+            },
+            KeptSearch {
+                name: "team".into(),
+                criteria: "KEYWORD team".into(),
+                description: None,
+                shared: true,
+            },
+        ]
+    );
+    let inbox = Mailbox::from(Folder::Inbox);
+    let found = b.run_server_search(&a, &inbox, "work", 200)?;
+    assert_eq!(found.total, 2);
+    let uids: Vec<u32> = found.mails.iter().map(|m| m.uid).collect();
+    assert_eq!(uids, [7, 5]);
+    // All Mail looks in the account's folders (here only INBOX), Starred
+    // at their flagged mail; never in Drafts, nor names the server
+    // couldn't be asked for.
+    let everywhere = b.run_server_search(&a, &Mailbox::from(Folder::All), "work", 200)?;
+    assert_eq!(everywhere.mails.len(), 2);
+    b.run_server_search(&a, &Mailbox::from(Folder::Starred), "work", 200)?;
+    assert!(
+        b.run_server_search(&a, &Mailbox::from(Folder::Drafts), "work", 200)
+            .is_err()
+    );
+    assert!(b.run_server_search(&a, &inbox, "two words", 200).is_err());
+    assert!(b.run_server_search(&a, &inbox, "tab\tname", 200).is_err());
+    let order = b
+        .server_order(&a, &inbox, SortBy::Sender, false)?
+        .expect("SORT=DISPLAY");
+    assert_eq!(order.uids, [5, 3, 7]);
+    assert!(order.complete);
+    assert_eq!(order.prefix, format!("{}:INBOX:9:", a.id));
+    assert_eq!(order.remote, "INBOX");
+    // Without SORT=DISPLAY, on a new connection: no order by name from
+    // the server, but one by size.
+    b.disconnect(&a.id);
+    assert!(
+        b.server_order(&a, &inbox, SortBy::Recipient, true)?
+            .is_none()
+    );
+    let by_size = b
+        .server_order(&a, &inbox, SortBy::Size, true)?
+        .expect("SORT");
+    assert_eq!(by_size.uids, [5, 3, 7]);
+    b.disconnect(&a.id);
+    let seen = server.join().unwrap();
+    assert_eq!(
+        seen,
+        [
+            "GETMETADATA (MAXSIZE 65536 DEPTH 1) \"\" (/private/filters/values /private/filters/descriptions /shared/filters/values /shared/filters/descriptions)",
+            "UID SORT (REVERSE DATE) US-ASCII FILTER \"work\"",
+            "UID SORT (REVERSE DATE) US-ASCII FILTER \"work\"",
+            "UID SORT (REVERSE DATE) US-ASCII FILTER \"work\" FLAGGED",
+            "UID SORT (DISPLAYFROM REVERSE DATE) US-ASCII ALL",
+            "UID SORT (REVERSE SIZE REVERSE DATE) US-ASCII ALL",
+        ]
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// RFC 8437: a changed password signs the open connection in again
 /// (UNAUTHENTICATE, then AUTHENTICATE PLAIN), keeping it; the next command
 /// goes over the same connection, and asks for the capabilities again.
@@ -2884,6 +3129,10 @@ fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
                     p.send("* CAPABILITY IMAP4rev1 ACL UNAUTHENTICATE AUTH=PLAIN\r\n");
                 } else if upper.starts_with("GETACL") {
                     p.send("* ACL \"Team\" qa@example.com lr\r\n");
+                } else if upper.starts_with("MYRIGHTS") {
+                    p.send("* MYRIGHTS \"Team\" lrsa\r\n");
+                } else if upper.starts_with("LIST") || upper.starts_with("LSUB") {
+                    p.send("* LIST (\\HasNoChildren) \"/\" Team\r\n");
                 } else if upper == "UNAUTHENTICATE" || upper.starts_with("AUTHENTICATE PLAIN") {
                     seen.push(command.clone());
                 } else if upper == "LOGOUT" {
@@ -2899,9 +3148,10 @@ fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
     });
     let (b, mut a, path) = backend(&cert)?;
     a.incoming_port = port;
-    b.mailbox_acl(&a, "Team")?;
+    let team = Mailbox::Remote("Team".into());
+    b.mailbox_acl(&a, &team)?;
     assert!(b.sign_in_again(&a, "new secret"));
-    b.mailbox_acl(&a, "Team")?;
+    b.mailbox_acl(&a, &team)?;
     b.disconnect(&a.id);
     let (seen, connections) = server.join().unwrap();
     assert_eq!(connections, 1);
@@ -3394,6 +3644,233 @@ fn follow_ups_are_shared_through_a_note_without_metadata() -> Result<()> {
     Ok(())
 }
 
+/// Notes on messages on an IMAP server without ANNOTATE or METADATA: kept
+/// here, shared through a note in the Picacho folder, read by another
+/// computer, and removed there for both.
+#[test]
+fn message_notes_are_shared_through_a_note_without_annotate() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut folder_made = false;
+        let mut notes: Vec<(u32, Vec<u8>, bool)> = Vec::new();
+        let mut next = 1;
+        let mut selected = String::new();
+        while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some((tag, command, literal)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1 UIDPLUS\r\n");
+                } else if upper.starts_with("LIST") {
+                    p.send("* LIST () \"/\" INBOX\r\n");
+                    if folder_made {
+                        p.send("* LIST () \"/\" Picacho\r\n");
+                    }
+                } else if upper.starts_with("CREATE") {
+                    folder_made = command.contains("Picacho");
+                } else if upper.starts_with("SELECT") || upper.starts_with("EXAMINE") {
+                    selected = command
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .trim_matches('"')
+                        .to_owned();
+                    let count = if selected == "Picacho" {
+                        notes.iter().filter(|n| !n.2).count()
+                    } else {
+                        0
+                    };
+                    p.send(&format!("* {count} EXISTS\r\n* OK [UIDVALIDITY 3] ok\r\n* OK [UIDNEXT {next}] ok\r\n"));
+                    p.send(&format!("{tag} OK [READ-WRITE] done\r\n"));
+                    continue;
+                } else if upper.starts_with("APPEND") {
+                    assert!(command.contains("Picacho"), "{command}");
+                    notes.push((next, literal, false));
+                    p.send(&format!("{tag} OK [APPENDUID 3 {next}] done\r\n"));
+                    next += 1;
+                    continue;
+                } else if upper.starts_with("UID SEARCH") {
+                    if selected == "Picacho" && command.contains("X-Picacho-Note") {
+                        let uids: Vec<String> = notes
+                            .iter()
+                            .filter(|n| !n.2)
+                            .map(|n| n.0.to_string())
+                            .collect();
+                        p.send(&format!("* SEARCH {}\r\n", uids.join(" ")));
+                    } else {
+                        p.send("* SEARCH\r\n");
+                    }
+                } else if upper.starts_with("UID FETCH") {
+                    for (i, (uid, raw, _)) in notes.iter().filter(|n| !n.2).enumerate() {
+                        if command.contains(&uid.to_string()) {
+                            if upper.contains("RFC822.SIZE") {
+                                p.send(&format!(
+                                    "* {} FETCH (UID {uid} RFC822.SIZE {})\r\n",
+                                    i + 1,
+                                    raw.len()
+                                ));
+                                continue;
+                            }
+                            p.send(&format!(
+                                "* {} FETCH (UID {uid} BODY[] {{{}}}\r\n",
+                                i + 1,
+                                raw.len()
+                            ));
+                            p.send_bytes(raw);
+                            p.send(")\r\n");
+                        }
+                    }
+                } else if upper.starts_with("UID STORE") {
+                    let set = command
+                        .split_whitespace()
+                        .nth(2)
+                        .unwrap_or_default()
+                        .to_owned();
+                    for n in &mut notes {
+                        if set.split(',').any(|u| u == n.0.to_string()) {
+                            n.2 = true;
+                        }
+                    }
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break;
+                }
+                p.ok(&tag);
+            }
+        }
+        notes.into_iter().filter(|n| !n.2).collect::<Vec<_>>()
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    let mail = Mail {
+        id: format!("{}:INBOX:3:7", a.id),
+        account: a.id.clone(),
+        remote_folder: "INBOX".into(),
+        uid: 7,
+        message_id: "<plans@example.org>".into(),
+        ..Default::default()
+    };
+    // The server keeps no notes itself: kept here, and shared.
+    assert!(b.set_message_note(&a, &mail, Some("Call Bo\nTuesday"))?);
+    assert_eq!(
+        b.message_note(&a, &mail)?.as_deref(),
+        Some("Call Bo\nTuesday")
+    );
+    assert!(b.message_note_keys(&a.id).contains("<plans@example.org>"));
+    b.share_message_notes(&a, true)?;
+    b.disconnect(&a.id);
+    // Another computer reads it, by the message's Message-ID (wherever
+    // the message is there), and removes it.
+    let (b2, mut a2, path2) = backend(&cert)?;
+    a2.id = a.id.clone();
+    a2.incoming_port = port;
+    b2.store.save_account(&a2)?;
+    assert!(b2.share_message_notes(&a2, true)?);
+    let elsewhere = Mail {
+        id: format!("{}:Archive:5:1", a2.id),
+        remote_folder: "Archive".into(),
+        uid: 1,
+        ..mail.clone()
+    };
+    assert_eq!(
+        b2.message_note_here(&a2.id, &elsewhere).as_deref(),
+        Some("Call Bo\nTuesday")
+    );
+    assert!(b2.set_message_note(&a2, &elsewhere, None)?);
+    b2.share_message_notes(&a2, true)?;
+    b2.disconnect(&a2.id);
+    // Gone here too.
+    assert!(b.share_message_notes(&a, true)?);
+    assert_eq!(b.message_note_here(&a.id, &mail), None);
+    // Sharing off: nothing goes to the server.
+    b.set_message_notes_shared(false)?;
+    assert!(b.set_message_note(&a, &mail, Some("Only here"))?);
+    assert!(!b.share_message_notes(&a, true)?);
+    b.disconnect(&a.id);
+    drop(listener_closer(port));
+    let left = server.join().unwrap();
+    assert_eq!(left.len(), 1, "one note at a time");
+    drop((b, b2));
+    std::fs::remove_dir_all(path)?;
+    std::fs::remove_dir_all(path2)?;
+    Ok(())
+}
+
+/// A note on a server that keeps notes itself (ANNOTATE), written while it
+/// can't be reached: kept here meanwhile, and written to the annotation
+/// (several lines, as a literal) the next time the message is opened.
+#[test]
+fn a_note_written_offline_reaches_the_annotation_later() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let closed = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut stored: Vec<(String, Vec<u8>)> = Vec::new();
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some((tag, command, literal)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1 ANNOTATE-EXPERIMENT-1\r\n");
+                } else if upper.starts_with("LIST") {
+                    p.send("* LIST () \"/\" INBOX\r\n");
+                } else if upper.starts_with("SELECT") || upper.starts_with("EXAMINE") {
+                    p.send("* 1 EXISTS\r\n* OK [UIDVALIDITY 9] v\r\n* OK [UIDNEXT 8] n\r\n");
+                } else if upper.starts_with("UID STORE") {
+                    stored.push((command.clone(), literal));
+                } else if upper.starts_with("UID FETCH") {
+                    p.send("* 1 FETCH (UID 7 ANNOTATION (/comment (\"value.priv\" NIL \"value.shared\" NIL)))\r\n");
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break 'connections;
+                }
+                p.ok(&tag);
+            }
+        }
+        stored
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = closed;
+    let mail = Mail {
+        id: format!("{}:INBOX:9:7", a.id),
+        account: a.id.clone(),
+        remote_folder: "INBOX".into(),
+        uid: 7,
+        message_id: "<m@example.org>".into(),
+        ..Default::default()
+    };
+    assert!(b.set_message_note(&a, &mail, Some("one\ntwo"))?);
+    assert_eq!(b.message_note(&a, &mail)?.as_deref(), Some("one\ntwo"));
+    a.incoming_port = port;
+    assert_eq!(b.message_note(&a, &mail)?.as_deref(), Some("one\ntwo"));
+    // Nothing waits any more: the annotation has it.
+    assert!(
+        b.store
+            .message_note_entry(&a.id, "<m@example.org>")
+            .is_none()
+    );
+    assert_eq!(
+        b.store
+            .cached_message_note(&a.id, "<m@example.org>")
+            .as_deref(),
+        Some("one\ntwo")
+    );
+    b.disconnect(&a.id);
+    let stored = server.join().unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert!(
+        stored[0].0.contains("ANNOTATION (/comment"),
+        "{}",
+        stored[0].0
+    );
+    assert_eq!(stored[0].1, b"one\r\ntwo");
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// Snoozed mail on a server with METADATA, as earlier versions keep it:
 /// their array of snoozed messages (without dates) is merged in and kept
 /// an array, which they still read; messages no longer snoozed go in an
@@ -3655,5 +4132,444 @@ fn background_downloads_leave_attachments_until_opened() -> Result<()> {
     );
     drop(b);
     std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Offline over IMAP: a folder made, mail moved into it, mail deleted for
+/// good and a folder deleted show at once and wait. The next connection
+/// sends them in order: the new folder is named as the server names it
+/// (inside the inbox, NAMESPACE says) and the move into it follows; the
+/// folder deleted offline isn't deleted, as mail arrived in it since.
+#[test]
+fn imap_work_done_offline_waits_for_the_connection() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    // Nothing listens here: the server can't be reached.
+    let dead = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut created: Vec<String> = Vec::new();
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some((tag, command, _)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1 UIDPLUS NAMESPACE\r\n");
+                } else if upper.starts_with("LIST") {
+                    p.send("* LIST () \".\" INBOX\r\n* LIST (\\Trash) \".\" Trash\r\n* LIST () \".\" Receipts\r\n* LIST () \".\" Projects\r\n");
+                    for name in &created {
+                        p.send(&format!("* LIST () \".\" \"{name}\"\r\n"));
+                    }
+                } else if upper == "NAMESPACE" {
+                    p.send("* NAMESPACE ((\"INBOX.\" \".\")) NIL NIL\r\n");
+                } else if upper.starts_with("SELECT \"PROJECTS\"") {
+                    // Mail arrived since the folder was last seen.
+                    p.send("* 4 EXISTS\r\n* OK [UIDVALIDITY 3] ok\r\n* OK [UIDNEXT 12] next\r\n");
+                } else if upper.starts_with("SELECT") {
+                    p.send(
+                        "* 3 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n* OK [UIDNEXT 50] next\r\n",
+                    );
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break 'connections;
+                } else if !upper.starts_with("LOGIN") {
+                    if let Some(name) = command.strip_prefix("CREATE ") {
+                        created.push(name.trim_matches('"').to_owned());
+                    }
+                    seen.push(command);
+                }
+                p.ok(&tag);
+            }
+        }
+        seen
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = dead;
+    let mail = |folder: Folder, remote: &str, uid: u32| Mail {
+        id: format!("{}:{remote}:42:{uid}", a.id),
+        account: a.id.clone(),
+        folder,
+        remote_folder: remote.into(),
+        uid,
+        ..Mail::default()
+    };
+    let (inbox, trash) = (
+        mail(Folder::Inbox, "INBOX", 7),
+        mail(Folder::Trash, "Trash", 9),
+    );
+    b.store.save_messages(&[inbox.clone(), trash.clone()])?;
+    let listed = |name: &str| RemoteFolder {
+        name: name.into(),
+        label: name.into(),
+        depth: 0,
+        nestable: true,
+        subscribed: None,
+    };
+    b.store
+        .save_folders(&a.id, &[listed("Receipts"), listed("Projects")])?;
+    b.store.save_mailbox_state(
+        &a.id,
+        "Projects",
+        Some(&crate::manage::store::MailboxState {
+            validity: 3,
+            uid_next: 10,
+            exists: 2,
+            ..Default::default()
+        }),
+    )?;
+
+    // Offline: each shows at once.
+    let made = b.create_remote_folder(&a, None, "Travel")?;
+    assert!(made.folders.iter().any(|f| f.name == "Travel"));
+    let moved = b.change(&a, &inbox, Change::MoveTo("Travel".into()))?;
+    assert_eq!(moved.remote_folder, "Travel");
+    b.delete_forever(&a, std::slice::from_ref(&trash))?;
+    assert!(b.store.message(&trash.id)?.is_none());
+    let left = b.delete_remote_folder(&a, "Projects")?;
+    assert!(left.iter().all(|f| f.name != "Projects"));
+    assert_eq!(b.queued_messages(&a.id), 4);
+
+    // Online: the next change sends them first.
+    a.incoming_port = port;
+    b.create_remote_folder(&a, None, "Later")?;
+    assert_eq!(b.queued_messages(&a.id), 0);
+    let problems = b.offline_problems(&a.id);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Projects"), "{problems:?}");
+    let folders: Vec<String> = b.store.folders(&a.id).into_iter().map(|f| f.name).collect();
+    assert!(folders.contains(&"INBOX.Travel".to_owned()), "{folders:?}");
+    assert!(
+        folders.contains(&"Projects".to_owned()),
+        "kept: {folders:?}"
+    );
+    assert!(!folders.contains(&"Travel".to_owned()), "{folders:?}");
+    assert!(
+        b.store
+            .message(&inbox.id)?
+            .is_none_or(|m| m.remote_folder == "INBOX.Travel"),
+        "the mail moved into it isn't left in a folder that isn't there"
+    );
+    b.disconnect(&a.id);
+    let seen = server.join().unwrap();
+    let wanted = [
+        "CREATE \"INBOX.Travel\"",
+        "UID COPY 7 \"INBOX.Travel\"",
+        "UID EXPUNGE 7",
+        "UID STORE 9 +FLAGS.SILENT (\\Deleted)",
+        "UID EXPUNGE 9",
+        "CREATE \"INBOX.Later\"",
+    ];
+    let mut at = 0;
+    for w in wanted {
+        let found = seen[at..]
+            .iter()
+            .position(|c| c == w)
+            .unwrap_or_else(|| panic!("{w} not sent in order: {seen:?}"));
+        at += found + 1;
+    }
+    assert!(
+        !seen
+            .iter()
+            .any(|c| c.to_ascii_uppercase().starts_with("DELETE")),
+        "{seen:?}"
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Encrypted Settings Sync between two computers on a server with
+/// METADATA: what's kept there is sealed (no setting or address readable),
+/// the list in the clear becomes the marker, a computer without the
+/// passphrase stops sharing in the clear and asks for it, and with it takes
+/// the settings (workspaces naming its own account). A list too long for
+/// an annotation goes in a note, the annotation pointing at it, and back
+/// once it fits again (the note removed).
+#[test]
+fn encrypted_settings_sync_between_two_computers() -> Result<()> {
+    use crate::manage::backend::settings_sync::{Group, SyncProblem};
+    use crate::manage::workspaces::Workspaces;
+    use std::sync::Mutex;
+    #[derive(Default)]
+    struct Server {
+        values: Vec<(String, String)>,
+        folder_made: bool,
+        /// The Picacho folder's messages: (uid, source, deleted).
+        notes: Vec<(u32, Vec<u8>, bool)>,
+    }
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let state = Arc::new(Mutex::new(Server::default()));
+    let shared = state.clone();
+    let server = std::thread::spawn(move || {
+        let mut next = 1;
+        while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            let mut selected = String::new();
+            while let Some((tag, command, literal)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                let mut s = shared.lock().unwrap();
+                if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1 METADATA UIDPLUS\r\n");
+                } else if upper.starts_with("LIST") {
+                    p.send("* LIST () \"/\" INBOX\r\n");
+                    if s.folder_made {
+                        p.send("* LIST () \"/\" Picacho\r\n");
+                    }
+                } else if upper.starts_with("CREATE") {
+                    s.folder_made |= command.contains("Picacho");
+                } else if upper.starts_with("GETMETADATA") {
+                    let asked: Vec<&str> = command
+                        .split(['(', ')', ' '])
+                        .filter(|w| w.starts_with("/private"))
+                        .collect();
+                    let parts: Vec<String> = asked
+                        .iter()
+                        .map(|e| match s.values.iter().find(|(k, _)| k == e) {
+                            Some((_, v)) => format!("{e} {{{}}}\r\n{v}", v.len()),
+                            None => format!("{e} NIL"),
+                        })
+                        .collect();
+                    p.send(&format!("* METADATA \"INBOX\" ({})\r\n", parts.join(" ")));
+                } else if upper.starts_with("SETMETADATA") {
+                    let entry = command
+                        .split_whitespace()
+                        .find(|w| w.starts_with("(/private"))
+                        .unwrap()
+                        .trim_start_matches('(')
+                        .to_owned();
+                    s.values.retain(|(k, _)| *k != entry);
+                    if !command.trim_end().ends_with("NIL)") {
+                        let start = command.find(&format!("{entry} \"")).unwrap() + entry.len() + 2;
+                        let end = command.rfind("\")").unwrap();
+                        let value = command[start..end]
+                            .replace("\\\"", "\"")
+                            .replace("\\\\", "\\");
+                        s.values.push((entry, value));
+                    }
+                } else if upper.starts_with("SELECT") || upper.starts_with("EXAMINE") {
+                    selected = command
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .trim_matches('"')
+                        .to_owned();
+                    let count = if selected == "Picacho" {
+                        s.notes.iter().filter(|n| !n.2).count()
+                    } else {
+                        0
+                    };
+                    p.send(&format!(
+                        "* {count} EXISTS\r\n* OK [UIDVALIDITY 3] ok\r\n* OK [UIDNEXT {next}] ok\r\n"
+                    ));
+                    p.send(&format!("{tag} OK [READ-WRITE] done\r\n"));
+                    continue;
+                } else if upper.starts_with("APPEND") {
+                    assert!(command.contains("Picacho"), "{command}");
+                    s.notes.push((next, literal, false));
+                    p.send(&format!("{tag} OK [APPENDUID 3 {next}] done\r\n"));
+                    next += 1;
+                    continue;
+                } else if upper.starts_with("UID SEARCH") {
+                    let kind = command
+                        .split("X-Picacho-Note \"")
+                        .nth(1)
+                        .and_then(|k| k.split('"').next())
+                        .unwrap_or_default()
+                        .to_owned();
+                    let mark = format!("X-Picacho-Note: {kind}\r\n");
+                    let uids: Vec<String> = s
+                        .notes
+                        .iter()
+                        .filter(|n| selected == "Picacho" && !n.2)
+                        .filter(|n| String::from_utf8_lossy(&n.1).contains(&mark))
+                        .map(|n| n.0.to_string())
+                        .collect();
+                    p.send(&format!("* SEARCH {}\r\n", uids.join(" ")));
+                } else if upper.starts_with("UID FETCH") {
+                    let set = super::protocol_tests::expand(
+                        command.split_whitespace().nth(2).unwrap_or_default(),
+                    );
+                    for (i, (uid, raw, _)) in s.notes.iter().filter(|n| !n.2).enumerate() {
+                        if set.contains(uid) {
+                            p.send(&format!(
+                                "* {} FETCH (UID {uid} BODY[] {{{}}}\r\n",
+                                i + 1,
+                                raw.len()
+                            ));
+                            p.send_bytes(raw);
+                            p.send(")\r\n");
+                        }
+                    }
+                } else if upper.starts_with("UID STORE") {
+                    let set = super::protocol_tests::expand(
+                        command.split_whitespace().nth(2).unwrap_or_default(),
+                    );
+                    for n in &mut s.notes {
+                        if set.contains(&n.0) {
+                            n.2 = true;
+                        }
+                    }
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break;
+                }
+                drop(s);
+                p.ok(&tag);
+            }
+        }
+    });
+    // Two computers, each with its own store (keys in memory: never this
+    // computer's keychain) and its own id for the same account.
+    let computer = || -> Result<(Backend, Account, std::path::PathBuf)> {
+        let path = std::env::temp_dir().join(format!("pinal-sync-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(Store::open_with_keys(
+            &path,
+            Arc::new(crate::manage::vault::MemoryKeys::default()),
+        )?);
+        let mut b = Backend::new(store);
+        b.test_certificate = Some(cert.clone());
+        b.test_secret = Some(Secret {
+            password: "fixture-password".into(),
+            ..Default::default()
+        });
+        let mut a = Account::new(Provider::Imap);
+        a.email = "qa@example.com".into();
+        a.incoming_host = "localhost".into();
+        a.smtp_host = "localhost".into();
+        a.incoming_port = port;
+        b.store.save_account(&a)?;
+        Ok((b, a, path))
+    };
+    let groups = [Group::Appearance, Group::Workspaces];
+    let passphrase = "correct horse battery staple";
+    let value_of = |entry: &str| {
+        state
+            .lock()
+            .unwrap()
+            .values
+            .iter()
+            .find(|(k, _)| k.ends_with(entry))
+            .map(|(_, v)| v.clone())
+    };
+
+    // The first computer encrypts its settings.
+    let (b1, a1, path1) = computer()?;
+    b1.set_settings_sync(&a1.id, &groups)?;
+    b1.store.set_preference("theme", "dark")?;
+    let mut ws = Workspaces::default();
+    let work = ws.add("Work");
+    ws.get_mut(&work).unwrap().accounts = Some([a1.id.clone()].into());
+    b1.store
+        .set_preference("workspaces", &serde_json::to_string(&ws)?)?;
+    b1.set_settings_sync_passphrase(passphrase)?;
+    b1.sync_settings(true)?;
+    b1.disconnect(&a1.id);
+    assert_eq!(b1.settings_sync_status().problem, None);
+    let sealed = value_of("/settings-sealed").expect("kept sealed");
+    assert!(sealed.starts_with("PICACHO-SYNC1."), "{sealed}");
+    for secret in ["dark", "qa@example.com", "Work"] {
+        assert!(!sealed.contains(secret), "{secret} readable");
+    }
+    let plain = value_of("/settings").expect("the marker");
+    assert!(plain.contains("settings-sync-encrypted") && !plain.contains("dark"));
+
+    // The second, without the passphrase: asks for it, and shares nothing
+    // in the clear meanwhile.
+    let (b2, a2, path2) = computer()?;
+    b2.set_settings_sync(&a2.id, &groups)?;
+    b2.store.set_preference("theme", "light")?;
+    assert!(!b2.sync_settings(true)?);
+    b2.disconnect(&a2.id);
+    assert_eq!(
+        b2.settings_sync_status().problem,
+        Some(SyncProblem::NeedsPassphrase)
+    );
+    assert!(!value_of("/settings").unwrap().contains("light"));
+    // With it: the first computer's settings, its workspace showing this
+    // computer's own account.
+    b2.set_settings_sync_passphrase(passphrase)?;
+    assert!(b2.sync_settings(true)?);
+    b2.disconnect(&a2.id);
+    assert_eq!(b2.settings_sync_status().problem, None);
+    assert_eq!(b2.store.preference("theme").as_deref(), Some("dark"));
+    let taken = Workspaces::load(&b2.store);
+    assert_eq!(
+        taken.get(&work).unwrap().accounts,
+        Some([a2.id.clone()].into())
+    );
+
+    // Too long for an annotation: a note, pointed at.
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let long: String = (0..40_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            format!("{:x}", x & 0xffff)
+        })
+        .collect();
+    b1.store.set_preference("custom-theme", &long)?;
+    b1.sync_settings(true)?;
+    b1.disconnect(&a1.id);
+    assert_eq!(
+        value_of("/settings-sealed").as_deref(),
+        Some(r#"{"in_note":true}"#)
+    );
+    let live = |s: &Server| s.notes.iter().filter(|n| !n.2).count();
+    assert_eq!(live(&state.lock().unwrap()), 1, "one note");
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    assert_eq!(
+        b2.store.preference("custom-theme").as_deref(),
+        Some(long.as_str())
+    );
+    // Short again: back in the annotation, the note removed.
+    b2.store.remove_preference("custom-theme")?;
+    {
+        // Changed here after joining: stamped later than the first's.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    let sealed = value_of("/settings-sealed").unwrap();
+    assert!(sealed.starts_with("PICACHO-SYNC1."), "{sealed}");
+    assert_eq!(live(&state.lock().unwrap()), 0);
+    b1.sync_settings(true)?;
+    b1.disconnect(&a1.id);
+    assert!(b1.store.preference("custom-theme").is_none());
+
+    // A new passphrase on the first: written again with it at once.
+    let kid = |v: &str| v.split('.').nth(1).map(str::to_owned);
+    let before = value_of("/settings-sealed").unwrap();
+    let renewed = "a different long passphrase";
+    b1.set_settings_sync_passphrase(renewed)?;
+    b1.sync_settings(true)?;
+    b1.disconnect(&a1.id);
+    let after = value_of("/settings-sealed").unwrap();
+    assert_ne!(kid(&before), kid(&after));
+    // The second can't read it, and writes nothing over it…
+    b2.store.set_preference("theme", "light")?;
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    assert_eq!(
+        b2.settings_sync_status().problem,
+        Some(SyncProblem::WrongPassphrase)
+    );
+    assert_eq!(
+        value_of("/settings-sealed").as_deref(),
+        Some(after.as_str())
+    );
+    // …until it has the new one.
+    b2.set_settings_sync_passphrase(renewed)?;
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    assert_eq!(b2.settings_sync_status().problem, None);
+
+    drop(listener_closer(port));
+    server.join().unwrap();
+    drop((b1, b2));
+    std::fs::remove_dir_all(path1)?;
+    std::fs::remove_dir_all(path2)?;
     Ok(())
 }

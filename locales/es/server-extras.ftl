@@ -1,0 +1,90 @@
+server-extras-show = Mostrar
+
+server-extras-save = Guardar
+
+server-extras-remove = Quitar
+
+server-extras-cancel = Cancelar
+
+server-extras-edit = Editar
+
+server-extras-check = Comprobar
+
+server-extras-folder-notes = Notas de carpetas
+
+server-extras-folder-notes-caption = Notas que el servidor guarda sobre las carpetas de esta cuenta, escritas aquí o en otras aplicaciones de correo.
+
+server-extras-no-folder-has-a-note = Ninguna carpeta tiene notas.
+
+server-extras-junk-filter = Filtro para el correo movido a No deseado
+
+server-extras-junk-filter-caption = Un filtro del servidor (por su nombre) que se ejecuta cada vez que se mueve correo a No deseado, como uno que enseña al filtro de spam del servidor.
+
+server-extras-junk-filter-now = El servidor ejecuta «{ $script }» cada vez que se mueve correo a No deseado.
+
+server-extras-filter-name = Nombre del filtro
+
+server-extras-write-the-filters-name = Escribe primero el nombre del filtro.
+
+server-extras-junk-filter-saved = Ahora el filtro se ejecuta con el correo movido a No deseado.
+
+server-extras-junk-filter-removed = Ya no se ejecuta ningún filtro con el correo movido a No deseado.
+
+server-extras-saved-searches-on-the-server = Búsquedas guardadas en el servidor
+
+server-extras-saved-searches-caption = Búsquedas guardadas en el servidor de esta cuenta, donde otras aplicaciones de correo también las encuentran: copia allí tus búsquedas guardadas y ejecuta una en una carpeta desde el menú de filtros de la lista de mensajes.
+
+server-extras-copy-to-server = Copiar al servidor
+
+server-extras-copied-searches = { $n ->
+        [one] Se copió 1 búsqueda al servidor.
+       *[other] Se copiaron { $n } búsquedas al servidor.
+    }
+
+server-extras-mail-waiting-at-a-relay = Correo en espera en un relé
+
+server-extras-relay-caption = Para un dominio cuyo propio servidor de correo no está siempre conectado: su correo espera en el servidor de salida de esta cuenta. Escribe los dominios separados por comas.
+
+server-extras-relay-domains-now = El correo para { $domains } espera en el servidor de salida de esta cuenta.
+
+server-extras-relay-domains-saved = Dominios de relé guardados.
+
+server-extras-ask-to-send-it = Pedir que lo envíe
+
+server-extras-take-it-now = Recogerlo ahora
+
+server-extras-the-relay-is-sending-it = El relé está reenviando el correo en espera.
+
+server-extras-took-relayed-mail = { $n ->
+        [0] No había correo en espera.
+        [one] Se recogió 1 mensaje en la bandeja de entrada.
+       *[other] Se recogieron { $n } mensajes en la bandeja de entrada.
+    }
+
+server-extras-tls-reports-for = Informes TLS de { $domain }
+
+server-extras-tls-reports-caption = Si se pide a los servidores de correo que entregan a tu dominio que informen de cómo fue el cifrado (TLS-RPT).
+
+server-extras-tls-reports-go-to = Los servidores de correo envían sus informes a { $to }.
+
+server-extras-no-tls-reports = { $domain } no pide informes TLS. Para recibirlos, publica un registro TXT en _smtp._tls.{ $domain } como “v=TLSRPTv1; rua=mailto:reports@{ $domain }”.
+
+server-extras-add-note = Añadir nota
+
+server-extras-note = Nota
+
+server-extras-the-server-kept-no-note = El servidor no guardó la nota.
+
+server-extras-read-again = Volver a leer
+
+server-extras-no-searches-are-kept-on-the-server = Aún no hay búsquedas guardadas en el servidor de esta cuenta.
+
+server-extras-kept-search-in-menu = En el servidor: { $name }
+
+server-extras-shared-search-in-menu = Compartida en el servidor: { $name }
+
+server-extras-shared-with-everyone = Compartida con todos
+
+server-extras-the-server-kept-the-search = El servidor no quitó la búsqueda.
+
+server-extras-search-removed-from-the-server = Se quitó «{ $name }» del servidor.

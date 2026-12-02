@@ -3,7 +3,7 @@
 use super::*;
 use crate::sync::ews::tests::{Fake, serve};
 
-fn setup(port: u16) -> Result<(Backend, Account, std::path::PathBuf)> {
+pub(super) fn setup(port: u16) -> Result<(Backend, Account, std::path::PathBuf)> {
     let path = std::env::temp_dir().join(format!("picacho-ews-{}", uuid::Uuid::new_v4()));
     let mut b = Backend::new(Arc::new(Store::open(&path)?));
     b.test_secret = Some(Secret {
@@ -582,5 +582,342 @@ fn exchange_follow_ups_find_replies_and_share_through_a_note() -> Result<()> {
     drop((b, b2));
     let _ = std::fs::remove_dir_all(path);
     let _ = std::fs::remove_dir_all(path2);
+    Ok(())
+}
+
+/// Midnight UTC of a day: an all-day due date.
+fn day(y: i32, m: u32, d: u32) -> i64 {
+    chrono::NaiveDate::from_ymd_opt(y, m, d)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp()
+}
+
+/// Exchange's tasks with its calendars: its Tasks folder and the task
+/// folders in it as lists, made, renamed and deleted; tasks made, changed,
+/// moved, done and deleted; repeating ones moved on when done, by Exchange
+/// or, where it doesn't, by Picacho.
+#[test]
+fn exchange_tasks_lists_and_repeating_tasks_through_ews() -> Result<()> {
+    use crate::manage::backend::calendar::tasks::TaskDraft;
+    use crate::sync::ews::tests::FakeTask;
+    let mut fake = Fake::new("secret");
+    let errands = fake.task_folder("Errands");
+    // A weekly task made in Outlook, from Tuesday 1 December.
+    let report = fake.add_task(FakeTask {
+        folder: "f-tasks".into(),
+        subject: "Report".into(),
+        due: "2026-12-01T00:00:00Z".into(),
+        recurrence: "<t:WeeklyRecurrence><t:Interval>1</t:Interval><t:DaysOfWeek>Tuesday</t:DaysOfWeek></t:WeeklyRecurrence><t:NoEndRecurrence><t:StartDate>2026-12-01</t:StartDate></t:NoEndRecurrence>".into(),
+        ..Default::default()
+    });
+    fake.add_task(FakeTask {
+        folder: errands.clone(),
+        subject: "Milk".into(),
+        categories: vec!["Shop".into()],
+        ..Default::default()
+    });
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(server.port)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    b.use_mail_account_for_calendar(&a, cancel)?;
+
+    // The lists, Tasks first; their tasks.
+    let lists = b.task_list_choices();
+    assert_eq!(
+        lists
+            .iter()
+            .map(|l| (l.name.as_str(), l.primary))
+            .collect::<Vec<_>>(),
+        [("Tasks", true), ("Errands", false)]
+    );
+    let tasks = b.calendar_tasks();
+    assert_eq!(tasks.len(), 2);
+    let weekly = tasks.iter().find(|t| t.event.summary == "Report").unwrap();
+    assert_eq!(weekly.event.recurrence, "FREQ=WEEKLY;BYDAY=TU");
+    assert_eq!(
+        (weekly.event.start, weekly.event.all_day),
+        (day(2026, 12, 1), true)
+    );
+    assert_eq!(weekly.href, format!("ewstasks:{report}"));
+    assert!(b.task_list_repeats(&weekly.calendar));
+    // Exchange's own Tasks folder stays; the others can change.
+    assert!(!b.task_list_changeable(&lists[0].href));
+    assert!(b.task_list_changeable(&lists[1].href));
+    assert!(b.rename_task_list(&lists[0].href, "Mine").is_err());
+
+    // A list made, renamed.
+    let sources = b.task_list_sources();
+    assert_eq!(sources.len(), 1);
+    assert!(b.create_task_list(&sources[0], "  ").is_err());
+    let home = b.create_task_list(&sources[0], "Home")?;
+    assert!(home.href.starts_with("ewstasks:"));
+    b.rename_task_list(&home.href, "House")?;
+    {
+        let f = fake.lock().unwrap();
+        let folder = f
+            .folders
+            .iter()
+            .find(|f| home.href.ends_with(&f.id))
+            .unwrap();
+        assert_eq!(
+            (
+                folder.name.as_str(),
+                folder.class.as_str(),
+                folder.parent.as_str()
+            ),
+            ("House", "IPF.Task", "f-tasks")
+        );
+    }
+    assert!(b.task_lists().iter().any(|l| l.name == "House"));
+
+    // A repeating task made there, with what Exchange has no field for.
+    let plants = b.add_task_draft(&TaskDraft {
+        summary: "Water plants".into(),
+        due: day(2026, 12, 3),
+        all_day: true,
+        priority: 2,
+        tags: vec!["Home".into()],
+        url: "mid:plants@example.org".into(),
+        list: home.href.clone(),
+        repeat: Some("FREQ=WEEKLY".into()),
+        ..Default::default()
+    })?;
+    assert!(plants.event.uid.ends_with("@picacho"));
+    // As Exchange keeps it: weekly on the due date's weekday.
+    assert_eq!(plants.event.recurrence, "FREQ=WEEKLY;BYDAY=TH");
+    assert_eq!(plants.event.priority, 2);
+    assert_eq!(plants.event.url, "mid:plants@example.org");
+    assert_eq!(plants.event.categories, ["Home"]);
+    let plants_id = plants.href.trim_start_matches("ewstasks:").to_owned();
+    {
+        let f = fake.lock().unwrap();
+        let t = f.task(&plants_id).unwrap();
+        assert_eq!(t.importance, "High");
+        assert!(
+            t.recurrence
+                .contains("<t:DaysOfWeek>Thursday</t:DaysOfWeek>")
+        );
+        assert!(
+            t.props
+                .iter()
+                .any(|(n, v)| n == "PicachoUid" && *v == plants.event.uid)
+        );
+    }
+    // A rule Exchange can't keep, or in a list that doesn't repeat, is refused.
+    assert!(
+        b.add_task_draft(&TaskDraft {
+            summary: "Odd".into(),
+            due: day(2026, 12, 3),
+            all_day: true,
+            list: home.href.clone(),
+            repeat: Some("FREQ=MONTHLY;BYMONTHDAY=1,15".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
+
+    // Done: Exchange moves it on to next Thursday, leaving a done copy.
+    let uid = plants.event.uid.clone();
+    b.complete_task(&uid, true)?;
+    let now = b
+        .calendar_tasks()
+        .into_iter()
+        .find(|t| t.event.uid == uid)
+        .expect("still to do");
+    assert_eq!(now.event.start, day(2026, 12, 10));
+    assert!(!now.event.completed);
+    // Where Exchange leaves it done instead, Picacho moves it on itself.
+    fake.lock().unwrap().regenerates = false;
+    b.complete_task(&uid, true)?;
+    let now = b
+        .calendar_tasks()
+        .into_iter()
+        .find(|t| t.event.uid == uid)
+        .expect("still to do");
+    assert_eq!(now.event.start, day(2026, 12, 17));
+    {
+        let f = fake.lock().unwrap();
+        let master = f.task(&plants_id).unwrap();
+        assert_eq!(master.status, "NotStarted");
+        let copies: Vec<&FakeTask> = f
+            .tasks
+            .iter()
+            .filter(|t| t.subject == "Water plants" && t.status == "Completed")
+            .collect();
+        assert_eq!(copies.len(), 2);
+        assert!(copies.iter().all(|c| c.recurrence.is_empty()));
+    }
+    // The done copies are history of their own, never the task to do.
+    b.sync_completed_tasks()?;
+    let history = b.completed_tasks();
+    let done: Vec<&crate::sync::caldav::Stored> = history
+        .iter()
+        .filter(|t| t.event.summary == "Water plants")
+        .collect();
+    assert_eq!(done.len(), 2);
+    assert!(done.iter().all(|t| t.event.uid != uid));
+
+    // Moved to another list: moved at Exchange, everything kept.
+    let milk = b
+        .calendar_tasks()
+        .into_iter()
+        .find(|t| t.event.summary == "Milk")
+        .unwrap();
+    let moved = b.edit_task_draft(
+        &milk.event.uid,
+        &TaskDraft {
+            summary: "Milk".into(),
+            tags: vec!["Shop".into()],
+            list: home.href.clone(),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(moved.event.uid, milk.event.uid);
+    assert_eq!(moved.calendar, home.href);
+    assert_ne!(moved.href, milk.href);
+    assert!(fake.lock().unwrap().calls.contains(&"MoveItem".to_owned()));
+    // Stops repeating.
+    let plain = b.edit_task_draft(
+        &uid,
+        &TaskDraft {
+            summary: "Water plants".into(),
+            due: day(2026, 12, 17),
+            all_day: true,
+            list: home.href.clone(),
+            repeat: Some(String::new()),
+            ..Default::default()
+        },
+    )?;
+    assert!(plain.event.recurrence.is_empty());
+    assert!(
+        fake.lock()
+            .unwrap()
+            .task(&plants_id)
+            .unwrap()
+            .recurrence
+            .is_empty()
+    );
+
+    // Read again from Exchange: as kept.
+    b.sync_tasks()?;
+    assert!(
+        b.calendar_tasks()
+            .iter()
+            .any(|t| t.event.uid == milk.event.uid && t.calendar == home.href)
+    );
+    // Deleted.
+    b.delete_task(&milk.event.uid)?;
+    assert!(
+        !fake
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .any(|t| t.subject == "Milk")
+    );
+    // The list deleted, with its tasks.
+    b.delete_task_list(&home.href)?;
+    assert!(!b.task_lists().iter().any(|l| l.href == home.href));
+    assert!(!b.calendar_tasks().iter().any(|t| t.calendar == home.href));
+    assert!(!b.completed_tasks().iter().any(|t| t.calendar == home.href));
+    assert!(
+        !fake
+            .lock()
+            .unwrap()
+            .folders
+            .iter()
+            .any(|f| home.href.ends_with(&f.id))
+    );
+    drop(b);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// An Exchange account's tasks alone, as a task service.
+#[test]
+fn exchange_tasks_as_a_task_service() -> Result<()> {
+    use crate::sync::ews::tests::FakeTask;
+    let mut fake = Fake::new("secret");
+    fake.add_task(FakeTask {
+        folder: "f-tasks".into(),
+        subject: "Call Ana".into(),
+        ..Default::default()
+    });
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(server.port)?;
+    assert_eq!(
+        b.task_service_accounts()
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        [a.id.as_str()]
+    );
+    assert_eq!(
+        b.connect_task_service(&a, Arc::new(AtomicBool::new(false)))?,
+        1
+    );
+    // Added: not offered again.
+    assert!(b.task_service_accounts().is_empty());
+    // Its calendars as a source too: their source leaves the tasks to the
+    // task service, so none shows twice.
+    b.use_mail_account_for_calendar(&a, Arc::new(AtomicBool::new(false)))?;
+    assert_eq!(b.calendar_tasks().len(), 1);
+    assert_eq!(b.task_list_choices().len(), 1);
+    // And lists are made there alone.
+    assert_eq!(b.task_list_sources().len(), 1);
+    let (id, server_kept, synced) = b.calendar_sources().into_iter().next().unwrap();
+    assert!(server_kept.tasks_only && server_kept.ews_account == a.id);
+    assert!(synced.is_some());
+    // New tasks go there (its lists are the only ones).
+    let t = b.add_task("Book flights", 0)?;
+    assert!(t.href.starts_with("ewstasks:"));
+    assert_eq!(fake.lock().unwrap().tasks.len(), 2);
+    b.complete_task(&t.event.uid, true)?;
+    assert_eq!(b.completed_tasks().len(), 1);
+    // To do again.
+    b.reopen_task(&t.event.uid)?;
+    assert_eq!(
+        fake.lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .filter(|t| t.status == "NotStarted")
+            .count(),
+        2
+    );
+    assert_eq!(b.in_calendar_source(&id, || b.sync_tasks())?, 2);
+    b.remove_calendar_source(&id)?;
+    assert!(b.calendar_tasks().is_empty());
+    drop(b);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn exchange_mail_with_attachments_is_read_ahead_without_them() -> Result<()> {
+    use super::api_parts::{TEST_PDF, check_text_apart};
+    let mut fake = Fake::new("secret");
+    let report = fake.add_with_pdf("Report", "f-inbox", TEST_PDF);
+    let memo = fake.add_with_pdf("Memo", "f-inbox", TEST_PDF);
+    let large = fake.add_with_pdf("Large", "f-inbox", TEST_PDF);
+    fake.add("Lunch", "f-inbox", 5);
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(server.port)?;
+    b.sync(&a, Folder::Inbox, 50)?;
+    let listed = |id: &str| b.store.message(&ews::row_id(&a, id)).unwrap().unwrap();
+    let counts = || {
+        let f = fake.lock().unwrap();
+        (f.raws, f.attachment_reads)
+    };
+    check_text_apart(
+        &b,
+        &a,
+        [&listed(&report), &listed(&memo), &listed(&large)],
+        &counts,
+    )?;
+    let _ = std::fs::remove_dir_all(path);
     Ok(())
 }

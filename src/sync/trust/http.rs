@@ -18,7 +18,7 @@
 //!
 //! Without exceptions, clients keep the usual connector; the layer then
 //! only notes certificate problems for Settings.
-use super::{Active, TlsError, Upgrade, cert, current, normalize_host, note_rejection};
+use super::{Active, Tls, TlsError, Upgrade, cert, current, normalize_host, note_rejection};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -34,38 +34,86 @@ const VERIFIED_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_VERIFIED: usize = 256;
 
 /// A web client's builder for the account's own servers, through the
-/// proxy, with `tls` and the exceptions Settings has.
-pub(crate) fn http_client(tls: native_tls::TlsConnector) -> reqwest::blocking::ClientBuilder {
-    build(tls, Source::Global, true)
+/// proxy, with `tls` and the exceptions Settings has; presenting `tls`'s
+/// client certificate to servers that ask for one.
+pub(crate) fn http_client(tls: impl Into<Tls>) -> reqwest::blocking::ClientBuilder {
+    build(tls.into(), Source::Global, true)
 }
 
 /// A web client's builder for servers others name (key lookups, uploads
-/// to where a service said): `tls` as it is, exceptions not applied.
-pub(crate) fn http_client_public(
-    tls: native_tls::TlsConnector,
-) -> reqwest::blocking::ClientBuilder {
-    build(tls, Source::Global, false)
+/// to where a service said): `tls` as it is, exceptions not applied, and
+/// no client certificate (it names its holder, to whoever asks).
+pub(crate) fn http_client_public(tls: impl Into<Tls>) -> reqwest::blocking::ClientBuilder {
+    build(tls.into().public(), Source::Global, false)
 }
 
-fn build(
-    tls: native_tls::TlsConnector,
-    source: Source,
-    exceptions: bool,
-) -> reqwest::blocking::ClientBuilder {
+fn build(tls: Tls, source: Source, exceptions: bool) -> reqwest::blocking::ClientBuilder {
     let base = crate::sync::proxy::http_client();
-    if exceptions
-        && source.get().has_exceptions()
-        && let Ok(unverified) = super::unverified()
-    {
-        return base
-            .use_preconfigured_tls(unverified)
-            .tls_info(true)
-            .connector_layer(TrustLayer {
-                verifier: Some(Arc::new(Verifier { usual: tls, source })),
-            });
+    let active = source.get();
+    // With a client certificate, the connector verifying servers as usual
+    // is the certificate's own (the same roots, and its identity).
+    let usual = match tls.client() {
+        Some(client) => match client.verified(&active) {
+            Ok(connector) => connector,
+            // Never quietly without it: every connection fails instead.
+            Err(e) => return refusing(base, e.to_string()),
+        },
+        None => tls.base().clone(),
+    };
+    if exceptions && active.has_exceptions() {
+        let lenient = match tls.client() {
+            Some(client) => client.lenient().map_err(|e| e.to_string()),
+            None => super::unverified().map_err(|e| format!("{e:#}")),
+        };
+        match lenient {
+            Ok(lenient) => {
+                return base
+                    .use_preconfigured_tls(lenient)
+                    .tls_info(true)
+                    .connector_layer(TrustLayer {
+                        verifier: Some(Arc::new(Verifier { usual, source })),
+                        refusal: None,
+                    });
+            }
+            // A client certificate's connector that can't be made fails
+            // every connection; without one, servers are verified as usual.
+            Err(e) if tls.presents() => return refusing(base, e),
+            Err(_) => {}
+        }
     }
-    base.use_preconfigured_tls(tls)
-        .connector_layer(TrustLayer { verifier: None })
+    base.use_preconfigured_tls(usual)
+        .connector_layer(TrustLayer {
+            verifier: None,
+            refusal: None,
+        })
+}
+
+/// A client whose every connection fails with `error`.
+fn refusing(
+    base: reqwest::blocking::ClientBuilder,
+    error: String,
+) -> reqwest::blocking::ClientBuilder {
+    base.connector_layer(TrustLayer {
+        verifier: None,
+        refusal: Some(Arc::from(error)),
+    })
+}
+
+/// Redirects followed on the same server (host and port) only, at most
+/// `most` of them: for a client presenting a client certificate (or
+/// sending a password), which another server must not get.
+pub(crate) fn same_server_redirects(most: usize) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        let same = attempt.previous().first().is_some_and(|first| {
+            first.host_str() == attempt.url().host_str()
+                && first.port_or_known_default() == attempt.url().port_or_known_default()
+        });
+        if same && attempt.previous().len() <= most {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
 }
 
 /// Where the settings come from: the process's, or (tests) fixed ones.
@@ -219,6 +267,9 @@ fn chain_text(error: &(dyn std::error::Error + 'static)) -> String {
 #[derive(Clone)]
 struct TrustLayer {
     verifier: Option<Arc<Verifier>>,
+    /// Why no connection may be made at all (a client certificate whose
+    /// connector couldn't be built): each fails with it.
+    refusal: Option<Arc<str>>,
 }
 
 impl<S> tower_layer::Layer<S> for TrustLayer {
@@ -227,6 +278,7 @@ impl<S> tower_layer::Layer<S> for TrustLayer {
         TrustService {
             inner,
             verifier: self.verifier.clone(),
+            refusal: self.refusal.clone(),
         }
     }
 }
@@ -235,6 +287,7 @@ impl<S> tower_layer::Layer<S> for TrustLayer {
 struct TrustService<S> {
     inner: S,
     verifier: Option<Arc<Verifier>>,
+    refusal: Option<Arc<str>>,
 }
 
 impl<S, R> tower_service::Service<R> for TrustService<S>
@@ -253,6 +306,13 @@ where
     }
 
     fn call(&mut self, request: R) -> Self::Future {
+        if let Some(refusal) = &self.refusal {
+            let error = BoxError::from(TlsError::Handshake {
+                error: refusal.to_string(),
+                certificate: false,
+            });
+            return Box::pin(async move { Err(error) });
+        }
         let target = destination(&request);
         let connecting = self.inner.call(request);
         let verifier = self.verifier.clone();
@@ -300,10 +360,10 @@ pub(super) fn chain_text_for_tests(error: &reqwest::Error) -> String {
 
 #[cfg(test)]
 pub(super) fn client_with(
-    tls: native_tls::TlsConnector,
+    tls: impl Into<Tls>,
     active: Arc<Active>,
 ) -> reqwest::blocking::ClientBuilder {
-    build(tls, Source::Fixed(active), true)
+    build(tls.into(), Source::Fixed(active), true)
 }
 
 #[cfg(test)]

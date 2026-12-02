@@ -285,6 +285,63 @@ fn pop3_detach_saves_then_rewrites_here() -> Result<()> {
     Ok(())
 }
 
+/// Where the saved files are put afterwards (Android's document picked,
+/// copied from staging) is asked before anything is taken out: a failure
+/// there removes nothing, and the note names the place it answers.
+#[test]
+fn detach_publishes_before_removing() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+    let b = Backend::new(Arc::new(crate::manage::store::Store::open(
+        &dir.join("db"),
+    )?));
+    let mut a = Account::new(Provider::Pop3);
+    a.id = "pop".into();
+    let id = "pop:pop:uidl-1";
+    let m = cached(&b, &a, id, 0)?;
+    let photo = m.attachments()[1].clone();
+    let staged = dir.join("staged.png");
+
+    let failed = b.detach_attachments_then(
+        &a,
+        &m,
+        std::slice::from_ref(&photo),
+        &DetachTo::File(staged.clone()),
+        &mut |_| anyhow::bail!("the document couldn't be written"),
+    );
+    assert!(failed.is_err());
+    assert_eq!(b.store.raw(id)?.as_deref(), Some(RAW));
+
+    // An answer that doesn't name each file is refused too.
+    let short = b.detach_attachments_then(
+        &a,
+        &m,
+        std::slice::from_ref(&photo),
+        &DetachTo::File(staged.clone()),
+        &mut |_| Ok(Vec::new()),
+    );
+    assert!(short.is_err());
+    assert_eq!(b.store.raw(id)?.as_deref(), Some(RAW));
+
+    let mut published = Vec::new();
+    let done = b.detach_attachments_then(
+        &a,
+        &m,
+        std::slice::from_ref(&photo),
+        &DetachTo::File(staged.clone()),
+        &mut |saved| {
+            published = saved.to_vec();
+            Ok(vec!["Downloads/photo (1).png".to_owned()])
+        },
+    )?;
+    assert_eq!(published, std::slice::from_ref(&staged));
+    assert_eq!(done.saved, [staged]);
+    let text = String::from_utf8(b.store.raw(id)?.expect("still here"))?;
+    assert!(text.contains("Downloads/photo (1).png"));
+    drop(b);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
 /// Encrypted mail is refused before anything is downloaded or sent: its
 /// attachments are inside the encryption. Drafts are refused too.
 #[test]

@@ -263,3 +263,9 @@ filters-script-parts-would-be-lost = { $n ->
 filters-keep-the-script = Keep the Script
 
 filters-switch-anyway = Switch Anyway
+
+filters-not-made-from-what-was-done-offline = Not done of what was done offline:
+
+filters-dismiss = Dismiss
+
+filters-filters-will-be-saved-on-the-server = Filters will be saved on the server with the next connection

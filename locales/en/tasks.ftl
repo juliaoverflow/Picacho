@@ -1,5 +1,5 @@
 # Tasks: the Tasks view, tasks made from email, and task services
-# (Microsoft To Do, Google Tasks).
+# (Microsoft To Do, Google Tasks, Exchange).
 
 manage-tasks-no-subject = (No subject)
 manage-tasks-from-email = From { $from }, { $when }
@@ -9,6 +9,14 @@ manage-tasks-only-outlook-and-google = Only Outlook accounts that use Microsoft 
 manage-tasks-this-account-keeps-only-tasks = This account keeps only tasks.
 manage-tasks-not-a-task-list = That isn't one of this account's task lists.
 manage-tasks-the-service-didnt-say-which-task = The task service didn't say which task it made.
+manage-tasks-exchange-tasks = Exchange tasks ({ $email })
+manage-tasks-only-tasks-go-in-a-task-list = Only tasks go in a task list.
+manage-tasks-give-the-list-a-name = Give the list a name.
+manage-tasks-that-list-name-cant-be-used = A list's name is one line of at most 255 characters.
+manage-tasks-this-list-doesnt-repeat-tasks = Tasks in this list can't repeat. Exchange's task lists repeat tasks.
+manage-tasks-this-account-cant-make-task-lists = None of your task services lets Picacho make task lists. Exchange, JMAP servers that keep tasks, Microsoft To Do and Google Tasks do.
+manage-tasks-this-list-cant-be-changed = This list can't be renamed or deleted here: it's the service's own list, or the service doesn't let Picacho change its lists.
+manage-tasks-the-service-didnt-say-which-list = The task service didn't say which list it made.
 
 ## The Tasks view.
 
@@ -45,7 +53,7 @@ tasks-read-from = { $n ->
    *[other] { $n } tasks to do from { $email }
 }
 tasks-service-removed = Task service removed
-tasks-set-up-a-task-list-first = Set up somewhere to keep tasks first: a calendar server in Settings → Calendar, or Microsoft To Do or Google Tasks in Tasks.
+tasks-set-up-a-task-list-first = Set up somewhere to keep tasks first: a calendar server in Settings → Calendar, or Microsoft To Do, Google Tasks or an Exchange account's tasks in Tasks.
 tasks-added-to-tasks = Added “{ $summary }” to Tasks
 tasks-reading = Reading…
 tasks-read-now = Read now
@@ -55,7 +63,7 @@ tasks-add = Add
 tasks-all-lists = All lists
 tasks-unnamed-list = Tasks
 tasks-make-default-list = New tasks go to this list
-tasks-no-task-lists = Nowhere keeps tasks yet. Connect a calendar server that keeps tasks in Settings → Calendar, or add Microsoft To Do or Google Tasks below.
+tasks-no-task-lists = Nowhere keeps tasks yet. Connect a calendar server that keeps tasks in Settings → Calendar, or add Microsoft To Do, Google Tasks or an Exchange account's tasks below.
 tasks-nothing-today = Nothing is due today.
 tasks-nothing-upcoming = Nothing is coming up.
 tasks-nothing-overdue = Nothing is overdue.
@@ -76,6 +84,24 @@ tasks-google-tasks-caption = Google Tasks, with this account’s sign-in. Google
 tasks-microsoft-to-do-caption = Microsoft To Do, with this account’s sign-in. Microsoft asks once for access to your tasks.
 tasks-add-google-tasks = Add Google Tasks
 tasks-add-microsoft-to-do = Add Microsoft To Do
+tasks-exchange-tasks-caption = Exchange's tasks, with this account’s sign-in: its Tasks folder and the task folders in it, repeating tasks too.
+tasks-add-exchange-tasks = Add Exchange tasks
+tasks-repeat = Repeat
+tasks-repeat-never = Never
+tasks-repeat-daily = Daily
+tasks-repeat-weekly = Weekly
+tasks-repeat-monthly = Monthly
+tasks-repeat-yearly = Yearly
+tasks-repeats = Repeats
+tasks-new-list = New list
+tasks-rename-list = Rename list
+tasks-delete-list = Delete list
+tasks-list-name = List name
+tasks-list-made = Made the list “{ $name }”
+tasks-list-renamed = Renamed the list “{ $name }”
+tasks-list-deleted = List deleted
+tasks-delete-list-title = Delete List
+tasks-delete-list-body = “{ $name }” and its tasks will be deleted on the service it's kept on. Exchange keeps them in Deleted Items.
 
 ## Tasks made from email.
 
@@ -86,3 +112,10 @@ tasks-add-selection-to-tasks = Add selection to Tasks
 ## Task services.
 
 sync-todo-steps-have-no-steps = Microsoft To Do keeps steps only under tasks, not under other steps.
+
+## Exchange's tasks (EWS).
+
+sync-ews-tasks-exchange-cant-repeat-so = Exchange can't repeat a task that way. It repeats tasks daily, weekly on chosen days, monthly or yearly on a day of the month or a weekday (“the second Tuesday”), until a date or a number of times.
+sync-ews-tasks-a-repeating-task-needs-a-due-date = A repeating task needs a due date.
+sync-ews-tasks-exchange-has-no-tasks-folder = Exchange didn't say where this mailbox keeps tasks.
+sync-ews-tasks-exchange-didnt-say-which-folder = Exchange didn't say which folder it made.

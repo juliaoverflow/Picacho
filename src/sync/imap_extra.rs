@@ -10,7 +10,9 @@
 //! Sieve scripts run on IMAP events (IMAPSIEVE, RFC 6785).
 //!
 //! As the rest of Sync, these only talk to the server.
-use super::imap::{ImapSession, Token, encode_name, other_lines, quote, tokens};
+use super::imap::{
+    ImapSession, Token, encode_name, other_lines, quote, responses, tokens, untagged_replies,
+};
 use anyhow::{Context, Result, bail, ensure};
 
 /// A reply's words with their parentheses made into lists.
@@ -142,7 +144,6 @@ pub(crate) fn list_extras(
 }
 
 fn parse_list_extras(data: &[u8], utf8: bool) -> Vec<ListedExtras> {
-    let text_all = String::from_utf8_lossy(data);
     let mut out: Vec<ListedExtras> = Vec::new();
     fn entry(out: &mut Vec<ListedExtras>, name: String) -> usize {
         match out.iter().position(|e| e.name == name) {
@@ -164,11 +165,10 @@ fn parse_list_extras(data: &[u8], utf8: bool) -> Vec<ListedExtras> {
             raw.to_owned()
         })
     };
-    // Untagged lines only; literals aren't expected in these replies.
-    for line in text_all.lines() {
-        let Some(rest) = line.strip_prefix("* ") else {
-            continue;
-        };
+    // Untagged responses, each whole with its literals (a value of
+    // several lines, a name sent as a literal).
+    for reply in untagged_replies(data) {
+        let rest: &str = &reply;
         let upper = rest.to_ascii_uppercase();
         if upper.starts_with("MYRIGHTS ") {
             let words = tree(&rest[9..]);
@@ -188,9 +188,7 @@ fn parse_list_extras(data: &[u8], utf8: bool) -> Vec<ListedExtras> {
                     continue;
                 };
                 let value = text(pair.get(1)).map(str::to_owned);
-                out[i]
-                    .metadata
-                    .push((super::stream::metadata_entry(key), value));
+                out[i].metadata.push((key.to_owned(), value));
             }
         }
     }
@@ -244,6 +242,26 @@ pub(crate) fn use_unicode_comparator(session: &mut ImapSession) -> Result<bool> 
 
 // ----- SORT=DISPLAY (RFC 5957) -----
 
+/// What a mailbox can be ordered by on the server, for the message list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SortBy {
+    /// The sender's name shown (DISPLAYFROM, RFC 5957 §3).
+    Sender,
+    /// The first recipient's name shown (DISPLAYTO).
+    Recipient,
+    /// The subject without "Re:" and "Fwd:" (RFC 5256 §2.1's base subject).
+    Subject,
+    /// The message's size (RFC 5256 SIZE).
+    Size,
+}
+
+impl SortBy {
+    /// Whether the server needs SORT=DISPLAY for it, beyond SORT.
+    pub(crate) fn needs_display(self) -> bool {
+        matches!(self, Self::Sender | Self::Recipient)
+    }
+}
+
 /// The SORT key for ordering by sender or recipient: the name shown
 /// (DISPLAYFROM, DISPLAYTO, RFC 5957 §3) where the server has SORT=DISPLAY,
 /// else the address's mailbox part (RFC 5256 FROM, TO).
@@ -256,25 +274,38 @@ pub(crate) fn sort_key(by_sender: bool, display: bool) -> &'static str {
     }
 }
 
-/// UIDs matching `criteria`, ordered by sender (or recipient) as people
-/// see them, `reverse` from Z to A (SORT, RFC 5256, with RFC 5957's keys).
-pub(crate) fn sorted_by_name(
+/// The SORT criteria for `by`, `reverse` from Z to A (or largest first):
+/// messages that tie newest first either way (RFC 5256 §3's further
+/// keys), as the message list keeps ties.
+fn sort_order(by: SortBy, reverse: bool) -> String {
+    let key = match by {
+        SortBy::Sender => sort_key(true, true),
+        SortBy::Recipient => sort_key(false, true),
+        SortBy::Subject => "SUBJECT",
+        SortBy::Size => "SIZE",
+    };
+    if reverse {
+        format!("REVERSE {key} REVERSE DATE")
+    } else {
+        format!("{key} REVERSE DATE")
+    }
+}
+
+/// UIDs matching `criteria`, ordered by `by` as people see it, `reverse`
+/// from Z to A or largest first (SORT, RFC 5256, with RFC 5957's keys);
+/// at most `most` of them, and whether that was all.
+pub(crate) fn sorted_by(
     session: &mut ImapSession,
-    by_sender: bool,
-    display: bool,
+    by: SortBy,
     reverse: bool,
     criteria: &str,
-) -> Result<Vec<u32>> {
+    most: usize,
+) -> Result<(Vec<u32>, bool)> {
     ensure!(
-        !criteria.contains(['\r', '\n']),
+        !criteria.is_empty() && !criteria.contains(['\r', '\n', '{']),
         t!("sync-imap-invalid-imap-fetch")
     );
-    let key = sort_key(by_sender, display);
-    let order = if reverse {
-        format!("REVERSE {key}")
-    } else {
-        key.to_owned()
-    };
+    let order = sort_order(by, reverse);
     let charset = if criteria.is_ascii() {
         "US-ASCII"
     } else {
@@ -282,25 +313,51 @@ pub(crate) fn sorted_by_name(
     };
     let data = session
         .run_command_and_read_response(format!("UID SORT ({order}) {charset} {criteria}"))?;
+    sort_reply(&data, most)
+}
+
+/// The UIDs of a SORT reply in its order, at most `most` (and whether
+/// those were all); a UID given twice counts once, where it first came.
+fn sort_reply(data: &[u8], most: usize) -> Result<(Vec<u32>, bool)> {
     let mut out = Vec::new();
-    for line in other_lines(&data, "SORT")? {
+    let mut seen = std::collections::HashSet::new();
+    for line in other_lines(data, "SORT")? {
+        // With CONDSTORE, `(MODSEQ n)` may end the line (RFC 7162
+        // §3.1.5); it is no UID.
+        let line = line.find('(').map_or(&line[..], |at| &line[..at]);
         for word in line.split_ascii_whitespace() {
-            out.push(
-                word.parse::<u32>()
-                    .context(t!("sync-imap-ext-invalid-imap-sort-response"))?,
-            );
+            let uid = word
+                .parse::<u32>()
+                .ok()
+                .filter(|u| *u > 0)
+                .context(t!("sync-imap-ext-invalid-imap-sort-response"))?;
+            if !seen.insert(uid) {
+                continue;
+            }
+            if out.len() == most {
+                return Ok((out, false));
+            }
+            out.push(uid);
         }
     }
-    Ok(out)
+    Ok((out, true))
 }
 
 // ----- FILTERS (RFC 5466) -----
 
+/// The longest search name used.
+const MOST_FILTER_NAME: usize = 255;
+
 /// The annotation a named filter is kept in (§3.1): `/private/filters/
 /// values/<name>` (the search criteria) and `…/descriptions/<name>`.
 fn filter_entries(name: &str, shared: bool) -> Result<(String, String)> {
+    // Never a control character (or more than a name could be): names
+    // come from the server and from saved tabs, and go back in commands.
     ensure!(
-        !name.is_empty() && !name.contains(['/', ' ', '"', '\r', '\n', '*', '%']),
+        !name.is_empty()
+            && name.len() <= MOST_FILTER_NAME
+            && !name.chars().any(char::is_control)
+            && !name.contains(['/', ' ', '"', '\\', '*', '%']),
         t!("sync-imap-extra-that-filter-name-cant-be-used")
     );
     let scope = if shared { "shared" } else { "private" };
@@ -331,20 +388,105 @@ pub(crate) fn set_filter(
     Ok(ok)
 }
 
-/// UIDs of the selected mailbox's messages a named filter finds (SEARCH
-/// FILTER, RFC 5466 §3.2).
-pub(crate) fn search_filter(session: &mut ImapSession, name: &str) -> Result<Vec<u32>> {
+/// The search key that finds what a named filter finds (FILTER, RFC 5466
+/// §3.2), for SEARCH or SORT in the selected mailbox.
+pub(crate) fn filter_criteria(name: &str) -> Result<String> {
     filter_entries(name, false)?;
-    let data =
-        session.run_command_and_read_response(format!("UID SEARCH FILTER {}", quote(name)?))?;
-    let mut out = Vec::new();
-    for line in other_lines(&data, "SEARCH")? {
-        out.extend(
-            line.split_ascii_whitespace()
-                .filter_map(|w| w.parse::<u32>().ok()),
-        );
+    Ok(format!("FILTER {}", quote(name)?))
+}
+
+/// The most named searches read from the server: more than anyone keeps,
+/// so a server listing endless ones costs no more than this.
+const MOST_FILTERS: usize = 500;
+/// The longest search criteria or description kept; GETMETADATA's
+/// MAXSIZE already holds back longer values.
+const MOST_FILTER_TEXT: usize = 64 * 1024;
+
+/// A search kept on the server under a name (RFC 5466 §3.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NamedFilter {
+    pub(crate) name: String,
+    /// Its IMAP search criteria.
+    pub(crate) criteria: String,
+    /// What it is for, as written by whoever kept it.
+    pub(crate) description: Option<String>,
+    /// Kept for everyone on the server (`/shared/filters/…`, usually by
+    /// its administrators) rather than for the person alone.
+    pub(crate) shared: bool,
+}
+
+/// The FILTERS annotations read: each scope's criteria and descriptions.
+const FILTER_ENTRIES: [&str; 4] = [
+    "/private/filters/values",
+    "/private/filters/descriptions",
+    "/shared/filters/values",
+    "/shared/filters/descriptions",
+];
+
+/// The searches kept on the server (`/private/filters/values/<name>`, with
+/// `…/descriptions/<name>`), the person's own and those shared with
+/// everyone (`/shared/filters/…`), by name. A shared one named as one of
+/// the person's own is left out: the FILTER key finds the person's own.
+/// Names this client couldn't ask for again (see `filter_entries`) are
+/// left out too.
+pub(crate) fn named_filters(session: &mut ImapSession) -> Result<Vec<NamedFilter>> {
+    let values = super::imap_ext::get_metadata_children(session, "", &FILTER_ENTRIES)?;
+    Ok(filters_from(values))
+}
+
+/// Named searches from FILTERS' annotations: (entry, value) pairs.
+fn filters_from(values: Vec<(String, Option<String>)>) -> Vec<NamedFilter> {
+    // (shared, name): the person's own sort first.
+    let mut criteria = std::collections::BTreeMap::new();
+    let mut descriptions = std::collections::HashMap::new();
+    let child = |entry: &str, parent: &str| -> Option<String> {
+        let rest = entry
+            .get(..parent.len())
+            .filter(|p| p.eq_ignore_ascii_case(parent))
+            .map(|_| &entry[parent.len()..])?;
+        let name = rest.strip_prefix('/')?;
+        filter_entries(name, false).ok()?;
+        Some(name.to_owned())
+    };
+    let text = |v: String| -> Option<String> {
+        let v = v.trim();
+        (!v.is_empty() && v.len() <= MOST_FILTER_TEXT).then(|| v.to_owned())
+    };
+    for (entry, value) in values {
+        let Some(value) = value.and_then(text) else {
+            continue;
+        };
+        for (scope, shared) in [("/private", false), ("/shared", true)] {
+            if let Some(name) = child(&entry, &format!("{scope}/filters/values")) {
+                // Criteria are only shown, but never with a line break.
+                if criteria.len() < MOST_FILTERS && !value.contains(['\r', '\n']) {
+                    criteria.insert((shared, name), value);
+                }
+                break;
+            }
+            if let Some(name) = child(&entry, &format!("{scope}/filters/descriptions")) {
+                if descriptions.len() < MOST_FILTERS {
+                    descriptions.insert((shared, name), value);
+                }
+                break;
+            }
+        }
     }
-    Ok(out)
+    let own: std::collections::HashSet<String> = criteria
+        .keys()
+        .filter(|(shared, _)| !shared)
+        .map(|(_, name)| name.clone())
+        .collect();
+    criteria
+        .into_iter()
+        .filter(|((shared, name), _)| !shared || !own.contains(name))
+        .map(|((shared, name), criteria)| NamedFilter {
+            description: descriptions.remove(&(shared, name.clone())),
+            name,
+            criteria,
+            shared,
+        })
+        .collect()
 }
 
 // ----- URLFETCH with BINARY (RFC 5524) -----
@@ -436,60 +578,81 @@ pub(crate) fn fetch_annotations(
         "UID FETCH {uid} (ANNOTATION (({}) (\"value.priv\" \"value.shared\")))",
         entries.join(" ")
     ))?;
-    Ok(parse_annotations(&String::from_utf8_lossy(&data)))
+    annotations_in(&data, uid)
 }
 
-fn parse_annotations(reply: &str) -> Vec<Annotation> {
-    use base64::Engine as _;
-    // A value the stream couldn't quote (several lines) comes as base64.
-    let decoded = |v: Option<String>| {
-        v.map(|v| match v.strip_prefix(super::stream::ANNOTATION_BASE64) {
-            Some(b64) => base64::engine::general_purpose::STANDARD
-                .decode(b64)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default(),
-            None => v,
-        })
-    };
+/// The annotations in a FETCH reply (imap-proto 0011's
+/// `AttributeValue::Annotation`), for the message with `uid`: FETCH replies
+/// about other messages (sent unasked) are left out, as are entries named
+/// without values (the form a server reports a change in).
+fn annotations_in(data: &[u8], uid: u32) -> Result<Vec<Annotation>> {
+    use imap_proto::{AttributeValue, Response};
     let mut out = Vec::new();
-    for line in reply.lines() {
-        let upper = line.to_ascii_uppercase();
-        let Some(at) = upper.find("ANNOTATION (") else {
+    for response in responses(data)? {
+        let Response::Fetch(_, attributes) = response else {
             continue;
         };
-        let list = tree(&line[at + "ANNOTATION ".len()..]);
-        let Some(Item::List(items)) = list.first() else {
+        if attributes
+            .iter()
+            .any(|a| matches!(a, AttributeValue::Uid(u) if *u != uid))
+        {
             continue;
-        };
-        for pair in items.chunks(2) {
-            let (Some(entry), Some(Item::List(attrs))) = (text(pair.first()), pair.get(1)) else {
+        }
+        for attribute in attributes {
+            let AttributeValue::Annotation(entries) = attribute else {
                 continue;
             };
-            let mut a = Annotation {
-                entry: entry.to_owned(),
-                ..Default::default()
-            };
-            for kv in attrs.chunks(2) {
-                let Some(key) = text(kv.first()) else {
-                    continue;
+            for e in entries.into_iter().filter(|e| !e.values.is_empty()) {
+                let mut a = Annotation {
+                    entry: e.entry.to_owned(),
+                    ..Default::default()
                 };
-                let value = text(kv.get(1)).map(str::to_owned);
-                match key.to_ascii_lowercase().as_str() {
-                    "value.priv" => a.private = decoded(value),
-                    "value.shared" => a.shared = decoded(value),
-                    _ => {}
+                for (attrib, value) in e.values {
+                    let value = value.map(|v| String::from_utf8_lossy(&v).into_owned());
+                    if attrib.eq_ignore_ascii_case("value.priv") {
+                        a.private = value;
+                    } else if attrib.eq_ignore_ascii_case("value.shared") {
+                        a.shared = value;
+                    }
                 }
+                out.push(a);
             }
-            out.push(a);
         }
     }
-    out
+    Ok(out)
+}
+
+/// An annotation's value as an IMAP string the session takes: quoted where
+/// it's one line of 7-bit text, else a literal (RFC 5257 values are
+/// strings, so a note of several lines, or in any script, is one): one
+/// needing no go-ahead where the server takes those (LITERAL+, or LITERAL-
+/// up to 4096 bytes; RFC 7888), else a synchronizing one. NULs, which no
+/// IMAP string holds (RFC 9051 §4.3), are left out.
+pub(crate) fn annotation_string(value: &str, strings: &super::imap_ext::Strings) -> Result<String> {
+    let value: String = value.chars().filter(|c| *c != '\0').collect();
+    let crlf = value
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\r\n");
+    if !crlf.contains('\n') && (crlf.is_ascii() || strings.utf8) {
+        return quote(&crlf);
+    }
+    let fits = !strings.ext.literal_minus || crlf.len() <= 4096;
+    if strings.ext.literal_plus && fits {
+        return Ok(format!("{{{}+}}\r\n{crlf}", crlf.len()));
+    }
+    ensure!(
+        strings.literals.is_some(),
+        t!("sync-imap-extra-this-connection-cant-send-this-note")
+    );
+    Ok(format!("{{{}}}\r\n{crlf}", crlf.len()))
 }
 
 /// Sets (or, `None`, removes) a message's private annotation (STORE
 /// ANNOTATION, RFC 5257 §4.3). Returns whether the server kept it.
 pub(crate) fn store_annotation(
     session: &mut ImapSession,
+    strings: &super::imap_ext::Strings,
     uid: u32,
     entry: &str,
     value: Option<&str>,
@@ -499,12 +662,13 @@ pub(crate) fn store_annotation(
         t!("sync-imap-ext-invalid-metadata-entry")
     );
     let value = match value {
-        Some(v) => quote(v)?,
+        Some(v) => annotation_string(v, strings)?,
         None => "NIL".into(),
     };
-    super::imap::optional(session.run_command_and_check_ok(format!(
-        "UID STORE {uid} ANNOTATION ({entry} (\"value.priv\" {value}))"
-    )))
+    let command = format!("UID STORE {uid} ANNOTATION ({entry} (\"value.priv\" {value}))");
+    super::imap::optional(
+        super::imap_ext::run_with_literals(session, strings.literals, &command).map(|_| ()),
+    )
 }
 
 // ----- UNAUTHENTICATE (RFC 8437) -----
@@ -581,6 +745,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn notes_of_several_lines_or_any_script_go_as_literals() {
+        use super::super::imap::Extensions;
+        use super::super::imap_ext::Strings;
+        let plain = Extensions::default();
+        let plus = Extensions {
+            literal_plus: true,
+            ..Default::default()
+        };
+        let strings = |ext, utf8| Strings {
+            ext,
+            utf8,
+            literals: None,
+        };
+        assert_eq!(
+            annotation_string("Call \"Bo\"", &strings(&plain, false)).unwrap(),
+            "\"Call \\\"Bo\\\"\""
+        );
+        assert_eq!(
+            annotation_string("one\ntwo", &strings(&plus, false)).unwrap(),
+            "{8+}\r\none\r\ntwo"
+        );
+        assert_eq!(
+            annotation_string("caf\u{e9}", &strings(&plain, true)).unwrap(),
+            "\"caf\u{e9}\""
+        );
+        // A synchronizing literal needs what sends it.
+        assert!(annotation_string("one\ntwo", &strings(&plain, false)).is_err());
+        assert_eq!(
+            annotation_string("a\0b", &strings(&plain, false)).unwrap(),
+            "\"ab\""
+        );
+    }
+
+    #[test]
     fn message_limits_resume_below_the_last_uid() {
         assert_eq!(
             message_limit_code(
@@ -600,7 +798,7 @@ mod tests {
 
     #[test]
     fn listings_carry_rights_and_annotations() {
-        let data = b"* LIST () \"/\" INBOX\r\n* MYRIGHTS INBOX lrswipkxtecda\r\n* METADATA INBOX (/shared/comment \"Main\" /private/comment NIL)\r\n* LIST () \"/\" \"Caf&AOk-\"\r\n* MYRIGHTS \"Caf&AOk-\" lr\r\n";
+        let data = b"* LIST () \"/\" INBOX\r\n* MYRIGHTS INBOX lrswipkxtecda\r\n* METADATA INBOX (/shared/comment \"Main\" /private/comment NIL)\r\n* LIST () \"/\" \"Caf&AOk-\"\r\n* MYRIGHTS \"Caf&AOk-\" lr\r\n* METADATA \"Caf&AOk-\" (/shared/imapsieve/script {7}\r\nA\r\nnote)\r\na1 OK done\r\n";
         let found = parse_list_extras(data, false);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].rights.as_deref(), Some("lrswipkxtecda"));
@@ -613,6 +811,14 @@ mod tests {
         );
         assert_eq!(found[1].name, "Caf&AOk-");
         assert_eq!(found[1].rights.as_deref(), Some("lr"));
+        // A value of several lines, as a literal; entries other RFCs define.
+        assert_eq!(
+            found[1].metadata,
+            vec![(
+                "/shared/imapsieve/script".to_owned(),
+                Some("A\r\nnote".to_owned())
+            )]
+        );
     }
 
     #[test]
@@ -623,8 +829,85 @@ mod tests {
         );
         assert_eq!(sort_key(true, true), "DISPLAYFROM");
         assert_eq!(sort_key(false, false), "TO");
+        assert_eq!(
+            sort_order(SortBy::Sender, false),
+            "DISPLAYFROM REVERSE DATE"
+        );
+        assert_eq!(
+            sort_order(SortBy::Recipient, true),
+            "REVERSE DISPLAYTO REVERSE DATE"
+        );
+        assert_eq!(sort_order(SortBy::Size, true), "REVERSE SIZE REVERSE DATE");
+        assert_eq!(sort_order(SortBy::Subject, false), "SUBJECT REVERSE DATE");
+        assert!(SortBy::Sender.needs_display() && !SortBy::Size.needs_display());
         assert!(filter_entries("work", false).is_ok());
         assert!(filter_entries("a/b", false).is_err());
+        assert_eq!(filter_criteria("work").unwrap(), "FILTER \"work\"");
+        assert!(filter_criteria("a b").is_err());
+        assert!(filter_criteria("").is_err());
+        assert!(filter_criteria("tab\there").is_err());
+        assert!(filter_criteria("back\\slash").is_err());
+        assert!(filter_criteria(&"x".repeat(MOST_FILTER_NAME + 1)).is_err());
+        assert!(filter_criteria("Rechnungen-ü").is_ok());
+    }
+
+    #[test]
+    fn sort_replies_are_bounded_and_checked() {
+        let data = b"* SORT 5 3 9 3 (MODSEQ 12)\r\na OK done\r\n";
+        assert_eq!(sort_reply(data, 10).unwrap(), (vec![5, 3, 9], true));
+        assert_eq!(sort_reply(data, 2).unwrap(), (vec![5, 3], false));
+        assert_eq!(sort_reply(data, 3).unwrap(), (vec![5, 3, 9], true));
+        assert_eq!(sort_reply(b"* SORT\r\n", 10).unwrap(), (vec![], true));
+        assert!(sort_reply(b"* SORT 1 x\r\n", 10).is_err());
+        assert!(sort_reply(b"* SORT 0\r\n", 10).is_err());
+    }
+
+    #[test]
+    fn named_filters_are_read_from_their_annotations() {
+        let v = |e: &str, s: Option<&str>| (e.to_owned(), s.map(str::to_owned));
+        let found = filters_from(vec![
+            v("/private/filters/values/work", Some("FROM boss")),
+            v("/private/filters/descriptions/work", Some("From the boss ")),
+            v("/private/filters/values/bills", Some("SUBJECT invoice")),
+            v("/private/filters/values/gone", None),
+            v("/private/filters/values/blank", Some("  ")),
+            v("/private/filters/values/two\nlines", Some("ALL")),
+            v("/private/filters/values/broken", Some("ALL\r\nLOGOUT")),
+            v("/private/filters/values", Some("ALL")),
+            v("/private/filters/valuesx/odd", Some("ALL")),
+            v("/private/filters/descriptions/orphan", Some("No criteria")),
+            v("/shared/filters/values/team", Some("ALL")),
+            v("/shared/filters/descriptions/team", Some("Everyone's")),
+            // The person's own takes the name.
+            v("/shared/filters/values/work", Some("FROM ceo")),
+        ]);
+        assert_eq!(
+            found,
+            [
+                NamedFilter {
+                    name: "bills".into(),
+                    criteria: "SUBJECT invoice".into(),
+                    description: None,
+                    shared: false,
+                },
+                NamedFilter {
+                    name: "work".into(),
+                    criteria: "FROM boss".into(),
+                    description: Some("From the boss".into()),
+                    shared: false,
+                },
+                NamedFilter {
+                    name: "team".into(),
+                    criteria: "ALL".into(),
+                    description: Some("Everyone's".into()),
+                    shared: true,
+                },
+            ]
+        );
+        let many = (0..MOST_FILTERS + 20)
+            .map(|n| v(&format!("/private/filters/values/f{n}"), Some("ALL")))
+            .collect();
+        assert_eq!(filters_from(many).len(), MOST_FILTERS);
     }
 
     #[test]
@@ -637,12 +920,20 @@ mod tests {
         assert_eq!(r.host_str(), Some("server2.example.com"));
         assert!(may_follow("server1.example.com", &r));
         assert!(!may_follow("mail.other.org", &r));
-        let a = parse_annotations(
-            "* 1 FETCH (UID 7 ANNOTATION (/comment (\"value.priv\" \"Call back\" \"value.shared\" NIL)))",
-        );
+        // RFC 5257 §4.4: values as quoted strings or literals (several
+        // lines, bytes that aren't UTF-8); other messages' replies and
+        // entries named without values are left out.
+        let a = annotations_in(
+            b"* 1 FETCH (UID 7 ANNOTATION (/comment (\"value.priv\" {12}\r\nCall\r\nback \xff \"value.shared\" NIL) /altsubject (\"value.shared\" \"say \\\"hi\\\"\")))\r\n* 2 FETCH (UID 8 ANNOTATION (/comment (\"value.priv\" \"other\")))\r\n* 1 FETCH (ANNOTATION (/comment))\r\n",
+            7,
+        )
+        .unwrap();
+        assert_eq!(a.len(), 2, "{a:?}");
         assert_eq!(a[0].entry, "/comment");
-        assert_eq!(a[0].private.as_deref(), Some("Call back"));
+        assert_eq!(a[0].private.as_deref(), Some("Call\r\nback \u{fffd}"));
         assert_eq!(a[0].shared, None);
+        assert_eq!(a[1].entry, "/altsubject");
+        assert_eq!(a[1].shared.as_deref(), Some("say \"hi\""));
         assert_eq!(
             imapsieve_server("IMAPSIEVE=sieve://sieve.example.com"),
             Some(("sieve.example.com".into(), 4190))

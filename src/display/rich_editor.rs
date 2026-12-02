@@ -16,6 +16,8 @@ use gpui_component::input as ia;
 use std::path::PathBuf;
 use unicode_segmentation::UnicodeSegmentation as _;
 
+#[path = "rich_editor/a11y.rs"]
+mod a11y;
 #[path = "rich_editor/authoring.rs"]
 mod authoring;
 pub(super) use authoring::{SlashCommand, SlashItem, TableOp};
@@ -188,6 +190,9 @@ pub(super) struct RichEditor {
     pub(super) slash_extra: Vec<SlashItem>,
     /// A table column's edge being dragged.
     column_drag: Option<authoring::ColumnDrag>,
+    /// The text, caret and selection as assistive technology reads them
+    /// (`a11y`), shared with the editor's node and its actions.
+    a11y: Rc<std::cell::RefCell<a11y::Shared>>,
 }
 
 /// A picture's grip being dragged.
@@ -256,6 +261,7 @@ impl RichEditor {
             slash: None,
             slash_extra: Vec::new(),
             column_drag: None,
+            a11y: Rc::default(),
         }
     }
 
@@ -899,7 +905,12 @@ impl RichEditor {
         self.check_slash();
         cx.notify();
     }
+    /// Moves by the arrow keys: `forward` is toward the right, which in a
+    /// paragraph reading right to left (Arabic, Hebrew) is toward its start.
     fn horizontal(&mut self, forward: bool, select: bool, word: bool, cx: &mut Context<Self>) {
+        let rtl = crate::i18n::text_direction(&self.block_text(self.sel.head.block))
+            == Some(crate::i18n::Direction::RightToLeft);
+        let forward = forward != rtl;
         self.goal_x = None;
         if !select && !self.sel.is_empty() {
             let p = if forward {
@@ -1117,45 +1128,84 @@ impl RichEditor {
         let fragment = self.doc.slice(self.sel.start(), self.sel.end());
         COPIED.with(|c| *c.borrow_mut() = Some((text.clone(), rhtml::to_html(&fragment))));
         // Other apps get its formatting too, its pictures in it.
-        let shared = rhtml::to_html(&self.shared_fragment(fragment));
-        if !write_clipboard_html(&shared, &text) {
+        let shared = self.share(
+            fragment,
+            &text,
+            SHARED_PICTURES_MAX,
+            SHARED_HTML_MAX,
+            &mut write_clipboard_html,
+        );
+        // Android's GPUI clipboard is only the app's own: pasting in
+        // Picacho reads it, so it gets the text as well.
+        if !shared || cfg!(target_os = "android") {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
+    /// Hands `fragment`'s HTML, with `text`, to `write`: with the draft's
+    /// pictures while they fit in `pictures_max` and the whole in
+    /// `html_max`, else without its pictures. False where it didn't fit or
+    /// `write` failed.
+    pub(super) fn share(
+        &self,
+        fragment: Doc,
+        text: &str,
+        pictures_max: usize,
+        html_max: usize,
+        write: &mut dyn FnMut(&str, &str) -> bool,
+    ) -> bool {
+        let (doc, pictures) = self.shared_fragment(fragment.clone(), pictures_max);
+        let html = rhtml::to_html(&doc);
+        let fits = |html: &str| html.len().saturating_add(text.len()) <= html_max;
+        if fits(&html) && write(&html, text) {
+            return true;
+        }
+        if !pictures {
+            return false;
+        }
+        // Too large for the clipboard (Android's hands about a megabyte
+        // between apps): the formatting without the pictures.
+        drop((doc, html));
+        let html = rhtml::to_html(&self.shared_fragment(fragment, 0).0);
+        fits(&html) && write(&html, text)
+    }
     /// `fragment` as another app can show it: the draft's pictures carried
-    /// in it (`data:`), as no other app can read its files.
-    fn shared_fragment(&self, mut fragment: Doc) -> Doc {
+    /// in it (`data:`), as no other app can read its files, while they (and
+    /// pictures already `data:`) fit in `budget` bytes; those that don't
+    /// are left out. Also whether any `data:` picture is in it.
+    fn shared_fragment(&self, mut fragment: Doc, budget: usize) -> (Doc, bool) {
+        let mut left = budget;
+        let mut pictures = false;
         for i in 0..fragment.blocks.len() {
             if !fragment.blocks[i]
                 .runs
                 .iter()
-                .any(|r| r.image.as_ref().is_some_and(|i| i.file_name().is_some()))
+                .any(|r| r.image.as_ref().is_some_and(|i| is_embedded(i)))
             {
                 continue;
             }
-            let files = self.files.clone();
+            let files = &self.files;
             let b = fragment.block_mut(i);
             b.runs.retain_mut(|run| {
                 let Some(image) = &run.image else { return true };
+                if image.src.starts_with("data:") {
+                    let fits = image.src.len() <= left;
+                    if fits {
+                        left -= image.src.len();
+                        pictures = true;
+                    }
+                    return fits;
+                }
                 let Some(name) = image.file_name() else {
                     return true;
                 };
-                let path = files
+                let data = files
                     .iter()
-                    .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name));
-                let data = path
-                    .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() < 8 * 1024 * 1024))
-                    .and_then(|p| {
-                        let bytes = crate::manage::sealed_files::read(p).ok()?;
-                        let mime = mime_guess::from_path(p).first_or_octet_stream();
-                        use base64::Engine as _;
-                        Some(format!(
-                            "data:{mime};base64,{}",
-                            base64::engine::general_purpose::STANDARD.encode(bytes)
-                        ))
-                    });
+                    .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name))
+                    .and_then(|p| picture_data(p, left));
                 match data {
                     Some(src) => {
+                        left -= src.len();
+                        pictures = true;
                         run.image = Some(Rc::new(rt::Image {
                             src,
                             ..(**image).clone()
@@ -1166,7 +1216,7 @@ impl RichEditor {
                 }
             });
         }
-        fragment
+        (fragment, pictures)
     }
     /// What a paste inserts when it was copied from a rich editor: its
     /// formatting, while the clipboard still holds that text.
@@ -1949,8 +1999,162 @@ impl RichEditor {
     }
 }
 
+// Assistive technology's requests (`a11y` exposes the text).
+
+impl RichEditor {
+    /// Assistive technology selected `anchor..head` (or put the caret
+    /// there): as if the writer had.
+    fn select_for_assistive(
+        &mut self,
+        anchor: Pos,
+        head: Pos,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sel = Selection {
+            anchor: self.doc.clamp(anchor),
+            head: self.doc.clamp(head),
+        };
+        self.pending = None;
+        self.marked = None;
+        self.last_edit = None;
+        self.goal_x = None;
+        self.menu = None;
+        self.touch_range = None;
+        self.reveal = true;
+        self.check_slash();
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
+    }
+    /// Assistive technology typed `text` over the selection, or (`all`)
+    /// set the whole text to it; undone as one step.
+    fn replace_for_assistive(
+        &mut self,
+        text: &str,
+        all: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        let text = a11y::input(text);
+        if all {
+            self.sel = Selection {
+                anchor: Pos::default(),
+                head: self.doc.end(),
+            };
+        }
+        self.marked = None;
+        self.insert_text(&text, Some(window), cx);
+    }
+    /// Scrolls `rect` (in the layout) into view, as assistive technology
+    /// asks for a line it reads.
+    fn scroll_into_view(
+        &mut self,
+        rect: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(layout) = &self.layout else { return };
+        let rect = Bounds::new(layout.origin.get() + rect.origin, rect.size);
+        if scroll_to_show(&self.scroll, rect) {
+            window.refresh();
+            cx.notify();
+        }
+    }
+}
+
+/// Scrolls `scroll` so `rect` (in the window) shows, with a margin; whether
+/// it scrolled.
+fn scroll_to_show(scroll: &ScrollHandle, rect: Bounds<Pixels>) -> bool {
+    let view = scroll.bounds();
+    if view.size.height <= px(0.) {
+        return false;
+    }
+    let mut offset = scroll.offset();
+    let margin = px(8.);
+    if rect.bottom() + margin > view.bottom() {
+        offset.y -= rect.bottom() + margin - view.bottom();
+    } else if rect.top() - margin < view.top() {
+        offset.y += view.top() - (rect.top() - margin);
+    }
+    offset.y = offset.y.min(px(0.));
+    if offset == scroll.offset() {
+        return false;
+    }
+    scroll.set_offset(offset);
+    true
+}
+
 #[cfg(test)]
 impl RichEditor {
+    /// The text as assistive technology reads it, laid out as shown: each
+    /// run's text, its box in the window and its characters' places in it
+    /// (tests).
+    pub(super) fn accessible_runs(&self) -> Vec<(String, Option<Bounds<Pixels>>, Vec<f32>)> {
+        let text = a11y::Text::new(&self.doc, self.layout.as_deref(), None);
+        let origin = self
+            .layout
+            .as_ref()
+            .map_or_else(Point::default, |l| l.origin.get());
+        text.runs
+            .iter()
+            .map(|r| {
+                (
+                    r.value.clone(),
+                    r.bounds.map(|b| Bounds::new(origin + b.origin, b.size)),
+                    r.test_positions().to_vec(),
+                )
+            })
+            .collect()
+    }
+    /// The selection as assistive technology reads it: its anchor and
+    /// focus as runs and characters in them (tests).
+    pub(super) fn accessible_selection(&self) -> Option<((usize, usize), (usize, usize))> {
+        let text = a11y::Text::new(&self.doc, self.layout.as_deref(), None);
+        let s = text.test_selection(self.sel)?;
+        let run = |p: gpui::accesskit::TextPosition| (p.node.0 as usize, p.character_index);
+        Some((run(s.anchor), run(s.focus)))
+    }
+    /// The position assistive technology means by character `index` of
+    /// run `run` (tests).
+    pub(super) fn accessible_pos(&self, run: usize, index: usize) -> Option<Pos> {
+        a11y::Text::new(&self.doc, self.layout.as_deref(), None).test_pos_at(run, index)
+    }
+    /// What assistive technology selecting `anchor..head` does (tests).
+    pub(super) fn assistive_select(
+        &mut self,
+        anchor: Pos,
+        head: Pos,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_for_assistive(anchor, head, window, cx);
+    }
+    /// What assistive technology typing (or setting the text) does (tests).
+    pub(super) fn assistive_replace(
+        &mut self,
+        text: &str,
+        all: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_for_assistive(text, all, window, cx);
+    }
+    /// What assistive technology scrolling run `run` into view does
+    /// (tests).
+    pub(super) fn assistive_scroll(
+        &mut self,
+        run: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = a11y::Text::new(&self.doc, self.layout.as_deref(), None);
+        if let Some(rect) = text.runs.get(run).and_then(|r| r.bounds) {
+            self.scroll_into_view(rect, window, cx);
+        }
+    }
     /// Each block's box, in the window (tests).
     pub(super) fn block_rects(&self) -> Vec<Bounds<Pixels>> {
         let Some(l) = &self.layout else { return vec![] };
@@ -1983,7 +2187,8 @@ impl RichEditor {
         self.menu.is_some()
     }
     pub(super) fn shared_html(&self) -> String {
-        rhtml::to_html(&self.shared_fragment(self.doc.slice(self.sel.start(), self.sel.end())))
+        let fragment = self.doc.slice(self.sel.start(), self.sel.end());
+        rhtml::to_html(&self.shared_fragment(fragment, SHARED_PICTURES_MAX).0)
     }
 }
 
@@ -1998,19 +2203,88 @@ fn set_mark(s: &mut rt::Style, mark: Mark, on: bool, info: &rt::Info) {
     }
 }
 
+/// Whether a picture goes in shared HTML as `data:`: the draft's own, or
+/// one already carried in it.
+fn is_embedded(image: &rt::Image) -> bool {
+    image.file_name().is_some() || image.src.starts_with("data:")
+}
+
+/// The largest picture file carried in copied HTML.
+const SHARED_PICTURE_FILE_MAX: u64 = 8 * 1024 * 1024;
+
+/// The draft's picture at `path` as a `data:` address, if that is at most
+/// `budget` bytes long.
+fn picture_data(path: &std::path::Path, budget: usize) -> Option<String> {
+    use base64::Engine as _;
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let prefix = format!("data:{mime};base64,");
+    // Checked before reading (a sealed file's contents without what
+    // sealing adds), so a picture that can't fit isn't read or decrypted.
+    let size = crate::manage::sealed_files::len(path).ok()?;
+    if size >= SHARED_PICTURE_FILE_MAX {
+        return None;
+    }
+    let bound = |n: usize| prefix.len().saturating_add(n.div_ceil(3).saturating_mul(4));
+    if bound(usize::try_from(size).ok()?) > budget {
+        return None;
+    }
+    let bytes = crate::manage::sealed_files::read(path).ok()?;
+    if bytes.len() as u64 >= SHARED_PICTURE_FILE_MAX || bound(bytes.len()) > budget {
+        return None;
+    }
+    let mut src = String::with_capacity(bound(bytes.len()));
+    src.push_str(&prefix);
+    base64::engine::general_purpose::STANDARD.encode_string(&bytes, &mut src);
+    Some(src)
+}
+
+/// How much of copied HTML its pictures (as `data:`) may take, and the
+/// most HTML, with its text, handed to the system's clipboard. Android
+/// hands a clip of about a megabyte between apps, as UTF-16 (at most twice
+/// the UTF-8 length); iOS and computers take more, still bounded so a
+/// draft of many large pictures isn't all held in memory at once.
+#[cfg(target_os = "android")]
+const SHARED_PICTURES_MAX: usize = 256 * 1024;
+#[cfg(target_os = "android")]
+const SHARED_HTML_MAX: usize = 400 * 1024;
+#[cfg(target_os = "ios")]
+const SHARED_PICTURES_MAX: usize = 8 * 1024 * 1024;
+#[cfg(target_os = "ios")]
+const SHARED_HTML_MAX: usize = 12 * 1024 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const SHARED_PICTURES_MAX: usize = 32 * 1024 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const SHARED_HTML_MAX: usize = 48 * 1024 * 1024;
+
 /// Puts `html` (and `text`, for apps that take only text) on the system
-/// clipboard; false where it can't (phones, tablets, tests), leaving the
-/// text to GPUI's clipboard.
+/// clipboard; false where it can't (tests, which leave the computer's
+/// clipboard alone), leaving the text to GPUI's clipboard.
 #[cfg(not(any(target_os = "android", target_os = "ios", test)))]
 fn write_clipboard_html(html: &str, text: &str) -> bool {
     arboard::Clipboard::new()
         .and_then(|mut c| c.set_html(html, Some(text)))
         .is_ok()
 }
-#[cfg(any(target_os = "android", target_os = "ios", test))]
+/// Android: `ClipData.newHtmlText` on Android's clipboard.
+#[cfg(all(target_os = "android", not(test)))]
+fn write_clipboard_html(html: &str, text: &str) -> bool {
+    crate::android::copy_html_to_system(html, text)
+}
+/// iOS: HTML, a web archive and plain text on the general pasteboard.
+#[cfg(all(target_os = "ios", not(test)))]
+fn write_clipboard_html(html: &str, text: &str) -> bool {
+    rich_clipboard_ios::write_html(html, text)
+}
+#[cfg(test)]
 fn write_clipboard_html(_: &str, _: &str) -> bool {
     false
 }
+
+/// UIKit's pasteboard, apart so `scripts/check-ios-rich-clipboard.sh` can
+/// type-check it without the app.
+#[cfg(all(target_os = "ios", not(test)))]
+#[path = "rich_clipboard_ios.rs"]
+mod rich_clipboard_ios;
 
 /// A picture decoded for drawing (BGRA, at most `PICTURE_MAX` a side), and
 /// its size before that.
@@ -2263,6 +2537,8 @@ impl Drop for RichEditor {
 impl Render for RichEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.retire_unshown_pictures();
+        let editor = cx.entity().downgrade();
+        let shared = self.a11y.clone();
         div()
             .id("rich-editor")
             .debug_selector(|| "rich-editor".into())
@@ -2270,6 +2546,41 @@ impl Render for RichEditor {
             .track_focus(&self.focus)
             .role(Role::MultilineTextInput)
             .aria_label(self.placeholder.clone())
+            // For assistive technology: the text as runs, the caret and the
+            // selection (`a11y`), which it can move, type over and replace.
+            .a11y_synthetic_children({
+                let shared = shared.clone();
+                move |builder| shared.borrow_mut().emit(builder)
+            })
+            .on_a11y_action(gpui::accesskit::Action::SetTextSelection, {
+                let (editor, shared) = (editor.clone(), shared.clone());
+                move |data, window, cx| {
+                    let Some(gpui::accesskit::ActionData::SetTextSelection(sel)) = data else {
+                        return;
+                    };
+                    let Some((anchor, head)) = shared.borrow().resolve(sel) else {
+                        return;
+                    };
+                    let _ =
+                        editor.update(cx, |e, cx| e.select_for_assistive(anchor, head, window, cx));
+                }
+            })
+            .when(!self.disabled, |d| {
+                let replace = |all: bool| {
+                    let editor = editor.clone();
+                    move |data: Option<&gpui::accesskit::ActionData>,
+                          window: &mut Window,
+                          cx: &mut App| {
+                        let Some(gpui::accesskit::ActionData::Value(text)) = data else {
+                            return;
+                        };
+                        let _ = editor
+                            .update(cx, |e, cx| e.replace_for_assistive(text, all, window, cx));
+                    }
+                };
+                d.on_a11y_action(gpui::accesskit::Action::ReplaceSelectedText, replace(false))
+                    .on_a11y_action(gpui::accesskit::Action::SetValue, replace(true))
+            })
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -3398,14 +3709,22 @@ impl Builder<'_> {
             family: self.family.clone(),
             mono: self.mono.clone(),
         };
-        let align = match info.align {
-            rt::Align::Center => TextAlign::Center,
-            rt::Align::Right => TextAlign::Right,
-            _ => TextAlign::Left,
-        };
         // Where each run's text is cut: the input method's text, and the
         // words spelled wrong.
         let text = b.text();
+        // A paragraph aligned to its start is aligned to the right when it
+        // reads right to left (Arabic, Hebrew), as `dir="auto"` has mail
+        // apps show it.
+        let align = match info.align {
+            rt::Align::Center => TextAlign::Center,
+            rt::Align::Right => TextAlign::Right,
+            _ if crate::i18n::text_direction(&text)
+                == Some(crate::i18n::Direction::RightToLeft) =>
+            {
+                TextAlign::Right
+            }
+            _ => TextAlign::Left,
+        };
         let marked = e
             .marked
             .filter(|(s, _)| s.block == bi)
@@ -3929,36 +4248,23 @@ fn is_wide(c: char) -> bool {
     matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x2FFFF)
 }
 
-/// The rows a wrapped line is shown in.
+/// The rows a wrapped line is shown in. (Where each starts in the text and
+/// in the layout comes from GPUI: right-to-left text is reordered within
+/// its rows, so a row's first glyph needn't be its first character.)
 fn rows_of(line: &WrappedLine, width: Pixels, align: TextAlign) -> Vec<RowBox> {
-    let layout = &line.unwrapped_layout;
-    let mut starts = vec![0usize];
-    for b in line.wrap_boundaries.iter() {
-        if let Some(g) = layout
-            .runs
-            .get(b.run_ix)
-            .and_then(|r| r.glyphs.get(b.glyph_ix))
-        {
-            starts.push(g.index);
-        }
-    }
-    let len = line.len();
-    starts
-        .iter()
-        .enumerate()
-        .map(|(i, &start)| {
-            let end = starts.get(i + 1).copied().unwrap_or(len);
-            let x0 = layout.x_for_index(start);
-            let row_width = layout.x_for_index(end) - x0;
+    line.rows()
+        .into_iter()
+        .map(|row| {
+            let row_width = row.end_x - row.start_x;
             let shift = match align {
                 TextAlign::Center => ((width - row_width) / 2.).max(px(0.)),
                 TextAlign::Right => (width - row_width).max(px(0.)),
                 _ => px(0.),
             };
             RowBox {
-                start,
-                end,
-                x0,
+                start: row.text.start,
+                end: row.text.end,
+                x0: row.start_x,
                 shift,
             }
         })
@@ -4025,24 +4331,23 @@ impl Element for RichText {
             let doc = self.editor.read(cx).doc.clone();
             if let Some(caret) = layout.caret(&doc, head) {
                 let scroll = self.editor.read(cx).scroll.clone();
-                let view = scroll.bounds();
                 let caret = Bounds::new(bounds.origin + caret.origin, caret.size);
-                let mut offset = scroll.offset();
-                let margin = px(8.);
-                if view.size.height > px(0.) {
-                    if caret.bottom() + margin > view.bottom() {
-                        offset.y -= caret.bottom() + margin - view.bottom();
-                    } else if caret.top() - margin < view.top() {
-                        offset.y += view.top() - (caret.top() - margin);
-                    }
-                    offset.y = offset.y.min(px(0.));
-                    if offset != scroll.offset() {
-                        scroll.set_offset(offset);
-                        window.refresh();
-                    }
+                if scroll_to_show(&scroll, caret) {
+                    window.refresh();
                 }
             }
             self.editor.update(cx, |e, _| e.reveal = false);
+        }
+        // For assistive technology: the text as laid out, for the editor's
+        // node (its synthetic children, made after this).
+        {
+            let e = self.editor.read(cx);
+            let mut shared = e.a11y.borrow_mut();
+            if window.is_a11y_active() {
+                shared.prepare(e, &layout, window.scale_factor());
+            } else {
+                shared.clear();
+            }
         }
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         // A selected picture's grip shows the resize pointer.
@@ -4119,6 +4424,20 @@ impl Element for RichText {
             cx,
         );
         self.listen_for_touch(&hitbox, window);
+        // Assistive technology scrolls the line it reads into view.
+        if window.is_a11y_active() {
+            let targets = self.editor.read(cx).a11y.borrow_mut().take_scroll_targets();
+            for (node, rect) in targets {
+                let editor = self.editor.downgrade();
+                window.on_a11y_action(
+                    node,
+                    gpui::accesskit::Action::ScrollIntoView,
+                    move |_, window, cx| {
+                        let _ = editor.update(cx, |e, cx| e.scroll_into_view(rect, window, cx));
+                    },
+                );
+            }
+        }
         let o = bounds.origin;
         let focused = focus.is_focused(window);
         let selection: Hsla = {

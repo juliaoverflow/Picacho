@@ -840,44 +840,6 @@ fn dark_reading_keeps_text_readable() {
     assert_eq!(readable_on(white, page), white);
 }
 
-#[test]
-fn screen_readers_get_the_emails_paragraphs_and_its_links() {
-    let mut email = EmailDocument::new(
-        "<style>.x{color:red}</style><body><h1>Order shipped</h1>\
-         <p>Your <b>parcel</b> is on its way. <img src='cid:a' alt='Truck'></p>\
-         <div style='display:none'>preheader text</div>\
-         <p aria-hidden='true'>spacer</p>\
-         <p><a href='https://example.com/track'>Track  it</a> or <a href='mailto:help@example.com'></a></p>",
-        true,
-    );
-    email.layout(600);
-    let (text, links) = email.accessible_text();
-    let paragraphs: Vec<&str> = super::view::accessible_paragraphs(&text).collect();
-    assert_eq!(
-        paragraphs,
-        [
-            "Order shipped",
-            "Your parcel is on its way. [Truck]",
-            "Track it or"
-        ],
-        "{text:?}"
-    );
-    assert_eq!(
-        links,
-        [
-            (
-                "Track it".to_owned(),
-                "https://example.com/track".to_owned()
-            ),
-            // A link with no text is named by its address.
-            (
-                "mailto:help@example.com".to_owned(),
-                "mailto:help@example.com".to_owned()
-            ),
-        ]
-    );
-}
-
 /// An email's `<svg>` can't have usvg read a file (or, on Windows, a UNC
 /// path over SMB) by naming it in an `<image>`: the name is taken away
 /// before the first layout. A picture inside the email stays.
@@ -908,4 +870,209 @@ fn svg_images_naming_files_are_not_loaded() {
         assert_eq!(has_href, kept, "{id}");
     }
     email.layout(400);
+}
+
+/// The `dir` attribute of the email's `<body>`, as laid out.
+fn body_dir(email: &EmailDocument) -> Option<String> {
+    let mut stack = vec![email.doc.root_node().id];
+    while let Some(id) = stack.pop() {
+        let node = email.doc.get_node(id)?;
+        if let Some(element) = node.element_data()
+            && &*element.name.local == "body"
+        {
+            return element
+                .attr(blitz_dom::LocalName::from("dir"))
+                .map(str::to_owned);
+        }
+        stack.extend(node.children.iter().copied());
+    }
+    None
+}
+
+#[test]
+fn emails_without_a_direction_read_the_way_their_text_does() {
+    // Right to left from its first letter, past styles and a title.
+    let hebrew = EmailDocument::new(
+        "<html><head><title>Hello</title><style>p{color:red}</style></head>\
+         <body><p>123 שלום, מה שלומך?</p><p>English after</p></body></html>",
+        true,
+    );
+    assert_eq!(body_dir(&hebrew).as_deref(), Some("rtl"));
+    // Left to right ones, and ones without letters, are left alone.
+    let english = EmailDocument::new("<p>Hello, שלום</p>", true);
+    assert_eq!(body_dir(&english), None);
+    let digits = EmailDocument::new("<p>12345</p>", true);
+    assert_eq!(body_dir(&digits), None);
+    // A direction the email gives itself is kept.
+    let chosen = EmailDocument::new("<html dir=\"ltr\"><body><p>שלום</p></body></html>", true);
+    assert_eq!(body_dir(&chosen), None);
+    let body = EmailDocument::new("<body dir=\"ltr\"><p>שלום</p></body>", true);
+    assert_eq!(body_dir(&body).as_deref(), Some("ltr"));
+}
+
+/// A window showing one email, and what its view emitted.
+mod screen_reader {
+    use super::super::{HtmlLink, HtmlReveal, HtmlView};
+    use crate::manage::model::InlineParts;
+    use gpui::{prelude::*, *};
+    use std::prelude::v1::test;
+    use std::{rc::Rc, sync::Arc};
+
+    struct Host {
+        html: Entity<HtmlView>,
+        source: Rc<String>,
+        inline: Arc<InlineParts>,
+        links: Vec<HtmlLink>,
+        reveals: Vec<HtmlReveal>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (source, inline) = (self.source.clone(), self.inline.clone());
+            self.html.update(cx, |view, cx| {
+                view.set_content(&source, &inline, true, false, false, cx)
+            });
+            div()
+                .id("host")
+                .size_full()
+                .overflow_y_scroll()
+                .child(self.html.clone())
+        }
+    }
+
+    /// Draws frames while the email's thread works, until `done`.
+    fn settle(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
+        for _ in 0..250 {
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the email never settled");
+    }
+
+    fn tree(cx: &mut VisualTestContext) -> serde_json::Value {
+        let json = cx
+            .update(|w, _| w.debug_a11y_tree_json())
+            .unwrap_or_default();
+        serde_json::from_str(&json).unwrap_or_default()
+    }
+
+    /// The node's role and label (or value), and its children's keys.
+    fn node<'a>(tree: &'a serde_json::Value, key: &str) -> (&'a str, &'a str, Vec<&'a str>) {
+        let node = &tree["nodes"][key];
+        let aria = &node["aria"];
+        let children = node["children"]
+            .as_array()
+            .map(|c| c.iter().filter_map(|c| c.as_str()).collect())
+            .unwrap_or_default();
+        let text = aria["label"]
+            .as_str()
+            .or(aria["value"].as_str())
+            .unwrap_or("");
+        (aria["role"].as_str().unwrap_or(""), text, children)
+    }
+
+    /// The tree under `key` as an outline: a line a node, indented by depth.
+    fn outline(tree: &serde_json::Value, key: &str, depth: usize, out: &mut String) {
+        let (role, text, children) = node(tree, key);
+        *out += &format!("{}{role} {text:?}\n", "  ".repeat(depth));
+        for child in children {
+            outline(tree, child, depth + 1, out);
+        }
+    }
+
+    /// The key of the first node with this role and label.
+    fn find(tree: &serde_json::Value, role: &str, label: &str) -> Option<String> {
+        tree["nodes"].as_object()?.iter().find_map(|(key, _)| {
+            let (r, l, _) = node(tree, key);
+            (r == role && l == label).then(|| key.clone())
+        })
+    }
+
+    #[gpui::test]
+    fn screen_readers_read_the_emails_structure_and_follow_its_links(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_component::init);
+        let html = "<h1>Order shipped</h1>\
+             <p>Your parcel is on its way. <a href='https://example.com/track'>Track it</a>.</p>\
+             <ul><li>Mug</li><li>Cup</li></ul>\
+             <p style='margin-top:2000px'><a href='#top'>Back to top</a></p>";
+        let window = cx.add_window(|_, cx| {
+            let html_view = cx.new(HtmlView::new);
+            cx.subscribe(&html_view, |this: &mut Host, _, link: &HtmlLink, _| {
+                this.links.push(link.clone())
+            })
+            .detach();
+            cx.subscribe(&html_view, |this: &mut Host, _, reveal: &HtmlReveal, _| {
+                this.reveals.push(*reveal)
+            })
+            .detach();
+            Host {
+                html: html_view,
+                source: Rc::new(html.to_owned()),
+                inline: Default::default(),
+                links: Vec::new(),
+                reveals: Vec::new(),
+            }
+        });
+        let host = window.root(cx).unwrap();
+        let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+        cx.simulate_resize(size(px(600.), px(400.)));
+        let html_view = host.read_with(cx, |h, _| h.html.clone());
+        settle(cx, |cx| html_view.read_with(cx, |v, _| !v.is_loading()));
+        // No screen reader: no structure built, nothing given.
+        assert!(find(&tree(cx), "Heading", "Order shipped").is_none());
+
+        cx.simulate_a11y_activation();
+        settle(cx, |cx| find(&tree(cx), "Link", "Back to top").is_some());
+        let tree = tree(cx);
+        let document = find(&tree, "Document", "Message").expect("the email's document");
+        let mut shown = String::new();
+        outline(&tree, &document, 0, &mut shown);
+        assert_eq!(
+            shown,
+            "Document \"Message\"\n\
+             \x20 Heading \"Order shipped\"\n\
+             \x20   Label \"Order shipped\"\n\
+             \x20 Paragraph \"\"\n\
+             \x20   Label \"Your parcel is on its way.\"\n\
+             \x20   Link \"Track it\"\n\
+             \x20   Label \".\"\n\
+             \x20 List \"\"\n\
+             \x20   ListItem \"\"\n\
+             \x20     Label \"Mug\"\n\
+             \x20   ListItem \"\"\n\
+             \x20     Label \"Cup\"\n\
+             \x20 Paragraph \"\"\n\
+             \x20   Link \"Back to top\"\n"
+        );
+        let id = |key: &str| {
+            let id = tree["nodes"][key]["accesskit_id"].as_str().unwrap();
+            accesskit::NodeId(id.parse().unwrap())
+        };
+        // Activating a link opens it as a click does.
+        let track = find(&tree, "Link", "Track it").unwrap();
+        cx.simulate_a11y_action(id(&track), accesskit::Action::Click, None);
+        host.read_with(cx, |h, _| {
+            assert_eq!(
+                h.links.last(),
+                Some(&HtmlLink::Opened("https://example.com/track".into()))
+            )
+        });
+        // Moving to a node far down scrolls it into view.
+        let back = find(&tree, "Link", "Back to top").unwrap();
+        cx.simulate_a11y_action(id(&back), accesskit::Action::ScrollIntoView, None);
+        let reveal = host
+            .read_with(cx, |h, _| h.reveals.last().copied())
+            .unwrap();
+        let email = cx.debug_bounds("html-email").unwrap();
+        assert!(reveal.top - email.top() > px(2000.), "{reveal:?}");
+        assert!(reveal.bottom > reveal.top && !reveal.start);
+
+        // The screen reader gone, the structure is let go.
+        cx.simulate_a11y_deactivation();
+        settle(cx, |cx| cx.update(|w, _| !w.is_a11y_active()));
+    }
 }

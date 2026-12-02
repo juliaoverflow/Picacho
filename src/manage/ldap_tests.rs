@@ -43,7 +43,7 @@ fn ldaps_and_starttls_verify_the_certificate_and_carry_the_bind() -> Result<()> 
             scope: None,
             filter: String::new(),
         };
-        let mut session = ldap::Session::open(&target, &trusted)?;
+        let mut session = ldap::Session::open(&target, &trusted.clone().into())?;
         // The binding Kerberos would use: the certificate's hash, as RFC 5929 names it.
         assert!(
             session
@@ -61,7 +61,7 @@ fn ldaps_and_starttls_verify_the_certificate_and_carry_the_bind() -> Result<()> 
         assert_eq!(seen.start_tls, usize::from(starttls));
         // A certificate that isn't trusted: nothing is sent, the password least of all.
         let untrusted = native_tls::TlsConnector::new()?;
-        let refused = ldap::Session::open(&target, &untrusted);
+        let refused = ldap::Session::open(&target, &untrusted.into());
         assert!(refused.is_err());
         assert_eq!(f.seen.lock().unwrap().binds.len(), 1);
     }
@@ -75,7 +75,9 @@ fn ldaps_and_starttls_verify_the_certificate_and_carry_the_bind() -> Result<()> 
         scope: None,
         filter: String::new(),
     };
-    let refused = ldap::Session::open(&target, &trusted).err().unwrap();
+    let refused = ldap::Session::open(&target, &trusted.clone().into())
+        .err()
+        .unwrap();
     assert!(refused.to_string().contains("StartTLS"), "{refused}");
     Ok(())
 }

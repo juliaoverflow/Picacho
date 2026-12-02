@@ -113,13 +113,34 @@ impl Backend {
     /// Saves `attachments` (some of `m.attachments()`; none for all of
     /// them) to `to`, then takes them out of `m` as `delete_attachments`
     /// does, each note saying where it was saved. Nothing is taken out
-    /// unless every one was saved.
+    /// unless every one was saved. (The window saves through
+    /// `detach_attachments_then`, which puts the files where the person
+    /// chose first.)
+    #[cfg(test)]
     pub fn detach_attachments(
         &self,
         a: &Account,
         m: &Mail,
         attachments: &[Attachment],
         to: &DetachTo,
+    ) -> Result<Detached> {
+        self.detach_attachments_then(a, m, attachments, to, &mut |saved| {
+            Ok(saved.iter().map(|p| p.display().to_string()).collect())
+        })
+    }
+
+    /// `detach_attachments`, calling `publish` once every one is saved and
+    /// before any is taken out: it puts the files where the person chose
+    /// (on Android, copied from where they were staged into the documents
+    /// picked) and answers each one's place, for the note left in its
+    /// stead. Nothing is taken out if it fails.
+    pub fn detach_attachments_then(
+        &self,
+        a: &Account,
+        m: &Mail,
+        attachments: &[Attachment],
+        to: &DetachTo,
+        publish: &mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>,
     ) -> Result<Detached> {
         if let Some(why) = self.attachments_removable(a, m) {
             bail!(why);
@@ -166,10 +187,28 @@ impl Backend {
             );
             saved.push(path.clone());
         }
+        let places = publish(&saved).map_err(|e| {
+            let names: Vec<&str> = attachments.iter().map(|x| x.name.as_str()).collect();
+            e.context(t!(
+                "manage-detach-couldnt-save-nothing-was-removed",
+                name = names.join(", ")
+            ))
+        })?;
+        ensure!(
+            places.len() == saved.len(),
+            t!(
+                "manage-detach-couldnt-save-nothing-was-removed",
+                name = attachments
+                    .iter()
+                    .map(|x| x.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        );
         let removals = attachments
             .into_iter()
-            .zip(&saved)
-            .map(|(x, path)| (x, Some(path.display().to_string())))
+            .zip(places)
+            .map(|(x, place)| (x, Some(place)))
             .collect();
         let mut done = self.remove_attachments(a, &ready, removals)?;
         done.saved = saved;
@@ -297,6 +336,12 @@ impl Backend {
                     .into_iter()
                     .filter(|_| m.starred)
                     .collect(),
+            )
+        } else if a.zero_access() {
+            // Stored with its flags: nothing to restore.
+            (
+                zero_access::row_id(a, &self.replace_za(a, m, raw)?),
+                Vec::new(),
             )
         } else if a.provider == Provider::Proton {
             let id = proton::row_id(a, &self.replace_proton(a, m, raw)?);

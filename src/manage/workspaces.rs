@@ -25,7 +25,9 @@
 //!
 //! Each kind is every one (`None`, taking in those set up later too) or a
 //! chosen set, so a new workspace hides nothing until it's narrowed. Saved
-//! as one Store preference.
+//! as one Store preference, shared by Settings Sync's encrypted Workspaces
+//! group where chosen (accounts by address; which workspace is on, and the
+//! address books each shows, stay on each computer).
 use super::inbox_control::QuietWindow;
 use super::store::Store;
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
@@ -36,6 +38,16 @@ pub const PREFERENCE: &str = "workspaces";
 /// How many colors workspaces are told apart by.
 pub const COLORS: u8 = 8;
 const MINUTES: u16 = 24 * 60;
+/// Bounds on what's read from another computer (`Workspaces::bounded`):
+/// the most workspaces, the longest name and id, the most schedule
+/// windows each, the most accounts, calendars or address books each, and
+/// the longest of those.
+const MAX_WORKSPACES: usize = 64;
+const MAX_NAME: usize = 200;
+const MAX_ID: usize = 64;
+const MAX_WINDOWS: usize = 32;
+const MAX_PICKED: usize = 512;
+const MAX_ITEM: usize = 2048;
 
 /// Which notifications a workspace lets through while it's on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +254,49 @@ impl Workspaces {
         if let Ok(json) = serde_json::to_string(self) {
             store.set_preference_soon(PREFERENCE, &json);
         }
+    }
+    /// Odd values from another computer made sane: a bounded number of
+    /// workspaces, each id once, names, picks and schedules bounded,
+    /// colors among `COLORS`, times within a day.
+    pub(crate) fn bounded(mut self) -> Self {
+        let mut ids = BTreeSet::new();
+        self.list
+            .retain(|w| !w.id.is_empty() && w.id.len() <= MAX_ID && ids.insert(w.id.clone()));
+        self.list.truncate(MAX_WORKSPACES);
+        let bound = |pick: &mut Pick| {
+            if let Some(set) = pick {
+                set.retain(|i| i.len() <= MAX_ITEM);
+                while set.len() > MAX_PICKED {
+                    set.pop_last();
+                }
+            }
+        };
+        for w in &mut self.list {
+            if w.name.chars().count() > MAX_NAME {
+                w.name = w.name.chars().take(MAX_NAME).collect();
+            }
+            w.color %= COLORS;
+            bound(&mut w.accounts);
+            if w.accounts.as_ref().is_some_and(BTreeSet::is_empty) {
+                w.accounts = None;
+            }
+            bound(&mut w.calendars);
+            bound(&mut w.contacts);
+            w.schedule
+                .retain(|q| q.start <= MINUTES && q.end <= MINUTES && q.days & 0x80 == 0);
+            w.schedule.truncate(MAX_WINDOWS);
+            if w.compose_from.as_ref().is_some_and(|a| a.len() > MAX_ITEM) {
+                w.compose_from = None;
+            }
+        }
+        if self
+            .chosen
+            .as_ref()
+            .is_some_and(|id| self.get(id).is_none())
+        {
+            self.chosen = None;
+        }
+        self
     }
     /// Turns workspace `id` on (`None`: everything) away from the window
     /// (the tray of the background process), and has widgets and the tray

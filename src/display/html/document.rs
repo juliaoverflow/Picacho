@@ -449,7 +449,67 @@ impl EmailDocument {
             email.prepare_blocked_images();
         }
         email.mark_image_lines(compat_mode(html));
+        email.set_direction_from_text();
         email
+    }
+    /// Lays out an email that doesn't say which way it reads (no `dir` on
+    /// its `<html>` or `<body>`) right to left when its first letter does,
+    /// as `dir="auto"` would: Blitz takes `dir` but not its content-based
+    /// `auto`. Looks at no more than `DIRECTION_SCAN` of text.
+    fn set_direction_from_text(&mut self) {
+        /// How much text is read for its first letter: enough for any
+        /// greeting after a long hidden preheader, bounded for huge mail.
+        const DIRECTION_SCAN: usize = 64 * 1024;
+        const SKIP: &[&str] = &["script", "style", "head", "title", "template", "noscript"];
+        let mut body = None;
+        let mut seen = 0;
+        let mut direction = None;
+        let mut stack = vec![self.doc.root_node().id];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.doc.get_node(id) else {
+                continue;
+            };
+            if let Some(element) = node.element_data() {
+                let tag: &str = &element.name.local;
+                if matches!(tag, "html" | "body") {
+                    if element.attr(LocalName::from("dir")).is_some() {
+                        return;
+                    }
+                    if tag == "body" {
+                        body = Some(id);
+                    }
+                }
+                if SKIP.contains(&tag) {
+                    continue;
+                }
+            } else if let Some(text) = node.text_data()
+                && direction.is_none()
+                && seen < DIRECTION_SCAN
+            {
+                let content: &str = &text.content;
+                let mut end = content.len().min(DIRECTION_SCAN - seen);
+                while !content.is_char_boundary(end) {
+                    end -= 1;
+                }
+                seen += end.max(1);
+                direction = match unicode_bidi::get_base_direction(&content[..end]) {
+                    unicode_bidi::Direction::Ltr => Some(false),
+                    unicode_bidi::Direction::Rtl => Some(true),
+                    unicode_bidi::Direction::Mixed => None,
+                };
+            }
+            // The body is found before its text; the walk ends once both
+            // are known, or the text read has no letters.
+            if body.is_some() && (direction.is_some() || seen >= DIRECTION_SCAN) {
+                break;
+            }
+            stack.extend(node.children.iter().rev().copied());
+        }
+        if let (Some(body), Some(true)) = (body, direction) {
+            self.doc
+                .mutate()
+                .set_attribute(body, attr_name("dir"), "rtl");
+        }
     }
     /// Whether nothing but a command can change the document now: no
     /// fetch in flight, and no change waiting to be laid out.
@@ -1645,100 +1705,6 @@ impl EmailDocument {
         true
     }
     /// Selects all of the email's text.
-    /// The email as a screen reader reads it: its text, block by block,
-    /// with images by their alt text, and its links (text, address) in
-    /// order. Hidden content (scripts, styles, `display: none` templates)
-    /// is left out.
-    pub(super) fn accessible_text(&self) -> (String, Vec<(String, String)>) {
-        const SKIP: &[&str] = &["script", "style", "head", "title", "template", "noscript"];
-        const BLOCK: &[&str] = &[
-            "p",
-            "div",
-            "br",
-            "li",
-            "tr",
-            "h1",
-            "h2",
-            "h3",
-            "h4",
-            "h5",
-            "h6",
-            "table",
-            "blockquote",
-            "section",
-            "article",
-            "header",
-            "footer",
-            "hr",
-        ];
-        let mut text = String::new();
-        let mut links = Vec::new();
-        let mut stack = vec![(self.doc.root_node().id, false)];
-        while let Some((id, after)) = stack.pop() {
-            let Some(node) = self.doc.get_node(id) else {
-                continue;
-            };
-            if after {
-                if !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                continue;
-            }
-            if let Some(t) = node.text_data() {
-                let words = t.content.split_whitespace().collect::<Vec<_>>().join(" ");
-                if !words.is_empty() {
-                    if !text.is_empty() && !text.ends_with(['\n', ' ']) {
-                        text.push(' ');
-                    }
-                    text.push_str(&words);
-                }
-                continue;
-            }
-            let Some(e) = node.element_data() else {
-                stack.extend(node.children.iter().rev().map(|c| (*c, false)));
-                continue;
-            };
-            let tag: &str = &e.name.local;
-            if SKIP.contains(&tag)
-                || e.attr(LocalName::from("aria-hidden")) == Some("true")
-                || node
-                    .primary_styles()
-                    .is_some_and(|s| s.get_box().display.is_none())
-            {
-                continue;
-            }
-            if tag == "img"
-                && let Some(alt) = e
-                    .attr(LocalName::from("alt"))
-                    .map(str::trim)
-                    .filter(|a| !a.is_empty())
-            {
-                text.push_str(&format!(" [{alt}] "));
-            }
-            if tag == "a"
-                && let Some(href) = e.attr(LocalName::from("href"))
-            {
-                let label = node
-                    .text_content()
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                links.push((
-                    if label.is_empty() {
-                        href.to_owned()
-                    } else {
-                        label
-                    },
-                    href.to_owned(),
-                ));
-            }
-            if BLOCK.contains(&tag) {
-                stack.push((id, true));
-            }
-            stack.extend(node.children.iter().rev().map(|c| (*c, false)));
-        }
-        (text.trim().to_owned(), links)
-    }
     pub(super) fn select_all(&mut self) {
         let roots: Vec<NodeId> = self
             .elements()

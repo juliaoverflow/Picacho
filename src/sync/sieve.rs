@@ -376,6 +376,10 @@ pub struct State {
     /// What the server warned of when it saved the script (RFC 5804
     /// WARNINGS), which saved it all the same.
     pub warnings: Option<String>,
+    /// Saved offline: these filters wait to reach the server with the next
+    /// connection (`offline.rs`), and the rest is as the server was when
+    /// last asked.
+    pub queued: bool,
 }
 impl State {
     pub fn has(&self, extension: &str) -> bool {
@@ -808,6 +812,9 @@ pub struct Endpoint {
     pub oauth: bool,
     /// Kerberos (SASL GSSAPI) rather than a password.
     pub kerberos: bool,
+    /// The account (its id) whose TLS client certificate is presented,
+    /// and signs in where the server offers EXTERNAL (`sync::client_tls`).
+    pub client_certificate: Option<String>,
 }
 
 /// One ManageSieve reply: OK, NO or BYE, with its text and its response
@@ -1093,8 +1100,14 @@ fn open(
         plain.reader.buffer().is_empty(),
         t!("sync-sieve-unexpected-data-from-the-filter-server")
     );
-    let stream = super::trust::connect(
+    // The account's client certificate, where it has one.
+    let certificate = match &endpoint.client_certificate {
+        Some(account) => super::client_tls::of(account, true)?,
+        None => None,
+    };
+    let stream = super::trust::connect_as(
         tls,
+        certificate.as_deref(),
         &endpoint.host,
         endpoint.port,
         super::trust::Upgrade::Sieve,
@@ -1128,12 +1141,24 @@ fn open(
     } else {
         &sasl::PASSWORD_ORDER
     };
-    let mechanism = sasl::Mechanism::choose_bound(
-        order,
-        caps.sasl.iter().map(String::as_str),
-        !binding.is_empty(),
-    )
-    .with_context(|| t!("sync-sieve-the-filter-server-offers-no-sign"))?;
+    // The client certificate signs in where the server takes it (RFC 4422
+    // Appendix A), before any other way.
+    let external = certificate.is_some()
+        && sasl::Mechanism::choose(
+            &[sasl::Mechanism::External],
+            caps.sasl.iter().map(String::as_str),
+        )
+        .is_some();
+    let mechanism = external
+        .then_some(sasl::Mechanism::External)
+        .or_else(|| {
+            sasl::Mechanism::choose_bound(
+                order,
+                caps.sasl.iter().map(String::as_str),
+                !binding.is_empty(),
+            )
+        })
+        .with_context(|| t!("sync-sieve-the-filter-server-offers-no-sign"))?;
     let mut exchange = sasl::Exchange::new(
         mechanism,
         sasl::Credentials {
@@ -1716,6 +1741,7 @@ mod tests {
             user: "a".into(),
             oauth: false,
             kerberos: false,
+            client_certificate: None,
         };
         assert!(
             referral(&r, &ep)

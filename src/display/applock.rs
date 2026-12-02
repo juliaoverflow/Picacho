@@ -28,7 +28,8 @@ pub(super) enum LockForm {
 pub(super) enum LockAction {
     /// Unlock with the passcode typed on the lock screen.
     Unlock,
-    /// Unlock with Touch ID, Face ID or the phone's biometrics.
+    /// Unlock with Touch ID, Face ID, the phone's biometrics, Windows
+    /// Hello, a fingerprint or the computer's sign-in.
     UseBiometrics,
     LockNow,
     /// Opens (or, with `None`, closes) a settings form.
@@ -63,12 +64,22 @@ pub(super) fn covered(cx: &App) -> bool {
     cx.try_global::<Covered>().is_some_and(|c| c.0)
 }
 
+/// The window with the lock screen (the main one), which Picacho's other
+/// windows bring forward while it is locked.
+pub(super) struct LockOwner(pub(super) AnyWindowHandle);
+impl Global for LockOwner {}
+
 /// What a window other than the main one shows while Picacho is locked.
-pub(super) fn cover(c: Colors, window: &Window) -> AnyElement {
+/// Its title goes too: window lists, and an iPad's App Exposé and Stage
+/// Manager, show it (a message's subject). Clicking or tapping it brings
+/// the main window forward, to unlock there.
+pub(super) fn cover(c: Colors, window: &mut Window) -> AnyElement {
+    super::window::set_title(window, "Picacho");
     div()
         .id("lock-cover")
         .debug_selector(|| "lock-cover".into())
         .map(|d| super::window::window_frame(d, c, window))
+        .map(|d| super::window::detached_insets(d, window))
         .size_full()
         .flex()
         .flex_col()
@@ -79,8 +90,19 @@ pub(super) fn cover(c: Colors, window: &Window) -> AnyElement {
         .text_color(rgb(c.muted))
         .font_family(theme::ui_font())
         .text_size(c.ts(13.))
+        .cursor_pointer()
         .child(icon_el("lock", 28., c.muted))
         .child(t!("applock-picacho-is-locked"))
+        .child(
+            div()
+                .text_size(c.ts(12.))
+                .child(t!("applock-unlock-in-the-mail-window")),
+        )
+        .on_click(|_, _, cx| {
+            if let Some(owner) = cx.try_global::<LockOwner>().map(|o| o.0) {
+                let _ = owner.update(cx, |_, w, _| w.activate_window());
+            }
+        })
         .into_any_element()
 }
 
@@ -101,13 +123,29 @@ pub(super) struct LockUi {
     away_turn: u64,
     /// A biometric prompt is up.
     authenticating: bool,
+    /// Takes the prompt that is up away (dropped: the passcode unlocked,
+    /// or an in-app prompt's window left the front).
+    prompt: Option<biometric::Cancel>,
+    /// Counts prompts, so an earlier one's answer or status, arriving
+    /// late, changes nothing.
+    prompt_turn: u64,
+    /// The kind the prompt that is up asks with.
+    prompt_kind: Option<Biometry>,
+    /// What an in-app prompt (fprintd's) says meanwhile.
+    prompt_status: Option<String>,
     /// When the last biometric prompt ended.
     prompt_ended: Option<Instant>,
+    /// Counts looks for biometrics, so only the latest is kept.
+    probe_turn: u64,
+    /// Fingerprints not recognized in a row, as last saved.
+    saved_misses: u32,
     /// A passcode is being checked.
     checking: bool,
     error: Option<String>,
     /// The biometrics this device has, as found when the window opened or
-    /// Settings → Privacy was last opened.
+    /// Settings → Privacy was last opened (where finding them waits on
+    /// other processes, `biometric::QUICK` is false: found off the UI
+    /// thread, a moment after).
     pub(super) biometry: Option<Biometry>,
     pub(super) passcode: Entity<InputState>,
     pub(super) current: Entity<InputState>,
@@ -148,18 +186,36 @@ impl LockUi {
     pub(super) fn new(store: &Store, window: &mut Window, cx: &mut App) -> Self {
         let settings = LockSettings::load(store);
         let locked = settings.enabled();
+        // Restarting doesn't give the fingerprint reader more tries. Only
+        // ever raised here: another window opening in the same process
+        // (or a test's) doesn't take back misses counted since.
+        let saved_misses = applock::biometric_misses(store);
+        if saved_misses > biometric::misses() {
+            biometric::restore_misses(saved_misses);
+        }
         crate::manage::applock::set_locked(locked);
         cx.set_global(Covered(locked));
+        cx.set_global(LockOwner(window.window_handle()));
         Self {
             settings,
             locked,
             away_since: None,
             away_turn: 0,
             authenticating: false,
+            prompt: None,
+            prompt_turn: 0,
+            prompt_kind: None,
+            prompt_status: None,
             prompt_ended: None,
+            probe_turn: 0,
+            saved_misses,
             checking: false,
             error: None,
-            biometry: biometric::available(),
+            biometry: if biometric::QUICK {
+                biometric::available()
+            } else {
+                None
+            },
             passcode: input(t!("applock-passcode"), true, window, cx),
             current: input(t!("applock-current-passcode"), true, window, cx),
             new_code: input(t!("applock-new-passcode"), true, window, cx),
@@ -208,9 +264,20 @@ impl LockUi {
         [&self.passcode, &self.current, &self.new_code, &self.confirm]
     }
 
-    /// Biometrics unlock: on, and available on this device.
+    /// Biometrics unlock: on, for the kind this device has now.
     fn biometrics(&self) -> Option<Biometry> {
-        self.biometry.filter(|_| self.settings.biometrics)
+        self.biometry
+            .filter(|b| self.settings.allows_biometry(b.id()))
+    }
+
+    /// Takes away the prompt that is up, if any (its answer, arriving
+    /// after, changes nothing).
+    fn end_prompt(&mut self) {
+        self.prompt_turn += 1;
+        self.prompt = None;
+        self.prompt_kind = None;
+        self.prompt_status = None;
+        self.authenticating = false;
     }
 }
 
@@ -243,12 +310,15 @@ impl MailApp {
                     first.read(cx).focus_handle(cx).focus(w, cx);
                 }
                 // Biometrics may have been set up since the window opened.
-                self.lock.biometry = biometric::available();
+                self.refresh_biometry(w, cx);
             }
             LockAction::SubmitForm => self.submit_lock_form(w, cx),
             LockAction::SetBiometrics(on) => {
                 let mut settings = self.lock.settings.clone();
-                settings.biometrics = on;
+                let kind = self.lock.biometry.filter(|_| on);
+                settings.biometrics = kind.is_some();
+                // For this kind only: another found later stays off.
+                settings.biometry = kind.map(|b| b.id().to_owned());
                 self.save_lock_settings(settings, cx);
             }
             LockAction::SetAfter(after) => {
@@ -347,10 +417,24 @@ impl MailApp {
         Self::set(&self.lock.passcode, "", w, cx);
         cx.set_global(Covered(true));
         cx.refresh_windows();
-        if w.is_window_active() {
+        if self.in_front(w) {
             self.lock_appeared(w, cx);
         }
         cx.notify();
+    }
+
+    /// Whether Picacho is in front: its main window is active, or on iOS
+    /// one of its scenes is (an iPad shows several of its windows).
+    pub(super) fn in_front(&self, w: &Window) -> bool {
+        #[cfg(target_os = "ios")]
+        {
+            let _ = w;
+            crate::ios::scenes::app_active()
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            w.is_window_active()
+        }
     }
 
     /// The lock screen is in front: asks for biometrics when they're on,
@@ -360,10 +444,14 @@ impl MailApp {
         if !self.lock.locked {
             return;
         }
-        let settling = self
-            .lock
-            .prompt_ended
-            .is_some_and(|t| t.elapsed() < PROMPT_SETTLE);
+        // A system prompt takes the front while it is up, and gives it
+        // back as it ends: not a reason to ask again. An in-app prompt
+        // (fprintd's) ends when the window leaves, so asks again on return.
+        let settling = self.lock.biometrics().is_some_and(Biometry::draws_prompt)
+            && self
+                .lock
+                .prompt_ended
+                .is_some_and(|t| t.elapsed() < PROMPT_SETTLE);
         if self.lock.biometrics().is_some() && !self.lock.authenticating && !settling {
             self.unlock_with_biometrics(w, cx);
         }
@@ -374,6 +462,8 @@ impl MailApp {
     }
 
     fn unlocked(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // A fingerprint prompt still up releases the reader.
+        self.lock.end_prompt();
         self.lock.locked = false;
         crate::manage::applock::set_locked(false);
         self.lock.error = None;
@@ -419,6 +509,8 @@ impl MailApp {
             let _ = this.update_in(cx, |this, w, cx| {
                 this.lock.checking = false;
                 if right {
+                    biometric::passcode_used();
+                    this.save_biometric_misses();
                     this.unlocked(w, cx);
                     return;
                 }
@@ -458,20 +550,66 @@ impl MailApp {
     }
 
     fn unlock_with_biometrics(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.lock.locked || self.lock.authenticating || self.lock.biometrics().is_none() {
+        if !self.lock.locked || self.lock.authenticating {
             return;
         }
+        let Some(kind) = self.lock.biometrics() else {
+            return;
+        };
+        self.lock.end_prompt();
         self.lock.authenticating = true;
+        self.lock.prompt_kind = Some(kind);
         self.lock.error = None;
-        let answer = biometric::authenticate(t!("applock-unlock-your-mail"));
+        let turn = self.lock.prompt_turn;
+        let biometric::Prompt {
+            answer,
+            mut status,
+            cancel,
+        } = biometric::authenticate(
+            kind,
+            t!("applock-unlock-your-mail"),
+            biometric::Parent::of(w),
+        );
+        self.lock.prompt = Some(cancel);
+        // What an in-app prompt says, while it is this one.
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(message) = status.next().await {
+                let current = this.update(cx, |this, cx| {
+                    if this.lock.prompt_turn != turn || !this.lock.authenticating {
+                        return false;
+                    }
+                    this.lock.prompt_status = Some(message);
+                    cx.notify();
+                    true
+                });
+                if !matches!(current, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn_in(w, async move |this, cx| {
             let answer = answer.await.unwrap_or(Err(Failure::Cancelled));
             let _ = this.update_in(cx, |this, w, cx| {
-                this.lock.authenticating = false;
+                // Fingers it didn't recognize count, however it ended.
+                this.save_biometric_misses();
+                // Taken away meanwhile (the passcode unlocked, the window
+                // left), or a later prompt's: nothing more to do.
+                if this.lock.prompt_turn != turn {
+                    return;
+                }
+                this.lock.end_prompt();
                 this.lock.prompt_ended = Some(Instant::now());
+                if !this.lock.locked {
+                    cx.notify();
+                    return;
+                }
                 match answer {
-                    Ok(()) => this.unlocked(w, cx),
-                    Err(Failure::Cancelled) => {
+                    // Still allowed: the lock's settings may have changed
+                    // while the prompt was up.
+                    Ok(()) if this.lock.settings.allows_biometry(kind.id()) => this.unlocked(w, cx),
+                    Ok(()) | Err(Failure::Cancelled) => {
                         this.lock.passcode.read(cx).focus_handle(cx).focus(w, cx);
                     }
                     Err(Failure::Failed(why)) => {
@@ -484,6 +622,51 @@ impl MailApp {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Keeps the count of fingerprints not recognized in a row, when it
+    /// changed.
+    fn save_biometric_misses(&mut self) {
+        let misses = biometric::misses();
+        if misses == self.lock.saved_misses {
+            return;
+        }
+        match applock::set_biometric_misses(&self.backend.store, misses) {
+            Ok(()) => self.lock.saved_misses = misses,
+            Err(e) => eprintln!("Picacho: couldn't keep the fingerprint tries: {e:#}"),
+        }
+    }
+
+    /// Looks again for this device's biometrics, off the UI thread where
+    /// that waits on other processes; asks with them at once if the lock
+    /// screen is up and they're newly found.
+    pub(super) fn refresh_biometry(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if biometric::QUICK {
+            self.lock.biometry = biometric::available();
+            return;
+        }
+        self.lock.probe_turn += 1;
+        let turn = self.lock.probe_turn;
+        let probe = cx.background_spawn(async move { biometric::available() });
+        cx.spawn_in(w, async move |this, cx| {
+            let found = probe.await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                if this.lock.probe_turn != turn {
+                    return;
+                }
+                let before = this.lock.biometrics();
+                this.lock.biometry = found;
+                if before.is_none()
+                    && this.lock.biometrics().is_some()
+                    && this.lock.locked
+                    && this.in_front(w)
+                {
+                    this.lock_appeared(w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn set_hide_contents(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -572,7 +755,8 @@ impl MailApp {
         crate::ios::set_privacy_cover(self.lock.settings.enabled());
     }
 
-    /// The main window came to the front (`active`) or left it.
+    /// Picacho came to the front (`active`) or left it: its main window, or
+    /// on iOS any of its scenes.
     pub(super) fn lock_activation(&mut self, active: bool, w: &mut Window, cx: &mut Context<Self>) {
         // A phone's app switcher pictures the screen as Picacho leaves it.
         if self.mobile.on && cfg!(any(target_os = "android", target_os = "ios")) {
@@ -581,6 +765,15 @@ impl MailApp {
                 self.lock.obscured = obscured;
                 cx.notify();
             }
+        }
+        // An in-app prompt (fprintd's) gives the reader back as Picacho
+        // leaves the front; a system prompt is what took the front.
+        if !active
+            && self.lock.authenticating
+            && self.lock.prompt_kind.is_some_and(|b| !b.draws_prompt())
+        {
+            self.lock.end_prompt();
+            cx.notify();
         }
         if !self.lock.settings.enabled() || self.lock.authenticating {
             return;
@@ -600,8 +793,9 @@ impl MailApp {
         }
         self.lock.away_turn += 1;
         let turn = self.lock.away_turn;
-        // A phone has only this window. On a computer, focus may have gone
-        // to another of Picacho's windows: away only if none is in front.
+        // A phone goes by Picacho itself being in front (on an iPad, any of
+        // its scenes: `in_front`). On a computer, focus may have gone to
+        // another of Picacho's windows: away only if none is in front.
         let check = if cfg!(any(target_os = "android", target_os = "ios")) {
             Duration::ZERO
         } else {
@@ -613,7 +807,7 @@ impl MailApp {
                 let phone = cfg!(any(target_os = "android", target_os = "ios"));
                 if this.lock.away_turn != turn
                     || this.lock.locked
-                    || w.is_window_active()
+                    || this.in_front(w)
                     || (!phone && cx.active_window().is_some())
                 {
                     return;
@@ -631,7 +825,7 @@ impl MailApp {
                 cx.spawn_in(w, async move |this, cx| {
                     cx.background_executor().timer(after).await;
                     let _ = this.update_in(cx, |this, w, cx| {
-                        if this.lock.away_since == Some(since) && !w.is_window_active() {
+                        if this.lock.away_since == Some(since) && !this.in_front(w) {
                             this.lock_now(w, cx);
                         }
                     });
@@ -669,7 +863,12 @@ impl MailApp {
         self.lock.saving = true;
         self.lock.form_error = None;
         let before = self.lock.settings.clone();
-        let biometrics = self.lock.biometry.is_some();
+        // Offered from the start where the device has biometrics; the
+        // computer's sign-in (its password) only once turned on.
+        let biometry = self
+            .lock
+            .biometry
+            .filter(|b| !matches!(b, Biometry::System));
         let store = self.backend.store.clone();
         let work = cx.background_spawn(async move {
             if form != LockForm::Enable && !before.verify(&current) {
@@ -682,8 +881,8 @@ impl MailApp {
                 },
                 LockForm::Enable => LockSettings {
                     passcode: Some(PasscodeHash::new(&new_code)?),
-                    // Offered from the start where the device has them.
-                    biometrics,
+                    biometrics: biometry.is_some(),
+                    biometry: biometry.map(|b| b.id().to_owned()),
                     after: before.after,
                 },
                 LockForm::Change => LockSettings {
@@ -840,6 +1039,29 @@ impl MailApp {
                         None => t!("applock-enter-your-passcode").into(),
                     }),
             )
+            // What the fingerprint reader wants, while it is reading.
+            .when_some(
+                self.lock
+                    .prompt_status
+                    .clone()
+                    .filter(|_| self.lock.authenticating),
+                |d, status| {
+                    d.child(
+                        div()
+                            .id("lock-biometric-status")
+                            .debug_selector(|| "lock-biometric-status".into())
+                            .role(Role::Status)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(c.ts(13.))
+                            .text_color(rgb(c.text))
+                            .text_center()
+                            .child(icon_el("fingerprint", 16., c.accent))
+                            .child(status),
+                    )
+                },
+            )
             .child(
                 div()
                     .w_full()
@@ -851,7 +1073,12 @@ impl MailApp {
                     div()
                         .id("lock-error")
                         .debug_selector(|| "lock-error".into())
-                        .role(Role::Alert)
+                        // A live region: a wrong passcode is said at once,
+                        // as focus stays in the passcode field.
+                        .role(Role::Label)
+                        .aria_value(error.clone())
+                        .aria_live(Live::Assertive)
+                        .aria_atomic(true)
                         .text_size(c.ts(12.))
                         .text_color(rgb(c.danger))
                         .text_center()
@@ -915,8 +1142,8 @@ impl MailApp {
             .child(column)
     }
 
-    /// Mail in Spotlight or Windows Search: its switch, and how adding
-    /// mail is going.
+    /// Mail in Spotlight, Windows Search, the phone's search (Android) or
+    /// the desktop's search: its switch, and how adding mail is going.
     fn system_search_rows(&self, rows: Rows, cx: &Context<Self>) -> Rows {
         use crate::manage::system_search;
         let c = self.colors();
@@ -927,6 +1154,11 @@ impl MailApp {
             (
                 t!("applock-show-mail-in-windows-search"),
                 t!("applock-windows-search-caption"),
+            )
+        } else if cfg!(target_os = "android") {
+            (
+                t!("applock-show-mail-in-phone-search"),
+                t!("applock-phone-search-caption"),
             )
         } else if system_search::PUSHES {
             (
@@ -1038,18 +1270,26 @@ impl MailApp {
         }
         if on {
             if let Some(b) = lock.biometry {
+                let allowed = lock.settings.allows_biometry(b.id());
                 app_lock = app_lock.row(self.switch_setting(
                     &t!("applock-unlock-with", title = b.title()),
-                    "",
+                    match b {
+                        Biometry::System => t!("applock-system-authentication-caption"),
+                        Biometry::WindowsHello => t!("applock-windows-hello-caption"),
+                        _ => "",
+                    },
                     "app-lock-biometrics".into(),
-                    lock.settings.biometrics,
-                    Action::Lock(LockAction::SetBiometrics(!lock.settings.biometrics)),
+                    allowed,
+                    Action::Lock(LockAction::SetBiometrics(!allowed)),
                     cx,
                 ));
             } else if cfg!(any(
                 target_os = "macos",
                 target_os = "ios",
-                target_os = "android"
+                target_os = "android",
+                target_os = "linux",
+                target_os = "freebsd",
+                windows
             )) {
                 app_lock = app_lock.row(caption(t!("applock-set-up-touch-id-face-id")));
             }
@@ -1116,7 +1356,7 @@ impl MailApp {
             Action::Lock(LockAction::SetHideContents(!lock.hide_contents)),
             cx,
         ));
-        if crate::manage::system_search::AVAILABLE {
+        if crate::manage::system_search::available() {
             outside = self.system_search_rows(outside, cx);
         }
         let encrypted = lock.encrypted;

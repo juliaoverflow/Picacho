@@ -23,8 +23,11 @@ PlasmoidItem {
     property var filteredMessages: []
     property color accentColor: Kirigami.Theme.highlightColor
     property var execSource: null
-    // The snapshot file's time and size when last read: unchanged, it
-    // isn't read (nor parsed) again.
+    // The account shown: the one chosen while the snapshot still lists it,
+    // else "" (All Accounts), which its links open too.
+    property string scope: Plasmoid.configuration.accountId || ""
+    // The snapshot file's modification time (to the nanosecond) and size
+    // when last read: unchanged, it isn't read (nor parsed) again.
     property string snapshotStamp: ""
 
     preferredRepresentation: Plasmoid.formFactor === 2 || Plasmoid.formFactor === 3
@@ -86,12 +89,12 @@ PlasmoidItem {
     }
 
     function inboxUri() {
-        var acc = Plasmoid.configuration.accountId;
+        var acc = root.scope;
         return acc ? ("picacho://widget/inbox?account=" + encodeURIComponent(acc)) : "picacho://widget/inbox";
     }
 
     function composeUri() {
-        var acc = Plasmoid.configuration.accountId;
+        var acc = root.scope;
         return acc ? ("picacho://widget/compose?account=" + encodeURIComponent(acc)) : "picacho://widget/compose";
     }
 
@@ -135,8 +138,8 @@ PlasmoidItem {
                 // nothing has been shown yet: it was started every few
                 // seconds, under Flatpak always.
                 "f=" + shellQuote(snapshotPath()) + "; [ -r \"$f\" ] || f=" + shellQuote(flatpakSnapshotPath()) + "; "
-                + "if [ -r \"$f\" ]; then s=$(stat -c %Y.%s \"$f\" 2>/dev/null); echo \"$s\"; "
-                + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || cat \"$f\" 2>/dev/null; "
+                + "if [ -r \"$f\" ]; then s=$(stat -c '%y %s' \"$f\" 2>/dev/null); echo \"$s\"; "
+                + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || head -c 8388608 \"$f\" 2>/dev/null; "
                 + (root.snapshot ? "" : "else echo; picacho --widget-json 2>/dev/null; ")
                 + "fi"
             );
@@ -149,9 +152,27 @@ PlasmoidItem {
         var unreadOnly = !!Plasmoid.configuration.unreadOnly;
         accentColor = rgb24ToColor(isDarkTheme() ? (snapshot.accent_dark || 0x86cfaa) : (snapshot.accent_light || 0x246846));
 
+        var accs = snapshot.accounts || [];
+        // All Inboxes takes in the accounts the workspace on shows; a
+        // widget set to a removed account shows All Inboxes.
+        var hidden = {};
+        var known = false;
+        var shownCount = 0;
+        var only = null;
+        for (var h = 0; h < accs.length; h++) {
+            if (accs[h].shown === false) {
+                hidden[accs[h].id] = true;
+            } else {
+                shownCount++;
+                only = accs[h];
+            }
+            if (accs[h].id === accId) known = true;
+        }
+        if (!known) accId = "";
+        root.scope = accId;
+
         var count = snapshot.total_unread || 0;
         var title = word("all-inboxes", "All Inboxes");
-        var accs = snapshot.accounts || [];
         if (accId) {
             count = 0;
             title = word("inbox", "Inbox");
@@ -162,8 +183,10 @@ PlasmoidItem {
                     break;
                 }
             }
-        } else if (accs.length === 1) {
-            title = accs[0].name || accs[0].email || word("inbox", "Inbox");
+        } else if (snapshot.workspace) {
+            title = snapshot.workspace;
+        } else if (shownCount === 1) {
+            title = only.name || only.email || word("inbox", "Inbox");
         }
         if (unreadOnly) {
             title = word("title-unread", "%1 · Unread", title);
@@ -175,7 +198,7 @@ PlasmoidItem {
         var out = [];
         for (var j = 0; j < msgs.length && out.length < 25; j++) {
             var m = msgs[j];
-            if (accId && m.account_id !== accId) continue;
+            if (accId ? m.account_id !== accId : hidden[m.account_id]) continue;
             if (unreadOnly && !m.unread) continue;
             out.push(m);
         }

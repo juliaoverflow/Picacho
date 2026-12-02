@@ -11,6 +11,7 @@
 //!
 //! These helpers only talk to Gmail; Manage keeps the result
 //! (`manage/gmail.rs`).
+use super::apart::{self, Parts};
 use super::rest::{NotFound, Rest, escape};
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
@@ -21,11 +22,21 @@ pub const BASE: &str = "https://gmail.googleapis.com";
 const USER: &str = "/gmail/v1/users/me";
 /// The most requests Google suggests in one batch.
 const BATCH: usize = 50;
+/// Messages read with their text (`format=full`) in one batch: their text
+/// comes in the answer, which is held whole while it is read.
+const PARTS_BATCH: usize = 10;
+/// The largest message read whole (`raw`): its source comes base64url in
+/// JSON, and no answer is read past `rest::MOST`.
+pub const WHOLE_MOST: usize = (super::rest::MOST as usize) / 4 * 3 - 64 * 1024;
+/// How deep a message's parts may nest before it is read whole instead.
+const PARTS_DEPTH: usize = 32;
 /// The headers read for the message list.
 const LIST_HEADERS: &[&str] = &[
     "From",
     "To",
     "Cc",
+    // The sender's own copies name them (`bcc:`).
+    "Bcc",
     "Reply-To",
     "Subject",
     "Date",
@@ -452,6 +463,78 @@ impl Session {
             .unwrap_or_default())
     }
 
+    /// The text and HTML of each of `ids` that is still there, apart from
+    /// the files it carries (`format=full`, in batches): (id, parts). Text
+    /// Gmail keeps as an attachment of its own (a long one) is read from
+    /// there, up to `apart::TEXT_MOST`.
+    pub fn parts_of(&self, ids: &[String]) -> Result<Vec<(String, Parts)>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(PARTS_BATCH) {
+            let paths: Vec<String> = chunk
+                .iter()
+                .map(|id| format!("{USER}/messages/{}?format=full", escape(id)))
+                .collect();
+            for (id, (status, body)) in chunk.iter().zip(self.batch(&paths)?) {
+                match status {
+                    200 => {
+                        let v: Value = serde_json::from_slice(&body)
+                            .context("Gmail sent a message that isn't JSON")?;
+                        drop(body);
+                        let (mut parts, external) = full_parts(&v["payload"]);
+                        self.read_external(id, &mut parts, external)?;
+                        out.push((id.clone(), parts));
+                    }
+                    404 => {}
+                    _ => {
+                        let text = String::from_utf8_lossy(&body);
+                        let code = reqwest::StatusCode::from_u16(status)
+                            .unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
+                        return Err(self.rest.problem(code, &text, None));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+    /// One message's `parts_of`.
+    pub fn parts(&self, id: &str) -> Result<Parts> {
+        self.parts_of(&[id.to_owned()])?
+            .into_iter()
+            .next()
+            .map(|(_, p)| p)
+            .ok_or_else(|| anyhow::Error::new(NotFound))
+    }
+    /// Reads the text Gmail gave as attachments of their own (`external`).
+    fn read_external(
+        &self,
+        message: &str,
+        parts: &mut Parts,
+        external: Vec<External>,
+    ) -> Result<()> {
+        for text in external {
+            if text.size > apart::TEXT_MOST {
+                parts.complete = false;
+                continue;
+            }
+            let bytes = self.attachment(message, &text.id)?;
+            parts.set_text(text.html, apart::decode_text(&bytes, &text.content_type));
+        }
+        Ok(())
+    }
+    /// One file a message carries, by its attachment id (`parts_of`).
+    pub fn attachment(&self, message: &str, id: &str) -> Result<Vec<u8>> {
+        let v = self.rest.get(&format!(
+            "{USER}/messages/{}/attachments/{}",
+            escape(message),
+            escape(id)
+        ))?;
+        b64url_decode(
+            v["data"]
+                .as_str()
+                .with_context(|| t!("sync-gmail-gmail-sent-no-source"))?,
+        )
+    }
+
     /// A message's source.
     pub fn raw(&self, id: &str) -> Result<Vec<u8>> {
         let v = self
@@ -709,6 +792,104 @@ impl Session {
         self.rest.put(&format!("{USER}/settings/vacation"), &body)?;
         Ok(())
     }
+}
+
+/// Text Gmail keeps apart, as an attachment of its own: whether it is the
+/// HTML, its attachment id, size and Content-Type.
+struct External {
+    html: bool,
+    id: String,
+    size: usize,
+    content_type: String,
+}
+
+/// A message's text, HTML and files from its `payload` (`format=full`),
+/// as IMAP's are read from BODYSTRUCTURE (`read_parts_of`): the first
+/// plain text and HTML that aren't attachments are its text, and every
+/// part that isn't text is a file. Text Gmail gave only by attachment id
+/// is returned to be read (`External`).
+fn full_parts(payload: &Value) -> (Parts, Vec<External>) {
+    let mut parts = Parts {
+        complete: true,
+        ..Default::default()
+    };
+    let mut external = Vec::new();
+    let mut stack = vec![(payload, 0usize)];
+    let mut seen = 0usize;
+    while let Some((part, depth)) = stack.pop() {
+        seen += 1;
+        if depth > PARTS_DEPTH || seen > apart::FILES_MOST * 4 {
+            parts.complete = false;
+            break;
+        }
+        let mime = text(&part["mimeType"]).to_ascii_lowercase();
+        let children = part["parts"].as_array().filter(|p| !p.is_empty());
+        if mime.starts_with("multipart/") || (mime.is_empty() && children.is_some()) {
+            // In order: the stack takes the last first.
+            for child in children.into_iter().flatten().rev() {
+                stack.push((child, depth + 1));
+            }
+            continue;
+        }
+        // A note left where an attachment was removed: neither.
+        if super::mime::strip::is_removed(&mime) {
+            continue;
+        }
+        let header = |name: &str| -> String {
+            part["headers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|h| {
+                    h["name"]
+                        .as_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                })
+                .map(|h| text(&h["value"]))
+                .unwrap_or_default()
+        };
+        let filename = text(&part["filename"]);
+        let attachment = header("Content-Disposition")
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("attachment");
+        let body = &part["body"];
+        let id = text(&body["attachmentId"]);
+        let size = body["size"].as_u64().unwrap_or_default() as usize;
+        let is_text = filename.trim().is_empty() && !attachment && mime.starts_with("text/");
+        let wanted = match mime.as_str() {
+            "text/plain" if is_text && parts.text.is_none() => Some(false),
+            "text/html" if is_text && parts.html.is_none() => Some(true),
+            _ => None,
+        };
+        if let Some(html) = wanted {
+            let mut content_type = header("Content-Type");
+            if content_type.is_empty() {
+                content_type = mime.clone();
+            }
+            match body["data"].as_str() {
+                Some(data) => match b64url_decode(data) {
+                    Ok(bytes) => parts.set_text(html, apart::decode_text(&bytes, &content_type)),
+                    Err(_) => parts.complete = false,
+                },
+                None if !id.is_empty() && !external.iter().any(|e: &External| e.html == html) => {
+                    external.push(External {
+                        html,
+                        id,
+                        size,
+                        content_type,
+                    })
+                }
+                // Empty.
+                None => parts.set_text(html, String::new()),
+            }
+        } else if !is_text {
+            // A part Gmail gave whole in the answer has no attachment id to
+            // download it by: `add_file` leaves the message incomplete.
+            parts.add_file(&id, &filename, &mime, size);
+        }
+    }
+    (parts, external)
 }
 
 /// The parts of a batch's answer (`multipart/mixed` of `application/http`

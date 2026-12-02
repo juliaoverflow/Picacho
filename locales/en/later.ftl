@@ -47,6 +47,28 @@ later-search-gmail = Search Gmail · ↩
 
 later-search-the-server = Search the Server · ↩
 
+later-show-all-mail = Show All Mail
+
+later-searches-on-the-server-look-in-an-accounts-folders = Searches kept on the server look in one account's folders: open one of them, or the account's All Mail, first.
+
+# $name: the search's name on the server; $mailbox_label: the folder
+later-running-a-search-kept-on-the-server = Running “{ $name }” in { $mailbox_label } on the server…
+
+# $name: the search's name on the server
+later-a-search-kept-on-the-server-found-nothing = “{ $name }” on the server finds nothing here
+
+# $name: the search's name on the server; $newest: how many are shown; $total: how many it found
+later-the-newest-a-search-kept-on-the-server-found = { $count ->
+        [one] The newest { $newest } of { $total } message “{ $name }” on the server finds
+       *[other] The newest { $newest } of { $total } messages “{ $name }” on the server finds
+    }
+
+# $name: the search's name on the server; $shown: how many it found
+later-what-a-search-kept-on-the-server-found = { $count ->
+        [one] { $shown } message “{ $name }” on the server finds
+       *[other] { $shown } messages “{ $name }” on the server finds
+    }
+
 later-dont-send = Don't Send
 
 later-send-receipt = Send Receipt

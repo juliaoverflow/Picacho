@@ -7,11 +7,13 @@
 //! understanding dates and times typed where Picacho asks when ("tmrw at 6",
 //! see `when`), confirming tracking numbers found in mail (see `parcel`),
 //! suggesting replies to received mail in its own language (see
-//! `replies`), and sorting the inbox into its categories (see
-//! `categories`).
+//! `replies`), sorting the inbox into its categories (see
+//! `categories`), and summarizing mail where the system has no model of
+//! its own (`SUMMARIES`, see `manage::summarize`).
 pub mod categories;
 #[cfg(target_os = "macos")]
 mod coreml;
+mod gguf;
 /// Picacho's own translation models (OPUS-MT), for translating mail
 /// (`manage::translate`). Kept apart from the other models: Local AI's
 /// switch leaves them, Translation's deletes them.
@@ -21,6 +23,10 @@ pub mod otp;
 pub mod parcel;
 pub mod replies;
 pub mod runtime;
+/// Qwen3, run by Picacho, for summaries where the system has no model of
+/// its own (`manage::summarize`; the `qwen3` feature).
+#[cfg(feature = "qwen3")]
+pub mod summarize;
 pub mod when;
 
 use crate::manage::store::Store;
@@ -48,12 +54,14 @@ pub const CATEGORIES_PREFERENCE: &str = "local_ai_categories";
 /// category (JSON, `categories::Learned`).
 pub const CATEGORIES_LEARNED_PREFERENCE: &str = "local_ai_categories_learned";
 
-/// Where the models are published: Picacho's model repositories on Hugging
-/// Face (in the pinaltech "Picacho Models" collection), one per model. Each
-/// file is checked against the size and SHA-256 below, so a changed file is
-/// never installed. `PICACHO_MODELS_URL` points elsewhere (a mirror holding
-/// every model's files, or a local server while developing).
-const MODELS_URL: &str = "https://huggingface.co/pinaltech";
+/// Where the models are published: Hugging Face. Picacho's own are its
+/// repositories in the pinaltech "Picacho Models" collection, one per model;
+/// a model published by others (Qwen3) is downloaded from the repository
+/// its maker's quantizer publishes, at a fixed commit. Each file is checked
+/// against the size and SHA-256 below, so a changed file is never installed.
+/// `PICACHO_MODELS_URL` points elsewhere (a mirror holding every model's
+/// files, or a local server while developing).
+const MODELS_URL: &str = "https://huggingface.co";
 
 /// How a model is run.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,6 +75,10 @@ pub enum Kind {
     /// Translates text (OPUS-MT, `marian`), with candle everywhere.
     #[cfg_attr(not(feature = "envoy"), allow(dead_code))]
     Translator,
+    /// Writes text: a language model (GGUF), for summaries. Hundreds of
+    /// megabytes or more, so downloaded straight to disk, never held in
+    /// memory.
+    Generator,
 }
 
 /// A downloadable model: its file there and here, and what it must be.
@@ -76,8 +88,11 @@ pub struct Model {
     pub label: &'static str,
     /// The features that need it, as Settings names them.
     pub features: &'static [&'static str],
-    /// Its repository in the collection, and how it runs.
+    /// Its repository on Hugging Face (`owner/name`), and how it runs.
     repo: &'static str,
+    /// The revision downloaded: `main` for Picacho's own repositories, a
+    /// commit for someone else's, so a later change there can't be asked for.
+    revision: &'static str,
     pub kind: Kind,
     /// The published file.
     pub(crate) file: &'static str,
@@ -109,7 +124,8 @@ const OTP_COREML: Model = Model {
     id: "otp",
     label: "Sign-in code model",
     features: &["Hide sign-in codes"],
-    repo: "veil-otp",
+    repo: "pinaltech/veil-otp",
+    revision: "main",
     kind: Kind::Scorer,
     file: "otp-v1.mlmodel",
     local: false,
@@ -124,7 +140,8 @@ const OTP_NATIVE: Model = Model {
     id: "otp",
     label: "Sign-in code model",
     features: &["Hide sign-in codes"],
-    repo: "veil-otp",
+    repo: "pinaltech/veil-otp",
+    revision: "main",
     kind: Kind::Scorer,
     file: "otp-v1.bin",
     local: false,
@@ -141,7 +158,8 @@ pub const WHEN: Model = Model {
     id: "tbs",
     label: "Date and time model",
     features: &["Understand typed dates"],
-    repo: "epoch-tbs",
+    repo: "pinaltech/epoch-tbs",
+    revision: "main",
     kind: Kind::Tagger,
     file: "tbs-v1.bin",
     local: false,
@@ -166,7 +184,8 @@ const PARCEL_COREML: Model = Model {
     id: "parcel",
     label: "Tracking number model",
     features: &["Find tracking numbers"],
-    repo: "vast-parcel",
+    repo: "pinaltech/vast-parcel",
+    revision: "main",
     kind: Kind::Scorer,
     file: "parcel-v1.mlmodel",
     local: false,
@@ -181,7 +200,8 @@ const PARCEL_NATIVE: Model = Model {
     id: "parcel",
     label: "Tracking number model",
     features: &["Find tracking numbers"],
-    repo: "vast-parcel",
+    repo: "pinaltech/vast-parcel",
+    revision: "main",
     kind: Kind::Scorer,
     file: "parcel-v1.bin",
     local: false,
@@ -199,7 +219,8 @@ pub const REPLIES: Model = Model {
     id: "replies",
     label: "Reply suggestion model",
     features: &["Suggest replies"],
-    repo: "echo-replies",
+    repo: "pinaltech/echo-replies",
+    revision: "main",
     kind: Kind::Tagger,
     file: "replies-v1.bin",
     local: false,
@@ -217,7 +238,8 @@ pub const CATEGORIES: Model = Model {
     id: "categories",
     label: "Inbox category model",
     features: &["Sort the inbox"],
-    repo: "sift-categories",
+    repo: "pinaltech/sift-categories",
+    revision: "main",
     kind: Kind::Tagger,
     file: "categories-v1.bin",
     local: false,
@@ -228,8 +250,56 @@ pub const CATEGORIES: Model = Model {
     threshold: 0.,
 };
 
+/// The summary model (`manage::summarize`), where the system has none of
+/// its own: Alibaba's Qwen3 as published (Apache 2.0), thinking turned off
+/// in each prompt, in 4 bits (Q4_K_M; Qwen publishes only Q8_0 itself):
+/// Qwen3 0.6B on phones (about 400 MB), Qwen3 1.7B on computers (about
+/// 1.1 GB), as measured in `spikes/summarize-qwen3`. Both are kept in
+/// downloaded from `unsloth/Qwen3-0.6B-GGUF` and `unsloth/Qwen3-1.7B-GGUF`
+/// at the commits below (Apache 2.0, as Qwen3 is).
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub const SUMMARIES: Model = SUMMARIES_SMALL;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub const SUMMARIES: Model = SUMMARIES_LARGE;
+
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub(crate) const SUMMARIES_SMALL: Model = Model {
+    id: "summaries",
+    label: "Summary model",
+    features: &["Summaries"],
+    repo: "unsloth/Qwen3-0.6B-GGUF",
+    revision: "50968a4468ef4233ed78cd7c3de230dd1d61a56b",
+    kind: Kind::Generator,
+    file: "Qwen3-0.6B-Q4_K_M.gguf",
+    local: false,
+    installed: "Qwen3-0.6B-Q4_K_M.gguf",
+    sha256: "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+    size: 396_705_472,
+    dim: 0,
+    threshold: 0.,
+};
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub(crate) const SUMMARIES_LARGE: Model = Model {
+    id: "summaries",
+    label: "Summary model",
+    features: &["Summaries"],
+    repo: "unsloth/Qwen3-1.7B-GGUF",
+    revision: "d7f544eead698dbd1f15126ef60b45a1e1933222",
+    kind: Kind::Generator,
+    file: "Qwen3-1.7B-Q4_K_M.gguf",
+    local: false,
+    installed: "Qwen3-1.7B-Q4_K_M.gguf",
+    sha256: "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+    size: 1_107_409_472,
+    dim: 0,
+    threshold: 0.,
+};
+
+/// The architecture the summary model's metadata must name.
+const SUMMARIES_ARCHITECTURE: &str = "qwen3";
+
 /// Every model Local AI can download.
-pub const MODELS: [&Model; 5] = [&OTP, &WHEN, &PARCEL, &REPLIES, &CATEGORIES];
+pub const MODELS: [&Model; 6] = [&OTP, &WHEN, &PARCEL, &REPLIES, &CATEGORIES, &SUMMARIES];
 
 /// The model with this id.
 pub fn model(id: &str) -> Option<&'static Model> {
@@ -278,11 +348,12 @@ pub fn when_enabled(store: &Store) -> bool {
 }
 
 /// Where an unpublished model is installed from: `PICACHO_LOCAL_MODELS`
-/// (a directory holding its files), or else its training directory in the
+/// (a directory holding its files; Settings → Developer → Config, or the
+/// environment, `sync::app_config`), or else its training directory in the
 /// source Picacho was built from (`models/<id>`, where `train.py` writes
 /// them).
 pub fn local_dir(model: &Model) -> PathBuf {
-    match std::env::var_os("PICACHO_LOCAL_MODELS") {
+    match crate::sync::app_config::get("PICACHO_LOCAL_MODELS") {
         Some(dir) => PathBuf::from(dir),
         // Translation models are packed into models/translation/out
         // (models/translation/tool).
@@ -306,6 +377,11 @@ impl Model {
         models_dir(store).join(self.installed)
     }
 
+    /// The published file's SHA-256 digest (hex): which file it is.
+    pub fn sha256(&self) -> &'static str {
+        self.sha256
+    }
+
     /// Whether the model is on this computer.
     pub fn is_installed(&self, store: &Store) -> bool {
         self.path(store).exists()
@@ -315,12 +391,23 @@ impl Model {
     /// keeps it (compiled for Core ML on macOS). `received` counts the bytes
     /// downloaded so far. Blocks; run off the main thread.
     pub fn install(&self, store: &Store, received: &AtomicU64) -> Result<()> {
+        lock(&INSTALLING).push(self.file);
         let installed = self.install_now(store, received);
+        let mut installing = lock(&INSTALLING);
+        if let Some(i) = installing.iter().position(|f| *f == self.file) {
+            installing.swap_remove(i);
+        }
+        drop(installing);
         changed_on_disk();
         installed
     }
     fn install_now(&self, store: &Store, received: &AtomicU64) -> Result<()> {
-        let bytes = match std::env::var("PICACHO_MODELS_URL") {
+        if self.kind == Kind::Generator {
+            return self.install_to_disk(store, received);
+        }
+        // Another server for every model (Settings → Developer → Config, or
+        // the environment): what it sends is checked as the published file.
+        let bytes = match crate::sync::app_config::get("PICACHO_MODELS_URL").ok_or(()) {
             Ok(base) => {
                 let url = format!("{}/{}", base.trim_end_matches('/'), self.file);
                 crate::sync::models::download(&url, self.size, received)?
@@ -356,12 +443,82 @@ impl Model {
             Kind::Scorer => self.load(store).map(drop),
             Kind::Tagger => self.load_tagger(store).map(drop),
             Kind::Translator => self.check_translator(&self.path(store)),
+            Kind::Generator => self.check_generator(&self.path(store)),
         };
         if loaded.is_err() {
             let path = self.path(store);
             let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
         }
         loaded
+    }
+
+    /// `install_now` for a model too large to hold in memory: written to a
+    /// `.partial` file as it arrives (or is copied from `local_dir`), hashed
+    /// on the way, and kept only once it is exactly the published file and
+    /// its header reads.
+    fn install_to_disk(&self, store: &Store, received: &AtomicU64) -> Result<()> {
+        let target = self.path(store);
+        std::fs::create_dir_all(target.parent().unwrap_or(&models_dir(store)))?;
+        let partial = target.with_file_name(format!("{}.partial", self.file));
+        let installed = (|| {
+            let local = local_dir(self).join(self.file);
+            let (size, digest) = match crate::sync::app_config::get("PICACHO_MODELS_URL") {
+                Some(base) => {
+                    let url = format!("{}/{}", base.trim_end_matches('/'), self.file);
+                    crate::sync::models::download_to(&url, self.size, &partial, received)?
+                }
+                // Unpublished, or already in this checkout at the published
+                // size: copied (and checked like a download).
+                None if self.local
+                    || std::fs::metadata(&local).is_ok_and(|m| m.len() == self.size) =>
+                {
+                    let from = std::fs::File::open(&local).with_context(|| {
+                        t!(
+                            "manage-local-ai-runtime-couldnt-read",
+                            path = local.display()
+                        )
+                    })?;
+                    let mut to = std::io::BufWriter::new(std::fs::File::create(&partial)?);
+                    let copied = crate::sync::models::stream(from, &mut to, self.size, received)?;
+                    to.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+                    copied
+                }
+                None => {
+                    crate::sync::models::download_to(&self.url(), self.size, &partial, received)?
+                }
+            };
+            ensure!(
+                size == self.size && hex(&digest) == self.sha256,
+                t!("manage-local-ai-the-downloaded-model-isnt-the-published")
+            );
+            self.check_generator(&partial)?;
+            std::fs::rename(&partial, &target)?;
+            Ok(())
+        })();
+        if installed.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        installed
+    }
+
+    /// Whether the language model at `path` is one Picacho runs: a GGUF
+    /// file of the expected architecture. Only its header is read.
+    fn check_generator(&self, path: &std::path::Path) -> Result<()> {
+        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+        let architecture = gguf::architecture(&mut file).with_context(|| {
+            t!(
+                "manage-local-ai-the-model-wont-load",
+                model = self.label.to_lowercase()
+            )
+        })?;
+        ensure!(
+            architecture == SUMMARIES_ARCHITECTURE,
+            t!(
+                "manage-local-ai-the-model-wont-load",
+                model = self.label.to_lowercase()
+            )
+        );
+        Ok(())
     }
 
     /// The published file from `local_dir`, if it's there and the same
@@ -400,7 +557,10 @@ impl Model {
 
     /// Where the model is published.
     fn url(&self) -> String {
-        format!("{MODELS_URL}/{}/resolve/main/{}", self.repo, self.file)
+        format!(
+            "{MODELS_URL}/{}/resolve/{}/{}",
+            self.repo, self.revision, self.file
+        )
     }
 
     #[cfg(target_os = "macos")]
@@ -417,6 +577,11 @@ impl Model {
                 std::fs::rename(downloaded, target)?;
                 Ok(())
             }
+            Kind::Generator => {
+                self.check_generator(downloaded)?;
+                std::fs::rename(downloaded, target)?;
+                Ok(())
+            }
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -425,6 +590,7 @@ impl Model {
             Kind::Scorer => drop(runtime::NativeModel::load(downloaded)?),
             Kind::Tagger => drop(runtime::NativeTagger::load(downloaded)?),
             Kind::Translator => self.check_translator(downloaded)?,
+            Kind::Generator => self.check_generator(downloaded)?,
         }
         std::fs::rename(downloaded, target)?;
         Ok(())
@@ -494,6 +660,10 @@ impl Model {
         if self.kind == Kind::Translator {
             marian::unload(self.id);
         }
+        #[cfg(feature = "qwen3")]
+        if self.kind == Kind::Generator {
+            summarize::unload();
+        }
         let path = self.path(store);
         if path.is_dir() {
             std::fs::remove_dir_all(&path)
@@ -544,8 +714,16 @@ pub fn remove_stale(store: &Store) -> Result<()> {
         return Ok(());
     };
     let current: Vec<&str> = MODELS.iter().map(|m| m.installed).collect();
+    // Downloads still under way (the summary model's takes minutes).
+    let partials: Vec<String> = lock(&INSTALLING)
+        .iter()
+        .map(|f| format!("{f}.partial"))
+        .collect();
     for entry in entries.flatten() {
         let name = entry.file_name();
+        if partials.iter().any(|p| name.to_str() == Some(p)) {
+            continue;
+        }
         // Translation's models are kept apart (`TRANSLATION_DIR`).
         if current.iter().any(|c| name.to_str() == Some(c)) || name == TRANSLATION_DIR {
             continue;
@@ -616,6 +794,14 @@ pub fn remove_translation_models(store: &Store) -> Result<()> {
 /// The space the translation models take, in bytes.
 pub fn translation_size(store: &Store) -> u64 {
     size_of(&translation_dir(store))
+}
+
+/// The files of the models being installed now, whose `.partial`
+/// downloads `remove_stale` leaves.
+static INSTALLING: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Raised whenever Picacho installs or deletes models (`on_disk`).
@@ -761,7 +947,6 @@ pub(crate) fn test_model(file: &str) -> PathBuf {
     cached
 }
 
-#[cfg(test)]
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -769,6 +954,51 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every model is downloaded from a repository that exists: Picacho's
+    /// own at `main`, someone else's (Qwen3's quantizer) at a fixed commit,
+    /// so what is asked for can't change under the digest. The summary
+    /// model asked for `pinaltech/qwen3-gguf`, never published, and every
+    /// download answered 401.
+    #[test]
+    fn models_come_from_their_repositories() {
+        let all = [
+            OTP_NATIVE,
+            OTP_COREML,
+            WHEN,
+            PARCEL_NATIVE,
+            PARCEL_COREML,
+            REPLIES,
+            CATEGORIES,
+            SUMMARIES_SMALL,
+            SUMMARIES_LARGE,
+        ];
+        for model in &all {
+            let (owner, name) = model.repo.split_once('/').expect("owner/name");
+            assert!(!owner.is_empty() && !name.is_empty() && !name.contains('/'));
+            let commit =
+                model.revision.len() == 40 && model.revision.bytes().all(|b| b.is_ascii_hexdigit());
+            if owner == "pinaltech" {
+                assert_eq!(model.revision, "main", "{}", model.id);
+            } else {
+                assert!(commit, "{} is pinned to a commit", model.id);
+            }
+            assert_eq!(
+                model.url(),
+                format!(
+                    "https://huggingface.co/{}/resolve/{}/{}",
+                    model.repo, model.revision, model.file
+                )
+            );
+        }
+        assert_eq!(
+            SUMMARIES_LARGE.url(),
+            "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/\
+             d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf"
+        );
+        assert!(!all.iter().any(|m| m.repo.contains("qwen3-gguf")));
+        assert!(super::marian::REPO.starts_with("pinaltech/"));
+    }
 
     #[test]
     fn the_published_models_are_the_ones_the_app_expects() {
@@ -811,6 +1041,58 @@ mod tests {
         assert!(parser.parse("übermorgen um 18 uhr", &now).is_some());
         assert!(parser.parse("hello there", &now).is_none());
         WHEN.remove(&store)?;
+        drop(store);
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    }
+
+    /// A GGUF header naming `architecture`, and nothing else.
+    fn gguf_header(architecture: &str) -> Vec<u8> {
+        let mut out = b"GGUF".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        out.extend(1u64.to_le_bytes());
+        let key = b"general.architecture";
+        out.extend((key.len() as u64).to_le_bytes());
+        out.extend(key);
+        out.extend(8u32.to_le_bytes());
+        out.extend((architecture.len() as u64).to_le_bytes());
+        out.extend(architecture.as_bytes());
+        out
+    }
+
+    #[test]
+    fn only_a_qwen3_gguf_counts_as_the_summary_model() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("model.gguf");
+        std::fs::write(&file, gguf_header("qwen3"))?;
+        SUMMARIES.check_generator(&file)?;
+        std::fs::write(&file, gguf_header("llama"))?;
+        assert!(SUMMARIES.check_generator(&file).is_err());
+        std::fs::write(&file, b"<html>Not found</html>")?;
+        assert!(SUMMARIES.check_generator(&file).is_err());
+        assert!(SUMMARIES.check_generator(&dir.join("missing")).is_err());
+        std::fs::remove_dir_all(dir)?;
+        // Both sizes have the same id, so settings and plans name either.
+        assert_eq!(SUMMARIES_SMALL.id, SUMMARIES_LARGE.id);
+        assert_eq!(model("summaries").map(|m| m.file), Some(SUMMARIES.file));
+        Ok(())
+    }
+
+    #[test]
+    fn a_download_under_way_isnt_stale() -> Result<()> {
+        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(&p)?;
+        std::fs::create_dir_all(models_dir(&store))?;
+        let partial = models_dir(&store).join(format!("{}.partial", SUMMARIES.file));
+        std::fs::write(&partial, b"half")?;
+        lock(&INSTALLING).push(SUMMARIES.file);
+        let kept = remove_stale(&store).map(|()| partial.exists());
+        lock(&INSTALLING).retain(|f| *f != SUMMARIES.file);
+        assert!(kept?);
+        remove_stale(&store)?;
+        assert!(!partial.exists());
         drop(store);
         std::fs::remove_dir_all(p)?;
         Ok(())

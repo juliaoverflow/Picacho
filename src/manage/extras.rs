@@ -9,6 +9,38 @@ use crate::sync::sieve;
 const THREAD_DAYS: u32 = 90;
 /// The server-wide annotations shown in Settings (RFC 5464).
 const SERVER_NOTES: [&str; 2] = ["/shared/comment", "/shared/admin"];
+/// The most messages a server's order places: past them, the rest of a
+/// huge mailbox is ordered here (its UIDs alone would take megabytes).
+const MOST_ORDERED: usize = 200_000;
+
+/// A search kept on the server under a name (FILTERS, RFC 5466).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptSearch {
+    /// Its name on the server.
+    pub name: String,
+    /// Its IMAP search criteria, as kept.
+    pub criteria: String,
+    /// What it's for, where whoever kept it said.
+    pub description: Option<String>,
+    /// Kept for everyone on the server (usually by its administrators):
+    /// run like the person's own, but not theirs to remove.
+    pub shared: bool,
+}
+
+/// A mailbox's messages in the order the server sorts them
+/// (`Backend::server_order`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailboxOrder {
+    /// The ids of the mailbox's messages in this generation start with
+    /// this (`account:mailbox:validity:`).
+    pub prefix: String,
+    /// The mailbox on the server.
+    pub remote: String,
+    /// Its messages' UIDs, in order.
+    pub uids: Vec<u32>,
+    /// Whether every message was placed (see `MOST_ORDERED`).
+    pub complete: bool,
+}
 
 /// What the server says about itself (METADATA's server annotations), and
 /// what it offers that Settings and the reader show.
@@ -137,6 +169,10 @@ impl Backend {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
             self.send_proton(a, &a.email, &to_all, &raw)?;
+        } else if a.zero_access() {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            self.send_za(a, &a.email, &to_all, &raw, None)?;
         } else if a.provider == Provider::Jmap {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
@@ -480,6 +516,7 @@ impl Backend {
             user: a.login().to_owned(),
             oauth: a.oauth,
             kerberos: a.kerberos,
+            client_certificate: (!a.client_certificate.is_empty()).then(|| a.id.clone()),
         }
     }
     /// Whether the account's provider might have a filter server. Gmail,
@@ -496,7 +533,9 @@ impl Backend {
                     Service::ICloud | Service::ProtonBridge | Service::Zoho
                 )
     }
-    /// The account's server-side filters and vacation reply.
+    /// The account's server-side filters and vacation reply. Changes made
+    /// offline go to the server first; offline, filters saved then that
+    /// haven't reached it are shown as they will be.
     pub fn filters(&self, a: &Account) -> Result<sieve::State> {
         ensure!(
             Self::may_filter(a),
@@ -504,6 +543,21 @@ impl Backend {
         );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        let result = self.online(a, |_| self.filters_now(a), || self.filters_now(a));
+        match result {
+            Ok(state) => {
+                self.note_filters_meta(a, &state);
+                Ok(state)
+            }
+            Err(e) if crate::sync::retry::later(&e) => match self.waiting_filters(a) {
+                Some(filters) => Ok(self.queued_filters_state(a, filters)),
+                None => Err(e),
+            },
+            Err(e) => Err(e),
+        }
+    }
+    /// `filters`, asked of the server. Callers hold the lock.
+    fn filters_now(&self, a: &Account) -> Result<sieve::State> {
         if a.provider == Provider::Jmap {
             return self.filters_jmap(a);
         }
@@ -522,13 +576,42 @@ impl Backend {
     }
     /// Saves the account's server-side filters and vacation reply. The
     /// vacation reply answers mail to the account's own addresses.
+    /// Offline, they are saved with the next connection (`State::queued`).
     pub fn save_filters(&self, a: &Account, filters: &sieve::Filters) -> Result<sieve::State> {
         ensure!(
             Self::may_filter(a),
             t!("manage-extras-this-mail-service-doesnt-offer-server")
         );
+        // Gmail's filters and Microsoft's inbox rules aren't Sieve.
+        ensure!(
+            filters.raw.is_none() || a.imap() || a.provider == Provider::Jmap,
+            t!("manage-extras-this-server-runs-no-sieve-scripts")
+        );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        let result = self.online(
+            a,
+            |_| self.save_filters_now(a, filters),
+            || self.save_filters_now(a, filters),
+        );
+        match result {
+            Ok(state) => {
+                self.note_filters_meta(a, &state);
+                Ok(state)
+            }
+            Err(e) if crate::sync::retry::later(&e) => {
+                self.queue_filters(a, filters)?;
+                Ok(self.queued_filters_state(a, filters.clone()))
+            }
+            Err(e) => Err(e),
+        }
+    }
+    /// `save_filters`, on the server. Callers hold the lock.
+    pub(super) fn save_filters_now(
+        &self,
+        a: &Account,
+        filters: &sieve::Filters,
+    ) -> Result<sieve::State> {
         let addresses = Self::filter_addresses(a);
         if a.provider == Provider::Jmap {
             return self.save_filters_jmap(a, filters, &addresses);
@@ -601,6 +684,8 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
             let ext = c.extensions()?;
+            // Notes on messages go in annotations from now on, or not.
+            self.note_annotate(a, ext.annotate);
             let mut notes = ServerNotes {
                 folder_notes: ext.metadata,
                 message_notes: ext.annotate,
@@ -737,11 +822,51 @@ impl Backend {
             crate::sync::transport::set_filter(&mut c.session, name, criteria.as_deref().zip(text))
         })
     }
-    /// The UIDs a search kept on the server finds in `mailbox`. Not asked
-    /// for yet: a saved search is run as its query, which the server's
-    /// copy is made from.
-    #[allow(dead_code)]
-    pub fn run_server_search(&self, a: &Account, mailbox: &str, name: &str) -> Result<Vec<u32>> {
+    /// The searches kept on the account's server (FILTERS, RFC 5466), by
+    /// name: kept here, by other mail apps, or by the server's own tools.
+    pub fn kept_searches(&self, a: &Account) -> Result<Vec<KeptSearch>> {
+        ensure!(a.imap(), t!("manage-extras-this-server-cant-keep-searches"));
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            let ext = c.extensions()?;
+            ensure!(
+                ext.filters && ext.metadata_server,
+                t!("manage-extras-this-server-cant-keep-searches")
+            );
+            Ok(crate::sync::transport::named_filters(&mut c.session)?
+                .into_iter()
+                .map(|f| KeptSearch {
+                    name: f.name,
+                    criteria: f.criteria,
+                    description: f.description,
+                    shared: f.shared,
+                })
+                .collect())
+        })
+    }
+    /// What a search kept on the server finds in `mailbox` (SEARCH's
+    /// FILTER key, RFC 5466 §3.2), the newest `limit` of it: the server
+    /// runs the search as it was kept, whoever kept it. All Mail and
+    /// Starred look in the account's folders as a server search does
+    /// (Starred only at flagged mail). Matches not listed yet are fetched
+    /// (headers only) and kept like other mail.
+    pub fn run_server_search(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        name: &str,
+        limit: usize,
+    ) -> Result<ServerResults> {
+        ensure!(a.imap(), t!("manage-extras-this-server-cant-keep-searches"));
+        ensure!(
+            mailbox.folder() != Folder::Drafts,
+            t!("manage-remote-search-drafts-are-searched-on-this-computer")
+        );
+        let mut criteria = crate::sync::transport::filter_criteria(name)?;
+        if mailbox.folder() == Folder::Starred {
+            criteria.push_str(" FLAGGED");
+        }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
@@ -749,40 +874,23 @@ impl Backend {
                 c.extensions()?.filters,
                 t!("manage-extras-this-server-cant-keep-searches")
             );
-            c.select(mailbox)?;
-            crate::sync::transport::search_filter(&mut c.session, name)
-        })
-    }
-    /// A message's note (ANNOTATE's `/comment`, RFC 5257), the person's own
-    /// (or the shared one). Asked in its mailbox, whose UIDVALIDITY must
-    /// still be the one its UID came with.
-    pub fn message_note(&self, a: &Account, m: &Mail) -> Result<Option<String>> {
-        let lock = self.account_lock(&a.id);
-        let _operation = lock.lock().unwrap();
-        self.with_imap(a, |c| {
-            ensure!(
-                c.extensions()?.annotate,
-                t!("manage-extras-this-server-keeps-no-message-notes")
-            );
-            c.select_for(m)?;
-            Ok(
-                crate::sync::transport::fetch_annotations(&mut c.session, m.uid, &["/comment"])?
-                    .into_iter()
-                    .find_map(|a| a.private.or(a.shared)),
-            )
-        })
-    }
-    /// Sets (or removes) a message's note, as `message_note` finds it.
-    pub fn set_message_note(&self, a: &Account, m: &Mail, note: Option<&str>) -> Result<bool> {
-        let lock = self.account_lock(&a.id);
-        let _operation = lock.lock().unwrap();
-        self.with_imap(a, |c| {
-            ensure!(
-                c.extensions()?.annotate,
-                t!("manage-extras-this-server-keeps-no-message-notes")
-            );
-            c.select_for(m)?;
-            crate::sync::transport::store_annotation(&mut c.session, m.uid, "/comment", note)
+            let names = c.names(false)?.to_vec();
+            let remotes = super::remote_search::search_targets(&names, a, mailbox, true, &[])?;
+            let mut out = self.search_remotes(c, a, mailbox, remotes, &criteria, limit)?;
+            out.mails.sort_by(Mail::newest_first);
+            // The same message in two folders (a copy in Archive) once.
+            let mut seen = std::collections::HashSet::new();
+            let before = out.mails.len();
+            out.mails.retain(|m| {
+                seen.insert(if m.message_id.is_empty() {
+                    m.id.clone()
+                } else {
+                    m.message_id.clone()
+                })
+            });
+            out.total = out.total.saturating_sub(before - out.mails.len());
+            out.mails.truncate(limit);
+            Ok(out)
         })
     }
     /// A part named by an authorized IMAP URL, decoded by the server
@@ -800,24 +908,54 @@ impl Backend {
             crate::sync::transport::urlfetch_binary(&mut c.session, url)
         })
     }
-    /// A mailbox's messages ordered by who sent them, as the names are
-    /// shown (SORT with DISPLAYFROM, RFC 5957, where the server has it).
-    /// Not asked for yet: the message list has no order but by date.
-    #[allow(dead_code)]
-    pub fn sorted_by_sender(&self, a: &Account, mailbox: &str, reverse: bool) -> Result<Vec<u32>> {
+    /// A mailbox's messages in the server's order `by` (SORT, RFC 5256):
+    /// by sender or recipient the names shown (DISPLAYFROM and DISPLAYTO,
+    /// RFC 5957), by subject without "Re:", by size; `descending` from Z
+    /// to A or largest first. The server knows every message the mailbox
+    /// has, listed here or not, and orders names as other mail apps on the
+    /// account do. `None` where the server can't sort so: by a name, a
+    /// server without SORT=DISPLAY would sort by the address instead.
+    pub fn server_order(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        by: SortBy,
+        descending: bool,
+    ) -> Result<Option<MailboxOrder>> {
+        if !a.imap() || mailbox.folder().is_virtual() {
+            return Ok(None);
+        }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
             let ext = c.extensions()?;
-            ensure!(ext.sort, t!("manage-extras-this-server-cant-sort"));
-            c.select(mailbox)?;
-            crate::sync::transport::sorted_by_name(
+            if !ext.sort || (by.needs_display() && !ext.sort_display) {
+                return Ok(None);
+            }
+            let remote = remote_name(c.names(false)?, a, mailbox)?;
+            let selected = c.select(&remote)?;
+            let prefix = format!("{}:{remote}:{}:", a.id, selected.validity);
+            if selected.exists == 0 {
+                return Ok(Some(MailboxOrder {
+                    prefix,
+                    remote,
+                    uids: Vec::new(),
+                    complete: true,
+                }));
+            }
+            let (uids, complete) = crate::sync::transport::sorted_by(
                 &mut c.session,
-                true,
-                ext.sort_display,
-                reverse,
+                by,
+                descending,
                 "ALL",
-            )
+                MOST_ORDERED,
+            )?;
+            Ok(Some(MailboxOrder {
+                prefix,
+                remote,
+                uids,
+                complete,
+            }))
         })
     }
     /// Signs the account's open connection in again with `password`
@@ -964,71 +1102,6 @@ impl Backend {
                 c.append_heard(&wire, &m.data, &[])?;
             }
             Ok(relayed.len())
-        })
-    }
-}
-
-/// Mailbox access lists (ACL, RFC 4314). Backend-only until the UI calls
-/// them: nothing in the app offers sharing a mailbox yet.
-#[allow(dead_code)]
-impl Backend {
-    /// Who may do what in one of the account's server mailboxes (ACL's
-    /// GETACL, RFC 4314): identifiers with their rights' letters.
-    pub fn mailbox_acl(&self, a: &Account, mailbox: &str) -> Result<Vec<(String, String)>> {
-        self.with_acl(a, mailbox, |c, wire| {
-            crate::sync::transport::get_acl(&mut c.session, wire)
-        })
-    }
-    /// Sets (`Some`, letters or `+`/`-` changes) or removes (`None`) an
-    /// identifier's rights in a mailbox (SETACL, DELETEACL). The rights
-    /// themselves need `a` there (RFC 4314 §4).
-    pub fn set_mailbox_acl(
-        &self,
-        a: &Account,
-        mailbox: &str,
-        identifier: &str,
-        rights: Option<&str>,
-    ) -> Result<()> {
-        self.with_acl(a, mailbox, |c, wire| match rights {
-            Some(rights) => {
-                crate::sync::transport::set_acl(&mut c.session, wire, identifier, rights)
-            }
-            None => crate::sync::transport::delete_acl(&mut c.session, wire, identifier),
-        })
-    }
-    /// What `identifier` can be given in a mailbox (LISTRIGHTS): what it
-    /// always has, and the groups of rights that can be granted.
-    pub fn mailbox_listrights(
-        &self,
-        a: &Account,
-        mailbox: &str,
-        identifier: &str,
-    ) -> Result<Option<(String, Vec<String>)>> {
-        self.with_acl(a, mailbox, |c, wire| {
-            crate::sync::transport::list_rights(&mut c.session, wire, identifier)
-        })
-    }
-    /// Runs an ACL command for `mailbox` (as the cache names it) on an IMAP
-    /// account whose server has ACL.
-    fn with_acl<T>(
-        &self,
-        a: &Account,
-        mailbox: &str,
-        work: impl FnOnce(&mut Connection, &str) -> Result<T>,
-    ) -> Result<T> {
-        ensure!(
-            a.imap(),
-            t!("manage-extras-only-imap-mailboxes-have-access-lists")
-        );
-        let lock = self.account_lock(&a.id);
-        let _operation = lock.lock().unwrap();
-        self.with_imap(a, |c| {
-            ensure!(
-                c.extensions()?.acl,
-                t!("manage-extras-this-server-doesnt-share-mailboxes-no")
-            );
-            let wire = c.wire(mailbox);
-            work(c, &wire)
         })
     }
 }

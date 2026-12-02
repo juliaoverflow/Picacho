@@ -821,6 +821,14 @@ impl MailApp {
         let Some(ai) = self.sorting.sorter.model() else {
             return;
         };
+        // From what's saved: Settings Sync may have brought another
+        // computer's learning since it was read.
+        let saved = local_ai::categories_learned(&self.backend.store);
+        let ai = if saved == ai.learned {
+            ai
+        } else {
+            Arc::new(ai.with_learned(saved))
+        };
         let mut moved: Vec<&Mail> = Vec::new();
         for sender in senders {
             moved.extend(
@@ -840,6 +848,21 @@ impl MailApp {
                 .set_preference_soon(local_ai::CATEGORIES_LEARNED_PREFERENCE, &json);
         }
         Arc::make_mut(&mut self.sorting.sorter).ai = Some(SortingAi(Arc::new(taught)));
+    }
+
+    /// Reads what the model learned again, after Settings Sync brought
+    /// another computer's, and sorts the inbox by it.
+    pub(super) fn reload_sort_learning(&mut self, cx: &mut Context<Self>) {
+        let Some(ai) = self.sorting.sorter.model() else {
+            return;
+        };
+        let saved = local_ai::categories_learned(&self.backend.store);
+        if saved == ai.learned {
+            return;
+        }
+        Arc::make_mut(&mut self.sorting.sorter).ai =
+            Some(SortingAi(Arc::new(ai.with_learned(saved))));
+        self.filter(cx);
     }
 
     /// Forgets what the model learned from the mail moved.

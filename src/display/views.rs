@@ -641,7 +641,7 @@ impl MailApp {
                     b.change_many(&a, &unread, Change::Read(true))
                 },
                 move |this, result, cx| {
-                    this.account_result(&id, IssueSource::Change, &result);
+                    this.account_result(&id, IssueSource::Change, &result, cx);
                     this.refresh_counts(cx);
                     if result.is_err() {
                         this.reload_cached(cx);

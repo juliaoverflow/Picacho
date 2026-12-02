@@ -1,5 +1,13 @@
 //! Manage: domain types, persistent cache, encryption, and account coordination.
 //! Display calls Backend and Store; protocol details live in Sync.
+/// Instant notifications on iOS: Picacho's push relay as JMAP push's
+/// distributor, and pushes received by the Notification Service Extension.
+#[cfg(any(target_os = "ios", test))]
+pub mod apns_push;
+/// Where the store lives on iOS: the App Group container the app shares
+/// with its Notification Service Extension.
+#[cfg(any(target_os = "ios", test))]
+pub mod app_group;
 /// The app lock's passcode, biometrics setting and wrong tries.
 pub mod applock;
 /// The text of attachments, for the local full-text index.
@@ -22,10 +30,21 @@ pub mod bimi;
 /// The inbox's categories (Primary, Promotions, Social…) and sorting mail
 /// into them.
 pub mod categories;
+/// Cloud storage for large attachments beyond WebDAV and the mail
+/// accounts' own: S3-compatible buckets, Dropbox and iCloud Drive.
+pub mod cloud;
 pub mod composing;
+/// Which messages belong together in a conversation.
+pub mod conversation;
 pub mod crypto;
 pub mod custom_headers;
+/// Settings → Developer: the phone layout preview.
+pub mod developer;
 pub mod forwarding;
+/// The macOS App Group container Picacho shares with its widgets and Share
+/// extension.
+#[cfg(target_os = "macos")]
+pub mod group_container;
 /// Security keys: OpenPGP cards and PKCS#11 tokens, and their PINs.
 pub mod hardware;
 /// VIPs, the first-time sender Screener, and which new mail is announced
@@ -34,6 +53,10 @@ pub mod inbox_control;
 /// The junk filter on this computer: learned from the mail moved into and
 /// out of Spam, and which servers' spam headers to believe.
 pub mod junk;
+/// iOS's keychain items, shared with the Notification Service Extension
+/// and readable after the first unlock.
+#[cfg(any(target_os = "ios", all(test, target_os = "linux")))]
+pub mod keychain_share;
 /// Colors for labels and keywords, which the message list tints rows with.
 pub mod label_colors;
 /// The message list's table view: its columns, their order and widths.
@@ -49,6 +72,8 @@ pub mod maildir;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod memory;
 pub mod model;
+/// Optional local OCR of pictures and scanned PDFs for the index (Tesseract).
+pub mod ocr;
 pub mod openpgp;
 /// Pinned and muted mail, saved searches, blocked senders and rules kept here.
 pub mod organize;
@@ -84,6 +109,9 @@ pub mod search;
 pub mod send_checks;
 /// Settings and window state kept in files of their own.
 pub mod settings_file;
+/// What the macOS Share extension hands over: shares that start messages.
+#[cfg(any(target_os = "macos", test))]
+pub mod shares;
 pub mod smime;
 /// Notification sounds: the default one, accounts' own, and playing them.
 pub mod sounds;
@@ -92,6 +120,12 @@ pub mod spelling;
 pub mod status;
 pub mod store;
 pub mod subscriptions;
+/// Summarizing mail on the device: the system's model (Apple's Foundation
+/// Models, Gemini Nano) or Qwen3. Its preferences, who summarizes, what the
+/// model reads, the runners and the cache come first; the reader, Settings
+/// and the digest use them as they land.
+#[allow(dead_code)]
+pub mod summarize;
 /// Mail in the system's search: Spotlight (macOS) and Windows Search.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod system_search;
@@ -101,6 +135,10 @@ pub mod tracking;
 /// Translating mail into the reader's language: the system's, a configured
 /// service's or Picacho's own models.
 pub mod translate;
+/// Instant notifications on Linux and the BSDs: JMAP push through the
+/// desktop's UnifiedPush distributor, over D-Bus.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub mod unified_push;
 /// The optional encrypted database: its key and the keychain entry it's in.
 pub mod vault;
 /// Home-screen widget snapshots and deep-link actions (Android and iOS).

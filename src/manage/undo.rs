@@ -42,6 +42,7 @@ impl Backend {
             a.provider,
             Provider::Proton | Provider::Jmap | Provider::Ews
         ) || a.native_api()
+            || a.zero_access()
         {
             return self.undo_by_id(a, moved);
         }

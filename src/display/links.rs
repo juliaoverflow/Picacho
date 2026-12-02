@@ -41,6 +41,9 @@ pub(super) struct LinkSafety {
     pub(super) confirm: Option<LinkConfirm>,
     /// The link under the pointer in the reader's email (desktop).
     pub(super) hovered: Option<String>,
+    /// The link being warned about, with the other site its text names
+    /// (`shown_elsewhere`).
+    pub(super) says: Option<(String, String)>,
     shown: u64,
 }
 
@@ -55,8 +58,17 @@ impl LinkSafety {
             trusted,
             confirm: None,
             hovered: None,
+            says: None,
             shown: 0,
         }
+    }
+
+    /// The other site the text of the link being warned about names.
+    pub(super) fn says_for(&self, url: &str) -> Option<&str> {
+        self.says
+            .as_ref()
+            .filter(|(link, _)| link == url)
+            .map(|(_, shown)| shown.as_str())
     }
 
     /// Whether `url` goes to a trusted site or one under it. Under a
@@ -136,6 +148,87 @@ pub(super) fn link_dangers(url: &url::Url) -> Vec<&'static str> {
     dangers
 }
 
+/// A link's address and its content, in an email's HTML.
+static ANCHOR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+        r#"(?is)<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a\s*>"#,
+    )
+    .expect("pattern")
+});
+/// Links looked at per message.
+const MAX_ANCHORS: usize = 2000;
+
+/// The site an email's link claims to go to in its text, where that is
+/// another site than the one it goes to: `<a href="https://evil.example">
+/// https://www.mybank.com</a>`, the oldest trick of fake sign-in mail.
+/// `html` is the email's, `url` the link as opened. `None` when the text
+/// names no site, or names the one it goes to (or a click-tracking
+/// wrapper leads there, as url-sanitize knows it).
+pub(super) fn shown_elsewhere(html: &str, url: &url::Url) -> Option<String> {
+    let goes = registered(url.host_str()?)?;
+    ANCHOR
+        .captures_iter(html)
+        .take(MAX_ANCHORS)
+        .filter_map(|c| {
+            let href = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3))?;
+            let href = crate::sync::mime::decode_entities(href.as_str().trim());
+            let parsed = url::Url::parse(&href).ok()?;
+            let cleaned = crate::manage::tracking::clean_url(&href)
+                .and_then(|clean| url::Url::parse(&clean).ok());
+            // This link, as written or with its tracking taken out.
+            (parsed == *url || cleaned.as_ref() == Some(url)).then_some(())?;
+            let text = crate::sync::mime::html_to_text(c.get(4).map_or("", |m| m.as_str()));
+            let shown = named_site(&text)?;
+            let says = registered(&shown)?;
+            // Where a wrapper it goes through leads, as well as the wrapper.
+            let leads = cleaned
+                .as_ref()
+                .and_then(|u| u.host_str())
+                .and_then(registered);
+            (says != goes && leads.as_deref() != Some(says.as_str())).then(|| {
+                let (unicode, _) = idna::domain_to_unicode(&shown);
+                unicode
+            })
+        })
+        .next()
+}
+
+/// The name registered under `host`'s public suffix, lowercase.
+fn registered(host: &str) -> Option<String> {
+    let host = host.trim_end_matches('.').to_lowercase();
+    psl::domain_str(&host).map(str::to_owned)
+}
+
+/// The host a link's text names, where the text is an address alone
+/// (`https://www.mybank.com/login`, `www.mybank.com`, `mybank.com`): a
+/// name under a known public suffix, written as one word. Text such as
+/// "Sign in" names none.
+fn named_site(text: &str) -> Option<String> {
+    let text = text
+        .trim()
+        .trim_matches(|c: char| matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | '\''));
+    if text.is_empty() || text.contains(char::is_whitespace) || text.contains('@') {
+        return None;
+    }
+    let written = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    let url = url::Url::parse(&written).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let Some(url::Host::Domain(host)) = url.host() else {
+        return None;
+    };
+    let host = host.trim_end_matches('.').to_lowercase();
+    // A dotted word that isn't a name ("v1.2", "e.g") isn't a site.
+    psl::suffix(host.as_bytes())
+        .is_some_and(|s| s.is_known() && s.as_bytes().len() < host.len())
+        .then_some(host)
+}
+
 /// Whether an internationalized name could pass for another (in the
 /// spirit of UTS #39's checks): a label mixing Latin with Cyrillic or
 /// Greek, or one written wholly in Cyrillic or Greek letters that all have
@@ -177,6 +270,18 @@ impl MailApp {
     /// Opens a link from an email (clicked, or chosen from its menu): at
     /// once, or after the warning on a phone.
     pub(super) fn open_email_link(&mut self, url: String, cx: &mut Context<Self>) {
+        let html = self.selected_mail().and_then(|m| m.html);
+        self.open_email_link_from(url, html.as_deref(), cx)
+    }
+
+    /// `open_email_link` for a link in `html` (the email it's in, whose
+    /// text for it is checked against where it goes).
+    pub(super) fn open_email_link_from(
+        &mut self,
+        url: String,
+        html: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         // An email link writes a message here, not in another app.
         if url
             .get(..7)
@@ -221,6 +326,17 @@ impl MailApp {
             return;
         };
         let web = parsed.scheme() != "mailto";
+        // The other site the link's text names, as written or once cleaned.
+        let says = web
+            .then(|| {
+                let html = html?;
+                url::Url::parse(&url)
+                    .ok()
+                    .and_then(|written| shown_elsewhere(html, &written))
+                    .or_else(|| shown_elsewhere(html, &parsed))
+            })
+            .flatten();
+        self.links.says = says.map(|shown| (parsed.to_string(), shown));
         if web
             && self.mobile.on
             && self.links.warn
@@ -239,7 +355,7 @@ impl MailApp {
         // On a desktop, only a link with a known trick is held back.
         if web
             && !self.mobile.on
-            && !link_dangers(&parsed).is_empty()
+            && (!link_dangers(&parsed).is_empty() || self.links.says.is_some())
             && !self.links.trusts(&parsed)
         {
             self.modal = Some(Modal::LinkWarning(parsed.to_string()));
@@ -383,6 +499,7 @@ mod tests {
             trusted: vec!["example.com".into()],
             confirm: None,
             hovered: None,
+            says: None,
             shown: 0,
         };
         assert!(links.trusts(&url("https://example.com/x")));
@@ -406,6 +523,7 @@ mod tests {
             trusted: vec!["blogspot.com".into(), "www.github.io".into()],
             confirm: None,
             hovered: None,
+            says: None,
             shown: 0,
         };
         assert!(links.trusts(&url("https://blogspot.com/")));
@@ -413,6 +531,50 @@ mod tests {
         assert!(!links.trusts(&url("https://someone.blogspot.com/")));
         assert!(links.trusts(&url("https://www.github.io/")));
         assert!(!links.trusts(&url("https://attacker.github.io/")));
+    }
+
+    #[test]
+    fn link_text_naming_another_site_is_caught() {
+        let html = r#"<p><a href="https://evil.example.net/login">https://www.mybank.com/login</a>
+            <a href='https://login.mybank.com/x'>www.mybank.com</a>
+            <a href="https://evil.example.net/b">Sign in to your account</a>
+            <a href=https://evil.example.net/c><b>mybank.com</b></a>
+            <a href="https://evil.example.net/d">v1.2</a>
+            <a href="https://evil.example.net/e">co.uk</a>"#;
+        assert_eq!(
+            shown_elsewhere(html, &url("https://evil.example.net/login")).as_deref(),
+            Some("www.mybank.com")
+        );
+        // Another name under the same registered one is the same site.
+        assert_eq!(
+            shown_elsewhere(html, &url("https://login.mybank.com/x")),
+            None
+        );
+        // Text that names no site isn't checked.
+        assert_eq!(
+            shown_elsewhere(html, &url("https://evil.example.net/b")),
+            None
+        );
+        assert_eq!(
+            shown_elsewhere(html, &url("https://evil.example.net/c")).as_deref(),
+            Some("mybank.com")
+        );
+        assert_eq!(
+            shown_elsewhere(html, &url("https://evil.example.net/d")),
+            None
+        );
+        assert_eq!(
+            shown_elsewhere(html, &url("https://evil.example.net/e")),
+            None
+        );
+        // Links not in the email aren't.
+        assert_eq!(shown_elsewhere(html, &url("https://other.example/")), None);
+        // Look-alike letters in the text are shown as they read.
+        let html = r#"<a href="https://evil.example.net/">https://xn--pple-43d.com</a>"#;
+        assert_eq!(
+            shown_elsewhere(html, &url("https://evil.example.net/")).as_deref(),
+            Some("\u{0430}pple.com")
+        );
     }
 
     #[test]

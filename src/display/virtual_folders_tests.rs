@@ -59,6 +59,7 @@ fn foldered(
                     label: "Receipts".into(),
                     depth: 0,
                     nestable: true,
+                    subscribed: None,
                 }],
             )
             .unwrap();

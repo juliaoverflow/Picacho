@@ -6,9 +6,10 @@
 //! - The system's own translation, on the device: Apple's Translation
 //!   framework on macOS and iOS (26 and later), Google's ML Kit on Android
 //!   where Google Play services are installed (the `play` build only).
-//! - A translation service (DeepL, LibreTranslate), each only when its API
-//!   key is in the environment (`keys`), only after the person agreed to
-//!   send mail to it, and never for encrypted mail.
+//! - A translation service (DeepL, LibreTranslate), each only when set up
+//!   (`keys`: its API key, or LibreTranslate's server of one's own, which
+//!   may take none), only after the person agreed to send mail to it (to
+//!   that server), and never for encrypted mail.
 //! - Envoy Translate, Picacho's own models (`local_ai::marian`, the
 //!   `envoy` feature), on the device, each language pair downloaded when asked
 //!   for. Settings can put them first ("Use Picacho's own models").
@@ -53,7 +54,8 @@ pub enum Service {
     MlKit,
     /// DeepL's API (`PICACHO_DEEPL_API_KEY`).
     DeepL,
-    /// A LibreTranslate server (`PICACHO_LIBRETRANSLATE_API_KEY`).
+    /// A LibreTranslate server (`PICACHO_LIBRETRANSLATE_API_KEY`, or
+    /// `PICACHO_LIBRETRANSLATE_URL` alone for one of one's own without keys).
     LibreTranslate,
     /// Envoy Translate: Picacho's own models (OPUS-MT's and HPLT's).
     Envoy,
@@ -86,11 +88,12 @@ impl Service {
         !matches!(self, Service::DeepL | Service::LibreTranslate)
     }
 
-    /// The server mail is sent to, for a service that isn't on the device.
+    /// The server mail is sent to, for a service that isn't on the device
+    /// (with its port where that isn't the usual one).
     pub fn host(self) -> Option<String> {
         match self {
             Service::DeepL => keys::deepl().map(|k| k.host()),
-            Service::LibreTranslate => keys::libretranslate().map(|k| k.host()),
+            Service::LibreTranslate => keys::libretranslate().map(|k| k.authority()),
             _ => None,
         }
     }
@@ -164,18 +167,84 @@ pub fn never(store: &Store) -> Vec<String> {
     list(store, NEVER_PREFERENCE)
 }
 
-/// Whether the person agreed to send mail to `service`.
+/// What agreeing to send mail to `service` is noted as, in
+/// `CONSENT_PREFERENCE`: its id, and for LibreTranslate the server's too
+/// ("libretranslate@lt.example"), so naming another server asks again.
+/// `None` when it isn't set up.
+fn consent_id(service: Service) -> Option<String> {
+    match service {
+        Service::LibreTranslate => {
+            keys::libretranslate().map(|k| libretranslate_consent_id(&k.authority()))
+        }
+        _ => Some(service.id().to_owned()),
+    }
+}
+
+fn libretranslate_consent_id(authority: &str) -> String {
+    format!(
+        "{}@{}",
+        Service::LibreTranslate.id(),
+        authority.to_ascii_lowercase()
+    )
+}
+
+/// The consents noted (each as `consent_id` wrote it).
+fn consents(store: &Store) -> Vec<String> {
+    store
+        .preference(CONSENT_PREFERENCE)
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Whether the consents `noted` cover `id`. Before consent named the
+/// server, "libretranslate" alone was noted: it stands for the server used
+/// then by default, libretranslate.com, and no other.
+fn consents_cover(noted: &[String], id: &str) -> bool {
+    noted.iter().any(|s| {
+        s == id
+            || (s == Service::LibreTranslate.id()
+                && id
+                    == libretranslate_consent_id(
+                        keys::LIBRETRANSLATE_URL.trim_start_matches("https://"),
+                    ))
+    })
+}
+
+/// Whether the person agreed to send mail to `service` (for
+/// LibreTranslate, to the server now named).
 pub fn consented(store: &Store, service: Service) -> bool {
-    service.on_device()
-        || list(store, CONSENT_PREFERENCE)
-            .iter()
-            .any(|s| s == service.id())
+    if service.on_device() {
+        return true;
+    }
+    consent_id(service).is_some_and(|id| consents_cover(&consents(store), &id))
 }
 
 /// Notes that the person agreed (or no longer agrees) to send mail to
-/// `service`.
+/// `service` (for LibreTranslate, to the server now named).
 pub fn set_consent(store: &Store, service: Service, on: bool) -> Result<()> {
-    set_listed(store, CONSENT_PREFERENCE, service.id(), on)
+    let Some(id) = consent_id(service) else {
+        if on {
+            bail!(t!("manage-translate-unavailable"));
+        }
+        return Ok(());
+    };
+    store.set_preference(
+        CONSENT_PREFERENCE,
+        &with_consent(consents(store), &id, on).join(","),
+    )
+}
+
+/// `noted` with `id` added, or (with `on` false) taken out, along with the
+/// older note standing for it.
+fn with_consent(mut noted: Vec<String>, id: &str, on: bool) -> Vec<String> {
+    noted.retain(|s| s != id && !consents_cover(std::slice::from_ref(s), id));
+    if on {
+        noted.push(id.to_owned());
+    }
+    noted
 }
 
 /// Whether a message in `language` is offered for translation.
@@ -186,7 +255,7 @@ pub fn offered(store: &Store, language: &str) -> bool {
 
 /// The services this device has, in the order they are tried: the
 /// system's, then the configured services, then Picacho's own models (or
-/// those first when Settings says so). A service without its API key is
+/// those first when Settings says so). A service not set up (`keys`) is
 /// left out.
 pub fn services(store: &Store) -> Vec<Service> {
     let mut out = Vec::new();

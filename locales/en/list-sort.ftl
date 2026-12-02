@@ -45,3 +45,6 @@ list-sort-highest-priority-first = Highest Priority First
 list-sort-lowest-priority-first = Lowest Priority First
 
 list-sort-sorted-by = Sorted by { $field }, { $direction }
+
+# $field: what the list is sorted by; $direction: which way round
+list-sort-sorted-by-the-server = Sorted by { $field }, { $direction }, as the mail server orders names

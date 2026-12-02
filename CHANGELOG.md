@@ -13,6 +13,623 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Large attachments from Proton Drive, Dropbox, S3-compatible storage
+  and iCloud Drive** (Settings → Composing → Large attachments). Proton
+  Drive uses a Proton account's own sign-in: files are encrypted on the
+  device before they're uploaded, each into a folder of the message's own,
+  with a public view-only link (its password after the `#`) that ends
+  after the days chosen, up to 90. Dropbox is
+  connected once in the browser; its files get public, view-only links
+  (ending after the days chosen where the plan allows). Amazon S3 and the
+  services speaking its API (Cloudflare R2, Backblaze B2, Wasabi,
+  DigitalOcean Spaces, MinIO, Ceph…) take an endpoint, bucket and access
+  key, the secret kept in the keychain and never sent: requests and links
+  are signed (SigV4), links working for up to 7 days, or without end under
+  a public address of the bucket's. Large files go up in parts, and an
+  upload given up is aborted. On a Mac, iPhone or iPad, iCloud Drive:
+  files go in Picacho's folder there (its own iCloud container, where the
+  build is signed with it; on a Mac without it, the iCloud Drive folder)
+  and iCloud makes the links. Attachments are now read from disk as
+  they are uploaded, to every storage, rather than whole into memory.
+- **Import from Outlook for Mac, Evolution, KMail and Google Takeout**
+  (Settings → Backup & Sync → Import from Another App). Outlook for Mac's
+  `.olm` archives: each account's and On My Computer's mail with its
+  attachments and marks, contacts, calendars and tasks. Evolution and
+  KMail (also their Flatpaks): accounts to set up, mail kept on this
+  computer, IMAP accounts' offline copies (KMail's where Akonadi's
+  database is SQLite), address books, calendars and task lists, and
+  their filters as rules. Google Takeout's `.zip` or `.tgz` downloads
+  (every part), their unpacked folder or Gmail's mbox: each Gmail label
+  a mailbox, imported together in one reading of the file, unread and
+  starred kept; contacts, calendars, Google Tasks and Gmail's exported
+  filters. Archives are read where they are, never unpacked to the disk.
+  Attachments with names that aren't ASCII keep them in messages made
+  from PST and `.msg` files too.
+
+- **Import from another app into Local Folders**: mail found in
+  Thunderbird, Apple Mail, Outlook PST files or mail files chosen by hand
+  can go into Local Folders on this computer instead of an account's
+  server (Settings → Backup & Sync → Into → Local Folders), each mailbox
+  into a folder of its names inside “Imported”, the other app's tree kept.
+  Nothing is uploaded; importing again adds nothing twice. With no account
+  added yet, Local Folders is chosen already. Importing files into a local
+  folder no longer duplicates messages the folder has.
+
+- **Calendars, contacts, tasks, filters and OpenPGP keys from other
+  apps** (Settings → Backup & Sync → Import from Another App): Outlook PST
+  files' calendar, task and contact folders, and Thunderbird's calendars
+  kept on this computer, its message filters and its OpenPGP keys.
+  Appointments keep their time zone, repeat rule with the occurrences
+  taken out and changed, reminders, attendees and categories; tasks their
+  due dates, priority, progress and repeat rule; contacts their addresses,
+  phone numbers, birthdays and pictures, distribution lists becoming
+  groups. Events and tasks go into the calendar and task list chosen, no
+  invitations are sent, and importing again adds nothing twice.
+  Thunderbird's filters become rules for the accounts they're for (those
+  testing what rules can't are left out rather than made broader). Your
+  Thunderbird keys come in unlocked with the passphrase Thunderbird made
+  for them (its Primary Password asked for where one is set), and other
+  people's keys as Thunderbird had them accepted. A PST file's mailboxes
+  no longer include its calendar, contacts and tasks folders.
+- **Importing calendar files sends no invitations**: the meetings in an
+  imported `.ics` file are no longer sent to their attendees by Google,
+  Exchange or a CalDAV or JMAP server that schedules. Every Windows time
+  zone name Outlook and Exchange write is understood (CLDR's table), not
+  only the most common ones.
+- **More attachments found by search**: Rich Text (.rtf), Office 97–2003
+  documents (.doc, .xls, .ppt) and archives (.zip, .tar, .tar.gz, .gz,
+  .epub, .rar) are read into the local full-text index: an archive's file
+  names, and the text of the documents inside it (a .rar's are named). Mail indexed before is read
+  again in the background where it has such attachments.
+- **Text in pictures and scans** (Settings → Local AI, off by default):
+  pictures and scanned PDFs among attachments are read with Tesseract on
+  this computer, so searching finds their words. Nothing is downloaded and
+  nothing leaves the computer; Picacho decodes each picture itself and
+  hands Tesseract only plain pixels. Needs Tesseract installed (the
+  Flatpak includes it, with English and Spanish).
+- **`bcc:`, `body:` and `filename:` in search**: `bcc:boss` finds mail you
+  blind-copied someone on (your own copies in Sent and Drafts name them;
+  Bcc now comes with the list headers of mail synced from now on),
+  `body:invoice` finds words in a message's text but not its subject or
+  people, and `filename:pdf` (or `attachment:`) finds mail with an
+  attachment of that name or type. They work in the search field, in
+  saved searches and on the server: IMAP's `BCC` and `BODY`, JMAP's `bcc`
+  and `body`, Gmail's `bcc:` and `filename:`, Microsoft's and Exchange's
+  `bcc:`, `body:` and `attachment:`; what a server can't be asked (a
+  file's name over IMAP and JMAP, the text alone on Gmail) is asked more
+  widely and narrowed down here. Excluding something a server can only be
+  asked for more widely (`-filename:pdf`, `-has:package`) no longer
+  leaves out mail that should be listed.
+- **LibreTranslate servers of your own without keys**: naming a server in
+  `PICACHO_LIBRETRANSLATE_URL` (Settings → Developer or the environment)
+  is enough to translate with a self-hosted LibreTranslate that asks for
+  no API key; the key is sent only where one is set. A server that turns
+  out to want one says so, naming the setting. Allowing mail to go to
+  LibreTranslate is now for the server named: naming another asks again.
+- **Notes on messages for every account**: a note added to a message in
+  the reader (a line or a few, never sent) is kept for Gmail, Microsoft
+  365, Exchange, JMAP, Proton, zero-access Pinal Mail and every IMAP
+  server, not only those with ANNOTATE, and shared with your other
+  computers and phones through the account's own server (a private METADATA
+  annotation on the inbox, else the read message "Picacho: notes on
+  messages" in the Picacho folder). A note follows its message from folder
+  to folder (by its Message-ID). POP3 accounts and Local Folders keep notes
+  on the computer. Where an IMAP server keeps notes itself, the note is
+  still its annotation (now of several lines, or in any script, too); one
+  written while it can't be reached is written there later. Messages with a
+  note show a mark in the list. Sharing can be turned off at the bottom of
+  the Notes view.
+- **Notes**: a Notes view beside Calendar, Tasks and Contacts, for notes
+  of their own with a title, text and tags, found by their words, in
+  notebooks kept on this computer or on a CalDAV server that keeps journal
+  entries (VJOURNAL: Nextcloud, Radicale, Baïkal, SOGo and others), where
+  other journal apps see them too. Changes are kept at once and written to
+  the server after, so nothing is lost offline; a note changed on the
+  server meanwhile isn't written over, the change made here kept beside it.
+  Notebooks are made, renamed and deleted in the view; **Add to Notes** on
+  a message, or on the text chosen in it, makes a note linking back to the
+  email.
+- **Encrypted Settings Sync**: Settings → Backup & Sync → Settings Sync
+  takes a passphrase (the same on each computer, at least 10 characters).
+  With it, what's synced is encrypted on the computer before it reaches the
+  server (Argon2id, then AES-256-GCM), the copy in the clear is replaced by
+  a marker, and four more groups can be synced: **Workspaces** (their
+  accounts by address, calendars, notifications and schedules),
+  **Cleanup Rules** (folder cleanup rules, emptying Trash and Spam on
+  closing, archiving by date), **Local AI Learning** (how mail was sorted
+  into inbox categories, and the suggested replies chosen or turned away)
+  and **Junk Filter** (its settings, and the mail marked as junk or not,
+  each computer learning from its own copy). A computer without the
+  passphrase asks for it and shares nothing in the clear meanwhile; a
+  changed passphrase is asked for on the others; what can't be decrypted
+  is never taken or written over. Settings taken from another computer now
+  show in the open window at once for rules, inbox control, label colors,
+  workspaces, cleanup rules, the junk filter and Local AI.
+- **Client certificates beyond IMAP and POP3**: JMAP and Exchange Server
+  accounts can present a TLS client certificate too (Settings → Accounts →
+  Client certificate), to their server's sessions, push and Autodiscover
+  within their domain; calendars and contacts signing in as an account
+  (CalDAV, CardDAV, or the account's JMAP or Exchange) present the
+  account's. A CalDAV server, calendar feed, CardDAV server or LDAP
+  directory with a sign-in of its own can have a certificate of its own
+  (Settings → Calendar or Contacts → Client certificates, desktops), tried
+  once before it's kept; a directory read without a user then signs in with
+  it (SASL EXTERNAL) where it takes that. Servers others name (downloads
+  redirected elsewhere, time zone services on another host, redirects to
+  another server) never get it.
+- **Text of mail with attachments offline on Gmail, Outlook and
+  Exchange**: accounts that use the Gmail API, Microsoft Graph or
+  Exchange Web Services now download the text of mail with attachments
+  ahead of time, as IMAP, JMAP and Proton accounts do, without the
+  attachments (unless "Download attachments too" is on), so it can be read
+  offline. Saving one of its attachments downloads that file alone, and a
+  message too large to download whole through the API shows its text and
+  saves its attachments one at a time instead of failing to open.
+- **Proton calendars made, renamed and deleted, and events with guests**:
+  a Proton account's calendars (without Bridge) are now made (with a key
+  of their own), renamed, recoloured and deleted from Settings → Calendar;
+  one shared with you is left instead. Events with guests are saved to
+  Proton Calendar as Proton's apps save them: guests who use Proton get
+  the event in their calendar at once, everyone gets the invitation by
+  mail from the calendar's address, and their answers show as Proton has
+  them. Answering an invitation in a Proton calendar records your answer
+  at Proton, and between Proton users tells the organizer's Proton
+  Calendar it's recorded. Events keep every property when saved there,
+  move between Proton calendars with their guests, and get Proton's own
+  identifiers. A Proton calendar's public link can be subscribed to.
+- **Google contact photos and Workspace directories**: a photo set on a
+  Google contact is uploaded (made at most 1024 pixels a side, without
+  where it was taken) and one taken off is removed. **Search the server**
+  finds people in a Google Workspace account's directory, and so does
+  sharing, once Google has given access.
+
+- **Exchange tasks, task lists and repeating tasks**: an Exchange Server
+  account's tasks (EWS) show in Tasks with its calendars, or on their own
+  from Task services: its Tasks folder and the task folders in it are
+  lists, and tasks are added, edited, moved between lists (moved at
+  Exchange, keeping all they have), done, made to do again and deleted
+  there. What Exchange has no field for (the exact priority, the time of
+  day a task is due, subtasks, a task's link to its email) rides on the
+  task in properties of Picacho's own, so every computer reads it back.
+  Repeating tasks: Outlook's daily, weekly, monthly and yearly rules (and
+  its "after it's done" ones) are read and kept; the editor's **Repeat**
+  sets one on an Exchange task; done, a repeating task comes back due
+  next, as Outlook does it. **New list**, **Rename list** and **Delete
+  list** in Tasks make and change lists on Exchange, JMAP servers,
+  Microsoft To Do and Google Tasks; each service's own list stays.
+
+- **More of what you do offline waits for the connection**: besides
+  marking, starring, labeling and moving mail, folders made, renamed,
+  moved, subscribed to and deleted, mail deleted for good (and Trash or
+  Spam emptied), server filters and the away reply, and events, tasks and
+  contacts saved or deleted now show at once and reach the server with the
+  next connection, in the order they were made (a folder is made before
+  mail moves into it). A new folder the server names otherwise (inside the
+  inbox, say) takes its name, and what was moved into it follows. Nothing
+  waiting is dropped for its age any more: changes are sent so that a late
+  one can't do harm (an event or contact edited elsewhere meanwhile isn't
+  overwritten; a folder deleted offline is kept if mail arrived in it
+  since; emptying Trash deletes just the messages it showed). What a server
+  refuses is listed in the account's, Calendar's or Contacts' Settings,
+  with **Dismiss**. Servers that refuse the connection, or can't be reached
+  over the web (Gmail, Microsoft 365, CalDAV, CardDAV), now count as
+  offline too.
+
+- **Screen readers hear notices, sync progress and errors** without focus
+  moving: the notice at the bottom of the window (and its Undo), errors at
+  once (interrupting), why a message didn't send, a wrong app-lock passcode,
+  a new problem with an account (once, not at every check), Refresh starting
+  and finishing (or which accounts couldn't be reached), and downloads, the
+  listing of a large mailbox and a mail merge's sending that take a while
+  (every half minute at most, then when they finish or pause). On the desktop they are live
+  regions in the window in front (VoiceOver, NVDA, Narrator, Orca); on
+  phones, TalkBack's and VoiceOver's own announcements while Picacho is in
+  front. Nothing is said while Picacho is locked.
+- **Screen readers read an HTML email's structure**: its headings, its
+  paragraphs with their links where they are in the text, its images by
+  their alt text, its lists (with each item's position), and the tables
+  that hold data, as rows and cells with their headers (tables used only
+  for layout are read as their content). Each part is outlined where it is
+  shown, and moving to one below the window scrolls to it. This replaces a
+  plain text of paragraphs followed by a list of up to 200 links. The
+  structure is built only while a screen reader listens, and an email past
+  3,000 parts or 512 KB of text says where it was cut.
+- **Screen readers read the formatted message editor**: its text, line by
+  line as it is laid out, with paragraphs, pictures read by their
+  descriptions, and the caret and selection, on VoiceOver, NVDA, Narrator
+  and Orca. Screen readers and voice control can move the caret, select,
+  type over the selection and replace the text, each undone as one step,
+  and a line read out of view scrolls into view.
+
+- **Picacho in Spanish**: the whole interface, its dates and the mail it
+  writes (reply and forward headers, invitations, read receipts) are
+  translated into Spanish, as are the notifications, widgets, share
+  extensions, installers and store listings on every platform. Picacho
+  shows Spanish where the system prefers it, and Settings → General →
+  Language now offers English, Español or the system's choice, with a
+  separate choice for outgoing mail. Replies quoting mail Picacho wrote in
+  either language are recognized as quotes.
+
+- **Right-to-left layouts and bidirectional text**: in Arabic, Hebrew,
+  Persian or Urdu (or wherever Settings → General → Layout direction
+  chooses Right to left) the whole interface is mirrored: the sidebar,
+  list and reader run from the right, menus and panels open toward the
+  left, swipes, the back gesture and dragged panes follow, and arrows,
+  chevrons and the reply, forward and send icons point the other way.
+  Text in either direction is laid out by the Unicode Bidirectional
+  Algorithm everywhere, and wrapped paragraphs of Arabic or Hebrew now keep
+  their reading order line by line. A Hebrew sender's name keeps its place
+  in an English sentence (and an address its own in an Arabic one), mail
+  written in a right-to-left language is shown right to left wherever it
+  doesn't say otherwise, paragraphs you write in one are aligned to the
+  right with arrow keys that move the way they point, and the mail you send
+  carries `dir="auto"` so other mail apps show it the same way. On Windows,
+  Arabic and Hebrew words are no longer drawn reversed.
+
+- **Picacho as a .deb, an .rpm and an AppImage**: besides the Flatpak,
+  each release (and the beta) has packages for Debian, Ubuntu and their
+  relatives, for Fedora, openSUSE and theirs, and an AppImage that runs on
+  any of them without installing, for x86_64 and aarch64 (systems from 2022
+  on). The packages install the KDE Plasma widgets, mail in GNOME's and
+  KDE's searches, and the polkit action that unlocks Picacho with your
+  computer's sign-in; the AppImage carries what Proton's verification
+  window needs, starts itself again from the AppImage file (its login item,
+  background process and menu entry), and updates with AppImageUpdate.
+  `scripts/package-linux.sh` builds all three.
+
+- **Unread Mail widget for KDE Plasma**: in a panel or the system tray,
+  Picacho's icon with your unread count on it; click for the count, the
+  newest unread message and Compose, middle-click for the inbox. It counts
+  All Inboxes (the workspace's) or one account, chosen in its settings or by
+  clicking the account name, and hides in the system tray while nothing is
+  unread. On the desktop it shows the same, as the Windows widget does.
+
+- **Share to Picacho on macOS**: Picacho is in the Share menu of Finder,
+  Safari, Photos, Notes and other apps. Text, a link, pictures, movies and
+  files (up to twenty, 100 MB in all) start a new message with them
+  attached, and a shared folder or package is attached as a zip file. The
+  extension is sandboxed and only hands what you shared to Picacho, which
+  opens the message and sends nothing until you do. It's built by
+  `scripts/bundle.sh` with the widgets, when signing with a team's identity.
+
+- **Unread count and workspaces in the macOS and Windows tray**: as on
+  Linux, the tray icon's tooltip (the menu bar's on macOS, the notification
+  area's on Windows) says how much unread inbox mail there is, and in which
+  workspace, and its menu has a **Workspace** submenu to switch between
+  **Everything** and each workspace, also while Picacho runs in the
+  background.
+
+- **Windows widgets in the installer, on x64 and ARM64**: Picacho's MSI now
+  installs the Windows 11 Widgets Board provider (Inbox, Unread Mail,
+  Calendar, Packages and Receipts) and registers it for you, and there's an
+  MSI for Windows on Arm with a native ARM64 build of Picacho and its
+  widgets. Releases sign the widgets with the app.
+
+- **Per-account Windows widgets**: the Windows Inbox and Unread Mail widgets
+  can show one account, like the Packages and Receipts widgets: tap the
+  account name at the top to go through your accounts, or choose one in the
+  widget's **Customize**, where the Inbox widget can also show unread
+  messages only. They open, and compose from, that account. All Accounts is
+  now the workspace's in every Windows widget, as elsewhere.
+
+- **Desktop biometric app lock**: on Windows 10 and later, **Unlock with
+  Windows Hello** unlocks Picacho with Windows Hello's face, fingerprint or
+  PIN, in a prompt over Picacho's window. On Linux, **Unlock with
+  Fingerprint** reads a finger enrolled with fprintd (also in the Flatpak),
+  with the lock screen saying when to touch or swipe the reader; the
+  reader is held only while asking and given back when Picacho leaves the
+  front, and after five fingers not recognized in a row the passcode is
+  needed. Without a fingerprint, **Unlock with Computer Sign-In** shows the
+  desktop's authentication dialog through polkit, where Picacho's polkit
+  action is installed (`packaging/linux/tech.pinal.picacho.policy`); it's
+  off until turned on, and refused where the system would allow it
+  without asking. Each kind is turned on by itself.
+
+- **Show mail in phone search** (Android 12 and later, Settings → Privacy,
+  off by default): messages go to Android's AppSearch, so the phone's search
+  surfaces that show app content can find them by subject, people and
+  text, and choosing one opens it in Picacho. As elsewhere, junk and trash
+  stay out, and it can't be on while mail is hidden outside Picacho or the
+  database is encrypted. Where AppSearch runs out of room, the newest mail
+  is kept. On every system, turning system search on now adds the newest
+  messages first.
+
+- **Tablet ergonomics**: on a tablet, **Attachments** previews a file beside
+  the list (a narrower preview on an iPad mini held upright), and **Local
+  Folders** shows the folders, the messages and the open message side by
+  side in landscape, keeping the folders beside the messages upright; on a
+  phone Back now steps back through a preview and an open folder before
+  leaving them. The **command palette** has a button of its own (⌘, atop
+  the Mailboxes screen and the message list), with rows a fingertip tall
+  that stay above the keyboard, and key hints only while a hardware
+  keyboard is connected. A tablet with a hardware keyboard (as Android's
+  configuration or iPadOS's GameController tells, or once a key only a
+  hardware keyboard sends is pressed) offers Settings → **Keyboard
+  Shortcuts**, sized for touch; an iPad's shortcuts use ⌘, as iPadOS's do,
+  rather than Ctrl. Settings → Encryption no longer shows **Security keys**
+  on phones and tablets, which have no smart card service or PKCS#11
+  modules to reach them, nor does the reader offer to unlock one there.
+
+- **Printing on Android, iPhone and iPad**: **Print** in a message's menu,
+  the reader's **More** menu and the calendar now shows the system's own
+  print dialog (Android's print framework; AirPrint on iOS), with its
+  preview, printers, copies, page ranges and Save as PDF, starting on the
+  message's paper and orientation. Print can also be added to the reader's
+  bar on phones. Devices without printing no longer offer it.
+
+- **Several windows on iPad, and Stage Manager**: messages and messages
+  being written open in windows of their own beside the mail window (a
+  message's **Open in New Window**; the composer's new-window button, or
+  Settings → Composing → **New messages open: New window**), each a window
+  iPadOS arranges, resizes and puts on an external display like any other.
+  Adding a Picacho window (App Exposé's **+**, Picacho dragged from the Dock)
+  brings the mail window there. Message windows, and messages being written
+  (as last saved), come back where they were when Picacho starts again. Each window keeps clear of the keyboard and the
+  window controls, and shows its subject in App Exposé, but only
+  "Picacho" while the app lock is on. The app lock goes by whether any of
+  Picacho's windows is in front, and a locked window brings the mail window
+  forward to unlock. iPhones keep their one window.
+
+- **Instant notifications on iPhone and iPad**: new mail is announced as it
+  arrives, whether Picacho is open or not, for JMAP accounts and Microsoft
+  365 and Outlook accounts read through Microsoft Graph, rather than when
+  iOS next lets Picacho check (background app refresh: 15 minutes at the
+  soonest, often hours). The server pushes to
+  Picacho's push relay (`relay/`, a server of its own; Pinal runs
+  `https://push.pinal.tech`), which passes it on through Apple's push
+  service to a Notification Service Extension: it checks the account with
+  the same filtering as every check (rules, junk filter, Screener, VIPs,
+  quiet hours) and shows who wrote and about what, with the usual buttons,
+  or nothing where nothing new arrived. JMAP's pushes are encrypted to keys
+  that never leave the device, and of Microsoft's notifications nothing is
+  passed on; the relay keeps nothing. Settings → General →
+  **Instant notifications** (on by default; not with an encrypted local
+  database). The mail store moves into the App Group container the app
+  shares with its extensions, and credentials become readable after the
+  phone's first unlock, in a keychain group the extension shares. See
+  `docs/PUSH.md`.
+
+- **Instant notifications on Linux through the desktop's push service**:
+  JMAP accounts get new mail pushed through the desktop's UnifiedPush
+  distributor over D-Bus (KDE Plasma's, configured in System Settings →
+  Push Notifications, or another), as on Android. The distributor keeps one
+  connection for every app, so while Picacho runs an account whose server
+  verified its subscription holds no event source of its own, and with
+  Keep running in the background on, a push starts Picacho in the
+  background when it doesn't run (D-Bus activation; not after it was
+  quit). Pushes are encrypted to keys that never leave the computer, only
+  the distributor Picacho registered with is listened to, and changes that
+  came without a push have the subscription made again. Settings → General
+  → **Instant notifications** (on by default, where a distributor runs).
+  The Flatpak may talk to distributors and exports the activation for its
+  default profile. See `docs/PUSH.md`.
+
+- **Picacho as the default mail app on iPhone and iPad**, as on the other
+  systems: `mailto:` links start a message, and Picacho can be chosen in
+  Settings → Apps → Default Apps → Email (iOS 18.2 and later; 17.4 and later
+  in the EU). Settings → **Default email app** opens Picacho's page in the
+  Settings app. `.eml` and Outlook `.msg` files from Files, Mail or another
+  app's **Open in Picacho** open as a message covering the screen, with
+  Reply, Reply All, Forward and Edit as New.
+
+- **Show Whole Conversation** in a message's right-click menu: the
+  account's All Mail, searched here and on the server for the message's
+  conversation as its server keeps it, wherever its messages are filed
+  (THREADID on IMAP servers with OBJECTID, X-GM-THRID on Gmail, JMAP
+  threads, Gmail's API, Microsoft 365 and Exchange conversations).
+  Opening a message now completes its conversation in the reader from
+  those servers too, not only from JMAP servers.
+- **Events locked while you edit them** on CalDAV servers that lock
+  (WebDAV LOCK): no one else changes the event meanwhile, the editor says
+  so (or that someone else is editing it), and the lock is released when
+  you save, delete or close it, or quit Picacho (or at the next launch,
+  if Picacho ended unexpectedly).
+- **One event in several calendars** (RFC 5842 BIND) on CalDAV servers
+  that bind: the event editor's **Also In** shows it in more of the
+  server's calendars, the same event in each; it shows once in the views,
+  and deleting it takes it out of all of them (separate copies of an
+  event in other calendars stay).
+- **Autocrypt's encryption recommendation** (Autocrypt 1.1 §2.3) in the
+  composer, for OpenPGP mail once you have a key: worked out off the
+  window's thread as the recipients settle, from each recipient's key and
+  what their mail's Autocrypt headers said, your **Ask for encrypted
+  replies** choice for the From address, and whether the message answers
+  encrypted mail. Only a suggestion, never turning Encrypt on by itself:
+  when everyone prefers encryption a bar offers **Encrypt** (or **Not
+  Now**); while encrypting, a bar warns when some recipient may not read it
+  (their mail has come without Autocrypt for over 35 days, or their key came
+  only from someone else's message), which sending also asks about, or says
+  that some recipient has no key yet. The Encrypt button's tip says the
+  same.
+- **Reset Autocrypt** (Settings → Encryption): forgets what someone's
+  Autocrypt headers told Picacho (whether they prefer encrypted mail, and a
+  key only Autocrypt gave), from a key's row (marked **From Autocrypt**) or
+  for an address typed. Keys imported, found on the domain or a keyserver,
+  or checked are never touched.
+- **Searches kept on the server** (IMAP FILTERS, RFC 5466): the message
+  list's filter menu offers the searches kept on an IMAP account's server,
+  by Picacho, other mail apps or its administrators for everyone (**On
+  the Server: name**), and so does the command palette; choosing one has
+  the server run it on the open folder (All Mail and Starred: on the
+  account's folders) and lists what it finds, shown in the search bar
+  with **Show All Mail** to go back, and kept by tabs. Settings → account
+  → **Saved searches on the server** lists them, reads them again and
+  removes your own, beside **Copy to Server**.
+- **Sorting on the server** (SORT, RFC 5256; SORT=DISPLAY, RFC 5957):
+  sorted by **Sender** or **Recipient**, an IMAP folder whose server sorts
+  by the names shown is listed in the server's order, which orders names
+  as other mail apps on the account do; by **Subject** or **Size**, while
+  the folder has mail not listed yet. The server's order places every
+  message of the folder, rows not listed yet too, instead of leaving them
+  last. Mail arriving since follows until the server is asked again.
+- **Moving and subscribing to JMAP folders**: on JMAP accounts, a server
+  folder's menu has **Move Folder To…**, which moves it to the top level
+  or into another of the account's folders. Its subfolders, mail,
+  favorites, virtual folders and cleanup rules go with it. The menu's
+  **Subscribed** check changes the folder's subscription on the server.
+  Settings → account → **Folder subscriptions** lists every folder with a
+  switch, and **Only subscribed folders** now works for JMAP too.
+  Unsubscribed folders show fainter in the sidebar.
+- **Sharing JMAP calendars and address books**: Settings → Calendar's and
+  Settings → Contacts' **Share** now works on JMAP servers too (RFC 9670):
+  see who a calendar or address book is shared with, give someone Free/busy
+  (calendars), Read or Read & write, change it or stop sharing, and find
+  people in the server's directory by name or address. **Search the
+  server** in Contacts looks in a JMAP server's directory of people as well.
+- **Sharing Google, Microsoft 365 and Exchange calendars and address
+  books**: Settings → Calendar's **Share** works for Google calendars you
+  own (their access list: free/busy, read, read & write, also showing
+  groups, your domain and public access), Microsoft 365 calendars (their
+  permissions, your organization's too) and Exchange Server calendars
+  (folder permissions); Settings → Contacts' **Share** works for Exchange
+  Server's contacts and delegates Google Workspace contacts (read &
+  write; Google asks for permission once). **Find** offers the address
+  typed, your contacts and the people the service knows. Calendars that
+  are someone else's no longer offer Share. Microsoft 365 address books
+  can't be shared by apps, which Settings now says.
+- **Folder sharing** (IMAP ACL, RFC 4314): **Sharing…** in a server
+  folder's menu lists who may use the folder and how (Read, Read & write,
+  Full control, or right by right as the server offers them), changes their
+  access, stops sharing, and shares with someone new by their user name on
+  the server. Without the right to manage sharing, it shows your own access.
+  Taking away your own right to manage sharing asks first.
+- **Zero-access Pinal Mail**: a Pinal Mail account whose mail is sealed to
+  its own keys (Private or Open mode in Pinal's Privacy tab) works in
+  Picacho. Signing in asks Pinal for a key grant (Picacho shows the
+  confirmation code Pinal's consent screen shows); the keys are checked
+  against the account's identity key and kept in the system keychain with
+  its tokens, never in the database. Mail is read sealed over Pinal Mail's
+  API and opened on this device (newest first, then only what changed);
+  marking, labels, moves, folders, deleting, Trash, snoozing and Undo work
+  as for other accounts; drafts, Sent copies and imports are sealed before
+  they're uploaded; sending hands the message to Pinal Mail to deliver;
+  searching the server opens and matches each message's index here. After
+  a key rotation, signing in again gets the new key and what was sealed to
+  the old one is resealed in the background, then the old key is retired.
+  Calendars, their tasks, and contacts (Settings → Calendar or Contacts →
+  use the account) are sealed and opened here too. Mail with attachments
+  downloads only its text ahead of time (the encrypted chunks it's in),
+  the rest when it's opened. Settings → Accounts shows Mail's mode as Pinal
+  last said it; in Open mode it can read the mailbox over IMAP with an app
+  password instead.
+- **Remote content per sender**: while remote content is blocked, it can
+  load for chosen senders' mail, by address or for everyone at a domain:
+  from the arrow beside a message's Remote images switch, or Settings →
+  Reading → Load remote content from, which lists, adds and removes them. A
+  message's own switch still decides for that message.
+- **Text Encoding…** (an email's right-click menu, the toolbar's ⋯ menu):
+  read a message whose character set was labelled wrongly in another
+  encoding, kept for that message.
+- **Client certificates**: an IMAP or POP3 account can present a TLS client
+  certificate (a `.p12` or `.pfx` file, kept in the system keychain) to its
+  incoming, outgoing and filter servers, and signs in with it (SASL
+  EXTERNAL) where they offer that; Settings → Accounts → Client certificate
+  (desktops).
+- Link warnings: a link whose text shows one site's address but goes to
+  another (`https://www.mybank.com` leading elsewhere) is held back with a
+  warning that names both, on desktops (and in message windows) as on phones.
+- **Developer Settings** (Settings → Developer → Config): the sign-in
+  registrations, Pinal servers, Proton app registrations, Firebase project
+  and translation keys that builds compile in from `.env` can be set or
+  changed in the app. The build's value is each one's default. What's saved
+  is kept in the system keychain and left out of backups; values changed
+  outside Picacho aren't used until reviewed, with a warning. Developer
+  Settings also has a diagnostics summary to copy into bug reports, the
+  logs' last lines (in a Logs subtab), where Picacho keeps its files, a phone layout preview
+  for desktops, and where Local AI models come from. `.env.example` now
+  lists and explains every key.
+- **Summaries** (Settings → Local AI → Summaries, off by default), first
+  part: Picacho now chooses who summarizes mail, entirely on the device and
+  in the language you read: Apple's Foundation Models (macOS and iOS 26),
+  Gemini Nano (Android's Play build, on phones with AICore), or else Qwen3
+  0.6B on phones and Qwen3 1.7B on computers (Alibaba, Apache 2.0),
+  downloaded straight to disk and checked before it's kept. Summaries of
+  encrypted mail are kept in memory only. What a summary reads is each
+  message's own text, labelled with its sender and date: quoted replies,
+  signatures and hidden text left out, forwarded messages kept, mail under
+  about 150 words skipped, and long threads summarized in parts that are
+  then combined. Summaries are now written and kept: Apple's Foundation
+  Models and Gemini Nano are asked through the system, and Qwen3 runs in
+  Picacho itself (the `qwen3` build feature, on by default) with a leaner
+  network than the one measured before (the embedding kept quantized, one
+  key-value cache sized to the request, faster attention on long mail).
+  The mail is fenced off as data, its special tokens read as text, and the
+  task repeated after it; what comes back is plain text without links,
+  addresses or markup, and never acts. If one service declines, the next
+  is tried. Summaries are kept per message (by Message-ID), per thread
+  (until a new message), per model and per language, and redone when the
+  mail's text changes; those of encrypted mail stay in memory only.
+  Turning Summaries off forgets them all. On macOS and iOS 26, Apple's
+  model is asked through a small library of Picacho's (built into the Mac
+  app when Xcode 26 is there, and linked into the iOS app) that checks
+  Apple Intelligence is available and writes your language, gives each
+  thread a session of its own with no tools, and refuses oversized
+  requests. On Android's Play build, Gemini Nano is asked through ML
+  Kit's GenAI summarization (the F-Droid build has none, and nothing of
+  Google's): it writes one to three bullets in its own style about mail in
+  English, Japanese or Korean, so the daily digest, mail in a language other
+  than the one you read, and any summary it writes in the wrong language go
+  to Qwen3 instead. It runs one summary at a time, and every wait on it is
+  bounded. In the reader, a banner beside the translation banner (and a
+  message's menu) offers **Summarize** for a long message and **Catch Me
+  Up** for a conversation; a summary kept from before shows at once. A
+  summary is written in the background, can be stopped, and shows labelled
+  as a summary with who wrote it, as plain text. Settings → Local AI →
+  Summaries turns them on or off, says who summarizes, downloads or deletes
+  Qwen3 and puts it first. New mail is now summarized as it arrives: new
+  conversations and conversations with a new message are summarized in the
+  background (after the window's inbox checks, in the background on a
+  computer or in Android's mail service, and in iOS's few seconds of
+  background refresh), so their summaries show as soon as you open them
+  (a reply shows its conversation's). Only with a model already on the
+  device, a few at a time, newest first, and a summary you ask for always
+  comes first; work cut short goes on later from where it stopped, even
+  part way through a long conversation (a summary you stop does too). Mail
+  in Spam or Trash, and mail encrypted end to end that you haven't opened,
+  isn't summarized; encrypted mail's summaries stay in memory. **Summarize
+  new mail as it arrives** in Settings → Local AI → Summaries turns it
+  off. The **daily digest** puts the day's mail together from what Picacho
+  already has, without reading any mail again: a one-line overview, what
+  needs you, a line per conversation in Primary (VIPs first) written from
+  its kept summary, template lines for purchases, deliveries, bills and
+  travel from the parcel and receipt finders, and counts of newsletters,
+  promotions and the rest; mail waiting in the Screener is left out. Only
+  the overview, what needs you and Primary's lines are written by a model,
+  each conversation's line and the overview from one conversation alone (what needs you only from people you know, said as theirs), by a model that
+  takes Picacho's instructions (Gemini Nano doesn't, so Qwen3 writes them
+  there, or a template does). Every line opens its conversation. Each
+  inbox's **Summary** has a **Daily digest** widget beside Packages and
+  Receipts (All Accounts' for every inbox), showing the latest digest, with
+  **Set Up** until it's set up and when the next is written, and a page
+  showing one digest at a time (earlier and later a click away) as cards:
+  the overview with its counts, Needs you, Primary, purchases, bills,
+  travel and the other mail's counts. **Customize** sets each time's
+  period and days of the week, which sections it includes, how many of
+  Primary's conversations it shows (Brief, Standard, Full), and whether
+  it sends a notification.
+  Digests are written at the times each inbox sets (say 7:00 for
+  yesterday's mail and 18:00 for today's), by the window, the background
+  or iOS's background refresh (within its few seconds: what doesn't fit
+  stays a template, and is written once you open the digest), and arrive
+  as a notification that opens it in its Summary. The Daily digest page
+  keeps the inbox's last week, with **Write One Now** and **Write It
+  Again**. A digest with anything from
+  encrypted mail is kept in memory only, and its notification says only how
+  much it holds.
+- **Summary, redesigned**: each inbox's Summary (and All Accounts') opens
+  with a greeting and the day, then a few plain sentences about the inbox
+  (what's unread, what the digest found needs you, the replies you're
+  waiting on and any overdue, what's next on the calendar, packages on
+  their way, snoozed mail coming back, what was spent this month), each
+  fact a link to where it's found, and nothing said where there's nothing
+  to say. Its widgets sit in two columns on a
+  wide window: the Daily digest; **Coming Up**, the calendar's next events
+  and snoozed mail coming back; **Waiting for Replies**, sent mail waited
+  on, overdue first; **Inbox Activity**, two weeks of new mail as a bar
+  chart with the week's trend and who wrote most; Packages, now named by
+  what they are or who sent them; and Receipts, with sender avatars. All of
+  it comes from what's already on the device. The Receipts page's month
+  headings no longer overlap their first receipt.
 - **Translation** (Settings → Translation, off by default): the reader
   offers to translate mail written in a language you don't read, replacing
   its subject and text in place until **Show Original**, with **Always** and
@@ -376,8 +993,64 @@ same version in `Cargo.toml`.
   much memory. With Tor, Kerberos sign-in and Proton Mail accounts don't
   connect, as their connections would go around it.
 
+- **Unread count on the app icon**: how much unread inbox mail there is
+  (the workspace's, as the tray and widgets count it) shows on Picacho's
+  Dock icon on macOS, as an overlay on its taskbar button on Windows, on
+  its Home Screen icon on iPhone and iPad (also set by instant
+  notifications while Picacho isn't running), and on its icon in docks and
+  task managers that show counts on Linux (KDE Plasma, Dash to Dock,
+  Ubuntu's dock and others). iOS asked for permission to badge the icon
+  but never set it. Settings → General → **Unread count on app icon** (on
+  by default).
+
+- **Contrast in emails' Automatic follows KDE Plasma, Android and iOS**:
+  a high-contrast Plasma color scheme, Android's contrast level above
+  standard (Android 14 and later) or High contrast text, and iOS's Increase
+  Contrast ask emails for their `prefers-contrast` styles, as macOS's,
+  Windows' and GNOME's settings already did. On Linux the desktop portal's
+  contrast setting is read first, so GNOME's high contrast is followed in
+  the Flatpak too, and changes are noticed whenever Picacho's window comes
+  to the front.
+
 ### Changed
 
+- **Event and task notes are several lines**: Calendar's event editor
+  (and the note sent with a proposed time), the Tasks editor and
+  Calendar's task editor take notes in a field that grows with them (3 to
+  12 lines, then scrolls). Enter starts a new line, Tab moves to the next
+  field and Ctrl+Enter (⌘↩ on a Mac) saves. Notes written elsewhere keep
+  their line breaks: the one-line field dropped them, so saving an event
+  or task joined its lines. Saved notes have one kind of line break, no
+  control characters and no trailing blank lines, and notes over 1 MB are
+  refused rather than sent. Saving twice quickly no longer closes the
+  editor without saving the second time.
+
+- **Copying formatted text keeps its formatting on Android, iPhone and
+  iPad**: text copied from a formatted message pastes into other apps
+  (Gmail, Outlook, Notes, Docs and others) bold, in lists, with its links
+  and headings, as it already did on computers. Android gets the HTML with
+  the text (`ClipData.newHtmlText`); iOS gets HTML, a web archive (which
+  Notes, Mail and Pages paste formatted) and the text. The draft's pictures
+  go along while they fit: on Android, whose clipboard hands only about a
+  megabyte between apps, larger pictures are left out and the formatting
+  kept. Copies on computers are bounded too, so a selection of many large
+  pictures no longer takes unbounded memory.
+- **Signed Windows releases**: the beta's and each release's Windows
+  installer, and `picacho.exe` inside it, are signed by Pinal Tech with
+  Azure Artifact Signing, so Windows names the publisher rather than
+  warning about an unknown one; every signature is checked (valid,
+  timestamped, Pinal Tech's) before anything is published. Pull requests
+  and the dev branch build the installer unsigned in CI, and their code
+  never runs where the signing credentials are. `scripts\bundle-windows.ps1`
+  also signs with Artifact Signing, a certificate in Windows' store
+  (hardware tokens and cloud HSMs) or a `.pfx`, and checks the signatures;
+  `PICACHO_REQUIRE_SIGNING=1` refuses to build unsigned.
+- An IMAP folder renamed in another mail app keeps its downloaded mail
+  here, and its favorites, virtual folders and cleanup rules follow it, as
+  soon as the folder list is read, before any folder is checked: on
+  servers with OBJECTID and LIST-STATUS, each folder's permanent id
+  (MAILBOXID, RFC 8474) comes with the list. Other OBJECTID servers still
+  catch it when the renamed folder is first opened.
 - On macOS and Windows, notifications make the system's notification sound
   (they were silent), and on Linux they ask for the sound theme's new-mail
   sound; choose **None** under Settings → Inbox Control → Sound to keep
@@ -423,6 +1096,94 @@ same version in `Cargo.toml`.
 - With several address books, the contact editor chooses which one a new
   contact goes in and says which one a contact is in, and Contacts can list
   one address book alone and names each person's book.
+
+### Fixed
+
+- On Linux, the BSDs, Windows and macOS, every notification opens what it
+  tells of when clicked, and its buttons (Mark as Read, Archive, Delete,
+  Reply) work, however many are shown. Past 32 notifications waiting at
+  once, newer ones showed without opening anything or offering buttons.
+  Each no longer holds a thread (and, on Linux, a connection to the
+  session bus) while it waits: Linux's all go out and are heard on one
+  connection, Windows' toasts and macOS's notifications call back as
+  they're clicked (Picacho-Patches' mac-notification-sys 0001). The
+  oldest are forgotten only past a thousand still waiting.
+
+- On Linux, a notification server that shows formatting no longer takes
+  markup in a subject or sender's name (a link, an image) as its own: the
+  text is shown as written.
+
+- Tapping a calendar reminder's notification opens the event: the
+  Calendar on its day, with the event (that repeat of a repeating one)
+  open; a task's reminder opens it in Tasks. It did nothing before. When
+  Picacho ran in the background, tapping a Daily digest's notification
+  now opens the digest too, rather than nothing.
+
+- KDE Plasma's Inbox, Packages and Receipts widgets show the workspace's
+  accounts for All Accounts, as Picacho's other widgets do, and All
+  Accounts again when the account they were set to is removed; the Inbox
+  widget is named for the workspace. KDE's widgets also no longer miss a
+  change Picacho wrote within the same second as the one before (an unread
+  count going from 3 to 4, say).
+
+- Home-screen and desktop widgets set to one account, or to unread mail
+  alone, showed few or none of that account's messages while other
+  accounts got more mail: widgets now have each account's newest messages,
+  and its newest unread ones however old.
+
+- On Android, every way of saving a file asks where with the system's
+  document picker, as saving a message's source already did: saving and
+  detaching attachments (one as a file, several into a folder), saving
+  messages as PDF, HTML or text, exporting a mailbox or a Local Folder as
+  mbox, a Local Folders message as `.eml` and its attachments, a calendar
+  (ICS), contacts (vCard, CSV, LDIF), your public key, a revocation
+  certificate and WKD files, and backups. They did nothing before. The
+  picker asks first; the file is then written in Picacho's own storage and
+  copied where you chose, and a save that fails removes the empty file the
+  picker made. Detached attachments are taken out of the message only once
+  they are in the place you chose. On computers, a save dialog that fails
+  to open now says so rather than doing nothing.
+
+- **Open in New Window** on a computer crashed Picacho as the message
+  window opened.
+
+- On iPhone and iPad, opening a database from the recovery screen (**Try
+  again**, **Start over**) left the screen blank or closed Picacho: the
+  mail window that replaced the recovery window was never shown, and the
+  screen kept drawing the window that had closed.
+
+- On iOS, links from Picacho's home-screen widgets opened Picacho without
+  going where they linked: the scene handed them to GPUI, which only logged
+  them. They now open their inbox, message or new message; `mailto:` links
+  and email files opened in Picacho are never written to the log.
+
+- IMAP replies that carry a string as a literal (a NAMESPACE prefix, an ID
+  or ACL value, a folder note of several lines) are read whole, so the
+  command no longer fails or is refused. Folder notes and filters under
+  entries other standards define (IMAPSIEVE's `/shared/imapsieve/script`,
+  FILTERS' `/private/filters/…`), folder names sent as atoms or literals in
+  METADATA replies, and message notes (ANNOTATE) with quotes or bytes that
+  aren't UTF-8 are read as the server sent them (Picacho-Patches'
+  imap-proto 0008–0011).
+
+### Security
+
+- **Copied sign-in codes stay out of clipboard histories on every system**:
+  Copy Code now marks the code sensitive on macOS, iPhone and iPad, Windows
+  and Linux, as it already did on Android. Clipboard managers that honor
+  these markers (Windows' Win+V history, Klipper, CopyQ, cliphist, Maccy
+  and others) leave it out, Windows' cloud clipboard doesn't sync it,
+  and Apple's Universal Clipboard doesn't hand it to your other devices. On
+  computers, iPhone and iPad the code is also cleared from the clipboard
+  after two minutes, unless you've copied something else since. Something
+  that doesn't look like a code (too long, or with line breaks or other
+  control characters) is no longer copied.
+
+- A mail server can no longer keep Picacho busy for hours with one reply:
+  each IMAP response is now read whole and parsed once, rather than parsed
+  again from its start after every line, which a reply full of small
+  literals made take time growing with the square of its size (Picacho-Patches'
+  imap 0001).
 
 ## [0.2.0] - 2026-11-28
 

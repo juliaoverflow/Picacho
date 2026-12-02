@@ -7,7 +7,9 @@ use std::time::Duration;
 
 mod acl;
 mod bind;
-pub use acl::{Access, AcePrincipal, FoundPrincipal};
+pub mod locks;
+pub use acl::{Access, AcePrincipal, FoundPrincipal, plain_address};
+pub use bind::last_segment;
 
 pub const DAV: &str = "DAV:";
 pub const CARDDAV: &str = "urn:ietf:params:xml:ns:carddav";
@@ -662,7 +664,7 @@ fn parse(text: &str) -> Result<roxmltree::Document<'_>> {
 }
 
 impl Client {
-    pub fn new(user: &str, password: &str, tls: native_tls::TlsConnector) -> Result<Self> {
+    pub fn new(user: &str, password: &str, tls: crate::sync::trust::Tls) -> Result<Self> {
         Ok(Self {
             http: crate::sync::trust::http_client(tls)
                 .timeout(Duration::from_secs(60))
@@ -697,7 +699,7 @@ impl Client {
     // an access token yet (needs calendar/contacts OAuth scopes).
     #[allow(dead_code)]
     /// A client signing in with an OAuth access token (RFC 6750 §2.1).
-    pub fn with_token(user: &str, token: &str, tls: native_tls::TlsConnector) -> Result<Self> {
+    pub fn with_token(user: &str, token: &str, tls: crate::sync::trust::Tls) -> Result<Self> {
         Ok(Self {
             scheme: Scheme::Bearer,
             ..Self::new(user, token, tls)?
@@ -784,11 +786,25 @@ impl Client {
     ) -> Result<reqwest::blocking::Response> {
         let name = method;
         let method = reqwest::Method::from_bytes(method.as_bytes())?;
-        let attempt = |body: String| {
+        // A lock held here on the resource (`locks`): its token goes with
+        // every request but those that take and release locks, which say
+        // their own.
+        let lock = if matches!(name, "LOCK" | "UNLOCK") {
+            None
+        } else {
+            locks::held(url)
+        };
+        let submitted = lock
+            .as_ref()
+            .map(|(resource, token)| format!("<{resource}> (<{token}>)"));
+        let attempt = |body: String, conditional: bool| {
             let mut request =
                 self.signed(self.http.request(method.clone(), url.clone()), name, url);
             for (k, v) in headers {
                 request = request.header(*k, *v);
+            }
+            if conditional && let Some(condition) = &submitted {
+                request = request.header("If", condition.as_str());
             }
             request.body(body).send().with_context(|| {
                 t!(
@@ -797,11 +813,28 @@ impl Client {
                 )
             })
         };
-        let mut response = attempt(body.clone())?;
+        let mut response = attempt(body.clone(), true)?;
         // RFC 7616 §3.3: asked for Digest (or a fresh nonce), once more.
         if response.status() == reqwest::StatusCode::UNAUTHORIZED && self.take_challenge(&response)
         {
-            response = attempt(body)?;
+            response = attempt(body.clone(), true)?;
+        }
+        // RFC 4918 §10.4.1: a token the server no longer knows (the lock
+        // timed out, or was broken) fails the request's `If`. Sent again
+        // without it: should the resource be locked still (423), the token
+        // was good and it was the request's own condition (its ETag) that
+        // failed; if it goes through, the lock was gone.
+        if response.status() == reqwest::StatusCode::PRECONDITION_FAILED
+            && let Some((_, token)) = &lock
+        {
+            let again = attempt(body, false)?;
+            if again.status() == reqwest::StatusCode::LOCKED {
+                bail!(t!("sync-dav-this-was-changed-on-the-server"));
+            }
+            if again.status() != reqwest::StatusCode::PRECONDITION_FAILED {
+                locks::forget(url, token);
+            }
+            response = again;
         }
         let status = response.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS
@@ -823,7 +856,11 @@ impl Client {
             bail!(t!("sync-dav-the-server-didnt-accept-the-user"));
         }
         if status == reqwest::StatusCode::PRECONDITION_FAILED {
-            bail!(t!("sync-dav-this-was-changed-on-the-server"));
+            bail!(Changed);
+        }
+        // RFC 4918 §11.3: someone else holds a lock on it.
+        if status == reqwest::StatusCode::LOCKED {
+            bail!(Locked);
         }
         if status == reqwest::StatusCode::FORBIDDEN {
             // Only the start: the reason (a precondition element) is there.
@@ -1440,10 +1477,20 @@ impl Client {
                     None => String::new(),
                 },
             };
+            let kinds: &[&str] = if setup.components.is_empty() {
+                &["VEVENT", "VTODO"]
+            } else {
+                &setup.components
+            };
+            let components: String = kinds
+                .iter()
+                .filter(|k| matches!(**k, "VEVENT" | "VTODO" | "VJOURNAL"))
+                .map(|k| format!("<c:comp name=\"{k}\"/>"))
+                .collect();
             (
                 "MKCALENDAR",
                 format!(
-                    "<?xml version=\"1.0\"?><c:mkcalendar xmlns:d=\"DAV:\" xmlns:c=\"{CALDAV}\" xmlns:a=\"http://apple.com/ns/ical/\"><d:set><d:prop><d:displayname>{name}</d:displayname>{description}{color}{zone}<c:supported-calendar-component-set><c:comp name=\"VEVENT\"/><c:comp name=\"VTODO\"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>"
+                    "<?xml version=\"1.0\"?><c:mkcalendar xmlns:d=\"DAV:\" xmlns:c=\"{CALDAV}\" xmlns:a=\"http://apple.com/ns/ical/\"><d:set><d:prop><d:displayname>{name}</d:displayname>{description}{color}{zone}<c:supported-calendar-component-set>{components}</c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>"
                 ),
             )
         } else {
@@ -1822,19 +1869,17 @@ impl Client {
             .unwrap_or_default()
             .to_owned())
     }
-    // Backend-only until the UI calls it: CalDAV and CardDAV writes are
-    // guarded by If-Match/If-Schedule-Tag-Match already; a lock is for a
-    // longer edit (a WebDAV file) that nothing here makes yet.
-    #[allow(dead_code)]
     /// Locks a resource for writing (LOCK, RFC 4918 §9.10): an exclusive
     /// write lock for `seconds`, so another client's change can't land
-    /// between reading and writing it. Returns the lock token (§10.5).
-    pub fn lock(&self, href: &url::Url, owner: &str, seconds: u32) -> Result<String> {
+    /// while it's being edited here. `owner` is what other clients are told
+    /// holds it. Returns the lock (§10.5: its token; §9.10.1: how long the
+    /// server keeps it). Someone else's lock refuses it (`Locked`).
+    pub fn lock(&self, href: &url::Url, owner: &str, seconds: u32) -> Result<Lock> {
         let body = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:lockinfo xmlns:d=\"DAV:\"><d:lockscope><d:exclusive/></d:lockscope><d:locktype><d:write/></d:locktype><d:owner>{}</d:owner></d:lockinfo>",
             xml_escape(owner)
         );
-        let timeout = format!("Second-{seconds}");
+        let timeout = format!("Second-{}", seconds.max(1));
         let response = self.send(
             "LOCK",
             href,
@@ -1854,24 +1899,57 @@ impl Client {
                 t.trim()
                     .trim_start_matches('<')
                     .trim_end_matches('>')
+                    .trim()
                     .to_owned()
             });
-        let text = body_text(response)?;
+        let text = body_text_within(response, MOST_LOCK_ANSWER)?;
+        let doc = roxmltree::Document::parse(&text).ok();
         let token = header.filter(|t| !t.is_empty()).or_else(|| {
-            let doc = roxmltree::Document::parse(&text).ok()?;
-            let token = doc.descendants().find(|n| is(n, "locktoken"))?;
+            let token = doc.as_ref()?.descendants().find(|n| is(n, "locktoken"))?;
             token
                 .descendants()
                 .find(|n| is(n, "href"))?
                 .text()
                 .map(|t| t.trim().to_owned())
         });
-        token.with_context(|| t!("sync-dav-the-server-didnt-say-the-locks"))
+        let token = token.with_context(|| t!("sync-dav-the-server-didnt-say-the-locks"))?;
+        // A token is written into later requests' headers.
+        ensure!(
+            locks::is_token(&token),
+            t!("sync-dav-the-server-didnt-say-the-locks")
+        );
+        Ok(Lock {
+            token,
+            seconds: doc.as_ref().and_then(lock_seconds),
+        })
     }
-    // Backend-only until the UI calls it (see `lock`).
-    #[allow(dead_code)]
+    /// Keeps a lock for `seconds` more (RFC 4918 §9.10.2: LOCK without a
+    /// body, the token in `If`). Returns how long the server keeps it.
+    pub fn refresh_lock(&self, href: &url::Url, token: &str, seconds: u32) -> Result<Option<u32>> {
+        ensure!(
+            locks::is_token(token),
+            t!("sync-dav-the-server-didnt-say-the-locks")
+        );
+        let timeout = format!("Second-{}", seconds.max(1));
+        let condition = format!("(<{token}>)");
+        let response = self.send(
+            "LOCK",
+            href,
+            &[("Timeout", &timeout), ("If", &condition)],
+            String::new(),
+        )?;
+        let text = body_text_within(response, MOST_LOCK_ANSWER)?;
+        Ok(roxmltree::Document::parse(&text)
+            .ok()
+            .as_ref()
+            .and_then(lock_seconds))
+    }
     /// Releases a lock (UNLOCK, RFC 4918 §9.11).
     pub fn unlock(&self, href: &url::Url, token: &str) -> Result<()> {
+        ensure!(
+            locks::is_token(token),
+            t!("sync-dav-the-server-didnt-say-the-locks")
+        );
         self.send(
             "UNLOCK",
             href,
@@ -1907,21 +1985,50 @@ pub fn data_element(data: &str, content_type: &str) -> String {
     format!("<c:{data} content-type=\"{content_type}\" version=\"{version}\"/>")
 }
 
-/// Text escaped for an XML element.
+/// A lock taken (`Client::lock`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lock {
+    /// Its token (RFC 4918 §6.5).
+    pub token: String,
+    /// How long the server keeps it unless refreshed (§10.7), where it
+    /// says; `None` for "Infinite" or nothing said.
+    pub seconds: Option<u32>,
+}
+
+/// The most a LOCK's answer may be: a lock discovery, a few hundred bytes.
+const MOST_LOCK_ANSWER: u64 = 64 * 1024;
+
+/// The timeout of the lock a LOCK's answer discovers (RFC 4918 §14.29:
+/// `Second-N`), in seconds.
+fn lock_seconds(doc: &roxmltree::Document) -> Option<u32> {
+    let text = doc
+        .descendants()
+        .find(|n| is(n, "activelock"))?
+        .descendants()
+        .find(|n| is(n, "timeout"))?
+        .text()?;
+    let seconds = text.trim().strip_prefix("Second-")?;
+    seconds.trim().parse::<u32>().ok().filter(|s| *s > 0)
+}
+
 /// The most a server's answer may be: a whole calendar or address book
 /// read at once is large, but past this it is a fault or an attack, and
 /// would be parsed (and kept) in memory whole.
 const MOST_BODY: u64 = 256 * 1024 * 1024;
 /// A response's body as text, refusing one larger than `MOST_BODY`.
 fn body_text(response: reqwest::blocking::Response) -> Result<String> {
+    body_text_within(response, MOST_BODY)
+}
+/// A response's body as text, refusing one larger than `most`.
+fn body_text_within(response: reqwest::blocking::Response, most: u64) -> Result<String> {
     use std::io::Read;
-    if response.content_length().is_some_and(|n| n > MOST_BODY) {
+    if response.content_length().is_some_and(|n| n > most) {
         bail!(t!("sync-dav-the-servers-answer-is-too-large"));
     }
     let mut data = Vec::new();
-    response.take(MOST_BODY + 1).read_to_end(&mut data)?;
+    response.take(most + 1).read_to_end(&mut data)?;
     ensure!(
-        data.len() as u64 <= MOST_BODY,
+        data.len() as u64 <= most,
         t!("sync-dav-the-servers-answer-is-too-large")
     );
     Ok(match String::from_utf8(data) {
@@ -1930,6 +2037,7 @@ fn body_text(response: reqwest::blocking::Response) -> Result<String> {
     })
 }
 
+/// Text escaped for an XML element.
 fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -2025,7 +2133,21 @@ pub struct CollectionSetup {
     /// `calendar-timezone-id`) rather than as a VTIMEZONE, for a server
     /// with time zones by reference (`calendar-no-timezone`).
     pub timezone_by_id: bool,
+    /// The kinds of item a new calendar takes (`VEVENT`, `VTODO`,
+    /// `VJOURNAL`: RFC 4791 §5.2.3); empty: events and tasks.
+    pub components: Vec<&'static str>,
 }
+
+/// A conditional write or removal found the resource changed on the
+/// server since it was read (412: its ETag no longer matches).
+#[derive(Debug)]
+pub struct Changed;
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t!("sync-dav-this-was-changed-on-the-server"))
+    }
+}
+impl std::error::Error for Changed {}
 
 /// The server refused a request (403), with its body: a precondition
 /// element such as `valid-sync-token` says why.
@@ -2167,6 +2289,16 @@ pub fn start_url(given: &str, service: &str) -> Result<url::Url> {
     }
     Ok(start)
 }
+
+/// Someone else holds a lock on the resource (RFC 4918 §11.3, 423).
+#[derive(Debug)]
+pub struct Locked;
+impl std::fmt::Display for Locked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t!("sync-dav-someone-else-is-editing-this-on"))
+    }
+}
+impl std::error::Error for Locked {}
 
 /// The server has no such resource.
 #[derive(Debug)]
@@ -2371,6 +2503,7 @@ fn test_server_with(
                     "overwrite:",
                     "timeout:",
                     "lock-token:",
+                    "if:",
                 ]
                 .iter()
                 .any(|h| line.to_ascii_lowercase().starts_with(h))
@@ -2405,6 +2538,9 @@ fn test_server_with(
                 (format!("WWW-Authenticate: {text}\r\n"), String::new())
             } else if status.starts_with('3') {
                 (format!("Location: {text}\r\n"), String::new())
+            } else if method == "OPTIONS" && text.starts_with("DAV:") {
+                // The classes the test gives.
+                (format!("{text}\r\n"), String::new())
             } else if method == "OPTIONS" {
                 // A scheduling server's compliance classes.
                 ("DAV: 1, 3, calendar-access, calendar-auto-schedule, calendar-managed-attachments\r\n".to_owned(), text)
@@ -2496,7 +2632,11 @@ mod tests {
             }
             _ => ("404 Not Found", String::new()),
         });
-        let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let href = url::Url::parse(&format!("http://127.0.0.1:{port}/cal/home/"))?;
         let at = |p: &str| href.join(p).unwrap().to_string();
         let collection = Collection {
@@ -2595,7 +2735,11 @@ mod tests {
             ("DELETE", _) => ("204 No Content", String::new()),
             _ => ("404 Not Found", String::new()),
         });
-        let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let at = |p: &str| url::Url::parse(&format!("http://127.0.0.1:{port}{p}")).unwrap();
         let err = client
             .make_address_book(
@@ -2630,6 +2774,7 @@ mod tests {
             ("COPY", "/a/f.ics") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/b/f.ics</d:href><d:status>HTTP/1.1 423 Locked</d:status></d:response></d:multistatus>".into()),
             ("LOCK", "/doc") => {
                 assert!(body.contains("<d:exclusive/>") && body.contains("<d:owner>Picacho</d:owner>"), "{body}");
+                assert!(body.to_ascii_lowercase().contains("timeout: second-60"), "{body}");
                 ("200 OK", "<d:prop xmlns:d=\"DAV:\"><d:lockdiscovery><d:activelock><d:locktoken><d:href>urn:uuid:e71d4fae-5dec</d:href></d:locktoken></d:activelock></d:lockdiscovery></d:prop>".into())
             }
             ("UNLOCK", "/doc") => {
@@ -2639,7 +2784,11 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let at = |p: &str| url::Url::parse(&format!("http://127.0.0.1:{port}{p}")).unwrap();
         assert_eq!(
             client.transfer(&at("/a/e.ics"), &at("/b/e.ics"), "\"1\"", false)?,
@@ -2662,11 +2811,46 @@ mod tests {
                 )
                 .is_err()
         );
-        let token = client.lock(&at("/doc"), "Picacho", 60)?;
-        assert_eq!(token, "urn:uuid:e71d4fae-5dec");
-        client.unlock(&at("/doc"), &token)?;
+        let lock = client.lock(&at("/doc"), "Picacho", 60)?;
+        assert_eq!(lock.token, "urn:uuid:e71d4fae-5dec");
+        assert_eq!(lock.seconds, None, "no timeout said");
+        client.unlock(&at("/doc"), &lock.token)?;
         let seen = server.join().unwrap();
         assert_eq!(seen.len(), 4);
+        Ok(())
+    }
+
+    /// RFC 4918 §9.10: a lock's timeout is read from its discovery, a
+    /// token unsafe in a header is refused, and someone else's lock (423)
+    /// says so.
+    #[test]
+    fn locks_their_timeouts_and_others_locks() -> Result<()> {
+        let (port, server) = test_server(3, |method, path, _| {
+            match (method, path) {
+            ("LOCK", "/a") => ("200 OK", "<d:prop xmlns:d=\"DAV:\"><d:lockdiscovery><d:activelock><d:timeout>Second-180</d:timeout><d:locktoken><d:href> urn:uuid:a1 </d:href></d:locktoken></d:activelock></d:lockdiscovery></d:prop>".into()),
+            ("LOCK", "/b") => ("200 OK", "<d:prop xmlns:d=\"DAV:\"><d:lockdiscovery><d:activelock><d:timeout>Infinite</d:timeout><d:locktoken><d:href>urn:x&gt;y</d:href></d:locktoken></d:activelock></d:lockdiscovery></d:prop>".into()),
+            ("LOCK", "/c") => ("423 Locked", String::new()),
+            _ => ("404 Not Found", String::new()),
+        }
+        });
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
+        let at = |p: &str| url::Url::parse(&format!("http://127.0.0.1:{port}{p}")).unwrap();
+        assert_eq!(
+            client.lock(&at("/a"), "Picacho", 300)?,
+            Lock {
+                token: "urn:uuid:a1".into(),
+                seconds: Some(180)
+            }
+        );
+        assert!(client.lock(&at("/b"), "Picacho", 300).is_err());
+        let taken = client.lock(&at("/c"), "Picacho", 300).unwrap_err();
+        assert!(taken.is::<Locked>(), "{taken:#}");
+        assert!(client.unlock(&at("/a"), "urn:a b").is_err(), "nothing sent");
+        server.join().unwrap();
         Ok(())
     }
 
@@ -2729,7 +2913,11 @@ mod tests {
                 )
             }
         });
-        let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))?;
         assert_eq!(client.quota(&url)?, Some((0, 5)));
         assert_eq!(client.quota(&url)?, Some((0, 5)));
@@ -2743,9 +2931,13 @@ mod tests {
             )
         });
         let url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))?;
-        let err = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?
-            .quota(&url)
-            .unwrap_err();
+        let err = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?
+        .quota(&url)
+        .unwrap_err();
         assert!(err.to_string().contains("user name and password"), "{err}");
         assert_eq!(server.join().unwrap().len(), 2);
         // A token goes as Bearer (RFC 6750 §2.1), and a Digest challenge
@@ -2758,9 +2950,13 @@ mod tests {
         });
         let url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))?;
         assert!(
-            Client::with_token("ana", "secret", native_tls::TlsConnector::new()?)?
-                .quota(&url)
-                .is_err()
+            Client::with_token(
+                "ana",
+                "secret",
+                crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?)
+            )?
+            .quota(&url)
+            .is_err()
         );
         assert_eq!(server.join().unwrap().len(), 1);
         Ok(())
@@ -2805,7 +3001,11 @@ mod tests {
                 )
             }
         });
-        let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let href = url::Url::parse(&format!("http://127.0.0.1:{port}/c/"))?;
         let changes = client.changes(&href, "t0")?;
         assert_eq!(changes.token, "t2");
@@ -2878,7 +3078,11 @@ mod tests {
             "/" => ("207 Multi-Status", principal.into()),
             _ => ("404 Not Found", String::new()),
         });
-        let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let (at, p) =
             client.principal(&start_url(&format!("http://127.0.0.1:{port}"), "caldav")?)?;
         assert_eq!((at.port(), p.path()), (Some(target), "/p/ana/"));
@@ -2918,7 +3122,11 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let client = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let client = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let found = discover(
             &client,
             &format!("http://127.0.0.1:{port}"),

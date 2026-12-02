@@ -13,11 +13,13 @@ pub trait Scorer: Send + Sync {
 /// A bag of hashed features into one hidden layer and a logistic output,
 /// read from the `PICAOTP1` format: dimensions and threshold, then the
 /// weights, little-endian.
+///
+/// macOS runs the Core ML models instead (their thresholds their own); there
+/// only the tests read these.
+#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 pub struct NativeModel {
     dim: usize,
     hidden: usize,
-    // macOS runs the Core ML models, whose thresholds are their own.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub threshold: f32,
     /// One row of `hidden` weights per feature.
     embedding: Vec<f32>,
@@ -26,6 +28,7 @@ pub struct NativeModel {
     output_bias: f32,
 }
 
+#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 impl NativeModel {
     pub fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path).with_context(|| {

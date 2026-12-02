@@ -237,6 +237,9 @@ composer-attach-files-or-drop-them-here = Attach files (or drop them here)
 
 composer-templates = Templates
 
+# The heading over the templates in the composer's templates menu, in capitals
+composer-templates-heading = TEMPLATES
+
 composer-formatting-on-sent-with-bold-lists = Formatting on: sent with bold, lists and links
 
 composer-plain-text-turn-formatting-on = Plain text: turn formatting on
@@ -506,3 +509,23 @@ composer-edit-html = Edit HTML
 composer-html-source-back = Back to the formatted editor
 
 composer-html-source-notice = Editing the HTML: it’s sent as written. Going back to the formatted editor may simplify what it can’t show, such as some layouts.
+
+composer-autocrypt-tip-encrypt = Autocrypt suggests encrypting
+
+composer-autocrypt-tip-discourage = Autocrypt discourages it: some recipients may not read encrypted mail
+
+composer-autocrypt-tip-disable = No key is known yet for some recipients
+
+composer-autocrypt-suggests-encrypting = Everyone you’re writing to can read encrypted mail and prefers it (Autocrypt).
+
+composer-autocrypt-suggests-encrypting-reply = This answers encrypted mail, and everyone you’re writing to can read encrypted mail: encrypt the reply too?
+
+composer-autocrypt-encrypt = Encrypt
+
+composer-autocrypt-not-now = Not Now
+
+composer-autocrypt-discourages-encrypting = Some recipients may not be able to read encrypted mail: their key is old (their mail has come without it for a while) or came only from someone else’s message.
+
+composer-autocrypt-no-key-yet = No key is known yet for some recipients; Picacho looks for them when sending, and says who has none.
+
+composer-autocrypt-discouraged-doubt = Some recipients may not be able to read encrypted mail: their key is old or came only from someone else’s message (Autocrypt).

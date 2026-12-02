@@ -45,6 +45,12 @@ final class Native {
     /** Whether the system is in dark mode, from PicachoActivity's configuration. */
     static native void nightMode(boolean dark);
 
+    /**
+     * Whether a hardware keyboard is connected and open (not folded away),
+     * from PicachoActivity's configuration.
+     */
+    static native void hardwareKeyboard(boolean connected);
+
     /** A notification was tapped: {@code target} is where it goes (see Notifier). */
     static native void open(String target);
 

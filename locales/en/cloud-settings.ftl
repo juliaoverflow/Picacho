@@ -1,6 +1,6 @@
 # src/display/cloud_settings.rs: Settings → Composing → Large attachments.
 
-cloud-settings-explained = Attachments too large for your outgoing server are uploaded here and sent as links instead: to Nextcloud, a WebDAV folder, or a mail account’s Google Drive or OneDrive. Encrypted messages are never shared this way.
+cloud-settings-explained = Attachments too large for your outgoing server are uploaded here and sent as links instead: to Nextcloud, a WebDAV folder, a mail account’s Google Drive, OneDrive or Proton Drive, Dropbox, an S3-compatible bucket, or iCloud Drive. Encrypted messages are never shared this way.
 
 cloud-settings-kind = Storage
 
@@ -59,3 +59,45 @@ cloud-settings-choose-an-account = Choose the account whose storage to use.
 cloud-settings-connect = Connect
 
 cloud-settings-connecting = Waiting for the sign-in in your browser…
+
+cloud-settings-in-use-elsewhere = { $host } is set up on an Apple device: large attachments are sent by mail here.
+
+cloud-settings-needs-password = Enter the password or secret key: the one kept was Dropbox’s.
+
+cloud-settings-needs-endpoint-and-key = Enter the storage’s endpoint and your access key ID.
+
+cloud-settings-endpoint = Endpoint
+
+cloud-settings-endpoint-caption = Such as s3.eu-west-1.amazonaws.com, <account>.r2.cloudflarestorage.com or s3.us-west-004.backblazeb2.com
+
+cloud-settings-bucket = Bucket
+
+cloud-settings-region = Region
+
+cloud-settings-region-placeholder = Told from the endpoint
+
+cloud-settings-region-caption = Leave empty for AWS’s and Cloudflare R2’s; else as the service names it (us-east-1 when it has none)
+
+cloud-settings-access-key = Access key ID
+
+cloud-settings-secret-key = Secret access key
+
+cloud-settings-s3-public-address-caption = Where the bucket’s files are seen publicly (a public bucket or a CDN), for links that don’t end; empty for signed links
+
+cloud-settings-s3-links-expire-caption = Signed links work for at most 7 days; with a public address they don’t end.
+
+cloud-settings-dropbox-caption = Files go in Picacho’s folder in your Dropbox, each with a link anyone who has it can view.
+
+cloud-settings-dropbox-connected = Connected as { $account }. Connect again to use another account.
+
+cloud-settings-dropbox-not-connected = Not connected: Connect opens Dropbox in your browser.
+
+cloud-settings-dropbox-not-registered = This build of Picacho has no Dropbox app key (Settings → Developer → Config).
+
+cloud-settings-dropbox-links-expire-caption = Links that end need a paid Dropbox plan; otherwise they don’t end.
+
+cloud-settings-icloud-explained = Files are put in Picacho’s folder in iCloud Drive, and iCloud makes a link anyone can download a copy from once it has uploaded them. iCloud decides how long links work.
+
+cloud-settings-no-proton-account = Add a Proton account (signed in to Proton directly, not through Bridge) to use its Proton Drive.
+
+cloud-settings-proton-account-caption = Its own Proton Drive, over the account’s sign-in. Files are encrypted on this device before they’re uploaded; links carry their password after the #.

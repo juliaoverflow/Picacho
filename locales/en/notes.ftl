@@ -1,0 +1,69 @@
+# Notes: the Notes view (notebooks on this computer or on a CalDAV
+# server), notes made from email, and notes on single messages.
+
+manage-journal-notes = Notes
+manage-journal-on-this-computer = On this computer
+manage-journal-unnamed-notebook = Notebook
+manage-journal-no-subject = (No subject)
+manage-journal-from-email = From { $from }, { $when }
+manage-journal-conflicted-copy = { $title } (changed on two devices)
+manage-journal-write-something-first = Write a title or some text first.
+manage-journal-the-note-is-too-long = The note is too long to keep.
+manage-journal-that-link-cant-be-kept = That link can't be kept with the note.
+manage-journal-give-the-notebook-a-name = Give the notebook a name.
+manage-journal-that-name-cant-be-used = A notebook's name is one line of at most 255 characters.
+manage-journal-that-note-is-no-longer-there = That note is no longer there.
+manage-journal-that-notebook-is-no-longer-there = That notebook is no longer there.
+manage-journal-that-notebook-cant-take-notes = That notebook can't take notes: it's read-only.
+manage-journal-that-server-cant-keep-notebooks = Notebooks are kept on this computer or on a CalDAV server set up in Settings → Calendar.
+manage-journal-this-notebook-stays = The Notes notebook on this computer can't be deleted.
+
+manage-message-notes-the-note-is-too-long = A note on a message can be at most { $most } KB.
+manage-message-notes-the-shared-notes-cant-be-read = The notes on messages kept on the server can't be read.
+manage-message-notes-this-message-cant-have-a-note = This message can't have a note.
+manage-message-notes-too-many-notes = This account has too many notes on messages. Remove some first.
+
+notes-notes = Notes
+notes-all-notes = All notes
+notes-all-notebooks = All notebooks
+notes-new-note = New note
+notes-edit-note = Edit note
+notes-new-notebook = New notebook
+notes-rename-notebook = Rename notebook
+notes-delete-notebook = Delete notebook
+notes-delete-notebook-title = Delete Notebook
+notes-delete-notebook-body = “{ $name }” and its notes will be deleted, from its server too.
+notes-make-default-notebook = New notes go here
+notes-notebook-name = Notebook name
+notes-notebook-made = Made the notebook “{ $name }”
+notes-notebook-renamed = Renamed the notebook “{ $name }”
+notes-notebook-deleted = Notebook deleted
+notes-find = Find in notes
+notes-title = Title
+notes-write-here = Write here
+notes-tags-placeholder = Tags, separated by commas
+notes-save = Save
+notes-cancel = Cancel
+notes-delete = Delete
+notes-deleted = Note deleted
+notes-untitled = Untitled
+notes-reading = Reading…
+notes-read-now = Read now
+notes-read = { $n ->
+    [one] One note on your servers
+   *[other] { $n } notes on your servers
+}
+notes-no-notes-yet = No notes yet.
+notes-no-notes-found = No notes have those words.
+notes-more-notes = { $n ->
+    [one] One more note: find it by its words.
+   *[other] { $n } more notes: find them by their words.
+}
+notes-not-yet-on-the-server = Not on its server yet
+notes-open-the-email = Open the email
+notes-add-to-notes = Add to Notes
+notes-add-selection-to-notes = Add Selection to Notes
+notes-added-to-notes = Added “{ $title }” to Notes
+notes-has-a-note = has a note
+notes-share-message-notes = Share notes on messages
+notes-share-message-notes-caption = Notes you add to messages in the reader go to your other computers and phones through each account's server. Off, they stay on this computer.

@@ -9,7 +9,14 @@
 //! before. A To Do or Google Tasks account is a calendar source of tasks
 //! alone (`Server::tasks_only`), set up beside the others; its lists are
 //! that source's task lists (`todo:` and `gtasks:` hrefs), as a JMAP
-//! server's are.
+//! server's are. An Exchange account's tasks (EWS) come with its
+//! calendars, or as a source of tasks alone (`ews_tasks.rs`): its Tasks
+//! folder and the task folders in it are its lists (`ewstasks:` hrefs).
+//!
+//! Task lists are made, renamed and deleted where the service keeps lists
+//! of its own (Exchange, JMAP, To Do, Google Tasks): `create_task_list`,
+//! `rename_task_list`, `delete_task_list`. A service's own list (Exchange's
+//! Tasks, To Do's and Google's first, a JMAP server's default) stays.
 //!
 //! The Completed history is what was done here, newest first, per source
 //! (`TASKS_DONE`): servers are read for what is still to do, and a done
@@ -18,12 +25,35 @@ use super::*;
 use crate::manage::backend::dav_accounts::MailProvider;
 use crate::sync::tasks::{RemoteList, RemoteTask};
 
+#[path = "ews_tasks.rs"]
+mod ews_tasks;
+pub use ews_tasks::PREFIX as EWS_PREFIX;
+
 /// The list new tasks go to when none is chosen (its href), across sources.
 const DEFAULT_TASK_LIST: &str = "tasks_default_list";
 /// The most done tasks kept in the history, per source.
 const MOST_DONE: usize = 300;
 /// How long a done task stays in the history.
 const DONE_FOR: i64 = 90 * 86_400;
+/// The longest name a task list takes.
+const MOST_LIST_NAME: usize = 255;
+/// The longest repeat rule taken.
+const MOST_RULE: usize = 512;
+
+/// A task list's name as given: trimmed, not empty, not too long, one line.
+fn list_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    ensure!(!name.is_empty(), t!("manage-tasks-give-the-list-a-name"));
+    ensure!(
+        name.chars().count() <= MOST_LIST_NAME && !name.chars().any(char::is_control),
+        t!("manage-tasks-that-list-name-cant-be-used")
+    );
+    Ok(name.to_owned())
+}
+
+/// The repeat choices the task editor offers, as RRULEs: each from the
+/// day the task is due (the weekday, the day of the month, the date).
+pub const REPEATS: [&str; 4] = ["FREQ=DAILY", "FREQ=WEEKLY", "FREQ=MONTHLY", "FREQ=YEARLY"];
 
 /// A task as the Tasks view writes it, to add or to change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,6 +72,9 @@ pub struct TaskDraft {
     pub url: String,
     /// The list it goes to (its href); empty: where new tasks go.
     pub list: String,
+    /// How it repeats (an RRULE; empty: it doesn't); `None`: as it did.
+    /// Only lists that repeat tasks (`task_list_repeats`) take a rule.
+    pub repeat: Option<String>,
 }
 
 impl TaskDraft {
@@ -228,14 +261,14 @@ impl Backend {
         if server.feed {
             return Vec::new();
         }
-        if !server.jmap_account.is_empty() || server.tasks_only {
+        if !server.jmap_account.is_empty() || !server.ews_account.is_empty() || server.tasks_only {
             return self
                 .task_lists()
                 .into_iter()
                 .filter(|l| l.writable)
                 .collect();
         }
-        if !server.dav() {
+        if !server.dav() && server.pinal_account.is_empty() {
             return Vec::new();
         }
         self.calendars()
@@ -269,13 +302,7 @@ impl Backend {
                 None
             };
             let id = id.unwrap_or_else(|| {
-                let takes = |id: &String| {
-                    self.in_calendar_source(id, || {
-                        self.calendar_server()
-                            .is_some_and(|s| !s.jmap_account.is_empty())
-                            || self.task_calendar().is_some()
-                    })
-                };
+                let takes = |id: &String| self.in_calendar_source(id, || self.takes_tasks());
                 let first = self.default_calendar_source();
                 std::iter::once(first.clone())
                     .chain(self.calendar_source_ids())
@@ -298,11 +325,14 @@ impl Backend {
             p.calendar
         } else if let Some(a) = self.calendar_jmap(&server)? {
             self.jmap_task_list(&a)?
+        } else if let Some(a) = self.calendar_ews(&server)? {
+            self.ews_task_list(&a)?
         } else {
             self.task_calendar()
                 .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take"))?
                 .href
         };
+        self.check_repeat(&list, d, "")?;
         let mut event = Event {
             uid: format!("{}@picacho", uuid::Uuid::new_v4()),
             task: true,
@@ -323,6 +353,140 @@ impl Backend {
         Ok(saved)
     }
 
+    /// Adds tasks read from iCalendar (another app's) to task list `list`
+    /// (its href; `None` for where new tasks go), as they are: their UIDs,
+    /// notes, due dates, priorities, tags, subtasks' parents, reminders
+    /// and repeat rules (where the list repeats tasks). A task already
+    /// there by its UID is replaced where it is, and one done here before
+    /// isn't made again, so importing again adds nothing twice. Done ones
+    /// go to the Completed history. Tasks the server refuses are counted
+    /// and the rest still imported; a stop asked for with `cancel` ends it
+    /// with what was saved.
+    pub fn import_tasks(
+        &self,
+        read: Vec<Event>,
+        list: Option<&str>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<crate::manage::backend::calendar_files::Imported> {
+        let list = list
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .or_else(|| self.default_task_list());
+        if !within_one() {
+            let id = list
+                .as_deref()
+                .and_then(|l| self.calendar_source_of(l))
+                .unwrap_or_else(|| {
+                    let takes = |id: &String| self.in_calendar_source(id, || self.takes_tasks());
+                    let first = self.default_calendar_source();
+                    std::iter::once(first.clone())
+                        .chain(self.calendar_source_ids())
+                        .find(takes)
+                        .unwrap_or(first)
+                });
+            return self
+                .in_calendar_source(&id, || self.import_tasks(read, list.as_deref(), cancel));
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-set-up-a-calendar-server-in"))?;
+        ensure!(
+            !server.feed,
+            t!("manage-calendar-subscribed-calendars-are-read-only")
+        );
+        let list = match list {
+            Some(l) => l,
+            None => {
+                if let Some(a) = self.calendar_jmap(&server)? {
+                    self.jmap_task_list(&a)?
+                } else if let Some(a) = self.calendar_ews(&server)? {
+                    self.ews_task_list(&a)?
+                } else {
+                    self.task_calendar()
+                        .with_context(|| t!("manage-calendar-none-of-your-calendars-can-take"))?
+                        .href
+                }
+            }
+        };
+        let repeats = self.task_list_repeats(&list);
+        let mut open = self.calendar_tasks();
+        let done_here: std::collections::HashSet<String> = self
+            .completed_tasks()
+            .into_iter()
+            .map(|t| t.event.uid)
+            .collect();
+        // Parents before their subtasks, so each subtask's parent is there.
+        let mut read = read;
+        read.sort_by_key(|t| !t.parent.is_empty());
+        let mut done = crate::manage::backend::calendar_files::Imported::default();
+        for mut task in read {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                done.stopped = true;
+                break;
+            }
+            task.task = true;
+            if task.uid.trim().is_empty() {
+                task.uid = format!("{}@picacho", uuid::Uuid::new_v4());
+                task.source.clear();
+            }
+            if !repeats || task.recurrence.len() > MOST_RULE {
+                task.recurrence.clear();
+            }
+            let existing = open.iter().find(|t| t.event.uid == task.uid).cloned();
+            if existing.is_none() && done_here.contains(&task.uid) {
+                done.already += 1;
+                continue;
+            }
+            let replacing = existing.is_some();
+            let stored = match existing {
+                Some(s) => Stored {
+                    event: Event {
+                        sequence: s.event.sequence + 1,
+                        ..task
+                    },
+                    ..s
+                },
+                None => Stored {
+                    event: task,
+                    calendar: list.clone(),
+                    ..Default::default()
+                },
+            };
+            match self.calendar_save(&server, &stored.calendar, &stored) {
+                Ok(saved) => {
+                    open.retain(|t| t.event.uid != saved.event.uid);
+                    if saved.event.completed {
+                        self.remember_done(saved)?;
+                    } else {
+                        open.push(saved);
+                    }
+                    if replacing {
+                        done.replaced += 1;
+                    } else {
+                        done.added += 1;
+                    }
+                }
+                Err(e)
+                    if !replacing && crate::manage::backend::calendar_files::there_already(&e) =>
+                {
+                    done.already += 1
+                }
+                Err(e) => {
+                    done.failed += 1;
+                    done.first_error.get_or_insert_with(|| format!("{e:#}"));
+                }
+            }
+        }
+        caldav::sort_tasks(&mut open);
+        self.set_cal_pref(TASKS, &serde_json::to_string(&open)?)?;
+        if done.added + done.replaced + done.already == 0
+            && let Some(e) = &done.first_error
+        {
+            bail!("{e}");
+        }
+        Ok(done)
+    }
+
     /// Changes a task as written in the Tasks view, keeping the rest of it
     /// as the server has it. A task moved to another list is made there
     /// and taken out of the one it was in.
@@ -339,6 +503,12 @@ impl Backend {
             .iter()
             .position(|t| t.event.uid == uid)
             .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
+        let list = if d.list.is_empty() {
+            tasks[index].calendar.clone()
+        } else {
+            d.list.clone()
+        };
+        self.check_repeat(&list, d, &tasks[index].event.recurrence)?;
         if !d.list.is_empty() && d.list != tasks[index].calendar {
             let mut moved = tasks[index].clone();
             apply(&mut moved.event, d);
@@ -383,11 +553,14 @@ impl Backend {
             .into_iter()
             .filter(|t| t.event.parent == uid && t.calendar == task.calendar)
             .collect();
-        let jmap = self
+        // A JMAP server changes a task's lists in place; Exchange moves it
+        // to the other folder, keeping all it has.
+        let in_place = self
             .in_calendar_source(&target, || self.calendar_server())
-            .is_some_and(|s| !s.jmap_account.is_empty());
-        if from == target && jmap {
-            // Its list changed in place (`taskListIds`); its subtasks with it.
+            .is_some_and(|s| !s.jmap_account.is_empty() || !s.ews_account.is_empty());
+        if from == target && in_place {
+            // Its list changed in place (`taskListIds`, MoveItem); its
+            // subtasks with it.
             return self.in_calendar_source(&from, || {
                 let server = self
                     .calendar_server()
@@ -417,8 +590,9 @@ impl Backend {
             new.href = String::new();
             new.etag = String::new();
             new.schedule_tag = String::new();
+            // What was read of it at Exchange isn't the new one's.
+            new.event.kept = crate::sync::ews::tasks::without_state(&new.event.kept);
             // Its parent stays behind in the other list.
-            new.event.parent = String::new();
             let saved = self.calendar_save(&server, to, &new)?;
             let mut tasks = self.calendar_tasks();
             tasks.push(saved.clone());
@@ -436,6 +610,7 @@ impl Backend {
             new.href = String::new();
             new.etag = String::new();
             new.schedule_tag = String::new();
+            new.event.kept = crate::sync::ews::tasks::without_state(&new.event.kept);
             let saved = self.in_calendar_source(&target, || {
                 let server = self
                     .calendar_server()
@@ -473,6 +648,8 @@ impl Backend {
         let since = now - DONE_FOR;
         let found: Vec<Stored> = if server.feed {
             return Ok(0);
+        } else if let Some(a) = self.calendar_ews(&server)? {
+            self.ews_completed_tasks(&a, since)?
         } else if server.tasks_only {
             let (prefix, read) = if let Some(a) = self.calendar_graph(&server)? {
                 (
@@ -504,6 +681,9 @@ impl Backend {
                 ..Default::default()
             })
             .collect()
+        } else if !server.pinal_account.is_empty() {
+            // Read with the sealed calendars' events (`sync_pinal_calendar`).
+            self.pinal_done_tasks(since)
         } else if server.dav() {
             let calendars: Vec<caldav::Calendar> = self
                 .calendars()
@@ -513,7 +693,7 @@ impl Backend {
             caldav::completed_tasks(
                 &server,
                 &self.calendar_password()?,
-                self.tls_connector()?,
+                self.calendar_tls(&server)?,
                 &calendars,
                 since,
             )?
@@ -561,6 +741,248 @@ impl Backend {
     /// new events go).
     pub fn set_default_task_list(&self, href: &str) -> Result<()> {
         self.store.set_preference(DEFAULT_TASK_LIST, href)
+    }
+
+    /// Whether the source worked within can take a new task: a JMAP
+    /// server (which makes a list where it has none), Exchange (unless its
+    /// tasks are a task service's of their own), or one with a list for
+    /// tasks.
+    pub(super) fn takes_tasks(&self) -> bool {
+        let Some(server) = self.calendar_server() else {
+            return false;
+        };
+        if !server.jmap_account.is_empty() {
+            return true;
+        }
+        if !server.ews_account.is_empty() {
+            return server.tasks_only || !self.ews_tasks_elsewhere(&server.ews_account);
+        }
+        self.task_calendar().is_some()
+    }
+    /// The source that has task list `href` (its id), if any does.
+    pub fn task_list_source(&self, href: &str) -> Option<String> {
+        self.calendar_source_of(href)
+    }
+    /// Whether the source worked within keeps task lists of its own that
+    /// Picacho can make, rename and delete: Exchange, a JMAP server that
+    /// keeps tasks, Microsoft To Do and Google Tasks.
+    fn keeps_task_lists(&self) -> bool {
+        let Some(s) = self.calendar_server() else {
+            return false;
+        };
+        !s.feed
+            && ((!s.ews_account.is_empty()
+                && (s.tasks_only || !self.ews_tasks_elsewhere(&s.ews_account)))
+                || (!s.jmap_account.is_empty() && !self.task_lists().is_empty())
+                || (s.tasks_only && (!s.graph_account.is_empty() || !s.google_account.is_empty())))
+    }
+    /// The sources a new task list can be made in (their ids; each's name
+    /// is `calendar_source_label`'s).
+    pub fn task_list_sources(&self) -> Vec<String> {
+        self.calendar_source_ids()
+            .into_iter()
+            .filter(|id| self.in_calendar_source(id, || self.keeps_task_lists()))
+            .collect()
+    }
+    /// Whether task list `href` can be renamed and deleted here: one of a
+    /// source that keeps lists (`task_list_sources`), not its own first.
+    pub fn task_list_changeable(&self, href: &str) -> bool {
+        if !within_one() {
+            return self.calendar_source_of(href).is_some_and(|id| {
+                self.in_calendar_source(&id, || self.task_list_changeable(href))
+            });
+        }
+        self.keeps_task_lists()
+            && self
+                .task_lists()
+                .iter()
+                .any(|l| l.href == href && l.writable && !l.primary)
+    }
+    /// Whether tasks in list `href` can repeat as the editor writes them:
+    /// Exchange's (whose repeating tasks move on when done, `ews_tasks.rs`).
+    pub fn task_list_repeats(&self, href: &str) -> bool {
+        href.strip_prefix(EWS_PREFIX)
+            .is_some_and(|id| !id.is_empty())
+    }
+    /// Refuses a draft's repeat rule where list `list` can't keep it (a
+    /// rule left as it was, `before`, is always fine).
+    fn check_repeat(&self, list: &str, d: &TaskDraft, before: &str) -> Result<()> {
+        let Some(rule) = d.repeat.as_deref().map(str::trim) else {
+            return Ok(());
+        };
+        if rule.is_empty() || rule == before.trim() {
+            return Ok(());
+        }
+        ensure!(
+            rule.len() <= MOST_RULE && !rule.chars().any(char::is_control),
+            t!("sync-ews-tasks-exchange-cant-repeat-so")
+        );
+        ensure!(
+            crate::sync::ical::Rule::parse(rule).is_some(),
+            t!("sync-ews-tasks-exchange-cant-repeat-so")
+        );
+        ensure!(
+            self.task_list_repeats(list),
+            t!("manage-tasks-this-list-doesnt-repeat-tasks")
+        );
+        Ok(())
+    }
+
+    /// Makes a task list called `name` in source `source` (`task_list_sources`;
+    /// within a source, that one): a task folder in Exchange's Tasks, a
+    /// JMAP TaskList, a To Do or Google Tasks list.
+    pub fn create_task_list(&self, source: &str, name: &str) -> Result<caldav::Calendar> {
+        let name = list_name(name)?;
+        if !within_one() {
+            return self.in_calendar_source(source, || self.create_task_list(source, &name));
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-set-up-a-calendar-server-in"))?;
+        ensure!(
+            self.keeps_task_lists(),
+            t!("manage-tasks-this-account-cant-make-task-lists")
+        );
+        let made = if let Some(a) = self.calendar_ews(&server)? {
+            self.ews_create_task_list(&a, &name)?
+        } else if let Some(a) = self.calendar_jmap(&server)? {
+            let id =
+                self.with_jmap_calendars(&a, |s| crate::sync::jscal::create_task_list(s, &name))?;
+            caldav::Calendar {
+                href: format!("jmap:{id}"),
+                name: name.clone(),
+                writable: true,
+                components: vec!["VTODO".into()],
+                ..Default::default()
+            }
+        } else if let Some(a) = self.calendar_graph(&server)? {
+            let id = self.with_graph_calendars(&a, |s| s.create_todo_list(&name))?;
+            caldav::Calendar {
+                href: format!("todo:{id}"),
+                name: name.clone(),
+                writable: true,
+                components: vec!["VTODO".into()],
+                ..Default::default()
+            }
+        } else if let Some(a) = self.calendar_google(&server)? {
+            let id = self.with_google(&a, |s| s.create_task_list(&name))?;
+            caldav::Calendar {
+                href: format!("gtasks:{id}"),
+                name: name.clone(),
+                writable: true,
+                components: vec!["VTODO".into()],
+                ..Default::default()
+            }
+        } else {
+            bail!(t!("manage-tasks-this-account-cant-make-task-lists"));
+        };
+        let mut lists = self.task_lists();
+        lists.retain(|l| l.href != made.href);
+        lists.push(made.clone());
+        self.set_cal_pref(TASK_LISTS, &serde_json::to_string(&lists)?)?;
+        Ok(made)
+    }
+    /// Renames task list `href` on its service.
+    pub fn rename_task_list(&self, href: &str, name: &str) -> Result<()> {
+        let name = list_name(name)?;
+        if !within_one() {
+            let id = self
+                .calendar_source_of(href)
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            return self.in_calendar_source(&id, || self.rename_task_list(href, &name));
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        ensure!(
+            self.task_list_changeable(href),
+            t!("manage-tasks-this-list-cant-be-changed")
+        );
+        if let Some(a) = self.calendar_ews(&server)? {
+            self.ews_rename_task_list(&a, href, &name)?;
+        } else if let Some(a) = self.calendar_jmap(&server)? {
+            let id = href
+                .strip_prefix("jmap:")
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            self.with_jmap_calendars(&a, |s| crate::sync::jscal::rename_task_list(s, id, &name))?;
+        } else if let Some(a) = self.calendar_graph(&server)? {
+            let id = href
+                .strip_prefix("todo:")
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            self.with_graph_calendars(&a, |s| s.rename_todo_list(id, &name))?;
+        } else if let Some(a) = self.calendar_google(&server)? {
+            let id = href
+                .strip_prefix("gtasks:")
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            self.with_google(&a, |s| s.rename_task_list(id, &name))?;
+        } else {
+            bail!(t!("manage-tasks-this-list-cant-be-changed"));
+        }
+        let mut lists = self.task_lists();
+        for l in lists.iter_mut().filter(|l| l.href == href) {
+            l.name = name.clone();
+        }
+        self.set_cal_pref(TASK_LISTS, &serde_json::to_string(&lists)?)
+    }
+    /// Deletes task list `href` with its tasks, on its service (Exchange's
+    /// into Deleted Items). Its tasks leave the Completed history too.
+    pub fn delete_task_list(&self, href: &str) -> Result<()> {
+        if !within_one() {
+            let id = self
+                .calendar_source_of(href)
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            self.in_calendar_source(&id, || self.delete_task_list(href))?;
+            if self.store.preference(DEFAULT_TASK_LIST).as_deref() == Some(href) {
+                self.set_default_task_list("")?;
+            }
+            return Ok(());
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        ensure!(
+            self.task_list_changeable(href),
+            t!("manage-tasks-this-list-cant-be-changed")
+        );
+        if let Some(a) = self.calendar_ews(&server)? {
+            self.ews_delete_task_list(&a, href)?;
+        } else if let Some(a) = self.calendar_jmap(&server)? {
+            let id = href
+                .strip_prefix("jmap:")
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            self.with_jmap_calendars(&a, |s| crate::sync::jscal::delete_task_list(s, id))?;
+        } else if let Some(a) = self.calendar_graph(&server)? {
+            let id = href
+                .strip_prefix("todo:")
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            self.with_graph_calendars(&a, |s| s.delete_todo_list(id))?;
+        } else if let Some(a) = self.calendar_google(&server)? {
+            let id = href
+                .strip_prefix("gtasks:")
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            self.with_google(&a, |s| s.delete_task_list(id))?;
+        } else {
+            bail!(t!("manage-tasks-this-list-cant-be-changed"));
+        }
+        let mut lists = self.task_lists();
+        lists.retain(|l| l.href != href);
+        self.set_cal_pref(TASK_LISTS, &serde_json::to_string(&lists)?)?;
+        let mut tasks = self.calendar_tasks();
+        let before = tasks.len();
+        tasks.retain(|t| t.calendar != href);
+        if tasks.len() != before {
+            self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
+        }
+        let mut history = self.own_done();
+        let before = history.len();
+        history.retain(|t| t.calendar != href);
+        if history.len() != before {
+            self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)?;
+        }
+        if self.cal_pref(DEFAULT).as_deref() == Some(href) {
+            self.set_cal_pref(DEFAULT, "")?;
+        }
+        Ok(())
     }
 
     /// Keeps a task just done in the Completed history.
@@ -650,23 +1072,27 @@ impl Backend {
     }
 
     /// The mail accounts whose task service can be added: Outlook on
-    /// Microsoft Graph (To Do) and Google (Google Tasks), not set up already.
+    /// Microsoft Graph (To Do), Google (Google Tasks) and Exchange (its
+    /// tasks), not set up already. An Exchange account whose calendars are
+    /// a source has its tasks there.
     pub fn task_service_accounts(&self) -> Vec<Account> {
-        let taken: Vec<String> = self
-            .calendar_sources()
+        let mut taken: Vec<String> = self
+            .calendar_source_ids()
             .into_iter()
-            .filter(|(_, s, _)| s.tasks_only)
-            .filter_map(|(_, s, _)| s.account().map(str::to_owned))
+            .filter_map(|id| self.in_calendar_source(&id, || self.calendar_server()))
+            .filter(|s| s.tasks_only || !s.ews_account.is_empty())
+            .filter_map(|s| s.account().map(str::to_owned))
             .collect();
+        taken.sort();
+        taken.dedup();
         self.store
             .accounts()
             .unwrap_or_default()
             .into_iter()
-            .filter(|a| {
-                matches!(
-                    MailProvider::of(a),
-                    Some(MailProvider::Graph | MailProvider::Google)
-                ) && a.oauth
+            .filter(|a| match MailProvider::of(a) {
+                Some(MailProvider::Graph | MailProvider::Google) => a.oauth,
+                Some(MailProvider::Ews) => a.ews(),
+                _ => false,
             })
             .filter(|a| !taken.contains(&a.id))
             .collect()
@@ -699,6 +1125,17 @@ impl Backend {
                     ..Default::default()
                 }
             }
+            Some(MailProvider::Ews) => {
+                ensure!(a.ews(), t!("manage-tasks-only-outlook-and-google"));
+                caldav::Server {
+                    url: a.ews_endpoint(),
+                    user: a.email.clone(),
+                    ews_account: a.id.clone(),
+                    tasks_only: true,
+                    label: t!("manage-tasks-exchange-tasks", email = a.email),
+                    ..Default::default()
+                }
+            }
             _ => bail!(t!("manage-tasks-only-outlook-and-google")),
         };
         self.add_calendar_source(|| {
@@ -726,9 +1163,12 @@ impl Backend {
         Ok(())
     }
 
-    /// Reads a source of tasks alone (To Do, Google Tasks): its lists, and
-    /// the tasks still to do in them.
+    /// Reads a source of tasks alone (To Do, Google Tasks, Exchange): its
+    /// lists, and the tasks still to do in them.
     pub(super) fn sync_remote_tasks(&self, server: &caldav::Server) -> Result<usize> {
+        if let Some(a) = self.calendar_ews(server)? {
+            return self.sync_ews_tasks(&a);
+        }
         let now = chrono::Utc::now().timestamp();
         let (prefix, lists, found): (&str, Vec<RemoteList>, Vec<RemoteTask>) =
             if let Some(a) = self.calendar_graph(server)? {
@@ -763,6 +1203,7 @@ impl Backend {
                 name: l.name,
                 writable: l.writable,
                 components: vec!["VTODO".into()],
+                primary: l.default,
                 ..Default::default()
             })
             .collect();
@@ -1067,6 +1508,9 @@ fn apply(e: &mut Event, d: &TaskDraft) {
     e.categories = d.tags.clone();
     e.parent = d.parent.clone();
     e.url = d.url.trim().to_owned();
+    if let Some(rule) = &d.repeat {
+        e.recurrence = rule.trim().to_owned();
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Sparse MSIX / External Location package manifest registering Picacho's
-  Windows 11 Widgets Board provider (Inbox, Unread Mail, Calendar).
-  Built and registered by scripts/bundle-windows-widgets.ps1.
+  The sparse MSIX package (packaging with an external location) that gives
+  Picacho's Windows 11 Widgets Board provider (Inbox, Unread Mail,
+  Calendar, Packages, Receipts) package identity. scripts/bundle-windows.ps1
+  packs it with makeappx for each architecture the MSI is built for and
+  sets, in its copy, Identity's ProcessorArchitecture (x64 or arm64), its
+  Publisher (the signing certificate's subject; an unsigned build keeps the
+  one below, whose OID lets Windows 11 install it unsigned), its Version
+  (the MSI's) and the Windows App SDK runtime's MinVersion (from the
+  runtime package it bundles). The MSI installs PicachoWidgets.exe in
+  INSTALLDIR\Widgets, the package's external location, and registers the
+  package with `PicachoWidgets.exe -RegisterPackage`.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -15,8 +23,8 @@
 
   <Identity
     Name="PinalTech.Picacho.Widgets"
-    Publisher="CN=Pinal Technologies"
-    Version="0.2.0.0"
+    Publisher="CN=Pinal Tech, OID.2.25.311729368913984317654407730594956997722=1"
+    Version="0.0.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
@@ -27,13 +35,19 @@
   </Properties>
 
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <!-- The Widgets Board is Windows 11's. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+    <!-- The Windows App SDK (the Widgets API), a framework package the
+         registration installs from INSTALLDIR\Widgets\Runtime if missing. -->
+    <PackageDependency Name="Microsoft.WindowsAppRuntime.1.6" MinVersion="6000.318.2304.0"
+                       Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
   </Dependencies>
 
   <!-- The languages of Strings/<language>/Resources.resw (built into
        resources.pri), which the ms-resource: names below come from. -->
   <Resources>
     <Resource Language="en-us" />
+    <Resource Language="es-es" />
   </Resources>
 
   <Capabilities>
@@ -73,7 +87,7 @@
                   <CreateInstance ClassId="7F3E2D4A-8C19-4B5E-9A1D-2E6F4C8B3A50" />
                 </Activation>
                 <Definitions>
-                  <Definition Id="Picacho_Inbox" DisplayName="ms-resource:InboxName" Description="ms-resource:InboxDescription">
+                  <Definition Id="Picacho_Inbox" IsCustomizable="true" DisplayName="ms-resource:InboxName" Description="ms-resource:InboxDescription">
                     <Capabilities>
                       <Capability><Size Name="small" /></Capability>
                       <Capability><Size Name="medium" /></Capability>
@@ -86,7 +100,7 @@
                       <LightMode />
                     </ThemeResources>
                   </Definition>
-                  <Definition Id="Picacho_Unread" DisplayName="ms-resource:UnreadName" Description="ms-resource:UnreadDescription">
+                  <Definition Id="Picacho_Unread" IsCustomizable="true" DisplayName="ms-resource:UnreadName" Description="ms-resource:UnreadDescription">
                     <Capabilities>
                       <Capability><Size Name="small" /></Capability>
                       <Capability><Size Name="medium" /></Capability>
@@ -111,7 +125,7 @@
                       <LightMode />
                     </ThemeResources>
                   </Definition>
-                  <Definition Id="Picacho_Packages" DisplayName="ms-resource:PackagesName" Description="ms-resource:PackagesDescription">
+                  <Definition Id="Picacho_Packages" IsCustomizable="true" DisplayName="ms-resource:PackagesName" Description="ms-resource:PackagesDescription">
                     <Capabilities>
                       <Capability><Size Name="small" /></Capability>
                       <Capability><Size Name="medium" /></Capability>
@@ -124,7 +138,7 @@
                       <LightMode />
                     </ThemeResources>
                   </Definition>
-                  <Definition Id="Picacho_Receipts" DisplayName="ms-resource:ReceiptsName" Description="ms-resource:ReceiptsDescription">
+                  <Definition Id="Picacho_Receipts" IsCustomizable="true" DisplayName="ms-resource:ReceiptsName" Description="ms-resource:ReceiptsDescription">
                     <Capabilities>
                       <Capability><Size Name="small" /></Capability>
                       <Capability><Size Name="medium" /></Capability>

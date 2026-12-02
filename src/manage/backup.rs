@@ -66,16 +66,32 @@ const NOT_BACKED_UP: &[&str] = &[
     "pop_erased:",
     "pop_downloaded:",
     "offline_changes",
+    "offline_problems:",
+    "folder_layout:",
+    "filters_meta:",
     "draft_removals:",
     "traffic:",
     "jmap_submissions:",
     "jmap_state:",
     "jmap_push_installation",
+    // Each account's push subscription (its endpoint, server id, token) and
+    // iOS's APNs token and relay endpoints: this device's.
+    "jmap_push:",
+    "graph_push:",
+    "apns_",
+    // The desktop's UnifiedPush distributor registered with, and whether
+    // Picacho was quit (so pushes don't start it): this computer's.
+    "unified_push_",
     "relay_offer:",
+    "imap_acl:",
     // When lists were last shared with the server (each computer's own).
     "follow_ups_synced:",
     "snoozed_synced:",
     "settings_sync",
+    // Developer Settings: Config's values are in this computer's keychain,
+    // and a backup restored mustn't redirect sign-ins; the phone preview is
+    // this computer's.
+    "developer_",
     // Calendars' and address books' synchronization.
     "calendar_synced",
     "calendar_jmap_state",
@@ -83,6 +99,8 @@ const NOT_BACKED_UP: &[&str] = &[
     "calendar_feed_tried",
     "calendar_task_state",
     "calendar_reminded",
+    // Locks held on events being edited (their tokens): this computer's.
+    "calendar_held_locks",
     "contacts_synced",
     // Housekeeping done once, or now and then.
     "compact_after",
@@ -777,6 +795,19 @@ mod tests {
 
     fn same(a: &Contents, b: &Contents) -> bool {
         serde_json::to_value(a).unwrap() == serde_json::to_value(b).unwrap()
+    }
+
+    /// Push subscriptions and the APNs token are this device's: another
+    /// one restoring a backup registers anew. Choosing instant
+    /// notifications is a setting, and travels.
+    #[test]
+    fn push_state_stays_on_its_device() {
+        assert!(!backed_up("jmap_push:a1"));
+        assert!(!backed_up("jmap_push_installation"));
+        assert!(!backed_up("apns_device"));
+        assert!(!backed_up("apns_endpoints"));
+        assert!(backed_up("organizing"));
+        assert!(crate::manage::settings_file::SETTINGS.contains(&"instant_notifications"));
     }
 
     #[test]

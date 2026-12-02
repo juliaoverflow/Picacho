@@ -100,6 +100,7 @@ palette-open-calendar = Open Calendar
 palette-open-contacts = Open Contacts
 
 palette-open-tasks = Open Tasks
+palette-open-notes = Open Notes
 
 palette-open-local-folders = Open Local Folders
 

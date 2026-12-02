@@ -64,6 +64,9 @@ settings-contrast-in-emails = Contrast in emails
 
 settings-mailboxes = Mailboxes
 
+# The heading over the accounts in Settings' sidebar, in capitals
+settings-mailboxes-heading = MAILBOXES
+
 settings-all-accounts = All Accounts
 
 settings-with-more-than-one-account-list = Show every account's mail together at the top of the sidebar.
@@ -434,6 +437,20 @@ settings-links = Links
 settings-delivery = Delivery
 
 settings-new-mail-scheduled-mail-and-snoozes = Keep checking for mail, sending scheduled mail and bringing back snoozes.
+
+settings-instant-notifications = Instant notifications
+
+settings-instant-notifications-caption = New mail is announced as it arrives, for JMAP, Microsoft 365 and Outlook accounts, through Picacho's push relay and Apple's push service, which learn when mail arrives but not what it says.
+
+settings-instant-notifications-encrypted = Not available while the local database is encrypted (Settings → Privacy).
+
+settings-instant-notifications-no-relay = Not available: no push relay is set (Settings → Developer → Config).
+
+settings-instant-notifications-desktop-caption = New mail in JMAP accounts is announced as it arrives through the desktop's push service ({ $distributor }), which keeps one connection for every app and learns when mail arrives but not what it says. With Keep running in the background on, a push starts Picacho in the background.
+
+settings-instant-notifications-no-distributor = Not available: no UnifiedPush distributor runs on this desktop (KDE Plasma has one: System Settings → Push Notifications).
+
+settings-instant-notifications-no-session-bus = Not available: Picacho can't reach the desktop's session bus.
 
 settings-switching-signs-in-again = Instead of IMAP and SMTP. Switching signs in again in the browser and reads the account's mail again; drafts are kept.
 

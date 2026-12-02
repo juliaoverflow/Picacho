@@ -399,3 +399,58 @@ fn task_tags_are_a_field_each(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// An event's notes are several lines, kept as written when the editor
+/// moves to its own window and back; Ctrl+Enter in them saves.
+#[gpui::test]
+fn event_notes_keep_their_lines_in_a_window_and_back(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    act(
+        &view,
+        Action::Items(ItemAction::SetOpen(ItemOpen::Panel)),
+        cx,
+    );
+    act(&view, Action::NewEvent, cx);
+    frame(cx);
+    assert!(cx.debug_bounds("event-notes").is_some());
+    view.update_in(cx, |this, w, cx| {
+        this.event_notes.update(cx, |i, cx| {
+            i.set_text("Agenda:\n1. Budget\n2. Hiring", w, cx)
+        })
+    });
+    let made_here = view.read_with(cx, |this, _| this.event_notes.entity_id());
+    act(&view, place(ItemKind::Event, ItemPlace::Window), cx);
+    frame(cx);
+    view.read_with(cx, |this, cx| {
+        assert_ne!(this.event_notes.entity_id(), made_here);
+        assert_eq!(
+            this.event_notes.read(cx).value().as_ref(),
+            "Agenda:\n1. Budget\n2. Hiring"
+        );
+        assert!(this.event_notes.read(cx).is_multi_line());
+    });
+    act(&view, place(ItemKind::Event, ItemPlace::Floating), cx);
+    frame(cx);
+    cx.run_until_parked();
+    frame(cx);
+    view.read_with(cx, |this, cx| {
+        assert_eq!(
+            this.event_notes.read(cx).value().as_ref(),
+            "Agenda:\n1. Budget\n2. Hiring"
+        );
+    });
+    view.update_in(cx, |this, w, cx| {
+        this.event_notes.update(cx, |n, cx| n.focus(w, cx))
+    });
+    frame(cx);
+    cx.simulate_keystrokes("secondary-enter");
+    frame(cx);
+    view.read_with(cx, |this, cx| {
+        assert!(this.event_editing.is_none(), "saved");
+        assert_eq!(
+            this.event_notes.read(cx).value().as_ref(),
+            "Agenda:\n1. Budget\n2. Hiring",
+            "no line added"
+        );
+    });
+}

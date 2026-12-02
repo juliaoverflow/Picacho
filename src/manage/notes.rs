@@ -22,12 +22,19 @@ const END: &str = "-----END PICACHO NOTE-----";
 pub(crate) type NoteSources = Option<Vec<(String, Vec<u8>)>>;
 /// The most messages of Picacho's folder looked through for notes.
 const MOST: usize = 50;
+/// The largest message read as a note: what's kept there is bounded
+/// (`shared::MAX_LIST`), so a larger one isn't downloaded at all.
+const MAX_NOTE: u32 = 16 * 1024 * 1024;
 
 /// What a note's title says, by kind.
 fn title(kind: &str) -> String {
     match kind {
         "follow-ups" => "Picacho: follow-up reminders".to_owned(),
         "snoozed" => "Picacho: snoozed messages".to_owned(),
+        "encrypted-settings" => "Picacho: settings (encrypted)".to_owned(),
+        "encrypted-learning" => "Picacho: Local AI learning (encrypted)".to_owned(),
+        "encrypted-junk-filter" => "Picacho: junk filter (encrypted)".to_owned(),
+        "message-notes" => "Picacho: notes on messages".to_owned(),
         other => format!("Picacho: {other}"),
     }
 }
@@ -35,7 +42,7 @@ fn title(kind: &str) -> String {
 /// JSON text as ASCII alone, other characters as `\u` escapes (in pairs
 /// past U+FFFF): the same JSON, which no service's change of character set
 /// (one rebuilding the note from its parts) can spoil.
-fn ascii_json(data: &str) -> String {
+pub(crate) fn ascii_json(data: &str) -> String {
     let mut out = String::with_capacity(data.len());
     for c in data.chars() {
         if c.is_ascii() {
@@ -61,6 +68,12 @@ pub(crate) fn note_message(kind: &str, email: &str, data: &str) -> Vec<u8> {
         what = match kind {
             "follow-ups" => "follow-up reminders",
             "snoozed" => "snoozed messages",
+            "encrypted-settings" => "settings, encrypted with your Settings Sync passphrase",
+            "encrypted-learning" =>
+                "Local AI learning, encrypted with your Settings Sync passphrase",
+            "encrypted-junk-filter" =>
+                "junk filter's lessons, encrypted with your Settings Sync passphrase",
+            "message-notes" => "notes on your messages",
             other => other,
         }
     );
@@ -130,6 +143,8 @@ impl Backend {
             self.read_notes_jmap(a, kind)?
         } else if a.provider == Provider::Proton {
             self.read_notes_proton(a, kind)?
+        } else if a.zero_access() {
+            self.read_notes_za(a, kind)?
         } else {
             return Ok(None);
         };
@@ -162,11 +177,37 @@ impl Backend {
             self.write_note_jmap(a, &raw, old)
         } else if a.provider == Provider::Proton {
             self.write_note_proton(a, &raw, old)
+        } else if a.zero_access() {
+            self.write_note_za(a, &raw, old)
         } else {
             Ok(())
         }
     }
 
+    /// Removes the notes `ids` (as read), where an annotation now holds
+    /// what they held: IMAP alone keeps annotations.
+    pub(crate) fn erase_notes(&self, a: &Account, ids: &[String]) -> Result<()> {
+        if !a.imap() || ids.is_empty() {
+            return Ok(());
+        }
+        self.with_imap(a, |c| {
+            let Some(folder) = self.picacho_folder(c, a, false)? else {
+                return Ok(());
+            };
+            let uids: Vec<u32> = ids
+                .iter()
+                .filter_map(|id| id.split_once('\u{1f}'))
+                .filter(|(f, _)| *f == folder)
+                .filter_map(|(_, uid)| uid.parse().ok())
+                .collect();
+            if !uids.is_empty() {
+                c.select(&folder)?;
+                c.require_writable(t!("manage-shared-remove-old-notes"))?;
+                c.erase(&uids)?;
+            }
+            Ok(())
+        })
+    }
     /// IMAP: the notes in Picacho's folder, by UID.
     fn read_notes_imap(&self, a: &Account, kind: &str) -> Result<NoteSources> {
         self.with_imap(a, |c| {
@@ -184,7 +225,18 @@ impl Backend {
                 Err(e) => return Err(e.into()),
             };
             uids.sort_unstable();
-            let uids: Vec<u32> = uids.into_iter().rev().take(MOST).collect();
+            let mut uids: Vec<u32> = uids.into_iter().rev().take(MOST).collect();
+            if uids.is_empty() {
+                return Ok(Some(Vec::new()));
+            }
+            // Their sizes first: one too large to be a note isn't read.
+            let too_large: HashSet<u32> =
+                uid_fetch_rows(&mut c.session, &uid_ranges(&uids), "(UID RFC822.SIZE)")?
+                    .into_iter()
+                    .filter(|r| r.size.is_some_and(|s| s > MAX_NOTE))
+                    .map(|r| r.uid)
+                    .collect();
+            uids.retain(|u| !too_large.contains(u));
             if uids.is_empty() {
                 return Ok(Some(Vec::new()));
             }

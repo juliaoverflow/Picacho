@@ -120,3 +120,6 @@ dates-am-pm = { $half ->
         [am] AM
        *[pm] PM
     }
+
+# The Summary's heading: "Monday, December 1"
+dates-long-weekday-month-day = %A, %B %-d

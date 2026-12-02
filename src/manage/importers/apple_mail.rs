@@ -194,10 +194,7 @@ fn contacts(dir: &Path) -> Vec<FoundBook> {
     if cards.is_empty() {
         return Vec::new();
     }
-    vec![FoundBook {
-        name: t!("manage-importers-apple-contacts").to_owned(),
-        cards,
-    }]
+    vec![FoundBook::of(t!("manage-importers-apple-contacts"), cards)]
 }
 
 /// The cards in one Contacts database: each record's name and company,

@@ -53,14 +53,20 @@ impl MailApp {
                 if !this.accounts.iter().any(|x| x.id == a.id) {
                     return;
                 }
-                this.account_result(&a.id, IssueSource::Sync(key.1.clone()), &result);
+                this.account_result(&a.id, IssueSource::Sync(key.1.clone()), &result, cx);
+                if result.is_err() {
+                    // Said as the account's problem; its progress no more.
+                    announce::forget(cx, &announce::Work::Catalog(key.0.clone(), key.1.clone()));
+                }
                 if let Ok(catalog) = result {
                     let progress = Progress {
                         cataloged: catalog.cataloged,
                         total: catalog.total,
                     };
                     this.catalogs.insert(key.clone(), progress);
-                    if this.shows_only(&a.id) && this.mailbox().key() == key.1 {
+                    let shown = this.shows_only(&a.id) && this.mailbox().key() == key.1;
+                    this.announce_catalog(&key, progress, shown, cx);
+                    if shown {
                         this.show_catalog(catalog, cx);
                     }
                     if !progress.complete() {
@@ -168,7 +174,7 @@ impl MailApp {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.filling = false;
-                this.account_result(&a.id, IssueSource::Sync(key), &result);
+                this.account_result(&a.id, IssueSource::Sync(key), &result, cx);
                 if generation != this.load_generation {
                     this.wanted_rows.clear();
                     return;

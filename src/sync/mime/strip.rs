@@ -131,7 +131,8 @@ fn parameter(name: &str, value: &str) -> String {
 /// A size as the note says it.
 fn size_text(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / 1_048_576.)
+        let mb = crate::i18n::in_outgoing(|| crate::i18n::decimal(bytes as f64 / 1_048_576., 1));
+        format!("{mb} MB")
     } else if bytes >= 1024 {
         format!("{} KB", bytes / 1024)
     } else {

@@ -1,16 +1,27 @@
 //! Display: GPUI views, assets, and desktop notifications.
 mod assets;
+/// The unread count on the app icon (Dock, taskbar, Home Screen, docks).
+pub(crate) mod badge;
 /// Touch ID, Face ID and Android's biometrics, for the app lock.
 pub(crate) mod biometric;
 mod desktop;
+/// Whether a phone or tablet has a hardware keyboard connected.
+pub(crate) mod hardware_keyboard;
 /// `mailto:` addresses and email files Picacho was opened with.
 pub mod launch;
 pub mod notify;
+/// Picacho's windows as scenes of their own (an iPad's multitasking).
+pub(crate) mod scenes;
+/// Sign-in codes copied marked sensitive, and cleared after a while.
+pub(crate) mod secret_clipboard;
 pub(crate) mod ui;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub use ui::{new_backend, run_on, run_recovery_on};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use ui::{run, run_profile_manager, run_recovery};
+/// Picacho run from an AppImage: what starts it again, and its webview.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) mod appimage;
 /// Starting Picacho in the background when the person signs in.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod autostart;
@@ -19,6 +30,9 @@ mod autostart;
 pub mod instance;
 /// Open With… for attachments on macOS and Linux.
 pub(crate) mod open_with;
+/// The session bus starting Picacho in the background for a push.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) mod push_activation;
 /// Picacho in the background: a small process without the window.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod resident;

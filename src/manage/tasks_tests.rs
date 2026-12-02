@@ -32,6 +32,16 @@ fn google_tasks(tasks: Arc<M<Vec<Value>>>) -> test_server::Server {
         let mut kept = tasks.lock().unwrap();
         let parts: Vec<&str> = path.trim_start_matches("/tasks/v1/").split('/').collect();
         match (r.method.as_str(), parts.as_slice()) {
+            ("POST", ["users", "@me", "lists"]) => {
+                let mut l = r.json();
+                l["id"] = "L3".into();
+                answer(200, l)
+            }
+            ("PATCH", ["users", "@me", "lists", _]) => answer(200, r.json()),
+            ("DELETE", ["users", "@me", "lists", list]) => {
+                kept.retain(|t| t["list"] != *list);
+                (204, "application/json".into(), Vec::new())
+            }
             ("GET", ["users", "@me", "lists"]) => answer(
                 200,
                 json!({"items": [{"id": "L1", "title": "My Tasks"}, {"id": "L2", "title": "Errands"}]}),
@@ -727,5 +737,59 @@ fn to_do_steps_are_subtasks() -> Result<()> {
     assert!(!b.calendar_tasks().iter().any(|t| t.event.parent == "t1"));
     drop(b);
     std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Google Tasks' lists made, renamed and deleted; its first list stays.
+#[test]
+fn google_task_lists_are_made_renamed_and_deleted() -> Result<()> {
+    let (b, path) = backend()?;
+    let tasks = Arc::new(M::new(Vec::new()));
+    let google = google_tasks(tasks.clone());
+    let mut a = Account::new(Provider::Gmail);
+    a.email = "ana@example.org".into();
+    a.oauth = true;
+    a.incoming_host = "127.0.0.1".into();
+    a.incoming_port = google.port;
+    b.store.save_account(&a)?;
+    b.store.set_preference(
+        &format!("google_granted:{}", a.id),
+        &json!([crate::sync::oauth::GOOGLE_TASKS]).to_string(),
+    )?;
+    b.connect_task_service(&a, Arc::new(AtomicBool::new(false)))?;
+    assert!(!b.task_list_changeable("gtasks:L1"), "Google's first list");
+    assert!(b.task_list_changeable("gtasks:L2"));
+    assert!(!b.task_list_repeats("gtasks:L2"));
+    let sources = b.task_list_sources();
+    assert_eq!(sources.len(), 1);
+    // A name is one line.
+    assert!(b.create_task_list(&sources[0], "Two\nlines").is_err());
+    let made = b.create_task_list(&sources[0], " Trips ")?;
+    assert_eq!(
+        (made.href.as_str(), made.name.as_str()),
+        ("gtasks:L3", "Trips")
+    );
+    let t = b.add_task_draft(&TaskDraft {
+        summary: "Book".into(),
+        list: made.href.clone(),
+        ..Default::default()
+    })?;
+    b.set_default_task_list(&made.href)?;
+    b.rename_task_list(&made.href, "Travel")?;
+    assert!(
+        b.task_lists()
+            .iter()
+            .any(|l| l.href == made.href && l.name == "Travel")
+    );
+    b.complete_task(&t.event.uid, true)?;
+    assert_eq!(b.completed_tasks().len(), 1);
+    b.delete_task_list(&made.href)?;
+    assert!(!b.task_lists().iter().any(|l| l.href == made.href));
+    // Its tasks go, from the history too, and new tasks go elsewhere.
+    assert!(b.completed_tasks().is_empty());
+    assert!(tasks.lock().unwrap().is_empty());
+    assert_eq!(b.default_task_list(), None);
+    drop(b);
+    let _ = std::fs::remove_dir_all(path);
     Ok(())
 }

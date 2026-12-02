@@ -28,6 +28,10 @@ pub(crate) mod snooze;
 pub use snooze::Snoozed;
 #[path = "follow_up.rs"]
 pub mod follow_up;
+#[path = "journal.rs"]
+pub mod journal;
+#[path = "message_notes.rs"]
+pub mod message_notes;
 #[path = "notes.rs"]
 pub(crate) mod notes;
 #[path = "settings_sync.rs"]
@@ -38,10 +42,14 @@ pub use follow_up::FollowUp;
 #[path = "undo.rs"]
 mod undo;
 pub use undo::Moved;
+#[path = "calendar_edits.rs"]
+pub mod calendar_edits;
 #[path = "remote_search.rs"]
 mod remote_search;
 #[path = "retention.rs"]
 pub mod retention;
+#[path = "server_thread.rs"]
+pub mod server_thread;
 pub use remote_search::ServerResults;
 #[path = "archive.rs"]
 pub mod archive;
@@ -63,9 +71,13 @@ pub mod dav_accounts;
 pub mod detach;
 #[path = "local_folders.rs"]
 pub mod local_folders;
+#[path = "source_certificates.rs"]
+mod source_certificates;
 pub use detach::DetachTo;
 #[path = "extras.rs"]
 mod extras;
+#[path = "mailbox_acl.rs"]
+pub mod mailbox_acl;
 #[path = "rule_ops.rs"]
 mod rule_ops;
 pub(crate) use rule_ops::own_addresses;
@@ -79,30 +91,42 @@ mod large;
 pub mod mail_files;
 #[path = "opened.rs"]
 pub mod opened;
+#[path = "pim_sharing.rs"]
+mod pim_sharing;
 #[path = "pim_sources.rs"]
 pub mod pim_sources;
 #[path = "proton.rs"]
 mod proton;
+pub use proton::ProtonDriveSharer;
 #[path = "proton_push.rs"]
 mod proton_push;
 #[path = "redirect.rs"]
 pub mod redirect;
+#[path = "zero_access.rs"]
+mod zero_access;
 pub use proton_push::ProtonPushed;
 #[path = "api_filters.rs"]
 mod api_filters;
+#[path = "api_parts.rs"]
+mod api_parts;
+use api_parts::{apart_mail, apart_text, api_whole_most};
 #[path = "ews.rs"]
 mod ews;
 #[path = "gmail.rs"]
 mod gmail;
 #[path = "graph.rs"]
 mod graph;
+/// Microsoft Graph's change notifications through the push relay (iOS).
+#[cfg(any(target_os = "ios", test))]
+#[path = "graph_push.rs"]
+pub mod graph_push;
 #[path = "jmap.rs"]
 mod jmap;
 /// JMAP push subscriptions through the platform's push distributor.
 #[path = "jmap_push.rs"]
 pub mod jmap_push;
 pub use crate::sync::fido::{Method as KeyMethod, NeedsPin, Prompt as KeyPrompt};
-pub use extras::ServerNotes;
+pub use extras::{KeptSearch, ServerNotes};
 pub use jmap::HeldSubmission;
 pub use proton::ProtonNext;
 #[cfg(test)]
@@ -118,15 +142,13 @@ mod pinal_tests;
 #[path = "protocol_tests.rs"]
 mod protocol_tests;
 /// How far an account's background downloads read its mail: whole with
-/// Download attachments too, else its text alone where the server gives it
-/// apart from the attachments (IMAP, JMAP, Proton), else only mail listed
-/// without attachments. Attachments otherwise download when the message is
-/// opened.
+/// Download attachments too, else its text alone, apart from the
+/// attachments (IMAP's BODYSTRUCTURE, JMAP, Proton, the Gmail API, Graph,
+/// EWS, and zero-access Pinal Mail's first chunks). Attachments otherwise
+/// download when the message is opened, or one at a time when saved.
 pub(crate) fn prefetch_for(a: &Account) -> Prefetch {
     if a.sync.offline_attachments {
         Prefetch::Whole
-    } else if a.gmail_api() || a.graph() || a.ews() {
-        Prefetch::NoAttachments
     } else {
         Prefetch::Text
     }
@@ -218,6 +240,9 @@ mod kerberos_tests;
 #[path = "ldap_tests.rs"]
 mod ldap_tests;
 #[cfg(test)]
+#[path = "pim_sharing_tests.rs"]
+mod pim_sharing_tests;
+#[cfg(test)]
 #[path = "pim_tests.rs"]
 mod pim_tests;
 #[cfg(test)]
@@ -235,6 +260,9 @@ mod smtp_tests;
 #[cfg(test)]
 #[path = "sso_tests.rs"]
 mod sso_tests;
+#[cfg(test)]
+#[path = "zero_access_tests.rs"]
+mod zero_access_tests;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Change {
     Read(bool),
@@ -400,6 +428,26 @@ struct Pending {
 /// Where other people's OpenPGP keys are kept (see `Backend::keyring`).
 const OPENPGP_KEYS: &str = "openpgp:keys";
 
+/// The most distinct recipients Autocrypt's recommendation is worked out
+/// for (`Backend::autocrypt_recommendation`): past it, none is given.
+pub const AUTOCRYPT_RECOMMEND_LIMIT: usize = 500;
+
+/// `email` as Autocrypt keeps peers by it, trimmed and lowercased, if it is
+/// one plain address: something before and after its `@`, at most 254
+/// bytes (RFC 5321 §4.5.3.1.3), without spaces, controls or the
+/// characters that separate or bracket addresses.
+pub fn autocrypt_address(email: &str) -> Option<String> {
+    let email = email.trim();
+    let (local, domain) = email.rsplit_once('@')?;
+    let plain = !local.is_empty()
+        && !domain.is_empty()
+        && email.len() <= 254
+        && !email
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || ",;<>\"".contains(c));
+    plain.then(|| email.to_lowercase())
+}
+
 /// How many messages' verification results are kept (see `Recent`).
 const VERDICTS: usize = 1024;
 
@@ -458,6 +506,10 @@ pub struct Backend {
     /// Decrypted Pinal messages by id. Memory only: the cache on disk keeps
     /// them encrypted, so reloads from it get their bodies back from here.
     readable: Mutex<HashMap<String, Mail>>,
+    /// Folders renamed by another client whose cache was followed, by
+    /// account, as (old, new) names, until the window takes them
+    /// (`take_renamed_elsewhere`) to follow them in what it shows.
+    renamed_elsewhere: Mutex<HashMap<String, Vec<(String, String)>>>,
     /// The messages of `readable` that keep their decrypted text, the most
     /// recently read last (see `READABLE_BODIES`).
     readable_order: Mutex<std::collections::VecDeque<String>>,
@@ -474,8 +526,13 @@ pub struct Backend {
     /// read from: the calendar and invitations ask for them as they draw,
     /// and every event was parsed again for each.
     calendar_cache: Mutex<CalendarCache>,
+    /// Locks held on events being edited, by uid (`calendar_edits.rs`).
+    event_locks: Mutex<HashMap<String, calendar_edits::HeldLock>>,
     /// Signed-in IMAP connections by account; see `connection.rs`.
     connections: Mutex<HashMap<String, Connection>>,
+    /// Whether each account's IMAP server has ACL, as last noted
+    /// (`mailbox_acl`): kept here so connections don't read it back.
+    acl_offers: Mutex<HashMap<String, bool>>,
     limits: Mutex<Limits>,
     /// Mailbox layouts by (account, mailbox key), from the latest search.
     layouts: Mutex<HashMap<(String, String), Layout>>,
@@ -487,6 +544,10 @@ pub struct Backend {
     pending: Mutex<Option<Pending>>,
     /// How far the current sign-in has come; see `sign_in_step`.
     sign_in_step: Mutex<SignInStep>,
+    /// The confirmation code Pinal's consent screen shows for the running
+    /// sign-in's key grant (`sync::za::grant::SignInKey::code`), shown here
+    /// while the browser is open so the person can match the two.
+    sign_in_code: Mutex<Option<String>>,
     /// Messages being opened that wait for their account's connection, by
     /// account. Background downloads give way to them.
     waiting: Mutex<HashMap<String, usize>>,
@@ -540,6 +601,9 @@ pub struct Backend {
     /// which otherwise looks their domains up in DNS.
     #[cfg(test)]
     test_dmarc_pass: Vec<String>,
+    /// Pinal Mail's API for zero-access accounts in tests (a loopback server).
+    #[cfg(test)]
+    test_za_base: Mutex<Option<String>>,
 }
 /// See `Backend::wait_for`.
 struct Waiting<'a> {
@@ -558,6 +622,11 @@ impl Drop for Waiting<'_> {
     }
 }
 impl Backend {
+    /// Signs in with `secret` instead of the keychain's (tests).
+    #[cfg(test)]
+    pub(crate) fn set_test_secret(&mut self, secret: Secret) {
+        self.test_secret = Some(secret);
+    }
     pub fn new(store: Arc<Store>) -> Self {
         Self {
             store,
@@ -565,19 +634,23 @@ impl Backend {
             credentials: Mutex::new(HashMap::new()),
             mail_keys: Mutex::new(HashMap::new()),
             readable: Mutex::new(HashMap::new()),
+            renamed_elsewhere: Mutex::new(HashMap::new()),
             readable_order: Mutex::default(),
             keyring: Mutex::new(None),
             verdicts: Mutex::new(Recent::new()),
             certificates: Mutex::new(None),
             smime_verdicts: Mutex::new(Recent::new()),
             calendar_cache: Mutex::new(CalendarCache::default()),
+            event_locks: Mutex::new(HashMap::new()),
             connections: Mutex::new(HashMap::new()),
+            acl_offers: Mutex::new(HashMap::new()),
             limits: Mutex::new(Limits::default()),
             layouts: Mutex::new(HashMap::new()),
             layout_revisions: Mutex::new(HashMap::new()),
             layout_changes: AtomicU64::new(0),
             pending: Mutex::new(None),
             sign_in_step: Mutex::new(SignInStep::Browser),
+            sign_in_code: Mutex::new(None),
             waiting: Mutex::new(HashMap::new()),
             watchers: Mutex::new(HashMap::new()),
             folder_watchers: Mutex::new(HashMap::new()),
@@ -601,6 +674,8 @@ impl Backend {
             test_secret: None,
             #[cfg(test)]
             test_dmarc_pass: Vec::new(),
+            #[cfg(test)]
+            test_za_base: Mutex::new(None),
         }
     }
     /// Notes that someone is waiting for `id`'s connection until the
@@ -639,6 +714,39 @@ impl Backend {
         // The system's roots and the authorities Settings → Network →
         // Certificates trusts, TLS 1.2 at least; kept until those change.
         crate::sync::trust::connector()
+    }
+    /// The TLS settings for account `a`'s own servers (JMAP, Exchange, and
+    /// the calendars and contacts signing in as it): the usual ones,
+    /// presenting its client certificate where it has one.
+    pub(super) fn account_tls(&self, a: &Account) -> Result<crate::sync::trust::Tls> {
+        let client = crate::sync::client_tls::of(&a.id, !a.client_certificate.is_empty())?;
+        Ok(crate::sync::trust::Tls::new(self.tls_connector()?).with_client(client))
+    }
+    /// The TLS settings for a calendar or contacts source's server: signing
+    /// in as mail account `mail_account` (by id, where not empty), that
+    /// account's (`account_tls`); else, with `own` (a certificate of its
+    /// own chosen), the one kept for it under `owner`.
+    pub(super) fn source_tls(
+        &self,
+        mail_account: &str,
+        own: bool,
+        owner: &str,
+    ) -> Result<crate::sync::trust::Tls> {
+        if !mail_account.is_empty() {
+            // An account since removed presents nothing; signing in as it
+            // fails on its own.
+            return match self
+                .store
+                .accounts()?
+                .into_iter()
+                .find(|a| a.id == mail_account)
+            {
+                Some(a) => self.account_tls(&a),
+                None => Ok(crate::sync::trust::Tls::new(self.tls_connector()?)),
+            };
+        }
+        let client = crate::sync::client_tls::of(owner, own)?;
+        Ok(crate::sync::trust::Tls::new(self.tls_connector()?).with_client(client))
     }
     /// What Settings → Network → Certificates trusts, as saved.
     pub fn trust(&self) -> crate::sync::trust::Settings {
@@ -690,38 +798,24 @@ impl Backend {
     ) -> Result<Account> {
         self.forget_sign_in();
         self.step(&cancel, SignInStep::Browser);
-        let mut account = account.clone();
+        let account = account.clone();
         // Proton signs in in steps, which `proton_begin` starts.
         ensure!(
             account.provider != Provider::Proton,
             t!("manage-backend-sign-in-to-proton-with-its")
         );
         if account.service == crate::manage::model::Service::Pinal {
-            let (secret, who) = crate::sync::oauth::pinal(&account.email, cancel.clone(), &|| {
-                self.step(&cancel, SignInStep::Finishing)
-            })?;
-            ensure!(
-                account.email.is_empty() || account.email.eq_ignore_ascii_case(&who.email),
-                t!("manage-backend-choose-the-same-email-address-to")
-            );
-            let issued = crate::sync::oauth::pinal_account(&who.email, &who.name);
-            // Reconnecting keeps the account's place, settings and names.
-            account = Account {
-                id: account.id.clone(),
-                sync: account.sync,
-                nickname: account.nickname.clone(),
-                identities: account.identities.clone(),
-                reply_to: account.reply_to.clone(),
-                read_receipts: account.read_receipts,
-                delivery_receipts: account.delivery_receipts,
-                name: if account.name.is_empty() || account.name == account.email {
-                    issued.name.clone()
-                } else {
-                    account.name.clone()
-                },
-                ..issued
-            };
-            self.verify(account, secret, taken, &cancel, true)
+            let before = account.clone();
+            let (next, secret) = self.pinal_sign_in(&account, &[], &cancel)?;
+            let saved = self.verify(next, secret, taken, &cancel, true)?;
+            // Now reached another way (zero-access or not): its messages
+            // have other ids.
+            if before.zero_access() != saved.zero_access()
+                || before.zero_access.as_ref().is_some_and(|z| z.app_password)
+            {
+                self.forget_reached_mail(&saved)?;
+            }
+            Ok(saved)
         } else if account.oauth {
             // Signing in again, an Outlook account keeps the extra access it
             // was given (OneDrive, for large attachments), asked for again:
@@ -756,6 +850,11 @@ impl Backend {
     /// How far the running sign-in has come.
     pub fn sign_in_step(&self) -> SignInStep {
         *self.sign_in_step.lock().unwrap()
+    }
+    /// The confirmation code of the running Pinal sign-in's key grant,
+    /// while the browser is open.
+    pub fn sign_in_code(&self) -> Option<String> {
+        self.sign_in_code.lock().unwrap().clone()
     }
     /// Records progress unless this sign-in was abandoned, so a stale one
     /// finishing in the background cannot relabel a newer one.
@@ -912,6 +1011,9 @@ impl Backend {
         }
         // A retry can come long after the browser; renew an expiring token.
         crate::sync::oauth::refresh(account, secret)?;
+        if account.zero_access() {
+            return self.check_za(secret);
+        }
         if account.provider == Provider::Jmap {
             return self.check_jmap(account, secret);
         }
@@ -1173,6 +1275,10 @@ impl Backend {
         self.gmail.lock().unwrap().remove(id);
         self.graph.lock().unwrap().remove(id);
         self.ews.lock().unwrap().remove(id);
+        self.acl_offers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         self.layouts
             .lock()
             .unwrap()
@@ -1219,6 +1325,8 @@ impl Backend {
             .retain(|m| !m.starts_with(&mine));
         // A missing/inaccessible keychain must not prevent removing local mail.
         let _ = store::secret_entry(id).and_then(|e| e.delete_credential().map_err(Into::into));
+        // Its client certificate's key goes with it.
+        let _ = crate::sync::client_tls::forget(id);
         // The account's mail, perhaps most of the cache: its space given back.
         let _ = self.store.give_back_space();
         Ok(())
@@ -1250,6 +1358,63 @@ impl Backend {
         self.disconnect(&next.id);
         self.stop_watching(&next.id);
         self.store.save_account(&next)?;
+        Ok(next)
+    }
+    /// Presents a TLS client certificate for an account from now on, from
+    /// a PKCS#12 file and its password (`sync::client_tls`). An IMAP or
+    /// POP3 account presents it to its incoming, outgoing and filter
+    /// servers, signing in with it where they offer SASL EXTERNAL; a JMAP
+    /// or Exchange account to its server (sessions, push, Autodiscover
+    /// within its domain). Calendars and contacts signing in as the account
+    /// (CalDAV, CardDAV, or the account's own API) present it too. The
+    /// incoming server is signed in to with it first, and nothing is kept
+    /// if that fails.
+    pub fn set_client_certificate(
+        &self,
+        account: &Account,
+        der: &[u8],
+        password: &str,
+    ) -> Result<Account> {
+        use crate::sync::client_tls;
+        ensure!(
+            account.takes_client_certificate(),
+            t!("manage-backend-client-certificates-are-for-imap-pop3")
+        );
+        let imported = client_tls::import(der, password)?;
+        let mut next = account.clone();
+        next.client_certificate = imported.label.clone();
+        let lock = self.account_lock(&next.id);
+        let _operation = lock.lock().unwrap();
+        client_tls::try_out(&next.id, &imported)?;
+        // Sessions kept from before don't make the check.
+        self.forget_sessions_but_imap(&next.id);
+        // Kerberos and SSO accounts keep no password here.
+        let mut secret = self.saved_credentials(&next.id).unwrap_or_default();
+        let kept = self
+            .check_login(&next, &mut secret)
+            .and_then(|()| client_tls::keep(&next.id, &imported))
+            .and_then(|()| self.store.save_account(&next));
+        if let Err(e) = kept {
+            // The certificate it had before (if any) is read again.
+            client_tls::let_go(&next.id);
+            return Err(e);
+        }
+        // The connections made without it are replaced.
+        self.disconnect(&next.id);
+        self.stop_watching(&next.id);
+        Ok(next)
+    }
+    /// Stops presenting the account's client certificate, and removes it
+    /// from the keychain.
+    pub fn remove_client_certificate(&self, account: &Account) -> Result<Account> {
+        let mut next = account.clone();
+        next.client_certificate.clear();
+        let lock = self.account_lock(&next.id);
+        let _operation = lock.lock().unwrap();
+        self.store.save_account(&next)?;
+        crate::sync::client_tls::forget(&next.id)?;
+        self.disconnect(&next.id);
+        self.stop_watching(&next.id);
         Ok(next)
     }
     /// Allows (on) or stops (off) an Exchange account's Basic sign-in,
@@ -1613,42 +1778,66 @@ impl Backend {
     }
     /// Forgets what Autocrypt learned of `email` (Autocrypt 1.1 §2.3): its
     /// peer state, and its key where only Autocrypt gave it (see
-    /// `Keyring::reset_peer`). Their next message starts afresh.
-    // Backend-only until the UI calls it: resetting a person's Autocrypt state.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn reset_autocrypt_peer(&self, email: &str) -> Result<()> {
-        self.store
-            .remove_preference(&crate::manage::openpgp::peer_preference_key(email))?;
+    /// `Keyring::reset_peer`). Their next message starts afresh. Returns
+    /// whether there was anything to forget; an address that isn't one
+    /// (`autocrypt_address`) is refused.
+    pub fn reset_autocrypt_peer(&self, email: &str) -> Result<bool> {
+        let email = autocrypt_address(email).with_context(|| {
+            t!(
+                "manage-backend-autocrypt-reset-not-an-address",
+                email = email
+            )
+        })?;
+        let key = crate::manage::openpgp::peer_preference_key(&email);
+        let had_state = self.store.preference(&key).is_some();
+        if had_state {
+            self.store.remove_preference(&key)?;
+        }
         let mut next = crate::manage::openpgp::Keyring::clone(&self.keyring());
-        if next.reset_peer(email) {
+        let had_key = next.reset_peer(&email);
+        if had_key {
             self.set_keyring(next)?;
         }
-        Ok(())
+        Ok(had_state || had_key)
     }
-    /// Autocrypt's recommendation for a message from `a` to `recipients`
-    /// (Autocrypt 1.1 §2.3), with their peer state as kept. A suggestion
-    /// only: it never turns Encrypt on in the composer.
-    // Backend-only until the UI calls it: Autocrypt's encryption recommendation.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Autocrypt's recommendation for a message from your address `from`
+    /// to `recipients` (Autocrypt 1.1 §2.3), with their peer state as kept
+    /// and `from`'s prefer-encrypt=mutual (Settings → Encryption). A
+    /// suggestion only: it never turns Encrypt on in the composer.
+    ///
+    /// Recipients are taken once each, case aside; `None` past
+    /// `AUTOCRYPT_RECOMMEND_LIMIT` of them (each costs a key lookup and a
+    /// preference read), or for an address that isn't one.
     pub fn autocrypt_recommendation(
         &self,
-        own_mutual: bool,
+        from: &str,
         recipients: &[String],
         reply_to_encrypted: bool,
-    ) -> crate::manage::openpgp::Recommendation {
+    ) -> Option<crate::manage::openpgp::Recommendation> {
         use crate::manage::openpgp::{Peer, peer_preference_key};
-        let peers: Vec<(String, Option<Peer>)> = recipients
-            .iter()
+        let mut seen = HashSet::new();
+        let mut distinct: Vec<String> = Vec::new();
+        for r in recipients {
+            let r = autocrypt_address(r)?;
+            if seen.insert(r.clone()) {
+                if distinct.len() == AUTOCRYPT_RECOMMEND_LIMIT {
+                    return None;
+                }
+                distinct.push(r);
+            }
+        }
+        let peers: Vec<(String, Option<Peer>)> = distinct
+            .into_iter()
             .map(|r| {
                 let peer = self
                     .store
-                    .preference(&peer_preference_key(r))
+                    .preference(&peer_preference_key(&r))
                     .map(|v| Peer::from_preference(&v));
-                (r.trim().to_lowercase(), peer)
+                (r, peer)
             })
             .collect();
-        self.keyring()
-            .recommend(&peers, own_mutual, reply_to_encrypted)
+        let ring = self.keyring();
+        Some(ring.recommend(&peers, ring.prefers_mutual(from), reply_to_encrypted))
     }
     /// Forgets what OpenPGP and S/MIME found of messages read so far, so
     /// each is opened again when next read: a security key was unlocked.
@@ -1836,6 +2025,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.sync_proton(a, mailbox, limit);
         }
+        if a.zero_access() {
+            return self.sync_za(a, mailbox, limit);
+        }
         if a.provider == Provider::Jmap {
             return self.sync_jmap(a, mailbox, limit);
         }
@@ -1857,6 +2049,13 @@ impl Backend {
             self.replay_offline(c, a)?;
             // One LIST per sync keeps the folder list current.
             let names = c.names(true)?.to_vec();
+            // How it names folders, for folders made offline.
+            self.note_folder_layout(c, a, &names);
+            // Folders renamed elsewhere keep their cache, before any is
+            // checked or would be fetched again under its new name.
+            if let Err(e) = self.follow_listed_renames(c, a, &names) {
+                eprintln!("Picacho: couldn't check for folders renamed elsewhere: {e:#}");
+            }
             let folders = custom_folders(&names);
             let _ = self.store.save_folders(&a.id, &folders);
             if folder == Folder::All {
@@ -1974,9 +2173,146 @@ impl Backend {
             && saved.exists == now.messages
             && saved.days == a.sync.days
     }
+    /// RFC 8474 §4.1 with RFC 3501 §6.3.5: folders another client renamed,
+    /// recognized in the listing itself by the MAILBOXID each folder's
+    /// LIST-STATUS counters carry, before any of them is checked. A folder
+    /// cached under a name the server no longer lists, whose MAILBOXID and
+    /// UIDVALIDITY a newly listed name has, is that folder renamed: its
+    /// cache follows it (`Store::rename_mailbox`), sources included, as
+    /// for a rename made here, and its cleanup rules with it. An id two
+    /// old or two new names share is left alone, as is a new name already
+    /// cached. Folders whose saved state has no MAILBOXID yet (synced
+    /// before the server sent one) get the listing's, so their renames
+    /// are caught later. Returns the (old, new) names followed.
+    ///
+    /// Without MAILBOXID in the listing (no OBJECTID, or no LIST-STATUS),
+    /// nothing happens here: `renamed_from` catches the rename when the
+    /// new name is first selected.
+    fn follow_listed_renames(
+        &self,
+        c: &Connection,
+        a: &Account,
+        names: &[Name],
+    ) -> Result<Vec<(String, String)>> {
+        use std::collections::{HashMap, HashSet};
+        if !c.statuses.values().any(|s| s.mailbox_id.is_some()) {
+            return Ok(Vec::new());
+        }
+        let listed: HashSet<&str> = names.iter().map(|n| n.name.as_str()).collect();
+        let saved = self.store.mailbox_states(&a.id)?;
+        // Cached folders the server no longer lists, by MAILBOXID; `None`
+        // where several share one, which says nothing about which moved.
+        let mut gone: HashMap<&str, Option<&str>> = HashMap::new();
+        for (name, state) in &saved {
+            if !state.mailbox_id.is_empty() && !listed.contains(name.as_str()) {
+                gone.entry(state.mailbox_id.as_str())
+                    .and_modify(|old| *old = None)
+                    .or_insert(Some(name.as_str()));
+            }
+        }
+        // How many listed folders carry each id: one id on two folders
+        // can't be told apart either.
+        let mut carried: HashMap<&str, usize> = HashMap::new();
+        for status in c.statuses.values() {
+            if let Some(id) = status.mailbox_id.as_deref() {
+                *carried.entry(id).or_default() += 1;
+            }
+        }
+        let mut moved = Vec::new();
+        // In listing order, so the outcome doesn't depend on hashing.
+        for name in names {
+            let Some(status) = c.statuses.get(&name.name) else {
+                continue;
+            };
+            let Some(id) = status.mailbox_id.as_deref() else {
+                continue;
+            };
+            if let Some(state) = saved.get(&name.name) {
+                if state.mailbox_id.is_empty() && state.validity == status.validity {
+                    let state = store::MailboxState {
+                        mailbox_id: id.to_owned(),
+                        ..state.clone()
+                    };
+                    self.store
+                        .save_mailbox_state(&a.id, &name.name, Some(&state))?;
+                }
+                continue;
+            }
+            if carried.get(id) != Some(&1) {
+                continue;
+            }
+            let Some(Some(old)) = gone.get(id).copied() else {
+                continue;
+            };
+            let same_generation = status.validity > 0
+                && saved
+                    .get(old)
+                    .is_some_and(|state| state.validity == status.validity);
+            if same_generation {
+                // Each old name is followed once.
+                gone.remove(id);
+                moved.push((old.to_owned(), name.name.clone()));
+            }
+        }
+        let mut followed = Vec::with_capacity(moved.len());
+        for (old, new) in moved {
+            // One that can't be followed is left as it was: checking the
+            // new name tries again (`renamed_from`).
+            if let Err(e) = self.store.rename_mailbox(&a.id, &old, &new) {
+                eprintln!("Picacho: couldn't follow a folder renamed elsewhere: {e:#}");
+                continue;
+            }
+            self.forget_layout(a, &Mailbox::Remote(old.clone()));
+            self.forget_layout(a, &Mailbox::Remote(new.clone()));
+            followed.push((old, new));
+        }
+        self.note_renamed_elsewhere(a, &followed)?;
+        Ok(followed)
+    }
+    /// What follows a folder another client renamed, once its cache has:
+    /// its cleanup rules, favorites and virtual folders, as for a rename
+    /// made here (saved now, so they follow even with no window open), and
+    /// the window, told through `take_renamed_elsewhere`.
+    fn note_renamed_elsewhere(&self, a: &Account, moved: &[(String, String)]) -> Result<()> {
+        /// Renames kept per account for a window that hasn't asked yet;
+        /// past this the oldest go (what they changed is saved already).
+        const KEPT: usize = 256;
+        if moved.is_empty() {
+            return Ok(());
+        }
+        {
+            let mut waiting = self.renamed_elsewhere.lock().unwrap();
+            let list = waiting.entry(a.id.clone()).or_default();
+            list.extend(moved.iter().cloned());
+            if list.len() > KEPT {
+                let extra = list.len() - KEPT;
+                list.drain(..extra);
+            }
+        }
+        let mut org = crate::manage::organize::Organizing::load(&self.store);
+        if org.follow_renames(&a.id, moved) {
+            org.save(&self.store);
+        }
+        let mut retention = retention::RetentionSettings::load(&self.store);
+        if retention.follow_renames(&a.id, moved) {
+            retention.save(&self.store)?;
+        }
+        Ok(())
+    }
+    /// The account's folders renamed by another client whose cache was
+    /// followed since last asked, as (old, new) names, oldest first, for
+    /// the window to follow in its favorites, rules and open folder.
+    pub fn take_renamed_elsewhere(&self, account: &str) -> Vec<(String, String)> {
+        self.renamed_elsewhere
+            .lock()
+            .unwrap()
+            .remove(account)
+            .unwrap_or_default()
+    }
     /// The name `remote` had before another client renamed it: a cached
     /// mailbox with the same MAILBOXID and UIDVALIDITY (RFC 8474 §4.1, RFC
-    /// 3501 §6.3.5) that the server no longer lists.
+    /// 3501 §6.3.5) that the server no longer lists. For servers whose
+    /// listing doesn't carry MAILBOXID (`follow_listed_renames`).
     fn renamed_from(
         &self,
         c: &mut Connection,
@@ -2048,7 +2384,8 @@ impl Backend {
             && let Some(old) = self.renamed_from(c, a, remote, &selected)
         {
             self.store.rename_mailbox(&a.id, &old, remote)?;
-            self.forget_layout(a, &Mailbox::Remote(old));
+            self.forget_layout(a, &Mailbox::Remote(old.clone()));
+            self.note_renamed_elsewhere(a, &[(old, remote.to_owned())])?;
             return self.sync_remote(c, a, mailbox, remote, limit);
         }
         let Some((state, uid_next)) = state.zip(selected.uid_next).filter(|(state, next)| {
@@ -2192,6 +2529,9 @@ impl Backend {
         }
         if a.provider == Provider::Proton {
             return self.catalog_proton(a, mailbox, batch);
+        }
+        if a.zero_access() {
+            return self.catalog_za(a, mailbox, batch);
         }
         if a.provider == Provider::Jmap {
             return self.catalog_jmap(a, mailbox, batch);
@@ -2936,7 +3276,10 @@ impl Backend {
             let mails = match prefetch_for(a) {
                 Prefetch::Whole => mails,
                 Prefetch::Text
-                    if a.provider == Provider::Proton || a.provider == Provider::Jmap =>
+                    if a.provider == Provider::Proton
+                        || a.provider == Provider::Jmap
+                        || a.native_api()
+                        || a.ews() =>
                 {
                     let (files, plain): (Vec<Mail>, Vec<Mail>) =
                         mails.into_iter().partition(|m| m.has_attachments);
@@ -2947,15 +3290,11 @@ impl Backend {
                     ahead.extend(mails.into_iter().map(|m| (a, m)));
                     continue;
                 }
-                // Mail with attachments waits until it is opened.
-                Prefetch::NoAttachments => {
-                    mails.into_iter().filter(|m| !m.has_attachments).collect()
-                }
             };
             // Larger ones download in parts (IMAP), or only their text.
             let limit = match a.provider {
                 // Read one at a time (`read`), as the APIs give them.
-                _ if a.native_api() || a.ews() => 0,
+                _ if a.native_api() || a.ews() || a.zero_access() => 0,
                 Provider::Proton | Provider::Jmap => MAX_MESSAGE,
                 _ => large::CHUNK,
             };
@@ -2963,7 +3302,7 @@ impl Backend {
                 mails.into_iter().partition(|m| (m.size as usize) <= limit);
             one_by_one.extend(large.into_iter().map(|m| (a, m)));
             let fetched = match a.provider {
-                _ if a.native_api() || a.ews() => Ok(0),
+                _ if a.native_api() || a.ews() || a.zero_access() => Ok(0),
                 Provider::Proton => self.fetch_sources_proton(a, &small, cancel),
                 Provider::Jmap => self.fetch_sources_jmap(a, &small, cancel),
                 _ => self.fetch_sources_for_parcels(a, &small, cancel),
@@ -3011,8 +3350,7 @@ impl Backend {
     /// Reads a message known only by its headers ahead of time, as far as
     /// the account's background downloads go (`prefetch_for`): its text
     /// alone where it carries attachments, which download when it is
-    /// opened. Whether anything was kept: nothing for mail listed with
-    /// attachments from a server whose text isn't read apart from them.
+    /// opened. Whether anything was kept.
     fn read_ahead(&self, a: &Account, m: &Mail) -> Result<bool> {
         let prefetch = prefetch_for(a);
         // Too large to keep, `read` reads its text alone anyway.
@@ -3025,12 +3363,26 @@ impl Backend {
             let _operation = lock.lock().unwrap();
             drop(waiting);
             match a.provider {
-                _ if prefetch == Prefetch::NoAttachments => {
-                    if m.has_attachments {
-                        return Ok(false);
+                // Zero-access Pinal Mail: the chunks its text is in.
+                _ if a.zero_access() && m.has_attachments => match self.za_text_ahead(a, m)? {
+                    zero_access::ZaAhead::Text(next) => Some(*next),
+                    zero_access::ZaAhead::Whole(raw) => {
+                        self.store.save_raw(&m.id, &raw)?;
+                        None
                     }
-                    None
+                    zero_access::ZaAhead::Later => return Ok(false),
+                },
+                _ if a.zero_access() => None,
+                // Gmail's API, Graph and EWS: the text and the files' list.
+                _ if (a.native_api() || a.ews()) && m.has_attachments => {
+                    match self.read_api_parts(a, m) {
+                        Ok(parts) => apart_text(m, parts),
+                        // Gone meanwhile: nothing to keep.
+                        Err(e) if crate::sync::rest::not_found(&e) => return Ok(false),
+                        Err(e) => return Err(e),
+                    }
                 }
+                _ if a.native_api() || a.ews() => None,
                 Provider::Proton if m.has_attachments => Some(self.read_proton_parts(a, m)?),
                 Provider::Jmap if m.has_attachments => Some(self.read_jmap_parts(a, m)?),
                 Provider::Proton | Provider::Jmap => None,
@@ -3457,12 +3809,26 @@ impl Backend {
                 return Ok(next);
             }
             self.download_jmap(a, m)?
-        } else if a.gmail_api() {
-            self.download_gmail(a, m)?
-        } else if a.graph() {
-            self.download_graph(a, m)?
-        } else if a.ews() {
-            self.download_ews(a, m)?
+        } else if a.zero_access() {
+            self.download_za(a, m)?
+        } else if a.native_api() || a.ews() {
+            // Too large to download whole through the API: its text alone,
+            // and attachments one at a time when saved.
+            if m.size as usize > api_whole_most(a) {
+                if m.partial && m.body.is_some() {
+                    return Ok(m.clone());
+                }
+                let next = apart_mail(m, self.read_api_parts(a, m)?);
+                self.store.save_messages(std::slice::from_ref(&next))?;
+                return Ok(next);
+            }
+            if a.gmail_api() {
+                self.download_gmail(a, m)?
+            } else if a.graph() {
+                self.download_graph(a, m)?
+            } else {
+                self.download_ews(a, m)?
+            }
         } else {
             if a.provider == Provider::Pop3 {
                 // Listed by its headers (TOP): download it whole now.
@@ -3522,6 +3888,13 @@ impl Backend {
     /// A downloaded message read for showing, and what of it the cache
     /// keeps. Zero-access mail keeps only what the server could already
     /// see; its body stays in memory and is decrypted again later.
+    /// The text encoding chosen for `m` in the reader, in place of the
+    /// one its parts are labelled with.
+    pub fn chosen_charset(&self, m: &Mail) -> Option<&'static encoding_rs::Encoding> {
+        self.store
+            .preference(&crate::manage::reading::charset_key(&m.account, &m.id))
+            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+    }
     fn parse_read(&self, a: &Account, m: &Mail, raw: &[u8]) -> Result<(Mail, Mail)> {
         self.learn_autocrypt(raw);
         let (protection, plain) = self.plaintext_of(a, Some(&m.id), raw)?;
@@ -3566,7 +3939,19 @@ impl Backend {
                 }
             }
         }
-        let mut next = parse_message(&plain, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
+        // In the text encoding chosen in the reader, where one was.
+        let mut next = match self.chosen_charset(m) {
+            Some(charset) => crate::sync::mime::parse_message_in(
+                &plain,
+                a,
+                &m.id,
+                m.folder,
+                &m.remote_folder,
+                m.uid,
+                charset,
+            )?,
+            None => parse_message(&plain, a, &m.id, m.folder, &m.remote_folder, m.uid)?,
+        };
         next.unread = m.unread;
         next.starred = m.starred;
         next.size = m.size;
@@ -3645,7 +4030,8 @@ impl Backend {
     }
     /// Makes a folder called `leaf` on the server, inside `parent` (one of
     /// the account's own folders) or at the top level. Whether this
-    /// sign-in may is the server's to say.
+    /// sign-in may is the server's to say. Offline, the folder shows at
+    /// once and is made with the next connection (`offline.rs`).
     pub fn create_remote_folder(
         &self,
         a: &Account,
@@ -3658,8 +4044,60 @@ impl Backend {
         );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        let result = self.online(
+            a,
+            |c| self.create_folder_imap(c, a, parent, leaf),
+            || self.create_folder_api(a, parent, leaf),
+        );
+        match result {
+            Err(e) if crate::sync::retry::later(&e) => self.create_folder_offline(a, parent, leaf),
+            other => other,
+        }
+    }
+    /// Whether the account reaches its mailbox through an API (Proton,
+    /// zero-access Pinal Mail, JMAP, Gmail's, Microsoft Graph, Exchange
+    /// Web Services) rather than IMAP or POP3.
+    pub(super) fn uses_api(a: &Account) -> bool {
+        a.provider == Provider::Proton
+            || a.zero_access()
+            || a.provider == Provider::Jmap
+            || a.gmail_api()
+            || a.graph()
+            || a.ews()
+    }
+    /// Runs `imap` on a connection (IMAP accounts) or `api` (accounts
+    /// reached through an API), with the changes made offline sent first,
+    /// in order. Callers hold the account lock.
+    fn online<T>(
+        &self,
+        a: &Account,
+        imap: impl FnOnce(&mut Connection) -> Result<T>,
+        api: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        if Self::uses_api(a) {
+            self.replay_api(a)?;
+            return api();
+        }
+        if a.provider == Provider::Pop3 {
+            return api();
+        }
+        self.with_imap(a, |c| {
+            self.replay_offline(c, a)?;
+            imap(c)
+        })
+    }
+    /// `create_remote_folder` through the account's API. Callers hold the lock.
+    pub(super) fn create_folder_api(
+        &self,
+        a: &Account,
+        parent: Option<&str>,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         if a.provider == Provider::Proton {
             return self.create_folder_proton(a, parent, leaf);
+        }
+        if a.zero_access() {
+            return self.create_folder_za(a, parent, leaf);
         }
         if a.provider == Provider::Jmap {
             let change = self.create_folder_jmap(a, parent, leaf)?;
@@ -3675,32 +4113,41 @@ impl Backend {
         if a.ews() {
             return self.create_folder_ews(a, parent, leaf);
         }
-        let change = self.with_imap(a, |c| {
-            let names = c.names(true)?.to_vec();
-            let namespace = c.namespace()?;
-            let name = new_folder_name(&names, a.provider, parent, leaf, namespace.as_deref())?;
-            if let Some(parent) = parent {
-                c.require_rights(parent, "k", t!("manage-backend-make-folders"))?;
-            }
-            let label = decode_name(&name);
-            let wire = c.mailbox(&name)?;
-            allowed(
-                c.session.run_command_and_check_ok(format!("CREATE {wire}")),
-                || t!("manage-backend-create", label = label),
-            )?;
-            subscribe(c, &name)?;
-            Ok(FolderChange {
-                folders: custom_folders(c.names(true)?),
-                moved: vec![],
-            })
-        })?;
+        bail!(t!("manage-backend-this-accounts-folders-arent-kept-on"))
+    }
+    /// `create_remote_folder` over IMAP. Callers hold the lock.
+    fn create_folder_imap(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        parent: Option<&str>,
+        leaf: &str,
+    ) -> Result<FolderChange> {
+        let names = c.names(true)?.to_vec();
+        let namespace = c.namespace()?;
+        let name = new_folder_name(&names, a.provider, parent, leaf, namespace.as_deref())?;
+        if let Some(parent) = parent {
+            c.require_rights(parent, "k", t!("manage-backend-make-folders"))?;
+        }
+        let label = decode_name(&name);
+        let wire = c.mailbox(&name)?;
+        allowed(
+            c.session.run_command_and_check_ok(format!("CREATE {wire}")),
+            || t!("manage-backend-create", label = label),
+        )?;
+        subscribe(c, &name)?;
+        let change = FolderChange {
+            folders: custom_folders(c.names(true)?),
+            moved: vec![],
+        };
         self.store.save_folders(&a.id, &change.folders)?;
         Ok(change)
     }
     /// Renames one of the account's own folders on the server to `leaf`,
     /// keeping its place; the folders inside it move with it. Their
     /// cached mail is forgotten, since its identity names the old folder,
-    /// and syncs again from the new one.
+    /// and syncs again from the new one. Offline, the rename shows at once
+    /// and reaches the server with the next connection.
     pub fn rename_remote_folder(
         &self,
         a: &Account,
@@ -3727,11 +4174,33 @@ impl Backend {
         );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        let result = self.online(
+            a,
+            |c| self.rename_folder_imap(c, a, name, leaf),
+            || self.rename_folder_api(a, name, leaf),
+        );
+        match result {
+            Err(e) if crate::sync::retry::later(&e) => self.rename_folder_offline(a, name, leaf),
+            other => other,
+        }
+    }
+    /// `rename_remote_folder` through the account's API. Callers hold the lock.
+    pub(super) fn rename_folder_api(
+        &self,
+        a: &Account,
+        name: &str,
+        leaf: &str,
+    ) -> Result<FolderChange> {
         if a.provider == Provider::Proton {
             return self.rename_folder_proton(a, name, leaf);
         }
+        if a.zero_access() {
+            return self.rename_folder_za(a, name, leaf);
+        }
         if a.provider == Provider::Jmap {
-            return self.rename_folder_jmap(a, name, leaf);
+            let change = self.rename_folder_jmap(a, name, leaf)?;
+            self.forget_moved_layouts(a, &change.moved);
+            return Ok(change);
         }
         if a.gmail_api() {
             return self.rename_folder_gmail(a, name, leaf);
@@ -3742,45 +4211,51 @@ impl Backend {
         if a.ews() {
             return self.rename_folder_ews(a, name, leaf);
         }
-        let change = self.with_imap(a, |c| {
-            let names = c.names(true)?.to_vec();
-            let namespace = c.namespace()?;
-            let next = renamed_folder_name(&names, a.provider, name, leaf, namespace.as_deref())?;
-            if next != name {
-                c.require_rights(name, "x", t!("manage-backend-rename-the-folder"))?;
-            }
-            if next == name {
-                return Ok(FolderChange {
-                    folders: custom_folders(&names),
-                    moved: vec![],
-                });
-            }
-            let moved: Vec<(String, String)> = folder_and_inside(&names, name)
-                .into_iter()
-                .map(|old| {
-                    let new = format!("{next}{}", &old[name.len()..]);
-                    (old, new)
-                })
-                .collect();
-            for (old, _) in &moved {
-                c.leave(old)?;
-            }
-            let label = decode_name(name);
-            let (from, to) = (c.mailbox(name)?, c.mailbox(&next)?);
-            allowed(
-                c.session
-                    .run_command_and_check_ok(format!("RENAME {from} {to}")),
-                || t!("manage-backend-rename", label = label),
-            )?;
-            for (old, new) in &moved {
-                subscribe(c, new)?;
-                let _ = c.session.unsubscribe(c.wire(old));
-            }
-            Ok(FolderChange {
-                folders: custom_folders(c.names(true)?),
-                moved,
+        bail!(t!("manage-backend-this-accounts-folders-arent-kept-on"))
+    }
+    /// `rename_remote_folder` over IMAP. Callers hold the lock.
+    fn rename_folder_imap(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        name: &str,
+        leaf: &str,
+    ) -> Result<FolderChange> {
+        let names = c.names(true)?.to_vec();
+        let namespace = c.namespace()?;
+        let next = renamed_folder_name(&names, a.provider, name, leaf, namespace.as_deref())?;
+        if next == name {
+            return Ok(FolderChange {
+                folders: custom_folders(&names),
+                moved: vec![],
+            });
+        }
+        c.require_rights(name, "x", t!("manage-backend-rename-the-folder"))?;
+        let moved: Vec<(String, String)> = folder_and_inside(&names, name)
+            .into_iter()
+            .map(|old| {
+                let new = format!("{next}{}", &old[name.len()..]);
+                (old, new)
             })
-        })?;
+            .collect();
+        for (old, _) in &moved {
+            c.leave(old)?;
+        }
+        let label = decode_name(name);
+        let (from, to) = (c.mailbox(name)?, c.mailbox(&next)?);
+        allowed(
+            c.session
+                .run_command_and_check_ok(format!("RENAME {from} {to}")),
+            || t!("manage-backend-rename", label = label),
+        )?;
+        for (old, new) in &moved {
+            subscribe(c, new)?;
+            let _ = c.session.unsubscribe(c.wire(old));
+        }
+        let change = FolderChange {
+            folders: custom_folders(c.names(true)?),
+            moved,
+        };
         self.store.save_folders(&a.id, &change.folders)?;
         // RFC 3501 §6.3.5: the server keeps UIDVALIDITY and UIDs across a
         // rename, so the cache follows the folder (and the folders inside
@@ -3796,10 +4271,106 @@ impl Backend {
         }
         Ok(change)
     }
+    /// Whether the account's server can move one of its folders under
+    /// another, or to the top, keeping its mail: JMAP (RFC 8621 §2:
+    /// `parentId`), whose messages keep their ids wherever their folder goes.
+    pub fn can_move_folders(a: &Account) -> bool {
+        a.provider == Provider::Jmap
+    }
+    /// Whether the account's server keeps a subscription on each folder
+    /// that is read and changed folder by folder: JMAP (RFC 8621 §2:
+    /// `isSubscribed`).
+    pub fn can_subscribe_folders(a: &Account) -> bool {
+        a.provider == Provider::Jmap
+    }
+    /// Moves one of the account's own folders under `parent` (another of
+    /// its own), or (`None`) to the top; the folders inside it go with it,
+    /// as do their cached mail and cleanup rules. The server has the last
+    /// word (rights, a sibling of the same name). Offline, the move shows
+    /// at once and reaches the server with the next connection.
+    pub fn move_remote_folder(
+        &self,
+        a: &Account,
+        name: &str,
+        parent: Option<&str>,
+    ) -> Result<FolderChange> {
+        ensure!(
+            Self::can_move_folders(a),
+            t!("manage-jmap-only-jmap-folders-are-moved-this")
+        );
+        let change = {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            let result = self.online(
+                a,
+                |_| bail!(t!("manage-jmap-only-jmap-folders-are-moved-this")),
+                || self.move_folder_jmap(a, name, parent),
+            );
+            match result {
+                Err(e) if crate::sync::retry::later(&e) => {
+                    self.move_folder_offline(a, name, parent)?
+                }
+                other => other?,
+            }
+        };
+        self.forget_moved_layouts(a, &change.moved);
+        let mut retention = retention::RetentionSettings::load(&self.store);
+        if retention.follow_renames(&a.id, &change.moved) {
+            retention.save(&self.store)?;
+        }
+        Ok(change)
+    }
+    /// Subscribes to one of the account's own folders on its server, or
+    /// not. Returns the account's folders afterwards. Offline, it shows at
+    /// once and reaches the server with the next connection.
+    pub fn subscribe_remote_folder(
+        &self,
+        a: &Account,
+        name: &str,
+        subscribed: bool,
+    ) -> Result<Vec<RemoteFolder>> {
+        ensure!(
+            Self::can_subscribe_folders(a),
+            t!("manage-jmap-only-jmap-folders-are-subscribed-to")
+        );
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        let result = self.online(
+            a,
+            |_| bail!(t!("manage-jmap-only-jmap-folders-are-subscribed-to")),
+            || self.subscribe_folder_jmap(a, name, subscribed),
+        );
+        match result {
+            Err(e) if crate::sync::retry::later(&e) => {
+                self.subscribe_folder_offline(a, name, subscribed)
+            }
+            other => other,
+        }
+    }
+    /// The account's folders subscribed to on its server, by name, as the
+    /// server lists them now.
+    pub fn subscribed_remote_folders(&self, a: &Account) -> Result<Vec<String>> {
+        ensure!(
+            Self::can_subscribe_folders(a),
+            t!("manage-jmap-only-jmap-folders-are-listed-this")
+        );
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.subscribed_folders_jmap(a)
+    }
+    /// Folders renamed or moved: their layouts are laid out again from the
+    /// store, under their new names.
+    pub(super) fn forget_moved_layouts(&self, a: &Account, moved: &[(String, String)]) {
+        for (old, new) in moved {
+            self.forget_layout(a, &Mailbox::Remote(old.clone()));
+            self.forget_layout(a, &Mailbox::Remote(new.clone()));
+        }
+    }
     /// Deletes one of the account's own folders on the server, then
     /// forgets its cached mail. Whether this sign-in may is the server's to
     /// say: DELETE is refused (NO) without the right, changing nothing.
-    /// Returns the folders left.
+    /// Returns the folders left. Offline, the folder goes at once and is
+    /// deleted with the next connection, unless mail arrived in it since.
     pub fn delete_remote_folder(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {
         let folders = self.delete_remote_folder_now(a, name)?;
         // Its cleanup rule goes with it.
@@ -3816,8 +4387,23 @@ impl Backend {
         );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        let result = self.online(
+            a,
+            |c| self.delete_folder_imap(c, a, name, None),
+            || self.delete_folder_api(a, name),
+        );
+        match result {
+            Err(e) if crate::sync::retry::later(&e) => self.delete_folder_offline(a, name),
+            other => other,
+        }
+    }
+    /// `delete_remote_folder` through the account's API. Callers hold the lock.
+    pub(super) fn delete_folder_api(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {
         if a.provider == Provider::Proton {
             return self.delete_folder_proton(a, name);
+        }
+        if a.zero_access() {
+            return self.delete_folder_za(a, name);
         }
         if a.provider == Provider::Jmap {
             return self.delete_folder_jmap(a, name);
@@ -3831,28 +4417,51 @@ impl Backend {
         if a.ews() {
             return self.delete_folder_ews(a, name);
         }
-        let folders = self.with_imap(a, |c| {
-            let names = c.names(true)?.to_vec();
-            deletable(&names, a.provider, name)?;
-            c.require_rights(name, "x", t!("manage-backend-delete-the-folder"))?;
-            c.leave(name)?;
-            let label = decode_name(name);
-            let wire = c.wire(name);
-            allowed(c.session.delete(&wire), || {
-                t!("manage-backend-delete", label = label)
-            })?;
-            // Its subscription goes too (RFC 3501 §6.3.4 leaves it): a
-            // folder of that name made later isn't subscribed unasked.
-            let _ = c.session.unsubscribe(&wire);
-            Ok(custom_folders(c.names(true)?))
+        bail!(t!("manage-backend-this-accounts-folders-arent-kept-on"))
+    }
+    /// `delete_remote_folder` over IMAP. With `guard` (a deletion made
+    /// offline), the folder is deleted only if no mail arrived in it since
+    /// it was asked for: its UIDVALIDITY and UIDNEXT as they were then.
+    /// Callers hold the lock.
+    fn delete_folder_imap(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        name: &str,
+        guard: Option<offline::FolderGuard>,
+    ) -> Result<Vec<RemoteFolder>> {
+        let names = c.names(true)?.to_vec();
+        deletable(&names, a.provider, name)?;
+        c.require_rights(name, "x", t!("manage-backend-delete-the-folder"))?;
+        if let Some(guard) = guard {
+            let now = c.select(name)?;
+            ensure!(
+                !guard.grew(now.validity, now.uid_next, now.exists),
+                t!(
+                    "manage-offline-the-folder-got-new-mail",
+                    folder = decode_name(name)
+                )
+            );
+        }
+        c.leave(name)?;
+        let label = decode_name(name);
+        let wire = c.wire(name);
+        allowed(c.session.delete(&wire), || {
+            t!("manage-backend-delete", label = label)
         })?;
+        // Its subscription goes too (RFC 3501 §6.3.4 leaves it): a
+        // folder of that name made later isn't subscribed unasked.
+        let _ = c.session.unsubscribe(&wire);
+        let folders = custom_folders(c.names(true)?);
         self.store.save_folders(&a.id, &folders)?;
         self.store.forget_mailbox(&a.id, name)?;
         Ok(folders)
     }
     /// Deletes messages for good: on the server (marked \\Deleted and
     /// expunged, just these) and from this computer. Offered in Trash and
-    /// Spam, where Gmail too deletes rather than removes a label.
+    /// Spam, where Gmail too deletes rather than removes a label. Offline,
+    /// they go from here at once and from the server with the next
+    /// connection.
     pub fn delete_forever(&self, a: &Account, mails: &[Mail]) -> Result<()> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
@@ -3887,8 +4496,23 @@ impl Backend {
             )?;
             return self.store.commit_changes(mails, true);
         }
+        let result = self.online(
+            a,
+            |c| self.erase_imap(c, a, mails),
+            || self.delete_api(a, mails),
+        );
+        match result {
+            Err(e) if crate::sync::retry::later(&e) => self.delete_forever_offline(a, mails),
+            other => other,
+        }
+    }
+    /// `delete_forever` through the account's API. Callers hold the lock.
+    pub(super) fn delete_api(&self, a: &Account, mails: &[Mail]) -> Result<()> {
         if a.provider == Provider::Proton {
             return self.delete_proton(a, mails);
+        }
+        if a.zero_access() {
+            return self.delete_za(a, mails);
         }
         if a.provider == Provider::Jmap {
             return self.delete_jmap(a, mails);
@@ -3902,57 +4526,62 @@ impl Backend {
         if a.ews() {
             return self.delete_ews(a, mails);
         }
-        self.with_imap(a, |c| {
-            let mut groups: Vec<(&Mail, Vec<u32>)> = Vec::new();
-            for m in mails {
-                match groups.iter_mut().find(|(first, _)| {
-                    first.remote_folder == m.remote_folder && same_validity(first, m)
-                }) {
-                    Some((_, uids)) => uids.push(m.uid),
-                    None => groups.push((m, vec![m.uid])),
-                }
+        bail!(t!("manage-backend-this-accounts-folders-arent-kept-on"))
+    }
+    /// `delete_forever` over IMAP: just these UIDs, each in its own
+    /// mailbox (and UIDVALIDITY), committed to the cache chunk by chunk.
+    /// UIDs the server no longer has change nothing. Callers hold the lock.
+    fn erase_imap(&self, c: &mut Connection, a: &Account, mails: &[Mail]) -> Result<()> {
+        let mut groups: Vec<(&Mail, Vec<u32>)> = Vec::new();
+        for m in mails {
+            match groups.iter_mut().find(|(first, _)| {
+                first.remote_folder == m.remote_folder && same_validity(first, m)
+            }) {
+                Some((_, uids)) => uids.push(m.uid),
+                None => groups.push((m, vec![m.uid])),
             }
-            for (first, uids) in groups {
-                let selected = c.select_for(first)?;
-                c.require_rights(
-                    &first.remote_folder,
-                    "te",
-                    t!("manage-backend-delete-messages"),
-                )?;
-                for chunk in uids.chunks(c.batch(200, false)) {
-                    c.erase(chunk)?;
-                    if let Some(mut state) =
-                        self.store.mailbox_state(&a.id, &first.remote_folder)?
-                        && state.validity == selected.validity
-                    {
-                        state.exists = state.exists.saturating_sub(chunk.len() as u32);
-                        self.store
-                            .save_mailbox_state(&a.id, &first.remote_folder, Some(&state))?;
-                    }
-                    self.extend_layout(
-                        a,
-                        &first.mailbox(),
-                        selected.validity,
-                        std::iter::empty(),
-                        chunk,
-                    );
-                    let gone: Vec<Mail> = mails
-                        .iter()
-                        .filter(|m| {
-                            m.remote_folder == first.remote_folder
-                                && same_validity(m, first)
-                                && chunk.contains(&m.uid)
-                        })
-                        .cloned()
-                        .collect();
-                    self.store.commit_changes(&gone, true)?;
+        }
+        for (first, uids) in groups {
+            let selected = c.select_for(first)?;
+            c.require_rights(
+                &first.remote_folder,
+                "te",
+                t!("manage-backend-delete-messages"),
+            )?;
+            for chunk in uids.chunks(c.batch(200, false)) {
+                c.erase(chunk)?;
+                if let Some(mut state) = self.store.mailbox_state(&a.id, &first.remote_folder)?
+                    && state.validity == selected.validity
+                {
+                    state.exists = state.exists.saturating_sub(chunk.len() as u32);
+                    self.store
+                        .save_mailbox_state(&a.id, &first.remote_folder, Some(&state))?;
                 }
+                self.extend_layout(
+                    a,
+                    &first.mailbox(),
+                    selected.validity,
+                    std::iter::empty(),
+                    chunk,
+                );
+                let gone: Vec<Mail> = mails
+                    .iter()
+                    .filter(|m| {
+                        m.remote_folder == first.remote_folder
+                            && same_validity(m, first)
+                            && chunk.contains(&m.uid)
+                    })
+                    .cloned()
+                    .collect();
+                self.store.commit_changes(&gone, true)?;
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
     /// Deletes everything in Trash or Spam for good. Returns how many
-    /// messages were removed.
+    /// messages were removed. Offline, the messages kept here go at once
+    /// and from the server with the next connection (just those: mail
+    /// that arrives there meanwhile stays).
     pub fn empty_mailbox(&self, a: &Account, folder: Folder) -> Result<usize> {
         ensure!(
             matches!(folder, Folder::Trash | Folder::Junk),
@@ -3966,8 +4595,27 @@ impl Backend {
         }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        let result = self.online(
+            a,
+            |c| self.empty_imap(c, a, folder),
+            || self.empty_api(a, folder),
+        );
+        match result {
+            Err(e) if crate::sync::retry::later(&e) => {
+                let mails = self.store.summaries(&a.id, folder)?;
+                self.delete_forever_offline(a, &mails)?;
+                Ok(mails.len())
+            }
+            other => other,
+        }
+    }
+    /// `empty_mailbox` through the account's API. Callers hold the lock.
+    fn empty_api(&self, a: &Account, folder: Folder) -> Result<usize> {
         if a.provider == Provider::Proton {
             return self.empty_proton(a, folder);
+        }
+        if a.zero_access() {
+            return self.empty_za(a, folder);
         }
         if a.provider == Provider::Jmap {
             return self.empty_jmap(a, folder);
@@ -3981,21 +4629,22 @@ impl Backend {
         if a.ews() {
             return self.empty_ews(a, folder);
         }
+        bail!(t!("manage-backend-only-trash-and-spam-can-be"))
+    }
+    /// `empty_mailbox` over IMAP. Callers hold the lock.
+    fn empty_imap(&self, c: &mut Connection, a: &Account, folder: Folder) -> Result<usize> {
         let mailbox = Mailbox::Standard(folder);
-        let count = self.with_imap(a, |c| {
-            let remote = resolve_in(c.names(false)?, a.provider, folder)?;
-            c.select(&remote)?;
-            c.require_rights(&remote, "te", t!("manage-backend-delete-messages"))?;
-            let uids: Vec<u32> = c.uid_search("ALL")?.into_iter().collect();
-            for chunk in uids.chunks(c.batch(500, false)) {
-                c.erase(chunk)?;
-            }
-            // The folder is empty; its cached mail and state go too.
-            self.store.forget_mailbox(&a.id, &remote)?;
-            self.forget_layout(a, &mailbox);
-            Ok(uids.len())
-        })?;
-        Ok(count)
+        let remote = resolve_in(c.names(false)?, a.provider, folder)?;
+        c.select(&remote)?;
+        c.require_rights(&remote, "te", t!("manage-backend-delete-messages"))?;
+        let uids: Vec<u32> = c.uid_search("ALL")?.into_iter().collect();
+        for chunk in uids.chunks(c.batch(500, false)) {
+            c.erase(chunk)?;
+        }
+        // The folder is empty; its cached mail and state go too.
+        self.store.forget_mailbox(&a.id, &remote)?;
+        self.forget_layout(a, &mailbox);
+        Ok(uids.len())
     }
     /// Which of the server's messages (`ids`, from UIDL) this check deletes,
     /// by message number, under the account's POP3 deletion settings; none
@@ -4100,6 +4749,10 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         if a.provider == Provider::Proton {
             return self.quota_proton(a);
+        }
+        // Pinal Mail's ciphertext routes don't say.
+        if a.zero_access() {
+            return Ok(None);
         }
         if a.provider == Provider::Jmap {
             return self.quota_jmap(a);
@@ -4211,6 +4864,19 @@ impl Backend {
                 Err(e) => Err(e),
                 // The message keeps its id at Proton wherever it is: its row
                 // changes rather than going.
+                Ok(()) => self.commit_change(&current, change, false),
+            };
+        }
+        if a.zero_access() {
+            // Changes made while offline go first, in order.
+            let result = self
+                .replay_offline_za(a)
+                .and_then(|()| self.change_za(a, &current, &change));
+            return match result {
+                Err(e) if crate::sync::retry::later(&e) => self.queue_offline(a, &current, &change),
+                Err(e) => Err(e),
+                // The message keeps its id wherever it is: its row changes
+                // rather than going.
                 Ok(()) => self.commit_change(&current, change, false),
             };
         }
@@ -4558,6 +5224,12 @@ impl Backend {
             let _operation = lock.lock().unwrap();
             return self.mark_all_read_proton(a, mailbox);
         }
+        // Zero-access Pinal Mail: every unread message of the mailbox.
+        if a.zero_access() && mailbox.folder() != Folder::Drafts {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            return self.mark_all_read_za(a, mailbox);
+        }
         // JMAP: the same, by query.
         if a.provider == Provider::Jmap && mailbox.folder() != Folder::Drafts {
             let lock = self.account_lock(&a.id);
@@ -4621,6 +5293,9 @@ impl Backend {
         self.ensure_background(a)?;
         if a.provider == Provider::Proton {
             return self.download_batch_proton(a, max, since);
+        }
+        if a.zero_access() {
+            return self.download_batch_za(a, max, since);
         }
         if a.provider == Provider::Jmap {
             return self.download_batch_jmap(a, max, since);
@@ -4926,7 +5601,10 @@ impl Backend {
             .preference(crate::manage::composing::PREFERENCE)
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let shares = options.cloud.configured() && !d.encrypt;
+        // iCloud Drive set up on a Mac (settings synced here) shares
+        // nothing elsewhere: sent by mail, as without cloud storage.
+        let shares =
+            options.cloud.configured() && options.cloud.kind.available_here() && !d.encrypt;
         let cloud: std::cell::RefCell<Option<outgoing::Sharer>> = Default::default();
         let share = |path: &std::path::Path, name: &str| -> Result<String> {
             let mut cloud = cloud.borrow_mut();
@@ -4972,31 +5650,60 @@ impl Backend {
         Ok(notes)
     }
     /// What uploads large attachments to `storage`: a Nextcloud or WebDAV
-    /// folder, signed in with `password` (the one kept, without), or a mail
-    /// account's Google Drive or OneDrive, with its sign-in.
+    /// folder or an S3 bucket, signed in with `password` (the one kept,
+    /// without); a mail account's Google Drive or OneDrive, with its
+    /// sign-in; a Proton account's Proton Drive, over its session; the
+    /// Dropbox connected; or iCloud Drive.
     pub fn cloud_sharer(
         &self,
         storage: &crate::manage::composing::CloudStorage,
         password: Option<&str>,
-    ) -> Result<crate::manage::outgoing::Sharer> {
+    ) -> Result<crate::manage::outgoing::Sharer<'_>> {
+        use crate::manage::cloud::{dropbox, icloud, s3};
         use crate::manage::composing::CloudKind;
-        use crate::manage::outgoing::{AccountCloud, Cloud, DRIVE_BASE, GRAPH_BASE, Sharer};
-        if !storage.kind.uses_account() {
-            // Without one kept (or a keychain), the storage says if it needs one.
-            let password = match password {
-                Some(p) => p.to_owned(),
-                None => {
-                    crate::manage::store::read_secret_text(crate::manage::outgoing::CLOUD_SECRET)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default()
-                }
-            };
-            return Ok(Sharer::Dav(Cloud::new(
-                storage,
-                &password,
-                self.tls_connector()?,
-            )?));
+        use crate::manage::outgoing::{
+            AccountCloud, CLOUD_SECRET, Cloud, DRIVE_BASE, GRAPH_BASE, Sharer,
+        };
+        let kept = || {
+            zeroize::Zeroizing::new(
+                crate::manage::store::read_secret_text(CLOUD_SECRET)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            )
+        };
+        match storage.kind {
+            CloudKind::None => bail!(t!("manage-outgoing-cloud-not-set-up")),
+            CloudKind::ICloudDrive => return Ok(Sharer::ICloud(icloud::ICloud::new(storage)?)),
+            CloudKind::ProtonDrive => {
+                return Ok(Sharer::ProtonDrive(Box::new(self.proton_drive_sharer(storage)?)));
+            }
+            CloudKind::Dropbox => {
+                let kept = dropbox::Kept::parse(&kept())
+                    .with_context(|| t!("manage-cloud-dropbox-connect-again"))?;
+                let http = dropbox::client(self.tls_connector()?)?;
+                let token = dropbox::refresh(&http, dropbox::API, &kept)?;
+                return Ok(Sharer::Dropbox(dropbox::Dropbox::new(
+                    storage,
+                    http,
+                    token,
+                    dropbox::API,
+                    dropbox::CONTENT,
+                )?));
+            }
+            k if k.uses_password() => {
+                // Without one kept (or a keychain), the storage says if it needs one.
+                let password = match password {
+                    Some(p) => zeroize::Zeroizing::new(p.to_owned()),
+                    None => kept(),
+                };
+                return Ok(if k == CloudKind::S3 {
+                    Sharer::S3(s3::S3::new(storage, &password, self.tls_connector()?)?)
+                } else {
+                    Sharer::Dav(Cloud::new(storage, &password, self.tls_connector()?)?)
+                });
+            }
+            _ => {}
         }
         let a = self
             .store
@@ -5061,7 +5768,76 @@ impl Backend {
                 self.graph.lock().unwrap().remove(&a.id);
                 Ok(())
             }
+            // The account's own session: nothing to ask for, only whether
+            // it reaches Drive (made where the account has none yet).
+            CloudKind::ProtonDrive => {
+                ensure!(
+                    a.provider == Provider::Proton,
+                    t!("manage-outgoing-cloud-not-this-account")
+                );
+                self.with_proton(a, |s| s.drive_check())
+            }
             _ => Ok(()),
+        }
+    }
+    /// Connects Dropbox in the browser, as Picacho's Dropbox app, and keeps
+    /// its refresh token in the keychain (in place of any storage's
+    /// password). Returns the account's name (its email) to show.
+    pub fn connect_dropbox(&self, cancel: Arc<std::sync::atomic::AtomicBool>) -> Result<String> {
+        use crate::manage::cloud::dropbox;
+        let app_key = crate::sync::app_config::get(dropbox::APP_KEY).unwrap_or_default();
+        let grant = crate::sync::oauth::authorize_dropbox(dropbox::AUTHORIZE, &app_key, cancel)?;
+        let http = dropbox::client(self.tls_connector()?)?;
+        let tokens = dropbox::redeem(
+            &http,
+            dropbox::API,
+            app_key.trim(),
+            &grant.code,
+            &grant.verifier,
+            &grant.redirect,
+        )?;
+        let storage = crate::manage::composing::CloudStorage {
+            kind: crate::manage::composing::CloudKind::Dropbox,
+            ..Default::default()
+        };
+        let account = dropbox::Dropbox::new(
+            &storage,
+            http,
+            tokens.access_token.clone(),
+            dropbox::API,
+            dropbox::CONTENT,
+        )?
+        .check()?;
+        let kept = dropbox::Kept {
+            refresh_token: tokens.refresh_token.to_string(),
+            app_key: app_key.trim().to_owned(),
+        };
+        let text = zeroize::Zeroizing::new(serde_json::to_string(&kept)?);
+        crate::manage::store::write_secret_text(crate::manage::outgoing::CLOUD_SECRET, &text)?;
+        Ok(if account.is_empty() {
+            "Dropbox".to_owned()
+        } else {
+            account
+        })
+    }
+    /// Disconnects the Dropbox connected, where one is: Dropbox ends the
+    /// kept token (best effort: offline, it is forgotten all the same).
+    pub fn disconnect_dropbox(&self) {
+        use crate::manage::cloud::dropbox;
+        let Some(kept) =
+            crate::manage::store::read_secret_text(crate::manage::outgoing::CLOUD_SECRET)
+                .ok()
+                .flatten()
+                .map(zeroize::Zeroizing::new)
+                .and_then(|t| dropbox::Kept::parse(&t))
+        else {
+            return;
+        };
+        let Ok(http) = self.tls_connector().and_then(dropbox::client) else {
+            return;
+        };
+        if let Ok(token) = dropbox::refresh(&http, dropbox::API, &kept) {
+            let _ = dropbox::revoke(&http, dropbox::API, &token);
         }
     }
     fn send_held_once(
@@ -5080,7 +5856,7 @@ impl Backend {
         // the same.
         let own_smtp = d.send_as.trim().is_empty()
             && a.identity(&d.identity).is_some_and(|i| i.smtp.is_some());
-        if (a.provider == Provider::Proton || a.native_api() || a.ews())
+        if (a.provider == Provider::Proton || a.native_api() || a.ews() || a.zero_access())
             && !own_smtp
             && d.encrypt
             && !crate::sync::smtp::recipients(&d.bcc)?.is_empty()
@@ -5263,6 +6039,9 @@ impl Backend {
                 } else if a.ews() {
                     self.send_ews(a, d, &raw, hold_until)?;
                     false
+                } else if a.zero_access() {
+                    self.send_za(a, &from, &to, &raw, hold_until)?;
+                    false
                 } else {
                     self.send_proton(a, &from, &to, &raw)?;
                     false
@@ -5340,9 +6119,13 @@ impl Backend {
         let gmail_copy = a.gmail_api() && own_server.is_some();
         let graph_copy = a.graph() && own_server.is_some();
         let ews_copy = a.ews() && own_server.is_some();
+        // Pinal Mail can't file what it sends for a zero-access account
+        // (it can't seal a readable copy): Picacho seals and files it.
+        let za_copy = a.zero_access();
         if !filed_already
-            && (a.provider == Provider::Imap
+            && ((a.provider == Provider::Imap && !a.zero_access())
                 || (a.imap() && own_server.is_some())
+                || za_copy
                 || proton_copy
                 || jmap_copy
                 || gmail_copy
@@ -5350,7 +6133,9 @@ impl Backend {
                 || ews_copy)
         {
             let raw = sent_raw.clone();
-            let saved = if proton_copy {
+            let saved = if za_copy {
+                self.file_sent_copy_za(a, &raw)
+            } else if proton_copy {
                 self.file_sent_copy_proton(a, &raw)
             } else if jmap_copy {
                 self.file_sent_copy_jmap(a, &raw)
@@ -5849,14 +6634,23 @@ impl Backend {
         Ok(uuid::Uuid::new_v4().to_string())
     }
     /// A file the Android picker copied into the app's cache (`picked/<one
-    /// pick>/<name>`, pruned after a week) moved among draft `id`'s own
-    /// files, which last as long as the draft. Other paths are left as they are.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// pick>/<name>`), or one macOS's Share extension handed over
+    /// (`shared/<one file>/<name>` in Picacho's cache: `shares`), both pruned
+    /// after a week, moved among draft `id`'s own files, which last as long
+    /// as the draft. Other paths are left as they are: on a computer, a file
+    /// attached from anywhere else stays where it is.
+    #[cfg_attr(not(any(target_os = "android", target_os = "macos")), allow(dead_code))]
     pub fn adopt_picked(&self, id: &str, path: std::path::PathBuf) -> std::path::PathBuf {
-        let picked = path
-            .parent()
-            .and_then(|p| p.parent())
-            .is_some_and(|p| p.file_name().is_some_and(|n| n == "picked"));
+        let picked = path.parent().and_then(|p| p.parent()).is_some_and(|p| {
+            #[cfg(target_os = "macos")]
+            {
+                crate::manage::shares::holds(&self.store.path, p)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                p.file_name().is_some_and(|n| n == "picked")
+            }
+        });
         let Some(name) = path.file_name().filter(|_| picked && path.is_file()) else {
             return path;
         };
@@ -5932,6 +6726,9 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         if a.provider == Provider::Proton {
             return self.sync_drafts_proton(a);
+        }
+        if a.zero_access() {
+            return self.sync_drafts_za(a);
         }
         if a.provider == Provider::Jmap {
             return self.sync_drafts_jmap(a);
@@ -6331,6 +7128,9 @@ impl Backend {
             }
             if a.provider == Provider::Jmap {
                 return self.jmap_attachment(a, &attachment);
+            }
+            if a.native_api() || a.ews() {
+                return self.api_attachment(a, m, &attachment);
             }
             return self.with_imap(a, |c| {
                 c.select_for(m)?;
@@ -6835,6 +7635,36 @@ mod layout_tests {
         assert_eq!(recent.order.len(), recent.found.len());
     }
 
+    /// Autocrypt keeps peers by one plain address, trimmed and lowercased;
+    /// anything else (lists, names, spaces, controls, too long) isn't one.
+    #[test]
+    fn autocrypt_addresses_are_plain_addresses() {
+        assert_eq!(
+            autocrypt_address(" Ana@Example.ORG\t").as_deref(),
+            Some("ana@example.org")
+        );
+        assert_eq!(
+            autocrypt_address("a@localhost").as_deref(),
+            Some("a@localhost")
+        );
+        for bad in [
+            "",
+            "ana",
+            "@example.org",
+            "ana@",
+            "a b@example.org",
+            "Ana <ana@example.org>",
+            "a@x.org, b@x.org",
+            "a@x.org;b@x.org",
+            "a\u{0}@x.org",
+            "\"a\"@x.org",
+        ] {
+            assert_eq!(autocrypt_address(bad), None, "{bad:?}");
+        }
+        let long = format!("{}@example.org", "a".repeat(250));
+        assert_eq!(autocrypt_address(&long), None);
+    }
+
     /// Autocrypt 1.1 §2.3 through `learn_autocrypt`: each counted message
     /// updates the sender's peer state, last_seen without a header; an older
     /// header changes neither the state nor the key kept.
@@ -6893,14 +7723,33 @@ mod layout_tests {
         assert_eq!(b.keyring().autocrypt, [key_fingerprint(&first).unwrap()]);
         // Both prefer encryption: encrypt; without ours, available.
         use crate::manage::openpgp::Recommendation;
-        let to = ["Ana@example.org".to_owned()];
+        let to = ["Ana@example.org".to_owned(), " ana@example.org ".to_owned()];
+        let me = "me@example.com";
+        let mutual = |on: bool| {
+            let mut ring = crate::manage::openpgp::Keyring::clone(&b.keyring());
+            ring.set_prefers_mutual(me, on);
+            b.set_keyring(ring).unwrap();
+        };
+        mutual(true);
         assert_eq!(
-            b.autocrypt_recommendation(true, &to, false),
-            Recommendation::Encrypt
+            b.autocrypt_recommendation(me, &to, false),
+            Some(Recommendation::Encrypt)
         );
+        mutual(false);
         assert_eq!(
-            b.autocrypt_recommendation(false, &to, false),
-            Recommendation::Available
+            b.autocrypt_recommendation(me, &to, false),
+            Some(Recommendation::Available)
+        );
+        mutual(true);
+        // Not an address, or too many: no recommendation.
+        assert_eq!(b.autocrypt_recommendation(me, &["ana".into()], false), None);
+        let many: Vec<String> = (0..=AUTOCRYPT_RECOMMEND_LIMIT)
+            .map(|i| format!("p{i}@example.org"))
+            .collect();
+        assert_eq!(b.autocrypt_recommendation(me, &many, false), None);
+        assert_eq!(
+            b.autocrypt_recommendation(me, &many[..AUTOCRYPT_RECOMMEND_LIMIT], true),
+            Some(Recommendation::Disable)
         );
         // Later mail without a header: last_seen only.
         b.learn_autocrypt(&mail("Fri, 1 Nov 2024 10:00:00 +0000", None, false));
@@ -6910,8 +7759,8 @@ mod layout_tests {
         );
         // Silent for 31 days isn't stale yet.
         assert_eq!(
-            b.autocrypt_recommendation(true, &to, false),
-            Recommendation::Encrypt
+            b.autocrypt_recommendation(me, &to, false),
+            Some(Recommendation::Encrypt)
         );
         // An older message with another key: nothing changes.
         b.learn_autocrypt(&mail(
@@ -6935,14 +7784,23 @@ mod layout_tests {
         assert!(peer().last_seen <= chrono::Utc::now().timestamp());
         // Mail without Autocrypt since, for more than 35 days: stale.
         assert_eq!(
-            b.autocrypt_recommendation(true, &to, false),
-            Recommendation::Discourage
+            b.autocrypt_recommendation(me, &to, false),
+            Some(Recommendation::Discourage)
         );
         // A reset forgets the state and Autocrypt's key; an older message
         // then counts again.
-        b.reset_autocrypt_peer("ana@example.org")?;
+        assert!(b.reset_autocrypt_peer(" Ana@Example.org")?);
         assert_eq!(peer(), Peer::default());
         assert_eq!(kept(), None);
+        assert!(
+            b.store
+                .preference(&peer_preference_key("ana@example.org"))
+                .is_none()
+        );
+        // Nothing left to forget; not an address: refused.
+        assert!(!b.reset_autocrypt_peer("ana@example.org")?);
+        assert!(b.reset_autocrypt_peer("ana").is_err());
+        assert!(b.reset_autocrypt_peer("a b@example.org").is_err());
         b.learn_autocrypt(&mail("Sun, 1 Sep 2024 10:00:00 +0000", Some(&first), false));
         assert_eq!(kept(), key_fingerprint(&first));
         let _ = std::fs::remove_dir_all(path);

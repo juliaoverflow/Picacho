@@ -9,7 +9,7 @@ use anyhow::Result;
 pub fn book_shares(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     book: &str,
 ) -> Result<Vec<caldav::Share>> {
     let c = client(server, password, tls)?;
@@ -49,7 +49,7 @@ pub fn book_shares(
 pub fn find_people(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     text: &str,
 ) -> Result<Vec<dav::FoundPrincipal>> {
     anyhow::ensure!(
@@ -68,7 +68,7 @@ pub fn find_people(
 pub fn share_book(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     book: &str,
     principal: &str,
     access: Option<dav::Access>,
@@ -105,7 +105,7 @@ mod tests {
         share_book(
             &srv,
             "secret",
-            native_tls::TlsConnector::new()?,
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
             &format!("http://127.0.0.1:{port}/ab/ana/"),
             "/p/bo/",
             Some(dav::Access::Read),

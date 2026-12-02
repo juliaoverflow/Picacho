@@ -83,6 +83,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${applicationId}" android:host="signed-in" />
             </intent-filter>
+            <!-- A message chosen in the phone's search (AppSearch.java): the
+                 intent its result carries, checked against this install's
+                 search key. Declared so the explicit intents other apps (the
+                 launcher) start it with match a filter (Android 14). -->
+            <intent-filter>
+                <action android:name="tech.pinal.picacho.action.OPEN_SEARCH_RESULT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- Picacho as the email app: mailto: links. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

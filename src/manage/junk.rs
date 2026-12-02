@@ -11,7 +11,9 @@
 //! forgets it again (`forget`). A message once taught is judged as taught.
 //!
 //! Settings are one Store preference (`PREFERENCE`); what was learned is in
-//! the store's own tables (`store_junk`).
+//! the store's own tables (`store_junk`). Settings Sync's encrypted Junk
+//! Filter group shares the settings (accounts by address) and the messages
+//! taught, which each computer teaches its own filter from.
 pub mod bayes;
 pub mod headers;
 
@@ -151,16 +153,24 @@ impl Default for JunkSettings {
 
 impl JunkSettings {
     pub fn load(store: &Store) -> Self {
-        let mut s: Self = store
+        store
             .preference(PREFERENCE)
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        s.trust = std::mem::take(&mut s.trust)
+            .and_then(|s| serde_json::from_str::<Self>(&s).ok())
+            .unwrap_or_default()
+            .sanitized()
+    }
+    /// Odd values from a file or another computer made sane: a bounded
+    /// number of accounts, scores within reason.
+    pub(crate) fn sanitized(mut self) -> Self {
+        self.trust = std::mem::take(&mut self.trust)
             .into_iter()
             .take(MAX_TRUSTED)
             .map(|(k, v)| (k, v.sanitized()))
             .collect();
-        s
+        while self.off_for.len() > MAX_TRUSTED {
+            self.off_for.pop_last();
+        }
+        self
     }
     /// Whether the learned filter judges `account`'s mail.
     pub fn filters(&self, account: &str) -> bool {

@@ -129,6 +129,7 @@ pub(super) fn remote_folders(labels: &[Label]) -> Vec<RemoteFolder> {
             label: l.name.rsplit('/').next().unwrap_or(&l.name).to_owned(),
             depth: l.name.matches('/').count(),
             nestable: true,
+            subscribed: None,
         })
         .collect()
 }
@@ -323,7 +324,7 @@ impl Backend {
         Ok(rows)
     }
     /// Removes rows of messages gone from Gmail.
-    fn forget_gmail_rows(&self, a: &Account, gone: &[String]) -> Result<()> {
+    pub(super) fn forget_gmail_rows(&self, a: &Account, gone: &[String]) -> Result<()> {
         if gone.is_empty() {
             return Ok(());
         }
@@ -514,11 +515,17 @@ impl Backend {
         max: usize,
         since: i64,
     ) -> Result<usize> {
-        let mut stored = 0;
-        for m in self
+        let prefetch = prefetch_for(a);
+        let pending = self
             .store
-            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch_for(a))?
-        {
+            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?;
+        // Mail listed with attachments: its text alone now, in batches; the
+        // attachments when it is opened (`Prefetch::Text`).
+        let (texts, pending): (Vec<Mail>, Vec<Mail>) = pending
+            .into_iter()
+            .partition(|m| prefetch == Prefetch::Text && m.has_attachments);
+        let (mut stored, whole) = self.keep_api_texts(a, texts)?;
+        for m in pending.into_iter().chain(whole) {
             if stored > 0 && self.someone_waiting(&a.id) {
                 break;
             }
@@ -906,9 +913,7 @@ impl Backend {
             self.store.save_folders(&a.id, &folders)?;
             Ok(FolderChange { moved, folders })
         })?;
-        for (old, new) in &change.moved {
-            self.store.rename_remote(&a.id, old, new)?;
-        }
+        self.store.rename_remotes(&a.id, &change.moved)?;
         Ok(change)
     }
 
@@ -1051,8 +1056,21 @@ impl Backend {
     /// The messages of a Gmail conversation (its thread id), as rows (not
     /// saved): where a reply may be that isn't downloaded.
     pub(super) fn gmail_conversation(&self, a: &Account, thread: &str) -> Result<Vec<Mail>> {
+        self.gmail_conversation_newest(a, thread, usize::MAX)
+    }
+    /// `gmail_conversation`'s newest `most` messages: a thread's are
+    /// listed oldest first, and only those are looked up.
+    pub(super) fn gmail_conversation_newest(
+        &self,
+        a: &Account,
+        thread: &str,
+        most: usize,
+    ) -> Result<Vec<Mail>> {
         self.with_gmail(a, |s| {
-            let ids = s.thread(thread)?;
+            let mut ids = s.thread(thread)?;
+            if ids.len() > most {
+                ids.drain(..ids.len() - most);
+            }
             let labels = self.gmail_labels(a, s, false)?;
             s.metadata(&ids)?
                 .iter()

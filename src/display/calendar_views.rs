@@ -28,6 +28,8 @@ pub(super) enum AppView {
     Calendar,
     Contacts,
     Tasks,
+    /// Notes of their own, in notebooks (`notes.rs`).
+    Notes,
     /// The attachment browser (`attachments.rs`).
     Attachments,
     /// Local Folders, mail kept on this computer (`local_folders.rs`).
@@ -1135,6 +1137,9 @@ impl MailApp {
                 }
                 if view == AppView::Tasks {
                     self.sync_tasks_quietly(cx);
+                }
+                if view == AppView::Notes {
+                    self.sync_notes_quietly(cx);
                 }
                 if view == AppView::Attachments {
                     self.load_library(cx);
@@ -2539,8 +2544,8 @@ impl MailApp {
             )
             .children(stepper)
             .children(inline)
-            // Phones have no printing.
-            .when(!phone, |d| {
+            // Phones and tablets print where the system does.
+            .when(crate::display::html::print::printing_available(), |d| {
                 d.child(self.icon_action(
                     "calendar-print",
                     t!("calendar-views-print"),
@@ -2809,6 +2814,7 @@ impl MailApp {
             AppView::Calendar => (t!("calendar-views-calendar"), self.calendar_page(cx)),
             AppView::Contacts => (t!("calendar-views-contacts"), self.contacts_page(cx)),
             AppView::Tasks => (t!("calendar-views-tasks"), self.tasks_page(cx)),
+            AppView::Notes => (t!("notes-notes"), self.notes_page(cx)),
             // A list and a preview of its own, which scroll themselves.
             AppView::Attachments => return self.attachments_page(corners, false, cx),
             AppView::LocalFolders => return self.local_folders_page(corners, false, cx),
@@ -2866,8 +2872,8 @@ impl MailApp {
             .into_any_element()
     }
 
-    /// The sidebar's Calendar, Tasks, Contacts, Attachments and Local
-    /// Folders entries
+    /// The sidebar's Calendar, Tasks, Notes, Contacts, Attachments and
+    /// Local Folders entries
     /// (Tasks with how many are due today or overdue).
     pub(super) fn app_view_links(&self, collapsed: bool, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
@@ -2949,6 +2955,12 @@ impl MailApp {
                 t!("calendar-views-tasks"),
                 "tasks",
                 AppView::Tasks,
+            ))
+            .child(item(
+                "open-notes",
+                t!("notes-notes"),
+                "notebook-pen",
+                AppView::Notes,
             ))
             .child(item(
                 "open-contacts",

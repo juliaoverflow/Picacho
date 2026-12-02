@@ -601,12 +601,18 @@ impl Backend {
         let mut moved = Moved::default();
         // IMAP servers with MULTIAPPEND take messages in batches, in one
         // command each, rather than one round trip per message.
+        // Asked on the account's one connection, under its lock as
+        // `with_imap` wants: imports running side by side (a Gmail
+        // mailbox's labels) don't each sign in.
         let batching = matches!(
             a.provider,
             Provider::Imap | Provider::Gmail | Provider::Outlook
-        ) && self
-            .with_imap(a, |c| Ok(c.extensions()?.multiappend))
-            .unwrap_or(false);
+        ) && {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            self.with_imap(a, |c| Ok(c.extensions()?.multiappend))
+                .unwrap_or(false)
+        };
         let mut batch: Vec<Imported> = Vec::new();
         let flush = |batch: &mut Vec<Imported>, moved: &mut Moved| -> Result<()> {
             if batch.is_empty() {
@@ -703,6 +709,21 @@ impl Backend {
                 let target = super::jmap::mailbox_id(&places, mailbox)?;
                 s.import(raw, &[&target], &item.keywords()).map(|_| ())
             }),
+            _ if a.zero_access() => {
+                let flags: Vec<String> = item
+                    .keywords()
+                    .into_iter()
+                    .map(|k| match k {
+                        "$seen" => "\\Seen",
+                        "$answered" => "\\Answered",
+                        "$flagged" => "\\Flagged",
+                        "$draft" => "\\Draft",
+                        other => other,
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                self.import_za(a, mailbox, raw, &flags)
+            }
             Provider::Proton => self.with_proton(a, |s| {
                 let label = super::proton::label_for(&s.folders(), mailbox)?;
                 s.import(raw, &label, mailbox.folder() == Folder::Sent)

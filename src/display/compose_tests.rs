@@ -1234,6 +1234,96 @@ fn copies_for_other_apps_carry_their_pictures(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Copied to a clipboard with little room (Android's), the pictures that
+/// don't fit are left out, the formatting kept; past the room entirely,
+/// nothing is handed over and the text goes as plain text.
+#[gpui::test]
+fn copies_too_large_for_the_clipboard_leave_their_pictures_out(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("picacho-copy-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let small = dir.join("dot.png");
+    std::fs::write(&small, b"\x89PNG-dot").unwrap();
+    let large = dir.join("big.png");
+    std::fs::write(&large, vec![7u8; 3000]).unwrap();
+    let (composer, cx) = rich_composer(
+        "<div><b>bold</b> <img src=\"file:dot.png\"> <img src=\"file:big.png\"> \
+         <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></div>",
+        cx,
+    );
+    composer.update_in(cx, |c, _, cx| {
+        c.rich.update(cx, |r, _| {
+            r.set_files(&[small.clone(), large.clone()]);
+            let fragment = || {
+                r.doc
+                    .slice(crate::manage::richtext::Pos::default(), r.doc.end())
+            };
+            let text = "bold";
+            // Room for the small picture only.
+            let mut written = vec![];
+            let mut write = |html: &str, text: &str| {
+                written.push((html.to_owned(), text.to_owned()));
+                true
+            };
+            assert!(r.share(fragment(), text, 50, 1 << 20, &mut write));
+            assert_eq!(written.len(), 1);
+            let (html, plain) = &written[0];
+            assert_eq!(plain, "bold");
+            assert!(html.contains("<b>bold</b>"), "{html}");
+            assert!(html.contains("base64,iVBORy1kb3Q="), "{html}");
+            assert!(!html.contains("R0lGOD"), "{html}");
+            assert!(!html.contains("file:"), "{html}");
+            assert_eq!(html.matches("<img").count(), 1, "{html}");
+            // All the pictures fit, but not the HTML: again without them.
+            let mut written = vec![];
+            let mut write = |html: &str, _: &str| {
+                written.push(html.to_owned());
+                true
+            };
+            assert!(r.share(fragment(), text, 1 << 20, 1000, &mut write));
+            assert_eq!(written.len(), 1);
+            assert!(!written[0].contains("<img"), "{}", written[0]);
+            assert!(written[0].contains("bold"), "{}", written[0]);
+            // Refused with its pictures (Android's limit): again without.
+            let mut written = vec![];
+            let mut write = |html: &str, _: &str| {
+                written.push(html.to_owned());
+                written.len() > 1
+            };
+            assert!(r.share(fragment(), text, 1 << 20, 1 << 20, &mut write));
+            assert_eq!(written.len(), 2);
+            assert!(written[0].contains("<img") && !written[1].contains("<img"));
+            // No room at all: nothing handed over.
+            let mut calls = 0;
+            let mut write = |_: &str, _: &str| {
+                calls += 1;
+                true
+            };
+            assert!(!r.share(fragment(), text, 1 << 20, 3, &mut write));
+            assert_eq!(calls, 0);
+        })
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Copying from the formatted composer where the system's clipboard can't
+/// take HTML (tests) still copies its text.
+#[gpui::test]
+fn copying_formatted_text_puts_its_text_on_the_clipboard(cx: &mut TestAppContext) {
+    let (composer, cx) = rich_composer("<div>hello <b>world</b></div>", cx);
+    composer.update(cx, |c, cx| {
+        c.rich.update(cx, |r, _| {
+            r.sel.anchor = crate::manage::richtext::Pos::default();
+            r.sel.head = r.doc.end();
+        })
+    });
+    cx.simulate_keystrokes("secondary-c");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("hello world")
+    );
+}
+
 /// Replies written below the quote, signatures below it, and signatures
 /// without their "-- " line, as Settings → Composing chooses.
 #[gpui::test]
@@ -1781,4 +1871,303 @@ fn signatures_without_their_line_are_still_found(cx: &mut TestAppContext) {
         assert_eq!(doc.signature_text(range), "Sam\nAcme");
         assert!(!c.rich.read(cx).plain().contains("-- \n"));
     });
+}
+
+/// Autocrypt 1.1 §2.3 in the composer: worked out once the recipients
+/// settle, only a suggestion. "Encrypt" offers a button (never turning
+/// Encrypt on by itself) that can be put away; "discourage" warns while
+/// encrypting and asks before sending; "disable" says a key is missing.
+#[gpui::test]
+fn autocrypt_recommends_encryption_in_the_composer(cx: &mut TestAppContext) {
+    use crate::manage::openpgp::{Keyring, Peer, Recommendation, peer_preference_key, test_key};
+    use pgp::ser::Serialize as _;
+    let (view, cx, store) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    let me = view.read_with(cx, |this, cx| {
+        let account = composer.read(cx).draft.account.clone();
+        this.accounts
+            .iter()
+            .find(|a| a.id == account)
+            .unwrap()
+            .email
+            .clone()
+    });
+    let settle = |cx: &mut VisualTestContext| {
+        frame(cx);
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        frame(cx);
+    };
+    let shown =
+        |cx: &mut VisualTestContext| composer.read_with(cx, |c, _| c.autocrypt_recommendation());
+    // Without a key of yours, Autocrypt has nothing to say.
+    type_into(&composer, "ana@example.org", "Plans", cx);
+    settle(cx);
+    assert_eq!(shown(cx), None);
+    assert!(cx.debug_bounds("compose-autocrypt").is_none());
+
+    // Your key with prefer-encrypt=mutual, and Ana's header saying the same.
+    let ana = test_key("Ana <ana@example.org>", "");
+    let ana = pgp::composed::SignedPublicKey::from(ana)
+        .to_bytes()
+        .unwrap();
+    let fp = crate::manage::openpgp::key_fingerprint(&ana).unwrap();
+    view.update(cx, |this, _| {
+        let mut ring = Keyring::clone(&this.backend.keyring());
+        ring.secret.push(
+            test_key(&format!("Me <{me}>"), "")
+                .to_armored_string(Default::default())
+                .unwrap(),
+        );
+        ring.set_prefers_mutual(&me, true);
+        ring.add_autocrypt("ana@example.org", &ana).unwrap();
+        this.backend.set_keyring(ring).unwrap();
+    });
+    let now = chrono::Utc::now().timestamp();
+    let peer = |header_age: i64| Peer {
+        last_seen: now,
+        autocrypt_timestamp: now - header_age,
+        mutual: true,
+        fingerprint: fp.clone(),
+    };
+    store
+        .set_preference(
+            &peer_preference_key("ana@example.org"),
+            &peer(0).to_preference(),
+        )
+        .unwrap();
+    settle(cx);
+    assert_eq!(shown(cx), Some(Recommendation::Encrypt));
+    assert!(
+        !composer.read_with(cx, |c, _| c.draft.encrypt),
+        "only a suggestion"
+    );
+    assert!(cx.debug_bounds("compose-autocrypt-encrypt").is_some());
+    // Not Now puts it away; Encrypt (shown again) turns Encrypt on.
+    let at = cx
+        .debug_bounds("compose-autocrypt-dismiss")
+        .unwrap()
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    frame(cx);
+    assert!(cx.debug_bounds("compose-autocrypt").is_none());
+    // Until the recommendation changes (here: someone without a key, and
+    // back again).
+    type_into(&composer, "ana@example.org, cy@example.net", "Plans", cx);
+    settle(cx);
+    assert_eq!(shown(cx), Some(Recommendation::Disable));
+    type_into(&composer, "ana@example.org", "Plans", cx);
+    settle(cx);
+    let at = cx
+        .debug_bounds("compose-autocrypt-encrypt")
+        .unwrap()
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    frame(cx);
+    assert!(composer.read_with(cx, |c, _| c.draft.encrypt));
+    assert!(cx.debug_bounds("compose-autocrypt").is_none());
+    assert!(doubts(&composer, cx).is_empty());
+
+    // Ana's mail has come without Autocrypt for over 35 days: encrypting
+    // is discouraged, warned about, and asked about before sending.
+    store
+        .set_preference(
+            &peer_preference_key("ana@example.org"),
+            &peer(40 * 86_400).to_preference(),
+        )
+        .unwrap();
+    type_into(&composer, "Ana <ana@example.org>", "Plans", cx);
+    settle(cx);
+    assert_eq!(shown(cx), Some(Recommendation::Discourage));
+    assert!(cx.debug_bounds("compose-autocrypt").is_some());
+    assert_eq!(
+        doubts(&composer, cx).len(),
+        1,
+        "{:?}",
+        doubts(&composer, cx)
+    );
+
+    // Someone without a key: disabled, said while encrypting.
+    type_into(&composer, "ana@example.org, cy@example.net", "Plans", cx);
+    settle(cx);
+    assert_eq!(shown(cx), Some(Recommendation::Disable));
+    assert!(cx.debug_bounds("compose-autocrypt").is_some());
+    assert!(doubts(&composer, cx).is_empty());
+
+    // Still being written, or with S/MIME: nothing.
+    type_into(&composer, "ana@example.org, <", "Plans", cx);
+    settle(cx);
+    assert_eq!(shown(cx), None);
+    composer.update(cx, |c, cx| {
+        c.draft.smime = true;
+        cx.notify()
+    });
+    type_into(&composer, "ana@example.org", "Plans", cx);
+    settle(cx);
+    assert_eq!(shown(cx), None);
+    assert!(cx.debug_bounds("compose-autocrypt").is_none());
+}
+
+/// Screen readers read the formatted editor's text a row at a time, as it
+/// is laid out: each row a run where it is painted, each paragraph's last
+/// ending with a line break.
+#[gpui::test]
+fn rich_text_reads_as_its_rows(cx: &mut TestAppContext) {
+    use crate::manage::richtext::Pos;
+    let long = "word ".repeat(80);
+    let (composer, cx) = rich_composer(&format!("<p>{long}</p><p>Second</p>"), cx);
+    let (runs, blocks) = composer.read_with(cx, |c, cx| {
+        let r = c.rich.read(cx);
+        (
+            r.accessible_runs(),
+            (0..r.doc.blocks.len())
+                .map(|i| r.doc.block(i).text())
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(blocks.len(), 2);
+    let joined: String = runs.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(joined, format!("{}\n{}", blocks[0], blocks[1]));
+    // The long paragraph wraps: several runs, one under another.
+    let first: Vec<_> = runs.iter().take_while(|r| !r.0.ends_with('\n')).collect();
+    assert!(!first.is_empty(), "wrapped: {runs:?}");
+    for pair in runs.windows(2).take(first.len()) {
+        let (a, b) = (pair[0].1.unwrap(), pair[1].1.unwrap());
+        assert!(b.top() >= a.bottom() - px(0.5), "{a:?} above {b:?}");
+    }
+    // Each run where its text is painted.
+    let carets = composer.read_with(cx, |c, cx| {
+        let r = c.rich.read(cx);
+        (0..runs.len())
+            .map(|i| r.caret_rect(r.accessible_pos(i, 0).unwrap()).unwrap())
+            .collect::<Vec<_>>()
+    });
+    for ((text, bounds, positions), caret) in runs.iter().zip(&carets) {
+        let bounds = bounds.expect("laid out");
+        assert!(
+            (bounds.top() - caret.top()).abs() < px(1.),
+            "{text:?}: {bounds:?} at {caret:?}"
+        );
+        assert!((bounds.left() - caret.left()).abs() < px(1.));
+        assert_eq!(positions.first().copied().unwrap_or(0.), 0.);
+        assert!(positions.windows(2).all(|p| p[1] >= p[0]), "{positions:?}");
+        assert!(positions.iter().all(|&p| p <= f32::from(bounds.size.width)));
+    }
+    // The second paragraph's start is its run's.
+    let second = runs.len() - 1;
+    assert_eq!(
+        composer.read_with(cx, |c, cx| c.rich.read(cx).accessible_pos(second, 0)),
+        Some(Pos::new(1, 0))
+    );
+}
+
+/// Screen readers follow the caret and selection, and move them, type over
+/// the selection and replace the text, each undone as a step; not in an
+/// editor that can't be edited.
+#[gpui::test]
+fn rich_text_caret_and_selection_reach_screen_readers(cx: &mut TestAppContext) {
+    use crate::manage::richtext::Pos;
+    let (composer, cx) = rich_composer("<p>Hello world</p><p>Bye</p>", cx);
+    let rich = composer.read_with(cx, |c, _| c.rich.clone());
+    let texts = |cx: &mut VisualTestContext| {
+        rich.read_with(cx, |r, _| {
+            (0..r.doc.blocks.len())
+                .map(|i| r.doc.block(i).text())
+                .collect::<Vec<_>>()
+        })
+    };
+    // The caret at the end of a paragraph is on its line break.
+    rich.update_in(cx, |r, w, cx| {
+        r.assistive_select(Pos::new(0, 11), Pos::new(0, 11), w, cx)
+    });
+    frame(cx);
+    assert_eq!(
+        rich.read_with(cx, |r, _| r.accessible_selection()),
+        Some(((0, 11), (0, 11)))
+    );
+    // A selection made by the screen reader is the editor's.
+    rich.update_in(cx, |r, w, cx| {
+        r.assistive_select(Pos::new(1, 2), Pos::new(0, 6), w, cx)
+    });
+    frame(cx);
+    rich.read_with(cx, |r, _| {
+        assert_eq!(r.sel.anchor, Pos::new(1, 2));
+        assert_eq!(r.sel.head, Pos::new(0, 6));
+        assert_eq!(r.accessible_selection(), Some(((1, 2), (0, 6))));
+        assert_eq!(r.accessible_pos(0, 12), Some(Pos::new(1, 0)));
+    });
+    // Out of range, it is held to the text.
+    rich.update_in(cx, |r, w, cx| {
+        r.assistive_select(Pos::new(0, 6), Pos::new(9, 99), w, cx)
+    });
+    rich.read_with(cx, |r, _| assert_eq!(r.sel.head, r.doc.end()));
+    // Typed over the selection.
+    rich.update_in(cx, |r, w, cx| {
+        r.assistive_select(Pos::new(0, 6), Pos::new(0, 11), w, cx);
+        r.assistive_replace("there\u{0}", false, w, cx);
+    });
+    frame(cx);
+    assert_eq!(texts(cx), ["Hello there", "Bye"]);
+    // Set whole, its lines as paragraphs.
+    rich.update_in(cx, |r, w, cx| {
+        r.assistive_replace("One\r\nTwo", true, w, cx)
+    });
+    frame(cx);
+    assert_eq!(texts(cx), ["One", "Two"]);
+    rich.update_in(cx, |r, w, cx| r.undo(Some(w), cx));
+    assert_eq!(texts(cx), ["Hello there", "Bye"]);
+    // Not where it can't be edited.
+    rich.update_in(cx, |r, w, cx| {
+        r.disabled = true;
+        r.assistive_replace("Gone", true, w, cx);
+    });
+    assert_eq!(texts(cx), ["Hello there", "Bye"]);
+}
+
+/// A screen reader reading a line out of view scrolls it into view.
+#[gpui::test]
+fn rich_text_scrolls_the_line_read_into_view(cx: &mut TestAppContext) {
+    let source: String = (0..80).map(|i| format!("<p>Line {i}</p>")).collect();
+    let (composer, cx) = rich_composer(&source, cx);
+    let rich = composer.read_with(cx, |c, _| c.rich.clone());
+    let last = rich.read_with(cx, |r, _| r.accessible_runs().len() - 1);
+    assert_eq!(rich.read_with(cx, |r, _| r.scroll.offset().y), px(0.));
+    rich.update_in(cx, |r, w, cx| r.assistive_scroll(last, w, cx));
+    frame(cx);
+    let (offset, view, run) = rich.read_with(cx, |r, _| {
+        (
+            r.scroll.offset().y,
+            r.scroll.bounds(),
+            r.accessible_runs()[last].1.unwrap(),
+        )
+    });
+    assert!(offset < px(0.), "scrolled");
+    assert!(
+        run.top() >= view.top() && run.bottom() <= view.bottom() + px(1.),
+        "{run:?} in {view:?}"
+    );
+}
+
+/// A picture in the text reads as its description, one character as wide
+/// as it is painted.
+#[gpui::test]
+fn rich_text_reads_pictures_as_their_descriptions(cx: &mut TestAppContext) {
+    let (composer, cx) = rich_composer(
+        "<div>before <img src=\"https://e.com/x.png\" alt=\"a red car\" width=\"40\" height=\"20\"> after</div>",
+        cx,
+    );
+    let (runs, picture) = composer.read_with(cx, |c, cx| {
+        let r = c.rich.read(cx);
+        (r.accessible_runs(), r.picture_rects()[0])
+    });
+    assert_eq!(runs.len(), 1);
+    let (text, bounds, positions) = &runs[0];
+    assert_eq!(text, "before a red car after");
+    let bounds = bounds.unwrap();
+    // "before " is seven characters; the picture the eighth.
+    let at = bounds.left() + px(positions[7]);
+    assert!((at - picture.left()).abs() < px(1.), "{at:?} {picture:?}");
+    assert!(positions[8] - positions[7] >= 40. - 0.5, "{positions:?}");
+    assert!(bounds.top() <= picture.top() && bounds.bottom() >= picture.bottom() - px(1.));
 }

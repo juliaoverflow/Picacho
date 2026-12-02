@@ -49,20 +49,21 @@ impl Backend {
         let (url, user) = (url.trim(), user.trim());
         // A ticket signs in; no password is used or kept.
         let password = if kerberos { "" } else { password };
+        let mut server = carddav::Server {
+            url: url.to_owned(),
+            user: user.to_owned(),
+            ..Default::default()
+        };
+        let tls = self.contacts_tls(&server)?;
         let login = ldap::Login {
             user,
             password,
             kerberos,
+            external: tls.presents(),
         };
-        let tls = self.tls_connector()?;
         let dir = ldap::connect(url, &login, &tls)?;
         let (cards, _) = ldap::people(url, &dir, &login, &tls)?;
-        let server = carddav::Server {
-            url: url.to_owned(),
-            user: user.to_owned(),
-            ldap: Some(dir),
-            ..Default::default()
-        };
+        server.ldap = Some(dir);
         #[cfg(not(test))]
         if password.is_empty() {
             store::delete_secret(&key(PASSWORD))?;
@@ -84,19 +85,33 @@ impl Backend {
     }
 
     /// Runs `work` signed in to `server`'s directory as it's set up.
-    fn with_ldap_login<T>(
+    pub(crate) fn with_ldap_login<T>(
         &self,
         server: &carddav::Server,
         dir: &ldap::Directory,
-        work: impl FnOnce(&ldap::Login<'_>, &native_tls::TlsConnector) -> Result<T>,
+        work: impl FnOnce(&ldap::Login<'_>, &crate::sync::trust::Tls) -> Result<T>,
+    ) -> Result<T> {
+        let tls = self.contacts_tls(server)?;
+        self.with_ldap_login_as(server, dir, tls, work)
+    }
+
+    /// `with_ldap_login`, connecting with `tls`: where a client certificate
+    /// is presented and no user signs in, it signs in (SASL EXTERNAL).
+    pub(crate) fn with_ldap_login_as<T>(
+        &self,
+        server: &carddav::Server,
+        dir: &ldap::Directory,
+        tls: crate::sync::trust::Tls,
+        work: impl FnOnce(&ldap::Login<'_>, &crate::sync::trust::Tls) -> Result<T>,
     ) -> Result<T> {
         let mut password = self.ldap_password(server, dir)?;
         let login = ldap::Login {
             user: &server.user,
             password: &password,
             kerberos: dir.kerberos,
+            external: tls.presents(),
         };
-        let result = work(&login, &self.tls_connector()?);
+        let result = work(&login, &tls);
         zeroize::Zeroize::zeroize(&mut password);
         result
     }

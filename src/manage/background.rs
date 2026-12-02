@@ -14,6 +14,24 @@
 //! thread of its own, so it needs no GPUI, and shares the app's `Backend`
 //! (its account locks, connections and sessions).
 //!
+//! Where summaries as mail arrives are on (`summarize::ahead`), each check
+//! notes its new threads and threads with a new message, beside hiding
+//! sign-in codes from announcements; the monitor writes their summaries on
+//! a thread of its own (`summaries`), so a model taking minutes never holds
+//! up a check, and stops it at once when dropped. On a desktop, where it
+//! runs in a process of its own that quits when a window opens, it leaves
+//! encrypted mail (summarized in memory only) to the reader
+//! (`ahead::Limit::MONITOR`). `check_once` writes a
+//! couple after its checks (`ahead::Limit::BRIEF`), resumably: what it
+//! doesn't get to waits in the store for the next pass.
+//!
+//! The daily digest (`summarize::digest`) is built where it's due: the
+//! monitor looks each tick and builds it on its summaries' thread (then
+//! writes digest lines ahead of time, `digest::warm`); `check_once` builds
+//! it right after its checks, within `digest::Budget::brief` (iOS's time
+//! is short), before any summary. Each is announced
+//! (`Announcement::Digest`).
+//!
 //! Only one of the window and the monitor watches at a time: starting either
 //! ends the other's watches (`Backend::stop_all_watching`). Dropping the
 //! monitor ends its watches at once and lets its thread finish what it was
@@ -27,6 +45,7 @@ use super::{
     local_ai::{self, otp},
     model::*,
     status::AccessFailure,
+    summarize::{ahead, digest},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -74,6 +93,9 @@ const RECENT_SECONDS: i64 = 2 * 86400;
 /// After a send or a wake that failed in a way that may pass (offline, the
 /// server away), the next try waits this long, as the window's does.
 const RETRY: Duration = Duration::from_secs(5 * 60);
+/// Threads waiting to be summarized are looked at again this often even
+/// when nothing new arrived (a pass may have stopped, or a model come).
+const SUMMARIES_AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// What the monitor tells the person, by system notification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +141,21 @@ pub enum Announcement<'a> {
         to: &'a str,
         subject: &'a str,
     },
+    /// The daily digest was built: `scope` ("All inboxes", or an
+    /// account's address) and `day` as they read, its overview (`None`
+    /// where it holds encrypted mail: then only how much it holds), how
+    /// many conversations and messages it tells of and how many need the
+    /// reader. Tapping it opens the digest: `action` (`DigestId::action`)
+    /// on `account_id`.
+    Digest {
+        account_id: &'a str,
+        scope: &'a str,
+        day: &'a str,
+        overview: Option<&'a str>,
+        count: usize,
+        needs_you: usize,
+        action: &'a str,
+    },
     /// A scheduled message couldn't be sent; it stays in Drafts, saying why.
     /// `account_id` is `None` when its account was removed.
     ScheduledFailed {
@@ -132,6 +169,11 @@ pub enum Announcement<'a> {
 
 /// Shows an announcement (`display::notify::announce`).
 pub type Announce = Box<dyn Fn(Announcement<'_>) + Send>;
+
+/// Announces `digest` with `announce`.
+fn announce_digest(store: &super::store::Store, announce: &Announce, digest: &digest::Digest) {
+    digest::announce_with(store, digest, &|a| announce(a));
+}
 
 /// The running monitor; dropping it stops it.
 pub struct Monitor {
@@ -150,8 +192,13 @@ struct Shared {
     /// Set once the monitor is dropped. Held while the thread starts
     /// watches, so none starts after `Drop` ended them.
     stopped: Mutex<bool>,
-    /// Set when the system ends a single pass's time (`check_once`).
+    /// Set when the system ends a single pass's time (`check_once`), and
+    /// once the monitor is dropped (so a summary being written stops).
     cancel: Arc<AtomicBool>,
+    /// Loads no model (a push's check in iOS's Notification Service
+    /// Extension, whose memory is small): codes are hidden by their shape,
+    /// and new mail isn't sorted into categories by the model.
+    light: bool,
 }
 
 enum Wake {
@@ -170,15 +217,32 @@ impl Monitor {
             backend,
             stopped: Mutex::new(false),
             cancel: Arc::default(),
+            light: false,
         });
         let thread_shared = shared.clone();
         let thread_wake = wake.clone();
         let (finished, done) = mpsc::channel::<()>();
+        let (summarize, summarizing) = mpsc::channel::<()>();
+        let summaries_shared = shared.clone();
+        // Both threads announce: the checks' new mail, the summaries'
+        // thread its digests.
+        let announce = Arc::new(Mutex::new(announce));
+        let digests_announce = announce.clone();
+        std::thread::Builder::new()
+            .name("picacho-summaries".into())
+            .spawn(move || {
+                let announce: Announce = Box::new(move |a| {
+                    (digests_announce.lock().unwrap_or_else(|e| e.into_inner()))(a)
+                });
+                summaries(&summaries_shared, summarizing, &announce)
+            })?;
         std::thread::Builder::new()
             .name("picacho-background".into())
             .spawn(move || {
                 let _finished = finished;
-                run(&thread_shared, thread_wake, woken, announce)
+                let announce: Announce =
+                    Box::new(move |a| (announce.lock().unwrap_or_else(|e| e.into_inner()))(a));
+                run(&thread_shared, thread_wake, woken, announce, summarize)
             })?;
         Ok(Self {
             shared,
@@ -223,6 +287,8 @@ impl Drop for Monitor {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         *stopped = true;
+        // A summary being written stops at its next step.
+        self.shared.cancel.store(true, Ordering::Relaxed);
         // Their callbacks hold the thread's channel; ending them drops those.
         self.shared.backend.stop_all_watching();
         drop(stopped);
@@ -241,14 +307,18 @@ impl Shared {
 /// moment rather than letting it run (iOS's background app refresh): sends
 /// scheduled mail that's due, brings back snoozed mail, checks each inbox
 /// that's checked on a schedule once, and announces mail that arrived since
-/// Picacho last looked. Watches nothing. Stops between steps once `cancel`
-/// is set (the system's time is up). Returns whether every check went.
+/// Picacho last looked. Watches nothing. Then, with whatever time is left,
+/// writes a couple of summaries of arriving mail (`ahead::Limit::BRIEF`;
+/// the rest, and a thread cut short, wait in the store for the next pass).
+/// Stops between steps once `cancel` is set (the system's time is up), and
+/// a summary at its model's next step. Returns whether every check went.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<AtomicBool>) -> bool {
     let shared = Shared {
         backend,
         stopped: Mutex::new(false),
         cancel,
+        light: false,
     };
     let backend = &shared.backend;
     let store = &backend.store;
@@ -260,6 +330,7 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
     // trusted now.
     crate::sync::proxy::load(store);
     crate::sync::trust::load(store);
+    crate::sync::app_config::load(store);
     let accounts = store.accounts().unwrap_or_default();
     // Unread inbox mail already in the cache was seen in the window (or
     // announced) before; only what arrives now is new.
@@ -308,7 +379,7 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
                 without_returning(&mut fresh, returning);
                 // Nothing keeps Proton's pushes coming while iOS holds
                 // Picacho: what they'd announce is announced here.
-                arrived(&shared, a, fresh, false, &mut codes, announce);
+                arrived(&shared, a, &messages, fresh, false, &mut codes, announce);
             }
             Err(_) => all = false,
         }
@@ -317,24 +388,92 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
         super::widgets::publish(store);
         super::memory::release_unused();
     }
-    all && !shared.stopped()
+    let went = all && !shared.stopped();
+    // A digest that's due comes next, within a budget of its own (what
+    // time doesn't allow stays a template), then summaries: mail and its
+    // announcements first, and a pass cut short here loses no check.
+    if !shared.stopped() {
+        digest::run_due(backend, digest::Budget::brief(), &shared.cancel, &|d| {
+            announce_digest(store, announce, d)
+        });
+    }
+    if !shared.stopped() {
+        ahead::work(backend, ahead::Limit::BRIEF, &shared.cancel);
+    }
+    went
+}
+
+/// One account's inbox, checked because its server pushed a change (iOS's
+/// Notification Service Extension, `apns_push`): its new mail filtered and
+/// announced as a check of `check_once` would, without the rest of the
+/// pass (sends, snoozes, digests, summaries), and with no model loaded.
+/// Stops once `cancel` is set. Returns whether the check went.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub fn check_pushed(
+    backend: Arc<Backend>,
+    account: &Account,
+    announce: &Announce,
+    cancel: Arc<AtomicBool>,
+) -> bool {
+    let shared = Shared {
+        backend,
+        stopped: Mutex::new(false),
+        cancel,
+        light: true,
+    };
+    let backend = &shared.backend;
+    let store = &backend.store;
+    super::applock::load_hiding(store);
+    crate::sync::proxy::load(store);
+    crate::sync::trust::load(store);
+    crate::sync::app_config::load(store);
+    if backend.throttled_until(&account.id).is_some() || shared.stopped() {
+        return false;
+    }
+    // What was unread in the inbox before was seen (or announced) already.
+    let mut known: HashSet<String> = store
+        .unread_ids(&account.id, Folder::Inbox)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    match backend.sync(account, Folder::Inbox, CHECK_LIMIT) {
+        Ok(messages) => {
+            let fresh = fresh_mail(&mut known, &messages);
+            let mut codes = Codes::shapes_only();
+            arrived(
+                &shared, account, &messages, fresh, false, &mut codes, announce,
+            );
+            // The widgets aren't brought up to date here: their snapshot
+            // looks through every account's mail, more than the
+            // extension's memory and time allow. The app's next check does.
+            true
+        }
+        Err(e) => {
+            eprintln!("Picacho: a pushed check of {} failed: {e:#}", account.email);
+            false
+        }
+    }
 }
 
 /// Applies blocked senders, muted conversations and rules to the new mail
-/// of a check of `a`'s inbox, as the window does, and announces what they
-/// leave (`pushed`: unless Proton's pushes announce the account's mail).
+/// of a check of `a`'s inbox (`listed`, the check's mail, holds it), as the
+/// window does; notes the threads of what they leave to be summarized
+/// (`ahead::note`, where summaries as mail arrives are on); and announces
+/// it (`pushed`: unless Proton's pushes announce the account's mail).
+/// Returns how many threads were noted.
 fn arrived(
     shared: &Shared,
     a: &Account,
+    listed: &[Mail],
     mut fresh: Vec<&Mail>,
     pushed: bool,
     codes: &mut Codes,
     announce: &Announce,
-) {
+) -> usize {
     let backend = &shared.backend;
     let store = &backend.store;
     if shared.stopped() {
-        return;
+        return 0;
     }
     // What the junk filter moves to Spam, and what the rules file away or
     // mark read, isn't announced.
@@ -356,14 +495,18 @@ fn arrived(
             facts.with(|facts| fresh.retain(|m| !org.silenced_with(m, facts)));
         }
     }
+    // What's left is summarized ahead of time, announced or not; the
+    // codes in what's announced are hidden below (`Codes`).
+    let noted = ahead::note(store, a, &fresh, listed);
     if !a.sync.notify || (pushed && a.pushes_new_mail()) || shared.stopped() || fresh.is_empty() {
-        return;
+        return noted;
     }
     // First-time senders wait in the Screener; VIPs, categories kept
     // silent and quiet hours decide the rest (`inbox_control`), sorted as
     // the window sorts: with the inbox category model where it's on.
     let gate = super::inbox_control::Gate::load(backend, std::slice::from_ref(a));
-    let ai = (gate.control.wants_category()
+    let ai = (!shared.light
+        && gate.control.wants_category()
         && gate.categories.sorting()
         && super::local_ai::categories_enabled(store))
     .then(|| super::local_ai::category_ai(store).ok())
@@ -389,9 +532,51 @@ fn arrived(
             count: fresh.len(),
         });
     }
+    noted
 }
 
-fn run(shared: &Shared, wake: mpsc::Sender<Wake>, woken: mpsc::Receiver<Wake>, announce: Announce) {
+/// The monitor's summaries of arriving mail (`ahead::work`), on a thread
+/// of their own: a pass each time the monitor says threads wait or a
+/// digest is due, until it ends (dropped: `cancel` stops the pass, and the
+/// channel closes). Digests due come first (announced with `announce`),
+/// and once summaries are written, the digest's lines are written ahead
+/// of time (`digest::warm`).
+fn summaries(shared: &Shared, wake: mpsc::Receiver<()>, announce: &Announce) {
+    let store = &shared.backend.store;
+    while wake.recv().is_ok() {
+        // A burst of checks makes one pass.
+        while wake.try_recv().is_ok() {}
+        if shared.stopped() {
+            return;
+        }
+        digest::run_due(
+            &shared.backend,
+            digest::Budget::STEADY,
+            &shared.cancel,
+            &|d| announce_digest(store, announce, d),
+        );
+        loop {
+            if shared.stopped() {
+                return;
+            }
+            let worked = ahead::work(&shared.backend, ahead::Limit::MONITOR, &shared.cancel);
+            if worked.stopped || !worked.more {
+                break;
+            }
+        }
+        if !shared.stopped() {
+            digest::warm(&shared.backend, &shared.cancel, digest::WARM);
+        }
+    }
+}
+
+fn run(
+    shared: &Shared,
+    wake: mpsc::Sender<Wake>,
+    woken: mpsc::Receiver<Wake>,
+    announce: Announce,
+    summarize: mpsc::Sender<()>,
+) {
     let backend = &shared.backend;
     let store = &backend.store;
     // Unread inbox mail already in the cache was seen in the window (or
@@ -417,6 +602,9 @@ fn run(shared: &Shared, wake: mpsc::Sender<Wake>, woken: mpsc::Receiver<Wake>, a
     let mut refused: HashSet<String> = HashSet::new();
     let mut codes = Codes::default();
     let mut later = Later::default();
+    // When the summaries' thread was last told threads wait: at once, for
+    // what waited from before.
+    let mut summarized: Option<Instant> = None;
     loop {
         // Hide mail outside Picacho, as set now, before anything is
         // announced: the background process, and a phone's service, show
@@ -427,6 +615,7 @@ fn run(shared: &Shared, wake: mpsc::Sender<Wake>, woken: mpsc::Receiver<Wake>, a
         super::sounds::load(store);
         crate::sync::proxy::load(store);
         crate::sync::trust::load(store);
+        crate::sync::app_config::load(store);
         let accounts = store.accounts().unwrap_or_default();
         let present = |id: &String| accounts.iter().any(|a| &a.id == id);
         known.retain(|id, _| present(id));
@@ -489,7 +678,9 @@ fn run(shared: &Shared, wake: mpsc::Sender<Wake>, woken: mpsc::Receiver<Wake>, a
                         continue;
                     }
                     // Proton's pushes announce mail for accounts that take them.
-                    arrived(shared, a, fresh, true, &mut codes, &announce);
+                    if arrived(shared, a, &messages, fresh, true, &mut codes, &announce) > 0 {
+                        summarized = None;
+                    }
                 }
                 Err(e) if e.downcast_ref::<AccessFailure>().is_some() => {
                     refused.insert(a.id.clone());
@@ -506,6 +697,15 @@ fn run(shared: &Shared, wake: mpsc::Sender<Wake>, woken: mpsc::Receiver<Wake>, a
         if checked {
             super::widgets::publish(store);
             super::memory::release_unused();
+        }
+        if summarized.is_none_or(|t| t.elapsed() >= SUMMARIES_AGAIN) && ahead::waiting(store) {
+            summarized = Some(Instant::now());
+            let _ = summarize.send(());
+        }
+        // A digest due is built on the summaries' thread, which claims it
+        // (so it's built once however often this looks).
+        if !digest::due(store, chrono::Local::now()).is_empty() {
+            let _ = summarize.send(());
         }
         match woken.recv_timeout(TICK) {
             Ok(Wake::Pushed(id)) => {
@@ -594,6 +794,7 @@ fn remind_follow_ups(
         }
         // Shared with other computers now and then (a no-op otherwise).
         let _ = backend.sync_follow_ups(a, false);
+        let _ = backend.share_message_notes(a, false);
         let waiting = backend.follow_ups(&a.id);
         if waiting.is_empty() {
             continue;
@@ -819,6 +1020,7 @@ pub(super) fn wake_once(
         backend,
         stopped: Mutex::new(false),
         cancel: Arc::default(),
+        light: false,
     };
     let (mut refused, mut later, mut codes) = (HashSet::new(), Later::default(), Codes::default());
     let said = Arc::new(Mutex::new(Vec::new()));
@@ -861,9 +1063,19 @@ fn fresh_mail<'a>(known: &mut HashSet<String>, messages: &'a [Mail]) -> Vec<&'a 
 struct Codes {
     detector: Option<otp::Detector>,
     tried: Option<Instant>,
+    /// Never loads the model (`Shared::light`): every string shaped like a
+    /// code is hidden.
+    shapes_only: bool,
 }
 
 impl Codes {
+    fn shapes_only() -> Self {
+        Self {
+            shapes_only: true,
+            ..Self::default()
+        }
+    }
+
     /// `subject` as announced, its codes hidden; `body` (the message's
     /// preview, not shown) gives the model its context.
     fn hide(&mut self, store: &super::store::Store, subject: &str, body: &str) -> String {
@@ -872,6 +1084,7 @@ impl Codes {
             return subject.to_owned();
         }
         if self.detector.is_none()
+            && !self.shapes_only
             && self
                 .tried
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(60))
@@ -959,6 +1172,7 @@ mod tests {
             backend: Arc::new(Backend::new(store)),
             stopped: Mutex::new(false),
             cancel: Arc::default(),
+            light: false,
         };
         let said = Arc::new(Mutex::new(Vec::new()));
         let heard = said.clone();
@@ -1122,6 +1336,50 @@ mod tests {
         without_returning(&mut fresh, Some(["<back@example.com>".to_owned()].into()));
         let fresh: Vec<&str> = fresh.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(fresh, ["new"]);
+    }
+
+    /// Summaries as mail arrives: a check's new mail is noted, announced
+    /// or not, and nothing while summaries are off.
+    #[test]
+    fn arriving_mail_is_noted_to_be_summarized() {
+        let (shared, announce, said, dir) = quiet();
+        let store = &shared.backend.store;
+        let mut a = Account::new(Provider::Imap);
+        a.email = "me@example.com".into();
+        a.sync.notify = false;
+        store.save_account(&a).unwrap();
+        let listed = [Mail {
+            account: a.id.clone(),
+            ..mail("new", true, 60)
+        }];
+        let fresh = || listed.iter().collect::<Vec<_>>();
+        let mut codes = Codes::default();
+        assert_eq!(
+            arrived(&shared, &a, &listed, fresh(), false, &mut codes, &announce),
+            0
+        );
+        store
+            .set_preference(local_ai::ENABLED_PREFERENCE, "true")
+            .unwrap();
+        store
+            .set_preference(super::super::summarize::ENABLED_PREFERENCE, "true")
+            .unwrap();
+        assert_eq!(
+            arrived(&shared, &a, &listed, fresh(), false, &mut codes, &announce),
+            1
+        );
+        assert!(ahead::waiting(store));
+        assert!(said.lock().unwrap().is_empty());
+        // A stopped monitor notes nothing.
+        store.forget_summary_queue().unwrap();
+        shared.cancel.store(true, Ordering::Relaxed);
+        assert_eq!(
+            arrived(&shared, &a, &listed, fresh(), false, &mut codes, &announce),
+            0
+        );
+        assert!(!ahead::waiting(store));
+        drop(shared);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

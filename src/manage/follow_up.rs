@@ -104,6 +104,9 @@ pub(crate) static FOLLOW_UP_LIST: ListKind<FollowUp> = ListKind {
     store: store_follow_up_list,
     guard: &FOLLOW_UPS,
     always_lock: false,
+    codec: None,
+    check: None,
+    every: super::shared::SYNC_EVERY,
 };
 
 impl FollowUp {
@@ -1064,6 +1067,7 @@ mod tests {
                 label: "Picacho".into(),
                 depth: 0,
                 nestable: true,
+                subscribed: None,
             }],
         )?;
         assert!(b.has_picacho_folder(&a.id));

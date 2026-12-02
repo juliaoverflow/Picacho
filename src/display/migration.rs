@@ -4,11 +4,13 @@
 //! (`settings_sync`), and Maildir storage (`maildir`).
 use super::*;
 use crate::manage::backend::backup::{self, ExportOptions, ExtraFiles, ImportOptions};
-use crate::manage::backend::importers::{FoundAccount, FoundProfile};
-use crate::manage::backend::settings_sync::{Group, SyncStatus};
+use crate::manage::backend::importers::{FoundAccount, FoundProfile, ImportInto};
+use crate::manage::backend::settings_sync::{self, Group, SyncProblem, SyncStatus};
+use crate::manage::openpgp::KeysImported;
 use crate::manage::profiles::Registry;
 use crate::manage::store::MaildirStatus;
 use anyhow::{Context as _, ensure};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 
@@ -45,17 +47,41 @@ pub(super) enum MigrationAction {
     SetUp(usize, usize),
     ToggleMailbox(usize, usize),
     ToggleMailboxes(usize),
-    Target(String),
+    Target(MailTarget),
     ImportMail(usize),
     CancelImport,
     ImportContacts(usize),
+    /// The calendar found events go to (an href; `None`: where new
+    /// events go), and the task list found tasks go to.
+    CalendarTarget(Option<String>),
+    TaskTarget(Option<String>),
+    ImportCalendars(usize),
+    ImportRules(usize),
+    /// The profile's OpenPGP keys, opened with the password typed.
+    ImportKeys(usize),
     // Settings sync.
     SyncThrough(String),
     SyncGroup(Group),
     SyncNow,
+    /// Encrypts settings sync with the passphrase typed (or changes it).
+    SetSyncPassphrase,
+    /// Stops encrypting settings sync here.
+    TurnOffSyncEncryption,
     // Storage.
     Maildir(bool),
     RevealMaildir,
+}
+
+/// Calendars or task lists to choose from: (href, name).
+type Choices = Vec<(String, String)>;
+
+/// Where mail imported from another app goes, as chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum MailTarget {
+    /// The account of this id's server.
+    Account(String),
+    /// Local Folders on this computer.
+    LocalFolders,
 }
 
 /// The state of Backup & Sync.
@@ -76,15 +102,33 @@ pub(super) struct MigrationUi {
     scanned: bool,
     /// Mailboxes left out of an import (profile, mailbox).
     excluded: HashSet<(usize, usize)>,
-    /// The account mail is imported into.
-    target: String,
+    /// Where mail is imported into, once chosen.
+    target: Option<MailTarget>,
     /// An import running: the profile, how many mailboxes, which now.
     importing: Option<(usize, usize, Arc<AtomicUsize>)>,
+    /// A calendar import running: the profile, how many calendars, which
+    /// now.
+    importing_calendars: Option<(usize, usize, Arc<AtomicUsize>)>,
+    /// The calendar and task list found events and tasks go to (`None`:
+    /// where new ones go), and those there are to choose from (href,
+    /// name), read when other apps are looked at.
+    calendar_target: Option<String>,
+    task_target: Option<String>,
+    calendar_choices: Choices,
+    task_choices: Choices,
+    /// Thunderbird's Primary Password (or a key's own passphrase), for
+    /// its OpenPGP keys.
+    key_password: Entity<InputState>,
     cancel: Arc<AtomicBool>,
     busy: bool,
     /// What the last action said, and whether it went wrong.
     status: Option<(bool, String)>,
     sync_status: SyncStatus,
+    /// Settings Sync's passphrase, as typed.
+    sync_passphrase: Entity<InputState>,
+    /// When settings of each group were last taken from another computer,
+    /// as the window last read them (`adopt_synced_settings`).
+    applied: BTreeMap<Group, i64>,
     maildir: MaildirStatus,
     /// When the window last shared settings and kept Maildir storage.
     upkept: Option<std::time::Instant>,
@@ -105,12 +149,20 @@ impl MigrationUi {
             found: Vec::new(),
             scanned: false,
             excluded: HashSet::new(),
-            target: String::new(),
+            target: None,
             importing: None,
+            importing_calendars: None,
+            calendar_target: None,
+            task_target: None,
+            calendar_choices: Vec::new(),
+            task_choices: Vec::new(),
+            key_password: input(t!("migration-key-password"), true, window, cx),
             cancel: Arc::new(AtomicBool::new(false)),
             busy: false,
             status: None,
             sync_status: SyncStatus::default(),
+            sync_passphrase: input(t!("migration-sync-passphrase"), true, window, cx),
+            applied: settings_sync::applied_at(store),
             maildir: store.maildir_status().unwrap_or_default(),
             upkept: None,
         }
@@ -148,7 +200,96 @@ impl MailApp {
                 Ok(text) => this.migration_status(true, text, cx),
                 Err(e) => this.migration_status(false, format!("{e:#}"), cx),
             }
+            // Settings Sync may have brought another computer's settings.
+            this.migration.sync_status = this.backend.settings_sync_status();
+            this.adopt_synced_settings(cx);
         });
+    }
+
+    /// Where mail from another app is imported into: the place chosen
+    /// while it's still there; with no account to import into, Local
+    /// Folders, the only place there is.
+    fn import_target(&self) -> Option<MailTarget> {
+        let importable = |id: &str| !fwd::is_view(id) && self.accounts.iter().any(|a| a.id == id);
+        match &self.migration.target {
+            Some(MailTarget::LocalFolders) => Some(MailTarget::LocalFolders),
+            Some(MailTarget::Account(id)) if importable(id) => {
+                Some(MailTarget::Account(id.clone()))
+            }
+            _ if !self.accounts.iter().any(|a| importable(&a.id)) => Some(MailTarget::LocalFolders),
+            _ => None,
+        }
+    }
+
+    /// The calendars and task lists found events and tasks can go to, read
+    /// again (off the window's thread) when other apps are looked at.
+    fn read_import_choices(&mut self, cx: &mut Context<Self>) {
+        self.task(
+            cx,
+            |b| {
+                let calendars: Vec<(String, String)> = b
+                    .calendar_list()
+                    .into_iter()
+                    .filter(|c| c.writable && c.events)
+                    .map(|c| (c.href, c.name))
+                    .collect();
+                let lists: Vec<(String, String)> = b
+                    .task_list_choices()
+                    .into_iter()
+                    .map(|c| (c.href, c.name))
+                    .collect();
+                Ok((calendars, lists))
+            },
+            |this, result: anyhow::Result<(Choices, Choices)>, cx| {
+                if let Ok((calendars, lists)) = result {
+                    let ui = &mut this.migration;
+                    if ui
+                        .calendar_target
+                        .as_ref()
+                        .is_some_and(|t| !calendars.iter().any(|(h, _)| h == t))
+                    {
+                        ui.calendar_target = None;
+                    }
+                    if ui
+                        .task_target
+                        .as_ref()
+                        .is_some_and(|t| !lists.iter().any(|(h, _)| h == t))
+                    {
+                        ui.task_target = None;
+                    }
+                    ui.calendar_choices = calendars;
+                    ui.task_choices = lists;
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// What importing keys did, said.
+    fn keys_notice(done: &KeysImported) -> String {
+        let mut text = t!(
+            "migration-keys-imported",
+            own = done.secret,
+            others = done.public + done.undecided
+        );
+        let mut add = |more: String| text = crate::i18n::sentences(&text, &more);
+        if done.undecided > 0 {
+            add(t!("migration-keys-undecided", count = done.undecided));
+        }
+        if done.rejected > 0 {
+            add(t!("migration-keys-rejected", count = done.rejected));
+        }
+        if done.locked > 0 {
+            add(if done.needs_password {
+                t!("migration-keys-need-primary-password", count = done.locked)
+            } else {
+                t!("migration-keys-locked", count = done.locked)
+            });
+        }
+        if done.unreadable > 0 {
+            add(t!("migration-keys-unreadable", count = done.unreadable));
+        }
+        text
     }
 
     /// Accounts a backup or import added: shown as any account added is.
@@ -444,25 +585,21 @@ impl MailApp {
                     chrono::Local::now().format("%Y-%m-%d"),
                     backup::EXTENSION
                 );
-                let picker = cx.prompt_for_new_path(&self.save_start(), Some(&name));
                 let files = self.backup_files();
                 // Not left in the field once taken.
                 Self::set(&self.migration.passphrase, "", w, cx);
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(path))) = picker.await {
-                        let _ = this.update(cx, |this, cx| {
-                            this.migration_run(cx, move |b| {
-                                let options = ExportOptions {
-                                    passphrase: (!passphrase.is_empty())
-                                        .then(|| passphrase.clone()),
-                                    credentials,
-                                };
-                                Ok(b.export_backup(&path, &options, &files)?.notice(true))
-                            });
-                        });
-                    }
-                })
-                .detach();
+                let start = self.save_start();
+                self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+                    this.migration_run(cx, move |b| {
+                        let options = ExportOptions {
+                            passphrase: (!passphrase.is_empty()).then(|| passphrase.clone()),
+                            credentials,
+                        };
+                        let exported = b.export_backup(target.path(), &options, &files)?;
+                        target.commit()?;
+                        Ok(exported.notice(true))
+                    });
+                });
             }
             M::Import => {
                 let picker = cx.prompt_for_paths(PathPromptOptions {
@@ -520,6 +657,7 @@ impl MailApp {
                         if this.migration.found.is_empty() {
                             this.migration_status(true, t!("migration-nothing-found"), cx);
                         }
+                        this.read_import_choices(cx);
                         cx.notify();
                     },
                 );
@@ -549,6 +687,7 @@ impl MailApp {
                                             this.migration.excluded.clear();
                                             this.migration.found.insert(0, found);
                                             this.migration.status = None;
+                                            this.read_import_choices(cx);
                                         }
                                         Err(e) => {
                                             this.migration_status(false, format!("{e:#}"), cx)
@@ -590,20 +729,28 @@ impl MailApp {
                     }
                 }
             }
-            M::Target(id) => self.migration.target = id,
+            M::Target(target) => self.migration.target = Some(target),
             M::ImportMail(p) => {
                 if self.migration.importing.is_some() {
                     return;
                 }
-                let Some(a) = self
-                    .accounts
-                    .iter()
-                    .find(|a| a.id == self.migration.target)
-                    .cloned()
-                else {
-                    self.migration_status(false, t!("migration-choose-account"), cx);
-                    return;
+                let into = match self.import_target() {
+                    Some(MailTarget::LocalFolders) => ImportInto::LocalFolders,
+                    Some(MailTarget::Account(id)) => {
+                        match self.accounts.iter().find(|a| a.id == id) {
+                            Some(a) => ImportInto::Account(Box::new(a.clone())),
+                            None => {
+                                self.migration_status(false, t!("migration-choose-account"), cx);
+                                return;
+                            }
+                        }
+                    }
+                    None => {
+                        self.migration_status(false, t!("migration-choose-account"), cx);
+                        return;
+                    }
                 };
+                let local = matches!(into, ImportInto::LocalFolders);
                 let Some(profile) = self.migration.found.get(p) else {
                     return;
                 };
@@ -644,19 +791,21 @@ impl MailApp {
                 self.task(
                     cx,
                     move |b| {
-                        b.import_found(&a, &mailboxes, &cancel, &|i| {
+                        b.import_found(&into, &mailboxes, &cancel, &|i| {
                             progress.store(i, Ordering::Relaxed)
                         })
                     },
-                    |this, result, cx| {
+                    move |this, result, cx| {
                         this.migration.importing = None;
                         match result {
-                            Ok(done) => {
-                                this.migration_status(done.first_error.is_none(), done.notice(), cx)
-                            }
+                            Ok(done) => this.migration_status(done.ok(), done.notice(), cx),
                             Err(e) => this.migration_status(false, format!("{e:#}"), cx),
                         }
-                        this.refresh(cx);
+                        if local {
+                            this.reload_local_if_loaded(cx);
+                        } else {
+                            this.refresh(cx);
+                        }
                     },
                 );
             }
@@ -669,6 +818,78 @@ impl MailApp {
                 self.migration_run(cx, move |b| {
                     let n = b.import_found_contacts(&books)?;
                     Ok(t!("migration-contacts-imported", count = n))
+                });
+            }
+            M::CalendarTarget(href) => self.migration.calendar_target = href,
+            M::TaskTarget(href) => self.migration.task_target = href,
+            M::ImportCalendars(p) => {
+                if self.migration.importing_calendars.is_some() {
+                    return;
+                }
+                let Some(calendars) = self.migration.found.get(p).map(|f| f.calendars.clone())
+                else {
+                    return;
+                };
+                if calendars.is_empty() {
+                    return;
+                }
+                let calendar = self.migration.calendar_target.clone();
+                let tasks = self.migration.task_target.clone();
+                let progress = Arc::new(AtomicUsize::new(0));
+                self.migration.importing_calendars = Some((p, calendars.len(), progress.clone()));
+                self.migration.cancel = Arc::new(AtomicBool::new(false));
+                self.migration.status = None;
+                let cancel = self.migration.cancel.clone();
+                self.task(
+                    cx,
+                    move |b| {
+                        b.import_found_calendars(
+                            &calendars,
+                            calendar.as_deref(),
+                            tasks.as_deref(),
+                            &cancel,
+                            &|i| progress.store(i, Ordering::Relaxed),
+                        )
+                    },
+                    move |this, result, cx| {
+                        this.migration.importing_calendars = None;
+                        match result {
+                            Ok(done) => this.migration_status(done.ok(), done.notice(), cx),
+                            Err(e) => this.migration_status(false, format!("{e:#}"), cx),
+                        }
+                        cx.notify();
+                    },
+                );
+            }
+            M::ImportRules(p) => {
+                let Some(filters) = self.migration.found.get(p).map(|f| f.filters.clone()) else {
+                    return;
+                };
+                let store = self.backend.store.clone();
+                let made = crate::manage::backend::importers::found_rules_for(
+                    &filters,
+                    &self.accounts,
+                    &|id| store.folders(id),
+                    &self.org.rules,
+                );
+                let notice = made.notice();
+                let any = !made.rules.is_empty();
+                self.org.rules.extend(made.rules);
+                if any {
+                    self.save_org(cx);
+                }
+                self.migration_status(any || made.already > 0, notice, cx);
+            }
+            M::ImportKeys(p) => {
+                let Some(keys) = self.migration.found.get(p).and_then(|f| f.keys.clone()) else {
+                    return;
+                };
+                let password =
+                    zeroize::Zeroizing::new(Self::value(&self.migration.key_password, cx));
+                Self::set(&self.migration.key_password, "", w, cx);
+                self.migration_run(cx, move |b| {
+                    let done = b.import_found_keys(&keys, &password)?;
+                    Ok(Self::keys_notice(&done))
                 });
             }
             M::SyncThrough(account) => {
@@ -685,6 +906,9 @@ impl MailApp {
             }
             M::SyncGroup(group) => {
                 let mut config = self.backend.settings_sync();
+                if group.sealed_only() && !config.encrypted {
+                    return;
+                }
                 if let Some(i) = config.groups.iter().position(|g| *g == group) {
                     config.groups.remove(i);
                 } else {
@@ -701,6 +925,43 @@ impl MailApp {
                 self.migration_run(cx, |b| {
                     b.sync_settings(true)?;
                     Ok(t!("migration-synced").to_owned())
+                });
+            }
+            M::SetSyncPassphrase => {
+                if self.migration.busy {
+                    return;
+                }
+                let passphrase =
+                    zeroize::Zeroizing::new(Self::value(&self.migration.sync_passphrase, cx));
+                if passphrase.chars().count() < settings_sync::MIN_PASSPHRASE {
+                    self.migration_status(
+                        false,
+                        t!(
+                            "manage-settings-sync-passphrase-too-short",
+                            min = settings_sync::MIN_PASSPHRASE
+                        ),
+                        cx,
+                    );
+                    return;
+                }
+                Self::set(&self.migration.sync_passphrase, "", w, cx);
+                let changing = self.backend.settings_sync().encrypted;
+                self.migration_run(cx, move |b| {
+                    b.set_settings_sync_passphrase(&passphrase)?;
+                    b.sync_settings(true)?;
+                    Ok(if changing {
+                        t!("migration-sync-passphrase-changed")
+                    } else {
+                        t!("migration-sync-encrypted")
+                    }
+                    .to_owned())
+                });
+            }
+            M::TurnOffSyncEncryption => {
+                self.migration_run(cx, |b| {
+                    b.turn_off_settings_sync_encryption()?;
+                    b.sync_settings(true)?;
+                    Ok(t!("migration-sync-unencrypted").to_owned())
                 });
             }
             M::Maildir(on) => {
@@ -791,8 +1052,61 @@ impl MailApp {
                     }
                     cx.notify();
                 }
+                this.adopt_synced_settings(cx);
             },
         );
+    }
+
+    /// Reads again what Settings Sync took from another computer since the
+    /// window last looked (here or in the background process), so the
+    /// window shows it and never writes its older copy back over it.
+    /// Appearance and Reading & Privacy apply at the next launch, as ever.
+    pub(super) fn adopt_synced_settings(&mut self, cx: &mut Context<Self>) {
+        let now = settings_sync::applied_at(&self.backend.store);
+        if now == self.migration.applied {
+            return;
+        }
+        let changed: Vec<Group> = Group::ALL
+            .into_iter()
+            .filter(|g| now.get(g) != self.migration.applied.get(g))
+            .collect();
+        self.migration.applied = now;
+        let store = self.backend.store.clone();
+        for group in changed {
+            match group {
+                Group::Appearance | Group::Reading => {}
+                Group::Organizing => {
+                    self.org = crate::manage::organize::Organizing::load(&store);
+                    self.org.adopt_accounts(&self.accounts);
+                    self.control = crate::manage::inbox_control::InboxControl::load(&store);
+                    self.labels = crate::manage::label_colors::LabelColors::load(&store);
+                    self.filter(cx);
+                }
+                Group::Workspaces => {
+                    self.workspaces = crate::manage::workspaces::Workspaces::load(&store);
+                    let ids: Vec<String> = self.accounts.iter().map(|a| a.id.clone()).collect();
+                    if !ids.is_empty() {
+                        self.workspaces.reconcile(&ids);
+                    }
+                    self.ws_ui.applied = self.workspaces.current().map(|w| w.id.clone());
+                    self.workspace_shown(cx);
+                }
+                Group::Cleanup => self.reload_retention(),
+                Group::Junk => {
+                    self.junk.settings = crate::manage::junk::JunkSettings::load(&store);
+                    self.junk.stats = None;
+                }
+                Group::LocalAi => {
+                    let history = crate::manage::local_ai::reply_history(&store);
+                    if history != self.reply_history {
+                        self.reply_history = history;
+                        self.reply_history_rev += 1;
+                    }
+                    self.reload_sort_learning(cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Settings → Backup & Sync.
@@ -1188,19 +1502,28 @@ impl MailApp {
         if ui.found.is_empty() {
             return rows;
         }
-        // Where mail goes: one of the accounts.
-        let targets: Vec<(String, Action, bool)> = self
+        // Where mail goes: one of the accounts, or Local Folders.
+        let target = self.import_target();
+        let mut targets: Vec<(String, Action, bool)> = self
             .accounts
             .iter()
             .filter(|a| !fwd::is_view(&a.id))
             .map(|a| {
-                (
-                    a.email.clone(),
-                    act(MigrationAction::Target(a.id.clone())),
-                    a.id == ui.target,
-                )
+                let this = MailTarget::Account(a.id.clone());
+                let on = target.as_ref() == Some(&this);
+                (a.email.clone(), act(MigrationAction::Target(this)), on)
             })
             .collect();
+        targets.push((
+            t!("migration-into-local-folders").to_owned(),
+            act(MigrationAction::Target(MailTarget::LocalFolders)),
+            target == Some(MailTarget::LocalFolders),
+        ));
+        let mailboxes_caption = if target == Some(MailTarget::LocalFolders) {
+            t!("migration-mailboxes-local-caption")
+        } else {
+            t!("migration-mailboxes-caption")
+        };
         for (p, profile) in ui.found.iter().enumerate() {
             let title = format!("{} — {}", profile.app.label(), profile.name);
             rows = rows.row(
@@ -1259,7 +1582,8 @@ impl MailApp {
                     } else if mailbox.bytes > 0 {
                         t!(
                             "migration-size",
-                            size = format!("{:.1}", mailbox.bytes as f64 / (1024.0 * 1024.0))
+                            size =
+                                crate::i18n::decimal(mailbox.bytes as f64 / (1024.0 * 1024.0), 1)
                         )
                     } else {
                         String::new()
@@ -1307,7 +1631,7 @@ impl MailApp {
                 rows = rows.row(
                     self.setting(
                         t!("migration-mailboxes"),
-                        t!("migration-mailboxes-caption"),
+                        mailboxes_caption,
                         div()
                             .flex()
                             .flex_col()
@@ -1366,7 +1690,7 @@ impl MailApp {
                     .row(div().flex().justify_end().child(control));
             }
             if !profile.address_books.is_empty() {
-                let count: usize = profile.address_books.iter().map(|b| b.cards.len()).sum();
+                let count: usize = profile.address_books.iter().map(|b| b.count).sum();
                 let names: Vec<&str> = profile
                     .address_books
                     .iter()
@@ -1385,8 +1709,177 @@ impl MailApp {
                     ),
                 ));
             }
+            if !profile.calendars.is_empty() {
+                rows = rows.rows(self.found_calendar_rows(p, profile, cx));
+            }
+            if !profile.filters.is_empty() {
+                let count: usize = profile.filters.iter().map(|f| f.rules.len()).sum();
+                let names: Vec<&str> = profile.filters.iter().map(|f| f.name.as_str()).collect();
+                rows = rows.row(self.setting_row(
+                    &t!("migration-rules", count = count),
+                    &names.join(", "),
+                    self.button(
+                        format!("migration-import-rules-{p}"),
+                        t!("migration-import-rules"),
+                        "filter",
+                        act(MigrationAction::ImportRules(p)),
+                        false,
+                        cx,
+                    ),
+                ));
+            }
+            if let Some(keys) = &profile.keys {
+                let detail = if keys.protected {
+                    t!("migration-keys-caption-protected")
+                } else {
+                    t!("migration-keys-caption")
+                };
+                rows = rows.row(
+                    self.setting(
+                        &t!("migration-keys", own = keys.secret, others = keys.public),
+                        detail,
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(keys.secret > 0, |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(160.))
+                                        .debug_selector(|| "migration-key-password".into())
+                                        .child(super::field(
+                                            Input::new(&ui.key_password),
+                                            c,
+                                            false,
+                                        )),
+                                )
+                            })
+                            .child(self.button(
+                                format!("migration-import-keys-{p}"),
+                                t!("migration-import-keys"),
+                                "lock",
+                                act(MigrationAction::ImportKeys(p)),
+                                false,
+                                cx,
+                            )),
+                    ),
+                );
+            }
         }
         rows
+    }
+
+    /// A found profile's calendars: what they hold, the calendar and task
+    /// list they go to, and Import (or how it goes).
+    fn found_calendar_rows(
+        &self,
+        p: usize,
+        profile: &FoundProfile,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let ui = &self.migration;
+        let c = self.colors();
+        let act = |a: MigrationAction| Action::Migration(a);
+        let caption = |text: String| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(text)
+        };
+        let events: usize = profile.calendars.iter().map(|k| k.events).sum();
+        let tasks: usize = profile.calendars.iter().map(|k| k.tasks).sum();
+        let names: Vec<&str> = profile.calendars.iter().map(|k| k.name.as_str()).collect();
+        let mut out: Vec<AnyElement> = Vec::new();
+        out.push(
+            self.setting_row(
+                &t!("migration-calendars", events = events, tasks = tasks),
+                &names.join(", "),
+                div(),
+            )
+            .into_any_element(),
+        );
+        let choices = |id: &str,
+                       options: &[(String, String)],
+                       chosen: &Option<String>,
+                       make: fn(Option<String>) -> MigrationAction| {
+            let mut list = vec![(
+                t!("migration-where-new-ones-go").to_owned(),
+                act(make(None)),
+                chosen.is_none(),
+            )];
+            list.extend(options.iter().map(|(href, name)| {
+                (
+                    name.clone(),
+                    act(make(Some(href.clone()))),
+                    chosen.as_deref() == Some(href.as_str()),
+                )
+            }));
+            self.segmented(id, list, cx)
+        };
+        if events > 0 {
+            out.push(
+                self.setting(
+                    t!("migration-events-into"),
+                    t!("migration-events-into-caption"),
+                    choices(
+                        &format!("migration-calendar-target-{p}"),
+                        &ui.calendar_choices,
+                        &ui.calendar_target,
+                        MigrationAction::CalendarTarget,
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        if tasks > 0 {
+            out.push(
+                self.setting(
+                    t!("migration-tasks-into"),
+                    t!("migration-tasks-into-caption"),
+                    choices(
+                        &format!("migration-task-target-{p}"),
+                        &ui.task_choices,
+                        &ui.task_target,
+                        MigrationAction::TaskTarget,
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        let importing_here = ui
+            .importing_calendars
+            .as_ref()
+            .filter(|(ip, _, _)| *ip == p);
+        let control = match importing_here {
+            Some((_, total, at)) => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(caption(t!(
+                    "migration-importing-calendar",
+                    at = at.load(Ordering::Relaxed) + 1,
+                    total = *total
+                )))
+                .child(self.button(
+                    format!("migration-cancel-calendars-{p}"),
+                    t!("migration-stop"),
+                    "close",
+                    act(MigrationAction::CancelImport),
+                    false,
+                    cx,
+                )),
+            None => div().child(self.button(
+                format!("migration-import-calendars-{p}"),
+                t!("migration-import-calendars"),
+                "calendar",
+                act(MigrationAction::ImportCalendars(p)),
+                false,
+                cx,
+            )),
+        };
+        out.push(div().flex().justify_end().child(control).into_any_element());
+        out
     }
 
     fn sync_rows(&self, cx: &Context<Self>) -> Rows {
@@ -1426,7 +1919,22 @@ impl MailApp {
         if !config.on() {
             return rows;
         }
-        for group in Group::ALL {
+        if let Some(problem) = ui.sync_status.problem {
+            rows = rows.row(
+                div()
+                    .id("migration-sync-problem")
+                    .debug_selector(|| "migration-sync-problem".into())
+                    .role(Role::Alert)
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.danger))
+                    .child(problem.to_string()),
+            );
+        }
+        rows = rows.row(self.sync_encryption(&config, ui.sync_status.problem, cx));
+        let groups = Group::ALL
+            .into_iter()
+            .filter(|g| config.encrypted || !g.sealed_only());
+        for group in groups {
             let (title, caption) = match group {
                 Group::Appearance => (
                     t!("migration-sync-appearance"),
@@ -1440,6 +1948,19 @@ impl MailApp {
                     t!("migration-sync-organizing"),
                     t!("migration-sync-organizing-caption"),
                 ),
+                Group::Workspaces => (
+                    t!("migration-sync-workspaces"),
+                    t!("migration-sync-workspaces-caption"),
+                ),
+                Group::Cleanup => (
+                    t!("migration-sync-cleanup"),
+                    t!("migration-sync-cleanup-caption"),
+                ),
+                Group::LocalAi => (
+                    t!("migration-sync-local-ai"),
+                    t!("migration-sync-local-ai-caption"),
+                ),
+                Group::Junk => (t!("migration-sync-junk"), t!("migration-sync-junk-caption")),
             };
             let on = config.groups.contains(&group);
             rows = rows.row(self.switch_setting(
@@ -1496,6 +2017,73 @@ impl MailApp {
     }
 }
 
+impl MailApp {
+    /// Settings Sync's encryption: the passphrase, set, changed or turned
+    /// off.
+    fn sync_encryption(
+        &self,
+        config: &settings_sync::SettingsSync,
+        problem: Option<SyncProblem>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let ui = &self.migration;
+        let c = self.colors();
+        let act = |a: MigrationAction| Action::Migration(a);
+        let field = div()
+            .id("migration-sync-passphrase")
+            .debug_selector(|| "migration-sync-passphrase".into())
+            .w(px(260.))
+            .max_w_full()
+            .child(super::field(Input::new(&ui.sync_passphrase), c, false));
+        // Encrypted and working: changing it; otherwise (off, or asking
+        // for it) setting it.
+        let set = !config.encrypted
+            || matches!(
+                problem,
+                Some(SyncProblem::NeedsPassphrase | SyncProblem::WrongPassphrase)
+            );
+        let mut buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(field)
+            .child(self.button(
+                "migration-sync-set-passphrase",
+                if ui.busy {
+                    t!("migration-working")
+                } else if set {
+                    t!("migration-sync-encrypt")
+                } else {
+                    t!("migration-sync-change-passphrase")
+                },
+                "lock",
+                act(MigrationAction::SetSyncPassphrase),
+                set,
+                cx,
+            ));
+        if config.encrypted {
+            buttons = buttons.child(self.button(
+                "migration-sync-turn-off-encryption",
+                t!("migration-sync-turn-off-encryption"),
+                "unlock",
+                act(MigrationAction::TurnOffSyncEncryption),
+                false,
+                cx,
+            ));
+        }
+        self.setting(
+            t!("migration-sync-encryption"),
+            if config.encrypted {
+                t!("migration-sync-encryption-on-caption")
+            } else {
+                t!("migration-sync-encryption-off-caption")
+            },
+            buttons,
+        )
+    }
+}
+
 #[cfg(test)]
 impl MailApp {
     pub(super) fn migration_status_for_test(&self) -> Option<(bool, String)> {
@@ -1507,6 +2095,9 @@ impl MailApp {
     }
     pub(super) fn migration_registry_for_test(&mut self, registry: Registry) {
         self.migration.registry = Some(registry);
+    }
+    pub(super) fn migration_sync_passphrase_for_test(&self) -> Entity<InputState> {
+        self.migration.sync_passphrase.clone()
     }
     pub(super) fn migration_name_for_test(&self) -> Entity<InputState> {
         self.migration.profile_name.clone()

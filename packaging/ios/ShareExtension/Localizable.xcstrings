@@ -1,12 +1,47 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Open Picacho to finish your message." : {},
-    "Picacho couldn't take this. Open Picacho once, then share again." : {},
-    "Picacho couldn't take this: %@" : {
-      "comment" : "After the colon: why, from the system"
+    "Open Picacho to finish your message." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Picacho para terminar tu mensaje."
+          }
+        }
+      }
     },
-    "Starting a message in Picacho…" : {}
+    "Picacho couldn't take this. Open Picacho once, then share again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho no pudo recibir esto. Abre Picacho una vez y vuelve a compartirlo."
+          }
+        }
+      }
+    },
+    "Picacho couldn't take this: %@" : {
+      "comment" : "After the colon: why, from the system",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho no pudo recibir esto: %@"
+          }
+        }
+      }
+    },
+    "Starting a message in Picacho…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezando un mensaje en Picacho…"
+          }
+        }
+      }
+    }
   },
   "version" : "1.0"
 }

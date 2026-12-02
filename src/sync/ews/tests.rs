@@ -33,6 +33,30 @@ pub(crate) struct FakeItem {
     pub deferred: Option<String>,
 }
 
+/// A task, as Exchange keeps it: its fields as EWS writes them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FakeTask {
+    pub id: String,
+    pub folder: String,
+    pub subject: String,
+    pub body: String,
+    pub categories: Vec<String>,
+    pub importance: String,
+    /// `DueDate`, `StartDate` and `CompleteDate` as written ("" none).
+    pub due: String,
+    pub start: String,
+    pub status: String,
+    pub complete_date: String,
+    /// `ReminderDueBy`, where a reminder is set.
+    pub reminder: Option<String>,
+    /// The `t:Recurrence` element's content, as XML ("" none).
+    pub recurrence: String,
+    /// Named properties: (name, value).
+    pub props: Vec<(String, String)>,
+    /// Changed this many times (its change key).
+    pub changes: u32,
+}
+
 pub(crate) struct Fake {
     pub password: String,
     pub folders: Vec<FakeFolder>,
@@ -60,6 +84,19 @@ pub(crate) struct Fake {
     pub unique_uids: bool,
     /// Item classes other than IPM.Note, by item id.
     pub classes: Vec<(String, String)>,
+    pub tasks: Vec<FakeTask>,
+    /// A repeating task marked done moves on to its next occurrence,
+    /// leaving a done copy, as Exchange does; otherwise it's just done.
+    pub regenerates: bool,
+    /// Sources read (`MimeContent`), and files read by attachment id.
+    pub raws: usize,
+    pub attachment_reads: usize,
+    /// Folders' permission sets (`share.rs`): each folder's id and its
+    /// entries' XML, as last written.
+    pub permissions: Vec<(String, String)>,
+    /// Each folder's change key, counted up with each change of its
+    /// permissions.
+    pub folder_changes: u32,
 }
 
 impl Fake {
@@ -82,6 +119,12 @@ impl Fake {
             redirect_addr: None,
             unique_uids: false,
             classes: Vec::new(),
+            tasks: Vec::new(),
+            regenerates: true,
+            raws: 0,
+            attachment_reads: 0,
+            permissions: Vec::new(),
+            folder_changes: 0,
         };
         f.folders.push(FakeFolder {
             id: "root".into(),
@@ -100,6 +143,7 @@ impl Fake {
             ("f-archive", "Archive", None, "IPF.Note"),
             ("f-cal", "Calendar", Some("calendar"), "IPF.Appointment"),
             ("f-contacts", "Contacts", Some("contacts"), "IPF.Contact"),
+            ("f-tasks", "Tasks", Some("tasks"), "IPF.Task"),
         ] {
             f.folders.push(FakeFolder {
                 id: id.into(),
@@ -163,8 +207,285 @@ impl Fake {
         });
         id
     }
+    /// A message with its text, HTML and a PDF of `size` bytes.
+    pub fn add_with_pdf(&mut self, subject: &str, folder: &str, size: usize) -> String {
+        let id = self.add(subject, folder, 0);
+        let item = self.items.iter_mut().find(|i| i.id == id).unwrap();
+        item.mime = crate::sync::apart::fake::with_pdf(
+            &format!(
+                "From: Bo Berg <bo@example.se>\r\nTo: qa@corp.example\r\nSubject: {subject}\r\nMessage-ID: <{id}@corp.example>\r\n"
+            ),
+            size,
+        );
+        id
+    }
+    /// A message's body (its HTML, as asked) and attachments, as GetItem
+    /// gives `item:Body` and `item:Attachments`: each file's id is the
+    /// item's, `|`, and its leaf.
+    fn parts_xml(i: &FakeItem) -> String {
+        let leaves = crate::sync::apart::fake::leaves(&i.mime);
+        let text = |mime: &str| {
+            leaves
+                .iter()
+                .find(|l| !l.file && l.mime == mime)
+                .map(|l| crate::sync::apart::decode_text(&l.bytes, &l.content_type))
+        };
+        let body = match (text("text/html"), text("text/plain")) {
+            (Some(html), _) => format!(
+                r#"<t:Body BodyType="HTML" IsTruncated="false">{}</t:Body>"#,
+                esc(&html)
+            ),
+            (None, Some(plain)) => format!(r#"<t:Body BodyType="Text">{}</t:Body>"#, esc(&plain)),
+            _ => r#"<t:Body BodyType="Text"/>"#.to_owned(),
+        };
+        let files: String = leaves
+            .iter()
+            .filter(|l| l.file)
+            .map(|l| {
+                format!(
+                    r#"<t:FileAttachment><t:AttachmentId Id="{}|{}"/><t:Name>{}</t:Name><t:ContentType>{}</t:ContentType><t:Size>{}</t:Size><t:IsInline>{}</t:IsInline></t:FileAttachment>"#,
+                    esc(&i.id), l.index, esc(&l.name), esc(&l.mime), l.bytes.len(), l.inline
+                )
+            })
+            .collect();
+        format!(
+            r#"<t:Message xmlns:t="{TYPES}"><t:ItemId Id="{}" ChangeKey="ck"/>{body}<t:Attachments>{files}</t:Attachments></t:Message>"#,
+            esc(&i.id)
+        )
+    }
     pub fn item(&self, id: &str) -> Option<&FakeItem> {
         self.items.iter().find(|i| i.id == id)
+    }
+    /// A task folder inside Tasks; its id.
+    pub fn task_folder(&mut self, name: &str) -> String {
+        let id = self.folder(name, "f-tasks");
+        self.folders.last_mut().unwrap().class = "IPF.Task".into();
+        id
+    }
+    /// A task, with a new id; its id.
+    pub fn add_task(&mut self, mut task: FakeTask) -> String {
+        task.id = self.id("T");
+        if task.status.is_empty() {
+            task.status = "NotStarted".into();
+        }
+        if task.importance.is_empty() {
+            task.importance = "Normal".into();
+        }
+        let id = task.id.clone();
+        self.tasks.push(task);
+        id
+    }
+    pub fn task(&self, id: &str) -> Option<&FakeTask> {
+        self.tasks.iter().find(|t| t.id == id)
+    }
+    fn is_task_folder(&self, id: &str) -> bool {
+        self.folders
+            .iter()
+            .any(|f| f.id == id && f.class.starts_with("IPF.Task"))
+    }
+    fn task_xml(&self, t: &FakeTask) -> String {
+        let mut x = format!(
+            r#"<t:Task xmlns:t="{TYPES}"><t:ItemId Id="{}" ChangeKey="ck{}"/><t:ParentFolderId Id="{}"/><t:Subject>{}</t:Subject><t:Body BodyType="Text">{}</t:Body>"#,
+            esc(&t.id),
+            t.changes,
+            esc(&t.folder),
+            esc(&t.subject),
+            esc(&t.body)
+        );
+        if !t.categories.is_empty() {
+            x.push_str("<t:Categories>");
+            for c in &t.categories {
+                x.push_str(&format!("<t:String>{}</t:String>", esc(c)));
+            }
+            x.push_str("</t:Categories>");
+        }
+        x.push_str(&format!("<t:Importance>{}</t:Importance>", t.importance));
+        if let Some(r) = &t.reminder {
+            x.push_str(&format!("<t:ReminderDueBy>{r}</t:ReminderDueBy>"));
+        }
+        x.push_str(&format!(
+            "<t:ReminderIsSet>{}</t:ReminderIsSet>",
+            t.reminder.is_some()
+        ));
+        for (name, value) in &t.props {
+            x.push_str(&format!(
+                r#"<t:ExtendedProperty><t:ExtendedFieldURI PropertySetId="{}" PropertyName="{name}" PropertyType="String"/><t:Value>{}</t:Value></t:ExtendedProperty>"#,
+                tasks::PROPERTY_SET,
+                esc(value)
+            ));
+        }
+        if !t.due.is_empty() {
+            x.push_str(&format!("<t:DueDate>{}</t:DueDate>", t.due));
+        }
+        if !t.recurrence.is_empty() {
+            x.push_str(&format!("<t:Recurrence>{}</t:Recurrence>", t.recurrence));
+        }
+        if !t.start.is_empty() {
+            x.push_str(&format!("<t:StartDate>{}</t:StartDate>", t.start));
+        }
+        x.push_str(&format!("<t:Status>{}</t:Status>", t.status));
+        if !t.complete_date.is_empty() {
+            x.push_str(&format!(
+                "<t:CompleteDate>{}</t:CompleteDate>",
+                t.complete_date
+            ));
+        }
+        x.push_str("</t:Task>");
+        x
+    }
+    /// A task as CreateItem's `t:Task` has it.
+    fn task_from(&mut self, n: Node, folder: String) -> FakeTask {
+        let mut t = FakeTask {
+            folder,
+            subject: text(n, "Subject"),
+            body: text(n, "Body"),
+            categories: child(n, "Categories")
+                .map(|c| {
+                    children(c, "String")
+                        .filter_map(|s| s.text())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            importance: text(n, "Importance"),
+            due: text(n, "DueDate"),
+            start: text(n, "StartDate"),
+            status: text(n, "Status"),
+            reminder: (text(n, "ReminderIsSet") == "true").then(|| text(n, "ReminderDueBy")),
+            recurrence: child(n, "Recurrence")
+                .map(|r| {
+                    r.children()
+                        .filter(|c| c.is_element())
+                        .map(serialize)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            props: children(n, "ExtendedProperty")
+                .filter_map(|p| {
+                    let name = child(p, "ExtendedFieldURI")?.attribute("PropertyName")?;
+                    Some((name.to_owned(), text(p, "Value")))
+                })
+                .collect(),
+            ..Default::default()
+        };
+        if t.status == "Completed" {
+            t.complete_date = ews_time(chrono::Utc::now().timestamp());
+        }
+        t.id = self.id("T");
+        t
+    }
+    /// Applies one UpdateItem change to task `index`.
+    fn update_task(&mut self, index: usize, set: Node) {
+        let delete = set.tag_name().name() == "DeleteItemField";
+        let value = child(set, "Task");
+        if let Some(name) = child(set, "ExtendedFieldURI").and_then(|u| u.attribute("PropertyName"))
+        {
+            let t = &mut self.tasks[index];
+            t.props.retain(|(n, _)| n != name);
+            if !delete {
+                let v = value
+                    .and_then(|v| child(v, "ExtendedProperty"))
+                    .map(|p| text(p, "Value"))
+                    .unwrap_or_default();
+                t.props.push((name.to_owned(), v));
+            }
+            return;
+        }
+        let Some(uri) = child(set, "FieldURI").and_then(|f| f.attribute("FieldURI")) else {
+            return;
+        };
+        let field = |name: &str| value.map(|v| text(v, name)).unwrap_or_default();
+        let t = &mut self.tasks[index];
+        match uri {
+            "item:Subject" => t.subject = field("Subject"),
+            "item:Body" => t.body = field("Body"),
+            "item:Importance" => t.importance = field("Importance"),
+            "item:Categories" => {
+                t.categories = value
+                    .and_then(|v| child(v, "Categories"))
+                    .map(|c| {
+                        children(c, "String")
+                            .filter_map(|s| s.text())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+            "item:ReminderDueBy" => t.reminder = Some(field("ReminderDueBy")),
+            "item:ReminderIsSet" => {
+                if delete || field("ReminderIsSet") != "true" {
+                    t.reminder = None;
+                }
+            }
+            "task:DueDate" => {
+                t.due = if delete {
+                    String::new()
+                } else {
+                    field("DueDate")
+                }
+            }
+            "task:StartDate" => {
+                t.start = if delete {
+                    String::new()
+                } else {
+                    field("StartDate")
+                }
+            }
+            "task:PercentComplete" => {}
+            "task:Recurrence" => {
+                t.recurrence = if delete {
+                    String::new()
+                } else {
+                    value
+                        .and_then(|v| child(v, "Recurrence"))
+                        .map(|r| {
+                            r.children()
+                                .filter(|c| c.is_element())
+                                .map(serialize)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                }
+            }
+            "task:Status" => {
+                let status = field("Status");
+                let now = ews_time(chrono::Utc::now().timestamp());
+                if status == "Completed" && !t.recurrence.is_empty() && self.regenerates {
+                    // Exchange: a done copy, and the task due next.
+                    let mut copy = self.tasks[index].clone();
+                    copy.recurrence = String::new();
+                    copy.status = "Completed".into();
+                    copy.complete_date = now;
+                    copy.id = self.id("T");
+                    let t = &mut self.tasks[index];
+                    let days = if t.recurrence.contains("WeeklyRecurrence") {
+                        7
+                    } else if t.recurrence.contains("DailyRecurrence") {
+                        1
+                    } else {
+                        30
+                    };
+                    let due = tasks::due_date(&crate::sync::ical::Event {
+                        start: chrono::DateTime::parse_from_rfc3339(&t.due)
+                            .map_or(0, |d| d.timestamp()),
+                        all_day: true,
+                        ..Default::default()
+                    })
+                    .unwrap_or_default();
+                    t.due = ews_time(due + days * 86_400);
+                    t.status = "NotStarted".into();
+                    self.tasks.push(copy);
+                } else {
+                    t.status = status;
+                    t.complete_date = if t.status == "Completed" {
+                        now
+                    } else {
+                        String::new()
+                    };
+                }
+            }
+            _ => {}
+        }
     }
     fn item_xml(&self, i: &FakeItem, mime: bool) -> String {
         let mut x = format!(
@@ -176,8 +497,9 @@ impl Fake {
             x.push_str(&format!("<t:MimeContent>{}</t:MimeContent>", b64(&i.mime)));
         }
         x.push_str(&format!(
-            r#"<t:ParentFolderId Id="{}"/><t:Subject>{}</t:Subject><t:DateTimeReceived>{}</t:DateTimeReceived><t:Size>{}</t:Size><t:HasAttachments>false</t:HasAttachments><t:DisplayTo>qa</t:DisplayTo>"#,
-            esc(&i.folder), esc(&i.subject), ews_time(i.received), i.mime.len()
+            r#"<t:ParentFolderId Id="{}"/><t:Subject>{}</t:Subject><t:DateTimeReceived>{}</t:DateTimeReceived><t:Size>{}</t:Size><t:HasAttachments>{}</t:HasAttachments><t:DisplayTo>qa</t:DisplayTo>"#,
+            esc(&i.folder), esc(&i.subject), ews_time(i.received), i.mime.len(),
+            i.kind == "Message" && crate::sync::apart::fake::has_files(&i.mime)
         ));
         if !i.categories.is_empty() {
             x.push_str("<t:Categories>");
@@ -405,6 +727,8 @@ impl Fake {
             "CalendarFolder"
         } else if f.class == "IPF.Contact" {
             "ContactsFolder"
+        } else if f.class == "IPF.Task" {
+            "TasksFolder"
         } else {
             "Folder"
         };
@@ -426,6 +750,44 @@ impl Fake {
                 .count()
         )
     }
+    /// A folder with its permissions (Default and Anonymous see nothing
+    /// until written otherwise).
+    fn permission_xml(&self, f: &FakeFolder) -> String {
+        let calendar = f.class == "IPF.Appointment";
+        let (tag, list, entry, level) = if calendar {
+            (
+                "CalendarFolder",
+                "CalendarPermissions",
+                "CalendarPermission",
+                "CalendarPermissionLevel",
+            )
+        } else if f.class == "IPF.Contact" {
+            (
+                "ContactsFolder",
+                "Permissions",
+                "Permission",
+                "PermissionLevel",
+            )
+        } else {
+            ("Folder", "Permissions", "Permission", "PermissionLevel")
+        };
+        let entries = self
+            .permissions
+            .iter()
+            .find(|(id, _)| *id == f.id)
+            .map(|(_, e)| e.clone())
+            .unwrap_or_else(|| {
+                ["Default", "Anonymous"]
+                    .iter()
+                    .map(|who| format!("<t:{entry}><t:UserId><t:DistinguishedUser>{who}</t:DistinguishedUser></t:UserId><t:{level}>None</t:{level}></t:{entry}>"))
+                    .collect()
+            });
+        format!(
+            r#"<t:{tag}><t:FolderId Id="{}" ChangeKey="ck{}"/><t:PermissionSet><t:{list}>{entries}</t:{list}></t:PermissionSet></t:{tag}>"#,
+            esc(&f.id),
+            self.folder_changes
+        )
+    }
     fn operation(&mut self, name: &str, op: Node) -> String {
         match name {
             "GetFolder" => child(op, "FolderIds")
@@ -437,6 +799,18 @@ impl Fake {
                         .resolve(f)
                         .and_then(|id| self.folders.iter().find(|x| x.id == id).cloned())
                     {
+                        Some(folder)
+                            if find(op, "AdditionalProperties").is_some_and(|a| {
+                                a.descendants().any(|f| {
+                                    f.attribute("FieldURI") == Some("folder:PermissionSet")
+                                })
+                            }) =>
+                        {
+                            Self::ok(
+                                "GetFolder",
+                                &format!("<m:Folders>{}</m:Folders>", self.permission_xml(&folder)),
+                            )
+                        }
                         Some(folder) => Self::ok(
                             "GetFolder",
                             &format!("<m:Folders>{}</m:Folders>", self.folder_xml(&folder)),
@@ -486,9 +860,13 @@ impl Fake {
                     .unwrap();
                 let made = find(op, "DisplayName").unwrap().text().unwrap().to_owned();
                 let calendar = find(op, "CalendarFolder").is_some();
+                let tasks = find(op, "TasksFolder").is_some();
                 let id = self.folder(&made, &parent);
                 if calendar {
                     self.folders.last_mut().unwrap().class = "IPF.Appointment".into();
+                }
+                if tasks {
+                    self.folders.last_mut().unwrap().class = "IPF.Task".into();
                 }
                 Self::ok(
                     "CreateFolder",
@@ -496,6 +874,47 @@ impl Fake {
                         r#"<m:Folders><t:Folder><t:FolderId Id="{id}"/></t:Folder></m:Folders>"#
                     ),
                 )
+            }
+            "UpdateFolder" if find(op, "PermissionSet").is_some() => {
+                let at = find(op, "FolderId").unwrap();
+                let id = self.resolve(at).unwrap();
+                if at.attribute("ChangeKey") != Some(&format!("ck{}", self.folder_changes)) {
+                    return Self::error("UpdateFolder", "ErrorIrresolvableConflict");
+                }
+                let set = find(op, "PermissionSet").unwrap();
+                let list = set.children().find(|c| c.is_element()).unwrap();
+                let calendar = self
+                    .folders
+                    .iter()
+                    .any(|f| f.id == id && f.class == "IPF.Appointment");
+                if list.tag_name().name()
+                    != if calendar {
+                        "CalendarPermissions"
+                    } else {
+                        "Permissions"
+                    }
+                {
+                    return Self::error("UpdateFolder", "ErrorInvalidPropertySet");
+                }
+                // Exchange refuses people it doesn't know.
+                for address in list
+                    .descendants()
+                    .filter(|n| n.tag_name().name() == "PrimarySmtpAddress")
+                    .filter_map(|n| n.text())
+                {
+                    if address.ends_with("@nowhere.example") {
+                        return Self::error("UpdateFolder", "ErrorInvalidUserInfo");
+                    }
+                }
+                let entries: String = list
+                    .children()
+                    .filter(|c| c.is_element())
+                    .map(serialize)
+                    .collect();
+                self.permissions.retain(|(f, _)| *f != id);
+                self.permissions.push((id, entries));
+                self.folder_changes += 1;
+                Self::ok("UpdateFolder", "")
             }
             "UpdateFolder" => {
                 let id = self.resolve(find(op, "FolderId").unwrap()).unwrap();
@@ -512,6 +931,9 @@ impl Fake {
                 for i in self.items.iter_mut().filter(|i| i.folder == id) {
                     i.folder = "f-trash".into();
                 }
+                for t in self.tasks.iter_mut().filter(|t| t.folder == id) {
+                    t.folder = "f-trash".into();
+                }
                 Self::ok("DeleteFolder", "")
             }
             "FindItem" => {
@@ -519,6 +941,36 @@ impl Fake {
                 let folder = self
                     .resolve(parents.children().find(|c| c.is_element()).unwrap())
                     .unwrap();
+                if self.is_task_folder(&folder) {
+                    let restriction = child(op, "Restriction");
+                    let open = restriction.and_then(|r| find(r, "IsNotEqualTo")).is_some();
+                    let done = restriction.and_then(|r| find(r, "IsEqualTo")).is_some();
+                    let found: String = self
+                        .tasks
+                        .iter()
+                        .filter(|t| t.folder == folder)
+                        .filter(|t| !open || t.status != "Completed")
+                        .filter(|t| !done || t.status == "Completed")
+                        .map(|t| {
+                            let done = if t.complete_date.is_empty() {
+                                String::new()
+                            } else {
+                                format!("<t:CompleteDate>{}</t:CompleteDate>", t.complete_date)
+                            };
+                            format!(
+                                r#"<t:Task><t:ItemId Id="{}" ChangeKey="ck{}"/>{done}</t:Task>"#,
+                                esc(&t.id),
+                                t.changes
+                            )
+                        })
+                        .collect();
+                    return Self::ok(
+                        "FindItem",
+                        &format!(
+                            r#"<m:RootFolder IncludesLastItemInRange="true"><t:Items>{found}</t:Items></m:RootFolder>"#
+                        ),
+                    );
+                }
                 let view = child(op, "IndexedPageItemView");
                 let max: usize = view
                     .and_then(|v| v.attribute("MaxEntriesReturned"))
@@ -585,15 +1037,73 @@ impl Fake {
                     ),
                 )
             }
-            "GetItem" => {
-                let mime = find(op, "IncludeMimeContent").and_then(|n| n.text()) == Some("true");
+            "GetItem"
+                if op
+                    .descendants()
+                    .any(|f| f.attribute("FieldURI") == Some("item:Attachments")) =>
+            {
+                assert_eq!(
+                    find(op, "BodyType").and_then(|n| n.text()),
+                    Some("HTML"),
+                    "its HTML, as Outlook shows it"
+                );
                 children(child(op, "ItemIds").unwrap(), "ItemId")
                     .map(|i| match self.item(i.attribute("Id").unwrap()) {
                         Some(item) => Self::ok(
                             "GetItem",
-                            &format!("<m:Items>{}</m:Items>", self.item_xml(item, mime)),
+                            &format!("<m:Items>{}</m:Items>", Self::parts_xml(item)),
                         ),
                         None => Self::error("GetItem", "ErrorItemNotFound"),
+                    })
+                    .collect()
+            }
+            "GetAttachment" => {
+                let id = find(op, "AttachmentId")
+                    .and_then(|n| n.attribute("Id"))
+                    .unwrap_or_default();
+                let found = id.split_once('|').and_then(|(item, n)| {
+                    let item = self.item(item)?;
+                    crate::sync::apart::fake::leaves(&item.mime)
+                        .into_iter()
+                        .nth(n.parse().ok()?)
+                });
+                match found {
+                    Some(leaf) => {
+                        self.attachment_reads += 1;
+                        Self::ok(
+                            "GetAttachment",
+                            &format!(
+                                r#"<m:Attachments><t:FileAttachment xmlns:t="{TYPES}"><t:AttachmentId Id="{}"/><t:Name>{}</t:Name><t:Content>{}</t:Content></t:FileAttachment></m:Attachments>"#,
+                                esc(id),
+                                esc(&leaf.name),
+                                b64(&leaf.bytes)
+                            ),
+                        )
+                    }
+                    None => Self::error("GetAttachment", "ErrorInvalidIdNotAnItemAttachmentId"),
+                }
+            }
+            "GetItem" => {
+                let mime = find(op, "IncludeMimeContent").and_then(|n| n.text()) == Some("true");
+                if mime {
+                    self.raws += 1;
+                }
+                children(child(op, "ItemIds").unwrap(), "ItemId")
+                    .map(|i| {
+                        let id = i.attribute("Id").unwrap();
+                        if let Some(t) = self.task(id) {
+                            return Self::ok(
+                                "GetItem",
+                                &format!("<m:Items>{}</m:Items>", self.task_xml(t)),
+                            );
+                        }
+                        match self.item(id) {
+                            Some(item) => Self::ok(
+                                "GetItem",
+                                &format!("<m:Items>{}</m:Items>", self.item_xml(item, mime)),
+                            ),
+                            None => Self::error("GetItem", "ErrorItemNotFound"),
+                        }
                     })
                     .collect()
             }
@@ -605,6 +1115,25 @@ impl Fake {
                         .attribute("Id")
                         .unwrap()
                         .to_owned();
+                    if let Some(index) = self.tasks.iter().position(|t| t.id == id) {
+                        for set in find(change, "Updates")
+                            .unwrap()
+                            .children()
+                            .filter(|c| c.is_element())
+                        {
+                            self.update_task(index, set);
+                        }
+                        self.tasks[index].changes += 1;
+                        out.push_str(&Self::ok(
+                            "UpdateItem",
+                            &format!(
+                                r#"<m:Items><t:Task><t:ItemId Id="{}" ChangeKey="ck{}"/></t:Task></m:Items>"#,
+                                esc(&id),
+                                self.tasks[index].changes
+                            ),
+                        ));
+                        continue;
+                    }
                     let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
                         out.push_str(&Self::error("UpdateItem", "ErrorItemNotFound"));
                         continue;
@@ -684,6 +1213,17 @@ impl Fake {
                 let mut out = String::new();
                 for old in ids {
                     let new = self.id("I");
+                    if let Some(t) = self.tasks.iter_mut().find(|t| t.id == old) {
+                        t.id = new.clone();
+                        t.folder = target.clone();
+                        out.push_str(&Self::ok(
+                            "MoveItem",
+                            &format!(
+                                r#"<m:Items><t:Task><t:ItemId Id="{new}"/></t:Task></m:Items>"#
+                            ),
+                        ));
+                        continue;
+                    }
                     match self.items.iter_mut().find(|i| i.id == old) {
                         Some(item) => {
                             // A moved item gets a new id, as Exchange's do.
@@ -699,9 +1239,10 @@ impl Fake {
             "DeleteItem" => children(child(op, "ItemIds").unwrap(), "ItemId")
                 .map(|i| {
                     let id = i.attribute("Id").unwrap();
-                    let before = self.items.len();
+                    let before = self.items.len() + self.tasks.len();
                     self.items.retain(|x| x.id != id);
-                    if before == self.items.len() {
+                    self.tasks.retain(|x| x.id != id);
+                    if before == self.items.len() + self.tasks.len() {
                         Self::error("DeleteItem", "ErrorItemNotFound")
                     } else {
                         Self::ok("DeleteItem", "")
@@ -733,6 +1274,16 @@ impl Fake {
                 let mut out = String::new();
                 for item in items.children().filter(|c| c.is_element()) {
                     let kind = item.tag_name().name();
+                    if kind == "Task" {
+                        let folder = saved.clone().unwrap_or_else(|| "f-tasks".into());
+                        let task = self.task_from(item, folder);
+                        out.push_str(&Self::ok(
+                            "CreateItem",
+                            &format!(r#"<m:Items><t:Task><t:ItemId Id="{}" ChangeKey="ck0"/></t:Task></m:Items>"#, esc(&task.id)),
+                        ));
+                        self.tasks.push(task);
+                        continue;
+                    }
                     if matches!(kind, "AcceptItem" | "TentativelyAcceptItem" | "DeclineItem") {
                         let reference = child(item, "ReferenceItemId")
                             .unwrap()
@@ -974,8 +1525,8 @@ pub(crate) fn serve(fake: Fake) -> (test_server::Server, Arc<Mutex<Fake>>) {
     (server, fake)
 }
 
-fn tls() -> native_tls::TlsConnector {
-    native_tls::TlsConnector::new().unwrap()
+fn tls() -> crate::sync::trust::Tls {
+    crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap())
 }
 fn session(server: &test_server::Server, password: &str) -> Session {
     let auth = Auth::Ntlm(ntlm::Identity::new("CORP\\qa", password));
@@ -1547,4 +2098,186 @@ fn basic_sign_in_is_never_a_silent_fallback() -> Result<()> {
     );
     assert_eq!(basic.load(std::sync::atomic::Ordering::Relaxed), 0);
     Ok(())
+}
+
+#[test]
+fn task_folders_and_tasks_are_read_made_and_changed() -> Result<()> {
+    let mut fake = Fake::new("secret");
+    let errands = fake.task_folder("Errands");
+    // Not a task folder: left out.
+    fake.folder("Notes", "f-tasks");
+    let milk = fake.add_task(FakeTask {
+        folder: errands.clone(),
+        subject: "Milk".into(),
+        due: "2026-12-03T00:00:00Z".into(),
+        ..Default::default()
+    });
+    fake.add_task(FakeTask {
+        folder: errands.clone(),
+        subject: "Bread".into(),
+        status: "Completed".into(),
+        complete_date: ews_time(chrono::Utc::now().timestamp() - 3600),
+        ..Default::default()
+    });
+    let (server, fake) = serve(fake);
+    let s = session(&server, "secret");
+    let folders = s.task_folders()?;
+    assert_eq!(
+        folders
+            .iter()
+            .map(|f| (f.name.as_str(), f.default))
+            .collect::<Vec<_>>(),
+        [("Tasks", true), ("Errands", false)]
+    );
+    // To do, and done lately.
+    assert_eq!(s.open_task_ids(&errands, 100)?, std::slice::from_ref(&milk));
+    let done = s.done_task_ids(&errands, chrono::Utc::now().timestamp() - 86_400, 100)?;
+    assert_eq!(done.len(), 1);
+    assert!(done[0].1 > 0, "when it was done, read with its id");
+    let read = s.task(&milk)?.unwrap();
+    assert_eq!(read.event.summary, "Milk");
+    assert!(read.event.all_day && read.event.start % 86_400 == 0);
+    assert_eq!(read.folder, errands);
+    // Made in a new folder, then changed.
+    let home = s.create_task_folder("Home")?;
+    assert_eq!(s.task_folders()?.len(), 3);
+    let e = crate::sync::ical::Event {
+        uid: "u1@picacho".into(),
+        summary: "Plants".into(),
+        start: read.event.start,
+        end: read.event.start,
+        all_day: true,
+        task: true,
+        recurrence: "FREQ=WEEKLY".into(),
+        priority: 2,
+        ..Default::default()
+    };
+    let id = s.create_task(&home, &tasks::task_xml(&e, true)?)?;
+    let made = s.task(&id)?.unwrap();
+    assert_eq!(made.event.uid, "u1@picacho");
+    assert_eq!(made.event.priority, 2);
+    // Exchange's weekly pattern on the due date's weekday (a Thursday).
+    assert_eq!(made.event.recurrence, "FREQ=WEEKLY;BYDAY=TH");
+    assert_eq!(fake.lock().unwrap().task(&id).unwrap().importance, "High");
+    let changed = crate::sync::ical::Event {
+        summary: "Water plants".into(),
+        ..made.event.clone()
+    };
+    s.update_task(&id, &tasks::task_changes(&changed, &made.read)?)?;
+    let now = s.task(&id)?.unwrap();
+    assert_eq!(now.event.summary, "Water plants");
+    // Its rule was left as it was: not sent again.
+    let calls = fake.lock().unwrap().calls.clone();
+    assert!(calls.contains(&"UpdateItem".to_owned()));
+    assert_eq!(now.event.recurrence, made.event.recurrence);
+    s.delete_task(&id)?;
+    assert!(s.task(&id)?.is_none());
+    // Gone already: fine.
+    s.delete_task(&id)?;
+    Ok(())
+}
+
+#[test]
+fn calendars_and_contacts_are_shared_by_their_permissions() -> Result<()> {
+    use crate::sync::dav::Access;
+    let (server, fake) = serve(Fake::new("secret"));
+    let s = session(&server, "secret");
+    let me = "qa@corp.example";
+    // Nothing shared yet: Default and Anonymous see nothing.
+    assert!(s.folder_shares("calendar", me)?.is_empty());
+    s.share_folder("calendar", "bo@corp.example", Some(Access::FreeBusy), me)?;
+    s.share_folder("calendar", "default", Some(Access::Read), me)?;
+    let list = s.folder_shares("calendar", me)?;
+    let got: Vec<(&str, Access)> = list
+        .iter()
+        .map(|s| (s.principal.as_str(), s.access))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("default", Access::Read),
+            ("bo@corp.example", Access::FreeBusy)
+        ]
+    );
+    assert!(!list[0].name.is_empty(), "the organization, by name");
+    {
+        let f = fake.lock().unwrap();
+        let (folder, entries) = &f.permissions[0];
+        assert_eq!(folder, "f-cal");
+        assert!(entries.contains("<t:PrimarySmtpAddress>bo@corp.example</t:PrimarySmtpAddress></t:UserId><t:CalendarPermissionLevel>FreeBusyTimeOnly</t:CalendarPermissionLevel>"), "{entries}");
+        assert!(entries.contains("<t:DistinguishedUser>Default</t:DistinguishedUser></t:UserId><t:CalendarPermissionLevel>Reviewer</t:CalendarPermissionLevel>"), "{entries}");
+        assert!(entries.contains("<t:DistinguishedUser>Anonymous</t:DistinguishedUser></t:UserId><t:CalendarPermissionLevel>None</t:CalendarPermissionLevel>"), "{entries}");
+    }
+    // As it is already: not written.
+    let changes = fake.lock().unwrap().folder_changes;
+    s.share_folder("calendar", "BO@corp.example", Some(Access::FreeBusy), me)?;
+    assert_eq!(fake.lock().unwrap().folder_changes, changes);
+    // The organization can't be removed: it sees nothing again.
+    s.share_folder("calendar", "default", None, me)?;
+    s.share_folder("calendar", "bo@corp.example", Some(Access::ReadWrite), me)?;
+    let list = s.folder_shares("calendar", me)?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].access, Access::ReadWrite);
+    s.share_folder("calendar", "bo@corp.example", None, me)?;
+    assert!(s.folder_shares("calendar", me)?.is_empty());
+    // Someone Exchange doesn't know, yourself, and what isn't an address
+    // are refused.
+    assert!(
+        s.share_folder("calendar", "eve@nowhere.example", Some(Access::Read), me)
+            .is_err()
+    );
+    assert!(
+        s.share_folder("calendar", me, Some(Access::Read), me)
+            .is_err()
+    );
+    assert!(
+        s.share_folder("calendar", "<x>@corp.example", Some(Access::Read), me)
+            .is_err()
+    );
+    // Contacts: read, or read & write, but no free/busy.
+    s.share_folder("contacts", "cy@corp.example", Some(Access::Read), me)?;
+    assert!(
+        s.share_folder("contacts", "dee@corp.example", Some(Access::FreeBusy), me)
+            .is_err()
+    );
+    let list = s.folder_shares("contacts", me)?;
+    assert_eq!(
+        (list[0].principal.as_str(), list[0].access),
+        ("cy@corp.example", Access::Read)
+    );
+    let f = fake.lock().unwrap();
+    let (_, entries) = f
+        .permissions
+        .iter()
+        .find(|(id, _)| id == "f-contacts")
+        .unwrap();
+    assert!(entries.contains("<t:Permission><t:UserId>"), "{entries}");
+    Ok(())
+}
+
+#[test]
+fn item_parts_list_files_and_notice_truncated_text() {
+    let xml = format!(
+        r#"<t:Message xmlns:t="{TYPES}"><t:ItemId Id="i"/><t:Body BodyType="HTML">&lt;p&gt;Hi&lt;/p&gt;</t:Body><t:Attachments><t:FileAttachment><t:AttachmentId Id="a1"/><t:Name>a.pdf</t:Name><t:ContentType>application/pdf</t:ContentType><t:Size>10</t:Size></t:FileAttachment><t:ItemAttachment><t:AttachmentId Id="a2"/><t:Name>Lunch</t:Name><t:Size>20</t:Size></t:ItemAttachment><t:FileAttachment><t:AttachmentId Id="a3"/><t:Name>gone</t:Name><t:ContentType>text/x-moz-deleted</t:ContentType></t:FileAttachment></t:Attachments></t:Message>"#
+    );
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let parts = item_parts(doc.root_element());
+    assert!(parts.complete);
+    assert_eq!(parts.html.as_deref(), Some("<p>Hi</p>"));
+    assert_eq!(
+        parts
+            .files
+            .iter()
+            .map(|f| (f.id.as_str(), f.name.as_str(), f.mime.as_str(), f.size))
+            .collect::<Vec<_>>(),
+        [
+            ("a1", "a.pdf", "application/pdf", 10),
+            ("a2", "Lunch.eml", "message/rfc822", 20),
+        ]
+    );
+    let truncated = format!(
+        r#"<t:Message xmlns:t="{TYPES}"><t:Body BodyType="Text" IsTruncated="true">Hi</t:Body></t:Message>"#
+    );
+    let doc = roxmltree::Document::parse(&truncated).unwrap();
+    assert!(!item_parts(doc.root_element()).complete);
 }

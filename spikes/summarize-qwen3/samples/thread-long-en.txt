@@ -1,0 +1,136 @@
+kind: thread
+reader: en
+quote: full
+---
+From: Daniel Okafor <daniel.okafor@harbourline.example>
+Date: Mon, 16 Nov 2026 09:05:11 +0000
+Subject: Customer portal outage on Saturday - post-mortem
+
+Hi all,
+
+As most of you know, the customer portal was down on Saturday from 14:10 to
+17:45 UTC. About 3,200 customers saw errors when logging in, and 410 orders
+failed at checkout. I'd like to get a post-mortem written this week.
+
+What we know so far: the database primary ran out of disk space at 14:08.
+The write-ahead log grew to 480 GB because the nightly backup job had been
+failing silently since Wednesday, so old WAL segments were never archived
+and removed. Once the disk filled, Postgres stopped accepting writes and the
+portal's health checks failed.
+
+Lena was on call and got paged at 14:12. She freed space by moving the WAL
+archive to the backup volume, but the primary needed a restart and recovery
+took over two hours.
+
+Can everyone involved send me their timeline notes by Wednesday? I'll draft
+the document and we'll review it Thursday at 10:00.
+
+Daniel
+
+---
+From: Lena Fischer <lena.fischer@harbourline.example>
+Date: Mon, 16 Nov 2026 10:22:47 +0000
+Subject: Re: Customer portal outage on Saturday - post-mortem
+
+Thanks Daniel. A few corrections and additions from my side:
+
+- I was paged at 14:12 but the first alert was about the portal's error
+  rate, not about disk space. We do have a disk alert, but its threshold was
+  95% and it only fires after 30 minutes above it, so it never fired: the
+  disk went from 90% to 100% in about 20 minutes during the Saturday sales
+  peak.
+- The backup job wasn't exactly failing silently. It was writing errors to
+  its own log file, but nobody monitors that file. The credentials for the
+  backup bucket were rotated on Wednesday and the job was never updated.
+- Recovery took long mainly because the replica was also behind (same WAL
+  archive problem), so we couldn't fail over to it.
+
+I'll send my full timeline tomorrow.
+
+Lena
+
+---
+From: Raj Patel <raj.patel@harbourline.example>
+Date: Mon, 16 Nov 2026 13:40:02 +0000
+Subject: Re: Customer portal outage on Saturday - post-mortem
+
+The credential rotation was mine, sorry. It was part of the quarterly
+rotation and the runbook lists the services that use the backup bucket, but
+the backup job itself isn't on the list because it was set up after the
+runbook was written.
+
+Suggested actions:
+1. Add the backup job to the rotation runbook (I'll do this today).
+2. Move all service credentials to the secrets manager so rotation updates
+   them automatically. That's a bigger project, maybe 2-3 weeks.
+3. Alert on backup job failures, not just on disk usage.
+
+Raj
+
+---
+From: Daniel Okafor <daniel.okafor@harbourline.example>
+Date: Tue, 17 Nov 2026 08:15:30 +0000
+Subject: Re: Customer portal outage on Saturday - post-mortem
+
+Thanks both. No blame here, Raj; the process had a gap and we found it.
+
+I'd add two more actions:
+4. Lower the disk alert to 80% and fire after 5 minutes.
+5. Test failover to the replica monthly, so we notice if it falls behind.
+
+Finance asked about impact: 410 failed checkouts, average order EUR 86, so
+roughly EUR 35,000 in delayed revenue. Support says about 60% of those
+customers came back and ordered later, so the real loss is probably closer
+to EUR 14,000, plus 230 support tickets.
+
+Who wants to own the secrets manager migration?
+
+Daniel
+
+---
+From: Mei Lin <mei.lin@harbourline.example>
+Date: Tue, 17 Nov 2026 11:58:19 +0000
+Subject: Re: Customer portal outage on Saturday - post-mortem
+
+I can own the secrets manager migration. I did the same thing for the
+payments team last spring, so I know where the sharp edges are. Realistic
+estimate is three weeks, starting 30 November once the holiday code freeze
+planning is done. I'd want Raj to pair with me for the first week.
+
+One concern: during the code freeze (14 December to 4 January) we can't
+deploy infrastructure changes, so if it slips past the 11th we pause until
+January.
+
+Mei
+
+---
+From: Lena Fischer <lena.fischer@harbourline.example>
+Date: Wed, 18 Nov 2026 16:03:44 +0000
+Subject: Re: Customer portal outage on Saturday - post-mortem
+
+Timeline attached as promised. I've also already changed the disk alert to
+80% / 5 minutes (action 4), and added an alert on the backup job's exit code
+(action 3). Both are live in production.
+
+For action 5, I'd suggest the first failover test on Thursday 26 November,
+outside business hours. I'll need someone from the app team on the call.
+
+Lena
+
+---
+From: Daniel Okafor <daniel.okafor@harbourline.example>
+Date: Thu, 19 Nov 2026 14:30:00 +0000
+Subject: Re: Customer portal outage on Saturday - post-mortem
+
+Review done, thanks everyone. Summary of decisions:
+
+- Actions 1, 3 and 4 are done (Raj, Lena).
+- Action 2: Mei owns the secrets manager migration, start 30 November, Raj
+  pairs the first week. If it isn't finished by 11 December it pauses until
+  after the freeze.
+- Action 5: first failover test Thursday 26 November, 19:00 UTC. Still need
+  a volunteer from the app team - Tom, can you find someone?
+- I'll publish the post-mortem on the wiki on Friday and send the customer
+  communication to support for review.
+
+Daniel

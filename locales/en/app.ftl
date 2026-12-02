@@ -24,6 +24,16 @@ app-sentences = { $first } { $second }
 settings-language = Language
 settings-language-automatic = Automatic
 
+# How the interface is laid out: from left to right, or mirrored from right
+# to left as Arabic, Hebrew, Persian and Urdu read
+settings-layout-direction = Layout direction
+
+settings-layout-direction-caption = Automatic follows the language: right to left for Arabic, Hebrew, Persian and Urdu.
+
+settings-layout-direction-ltr = Left to right
+
+settings-layout-direction-rtl = Right to left
+
 # The language of what Picacho writes into mail others receive
 settings-outgoing-language = Outgoing mail
 

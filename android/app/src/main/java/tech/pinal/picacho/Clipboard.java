@@ -62,7 +62,19 @@ final class Clipboard {
      * is more than it hands between apps.
      */
     public static boolean write(Context context, String text) {
-        return put(context, text, false);
+        return put(context, ClipData.newPlainText("Picacho", text), false);
+    }
+
+    /**
+     * Puts formatted text on the clipboard: {@code html}, with {@code text}
+     * for apps that paste only text. False when Android refused it (more
+     * than it hands between apps).
+     */
+    public static boolean writeHtml(Context context, String text, String html) {
+        if (text == null || html == null) {
+            return false;
+        }
+        return put(context, ClipData.newHtmlText("Picacho", text, html), false);
     }
 
     /**
@@ -71,16 +83,15 @@ final class Clipboard {
      * keyboards with clipboard history are asked not to keep it.
      */
     public static boolean writeSensitive(Context context, String text) {
-        return put(context, text, true);
+        return put(context, ClipData.newPlainText("Picacho", text), true);
     }
 
-    private static boolean put(Context context, String text, boolean sensitive) {
+    private static boolean put(Context context, ClipData clip, boolean sensitive) {
         try {
             ClipboardManager manager = context.getSystemService(ClipboardManager.class);
             if (manager == null) {
                 return false;
             }
-            ClipData clip = ClipData.newPlainText("Picacho", text);
             if (sensitive) {
                 android.os.PersistableBundle extras = new android.os.PersistableBundle();
                 // ClipDescription.EXTRA_IS_SENSITIVE (API 33), by its value,

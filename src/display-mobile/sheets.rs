@@ -193,7 +193,21 @@ impl MailApp {
         let wide = Self::mobile_split(window);
         let height = f32::from(window.viewport_size().height);
         let parsed = url::Url::parse(&confirm.url).ok();
-        let dangers = parsed.as_ref().map(link_dangers).unwrap_or_default();
+        let mut dangers: Vec<String> = parsed
+            .as_ref()
+            .map(link_dangers)
+            .unwrap_or_default()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        // Its text names another site than the one it goes to.
+        if let Some(shown) = self.links.says_for(&confirm.url) {
+            dangers.push(t!(
+                "links-its-text-shows-but-it-goes-to",
+                shown = shown,
+                site = confirm.site.clone()
+            ));
+        }
         let trustable = dangers.is_empty();
         let choose = |choice: LinkChoice| {
             cx.listener(move |this, _: &ClickEvent, w, cx| {
@@ -477,6 +491,7 @@ impl MailApp {
                     | Modal::PassSignIn(_)
                     | Modal::NewLabel(_)
                     | Modal::Local(_)
+                    | Modal::MailboxSharing
             )
         );
         div()

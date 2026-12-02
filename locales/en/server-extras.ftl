@@ -35,7 +35,7 @@ server-extras-junk-filter-removed = No filter runs on mail moved to Junk now.
 
 server-extras-saved-searches-on-the-server = Saved searches on the server
 
-server-extras-saved-searches-caption = Copies your saved searches to this account's server, where other mail apps can use them.
+server-extras-saved-searches-caption = Searches kept on this account's server, where other mail apps find them too: copy your saved searches there, and run one on a folder from the message list's filter menu.
 
 server-extras-copy-to-server = Copy to Server
 
@@ -82,3 +82,20 @@ server-extras-add-note = Add Note
 server-extras-note = Note
 
 server-extras-the-server-kept-no-note = The server didn't keep the note.
+
+server-extras-read-again = Read Again
+
+server-extras-no-searches-are-kept-on-the-server = No searches are kept on this account's server yet.
+
+# $name: the search's name on the server
+server-extras-kept-search-in-menu = On the Server: { $name }
+
+# $name: the name of a search the server keeps for everyone
+server-extras-shared-search-in-menu = Shared on the Server: { $name }
+
+server-extras-shared-with-everyone = Shared with everyone
+
+server-extras-the-server-kept-the-search = The server didn't remove the search.
+
+# $name: the search's name on the server
+server-extras-search-removed-from-the-server = Removed “{ $name }” from the server.

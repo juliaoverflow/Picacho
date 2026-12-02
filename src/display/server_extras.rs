@@ -1,18 +1,61 @@
 //! What some mail servers add, in an account's Settings and the reader:
-//! notes on folders (IMAP METADATA, RFC 5464) and on single messages
-//! (ANNOTATE, RFC 5257), the filter run on mail moved to Junk (IMAPSIEVE,
-//! RFC 6785), saved searches kept on the server for other apps (FILTERS,
-//! RFC 5466), mail waiting at a relay for a domain (ETRN, RFC 1985; ODMR,
-//! RFC 2645), and where the account's domain asks for TLS reports
-//! (TLS-RPT, RFC 8460). Each shows only where the server offers it.
+//! notes on folders (IMAP METADATA, RFC 5464), the person's notes on
+//! single messages (every account's, kept by `message_notes`: on the IMAP
+//! server itself where it has ANNOTATE, RFC 5257), the filter run on mail
+//! moved to Junk (IMAPSIEVE,
+//! RFC 6785), saved searches kept on the server (FILTERS, RFC 5466):
+//! copied there for other apps, listed and removed in Settings, and run
+//! on the open folder from the list's filter menu; the list sorted by
+//! sender or recipient in the server's order (SORT=DISPLAY, RFC 5957),
+//! mail waiting at a relay for a domain (ETRN, RFC 1985; ODMR, RFC 2645),
+//! and where the account's domain asks for TLS reports (TLS-RPT, RFC
+//! 8460). Each shows only where the server offers it.
 use super::*;
+use crate::manage::backend::KeptSearch;
 use crate::manage::model::{Folder, Service};
+use std::time::{Duration, Instant};
+
+/// The most searches kept on the server the filter menu offers.
+const MENU_KEPT_SEARCHES: usize = 30;
+/// The most listed in an account's Settings.
+const SHOWN_KEPT_SEARCHES: usize = 200;
+/// The most characters of what a search is for shown beside its name.
+const KEPT_SEARCH_ABOUT: usize = 160;
+/// How long after the server ordered the list it's asked again for
+/// mail it didn't place (new mail), at the soonest.
+const ORDER_REFRESH: Duration = Duration::from_secs(30);
+/// How long after the server couldn't be asked for its order it's asked
+/// again, at the soonest; meanwhile the list is ordered here.
+const ORDER_RETRY: Duration = Duration::from_secs(120);
+
+/// What the server's order by name is for: one account's mailbox, one
+/// field and direction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OrderKey {
+    pub account: String,
+    pub mailbox: Mailbox,
+    pub sort: list_sort::ListSort,
+}
+
+/// The server's order for the open list, sorted by sender or recipient
+/// (SORT=DISPLAY, RFC 5957), as last asked.
+pub(super) struct ServerOrder {
+    pub key: OrderKey,
+    /// The order, once the server gave it.
+    pub ranks: Option<list_sort::ServerRanks>,
+    /// Whether it placed every message of the mailbox.
+    pub complete: bool,
+    /// Being asked now.
+    pub running: bool,
+    /// The last ask failed.
+    pub failed: bool,
+    /// When it was last asked, or answered.
+    pub asked: Instant,
+}
 
 /// What the reader knows of a message's note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum NoteState {
-    /// Being read, or the server's support being asked.
-    Loading,
     /// Read: the note, if it has one.
     Loaded(Option<String>),
     /// The server keeps no notes.
@@ -29,6 +72,11 @@ pub(super) struct AccountExtras {
     /// Where the domain asks for TLS reports, once checked: the
     /// addresses, none, or why it couldn't be checked.
     pub tls_reports: Option<Result<Option<Vec<String>>, String>>,
+    /// The searches kept on the server (FILTERS), once read, or why they
+    /// couldn't be.
+    pub kept_searches: Option<Result<Vec<KeptSearch>, String>>,
+    /// They're being read.
+    pub kept_loading: bool,
     /// Work running for the account.
     pub busy: bool,
 }
@@ -42,6 +90,13 @@ pub(super) enum ExtraAction {
     RemoveJunkFilter(String),
     /// Copies the saved searches to the account's server.
     CopySearches(String),
+    /// Reads the searches kept on the account's server again.
+    ShowKeptSearches(String),
+    /// Removes a search kept on the account's server: (account, name).
+    RemoveKeptSearch(String, String),
+    /// Runs a search kept on the account's server on the open folder:
+    /// (account, name).
+    RunKeptSearch(String, String),
     /// Keeps the relay domains as typed; asks the relay to send their
     /// mail on (ETRN), or takes it (ODMR).
     SaveRelayDomains(String),
@@ -66,6 +121,13 @@ impl MailApp {
     /// After the account's server notes arrived: what its page shows that
     /// needs asking, asked (the filter on Junk).
     pub(super) fn load_server_extras(&mut self, a: &Account, cx: &mut Context<Self>) {
+        if self
+            .server_notes
+            .get(&a.id)
+            .is_some_and(|n| n.server_searches)
+        {
+            self.load_kept_searches(&a.id, false, cx);
+        }
         let offers = self
             .server_notes
             .get(&a.id)
@@ -84,6 +146,289 @@ impl MailApp {
                     this.account_extras.entry(id).or_default().junk_filter = Some(found);
                     cx.notify();
                 }
+            },
+        );
+    }
+
+    /// Reads the searches kept on account `id`'s server (FILTERS), unless
+    /// read already (or being read); `fresh` reads them again. The server
+    /// is asked what it offers first where that isn't known yet.
+    pub(super) fn load_kept_searches(&mut self, id: &str, fresh: bool, cx: &mut Context<Self>) {
+        let Some(a) = self
+            .accounts
+            .iter()
+            .find(|a| a.id == id && a.imap() && !a.incoming_host.is_empty())
+            .cloned()
+        else {
+            return;
+        };
+        if self.account_blocked(id)
+            || self
+                .server_notes
+                .get(id)
+                .is_some_and(|n| !n.server_searches)
+        {
+            return;
+        }
+        let extras = self.account_extras.entry(id.to_owned()).or_default();
+        if extras.kept_loading || (!fresh && extras.kept_searches.is_some()) {
+            return;
+        }
+        extras.kept_loading = true;
+        let known = self.server_notes.get(id).cloned();
+        let key = id.to_owned();
+        self.task(
+            cx,
+            move |b| {
+                let notes = match known {
+                    Some(n) => n,
+                    None => b.server_notes(&a)?,
+                };
+                let kept = if notes.server_searches {
+                    b.kept_searches(&a)?
+                } else {
+                    Vec::new()
+                };
+                Ok((notes, kept))
+            },
+            move |this, result, cx| {
+                let extras = this.account_extras.entry(key.clone()).or_default();
+                extras.kept_loading = false;
+                match result {
+                    Ok((notes, kept)) => {
+                        extras.kept_searches = Some(Ok(kept));
+                        this.server_notes.entry(key).or_insert(notes);
+                    }
+                    Err(e) => extras.kept_searches = Some(Err(format!("{e:#}"))),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The searches kept on the open account's server that can be run on
+    /// the open folder now, as read (at most `MENU_KEPT_SEARCHES`): the
+    /// account, and each search.
+    pub(super) fn kept_search_choices(&self) -> Option<(String, &[KeptSearch])> {
+        let a = self.server_searchable().filter(|a| a.imap())?;
+        if self.local_results.is_some() {
+            return None;
+        }
+        let Some(Ok(kept)) = self
+            .account_extras
+            .get(&a.id)
+            .and_then(|e| e.kept_searches.as_ref())
+        else {
+            return None;
+        };
+        let kept = &kept[..kept.len().min(MENU_KEPT_SEARCHES)];
+        (!kept.is_empty()).then_some((a.id, kept))
+    }
+
+    /// A search kept on the server, as the menu and the palette name it.
+    pub(super) fn kept_search_label(k: &KeptSearch) -> String {
+        if k.shared {
+            t!("server-extras-shared-search-in-menu", name = k.name.clone())
+        } else {
+            t!("server-extras-kept-search-in-menu", name = k.name.clone())
+        }
+    }
+
+    /// What a search kept on the server is for (its description, else its
+    /// criteria), short enough to show: a server's value can be 64 KB.
+    pub(super) fn kept_search_about(k: &KeptSearch) -> String {
+        let about = k.description.as_deref().unwrap_or(&k.criteria);
+        let mut short: String = about.chars().take(KEPT_SEARCH_ABOUT).collect();
+        if short.len() < about.len() {
+            short.push('…');
+        }
+        short
+    }
+
+    /// The filter menu's searches kept on the open account's server, to
+    /// run on the open folder; the one shown checked.
+    pub(super) fn kept_search_entries(&self) -> Vec<Entry> {
+        let Some((account, kept)) = self.kept_search_choices() else {
+            return Vec::new();
+        };
+        let shown = self.current_kept_search().and_then(|s| s.filter.as_deref());
+        let mut entries = vec![Entry::Separator];
+        entries.extend(kept.iter().map(|k| Entry::Item {
+            label: Self::kept_search_label(k).into(),
+            icon: "cloud",
+            action: Action::ServerExtras(ExtraAction::RunKeptSearch(
+                account.clone(),
+                k.name.clone(),
+            )),
+            checked: shown == Some(k.name.as_str()),
+            danger: false,
+            swatch: None,
+        }));
+        entries
+    }
+
+    // The server's order.
+
+    /// What the open list's server order would be for, where the list is
+    /// sorted as the server can sort (`ListSort::server_sort`) and shows
+    /// one folder of an IMAP account not known to lack it. By subject or
+    /// size, which are ordered as well here, only while rows aren't
+    /// listed yet (or the server's order is in use already, so the list
+    /// doesn't change order as the last ones are filled).
+    pub(super) fn server_order_key(&self) -> Option<OrderKey> {
+        let by = self.list_sort.server_sort()?;
+        if self.local_results.is_some() || self.waiting_open || self.summary_open {
+            return None;
+        }
+        let mailbox = self.mailbox();
+        if mailbox.folder().is_virtual() {
+            return None;
+        }
+        let a = self.server_searchable()?;
+        if !a.imap()
+            || a.incoming_host.is_empty()
+            || self
+                .server_order_unsupported
+                .contains(&(a.id.clone(), by.needs_display()))
+            || self.account_blocked(&a.id)
+        {
+            return None;
+        }
+        let key = OrderKey {
+            account: a.id,
+            mailbox,
+            sort: self.list_sort,
+        };
+        let wanted = by.needs_display()
+            || self.server_order_pending
+            || self.server_order.as_ref().is_some_and(|o| o.key == key);
+        wanted.then_some(key)
+    }
+
+    /// Whether the list shows the server's order now.
+    pub(super) fn server_ordered(&self) -> bool {
+        self.server_order_key().is_some_and(|key| {
+            self.server_order
+                .as_ref()
+                .is_some_and(|o| o.key == key && o.ranks.is_some())
+        })
+    }
+
+    /// After the list changed (`server_order_check`): asks the server for
+    /// its order where the list wants one it hasn't got, or has mail the
+    /// order didn't place, not more often than `ORDER_REFRESH`.
+    pub(super) fn fetch_server_order(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.server_order_check) {
+            return;
+        }
+        let Some(key) = self.server_order_key() else {
+            return;
+        };
+        if let Some(o) = self.server_order.as_ref().filter(|o| o.key == key) {
+            if o.running {
+                return;
+            }
+            let since = o.asked.elapsed();
+            if o.failed {
+                // Asked again with the list's next change past then.
+                if since < ORDER_RETRY {
+                    return;
+                }
+            } else {
+                let Some(ranks) = &o.ranks else {
+                    return;
+                };
+                let misses = o.complete
+                    && self
+                        .visible
+                        .iter()
+                        .filter_map(|&i| self.messages.get(i))
+                        .any(|m| ranks.misses(m));
+                if !misses {
+                    return;
+                }
+                if since < ORDER_REFRESH {
+                    self.wake_server_order(ORDER_REFRESH - since, cx);
+                    return;
+                }
+            }
+        }
+        self.ask_server_order(key, cx);
+    }
+
+    /// Looks at the server's order again after `delay`.
+    fn wake_server_order(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.server_order_wake, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.server_order_wake = false;
+                this.server_order_check = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks the server for the order `key` names; the list is ordered here
+    /// meanwhile (or by the order it gave before).
+    fn ask_server_order(&mut self, key: OrderKey, cx: &mut Context<Self>) {
+        let Some(a) = self.accounts.iter().find(|a| a.id == key.account).cloned() else {
+            return;
+        };
+        match self.server_order.as_mut().filter(|o| o.key == key) {
+            Some(o) => o.running = true,
+            None => {
+                self.server_order = Some(ServerOrder {
+                    key: key.clone(),
+                    ranks: None,
+                    complete: false,
+                    running: true,
+                    failed: false,
+                    asked: Instant::now(),
+                });
+            }
+        }
+        let Some(by) = key.sort.server_sort() else {
+            return;
+        };
+        let descending = key.sort.descending;
+        let mailbox = key.mailbox.clone();
+        self.task(
+            cx,
+            move |b| {
+                // The lookup table is made here, off the window's thread.
+                Ok(b.server_order(&a, &mailbox, by, descending)?.map(|order| {
+                    let ranks =
+                        list_sort::ServerRanks::new(&a.id, order.prefix, order.remote, &order.uids);
+                    (ranks, order.complete)
+                }))
+            },
+            move |this, result, cx| {
+                let Some(o) = this.server_order.as_mut().filter(|o| o.key == key) else {
+                    return;
+                };
+                o.running = false;
+                o.asked = Instant::now();
+                match result {
+                    Ok(Some((ranks, complete))) => {
+                        o.ranks = Some(ranks);
+                        o.complete = complete;
+                        o.failed = false;
+                    }
+                    // Not asked again this session: the list is ordered here.
+                    Ok(None) => {
+                        this.server_order_unsupported
+                            .insert((key.account.clone(), by.needs_display()));
+                        this.server_order = None;
+                    }
+                    // An order given before stays until asked again.
+                    Err(_) => o.failed = true,
+                }
+                this.filter(cx);
+                cx.notify();
             },
         );
     }
@@ -220,22 +565,8 @@ impl MailApp {
                 .into_any_element(),
             );
         }
-        if notes.server_searches && self.org.saved_searches.iter().any(|s| !s.scoped()) {
-            rows.push(
-                self.setting_row(
-                    t!("server-extras-saved-searches-on-the-server"),
-                    t!("server-extras-saved-searches-caption"),
-                    self.button(
-                        format!("copy-searches-{}", a.id),
-                        t!("server-extras-copy-to-server"),
-                        "upload",
-                        act(ExtraAction::CopySearches(a.id.clone())),
-                        false,
-                        cx,
-                    ),
-                )
-                .into_any_element(),
-            );
+        if notes.server_searches {
+            rows.push(self.kept_searches_row(a, &extras, cx));
         }
         let (etrn, atrn) = self.backend.relay_offer(&a.id);
         let domains = self.backend.relay_domains(&a.id);
@@ -332,8 +663,124 @@ impl MailApp {
         rows
     }
 
-    /// Reads the open message's note, where its server keeps them: the
-    /// server is asked what it offers first, once per account.
+    /// Settings' row for the searches kept on the account's server: copy
+    /// the saved searches there, read what's there, remove one.
+    fn kept_searches_row(
+        &self,
+        a: &Account,
+        extras: &AccountExtras,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let c = self.colors();
+        let act = |action: ExtraAction| Action::ServerExtras(action);
+        let copyable = self
+            .org
+            .saved_searches
+            .iter()
+            .any(|s| !s.scoped() && !s.query.is_empty());
+        let caption = match &extras.kept_searches {
+            Some(Ok(kept)) if kept.is_empty() => {
+                t!("server-extras-no-searches-are-kept-on-the-server").to_owned()
+            }
+            Some(Err(e)) => e.clone(),
+            _ => t!("server-extras-saved-searches-caption").to_owned(),
+        };
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(copyable, |d| {
+                d.child(self.button(
+                    format!("copy-searches-{}", a.id),
+                    t!("server-extras-copy-to-server"),
+                    "upload",
+                    act(ExtraAction::CopySearches(a.id.clone())),
+                    false,
+                    cx,
+                ))
+            })
+            .child(self.button(
+                format!("kept-searches-show-{}", a.id),
+                if extras.kept_searches.is_some() {
+                    t!("server-extras-read-again")
+                } else {
+                    t!("server-extras-show")
+                },
+                "list",
+                act(ExtraAction::ShowKeptSearches(a.id.clone())),
+                false,
+                cx,
+            ))
+            .when(extras.kept_loading, |d| d.child(spinner(12., c.accent)));
+        let mut row = div().flex().flex_col().gap_2().child(self.setting(
+            t!("server-extras-saved-searches-on-the-server"),
+            &caption,
+            buttons,
+        ));
+        if let Some(Ok(kept)) = &extras.kept_searches {
+            row = row.children(
+                kept.iter()
+                    .take(SHOWN_KEPT_SEARCHES)
+                    .enumerate()
+                    .map(|(i, k)| {
+                        let about = Self::kept_search_about(k);
+                        div()
+                            .id(SharedString::from(format!("kept-search-{i}")))
+                            .debug_selector(move || format!("kept-search-{i}"))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(c.ts(12.))
+                            .child(icon_el("cloud", 12., c.muted))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(200.))
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(k.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(rgb(c.muted))
+                                    .child(about),
+                            )
+                            // Shared with everyone: the administrators' to remove.
+                            .when(k.shared, |d| {
+                                d.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(rgb(c.muted))
+                                        .child(t!("server-extras-shared-with-everyone")),
+                                )
+                            })
+                            .when(!k.shared, |d| {
+                                d.child(self.button(
+                                    format!("kept-search-remove-{i}"),
+                                    t!("server-extras-remove"),
+                                    "close",
+                                    act(ExtraAction::RemoveKeptSearch(
+                                        a.id.clone(),
+                                        k.name.clone(),
+                                    )),
+                                    false,
+                                    cx,
+                                ))
+                            })
+                    }),
+            );
+        }
+        row.into_any_element()
+    }
+
+    /// Reads the open message's note: at once as kept here (shared with
+    /// the account's other computers, or on this computer alone), then, on
+    /// an IMAP server that keeps notes on messages itself (ANNOTATE), as
+    /// that server has it.
     pub(super) fn check_message_note(&mut self, m: &Mail, cx: &mut Context<Self>) {
         if self.message_notes.contains_key(&m.id) {
             return;
@@ -341,62 +788,74 @@ impl MailApp {
         if self.message_notes.len() > 2_000 {
             self.message_notes.clear();
         }
-        // Not an IMAP message on the server, its server's offer is known
-        // not to include notes, or it can't be asked now.
+        // A row not listed yet: nothing to note on.
+        if m.pending || m.id.is_empty() {
+            self.message_notes
+                .insert(m.id.clone(), NoteState::Unsupported);
+            return;
+        }
+        let here = self.backend.message_note_here(&m.account, m);
+        self.message_notes
+            .insert(m.id.clone(), NoteState::Loaded(here));
+        // Its server may keep it itself.
         let a = self.account_of(m).filter(|a| {
             a.imap()
                 && m.uid != 0
                 && !m.remote_folder.is_empty()
-                && !m.pending
                 && !self.account_blocked(&a.id)
                 && self.server_notes.get(&a.id).is_none_or(|n| n.message_notes)
         });
         let Some(a) = a else {
-            self.message_notes
-                .insert(m.id.clone(), NoteState::Unsupported);
             return;
         };
-        self.message_notes.insert(m.id.clone(), NoteState::Loading);
-        let known = self.server_notes.get(&a.id).cloned();
-        let (id, account_id, mail) = (m.id.clone(), a.id.clone(), m.clone());
+        let (id, mail) = (m.id.clone(), m.clone());
         self.task(
             cx,
-            move |b| {
-                let notes = match known {
-                    Some(n) => n,
-                    None => b.server_notes(&a)?,
-                };
-                let note = if notes.message_notes {
-                    Some(b.message_note(&a, &mail)?)
-                } else {
-                    None
-                };
-                Ok((notes, note))
-            },
+            move |b| b.message_note(&a, &mail),
             move |this, result, cx| {
-                let state = match result {
-                    Ok((notes, note)) => {
-                        this.server_notes.entry(account_id).or_insert(notes);
-                        match note {
-                            Some(n) => NoteState::Loaded(n),
-                            None => NoteState::Unsupported,
-                        }
+                // Not read: what's kept here stays shown.
+                if let Ok(note) = result
+                    && this.note_editing.as_deref() != Some(id.as_str())
+                {
+                    let changed =
+                        this.message_notes.get(&id) != Some(&NoteState::Loaded(note.clone()));
+                    this.message_notes.insert(id, NoteState::Loaded(note));
+                    if changed {
+                        this.note_keys.borrow_mut().clear();
+                        cx.notify();
                     }
-                    // Not read: nothing to show, and the server isn't asked
-                    // again for each message (its Settings page asks anew).
-                    Err(_) => {
-                        this.server_notes.entry(account_id).or_default();
-                        NoteState::Unsupported
-                    }
-                };
-                this.message_notes.insert(id, state);
-                cx.notify();
+                }
             },
         );
     }
 
-    /// The reader's line with the message's note (ANNOTATE), where its
-    /// server keeps them.
+    /// Forgets the notes the reader has read, to read them again (another
+    /// computer changed some).
+    pub(super) fn reread_message_notes(&mut self) {
+        let editing = self.note_editing.clone();
+        self.message_notes
+            .retain(|id, _| editing.as_deref() == Some(id.as_str()));
+        self.note_keys.borrow_mut().clear();
+    }
+
+    /// Whether message `m` has a note, for its row in the list: the keys
+    /// of each account's notes read once, until notes change.
+    pub(super) fn has_message_note(&self, m: &Mail) -> bool {
+        if m.pending || m.id.is_empty() {
+            return false;
+        }
+        let mut cache = self.note_keys.borrow_mut();
+        // Bounded: one set per account (and Local Folders' folders) shown.
+        if cache.len() > 64 {
+            cache.clear();
+        }
+        let keys = cache
+            .entry(m.account.clone())
+            .or_insert_with(|| self.backend.message_note_keys(&m.account));
+        !keys.is_empty() && keys.contains(&crate::manage::backend::message_notes::note_key(m))
+    }
+
+    /// The reader's line with the message's note, and its editor.
     pub(super) fn message_note_line(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
         let NoteState::Loaded(note) = self.message_notes.get(&m.id)? else {
             return None;
@@ -418,7 +877,11 @@ impl MailApp {
                             .debug_selector(|| "message-note-text".into())
                             .flex_1()
                             .min_w(px(200.))
-                            .child(field(Input::new(&self.message_note_input), c, false)),
+                            .h(px(90.))
+                            .child(
+                                textarea_field(Textarea::new(&self.message_note_input), c, false)
+                                    .h_full(),
+                            ),
                     )
                     .child(self.button(
                         "message-note-save",
@@ -595,6 +1058,7 @@ impl MailApp {
                     .filter(|s| !s.scoped() && !s.query.is_empty())
                     .cloned()
                     .collect();
+                let reload = id.clone();
                 self.extras_job(
                     &id,
                     cx,
@@ -618,11 +1082,61 @@ impl MailApp {
                         }
                         Ok(kept)
                     },
-                    |this, kept: usize, cx| {
+                    move |this, kept: usize, cx| {
                         this.notice(t!("server-extras-copied-searches", n = kept), false, cx);
+                        this.load_kept_searches(&reload, true, cx);
                     },
                 );
             }
+            ExtraAction::ShowKeptSearches(id) => self.load_kept_searches(&id, true, cx),
+            ExtraAction::RemoveKeptSearch(id, name) => {
+                // Only the person's own: SETMETADATA on `/private` would
+                // leave a shared one as it is.
+                let shared = self
+                    .account_extras
+                    .get(&id)
+                    .and_then(|e| e.kept_searches.as_ref())
+                    .and_then(|k| k.as_ref().ok())
+                    .is_some_and(|k| k.iter().any(|k| k.name == name && k.shared));
+                if shared {
+                    return;
+                }
+                let key = id.clone();
+                let asked = name.clone();
+                self.extras_job(
+                    &id,
+                    cx,
+                    move |b, a| b.save_server_search(&a, &asked, None),
+                    move |this, removed: bool, cx| {
+                        if !removed {
+                            this.notice(t!("server-extras-the-server-kept-the-search"), true, cx);
+                            return;
+                        }
+                        if let Some(Ok(kept)) = this
+                            .account_extras
+                            .entry(key.clone())
+                            .or_default()
+                            .kept_searches
+                            .as_mut()
+                        {
+                            kept.retain(|k| k.name != name);
+                        }
+                        // What it found goes with it.
+                        if this.server_search.as_ref().is_some_and(|s| {
+                            s.account == key && s.filter.as_deref() == Some(name.as_str())
+                        }) {
+                            this.server_search = None;
+                            this.apply_filter(cx);
+                        }
+                        this.notice(
+                            t!("server-extras-search-removed-from-the-server", name = name),
+                            false,
+                            cx,
+                        );
+                    },
+                );
+            }
+            ExtraAction::RunKeptSearch(id, name) => self.run_kept_search(id, name, w, cx),
             ExtraAction::SaveRelayDomains(id) => {
                 let domains: Vec<String> = Self::value(&self.relay_domains_input, cx)
                     .split([',', ' ', ';'])
@@ -695,9 +1209,7 @@ impl MailApp {
                 let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
                     return;
                 };
-                let Some(a) = self.account_of(&m) else {
-                    return;
-                };
+                let account = self.account_of(&m);
                 let note = match action {
                     ExtraAction::SaveNote => note_text(&Self::value(&self.message_note_input, cx)),
                     _ => None,
@@ -705,10 +1217,29 @@ impl MailApp {
                 let shown = note.clone();
                 self.task(
                     cx,
-                    move |b| b.set_message_note(&a, &m, note.as_deref()),
+                    move |b| match account {
+                        Some(a) => {
+                            let kept = b.set_message_note(&a, &m, note.as_deref())?;
+                            if kept {
+                                // On the account's other computers soon.
+                                let _ = b.share_message_notes(&a, true);
+                            }
+                            Ok(kept)
+                        }
+                        // Local Folders: on this computer.
+                        None => b
+                            .set_message_note_here(&m.account, &m, note.as_deref())
+                            .map(|()| true),
+                    },
                     move |this, result, cx| match result {
                         Ok(true) => {
+                            let shown = shown.and_then(|n| {
+                                crate::manage::backend::message_notes::clean_note(&n)
+                                    .ok()
+                                    .flatten()
+                            });
                             this.message_notes.insert(id, NoteState::Loaded(shown));
+                            this.note_keys.borrow_mut().clear();
                             cx.notify();
                         }
                         Ok(false) => {
@@ -802,6 +1333,250 @@ mod tests {
         act(&view, Action::ServerExtras(ExtraAction::CancelNote), cx);
         frame(cx);
         assert!(cx.debug_bounds("message-note-save").is_none());
+    }
+
+    /// Searches kept on the server: listed in Settings, offered in the
+    /// filter menu, run on the open folder and shown in the search bar,
+    /// put away with it. Sorted by sender, the server's order is used for
+    /// the mail it placed.
+    #[gpui::test]
+    fn kept_searches_and_the_servers_order_by_name(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _store) = two_accounts(cx);
+        let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+        let kept = vec![KeptSearch {
+            name: "work".into(),
+            criteria: "FROM boss".into(),
+            description: Some("From the boss".into()),
+            shared: false,
+        }];
+        view.update(cx, |this, cx| {
+            this.server_notes.insert(
+                id.clone(),
+                crate::manage::backend::ServerNotes {
+                    server_searches: true,
+                    ..Default::default()
+                },
+            );
+            this.account_extras.insert(
+                id.clone(),
+                AccountExtras {
+                    kept_searches: Some(Ok(kept.clone())),
+                    ..Default::default()
+                },
+            );
+            cx.notify();
+        });
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Account(id.clone())), cx);
+        frame(cx);
+        assert!(cx.debug_bounds("kept-search-0").is_some());
+        act(&view, Action::Close, cx);
+        act(
+            &view,
+            Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
+            cx,
+        );
+        frame(cx);
+        let menu = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |this, _| {
+                this.filter_entries()
+                    .into_iter()
+                    .filter_map(|e| match e {
+                        Entry::Item {
+                            label,
+                            checked,
+                            action: Action::ServerExtras(ExtraAction::RunKeptSearch(..)),
+                            ..
+                        } => Some((label.to_string(), checked)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(menu(cx), [("On the Server: work".to_owned(), false)]);
+        // Run: shown in the search bar as running, then (here) as found.
+        act(
+            &view,
+            Action::ServerExtras(ExtraAction::RunKeptSearch(id.clone(), "work".into())),
+            cx,
+        );
+        let found = view.update(cx, |this, cx| {
+            assert!(this.search_open);
+            let found = this
+                .messages
+                .iter()
+                .find(|m| m.account == id && !m.pending)
+                .map(|m| m.id.clone())
+                .unwrap();
+            let s = this.server_search.as_mut().unwrap();
+            assert_eq!(s.filter.as_deref(), Some("work"));
+            s.running = false;
+            s.error = None;
+            s.ids = [found.clone()].into_iter().collect();
+            s.total = 1;
+            this.apply_filter(cx);
+            cx.notify();
+            found
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("kept-search").is_some());
+        view.read_with(cx, |this, _| {
+            let shown: Vec<&str> = this
+                .visible
+                .iter()
+                .map(|&i| this.messages[i].id.as_str())
+                .collect();
+            assert_eq!(shown, [found.as_str()]);
+        });
+        assert_eq!(menu(cx), [("On the Server: work".to_owned(), true)]);
+        // A tab keeps it, by name, to run again.
+        view.read_with(cx, |this, cx| {
+            let tab = this.tab_snapshot(cx, false);
+            assert_eq!(tab.kept.as_deref(), Some("work"));
+            assert!(tab.query.is_empty() && !tab.server);
+            let saved = serde_json::to_string(&tab).unwrap();
+            assert!(saved.contains("\"kept\":\"work\""), "{saved}");
+        });
+        // Closing the search bar puts it away.
+        act(&view, Action::CloseSearch, cx);
+        view.read_with(cx, |this, _| {
+            assert!(this.server_search.is_none());
+            assert!(this.visible.len() > 1);
+        });
+
+        view.read_with(cx, |this, cx| {
+            assert_eq!(this.tab_snapshot(cx, false).kept, None);
+        });
+        // All Mail offers them too: they look in the account's folders.
+        act(
+            &view,
+            Action::OpenMailbox(id.clone(), Folder::All.into()),
+            cx,
+        );
+        assert_eq!(menu(cx).len(), 1);
+        act(
+            &view,
+            Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
+            cx,
+        );
+
+        // By sender, A to Z: the server's order for what it placed.
+        act(
+            &view,
+            Action::SortList(list_sort::ListSort::by(list_sort::SortField::Sender)),
+            cx,
+        );
+        view.update(cx, |this, cx| {
+            // Without a server, the list is ordered here.
+            assert!(this.server_order_key().is_none());
+            // One that refuses at once, should anything ask it.
+            this.accounts[0].incoming_host = "127.0.0.1".into();
+            this.accounts[0].incoming_port = 1;
+            this.account_issues.clear();
+            this.retrying.clear();
+            let key = this.server_order_key().expect("one IMAP folder by sender");
+            let mut inbox: Vec<Mail> = this
+                .visible
+                .iter()
+                .map(|&i| this.messages[i].clone())
+                .filter(|m| m.account == id && !m.pending)
+                .collect();
+            assert!(inbox.len() >= 2);
+            // Every listed message is placed, in the reverse of the list's
+            // own order, as one generation of one mailbox.
+            for (n, m) in (1u32..).zip(inbox.iter_mut()) {
+                m.uid = n;
+            }
+            let uids: Vec<u32> = inbox.iter().rev().map(|m| m.uid).collect();
+            for m in &inbox {
+                if let Some(listed) = this.messages.iter_mut().find(|x| x.id == m.id) {
+                    listed.uid = m.uid;
+                    listed.remote_folder = "INBOX".into();
+                    listed.id = format!("{id}:INBOX:9:{}", m.uid);
+                }
+            }
+            this.server_order = Some(ServerOrder {
+                key,
+                ranks: Some(list_sort::ServerRanks::new(
+                    &id,
+                    format!("{id}:INBOX:9:"),
+                    "INBOX".into(),
+                    &uids,
+                )),
+                complete: true,
+                running: false,
+                failed: false,
+                asked: Instant::now(),
+            });
+            this.apply_filter(cx);
+            let listed: Vec<u32> = this
+                .visible
+                .iter()
+                .map(|&i| &this.messages[i])
+                .filter(|m| m.account == id && !m.pending)
+                .map(|m| m.uid)
+                .collect();
+            assert_eq!(listed, uids);
+            assert!(this.server_ordered());
+            // Nothing missing: the server isn't asked again.
+            assert!(this.server_order_check);
+            this.fetch_server_order(cx);
+            assert!(!this.server_order_check);
+            assert!(this.server_order.as_ref().is_some_and(|o| !o.running));
+            // A message it didn't place, asked just now: asked again later.
+            let new = this.visible[0];
+            this.messages[new].uid = 999;
+            this.messages[new].id = format!("{id}:INBOX:9:999");
+            this.server_order_check = true;
+            this.fetch_server_order(cx);
+            assert!(this.server_order.as_ref().is_some_and(|o| !o.running));
+            assert!(this.server_order_wake);
+        });
+        // By size, the server is asked only while rows aren't listed yet,
+        // which only its order can place.
+        act(
+            &view,
+            Action::SortList(list_sort::ListSort::by(list_sort::SortField::Size)),
+            cx,
+        );
+        view.update(cx, |this, cx| {
+            assert!(this.server_order_key().is_none());
+            let first = this.visible[0];
+            this.messages[first].pending = true;
+            this.apply_filter(cx);
+            assert!(this.server_order_pending);
+            let key = this.server_order_key().expect("a row not listed yet");
+            assert_eq!(key.sort.field, list_sort::SortField::Size);
+            // A server without SORT: never asked again by size, still by name.
+            this.server_order_unsupported.insert((id.clone(), false));
+            assert!(this.server_order_key().is_none());
+            this.messages[first].pending = false;
+            this.apply_filter(cx);
+        });
+        // Another order: the server's goes.
+        act(&view, Action::SortList(list_sort::ListSort::default()), cx);
+        view.read_with(cx, |this, _| {
+            assert!(this.server_order.is_none());
+            assert!(!this.server_ordered());
+        });
+    }
+
+    #[test]
+    fn what_a_kept_search_is_for_is_shown_short() {
+        let mut k = KeptSearch {
+            name: "work".into(),
+            criteria: "FROM boss".into(),
+            description: None,
+            shared: false,
+        };
+        assert_eq!(MailApp::kept_search_about(&k), "FROM boss");
+        k.description = Some("é".repeat(10_000));
+        let about = MailApp::kept_search_about(&k);
+        assert_eq!(about.chars().count(), KEPT_SEARCH_ABOUT + 1);
+        assert!(about.ends_with('…'));
+        assert_eq!(MailApp::kept_search_label(&k), "On the Server: work");
+        k.shared = true;
+        assert_eq!(MailApp::kept_search_label(&k), "Shared on the Server: work");
     }
 
     #[test]

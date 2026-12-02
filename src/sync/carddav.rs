@@ -1180,6 +1180,10 @@ pub struct Server {
     /// mail account's session and keys: that account's id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub proton_account: String,
+    /// Contacts kept sealed by Pinal Mail, reached through a zero-access
+    /// Pinal account's sign-in and keys (`sync::za`): that account's id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pinal_account: String,
     /// An LDAP directory (`url` is its `ldap://` or `ldaps://` address,
     /// `user` the DN it signs in as): read-only, searched, and its people
     /// kept for offline use (`sync::ldap`).
@@ -1197,6 +1201,7 @@ impl Server {
             &self.ews_account,
             &self.google_account,
             &self.proton_account,
+            &self.pinal_account,
         ]
         .into_iter()
         .find(|a| !a.is_empty())
@@ -1205,7 +1210,7 @@ impl Server {
 }
 /// The DAV client for `server`, signed in with `password`, or with it as a
 /// Bearer token where the server takes one.
-fn client(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Result<dav::Client> {
+fn client(server: &Server, password: &str, tls: crate::sync::trust::Tls) -> Result<dav::Client> {
     if server.bearer {
         dav::Client::with_token(&server.user, password, tls)
     } else {
@@ -1395,7 +1400,7 @@ fn xml_text(text: &str) -> String {
 pub fn search(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     text: &str,
     limit: u32,
 ) -> Result<Vec<Card>> {
@@ -1434,7 +1439,7 @@ pub fn search(
 pub fn fetch(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<(Vec<Card>, String)> {
     let fetched = fetch_changes(server, password, tls, &[])?;
     Ok((fetched.cards, fetched.book))
@@ -1461,7 +1466,7 @@ pub struct Fetched {
 pub fn fetch_changes(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     known: &[Card],
 ) -> Result<Fetched> {
     let client = client(server, password, tls)?;
@@ -1537,7 +1542,7 @@ pub fn fetch_changes(
 pub fn create_book(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     name: &str,
 ) -> Result<String> {
     let client = client(server, password, tls)?;
@@ -1552,7 +1557,7 @@ pub fn create_book(
 pub fn books(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<Vec<(String, String, bool)>> {
     let client = client(server, password, tls)?;
     Ok(dav::discover(
@@ -1572,7 +1577,7 @@ pub fn books(
 pub fn quota(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<Option<(u64, u64)>> {
     let client = client(server, password, tls)?;
     let home = client.home(&server.url, "carddav", "addressbook-home-set", dav::CARDDAV)?;
@@ -1582,7 +1587,7 @@ pub fn quota(
 pub fn rename_book(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     href: &str,
     name: &str,
 ) -> Result<()> {
@@ -1596,7 +1601,7 @@ pub fn rename_book(
 pub fn delete_book(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     href: &str,
 ) -> Result<()> {
     client(server, password, tls)?.delete_collection(&url::Url::parse(href)?)
@@ -1608,7 +1613,7 @@ pub fn delete_book(
 pub fn save(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     card: &Card,
 ) -> Result<Card> {
     let client = client(server, password, tls)?;
@@ -1681,7 +1686,7 @@ pub fn save(
 pub fn delete(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     card: &Card,
 ) -> Result<()> {
     if card.href.is_empty() {
@@ -1765,7 +1770,7 @@ mod tests {
         let found = search(
             &srv,
             "secret",
-            native_tls::TlsConnector::new()?,
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
             " lind ",
             50,
         )?;
@@ -1775,7 +1780,16 @@ mod tests {
             ("Bo Lindqvist", "\"1\"")
         );
         assert!(found[0].href.ends_with("/dir/bo.vcf"));
-        assert!(search(&srv, "secret", native_tls::TlsConnector::new()?, "  ", 50).is_err());
+        assert!(
+            search(
+                &srv,
+                "secret",
+                crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+                "  ",
+                50
+            )
+            .is_err()
+        );
         server.join().unwrap();
         Ok(())
     }
@@ -1794,7 +1808,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let srv = Server {
             url: format!("http://127.0.0.1:{port}"),
             user: "ana".into(),
@@ -2060,7 +2074,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let mut srv = Server {
             url: format!("http://127.0.0.1:{port}"),
             user: "ana".into(),
@@ -2221,7 +2235,7 @@ mod tests {
             parts.next().unwrap_or_default(),
             parts.next().unwrap_or_default(),
         );
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let mut srv = Server {
             url: url.into(),
             user: user.into(),

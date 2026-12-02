@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=tech.pinal.picacho.UnifiedPush
+Exec=/app/bin/picacho --pushed

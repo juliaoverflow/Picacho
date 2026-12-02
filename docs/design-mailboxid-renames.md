@@ -1,12 +1,18 @@
 # Design note: keeping cached mail across folder renames (MAILBOXID, RFC 8474)
 
 Status: implemented. Parts 1 and 2 are `Store::rename_mailbox`, used by
-`rename_remote_folder`. Part 3 reads MAILBOXID from SELECT
-(`transport::mailbox_id`), keeps it in `MailboxState`, and re-keys in
-`sync_remote` (`renamed_from`). MAILBOXID is read from SELECT, not LIST-STATUS,
-because the vendored imap-proto refuses unknown STATUS items. So a rename made
-elsewhere is caught when the new name is first checked, not by the listing
-itself.
+`rename_remote_folder`. Part 3 reads MAILBOXID from LIST-STATUS
+(`transport::list_full` asks `STATUS (… MAILBOXID)` where the server has
+OBJECTID; imap-proto patch 0012 parses it into `FolderStatus::mailbox_id`)
+and re-keys in `Backend::follow_listed_renames`, run on each check's fresh
+listing before any folder is selected, so a rename made elsewhere is caught
+by the listing itself. Servers with OBJECTID but without LIST-STATUS (or
+that refuse MAILBOXID there, which is asked again without it) still have it
+caught from SELECT's response code (`transport::mailbox_id`, kept in
+`MailboxState`) when the new name is first checked (`sync_remote`,
+`renamed_from`). Either way, favorites, virtual folders and cleanup rules
+follow (`note_renamed_elsewhere`), and the window follows an open folder
+(`take_renamed_elsewhere`).
 
 ## The problem, and what it costs today
 
@@ -47,7 +53,7 @@ remote_search.rs and store.rs), and the stored copies are these:
 | `messages` | `id` (primary key), `data.id` (JSON), `data.remote_folder`, `folder` (the mailbox key, `remote:` + name for custom folders) | row |
 | `parcel_scan` | `id` (= message id), `data` → `Sighting.mail_id` | row |
 | `receipt_scan` | `id` (= message id), `data` → `Sighting.mail_id` | row |
-| `offline_changes` | `data` → `QueuedChange.mails[].id` and `.remote_folder` (whole `Mail` values) | row |
+| `offline_changes` | `data` → `QueuedChange.mails[].id` and `.remote_folder` (whole `Mail` values), `MoveTo` targets; queued folder actions' names (and those inside them), `DeleteForever` mails, filters' `fileinto` folders (`offline::rename_in_row`) | row |
 | `mailbox_state` | `remote` (part of the primary key) | row, by name |
 | `drafts` | `data` → `Draft.original` (the answered message's id); `Draft.remote: RemoteDraft { mailbox, … }` (Drafts folder only) | row |
 | preference `reading:["acct","id"]` | key (`manage::reading::message_key`) | preference |
@@ -79,8 +85,10 @@ store's transactions already are):
    `mail_id` of their sightings.
 3. `mailbox_state`: move the `(account, old)` row to `(account, new)`.
 4. `drafts`: rewrite `data.original` where it starts with the old prefix.
-5. `offline_changes`: rewrite each queued `Mail`'s `id` and `remote_folder`
-   (see below).
+5. `offline_changes`: rewrite each queued `Mail`'s `id` and `remote_folder`,
+   and the folder names queued actions hold (see below). A rename made
+   offline moves the cache alone (`rename_mailbox_cache`): rows queued before
+   it still name the folder as the server has it until the rename arrives.
 6. preferences: rename `reading:` keys whose id has the old prefix (a range
    on the preference key's JSON form), and `Snoozed.folder` where it names
    `old`.
@@ -112,6 +120,17 @@ SELECT response code) in `mailbox_state`. When a listing lacks a known
 name but has a new one with the same MAILBOXID, run `rename_mailbox` before
 the check would forget it. Without OBJECTID, the behaviour stays as today.
 
+As implemented (`follow_listed_renames`): a listed name with no saved state
+whose MAILBOXID and UIDVALIDITY match exactly one cached, no longer listed
+name is that name renamed. An id two old names (or two listed ones) share
+is left alone, since it can't say which moved; another UIDVALIDITY is
+another generation of the folder, not followed. A cached folder whose
+saved state has no MAILBOXID yet (synced before the server sent one, or
+skipped since as unchanged) gets the listing's, so its later renames are
+caught. A folder missing from a listing for another reason (a namespace
+listed apart that failed) is never forgotten here: only a new name carrying
+its id moves it.
+
 ### Rejected: ids by MAILBOXID
 
 `{account}:{mailboxid}:{uid}` would make renames free. But it means
@@ -137,3 +156,8 @@ servers without OBJECTID. The migration is the risk this design avoids.
   `forget_mailbox` (today's behaviour), not a half re-key.
 - MAILBOXID (part 3): a listing where `Old` is replaced by `New` with the
   same MAILBOXID re-keys, and one with a different MAILBOXID forgets.
+  From LIST-STATUS (`folders_renamed_elsewhere_are_followed_from_the_listing`):
+  re-keyed without selecting `New`, its favorite and cleanup rule follow,
+  another UIDVALIDITY or a shared id isn't followed, and a state without
+  MAILBOXID gets the listing's; a server refusing MAILBOXID in LIST-STATUS
+  is listed again without it (`a_listing_refusing_mailboxid_is_asked_again_without_it`).

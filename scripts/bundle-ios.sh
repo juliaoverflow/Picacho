@@ -17,6 +17,27 @@
 #                          a free Apple account may need one of its own
 #   PICACHO_IOS_DEVICE     device name or UDID (default: the first iPhone or
 #                          iPad that is connected)
+#   PICACHO_IOS_MAIL_CLIENT  1 (default) signs Picacho with the mail client
+#                          entitlement, so it can be the default mail app;
+#                          0 for a team Apple hasn't granted it to (a free
+#                          account): `mailto:` links and email files still
+#                          open in Picacho when chosen, but iOS won't offer
+#                          it as the default
+#   PICACHO_IOS_PUSH       1 (default) signs Picacho for APNs (instant
+#                          notifications, through the push relay); 0 for a
+#                          team without the Push Notifications capability
+#                          (a free account): mail is still checked by
+#                          background app refresh
+#   PICACHO_IOS_PUSH_FILTERING  1 (default) signs the Notification Service
+#                          Extension with Apple's filtering entitlement, so
+#                          a push that brought nothing new shows nothing; 0
+#                          for a team Apple hasn't granted it to: such a
+#                          push shows quietly in Notification Center
+#   PICACHO_IOS_ICLOUD     1 (default) signs Picacho with its iCloud
+#                          container (iCloud.<bundle ID>), for sharing large
+#                          attachments from iCloud Drive; 0 for a team
+#                          without the iCloud capability (a free account):
+#                          iCloud Drive then isn't usable
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -37,6 +58,21 @@ if [ -f .env ]; then
     set -a
     . ./.env
     set +a
+fi
+
+mail_client="${PICACHO_IOS_MAIL_CLIENT:-1}"
+push="${PICACHO_IOS_PUSH:-1}"
+push_filtering="${PICACHO_IOS_PUSH_FILTERING:-1}"
+icloud="${PICACHO_IOS_ICLOUD:-1}"
+for setting in "PICACHO_IOS_MAIL_CLIENT=$mail_client" "PICACHO_IOS_PUSH=$push" \
+    "PICACHO_IOS_PUSH_FILTERING=$push_filtering" "PICACHO_IOS_ICLOUD=$icloud"; do
+    case "${setting#*=}" in
+        0|1) ;;
+        *) echo "${setting%%=*} must be 0 or 1." >&2; exit 2 ;;
+    esac
+done
+if [ "$push" = 0 ]; then
+    push_filtering=0
 fi
 
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
@@ -66,7 +102,37 @@ fi
 bundle_id="${PICACHO_IOS_BUNDLE_ID:-tech.pinal.picacho}"
 
 (cd packaging/ios && xcodegen generate --quiet)
-xcodebuild \
+# XcodeGen writes the entitlements files each time it generates the
+# project; a build without a managed entitlement signs without it, and the
+# files are put back however the build ends.
+app_entitlements=packaging/ios/Picacho.entitlements
+nse_entitlements=packaging/ios/NotificationService/PicachoNotificationService.entitlements
+if [ "$mail_client" = 0 ] || [ "$push" = 0 ] || [ "$push_filtering" = 0 ] || [ "$icloud" = 0 ]; then
+    mkdir -p target/ios-build
+    cp "$app_entitlements" target/ios-build/Picacho.entitlements.kept
+    cp "$nse_entitlements" target/ios-build/PicachoNotificationService.entitlements.kept
+    trap 'mv -f target/ios-build/Picacho.entitlements.kept packaging/ios/Picacho.entitlements;
+          mv -f target/ios-build/PicachoNotificationService.entitlements.kept packaging/ios/NotificationService/PicachoNotificationService.entitlements' EXIT
+fi
+if [ "$mail_client" = 0 ]; then
+    plutil -remove com.apple.developer.mail-client "$app_entitlements"
+fi
+if [ "$push" = 0 ]; then
+    plutil -remove aps-environment "$app_entitlements"
+fi
+if [ "$icloud" = 0 ]; then
+    # PlistBuddy: its key paths are separated by colons, not the keys' dots.
+    for key in com.apple.developer.icloud-container-identifiers \
+        com.apple.developer.ubiquity-container-identifiers com.apple.developer.icloud-services; do
+        /usr/libexec/PlistBuddy -c "Delete :$key" "$app_entitlements"
+    done
+fi
+filtering=YES
+if [ "$push_filtering" = 0 ]; then
+    plutil -remove com.apple.developer.usernotifications.filtering "$nse_entitlements"
+    filtering=NO
+fi
+if ! xcodebuild \
     -project packaging/ios/Picacho.xcodeproj \
     -scheme Picacho \
     -configuration "$configuration" \
@@ -76,8 +142,27 @@ xcodebuild \
     -quiet \
     DEVELOPMENT_TEAM="$team" \
     PICACHO_BUNDLE_ID="$bundle_id" \
+    PICACHO_PUSH_FILTERING="$filtering" \
     RUST_PROFILE="$profile" \
-    build
+    build; then
+    if [ "$mail_client" = 1 ]; then
+        echo "If signing failed for com.apple.developer.mail-client, your team hasn't been" >&2
+        echo "granted the mail client entitlement: build with PICACHO_IOS_MAIL_CLIENT=0." >&2
+    fi
+    if [ "$push_filtering" = 1 ]; then
+        echo "If signing failed for com.apple.developer.usernotifications.filtering, your team" >&2
+        echo "hasn't been granted it: build with PICACHO_IOS_PUSH_FILTERING=0." >&2
+    fi
+    if [ "$push" = 1 ]; then
+        echo "If signing failed for aps-environment (Push Notifications), build with" >&2
+        echo "PICACHO_IOS_PUSH=0." >&2
+    fi
+    if [ "$icloud" = 1 ]; then
+        echo "If signing failed for the iCloud container (iCloud.$bundle_id), build with" >&2
+        echo "PICACHO_IOS_ICLOUD=0." >&2
+    fi
+    exit 1
+fi
 app="target/ios-build/Build/Products/$configuration-$sdk/Picacho.app"
 echo "Built $app"
 [ "$install" = 1 ] || exit 0

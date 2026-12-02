@@ -274,6 +274,7 @@ ui-select-all-from-sender = Select All From Sender
 ui-show-mail-from-sender = Show Mail From Sender
 
 ui-show-mail-with-this-reply-to = Show Mail With This Reply-To
+ui-show-whole-conversation = Show Whole Conversation
 
 ui-newest-first = Newest First
 
@@ -424,6 +425,8 @@ ui-detach-attachments-body = { $names } will be saved where you choose next, the
 ui-detach-attachments-button = Detach…
 
 ui-detach-here = Detach Here
+
+ui-the-folder-you-chose = the folder you chose
 
 ui-delete-attachments-title = { $count ->
         [0] Delete this message's attachments?
@@ -942,6 +945,9 @@ ui-something-went-wrong-while-doing-this = Something went wrong while doing this
 # write {"\u202F"} (a narrow no-break space) or {"\u00A0"}.
 ui-thousands-separator = ,
 
+# Between a number's whole part and its decimals ("1.5 MB")
+ui-decimal-separator = .
+
 ui-use-the-gmail-api = Use the Gmail API
 
 ui-gmail-api-instead-of-imap = Instead of IMAP and SMTP. Gmail's own filters and away reply can be set here too.
@@ -959,3 +965,13 @@ ui-exchange-server-or-its-ews-address = Exchange server, or its EWS address
 ui-sign-in-name-domain-name-if-not = Sign-in name (DOMAIN\name), if not the address
 
 ui-exchange-server-found-from-the-address = Exchange server (found from the address if empty)
+
+ui-address-or-domain = Address or domain (name@example.com, example.com)
+
+ui-certificate-password-if-any = The certificate file's password, if any
+
+ui-remote-content-loads-for = Remote content loads for { $sender } from now on
+
+ui-thats-not-an-address-or-domain = That's not an address or a domain.
+
+ui-text-encoding = Text Encoding…

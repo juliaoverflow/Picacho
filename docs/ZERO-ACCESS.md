@@ -4,14 +4,18 @@ How to bring Pinal's zero-access storage (the Zero-Access Storage and Access Spe
 "the spec") to Pinal Mail: Picacho Server (`Pinal Technologies/Picacho Mail/`,
 crate `picacho-server`) and this app (the GPUI mail client).
 
-**Status (2026-11-26):** Picacho **Server** has it (`Picacho Mail/src/za.rs`,
+**Status (2026-11-30):** Picacho **Server** has it (`Picacho Mail/src/za.rs`,
 pinaltech/Picacho-Server): sealing on arrival, migration of existing mail,
-Private-mode refusals, Open mode with app passwords (§4.1–4.5, §4.7). Still to
-do on the server: the ciphertext REST routes for the app (§4.3 table),
-`/za/send` (§4.6) and calendars/contacts. **This app** (§5) is not started:
-until it is, a person with Mail in Private mode reads mail nowhere, which the
-Privacy tab says before they choose it. Mail is opt-in (`ZA_AUTO_SERVICES`
-leaves it out), so nobody is switched over without choosing.
+Private-mode refusals, Open mode with app passwords (§4.1–4.5, §4.7), the
+ciphertext REST routes (§4.3, `src/jmap/za_rest.rs`), `/za/send` (§4.6), and
+ciphertext routes for calendars and contacts (`/v1/dav/za`, `src/jmap/za_dav.rs`,
+phase 6). **This app** has §5: the key grant at sign-in, keys in the
+keychain, Private-mode sync, writes and sending over the REST routes,
+rotation with resealing, the mode in Settings, Open mode with an app
+password, and sealed calendars and contacts (`src/sync/za/`,
+`src/manage/zero_access.rs`; see "Picacho, as built" below). Mail is opt-in
+(`ZA_AUTO_SERVICES` leaves it out), so nobody is switched over without
+choosing.
 
 Differences from the plan below, as built: content keys are sealed to the
 mail **service** key (no per-mailbox folder keys yet), bound to the blob key;
@@ -246,6 +250,72 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
    `POST https://accounts.pinal.tech/api/keys/services/mail/retire`.
 7. **Settings.** Show the mail mode with a link to the Privacy tab; don't
    switch modes in the app (the root key lives in the browser).
+
+### Picacho, as built
+
+- **Formats** (`src/sync/za/crypto.rs`): HPKE (the `hpke` crate, the
+  version Picacho Server uses), `wrap`, `PZA1`, `PZM1` and `PZD1`, with
+  known-answer tests that open what the server's own functions sealed
+  (`tests/fixtures/za-vectors.json`). The index sealed with app-stored
+  messages is made by the server's `mime::summarize`, vendored as
+  `src/sync/za/summary.rs`, so the server serves them in Open mode as mail it
+  sealed (pinned by a test against the same vectors).
+- **Grant** (`src/sync/za/grant.rs`): `zk_pub` in the authorize request; the
+  confirmation code is six digits of SHA-256("pinal-za/v1 grant-code:" ‖ pub),
+  shown as "482 913" while the browser is open. The grant read from
+  `GET /api/keys/grants/<id>` is
+  `{v: 1, id, pub, userId, identityKey, created, expires?, services: {mail: {mode, version, keys: {"<v>": {pub, sealed, sig}}}}, sig}`:
+  `sig` is Ed25519 over `"pinal-za/v1 grant\n" ‖ canonical(grant − sig)`, each
+  key's `sig` over `"pinal-za/v1 service-key\n" ‖ canonical({pub, service, version})`,
+  `sealed` is HPKE to `zk_pub` with info `"pinal-za/v1 grant"` and AAD
+  `"grant:<id>:mail:<v>"`. Picacho checks the id, `pub`, `userId` (the ID
+  token's `sub`), the times, both signatures and that each opened private
+  key's public half is the published `pub`; the identity key is pinned at
+  the first grant (trust on first use) and a grant signed by another is
+  refused. No `mail` entry (or 404): the account isn't zero-access.
+- **Keys at rest**: `Secret::za_keys` (version → private key) and
+  `Secret::za_identity`, in the keychain with the tokens. The account keeps
+  only the mode, current version, the server's account number (the AAD's
+  `<account>`, from `accountId` in the REST answers) and retired versions.
+- **Sync** (`src/manage/zero_access.rs`): each mailbox is listed newest
+  first the first time (`?before=<uid>`), then by mod-sequence with the
+  UIDs gone; rows are `{account}:za:{id}`, with UID, flags, key version and
+  sealed key in the store's `za_messages`. Flags are sent whole (`PATCH`
+  replaces them). Moves need no reseal (content keys are sealed to the
+  service key, not per-folder keys). Searching the server lists the mailbox
+  and matches opened indexes here.
+- **Rotation**: a message sealed to a version the device lacks makes the
+  account ask to sign in again (a fresh grant). With a newer version
+  granted, each check reseals a few pages of older messages' keys
+  (`POST …/messages/{id}/key`) and older calendar objects and cards (opened
+  and sealed again); once all are, Picacho calls
+  `POST /api/keys/services/mail/retire` with `{version}` and forgets the key.
+  Without calendar and contacts access, nothing is retired.
+- **Mode and rotation, at each check**: `GET /v1/mail/za/mailboxes` also
+  answers Mail's `mode` and current key `version` (Pinal Accounts', cached a
+  minute): Settings shows the mode, and a newer version than the device was
+  granted asks for a fresh grant at once.
+- **Reading ahead without attachments**: each message's BODYSTRUCTURE (from
+  its sealed index) is kept beside its row; the background downloads only
+  the `PZA1` chunks up to its text's estimated end (a byte range, at most
+  2 MiB), opens them alone, and keeps the text only where a MIME delimiter
+  after it lies inside the authenticated bytes. The message downloads whole
+  when opened.
+- **Tasks**: VTODOs in the sealed calendars are read with the events (open
+  ones in the Tasks view, done ones in its history) and saved sealed.
+- **Calendars and contacts**: the REST routes need `calendar.write` /
+  `contacts.write`, asked for (in the browser, with a new grant) when they
+  are set up for the account. Objects get random names (names are readable
+  metadata); UIDs go to the server only as `hash_uid`.
+- **Open mode**: Settings → Accounts offers an app password, which turns the
+  account into IMAP/SMTP with that password (tokens and keys stay for
+  calendars and contacts); signing in again goes back to opening mail here.
+  The REST routes work in both modes, so Open mode needs no app password in
+  Picacho.
+- **Server additions this needed**: `accountId`, mailbox counts, and Mail's
+  mode and key version in the REST answers, newest-first paging (`before`), paging in SQL with a
+  `(mailbox_id, modseq, uid)` index, mailbox create/rename/delete routes,
+  and `/v1/dav/za`.
 
 ## 6. Order of work
 

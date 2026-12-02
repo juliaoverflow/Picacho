@@ -32,8 +32,9 @@ pub const HOME_ENV: &str = "PICACHO_HOME";
 enum Layout {
     /// One folder of Picacho's own (macOS, Windows, `PICACHO_HOME`).
     Home(PathBuf),
-    /// The XDG base directories (Linux and the BSDs).
-    Xdg(directories::ProjectDirs),
+    /// The XDG base directories (Linux and the BSDs). Boxed: on Windows
+    /// the type is much larger than a path, though never used there.
+    Xdg(Box<directories::ProjectDirs>),
 }
 
 fn home_env() -> Option<PathBuf> {
@@ -56,7 +57,8 @@ fn layout() -> Option<Layout> {
     #[cfg(windows)]
     return directories::BaseDirs::new().map(|d| Layout::Home(d.data_local_dir().join("Picacho")));
     #[allow(unreachable_code)]
-    directories::ProjectDirs::from("tech", "pinal", "picacho").map(Layout::Xdg)
+    directories::ProjectDirs::from("tech", "pinal", "picacho")
+        .map(|dirs| Layout::Xdg(Box::new(dirs)))
 }
 
 /// The data directory, unless `PICACHO_DATA_DIR` (or the older

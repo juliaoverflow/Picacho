@@ -73,6 +73,7 @@ impl MailApp {
             Page::Privacy => t!("settings-privacy").into(),
             Page::Network => t!("settings-network").into(),
             Page::Translation => t!("translate-translation").into(),
+            Page::Developer => t!("developer-title").into(),
             Page::LocalAi => t!("settings-local-ai").into(),
             Page::Organizing => t!("settings-rules-layout").into(),
             Page::InboxControl => t!("settings-inbox-control").into(),
@@ -181,31 +182,61 @@ impl MailApp {
             .pb(px(insets.below() + 24.))
             .flex()
             .flex_col()
-            .child(self.group(vec![
-                row("mobile-settings-general", "settings", Page::General),
-                row("mobile-settings-appearance", "palette", Page::Appearance),
-                row("mobile-settings-reading", "mail", Page::Reading),
-                row("mobile-settings-composing", "compose", Page::Composing),
-                row("mobile-settings-forwarding", "alias", Page::Forwarding),
-                row("mobile-settings-contacts", "contact", Page::Contacts),
-                row("mobile-settings-calendar", "calendar", Page::Calendar),
-                row("mobile-settings-encryption", "lock", Page::Encryption),
-                row("mobile-settings-privacy", "shield", Page::Privacy),
-                row("mobile-settings-network", "globe", Page::Network),
-                row(
-                    "mobile-settings-translation",
-                    "languages",
-                    Page::Translation,
+            .child(
+                self.group(
+                    vec![
+                        row("mobile-settings-general", "settings", Page::General),
+                        row("mobile-settings-appearance", "palette", Page::Appearance),
+                        row("mobile-settings-reading", "mail", Page::Reading),
+                        row("mobile-settings-composing", "compose", Page::Composing),
+                        row("mobile-settings-forwarding", "alias", Page::Forwarding),
+                        row("mobile-settings-contacts", "contact", Page::Contacts),
+                        row("mobile-settings-calendar", "calendar", Page::Calendar),
+                        row("mobile-settings-encryption", "lock", Page::Encryption),
+                        row("mobile-settings-privacy", "shield", Page::Privacy),
+                        row("mobile-settings-network", "globe", Page::Network),
+                        row(
+                            "mobile-settings-translation",
+                            "languages",
+                            Page::Translation,
+                        ),
+                        row("mobile-settings-local-ai", "sparkle", Page::LocalAi),
+                        row("mobile-settings-organizing", "filter", Page::Organizing),
+                        row("mobile-settings-inbox-control", "vip", Page::InboxControl),
+                        row("mobile-settings-workspaces", "workspace", Page::Workspaces),
+                        row("mobile-settings-backup", "cloud", Page::Backup),
+                    ]
+                    .into_iter()
+                    // A tablet with a keyboard has shortcuts to change.
+                    .chain(
+                        self.shows_shortcuts()
+                            .then(|| row("mobile-settings-shortcuts", "keyboard", Page::Shortcuts)),
+                    )
+                    .chain([row("mobile-settings-developer", "code", Page::Developer)])
+                    .collect(),
                 ),
-                row("mobile-settings-local-ai", "sparkle", Page::LocalAi),
-                row("mobile-settings-organizing", "filter", Page::Organizing),
-                row("mobile-settings-inbox-control", "vip", Page::InboxControl),
-                row("mobile-settings-workspaces", "workspace", Page::Workspaces),
-                row("mobile-settings-backup", "cloud", Page::Backup),
-            ]))
+            )
             .child(self.group_label(t!("settings-mailboxes")))
             .child(self.group(mailboxes))
             .child(div().h_6())
+            // iOS offers Picacho as the default mail app in Picacho's own
+            // page of the Settings app, which this opens.
+            .when(cfg!(target_os = "ios"), |d| {
+                d.child(self.group(vec![
+                    self.cell(
+                        "mobile-settings-default-app",
+                        icon_el("external", 22., c.accent).into_any_element(),
+                        t!("settings-default-email-app"),
+                        None,
+                        false,
+                        false,
+                        act(Action::Tools(super::super::tools::ToolAction::SetDefaultApp)),
+                        cx,
+                    )
+                    .into_any_element(),
+                ]))
+                .child(div().h_6())
+            })
             .child(self.group(vec![row("mobile-settings-about", "info", Page::About)]));
         div()
             .size_full()
@@ -510,6 +541,9 @@ impl MailApp {
                 t!("calendar-views-tasks"),
                 self.tasks_page(cx),
             ),
+            calendar_views::AppView::Notes => {
+                ("mobile-notes", t!("notes-notes"), self.notes_page(cx))
+            }
             calendar_views::AppView::Attachments | calendar_views::AppView::LocalFolders => {
                 unreachable!("drawn above")
             }

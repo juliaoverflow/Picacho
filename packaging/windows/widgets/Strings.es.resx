@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows widgets' text in Spanish: a translation of Strings.resx, with
+  the same names. Keep {0} and {1}, which Picacho fills in.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Inbox" xml:space="preserve">
+    <value>Bandeja de entrada</value>
+  </data>
+  <data name="AllInboxes" xml:space="preserve">
+    <value>Todas las bandejas de entrada</value>
+  </data>
+  <data name="AllAccounts" xml:space="preserve">
+    <value>Todas las cuentas</value>
+  </data>
+  <data name="UnknownSender" xml:space="preserve">
+    <value>(Remitente desconocido)</value>
+  </data>
+  <data name="NoSubject" xml:space="preserve">
+    <value>(Sin asunto)</value>
+  </data>
+  <data name="NoTitle" xml:space="preserve">
+    <value>(Sin título)</value>
+  </data>
+  <data name="OpenToAddAccount" xml:space="preserve">
+    <value>Abre Picacho para añadir una cuenta</value>
+  </data>
+  <data name="NoMessagesInInbox" xml:space="preserve">
+    <value>No hay mensajes en la bandeja de entrada</value>
+  </data>
+  <data name="AllCaughtUp" xml:space="preserve">
+    <value>Todo al día</value>
+  </data>
+  <data name="UnreadMessage" xml:space="preserve">
+    <value>mensaje sin leer</value>
+  </data>
+  <data name="UnreadMessages" xml:space="preserve">
+    <value>mensajes sin leer</value>
+  </data>
+  <data name="Compose" xml:space="preserve">
+    <value>Redactar</value>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>Actualizar</value>
+  </data>
+  <data name="Calendar" xml:space="preserve">
+    <value>Calendario</value>
+  </data>
+  <data name="OpenCalendar" xml:space="preserve">
+    <value>Abrir Calendario</value>
+  </data>
+  <data name="NoUpcomingEvents" xml:space="preserve">
+    <value>No hay próximos eventos</value>
+  </data>
+  <data name="ConnectCalendar" xml:space="preserve">
+    <value>Conecta un calendario en Ajustes</value>
+  </data>
+  <data name="Today" xml:space="preserve">
+    <value>Hoy</value>
+  </data>
+  <data name="Tomorrow" xml:space="preserve">
+    <value>Mañana</value>
+  </data>
+  <data name="AllDay" xml:space="preserve">
+    <value>Todo el día</value>
+  </data>
+  <data name="Packages" xml:space="preserve">
+    <value>Paquetes</value>
+  </data>
+  <data name="Package" xml:space="preserve">
+    <value>Paquete</value>
+  </data>
+  <data name="Expected" xml:space="preserve">
+    <value>Previsto el {0}</value>
+  </data>
+  <data name="NoRecentPackages" xml:space="preserve">
+    <value>No hay paquetes recientes</value>
+  </data>
+  <data name="AllPackages" xml:space="preserve">
+    <value>Todos los paquetes</value>
+  </data>
+  <data name="Receipts" xml:space="preserve">
+    <value>Recibos</value>
+  </data>
+  <data name="Receipt" xml:space="preserve">
+    <value>Recibo</value>
+  </data>
+  <data name="Order" xml:space="preserve">
+    <value>Pedido {0}</value>
+  </data>
+  <data name="NoRecentReceipts" xml:space="preserve">
+    <value>No hay recibos recientes</value>
+  </data>
+  <data name="AllReceipts" xml:space="preserve">
+    <value>Todos los recibos</value>
+  </data>
+  <data name="ViewAll" xml:space="preserve">
+    <value>Ver los {0}</value>
+  </data>
+  <data name="NoUnreadMessages" xml:space="preserve">
+    <value>No hay mensajes sin leer</value>
+  </data>
+  <data name="TitleUnread" xml:space="preserve">
+    <value>{0} · Sin leer</value>
+  </data>
+  <data name="UnreadMail" xml:space="preserve">
+    <value>Correo sin leer</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Cuenta:</value>
+  </data>
+  <data name="AccountName" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="ShowUnreadOnly" xml:space="preserve">
+    <value>Mostrar solo mensajes sin leer</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Guardar</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+</root>

@@ -8,11 +8,38 @@
   },
   "body": [
     {
-      "type": "TextBlock",
-      "text": "${accountLabel}",
-      "size": "Small",
-      "isSubtle": true,
-      "wrap": false
+      "type": "Container",
+      "items": [
+        {
+          "type": "TextBlock",
+          "text": "${accountLabel}",
+          "size": "Small",
+          "isSubtle": true,
+          "wrap": false,
+          "maxLines": 1,
+          "isVisible": "${!hasMultipleAccounts}"
+        },
+        {
+          "type": "Container",
+          "isVisible": "${hasMultipleAccounts}",
+          "spacing": "None",
+          "selectAction": {
+            "type": "Action.Execute",
+            "verb": "cycleAccount",
+            "tooltip": "${accountLabel}"
+          },
+          "items": [
+            {
+              "type": "TextBlock",
+              "text": "${accountLabel}",
+              "size": "Small",
+              "color": "Accent",
+              "wrap": false,
+              "maxLines": 1
+            }
+          ]
+        }
+      ]
     },
     {
       "type": "TextBlock",

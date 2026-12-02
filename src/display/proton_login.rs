@@ -343,7 +343,7 @@ impl MailApp {
                             .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(div().h(px(1.)).flex_1().bg(rgb(c.border)))
-                            .child("or")
+                            .child(t!("proton-login-or"))
                             .child(div().h(px(1.)).flex_1().bg(rgb(c.border))),
                     );
                 }

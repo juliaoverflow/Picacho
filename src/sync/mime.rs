@@ -14,7 +14,38 @@ pub fn parse_message(
     remote: &str,
     uid: u32,
 ) -> Result<Mail> {
-    parse_message_with(raw, account, id, folder, remote, uid, true)
+    parse_message_with(raw, account, id, folder, remote, uid, true, None)
+}
+
+/// `parse_message` with its text read in `charset` rather than the one
+/// its parts (and its Subject, where unlabelled) say: for a message whose
+/// sender labelled it wrongly, read again in the encoding chosen in the
+/// reader (`Backend::chosen_charset`).
+pub fn parse_message_in(
+    raw: &[u8],
+    account: &Account,
+    id: &str,
+    folder: Folder,
+    remote: &str,
+    uid: u32,
+    charset: &'static encoding_rs::Encoding,
+) -> Result<Mail> {
+    parse_message_with(raw, account, id, folder, remote, uid, true, Some(charset))
+}
+
+/// A text part's content as text: in `charset` where one was chosen,
+/// otherwise in the charset it's labelled with (mailparse's reading).
+fn text_of(
+    part: &mailparse::ParsedMail<'_>,
+    charset: Option<&'static encoding_rs::Encoding>,
+) -> Result<String, mailparse::MailParseError> {
+    match charset {
+        Some(charset) => {
+            let bytes = part.get_body_raw()?;
+            Ok(charset.decode_without_bom_handling(&bytes).0.into_owned())
+        }
+        None => part.get_body(),
+    }
 }
 
 /// `parse_message` without the parts the HTML shows (`Mail::inline`, left
@@ -28,7 +59,7 @@ pub fn parse_message_summary(
     remote: &str,
     uid: u32,
 ) -> Result<Mail> {
-    parse_message_with(raw, account, id, folder, remote, uid, false)
+    parse_message_with(raw, account, id, folder, remote, uid, false, None)
 }
 
 /// A leaf's size once decoded, without decoding it where that can be
@@ -62,6 +93,7 @@ fn parse_message_with(
     remote: &str,
     uid: u32,
     with_inline: bool,
+    charset: Option<&'static encoding_rs::Encoding>,
 ) -> Result<Mail> {
     let p = mailparse::parse_mail(raw)?;
     // Fields as they were before any downgrade on the way (RFC 6857, RFC
@@ -138,17 +170,17 @@ fn parse_message_with(
                 encoding: String::new(),
             });
         } else if part.ctype.mimetype == "text/html" && html.is_none() {
-            html = part.get_body().ok();
+            html = text_of(part, charset).ok();
         } else if part.ctype.mimetype == "text/plain" && !body.is_empty() && !alternative {
             // More text after an attachment (a mailing list's footer, a
             // forwarded note): shown after the first, as mail apps do.
-            let more = part.get_body().unwrap_or_default();
+            let more = text_of(part, charset).unwrap_or_default();
             if !more.trim().is_empty() {
                 body.push_str("\n\n");
                 body.push_str(more.trim_end());
             }
         } else if part.ctype.mimetype == "text/plain" && body.is_empty() {
-            body = part.get_body().unwrap_or_default();
+            body = text_of(part, charset).unwrap_or_default();
             // format=flowed (RFC 3676): soft line breaks joined again.
             if part
                 .ctype
@@ -172,7 +204,19 @@ fn parse_message_with(
     }
     let snippet = snippet(&body);
     let date = mailparse::dateparse(&header("Date")).unwrap_or_default();
-    let subject = header("Subject");
+    let mut subject = header("Subject");
+    // An unlabelled 8-bit Subject (not RFC 2047 words, which name their
+    // charset) is read in the chosen encoding too.
+    if let Some(charset) = charset
+        && let Some(raw_subject) = p
+            .headers
+            .get_first_header("Subject")
+            .map(|h| h.get_value_raw())
+        && !raw_subject.is_ascii()
+    {
+        let decoded = charset.decode_without_bom_handling(raw_subject).0;
+        subject = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
     // Only parts that are attachments say so: multipart/mixed alone (a
     // text part and a footer) isn't one.
     let _ = mixed;
@@ -216,6 +260,8 @@ fn parse_message_with(
         ..Mail::default()
     };
     mail.set_cc(header("Cc"));
+    // Only a sender's own copy (Sent, Drafts) still names them.
+    mail.set_bcc(header("Bcc"));
     // RFC 9228: the newest Delivered-To (the first in the header).
     mail.set_delivered_to(delivered_address(&header("Delivered-To")));
     mail.set_attachments(attachments);
@@ -1016,6 +1062,23 @@ mod tests {
         assert_eq!(m.receipt_to(), "ana@example.com, bo@example.com");
         Ok(())
     }
+    /// A sender's own copy keeps who was blind-copied, for `bcc:`.
+    #[test]
+    fn bcc_is_read_from_the_senders_copy() -> anyhow::Result<()> {
+        let a = crate::manage::model::Account::new(crate::manage::model::Provider::Imap);
+        let raw = b"From: me@example.com\r\nTo: ana@example.com\r\nBcc: Boss <boss@example.com>\r\nSubject: Hi\r\n\r\nBody";
+        let m = parse_message(
+            raw,
+            &a,
+            "x:Sent:1:1",
+            crate::manage::model::Folder::Sent,
+            "Sent",
+            1,
+        )?;
+        assert_eq!(m.bcc(), "Boss <boss@example.com>");
+        assert!(crate::manage::search::Search::parse("bcc:boss").matches(&m));
+        Ok(())
+    }
     /// RFC 2919 and RFC 2369: a list message keeps its List-Id and links.
     #[test]
     fn list_headers_are_parsed() -> anyhow::Result<()> {
@@ -1111,6 +1174,39 @@ mod tests {
         assert!(parts.insert("<a>", vec![0; half - 10]));
         assert!(parts.insert("<c>", vec![0; 10]));
         assert!(!parts.insert("<d>", vec![0; 1]));
+    }
+
+    /// A message labelled ISO-8859-1 but written in windows-1251 (Russian)
+    /// reads as mojibake; read in the chosen encoding, its text, HTML and
+    /// unlabelled Subject come out right. Attachments are left alone.
+    #[test]
+    fn a_chosen_charset_replaces_the_labelled_one() {
+        // "Привет" in windows-1251.
+        let privet: &[u8] = &[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+        let mut raw = b"Subject: ".to_vec();
+        raw.extend_from_slice(privet);
+        raw.extend_from_slice(b"\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n--a\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n");
+        raw.extend_from_slice(privet);
+        raw.extend_from_slice(b"\r\n--a\r\nContent-Type: text/html; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>");
+        raw.extend_from_slice(privet);
+        raw.extend_from_slice(b"</p>\r\n--a--\r\n");
+        let a = Account::new(Provider::Imap);
+        let labelled = parse_message(&raw, &a, "id", Folder::Inbox, "INBOX", 1).unwrap();
+        assert_ne!(labelled.body.as_deref(), Some("Привет"));
+        let chosen = parse_message_in(
+            &raw,
+            &a,
+            "id",
+            Folder::Inbox,
+            "INBOX",
+            1,
+            encoding_rs::WINDOWS_1251,
+        )
+        .unwrap();
+        assert_eq!(chosen.body.as_deref(), Some("Привет"));
+        assert_eq!(chosen.html.as_deref(), Some("<p>Привет</p>"));
+        assert_eq!(chosen.subject, "Привет");
+        assert_eq!(chosen.snippet, "Привет");
     }
 
     #[test]

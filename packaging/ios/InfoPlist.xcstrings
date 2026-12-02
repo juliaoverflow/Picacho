@@ -1,6 +1,24 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Email Message" : {
+      "comment" : "The kind of file an .eml or .msg file is, in Files (CFBundleDocumentTypes)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Email Message"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensaje de correo"
+          }
+        }
+      }
+    },
     "NFCReaderUsageDescription" : {
       "comment" : "Why Picacho asks to use NFC (security keys held to the iPhone)",
       "extractionState" : "extracted_with_value",
@@ -9,6 +27,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Picacho reads your security key when you hold it to your iPhone to sign in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho lee tu llave de seguridad cuando la acercas a tu iPhone para iniciar sesión."
           }
         }
       }
@@ -22,6 +46,12 @@
             "state" : "new",
             "value" : "Picacho uses Bluetooth to check that the phone or tablet with your passkey is nearby when you sign in with it."
           }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho usa el Bluetooth para comprobar que el teléfono o la tableta con tu llave de acceso está cerca cuando inicias sesión con ella."
+          }
         }
       }
     },
@@ -33,6 +63,30 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Picacho uses Face ID to unlock your mail when the app lock is on."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho usa Face ID para desbloquear tu correo cuando el bloqueo de la app está activado."
+          }
+        }
+      }
+    },
+    "Outlook Message" : {
+      "comment" : "The kind of file an Outlook .msg file is, in Files (UTImportedTypeDeclarations)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Outlook Message"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensaje de Outlook"
           }
         }
       }

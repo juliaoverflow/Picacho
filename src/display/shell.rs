@@ -69,8 +69,15 @@ pub(super) fn launch(store: Arc<Store>, listener: Option<instance::Listener>, cx
             .spawn(async move { crate::display::autostart::refresh(&dir) })
             .detach();
     }
-    // The tray's counts follow the widget snapshots.
+    // The tray's counts follow the widget snapshots, and so does the app
+    // icon's (the Dock's and taskbar's on the main thread).
     tray::follow(&backend.store);
+    crate::display::badge::attach(cx);
+    crate::display::badge::start(&backend.store);
+    // JMAP accounts' changes pushed through the desktop's UnifiedPush
+    // distributor (instant notifications, Settings → General).
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    crate::manage::unified_push::start(&backend, crate::display::push_activation::set);
     // Mail in Spotlight or Windows Search, when turned on (Settings → Privacy).
     crate::manage::system_search::start(backend.store.clone(), |link| {
         if let Some(request) = crate::display::launch::request(&link) {
@@ -97,6 +104,8 @@ pub(super) fn launch(store: Arc<Store>, listener: Option<instance::Listener>, cx
                     open(cx);
                 }
                 TrayCommand::Workspace(id) => switch_workspace(id, cx),
+                // macOS's and Windows' tray lives on this, the main, thread.
+                TrayCommand::Refresh => tray::apply(),
                 TrayCommand::Quit => quit(cx),
             });
         }
@@ -129,6 +138,9 @@ pub(super) fn hands_over(cx: &App) -> bool {
 
 /// Brings Picacho's window forward, opening the main window if none is.
 pub(super) fn open(cx: &mut App) {
+    // What macOS's Share menu left, should it not have opened Picacho.
+    #[cfg(target_os = "macos")]
+    crate::display::launch::push_waiting_shares();
     let windows = cx.windows();
     let main = cx.global::<Shell>().main;
     let shown = main
@@ -290,10 +302,26 @@ fn shut_down(cx: &mut App) {
         instance::release(path);
     }
     shell.tray = TrayState::Hidden;
+    // Events locked while edited are released on their servers (briefly
+    // waited for), so no one else waits for the locks' timeouts.
+    shell.backend.release_event_locks();
+    // Quitting for good: a push doesn't start Picacho again until it runs.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if !shell.hand_over {
+        crate::manage::unified_push::quitting(&shell.backend.store);
+    }
     shell.backend.store.flush();
     // The window does this itself as it quits (`MailApp::new`).
     if !window_open {
         let _ = shell.backend.store.compact_on_quit();
+    }
+    // Quitting for good: no count left in the dock. (The background
+    // process shows its own.)
+    if !shell.hand_over {
+        crate::display::badge::clear_now();
+        // Nor is it started again for a push.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        crate::display::push_activation::forget(&shell.backend.store.path);
     }
     // Last, once the cache is saved and the socket free for it to take.
     if shell.hand_over

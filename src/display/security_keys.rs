@@ -31,6 +31,15 @@ pub(super) struct SecurityKeys {
 }
 
 impl MailApp {
+    /// Whether security keys can be used here: OpenPGP cards need the
+    /// system's smart card service (PC/SC) and S/MIME tokens a PKCS#11
+    /// module, which only desktops have. Phones and tablets (and the
+    /// desktop's preview of them) neither list them in Settings nor offer
+    /// to unlock one for a message.
+    pub(super) fn security_keys_available(&self) -> bool {
+        !self.mobile.on
+    }
+
     /// Settings → Encryption's Security keys section.
     pub(super) fn security_keys_section(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
@@ -298,7 +307,7 @@ impl MailApp {
     /// The reader's offer, above a message encrypted to a locked security
     /// key: its PIN, and Unlock for each locked key.
     pub(super) fn security_key_card(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.hw.needed.as_deref() != Some(m.id.as_str()) {
+        if !self.security_keys_available() || self.hw.needed.as_deref() != Some(m.id.as_str()) {
             return None;
         }
         let c = self.colors();
@@ -371,6 +380,10 @@ impl MailApp {
         if self.hw.needed.as_ref().is_some_and(|id| *id != m.id) {
             self.hw.needed = None;
         }
+        // Nothing to offer where none can be unlocked.
+        if !self.security_keys_available() {
+            return;
+        }
         let id = m.id.clone();
         let mail = m.clone();
         self.task(
@@ -392,6 +405,11 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         self.hw.error = None;
+        // Nothing on a phone or tablet offers these; nothing there could
+        // reach a key either.
+        if !self.security_keys_available() {
+            return;
+        }
         match action {
             SecurityKeyAction::FindCards => {
                 if self.hw.busy {

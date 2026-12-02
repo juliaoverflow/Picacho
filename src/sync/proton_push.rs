@@ -15,8 +15,9 @@
 //! background process) reuses the same token and registration rather than
 //! making a new one each run.
 //!
-//! The Firebase project is the operator's, set at build time or at run time
-//! through `PICACHO_PROTON_FCM_*` (see `firebase`). Without at least its API
+//! The Firebase project is the operator's, set at build time, at run time
+//! through `PICACHO_PROTON_FCM_*` (see `firebase`), or in Settings →
+//! Configuration. Without at least its API
 //! key, app id and project id, push isn't offered.
 //!
 //! Nothing here touches the database or the UI: `manage` says which
@@ -38,22 +39,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{mpsc, watch};
 use zeroize::Zeroizing;
 
-/// A build-time setting, which the same variable at run time overrides in
-/// development builds.
+/// A value set in Settings → Developer, else the build's (which the
+/// same variable at run time overrides in development builds; see
+/// `app_config`).
 macro_rules! setting {
     ($name:literal) => {
-        // The environment overrides what was built in only in development
-        // builds (see `oauth::setting`).
-        std::env::var($name)
-            .ok()
-            .filter(|_| cfg!(debug_assertions))
-            .or_else(|| option_env!($name).map(str::to_owned))
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
+        crate::sync::app_config::get($name)
     };
 }
 
-/// The Firebase project the device registers with, from the environment:
+/// The Firebase project the device registers with, from Settings →
+/// Configuration or the environment (`app_config`):
 ///
 /// * `PICACHO_PROTON_FCM_API_KEY`: the project's web API key;
 /// * `PICACHO_PROTON_FCM_APP_ID`: the Android app's id (`1:<number>:android:<hex>`);

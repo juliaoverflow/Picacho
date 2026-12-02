@@ -1134,7 +1134,8 @@ impl Render for DesktopWidgetWindow {
                 .text_color(rgb(c.text))
                 .child(titlebar)
                 .child(controls)
-                .child(body),
+                .child(body)
+                .children(super::announce::live_regions(window, cx)),
             c,
             window,
         )

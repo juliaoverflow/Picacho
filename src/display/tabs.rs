@@ -36,6 +36,9 @@ pub(super) struct TabPlace {
     /// The query was searched for on the server.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub server: bool,
+    /// The search kept on the server (FILTERS) the tab shows, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
     /// What the server found, kept this session only.
     #[serde(skip)]
     pub server_found: Option<FoundOnServer>,
@@ -60,6 +63,7 @@ impl TabPlace {
             query: String::new(),
             selected: None,
             server: false,
+            kept: None,
             server_found: None,
             local: None,
             view: None,
@@ -102,6 +106,8 @@ enum Pending {
     Rows(Vec<Mail>),
     /// The search, asked of the server again.
     Rerun,
+    /// The search kept on the server, run again: (account, name).
+    RerunKept(String, String),
 }
 
 /// The tabs as saved.
@@ -264,7 +270,9 @@ impl MailApp {
         let server = self
             .current_server_search(query.trim())
             .filter(|_| !query.trim().is_empty());
+        let kept = self.current_kept_search();
         let server_found = server
+            .or(kept)
             .filter(|s| rows && !s.running && s.error.is_none())
             .map(|s| FoundOnServer {
                 ids: s.ids.clone(),
@@ -289,6 +297,7 @@ impl MailApp {
                 waiting: self.waiting_open,
             },
             server: server.is_some(),
+            kept: kept.and_then(|s| s.filter.clone()),
             server_found,
             local: self.local_results.as_ref().map(|r| LocalPlace {
                 back: r.back.clone(),
@@ -384,6 +393,7 @@ impl MailApp {
                 self.apply_filter(cx);
             }
             Pending::Rerun => self.search_server(cx),
+            Pending::RerunKept(account, name) => self.rerun_kept_search(account, name, cx),
         }
         cx.notify();
     }
@@ -532,7 +542,7 @@ impl MailApp {
 
     /// Puts back what a tab showed in its mailbox, just opened: its filter,
     /// its search (and the server's results for it), its open message.
-    fn restore_tab_view(&mut self, tab: TabPlace, w: &mut Window, cx: &mut Context<Self>) {
+    fn restore_tab_view(&mut self, mut tab: TabPlace, w: &mut Window, cx: &mut Context<Self>) {
         if let Some((criteria, category, lens)) = tab.view {
             self.restore_quick(criteria, w, cx);
             if self.sorting.tabs().contains(&category) {
@@ -552,12 +562,13 @@ impl MailApp {
                 // Kept this session: shown as found, once the mailbox is
                 // listed. Otherwise (after a restart) the server is asked
                 // again then, so its rows aren't replaced by the listing.
-                let pending = match tab.server_found {
+                let pending = match tab.server_found.take() {
                     Some(found) => {
                         self.server_search = Some(later::ServerSearch {
                             account: a.id,
                             mailbox: self.mailbox(),
                             query: tab.query.trim().to_owned(),
+                            filter: None,
                             running: false,
                             ids: found.ids,
                             total: found.total,
@@ -571,6 +582,32 @@ impl MailApp {
                 if !self.cache_loading {
                     self.finish_tab_restore(cx);
                 }
+            }
+        }
+        if let Some(name) = tab.kept.filter(|_| tab.query.is_empty())
+            && let Some(a) = self.server_searchable().filter(|a| a.imap())
+        {
+            self.search_open = true;
+            self.search_anim += 1;
+            let pending = match tab.server_found.take() {
+                Some(found) => {
+                    self.server_search = Some(later::ServerSearch {
+                        account: a.id,
+                        mailbox: self.mailbox(),
+                        query: String::new(),
+                        filter: Some(name),
+                        running: false,
+                        ids: found.ids,
+                        total: found.total,
+                        error: None,
+                    });
+                    Pending::Rows(found.rows)
+                }
+                None => Pending::RerunKept(a.id, name),
+            };
+            self.tabs.pending = Some((self.load_generation, pending));
+            if !self.cache_loading {
+                self.finish_tab_restore(cx);
             }
         }
         self.filter(cx);
@@ -626,7 +663,16 @@ impl MailApp {
         // Tabs of accounts and views removed since are left out.
         let mut active = saved.active;
         let mut tabs = Vec::new();
-        for (i, tab) in saved.tabs.into_iter().enumerate() {
+        for (i, mut tab) in saved.tabs.into_iter().enumerate() {
+            // A search kept on the server only by a name it could be asked
+            // for: the file is read back as written, or not.
+            if tab
+                .kept
+                .as_deref()
+                .is_some_and(|n| crate::sync::transport::filter_criteria(n).is_err())
+            {
+                tab.kept = None;
+            }
             let account = tab.place.account.as_str();
             if !account.is_empty() && self.place_exists(account, &Folder::Inbox.into()) {
                 tabs.push(tab);
@@ -729,6 +775,14 @@ impl MailApp {
                 mailbox = mailbox_and_account
             );
             return (query.to_owned(), tooltip, "search");
+        }
+        if let Some(name) = &tab.kept {
+            let tooltip = t!(
+                "tabs-search-kept-on-the-server-in",
+                name = name.clone(),
+                mailbox = mailbox_and_account
+            );
+            return (name.clone(), tooltip, "cloud");
         }
         let icon = if tab.place.subscriptions {
             "subscriptions"

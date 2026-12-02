@@ -178,6 +178,30 @@ pub fn read(path: &Path) -> Result<Vec<u8>> {
     })
 }
 
+/// The contents of the file at `path` to read from, and their size: a
+/// plain file read from disk as it is read (an upload of a large one
+/// never holds it whole), a sealed one opened as `read` opens it.
+pub fn reader(path: &Path) -> Result<(Box<dyn std::io::Read + Send>, u64)> {
+    use std::io::{Read as _, Seek as _};
+    let mut file = std::fs::File::open(path)?;
+    let mut head = [0u8; MAGIC.len()];
+    let mut got = 0;
+    while got < head.len() {
+        match file.read(&mut head[got..])? {
+            0 => break,
+            n => got += n,
+        }
+    }
+    if got == head.len() && is_sealed(&head) {
+        let plain = read(path)?;
+        let len = plain.len() as u64;
+        return Ok((Box::new(std::io::Cursor::new(plain)), len));
+    }
+    file.rewind()?;
+    let len = file.metadata()?.len();
+    Ok((Box::new(file), len))
+}
+
 /// The size of the contents of the file at `path` (a sealed file's without
 /// what sealing adds), reading only its start.
 pub fn len(path: &Path) -> std::io::Result<u64> {

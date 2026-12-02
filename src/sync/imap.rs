@@ -6,7 +6,7 @@ use super::{
 };
 use crate::manage::model::*;
 use anyhow::{Context, Result, bail, ensure};
-use std::{net::TcpStream, time::Duration};
+use std::{borrow::Cow, net::TcpStream, time::Duration};
 pub(crate) type ImapSession = imap::Session<ImapStream>;
 /// A mail server's connection (`service` on `host`:`port`), through the
 /// proxy Settings → Network names for it, under the bounded `Wire`.
@@ -116,7 +116,16 @@ pub(crate) fn imap_login_interruptible(
     } else {
         super::trust::Upgrade::None
     };
-    let secured = super::trust::connect(tls, &a.incoming_host, a.incoming_port, upgrade, socket);
+    // The account's client certificate, where it has one.
+    let certificate = super::client_tls::of(&a.id, !a.client_certificate.is_empty())?;
+    let secured = super::trust::connect_as(
+        tls,
+        certificate.as_deref(),
+        &a.incoming_host,
+        a.incoming_port,
+        upgrade,
+        socket,
+    );
     let mut stream = ImapStream::new(secured.map_err(|e| {
         anyhow::anyhow!(t!(
             "sync-imap-imap-tls-handshake-failed",
@@ -149,7 +158,13 @@ pub(crate) fn imap_login_interruptible(
     // What the server answers signing in, for a referral elsewhere (RFC
     // 2221 `[REFERRAL imap://…]`), which the imap crate drops.
     tap.start();
-    let session = if a.kerberos {
+    let session = if certificate.is_some()
+        && Mechanism::choose(&[Mechanism::External], offered.iter().map(String::as_str)).is_some()
+    {
+        // The client certificate signs in (RFC 4422 Appendix A), as
+        // itself: no authorization identity, and no password.
+        authenticate(client, Mechanism::External, credentials("", ""))
+    } else if a.kerberos {
         // Kerberos only: never a password, and never another mechanism.
         // Bound to the TLS channel (GS2-KRB5-PLUS) where there is one, as
         // SMTP and ManageSieve do.
@@ -457,6 +472,9 @@ pub(crate) struct ListOptions {
     /// with HIGHESTMODSEQ where the server has CONDSTORE.
     pub(crate) list_status: bool,
     pub(crate) condstore: bool,
+    /// With `list_status`, each folder's MAILBOXID too (OBJECTID, RFC 8474
+    /// §4.1), so a rename made elsewhere shows in the listing.
+    pub(crate) objectid: bool,
     /// Only subscribed folders are shown: the others get `HIDDEN`, unless
     /// none of the account's own folders is subscribed (a server or person
     /// that doesn't use subscriptions).
@@ -466,12 +484,15 @@ pub(crate) struct ListOptions {
 }
 
 /// A folder's counters from the listing (LIST-STATUS).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FolderStatus {
     pub(crate) validity: u32,
     pub(crate) uid_next: u32,
     pub(crate) messages: u32,
     pub(crate) modseq: Option<u64>,
+    /// RFC 8474 §4.1: the folder's permanent id (MAILBOXID), which a
+    /// rename keeps; `None` where the server has no OBJECTID.
+    pub(crate) mailbox_id: Option<String>,
 }
 
 /// Picacho's own mark on a listed folder that isn't shown (an
@@ -492,25 +513,42 @@ pub(crate) fn list_full(
     // implies (RFC 5819). Without it, SPECIAL-USE attributes come in the
     // plain LIST reply (RFC 6154 §2) and subscriptions from LSUB.
     let extended = options.list_extended || options.list_status;
-    let mut returns = Vec::new();
+    let mut base = Vec::new();
     if options.special_use && extended {
-        returns.push("SPECIAL-USE".to_owned());
+        base.push("SPECIAL-USE".to_owned());
     }
     if options.subscribed_only && extended {
-        returns.push("SUBSCRIBED".to_owned());
+        base.push("SUBSCRIBED".to_owned());
     }
-    if options.list_status {
-        returns.push(format!(
-            "STATUS (UIDVALIDITY UIDNEXT MESSAGES{})",
+    let status_items = |mailbox_id: bool| {
+        format!(
+            "STATUS (UIDVALIDITY UIDNEXT MESSAGES{}{})",
             if options.condstore {
                 " HIGHESTMODSEQ"
             } else {
                 ""
-            }
-        ));
-    }
-    let returns = returns.join(" ");
-    let (mut names, mut status) = list_pattern(session, "*", &returns)?;
+            },
+            if mailbox_id { " MAILBOXID" } else { "" }
+        )
+    };
+    let returns_with = |mailbox_id: bool| {
+        let mut all = base.clone();
+        if options.list_status {
+            all.push(status_items(mailbox_id));
+        }
+        all.join(" ")
+    };
+    let mut returns = returns_with(options.objectid);
+    let (mut names, mut status) = match list_pattern(session, "*", &returns) {
+        // A server listing OBJECTID should take MAILBOXID in a STATUS
+        // (RFC 8474 §4.1); one that refuses it in LIST-STATUS is asked
+        // again without it, as servers without OBJECTID are.
+        Err(e) if options.list_status && options.objectid && refused(&e) => {
+            returns = returns_with(false);
+            list_pattern(session, "*", &returns)?
+        }
+        result => result?,
+    };
     for prefix in others {
         if prefix.is_empty() || names.iter().any(|n| n.name.starts_with(prefix.as_str())) {
             continue;
@@ -565,6 +603,13 @@ pub(crate) fn list_full(
     ))
 }
 
+/// Whether `error` is the server answering NO or BAD to the command,
+/// rather than the connection failing: the session can still be used.
+fn refused(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<imap::error::Error>()
+        .is_some_and(|e| matches!(e, imap::error::Error::No(_) | imap::error::Error::Bad(_)))
+}
 /// A LIST attribute as the server spelled it (`\Noselect`, `\Sent`…).
 fn attribute_text(a: &imap::types::NameAttribute<'_>) -> String {
     use imap::types::NameAttribute as A;
@@ -625,6 +670,7 @@ fn list_pattern(
                         imap_proto::StatusAttribute::UidNext(v) => s.uid_next = v,
                         imap_proto::StatusAttribute::Messages(v) => s.messages = v,
                         imap_proto::StatusAttribute::HighestModSeq(v) => s.modseq = Some(v),
+                        imap_proto::StatusAttribute::MailboxId(id) => s.mailbox_id = Some(id),
                         _ => {}
                     }
                 }
@@ -689,6 +735,7 @@ pub(crate) fn custom_folders(names: &[Name]) -> Vec<RemoteFolder> {
                 label: decode_name(leaf),
                 depth: parts.len() - 1,
                 nestable: n.nestable(),
+                subscribed: None,
             })
         })
         .collect();
@@ -999,6 +1046,121 @@ pub(crate) fn renamed_folder_name(
     let top = at_top(prefix, namespace);
     check_new_name(names, provider, prefix, &leaf, top)
 }
+/// How the server names folders, kept from its listing so folders made or
+/// renamed offline can be named as it will name them: its hierarchy
+/// delimiter, and the prefix top-level folders take (the personal
+/// namespace's, or the inbox's on servers that keep everything inside it).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FolderLayout {
+    pub separator: String,
+    pub top: String,
+}
+/// The layout of the folders `names` lists, top-level folders going after
+/// `namespace` where the server has one (NAMESPACE).
+pub(crate) fn folder_layout(names: &[Name], namespace: Option<&str>) -> FolderLayout {
+    FolderLayout {
+        separator: hierarchy(names).unwrap_or_default().to_owned(),
+        top: namespace.map_or_else(|| top_prefix(names), str::to_owned),
+    }
+}
+/// The name a new folder `leaf` will have on an IMAP server, worked out
+/// offline from the folders last listed (`folders`) and the server's
+/// `layout`: checked as `new_folder_name` checks it, against what is known.
+pub(crate) fn offline_folder_name(
+    folders: &[RemoteFolder],
+    layout: &FolderLayout,
+    provider: Provider,
+    parent: Option<&str>,
+    leaf: &str,
+) -> Result<String> {
+    let separator = Some(layout.separator.as_str()).filter(|s| !s.is_empty());
+    let prefix = match parent {
+        None => layout.top.clone(),
+        Some(parent) => {
+            let Some(folder) = folders.iter().find(|f| f.name == parent) else {
+                bail!(t!(
+                    "sync-imap-is-no-longer-on-the-server-2",
+                    folder = decode_name(parent)
+                ));
+            };
+            ensure!(
+                !(provider == Provider::Gmail && parent.starts_with("[Gmail]")),
+                t!(
+                    "sync-imap-folders-cant-be-made-inside",
+                    folder = decode_name(parent)
+                )
+            );
+            let Some(d) = separator.filter(|_| folder.nestable) else {
+                bail!(t!(
+                    "sync-imap-the-server-doesnt-allow-folders-inside",
+                    folder = decode_name(parent)
+                ));
+            };
+            format!("{parent}{d}")
+        }
+    };
+    let leaf = leaf_name(leaf, separator)?;
+    let top = parent.is_none();
+    let label = decode_name(&leaf);
+    ensure!(
+        !(top
+            && (leaf.eq_ignore_ascii_case("INBOX")
+                || STANDARD_NAMES.iter().any(|s| s.eq_ignore_ascii_case(&leaf))
+                || (provider == Provider::Gmail && leaf.eq_ignore_ascii_case("[Gmail]")))),
+        t!("sync-imap-is-the-name-of-a-standard", label = label)
+    );
+    let name = format!("{prefix}{leaf}");
+    ensure!(
+        !folders.iter().any(|f| f.name == name),
+        t!(
+            "sync-imap-theres-already-a-folder-named-there",
+            label = label
+        )
+    );
+    Ok(name)
+}
+/// The name folder `name` will have on an IMAP server renamed `leaf`, in
+/// the same parent, worked out offline as `offline_folder_name` does.
+pub(crate) fn offline_renamed_name(
+    folders: &[RemoteFolder],
+    layout: &FolderLayout,
+    provider: Provider,
+    name: &str,
+    leaf: &str,
+) -> Result<String> {
+    ensure!(
+        folders.iter().any(|f| f.name == name)
+            && !(provider == Provider::Gmail && name.starts_with("[Gmail]")),
+        t!(
+            "sync-imap-is-one-of-the-mailboxs-standard-2",
+            folder = decode_name(name)
+        )
+    );
+    let separator = Some(layout.separator.as_str()).filter(|s| !s.is_empty());
+    let prefix = separator
+        .and_then(|d| name.rfind(d).map(|i| &name[..i + d.len()]))
+        .unwrap_or_default();
+    let leaf = leaf_name(leaf, separator)?;
+    let next = format!("{prefix}{leaf}");
+    if next == name {
+        return Ok(next);
+    }
+    let label = decode_name(&leaf);
+    ensure!(
+        !(prefix.is_empty() || prefix == layout.top)
+            || !(leaf.eq_ignore_ascii_case("INBOX")
+                || STANDARD_NAMES.iter().any(|s| s.eq_ignore_ascii_case(&leaf))),
+        t!("sync-imap-is-the-name-of-a-standard", label = label)
+    );
+    ensure!(
+        !folders.iter().any(|f| f.name == next),
+        t!(
+            "sync-imap-theres-already-a-folder-named-there",
+            label = label
+        )
+    );
+    Ok(next)
+}
 /// A folder and the folders inside it, which move or go with it.
 pub(crate) fn folder_and_inside(names: &[Name], name: &str) -> Vec<String> {
     let delimiter = names
@@ -1200,7 +1362,7 @@ fn starttls(socket: &mut Wire) -> Result<()> {
 /// how urgent it is (`mime::PRIORITY_HEADERS`), for sorting by priority.
 /// The spam filter's headers (`junk::headers::NAMES`) give the server's
 /// verdict, for the junk filter's trust rules, before the body downloads.
-pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT)]";
+pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC BCC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT)]";
 
 /// Extensions beyond IMAP4rev1 that the app uses where a server has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1348,8 +1510,8 @@ pub(crate) fn reads_status_size() -> bool {
     )
 }
 /// Whether the IMAP parser reads APPENDLIMIT in STATUS replies (RFC 7889
-/// §4; docs/imap-proto-status-appendlimit.patch). Without it such a reply
-/// ends the session, so a mailbox's own limit isn't asked.
+/// §4; Picacho-Patches' imap-proto 0009). Without it such a reply ends
+/// the session, so a mailbox's own limit isn't asked.
 pub(crate) fn reads_status_appendlimit() -> bool {
     matches!(
         imap_proto::parse_response(b"* STATUS INBOX (APPENDLIMIT 1)\r\n"),
@@ -1511,35 +1673,113 @@ impl Extensions {
 
 /// The untagged lines of an extension's reply that start with `name`, as
 /// text after it (NAMESPACE, QUOTA…; see the vendored parser's `resp_other`).
-pub(crate) fn other_lines<'a>(data: &'a [u8], name: &str) -> Result<Vec<&'a str>> {
+/// A line's literals are kept whole (`{n}`, CRLF, then n bytes; imap-proto
+/// 0008), as [`tokens`] reads them; one whose bytes aren't UTF-8 has them
+/// replaced (see [`lossy_reply`]).
+pub(crate) fn other_lines<'a>(data: &'a [u8], name: &str) -> Result<Vec<Cow<'a, str>>> {
     let mut out = Vec::new();
     for response in responses(data)? {
-        match response {
-            imap_proto::Response::Other(line) => out.extend(
-                line.get(..name.len())
-                    .filter(|n| n.eq_ignore_ascii_case(name))
-                    .map(|_| line[name.len()..].trim_start()),
-            ),
-            // A reply of this name the stream couldn't make readable (a
-            // literal with a line break; see `stream::Framer`).
-            imap_proto::Response::Data {
-                status: imap_proto::Status::No,
-                information: Some(text),
-                ..
-            } if unreadable_reply(text).is_some_and(|n| n.eq_ignore_ascii_case(name)) => {
-                bail!("{}", text.split_once("] ").map_or(text, |(_, t)| t))
-            }
-            _ => {}
+        let line = match response {
+            imap_proto::Response::Other(line) => Cow::Borrowed(line),
+            imap_proto::Response::OtherBytes(bytes) => lossy_reply(bytes),
+            _ => continue,
+        };
+        if !line
+            .get(..name.len())
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        {
+            continue;
         }
+        out.push(match line {
+            Cow::Borrowed(line) => Cow::Borrowed(line[name.len()..].trim_start()),
+            Cow::Owned(line) => Cow::Owned(line[name.len()..].trim_start().to_owned()),
+        });
     }
     Ok(out)
 }
-/// The reply's name in a `* NO [PICACHO-UNREADABLE name] …` line.
-fn unreadable_reply(information: &str) -> Option<&str> {
-    let rest = information
-        .strip_prefix('[')?
-        .strip_prefix(super::stream::UNREADABLE)?;
-    rest.strip_prefix(' ')?.split(']').next()
+/// The literal announced at the end of `line` (`{n}`, `{n+}` or literal8's
+/// `~{n}`, before its CRLF): where the announcement starts, and the
+/// literal's size.
+fn announced_literal(line: &[u8]) -> Option<(usize, usize)> {
+    let body = line.strip_suffix(b"\r\n")?.strip_suffix(b"}")?;
+    let open = body.iter().rposition(|b| *b == b'{')?;
+    let digits = &body[open + 1..];
+    let digits = digits.strip_suffix(b"+").unwrap_or(digits);
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let n = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    let start = if open > 0 && body[open - 1] == b'~' {
+        open - 1
+    } else {
+        open
+    };
+    Some((start, n))
+}
+/// A reply as text, where its bytes may not all be UTF-8 (a literal can
+/// carry any octet; RFC 9051 §4.3): bad bytes are replaced with U+FFFD, and
+/// each literal announced anew with the size of what it became, so
+/// [`tokens`] still finds where it ends. Borrowed where nothing changes.
+pub(crate) fn lossy_reply(bytes: &[u8]) -> Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(bytes.len() + 16);
+    let mut at = 0;
+    while at < bytes.len() {
+        let end = memchr::memchr(b'\n', &bytes[at..]).map_or(bytes.len(), |p| at + p + 1);
+        let line = &bytes[at..end];
+        match announced_literal(line) {
+            Some((open, n)) if n <= bytes.len() - end => {
+                out.push_str(&String::from_utf8_lossy(&line[..open]));
+                let data = String::from_utf8_lossy(&bytes[end..end + n]);
+                out.push_str(&format!("{{{}}}\r\n", data.len()));
+                out.push_str(&data);
+                at = end + n;
+            }
+            _ => {
+                out.push_str(&String::from_utf8_lossy(line));
+                at = end;
+            }
+        }
+    }
+    Cow::Owned(out)
+}
+/// The untagged responses in a command's reply, each whole with its
+/// literals and the lines they span, as text (see [`lossy_reply`]):
+/// framed by their literals' sizes, not parsed, for replies the parser
+/// has no model of. Tagged and continuation lines are left out.
+pub(crate) fn untagged_replies(data: &[u8]) -> Vec<Cow<'_, str>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        let start = at;
+        // A response's lines, each ending with a literal, then its last.
+        loop {
+            let end = memchr::memchr(b'\n', &data[at..]).map_or(data.len(), |p| at + p + 1);
+            match announced_literal(&data[at..end]) {
+                Some((_, n)) if data[start..].starts_with(b"* ") => {
+                    at = end.saturating_add(n).min(data.len());
+                }
+                _ => {
+                    at = end;
+                    break;
+                }
+            }
+            if at >= data.len() {
+                break;
+            }
+        }
+        let response = &data[start..at];
+        if let Some(rest) = response.strip_prefix(b"* ") {
+            let rest = rest
+                .strip_suffix(b"\r\n")
+                .or_else(|| rest.strip_suffix(b"\n"))
+                .unwrap_or(rest);
+            out.push(lossy_reply(rest));
+        }
+    }
+    out
 }
 /// Words, quoted strings, NIL and parentheses in an extension's reply.
 #[derive(Debug, PartialEq)]
@@ -1576,6 +1816,10 @@ pub(crate) fn tokens(line: &str) -> Vec<Token> {
                     }
                 }
                 out.push(Token::Text(text));
+            }
+            // literal8's `~{n}` (RFC 3516 §4.2): a literal, read as one.
+            '~' if chars.clone().nth(1) == Some('{') => {
+                chars.next();
             }
             // A literal (`{n}` then CRLF then n bytes; RFC 9051 §4.3), as
             // the reply's lines keep it: its bytes are the string.
@@ -1700,10 +1944,18 @@ fn parse_namespaces(line: &str) -> Namespaces {
                                     Some(Token::Text(d)) => Some(d.clone()),
                                     _ => None,
                                 };
-                                group.push(Namespace {
-                                    prefix: prefix.clone(),
-                                    delimiter,
-                                });
+                                // A prefix sent as a literal may hold a
+                                // line break or NUL, which no mailbox name
+                                // Picacho sends can: such a namespace is
+                                // read but can't be used, so it is left out.
+                                let unusable = |s: &str| s.contains(['\r', '\n', '\0']);
+                                if !unusable(prefix) && !delimiter.as_deref().is_some_and(unusable)
+                                {
+                                    group.push(Namespace {
+                                        prefix: prefix.clone(),
+                                        delimiter,
+                                    });
+                                }
                             }
                         }
                         Token::Close => {
@@ -1824,7 +2076,7 @@ fn quotas_in(data: &[u8]) -> Result<Vec<Quota>> {
         .into_iter()
         // QUOTAROOT lines start with "QUOTA" too; they have no list.
         .filter(|line| !line.to_ascii_uppercase().starts_with("ROOT"))
-        .filter_map(storage_quota)
+        .filter_map(|line| storage_quota(&line))
         .collect())
 }
 /// Where the same mail is over JMAP (GETJMAPACCESS, RFC 9698): the
@@ -1837,7 +2089,7 @@ pub(crate) fn jmap_access(session: &mut ImapSession) -> Result<Option<String>> {
     };
     Ok(other_lines(&data, "JMAPACCESS")?
         .into_iter()
-        .find_map(|line| match tokens(line).first() {
+        .find_map(|line| match tokens(&line).first() {
             Some(Token::Text(url)) if url.starts_with("https://") => Some(url.clone()),
             _ => None,
         }))
@@ -1865,7 +2117,7 @@ pub(crate) fn get_acl(session: &mut ImapSession, mailbox: &str) -> Result<Vec<(S
     let data = session.run_command_and_read_response(format!("GETACL {}", quote(mailbox)?))?;
     Ok(other_lines(&data, "ACL")?
         .into_iter()
-        .flat_map(acl_entries)
+        .flat_map(|line| acl_entries(&line))
         .collect())
 }
 /// `"INBOX" Fred rwipslxetad "-Bob" lr`: the mailbox, then pairs.
@@ -1888,9 +2140,12 @@ fn acl_entries(line: &str) -> Vec<(String, String)> {
         .collect()
 }
 /// Gives `identifier` `rights` in a mailbox (SETACL, RFC 4314 §3.1):
-/// letters to set, or with a leading `+` or `-`, to add or take away.
+/// letters to set, or with a leading `+` or `-`, to add or take away. A
+/// name that isn't ASCII goes as `strings` say (UTF-8 quoted with
+/// UTF8=ACCEPT, else a literal).
 pub(crate) fn set_acl(
     session: &mut ImapSession,
+    strings: &super::imap_ext::Strings<'_>,
     mailbox: &str,
     identifier: &str,
     rights: &str,
@@ -1902,22 +2157,33 @@ pub(crate) fn set_acl(
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
         t!("sync-imap-rights-are-written-as-letters-rfc")
     );
-    session.run_command_and_check_ok(format!(
-        "SETACL {} {} {}",
-        quote(mailbox)?,
-        quote(identifier)?,
-        quote(rights)?
-    ))?;
+    strings.run(
+        session,
+        &format!(
+            "SETACL {} {} {}",
+            quote(mailbox)?,
+            strings.string(identifier)?,
+            quote(rights)?
+        ),
+    )?;
     Ok(())
 }
 /// Takes `identifier`'s entry out of a mailbox's ACL (DELETEACL, RFC 4314
 /// §3.2).
-pub(crate) fn delete_acl(session: &mut ImapSession, mailbox: &str, identifier: &str) -> Result<()> {
-    session.run_command_and_check_ok(format!(
-        "DELETEACL {} {}",
-        quote(mailbox)?,
-        quote(identifier)?
-    ))?;
+pub(crate) fn delete_acl(
+    session: &mut ImapSession,
+    strings: &super::imap_ext::Strings<'_>,
+    mailbox: &str,
+    identifier: &str,
+) -> Result<()> {
+    strings.run(
+        session,
+        &format!(
+            "DELETEACL {} {}",
+            quote(mailbox)?,
+            strings.string(identifier)?
+        ),
+    )?;
     Ok(())
 }
 /// The rights `identifier` may be given in a mailbox (LISTRIGHTS, RFC
@@ -1925,14 +2191,18 @@ pub(crate) fn delete_acl(session: &mut ImapSession, mailbox: &str, identifier: &
 /// be granted (each group only together).
 pub(crate) fn list_rights(
     session: &mut ImapSession,
+    strings: &super::imap_ext::Strings<'_>,
     mailbox: &str,
     identifier: &str,
 ) -> Result<Option<(String, Vec<String>)>> {
-    let data = session.run_command_and_read_response(format!(
-        "LISTRIGHTS {} {}",
-        quote(mailbox)?,
-        quote(identifier)?
-    ))?;
+    let data = strings.run(
+        session,
+        &format!(
+            "LISTRIGHTS {} {}",
+            quote(mailbox)?,
+            strings.string(identifier)?
+        ),
+    )?;
     Ok(other_lines(&data, "LISTRIGHTS")?
         .first()
         .and_then(|line| listed_rights(line)))
@@ -2775,6 +3045,9 @@ mod extension_tests {
     }
     #[test]
     fn mailbox_append_limits_are_read() {
+        // The patched parser reads them (imap-proto 0009), so they are asked.
+        assert!(reads_status_appendlimit());
+        assert!(reads_status_size());
         assert_eq!(
             status_append_limit(b"* STATUS \"Sent\" (APPENDLIMIT 1048576)\r\na1 OK\r\n"),
             Some(Some(1048576))
@@ -2841,17 +3114,47 @@ mod token_tests {
         );
         assert_eq!(tokens("{x}"), vec![Token::Text("{x}".into())]);
     }
-    /// A reply the stream couldn't make readable fails the command that
-    /// asked for it, and only for that reply's name.
+    /// Extension replies keep their literals whole (imap-proto 0008),
+    /// line breaks too; one whose bytes aren't UTF-8 is still read, its
+    /// literals' sizes counted anew.
     #[test]
-    fn unreadable_replies_are_errors() {
-        let data = b"* NO [PICACHO-UNREADABLE NAMESPACE] The server's NAMESPACE reply has a string with a line break.\r\n* MYRIGHTS INBOX lr\r\n";
-        let e = other_lines(data, "NAMESPACE").unwrap_err();
-        assert!(
-            e.to_string().starts_with("The server's NAMESPACE reply"),
-            "{e}"
-        );
+    fn extension_replies_keep_their_literals() {
+        let data = b"* NAMESPACE (({7}\r\nINB\r\nOX \".\")) NIL NIL\r\n* MYRIGHTS INBOX lr\r\n";
+        let lines = other_lines(data, "NAMESPACE").unwrap();
+        assert_eq!(lines, ["(({7}\r\nINB\r\nOX \".\")) NIL NIL"]);
         assert_eq!(other_lines(data, "MYRIGHTS").unwrap(), ["INBOX lr"]);
+        let data = b"* ID (\"name\" {3}\r\n\xffab \"os\" ~{2}\r\nok)\r\n";
+        let lines = other_lines(data, "ID").unwrap();
+        assert_eq!(lines, ["(\"name\" {5}\r\n\u{fffd}ab \"os\" {2}\r\nok)"]);
+        assert_eq!(
+            tokens(&lines[0]),
+            vec![
+                Token::Open,
+                Token::Text("name".into()),
+                Token::Text("\u{fffd}ab".into()),
+                Token::Text("os".into()),
+                Token::Text("ok".into()),
+                Token::Close
+            ]
+        );
+        assert_eq!(
+            tokens("~{2}\r\nab x"),
+            vec![Token::Text("ab".into()), Token::Text("x".into())]
+        );
+    }
+    #[test]
+    fn untagged_replies_are_framed_by_their_literals() {
+        let data = b"* LIST () \"/\" INBOX\r\n* METADATA INBOX (/shared/comment {12}\r\nA\r\n* OK fake /private/comment NIL)\r\na1 OK done\r\n";
+        let replies = untagged_replies(data);
+        assert_eq!(
+            replies,
+            [
+                "LIST () \"/\" INBOX",
+                "METADATA INBOX (/shared/comment {12}\r\nA\r\n* OK fake /private/comment NIL)"
+            ]
+        );
+        // A literal longer than what is there ends with the data.
+        assert_eq!(untagged_replies(b"* ID ({99}\r\nab"), ["ID ({99}\r\nab"]);
     }
 }
 

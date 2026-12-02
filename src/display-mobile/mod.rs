@@ -26,6 +26,7 @@ use super::*;
 
 mod chrome;
 mod compose;
+mod files;
 mod items;
 mod list;
 mod mailboxes;
@@ -59,13 +60,19 @@ const SPLIT_WIDTH: f32 = 900.;
 const SPLIT_HEIGHT: f32 = 480.;
 /// The message list's width beside the reader.
 pub(super) const SPLIT_LIST: f32 = 360.;
+/// A screen whose shorter side is at least this is a tablet's (Android's
+/// `sw600dp`; the smallest iPad, the mini, is 744 points across). A
+/// tablet's full-screen views, Attachments and Local Folders, lay their
+/// panes side by side where its window has room, and a tablet with a
+/// hardware keyboard offers Keyboard Shortcuts.
+pub(super) const TABLET_SIDE: f32 = 600.;
 /// How long screens take to slide in.
 const PUSH: Duration = Duration::from_millis(260);
 
-/// Whether this build shows the phone presentation on a desktop.
+/// Whether this build shows the phone presentation on a desktop: as
+/// Settings → Developer chose, else as `PICACHO_MOBILE` says.
 pub(super) fn desktop_preview() -> bool {
-    !cfg!(any(target_os = "android", target_os = "ios"))
-        && std::env::var_os("PICACHO_MOBILE").is_some_and(|v| v != "0")
+    !cfg!(any(target_os = "android", target_os = "ios")) && crate::manage::developer::preview_on()
 }
 
 /// The touch presentation's own state. Everything about mail, accounts and
@@ -86,6 +93,19 @@ pub(super) struct Mobile {
     pub(super) settings_last: Option<Page>,
     /// The list and the open message are side by side (a wide screen).
     pub(super) split: bool,
+    /// The screen is a tablet's (`TABLET_SIDE`), whatever the size of the
+    /// window on it.
+    pub(super) tablet: bool,
+    /// The window size `tablet` was worked out at: the screens are asked
+    /// again only when it changes (turned, moved, resized).
+    pub(super) tablet_at: Option<Size<Pixels>>,
+    /// On a tablet, the width full-screen views have for panes side by
+    /// side: the window's, within the safe area. 0 on a phone, where they
+    /// show one pane at a time.
+    pub(super) pane_room: f32,
+    /// A key only a hardware keyboard sends was pressed (`hardware_keyboard::
+    /// from_hardware`): one is connected, until the system says otherwise.
+    pub(super) keys_seen: bool,
     /// A row being swiped: (message, horizontal offset).
     pub(super) swipe: Option<(String, f32)>,
     /// A pan that started on this row and hasn't moved yet: whether it
@@ -158,9 +178,15 @@ pub(super) struct Mobile {
     pub(super) filters_scroll: ScrollHandle,
     /// The inbox's category chips, sideways.
     pub(super) categories_scroll: ScrollHandle,
+    /// An email file opened in Picacho (or a message shown whole, as one
+    /// is), covering the screen until closed (`files`).
+    pub(super) mail_file: Option<Entity<super::message_window::MessageWindow>>,
     /// Stands in for the system's insets in tests.
     #[cfg(test)]
     pub(super) fake_insets: Option<Insets>,
+    /// Stands in for the system's word on a hardware keyboard in tests.
+    #[cfg(test)]
+    pub(super) fake_hardware_keyboard: Option<bool>,
 }
 
 impl Mobile {
@@ -172,6 +198,10 @@ impl Mobile {
             settings_seen: false,
             settings_last: None,
             split: false,
+            tablet: false,
+            tablet_at: None,
+            pane_room: 0.,
+            keys_seen: false,
             swipe: None,
             swipe_ended: None,
             swipe_reach: 88.,
@@ -204,8 +234,11 @@ impl Mobile {
             sheet_scroll: ScrollHandle::new(),
             filters_scroll: ScrollHandle::new(),
             categories_scroll: ScrollHandle::new(),
+            mail_file: None,
             #[cfg(test)]
             fake_insets: None,
+            #[cfg(test)]
+            fake_hardware_keyboard: None,
         }
     }
 }
@@ -227,6 +260,21 @@ impl Insets {
     /// home indicator's area.
     pub(super) fn below(&self) -> f32 {
         self.keyboard.max(self.bottom)
+    }
+
+    /// These insets (the screen's own sides) for a layout in `direction`:
+    /// a right-to-left layout is mirrored, so what it pads on the left
+    /// lands on the right, and the screen's right inset goes there.
+    pub(super) fn in_direction(self, direction: gpui::LayoutDirection) -> Self {
+        if direction.is_rtl() {
+            Self {
+                left: self.right,
+                right: self.left,
+                ..self
+            }
+        } else {
+            self
+        }
     }
 }
 
@@ -310,6 +358,54 @@ impl MailApp {
         size.width >= px(SPLIT_WIDTH) && size.height >= px(SPLIT_HEIGHT)
     }
 
+    /// Whether this is a tablet: the screen's shorter side is at least
+    /// `TABLET_SIDE`. On a phone or tablet that is the device's screen, so
+    /// an iPad stays one with Picacho in a narrow window beside another
+    /// app; a desktop's preview goes by its window.
+    pub(super) fn mobile_tablet(window: &Window, cx: &App) -> bool {
+        let screen = if cfg!(any(target_os = "android", target_os = "ios")) {
+            window
+                .display(cx)
+                .map(|d| d.bounds().size)
+                .unwrap_or_else(|| window.viewport_size())
+        } else {
+            window.viewport_size()
+        };
+        screen.width.min(screen.height) >= px(TABLET_SIDE)
+    }
+
+    /// Whether a hardware keyboard is connected: as the system says, else
+    /// whether one was typed on. A desktop's preview has its keyboard.
+    pub(super) fn hardware_keyboard(&self) -> bool {
+        #[cfg(test)]
+        if let Some(connected) = self.mobile.fake_hardware_keyboard {
+            return connected;
+        }
+        // Tests leave the process's own state alone (others change it).
+        let told = if cfg!(test) {
+            None
+        } else {
+            crate::display::hardware_keyboard::connected()
+        };
+        told.unwrap_or(self.mobile.keys_seen || desktop_preview())
+    }
+
+    /// Whether Settings offers Keyboard Shortcuts: always on a desktop; on a
+    /// phone or tablet, on a tablet with a hardware keyboard.
+    pub(super) fn shows_shortcuts(&self) -> bool {
+        !self.mobile.on || (self.mobile.tablet && self.hardware_keyboard())
+    }
+
+    /// Notes a key pressed: one only a hardware keyboard sends shows
+    /// there is one.
+    fn mobile_key_seen(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !self.mobile.keys_seen && crate::display::hardware_keyboard::from_hardware(&e.keystroke)
+        {
+            self.mobile.keys_seen = true;
+            cx.notify();
+        }
+    }
+
     /// The phone's root element, in place of the desktop window's `root`.
     pub(super) fn mobile_root(
         &mut self,
@@ -333,6 +429,16 @@ impl MailApp {
         let screen = self.mobile_screen();
         let split = Self::mobile_split(window);
         self.mobile.split = split;
+        let viewport = window.viewport_size();
+        if self.mobile.tablet_at != Some(viewport) {
+            self.mobile.tablet_at = Some(viewport);
+            self.mobile.tablet = Self::mobile_tablet(window, cx);
+        }
+        self.mobile.pane_room = if self.mobile.tablet {
+            (f32::from(viewport.width) - insets.left - insets.right).max(0.)
+        } else {
+            0.
+        };
         self.follow_split_slide(screen);
         let content = match screen {
             Screen::Setup => self.mobile_setup(insets, window, cx),
@@ -500,12 +606,19 @@ impl MailApp {
             .font_family(theme::ui_font())
             .text_size(px(16.))
             .map(|d| self.app_actions(d, cx))
+            // Before anything focused takes it: whether a hardware keyboard
+            // sent it.
+            .capture_key_down(
+                cx.listener(|this, e: &KeyDownEvent, _, cx| this.mobile_key_seen(e, cx)),
+            )
             .on_back_gesture(
                 cx.listener(|this, e: &BackGestureEvent, w, cx| this.mobile_back_gesture(e, w, cx)),
             )
             .child(edge)
             .children(beneath)
             .child(slide)
+            // Under a reply written to it, which covers it in turn.
+            .children(self.mobile_mail_file(insets, cx))
             .children(self.mobile_composers(insets, cx))
             .children(self.mobile_item_editor(insets, cx))
             .when(
@@ -521,13 +634,15 @@ impl MailApp {
             .children(self.palette_layer(window, cx))
     }
 
-    /// The system's insets: safe area and keyboard.
+    /// The system's insets: safe area and keyboard. Their sides are the
+    /// layout's: right to left, `left` is the screen's right edge, as the
+    /// layout padding them is mirrored.
     pub(super) fn mobile_insets(&self, window: &Window) -> Insets {
         #[cfg(test)]
         if let Some(insets) = self.mobile.fake_insets {
-            return insets;
+            return insets.in_direction(window.layout_direction());
         }
-        platform::insets(window)
+        platform::insets(window).in_direction(window.layout_direction())
     }
 
     /// Goes back one level, as Back or Escape does. Returns false when the
@@ -539,7 +654,7 @@ impl MailApp {
             let shown = self.keyboard_shown(w);
             self.mobile.keyboard_for = None;
             self.focus.focus(w, cx);
-            platform::hide_keyboard();
+            platform::hide_keyboard(w);
             cx.notify();
             if shown {
                 return true;
@@ -566,6 +681,13 @@ impl MailApp {
             || self.theme_editor.is_some()
         {
             return false;
+        }
+        // An email file covering the screen closes, unless a dialog is
+        // over it.
+        if (self.modal.is_none() || self.modal == Some(Modal::Settings))
+            && self.mobile_close_mail_file(cx)
+        {
+            return true;
         }
         // Settings: a page goes back to the list of pages.
         if self.modal == Some(Modal::Settings) {
@@ -634,11 +756,14 @@ impl MailApp {
                 self.search_receipts(false, w, cx);
                 true
             }
-            Screen::Summary if self.summary_packages || self.summary_receipts => {
-                // The Packages and Receipts pages go back to the Summary's
-                // widgets.
+            Screen::Summary
+                if self.summary_packages || self.summary_receipts || self.summary_digest =>
+            {
+                // The Packages, Receipts and Daily digest pages go back to
+                // the Summary's widgets.
                 self.summary_packages = false;
                 self.summary_receipts = false;
+                self.summary_digest = false;
                 cx.notify();
                 true
             }
@@ -649,7 +774,14 @@ impl MailApp {
                 self.mobile_popped(cx);
                 true
             }
-            Screen::AppView(_) => {
+            Screen::AppView(view) => {
+                // A pane of Attachments or Local Folders that took another's
+                // place goes back to it, in place.
+                if let Some(inner) = self.mobile_app_view_back(view) {
+                    self.handle(inner, w, cx);
+                    cx.notify();
+                    return true;
+                }
                 // Calendar or Contacts was opened from the mailboxes.
                 self.app_view = None;
                 self.mobile.mailboxes = true;
@@ -711,6 +843,7 @@ impl MailApp {
             || self.links.confirm.is_some()
             || self.mobile_composer(cx).is_some()
             || self.mobile_item_editor_kind().is_some()
+            || self.mobile.mail_file.is_some()
             || self.menu.is_some()
             || self.presets_for.is_some()
             || self.model_confirm.is_some()
@@ -801,6 +934,8 @@ impl MailApp {
             && (self.modal.is_none() || self.modal == Some(Modal::Settings))
             && self.mobile_composer(cx).is_none()
             && self.mobile_item_editor_kind().is_none()
+            // An email file covers the screen: its own Back closes it.
+            && self.mobile.mail_file.is_none()
             && self.mobile.back_release.is_none()
             && self.links.confirm.is_none()
             && !self.selecting
@@ -834,8 +969,13 @@ impl MailApp {
         };
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
         let width = f32::from(w.viewport_size().width);
+        // Right to left, the leading edge is the right one, and a drag back
+        // moves left: worked out below as if mirrored, as the screens are.
+        let rtl = w.layout_direction().is_rtl();
+        let dx = if rtl { -dx } else { dx };
         // For a touch pan, the position is where it started.
-        let at_edge = f32::from(e.position.x) <= EDGE;
+        let x = f32::from(e.position.x);
+        let at_edge = if rtl { x >= width - EDGE } else { x <= EDGE };
         if self.mobile_split_edge_pan(e.touch_phase, at_edge, dx, dy, w, cx) {
             return;
         }
@@ -963,8 +1103,24 @@ impl MailApp {
                 self.fwd_reverse.is_none() && !matches!(self.page, Page::Workspace(_))
             }
             Screen::Subscriptions => self.selected.is_none() && self.subs_sender.is_none(),
-            Screen::Summary | Screen::AppView(_) => true,
+            // Not while going back stays within the view.
+            Screen::AppView(view) => self.mobile_app_view_back(view).is_none(),
+            Screen::Summary => true,
             Screen::Mailboxes | Screen::Setup => false,
+        }
+    }
+
+    /// What Back does within a full-screen view before leaving it: a pane
+    /// of Attachments or Local Folders that took another's place (on a
+    /// phone, or a tablet without room for both) goes back to it.
+    pub(super) fn mobile_app_view_back(&self, view: calendar_views::AppView) -> Option<Action> {
+        match view {
+            calendar_views::AppView::Attachments => self.attachments_back(),
+            calendar_views::AppView::LocalFolders => self.local_folders_back(),
+            calendar_views::AppView::Calendar
+            | calendar_views::AppView::Contacts
+            | calendar_views::AppView::Tasks
+            | calendar_views::AppView::Notes => None,
         }
     }
 
@@ -1095,11 +1251,11 @@ impl MailApp {
                 self.mobile.keyboard_for = focused;
                 // After the frame, so it wins over the platform's default
                 // keyboard for a newly focused field.
-                window.on_next_frame(move |_, _| platform::show_keyboard(keys));
+                window.on_next_frame(move |window, _| platform::show_keyboard(window, keys));
             }
             None if self.mobile.keyboard_for.is_some() => {
                 self.mobile.keyboard_for = None;
-                window.on_next_frame(|_, _| platform::hide_keyboard());
+                window.on_next_frame(|window, _| platform::hide_keyboard(window));
             }
             None => {}
         }
@@ -1161,6 +1317,9 @@ impl MailApp {
         ] {
             add(state, Keys::Text);
         }
+        for state in self.notes.lines() {
+            add(state, Keys::Text);
+        }
         for state in self.lock.fields() {
             add(state, Keys::Password);
         }
@@ -1175,6 +1334,14 @@ impl MailApp {
                     None => Keys::Text,
                 },
             );
+        }
+        // Settings → Developer: the phone preview's room above and below.
+        for state in self.developer.fields() {
+            add(state, Keys::Number);
+        }
+        // Settings → Developer → Config: registrations, servers and keys.
+        for (state, secret) in self.configuration.fields() {
+            add(state, if secret { Keys::Password } else { Keys::Text });
         }
         // Settings → Network → Certificates: a server's name and port.
         for (state, port) in self.certificates.fields() {
@@ -1205,8 +1372,11 @@ impl MailApp {
             &self.event_start,
             &self.event_end,
             &self.event_location,
-            &self.event_notes,
             &self.event_zone,
+            &self.tasks.title,
+            &self.tasks.due,
+            &self.task_title,
+            &self.task_due,
             &self.contact_name,
             &self.contact_org,
             &self.contact_note,
@@ -1219,11 +1389,11 @@ impl MailApp {
             &self.contact_death_place,
             &self.contact_death_date,
             &self.share_search,
+            &self.mailbox_acl.input,
             &self.working_from,
             &self.working_until,
             &self.junk_filter_input,
             &self.relay_domains_input,
-            &self.message_note_input,
         ] {
             add(state, Keys::Text);
         }
@@ -1253,6 +1423,15 @@ impl MailApp {
         }
         add(&self.contact_filter, Keys::Search);
         out.push((self.signature_input.read(cx).focus_handle(cx), Keys::Text));
+        out.push((
+            self.message_note_input.read(cx).focus_handle(cx),
+            Keys::Text,
+        ));
+        out.push((self.notes.body.read(cx).focus_handle(cx), Keys::Text));
+        // Events' and tasks' notes (multi-line: Return starts a line).
+        for notes in [&self.event_notes, &self.tasks.notes, &self.task_notes] {
+            out.push((notes.read(cx).focus_handle(cx), Keys::Text));
+        }
         if let Some(focus) = self
             .picker
             .as_ref()
@@ -1271,7 +1450,7 @@ impl MailApp {
     pub(super) fn mobile_dismiss_keyboard(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.mobile.keyboard_for.take().is_some() {
             self.focus.focus(w, cx);
-            platform::hide_keyboard();
+            platform::hide_keyboard(w);
             cx.notify();
         }
     }

@@ -1427,7 +1427,8 @@ fn not_offered(store: &Store) -> Vec<String> {
     all
 }
 
-/// The variables of the translation services left out for want of a key.
+/// The variables of the translation services left out for want of a key
+/// (or, for LibreTranslate, of a server of one's own that takes none).
 fn missing_keys() -> Vec<&'static str> {
     use crate::manage::translate::keys;
     let mut out = Vec::new();
@@ -1436,6 +1437,7 @@ fn missing_keys() -> Vec<&'static str> {
     }
     if keys::libretranslate().is_none() {
         out.push("PICACHO_LIBRETRANSLATE_API_KEY");
+        out.push("PICACHO_LIBRETRANSLATE_URL");
     }
     out
 }

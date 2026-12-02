@@ -675,7 +675,10 @@ impl MailApp {
                 "bell-ring",
                 Action::Organize(OrgAction::ToggleWatch(m.id.clone())),
             ),
-            entry(
+        ];
+        // A phone or tablet without the system's printing offers none.
+        if crate::display::html::print::printing_available() {
+            entries.push(entry(
                 t!("organize-print"),
                 "print",
                 // One of several selected: they print together.
@@ -686,8 +689,8 @@ impl MailApp {
                 } else {
                     Action::Tools(super::tools::ToolAction::Print(m.id.clone()))
                 },
-            ),
-        ];
+            ));
+        }
         if !m.from.is_empty() {
             entries.push(if self.org.is_blocked(&m.from) {
                 entry(
@@ -1575,9 +1578,15 @@ impl MailApp {
         self.task(
             cx,
             // Words in an `OR` or a group are looked up one at a time, with
-            // those all of the search needs.
+            // those all of the search needs; `body:` terms in the text alone.
             move |b| {
-                asked.look_up_text(&mut |with, without| b.store.search_texts(with, without, 20_000))
+                asked.look_up_text(
+                    &mut |with, without| b.store.search_texts(with, without, 20_000),
+                    &mut |phrase| {
+                        b.store
+                            .body_text_matches(std::slice::from_ref(&phrase.to_owned()), 20_000)
+                    },
+                )
             },
             move |this, result: anyhow::Result<crate::manage::search::TextHits>, cx| {
                 let current = this.body_matches.as_ref().is_some_and(|(q, _)| *q == typed);

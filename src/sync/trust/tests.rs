@@ -790,3 +790,206 @@ fn examining_a_server_shows_its_problems() {
         .is_err()
     );
 }
+
+/// A server that asks for a client certificate from `ca` and refuses the
+/// handshake without one; says hello to each connection it takes, until
+/// dropped. Its port.
+fn client_cert_server(leaf: &Made, ca: &Made) -> (u16, Arc<AtomicBool>) {
+    client_cert_server_speaking(leaf, ca, false)
+}
+
+/// `client_cert_server`, answering one HTTP request on each connection
+/// with "ok" where `http`.
+fn client_cert_server_speaking(leaf: &Made, ca: &Made, http: bool) -> (u16, Arc<AtomicBool>) {
+    use openssl::ssl::{SslAcceptor, SslMethod, SslVerifyMode};
+    let mut b = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+    b.set_private_key(&leaf.key).unwrap();
+    b.set_certificate(&leaf.cert).unwrap();
+    let mut roots = openssl::x509::store::X509StoreBuilder::new().unwrap();
+    roots.add_cert(ca.cert.clone()).unwrap();
+    b.set_verify_cert_store(roots.build()).unwrap();
+    b.set_client_ca_list({
+        let mut names = openssl::stack::Stack::new().unwrap();
+        names
+            .push(ca.cert.subject_name().to_owned().unwrap())
+            .unwrap();
+        names
+    });
+    b.set_verify(SslVerifyMode::PEER | SslVerifyMode::FAIL_IF_NO_PEER_CERT);
+    let acceptor = Arc::new(b.build());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let done = Arc::new(AtomicBool::new(false));
+    let stop = done.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            let Ok(stream) = stream else { continue };
+            let acceptor = acceptor.clone();
+            std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                if let Ok(mut tls) = acceptor.accept(stream) {
+                    if http {
+                        let mut request = Vec::new();
+                        let mut byte = [0u8; 1];
+                        while !request.ends_with(b"\r\n\r\n") && request.len() < 16_384 {
+                            match tls.read(&mut byte) {
+                                Ok(1) => request.push(byte[0]),
+                                _ => return,
+                            }
+                        }
+                        let _ = tls.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        );
+                    } else {
+                        let _ = tls.write_all(b"hello\n");
+                    }
+                    let _ = tls.flush();
+                }
+            });
+        }
+    });
+    (port, done)
+}
+
+/// A client's certificate for `cn`, from `ca`, for signing in (TLS client
+/// authentication).
+fn make_client(cn: &str, ca: &Made) -> Made {
+    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+    let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+    let mut name = X509NameBuilder::new().unwrap();
+    name.append_entry_by_text("CN", cn).unwrap();
+    let name = name.build();
+    let mut b = X509::builder().unwrap();
+    b.set_version(2).unwrap();
+    let mut serial = BigNum::new().unwrap();
+    serial.rand(64, MsbOption::MAYBE_ZERO, false).unwrap();
+    b.set_serial_number(&serial.to_asn1_integer().unwrap())
+        .unwrap();
+    b.set_subject_name(&name).unwrap();
+    b.set_issuer_name(ca.cert.subject_name()).unwrap();
+    b.set_pubkey(&key).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    b.set_not_before(&Asn1Time::from_unix(now - 86_400).unwrap())
+        .unwrap();
+    b.set_not_after(&Asn1Time::from_unix(now + 30 * 86_400).unwrap())
+        .unwrap();
+    b.append_extension(ExtendedKeyUsage::new().client_auth().build().unwrap())
+        .unwrap();
+    b.sign(&ca.key, MessageDigest::sha256()).unwrap();
+    Made {
+        cert: b.build(),
+        key,
+    }
+}
+
+/// An account's client certificate is presented to servers that ask for
+/// one, verified as usual or under an exception; without it, they refuse.
+#[test]
+fn client_certificates_are_presented_when_asked() {
+    let ca = make("Client Root", &[], true, None, -1, 365);
+    let server = make("mail", &["127.0.0.1"], false, Some(&ca), -1, 30);
+    let (port, done) = client_cert_server(&server, &ca);
+    let client = make_client("ana", &ca);
+    let identity = native_tls::Identity::from_pkcs8(
+        &client.pem(),
+        &client.key.private_key_to_pem_pkcs8().unwrap(),
+    )
+    .unwrap();
+    let cert = ClientCert::new(identity);
+    let mut trusting = Settings::default();
+    trusting.add_authority_der(&ca.der()).unwrap();
+    let trusting = active(trusting);
+    let usual = connector_for(&trusting).unwrap();
+    let connect = |active: &Active, client: Option<&ClientCert>| {
+        connect_inner(
+            active,
+            &usual,
+            client,
+            "127.0.0.1",
+            port,
+            Upgrade::None,
+            tcp(port),
+            false,
+        )
+        .map(|(stream, _)| stream)
+    };
+    // The server's certificate verifies through the authority.
+    assert_eq!(hello(connect(&trusting, Some(&cert)).unwrap()), "hello\n");
+    // Without the certificate, the server ends the handshake (TLS 1.3
+    // may only say so at the first read).
+    let refused = connect(&trusting, None).map(|mut stream| {
+        let mut line = String::new();
+        BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .map(|_| line)
+    });
+    assert!(
+        matches!(refused, Err(_) | Ok(Err(_))) || matches!(&refused, Ok(Ok(l)) if l.is_empty()),
+        "refused without one"
+    );
+    // A server with an exception gets it too.
+    let mut excepted = Settings::default();
+    excepted
+        .add_exception("127.0.0.1", port, &server.der())
+        .unwrap();
+    let excepted = active(excepted);
+    assert_eq!(hello(connect(&excepted, Some(&cert)).unwrap()), "hello\n");
+    done.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+}
+
+/// Web clients for an account's servers present its client certificate,
+/// to servers verified as usual (also through the second handshake made
+/// while there are exceptions) or under an exception; without it, or for
+/// servers others name (`Tls::public`), they don't, and are refused.
+#[test]
+fn web_clients_present_client_certificates() {
+    let ca = make("Client Root", &[], true, None, -1, 365);
+    let server = make("dav", &["127.0.0.1"], false, Some(&ca), -1, 30);
+    let (port, done) = client_cert_server_speaking(&server, &ca, true);
+    let client = make_client("ana", &ca);
+    let identity = native_tls::Identity::from_pkcs8(
+        &client.pem(),
+        &client.key.private_key_to_pem_pkcs8().unwrap(),
+    )
+    .unwrap();
+    let mut trusting = Settings::default();
+    trusting.add_authority_der(&ca.der()).unwrap();
+    let trusting = active(trusting);
+    let usual = connector_for(&trusting).unwrap();
+    let tls = Tls::new(usual.clone()).with_client(Some(Arc::new(ClientCert::new(identity))));
+    assert!(tls.presents());
+    assert!(!tls.public().presents());
+    assert!(!format!("{tls:?}").contains("BEGIN"), "never the key");
+    let build = |tls: Tls, settings: &Arc<Active>| {
+        super::http::client_with(tls, settings.clone())
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+    };
+    // Verified through the authority, presenting the certificate.
+    assert_eq!(get(&build(tls.clone(), &trusting), port).unwrap(), "ok");
+    // Without it, or stripped for servers others name: refused.
+    assert!(get(&build(Tls::new(usual.clone()), &trusting), port).is_err());
+    assert!(get(&build(tls.public(), &trusting), port).is_err());
+    // Under an exception: the certificate goes with the lenient connector.
+    let mut excepted = Settings::default();
+    excepted
+        .add_exception("127.0.0.1", port, &server.der())
+        .unwrap();
+    let excepted = active(excepted);
+    assert_eq!(get(&build(tls.clone(), &excepted), port).unwrap(), "ok");
+    assert!(get(&build(Tls::new(usual.clone()), &excepted), port).is_err());
+    // Exceptions for others: this server is verified as usual with a
+    // second handshake, which presents the certificate too.
+    let mut both = Settings::default();
+    both.add_authority_der(&ca.der()).unwrap();
+    both.add_exception("127.0.0.1", 1, &server.der()).unwrap();
+    let both = active(both);
+    assert_eq!(get(&build(tls, &both), port).unwrap(), "ok");
+    done.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+}

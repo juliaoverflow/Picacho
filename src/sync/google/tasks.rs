@@ -88,6 +88,39 @@ impl Session {
             .filter(|l| !l.id.is_empty())
             .collect())
     }
+    /// Makes a task list; its id.
+    pub fn create_task_list(&self, name: &str) -> Result<String> {
+        let made = self.calendar.post(
+            &format!("{TASKS}/users/@me/lists"),
+            &json!({ "title": name }),
+        )?;
+        let id = text(&made["id"]);
+        anyhow::ensure!(
+            !id.is_empty(),
+            t!("manage-tasks-the-service-didnt-say-which-list")
+        );
+        Ok(id)
+    }
+    /// Renames a task list.
+    pub fn rename_task_list(&self, id: &str, name: &str) -> Result<()> {
+        self.calendar.patch(
+            &format!("{TASKS}/users/@me/lists/{}", escape(id)),
+            &json!({ "title": name }),
+        )?;
+        Ok(())
+    }
+    /// Deletes a task list with its tasks; one already gone is fine.
+    pub fn delete_task_list(&self, id: &str) -> Result<()> {
+        match self
+            .calendar
+            .delete(&format!("{TASKS}/users/@me/lists/{}", escape(id)))
+        {
+            Err(e) if crate::sync::rest::not_found(&e) || format!("{e:#}").contains("410") => {
+                Ok(())
+            }
+            other => other,
+        }
+    }
     /// The tasks still to do in `lists`, subtasks too.
     pub fn tasks(&self, lists: &[RemoteList]) -> Result<Vec<RemoteTask>> {
         let mut out = Vec::new();

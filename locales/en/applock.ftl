@@ -1,6 +1,7 @@
 # src/display/applock.rs and nearby views.
 
 applock-picacho-is-locked = Picacho is locked
+applock-unlock-in-the-mail-window = Unlock it in the mail window
 
 applock-passcode = Passcode
 
@@ -127,6 +128,10 @@ applock-show-mail-in-windows-search = Show mail in Windows Search
 
 applock-windows-search-caption = Find messages by subject, people and text from Start and File Explorer. Picacho keeps a small copy of each message’s text for Windows to index; junk and trash stay out.
 
+applock-show-mail-in-phone-search = Show mail in phone search
+
+applock-phone-search-caption = Find messages by subject, people and text from your phone’s search, where it shows what apps keep in Android’s AppSearch (Android 12 and later). Choosing one opens it in Picacho. Android keeps a copy of each message’s text in its index; junk and trash stay out, and where it runs out of room, the newest mail is kept.
+
 applock-system-search-not-while-hidden = Not available while mail is hidden outside Picacho or the local database is encrypted.
 
 applock-system-search-adding = { $count ->
@@ -147,3 +152,7 @@ applock-show-mail-in-widgets-while-encrypted-caption = Widgets read a file kept 
 applock-answer-desktop-search-while-encrypted = Answer desktop search while encrypted
 
 applock-answer-desktop-search-while-encrypted-caption = Any program on your desktop session can ask Picacho’s search. Off, desktop search finds no mail while the database is encrypted.
+
+applock-system-authentication-caption = Accepts what your computer's sign-in accepts, such as your account's password.
+
+applock-windows-hello-caption = Accepts your face, fingerprint or Windows Hello PIN.

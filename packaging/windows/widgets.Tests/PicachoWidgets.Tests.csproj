@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests for the Windows widgets' parts that don't talk to Windows (the
+    snapshot, each widget's state and cards, the templates' data), built
+    from packaging\windows\widgets's own files, so they run anywhere:
+
+      dotnet run (in packaging/windows/widgets.Tests)
+
+    No test framework: nothing is restored from NuGet.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Picacho.Widgets</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\widgets\WidgetState.cs" Link="Widgets\WidgetState.cs" />
+    <Compile Include="..\widgets\Snapshot.cs" Link="Widgets\Snapshot.cs" />
+    <Compile Include="..\widgets\SnapshotSource.cs" Link="Widgets\SnapshotSource.cs" />
+    <Compile Include="..\widgets\Cards.cs" Link="Widgets\Cards.cs" />
+    <Compile Include="..\widgets\L.cs" Link="Widgets\L.cs" />
+    <EmbeddedResource Include="..\widgets\Strings.resx" Link="Widgets\Strings.resx" LogicalName="Picacho.Widgets.Strings.resources" />
+    <None Include="..\widgets\Templates\*.json" Link="Templates\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

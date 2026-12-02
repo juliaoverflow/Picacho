@@ -265,11 +265,19 @@ impl MailApp {
                     t!("mobile-reader-more"),
                     act(Action::Toolbar(ToolbarAction::More(more_id.clone()))),
                 )),
-                // A phone's bar spreads its buttons evenly; nor does it print
-                // or open windows.
-                Tool::Print | Tool::OpenWindow | Tool::Spacer | Tool::Separator | Tool::Unknown => {
-                    None
-                }
+                // Where the system prints (Android's print framework, AirPrint).
+                Tool::Print => crate::display::html::print::printing_available().then(|| {
+                    icon(
+                        "mobile-reader-print",
+                        t!("toolbar-tool-print"),
+                        act(Action::Tools(super::super::tools::ToolAction::Print(
+                            id.clone(),
+                        ))),
+                    )
+                }),
+                // A phone's bar spreads its buttons evenly; nor does it open
+                // windows.
+                Tool::OpenWindow | Tool::Spacer | Tool::Separator | Tool::Unknown => None,
             };
             tools.extend(el);
         }

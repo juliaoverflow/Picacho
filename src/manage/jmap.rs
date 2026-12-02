@@ -37,6 +37,8 @@ pub(super) struct Place {
     /// Whether folders may be made inside it (RFC 8621 §2: `myRights`'
     /// `mayCreateChild`).
     pub nestable: bool,
+    /// Whether it is subscribed to (RFC 8621 §2: `isSubscribed`).
+    pub subscribed: Option<bool>,
 }
 
 /// The standard folder a mailbox role stands for.
@@ -117,6 +119,7 @@ pub(super) fn places(mailboxes: &[jmap::Mailbox]) -> Vec<Place> {
                     "all" | "flagged" | "important" | "subscribed"
                 ),
                 nestable: m.may_create_child(),
+                subscribed: m.is_subscribed,
             }
         })
         .collect();
@@ -160,6 +163,7 @@ pub(super) fn remote_folders(places: &[Place]) -> Vec<RemoteFolder> {
             label: p.path.rsplit('/').next().unwrap_or(&p.path).to_owned(),
             depth: p.depth,
             nestable: p.nestable,
+            subscribed: p.subscribed,
         })
         .collect()
 }
@@ -183,6 +187,78 @@ pub(super) fn mailbox_id(places: &[Place], mailbox: &Mailbox) -> Result<String> 
             .map(|p| p.id.clone())
             .with_context(|| t!("manage-jmap-the-folder-no-longer-exists-on", name = name)),
     }
+}
+
+/// One of the account's own folders, by path: not a standard folder, nor
+/// one that collects others' mail (All Mail, Flagged…), which aren't the
+/// account's to rename, move, subscribe to or delete.
+fn own_folder<'a>(places: &'a [Place], name: &str) -> Result<&'a Place> {
+    places
+        .iter()
+        .find(|p| p.folder.is_none() && !p.collection && p.path == name)
+        .with_context(|| t!("manage-jmap-the-folder-no-longer-exists-on", name = name))
+}
+
+/// The folders whose paths a rename or move changed, by id: (old, new).
+fn moved_paths(before: &[Place], after: &[Place]) -> Vec<(String, String)> {
+    let now: HashMap<&str, &str> = after
+        .iter()
+        .map(|p| (p.id.as_str(), p.path.as_str()))
+        .collect();
+    before
+        .iter()
+        .filter(|p| p.folder.is_none())
+        .filter_map(|old| {
+            let new = *now.get(old.id.as_str())?;
+            (new != old.path).then(|| (old.path.clone(), new.to_owned()))
+        })
+        .collect()
+}
+
+/// The path of the folder a folder's path is inside, if any.
+fn parent_path(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(parent, _)| parent)
+}
+
+/// Whether `other` is `folder` or one of the folders inside it.
+fn inside_or_same(folder: &str, other: &str) -> bool {
+    other == folder
+        || other
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The most mailboxes a list of them kept here holds (subscribed folders).
+const MOST_MAILBOXES: usize = 10_000;
+
+/// The preference keeping the account's subscribed folders and their
+/// query state (`Backend::subscribed_folders_jmap`).
+pub(super) fn subscribed_key(account: &str) -> String {
+    format!("jmap_subscribed:{account}")
+}
+
+/// A Mailbox/query's ids after the changes Mailbox/queryChanges told (RFC
+/// 8620 §5.6): removed ids leave; added (or moved) ones go in at their new
+/// index, lowest first, so each lands where the server says.
+fn apply_query_changes(ids: &[String], c: &jmap::QueryChanges) -> Vec<String> {
+    let mut added: Vec<&(String, usize)> = c.added.iter().take(MOST_MAILBOXES).collect();
+    added.sort_by_key(|(_, at)| *at);
+    let gone: HashSet<&str> = c
+        .removed
+        .iter()
+        .map(String::as_str)
+        .chain(added.iter().map(|(id, _)| id.as_str()))
+        .collect();
+    let mut out: Vec<String> = ids
+        .iter()
+        .filter(|id| !gone.contains(id.as_str()))
+        .take(MOST_MAILBOXES)
+        .cloned()
+        .collect();
+    for (id, at) in added {
+        out.insert((*at).min(out.len()), id.clone());
+    }
+    out
 }
 
 /// What a mailbox lists, as a JMAP filter, within the sync window.
@@ -392,6 +468,18 @@ impl Backend {
             .insert(a.id.clone(), (session.clone(), expires));
         Ok(session)
     }
+    /// Whether the JMAP account `id`'s server has a directory of people
+    /// (JMAP Principals, RFC 9670), by which calendars and address books
+    /// are shared (§3) and people found, as far as known without asking
+    /// it: where no session is open yet, it's assumed to, and what's asked
+    /// of it says so if not. Never touches the network.
+    pub(crate) fn jmap_has_directory(&self, id: &str) -> bool {
+        self.jmap
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_none_or(|(s, _)| s.principals_account().is_some())
+    }
     /// Signs in with the account's password, or its access token.
     /// RFC 8620 §2.2: the session resource's address after the redirects
     /// of the last sign-in is kept, so later ones start there. Where it no
@@ -409,7 +497,7 @@ impl Backend {
                     start,
                     &secret.access_token,
                     &a.jmap_account,
-                    self.tls_connector()?,
+                    self.account_tls(a)?,
                 )
             } else {
                 Session::open_at(
@@ -417,7 +505,7 @@ impl Backend {
                     a.login(),
                     &secret.password,
                     &a.jmap_account,
-                    self.tls_connector()?,
+                    self.account_tls(a)?,
                 )
             }
         };
@@ -627,6 +715,7 @@ impl Backend {
         }
         mail.set_smime_status(status);
         mail.set_cc(jmap::addresses(&e.cc));
+        mail.set_bcc(jmap::addresses(&e.bcc));
         if !e.thread_id.is_empty() {
             mail.set_thread_id(format!("jmap:{}", e.thread_id));
         }
@@ -1596,26 +1685,22 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         self.with_jmap(a, |s| s.destroy_identity(id))
     }
-    /// The whole conversation `m` belongs to on a JMAP server (Thread/get),
-    /// across mailboxes: messages not listed here yet are fetched (listing
-    /// only) and kept, and all of them returned oldest first.
-    pub fn jmap_conversation(&self, a: &Account, m: &Mail) -> Result<Vec<Mail>> {
-        ensure!(
-            a.provider == Provider::Jmap,
-            t!("manage-jmap-only-jmap-servers-keep-threads")
-        );
-        let thread = m
-            .thread_id()
-            .strip_prefix("jmap:")
-            .with_context(|| t!("manage-jmap-this-message-has-no-conversation-on"))?
-            .to_owned();
-        let lock = self.account_lock(&a.id);
-        let _operation = lock.lock().unwrap();
+    /// The whole conversation `thread` (its id without "jmap:") on a JMAP
+    /// server (Thread/get), across mailboxes, its newest `most` messages:
+    /// those not listed here yet are fetched (listing only) and kept, and
+    /// all of them returned oldest first. The account's lock held
+    /// (`Backend::server_conversation`).
+    pub(super) fn jmap_thread(&self, a: &Account, thread: &str, most: usize) -> Result<Vec<Mail>> {
+        let thread = thread.to_owned();
         self.with_jmap(a, |s| {
-            let ids = s
+            let mut ids = s
                 .threads(std::slice::from_ref(&thread))?
                 .remove(&thread)
                 .unwrap_or_default();
+            // Oldest first (RFC 8621 §3): the newest are the last.
+            if ids.len() > most {
+                ids.drain(..ids.len() - most);
+            }
             let mut out = Vec::new();
             let mut missing = Vec::new();
             for id in &ids {
@@ -1980,36 +2065,27 @@ impl Backend {
         );
         let change = self.with_jmap(a, |s| {
             let before = self.jmap_places(a, s, false)?;
-            let id = mailbox_id(&before, &Mailbox::Remote(name.to_owned()))?;
+            let id = own_folder(&before, name)?.id.clone();
+            // Mailbox/set reads the mailboxes again once it is done.
             s.rename_mailbox(&id, leaf.trim())?;
-            let after = self.jmap_places(a, s, true)?;
-            // The folder and those inside it, by id: (old path, new path).
-            let moved: Vec<(String, String)> = before
-                .iter()
-                .filter(|p| p.folder.is_none())
-                .filter_map(|old| {
-                    let new = after.iter().find(|n| n.id == old.id)?;
-                    (new.path != old.path).then(|| (old.path.clone(), new.path.clone()))
-                })
-                .collect();
+            let after = self.jmap_places(a, s, false)?;
             Ok(FolderChange {
-                moved,
+                moved: moved_paths(&before, &after),
                 folders: remote_folders(&after),
             })
         })?;
+        self.store.save_folders(&a.id, &change.folders)?;
         // Rows keep their ids; only the folder they show in is renamed.
-        for (old, new) in &change.moved {
-            self.store.rename_remote(&a.id, old, new)?;
-        }
+        self.store.rename_remotes(&a.id, &change.moved)?;
         Ok(change)
     }
 
     /// Moves one of the account's JMAP folders under `parent` (another of
     /// its own), or (`None`) to the top (RFC 8621 §2: `parentId`); the
-    /// folders inside it go with it.
-    // Backend-only until the UI calls it: moving a JMAP folder under another (Mailbox/set parentId).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn move_folder_jmap(
+    /// folders inside it go with it, and so do their cached rows, which
+    /// keep their ids. A folder already there isn't asked to move. The
+    /// caller holds the account's lock (`Backend::move_remote_folder`).
+    pub(super) fn move_folder_jmap(
         &self,
         a: &Account,
         name: &str,
@@ -2019,125 +2095,121 @@ impl Backend {
             a.provider == Provider::Jmap,
             t!("manage-jmap-only-jmap-folders-are-moved-this")
         );
-        let lock = self.account_lock(&a.id);
-        let _operation = lock.lock().unwrap();
+        if let Some(p) = parent {
+            ensure!(
+                !inside_or_same(name, p),
+                t!("manage-jmap-a-folder-cant-go-inside-itself")
+            );
+        }
         let change = self.with_jmap(a, |s| {
             let before = self.jmap_places(a, s, false)?;
-            let id = mailbox_id(&before, &Mailbox::Remote(name.to_owned()))?;
-            let parent = match parent {
+            let id = own_folder(&before, name)?.id.clone();
+            let parent_id = match parent {
                 Some(p) => {
-                    let pid = mailbox_id(&before, &Mailbox::Remote(p.to_owned()))?;
+                    let target = own_folder(&before, p)?;
                     ensure!(
-                        !(p == name || p.starts_with(&format!("{name}/"))),
-                        t!("manage-jmap-a-folder-cant-go-inside-itself")
-                    );
-                    ensure!(
-                        before
-                            .iter()
-                            .find(|x| x.id == pid)
-                            .is_none_or(|x| x.nestable),
+                        target.nestable,
                         t!("manage-jmap-you-may-not-make-folders-inside", folder = p)
                     );
-                    Some(pid)
+                    Some(target.id.clone())
                 }
                 None => None,
             };
-            s.move_mailbox(&id, parent.as_deref())?;
-            let after = self.jmap_places(a, s, true)?;
-            let moved: Vec<(String, String)> = before
-                .iter()
-                .filter(|p| p.folder.is_none())
-                .filter_map(|old| {
-                    let new = after.iter().find(|n| n.id == old.id)?;
-                    (new.path != old.path).then(|| (old.path.clone(), new.path.clone()))
-                })
-                .collect();
+            if parent_path(name) == parent {
+                return Ok(FolderChange {
+                    moved: Vec::new(),
+                    folders: remote_folders(&before),
+                });
+            }
+            // Mailbox/set reads the mailboxes again once it is done.
+            s.move_mailbox(&id, parent_id.as_deref())?;
+            let after = self.jmap_places(a, s, false)?;
             Ok(FolderChange {
-                moved,
+                moved: moved_paths(&before, &after),
                 folders: remote_folders(&after),
             })
         })?;
-        for (old, new) in &change.moved {
-            self.store.rename_remote(&a.id, old, new)?;
-        }
         self.store.save_folders(&a.id, &change.folders)?;
+        self.store.rename_remotes(&a.id, &change.moved)?;
         Ok(change)
     }
+
     /// Subscribes to one of the account's JMAP folders, or not (RFC 8621
-    /// §2: `isSubscribed`).
-    // Backend-only until the UI calls it: subscribing to a JMAP folder (Mailbox isSubscribed).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn subscribe_folder_jmap(&self, a: &Account, name: &str, subscribed: bool) -> Result<()> {
+    /// §2: `isSubscribed`). Returns the account's folders afterwards, each
+    /// saying whether it is subscribed to. The caller holds the account's
+    /// lock (`Backend::subscribe_remote_folder`).
+    pub(super) fn subscribe_folder_jmap(
+        &self,
+        a: &Account,
+        name: &str,
+        subscribed: bool,
+    ) -> Result<Vec<RemoteFolder>> {
         ensure!(
             a.provider == Provider::Jmap,
             t!("manage-jmap-only-jmap-folders-are-subscribed-to")
         );
-        let lock = self.account_lock(&a.id);
-        let _operation = lock.lock().unwrap();
-        self.with_jmap(a, |s| {
-            let id = mailbox_id(
-                &self.jmap_places(a, s, false)?,
-                &Mailbox::Remote(name.to_owned()),
-            )?;
-            s.subscribe_mailbox(&id, subscribed)
-        })
+        let folders = self.with_jmap(a, |s| {
+            let id = own_folder(&self.jmap_places(a, s, false)?, name)?
+                .id
+                .clone();
+            // Asked even where the list here already says so: another app
+            // may have changed it since it was read.
+            s.subscribe_mailbox(&id, subscribed)?;
+            Ok(remote_folders(&self.jmap_places(a, s, false)?))
+        })?;
+        self.store.save_folders(&a.id, &folders)?;
+        Ok(folders)
     }
+
     /// The account's JMAP folders that are subscribed to (Mailbox/query on
-    /// `isSubscribed`, RFC 8621 §2.3), by path. Once listed, only what
-    /// changed in the list is asked (Mailbox/queryChanges).
-    // Backend-only until the UI calls it: listing subscribed JMAP folders (Mailbox/query, Mailbox/queryChanges).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn subscribed_folders_jmap(&self, a: &Account) -> Result<Vec<String>> {
+    /// `isSubscribed`, RFC 8621 §2.3), by path, in the server's order. Once
+    /// listed, only what changed in the list is asked (Mailbox/queryChanges).
+    /// The caller holds the account's lock
+    /// (`Backend::subscribed_remote_folders`).
+    pub(super) fn subscribed_folders_jmap(&self, a: &Account) -> Result<Vec<String>> {
         ensure!(
             a.provider == Provider::Jmap,
             t!("manage-jmap-only-jmap-folders-are-listed-this")
         );
-        let lock = self.account_lock(&a.id);
-        let _operation = lock.lock().unwrap();
-        let key = format!("jmap_subscribed:{}", a.id);
+        let key = subscribed_key(&a.id);
         let saved: Option<(Vec<String>, String)> = self
             .store
             .preference(&key)
             .and_then(|j| serde_json::from_str(&j).ok());
         let filter = json!({ "isSubscribed": true });
-        let (ids, state) = self.with_jmap(a, |s| {
-            if let Some((ids, since)) = &saved
-                && !since.is_empty()
-                && let Some(c) = s.mailbox_query_changes(filter.clone(), since)?
-            {
-                let mut ids: Vec<String> = ids
-                    .iter()
-                    .filter(|i| !c.removed.contains(i))
-                    .cloned()
-                    .collect();
-                let mut added = c.added.clone();
-                added.sort_by_key(|(_, at)| *at);
-                for (id, at) in added {
-                    ids.retain(|i| *i != id);
-                    ids.insert(at.min(ids.len()), id);
-                }
-                return Ok((ids, c.new_state));
-            }
-            s.query_mailboxes(filter.clone(), true)
+        let (mut ids, state, places) = self.with_jmap(a, |s| {
+            let changed = match saved.as_ref().filter(|(_, since)| !since.is_empty()) {
+                Some((ids, since)) => s
+                    .mailbox_query_changes(filter.clone(), since)?
+                    .map(|c| (apply_query_changes(ids, &c), c.new_state)),
+                None => None,
+            };
+            let (ids, state) = match changed {
+                Some(found) => found,
+                None => s.query_mailboxes(filter.clone(), true)?,
+            };
+            Ok((ids, state, self.jmap_places(a, s, false)?))
         })?;
+        // However many a server lists, what is kept stays bounded.
+        ids.truncate(MOST_MAILBOXES);
         let _ = self
             .store
             .set_preference(&key, &serde_json::to_string(&(&ids, &state))?);
-        let places = self.with_jmap(a, |s| self.jmap_places(a, s, false))?;
+        let by_id: HashMap<&str, &Place> = places.iter().map(|p| (p.id.as_str(), p)).collect();
         Ok(ids
             .iter()
-            .filter_map(|id| places.iter().find(|p| p.id == *id).map(|p| p.path.clone()))
+            .filter_map(|id| by_id.get(id.as_str()).map(|p| p.path.clone()))
             .collect())
     }
+
     /// Deletes a folder with the messages only it holds, as the delete
     /// dialog says (RFC 8621 §2.5: `onDestroyRemoveEmails`); messages also
     /// in other folders stay there.
     pub(super) fn delete_folder_jmap(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {
         let folders = self.with_jmap(a, |s| {
-            let id = mailbox_id(
-                &self.jmap_places(a, s, false)?,
-                &Mailbox::Remote(name.to_owned()),
-            )?;
+            let id = own_folder(&self.jmap_places(a, s, false)?, name)?
+                .id
+                .clone();
             s.destroy_mailbox_with(&id, true)?;
             Ok(remote_folders(&self.jmap_places(a, s, true)?))
         })?;
@@ -2509,4 +2581,95 @@ pub struct HeldSubmission {
     pub subject: String,
     /// When it goes (Unix seconds).
     pub send_at: i64,
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    fn place(id: &str, path: &str, folder: Option<Folder>, collection: bool) -> Place {
+        Place {
+            id: id.into(),
+            path: path.into(),
+            depth: path.matches('/').count(),
+            folder,
+            collection,
+            nestable: true,
+            subscribed: Some(true),
+        }
+    }
+
+    /// Mailbox/queryChanges (RFC 8620 §5.6): removed ids leave, added and
+    /// moved ones land at their index, lowest first.
+    #[test]
+    fn query_changes_apply_in_order() {
+        let ids: Vec<String> = ["a", "b", "c", "d"].map(str::to_owned).to_vec();
+        let c = jmap::QueryChanges {
+            removed: vec!["b".into(), "d".into()],
+            // "c" moved to the front; "e" is new, at the end.
+            added: vec![("e".into(), 2), ("c".into(), 0)],
+            total: None,
+            new_state: "2".into(),
+        };
+        assert_eq!(apply_query_changes(&ids, &c), ["c", "a", "e"]);
+        // An index past the end goes at the end, rather than panicking.
+        let c = jmap::QueryChanges {
+            added: vec![("z".into(), 99)],
+            ..Default::default()
+        };
+        assert_eq!(apply_query_changes(&ids, &c), ["a", "b", "c", "d", "z"]);
+    }
+
+    /// However many ids a server sends, what is kept stays bounded.
+    #[test]
+    fn query_changes_are_bounded() {
+        let c = jmap::QueryChanges {
+            added: (0..MOST_MAILBOXES + 50)
+                .map(|i| (format!("m{i}"), i))
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(apply_query_changes(&[], &c).len(), MOST_MAILBOXES);
+    }
+
+    /// Only the account's own folders are renamed, moved, subscribed to or
+    /// deleted: not standard folders, nor those collecting others' mail.
+    #[test]
+    fn own_folders_leave_out_standard_and_collections() {
+        let places = [
+            place("i", "Inbox", Some(Folder::Inbox), false),
+            place("all", "All Mail", None, true),
+            place("w", "Work", None, false),
+            place("c", "Work/Clients", None, false),
+        ];
+        assert_eq!(own_folder(&places, "Work").unwrap().id, "w");
+        assert!(own_folder(&places, "Inbox").is_err());
+        assert!(own_folder(&places, "All Mail").is_err());
+        assert!(own_folder(&places, "Nowhere").is_err());
+    }
+
+    #[test]
+    fn moved_paths_follow_ids() {
+        let before = [
+            place("w", "Work", None, false),
+            place("c", "Work/Clients", None, false),
+            place("p", "Personal", None, false),
+        ];
+        let after = [
+            place("w", "Archive/Work", None, false),
+            place("c", "Archive/Work/Clients", None, false),
+            place("p", "Personal", None, false),
+        ];
+        assert_eq!(
+            moved_paths(&before, &after),
+            [
+                ("Work".to_owned(), "Archive/Work".to_owned()),
+                ("Work/Clients".to_owned(), "Archive/Work/Clients".to_owned()),
+            ]
+        );
+        assert!(inside_or_same("Work", "Work/Clients"));
+        assert!(!inside_or_same("Work", "Workshop"));
+        assert_eq!(parent_path("Work/Clients"), Some("Work"));
+        assert_eq!(parent_path("Work"), None);
+    }
 }

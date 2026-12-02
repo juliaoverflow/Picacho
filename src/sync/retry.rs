@@ -32,7 +32,55 @@ impl std::fmt::Display for Unreachable {
 impl std::error::Error for Unreachable {}
 
 /// Whether trying again later may work: a lost connection, or a server
-/// that couldn't be reached.
+/// that couldn't be reached (refused, no route, no network, a name that
+/// didn't resolve, an HTTP request that couldn't connect or timed out), or
+/// one that asked to be asked later (a busy DAV server).
 pub(crate) fn later(error: &anyhow::Error) -> bool {
-    transient(error) || error.chain().any(|cause| cause.is::<Unreachable>())
+    transient(error)
+        || error.chain().any(|cause| {
+            if cause.is::<Unreachable>() || cause.is::<super::dav::Busy>() {
+                return true;
+            }
+            if let Some(e) = cause.downcast_ref::<reqwest::Error>() {
+                return e.is_connect() || e.is_timeout();
+            }
+            cause.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::NotConnected
+                        | std::io::ErrorKind::AddrNotAvailable
+                        | std::io::ErrorKind::NetworkUnreachable
+                        | std::io::ErrorKind::HostUnreachable
+                        | std::io::ErrorKind::NetworkDown
+                )
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreachable_servers_are_tried_later() {
+        for kind in [
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::ConnectionRefused,
+            std::io::ErrorKind::NetworkUnreachable,
+            std::io::ErrorKind::HostUnreachable,
+        ] {
+            let e = anyhow::Error::new(std::io::Error::from(kind)).context("while saving");
+            assert!(later(&e), "{kind:?}");
+        }
+        assert!(later(&anyhow::Error::new(Unreachable("no route".into()))));
+        assert!(later(&anyhow::Error::new(super::super::dav::Busy {
+            seconds: 5
+        })));
+        // A refusal is final: asking again changes nothing.
+        assert!(!later(&anyhow::anyhow!("the server refused")));
+        assert!(!later(&anyhow::Error::new(std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        ))));
+    }
 }

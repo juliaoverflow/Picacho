@@ -12,7 +12,9 @@
 //! the person moved to another category (Move to Category…, or dragged onto
 //! a tab): a small linear layer over the same features, added to the
 //! model's scores, so mail like what they moved goes where they put it,
-//! whoever sends it. It stays on this device, and can be forgotten.
+//! whoever sends it. It stays on this device unless Settings Sync's
+//! encrypted Local AI Learning group shares it (`to_compact`), and can be
+//! forgotten.
 use super::otp::{vector_in, words};
 use super::replies::concepts_in;
 use super::runtime::NativeTagger;
@@ -322,9 +324,99 @@ const RATE: f32 = 0.6;
 const PASSES: usize = 4;
 const LIMIT: f32 = 4.;
 
+/// What starts `Learned::to_compact`'s bytes: the format and its version.
+const COMPACT_MAGIC: &[u8; 3] = b"PL1";
+/// A weight's step in the compact form: weights are kept as multiples of
+/// it, in 16 bits (`LIMIT` times this fits).
+const COMPACT_SCALE: f32 = 8192.;
+
 impl Learned {
     pub fn is_empty(&self) -> bool {
         self.lessons == 0
+    }
+
+    /// As text for Settings Sync, small: the bias as it is, each weight in
+    /// 16 bits (steps of 1/8192, a weight never passing `LIMIT`), base64.
+    /// Read back (`from_compact`) and written again, the same text.
+    pub fn to_compact(&self) -> String {
+        use base64::Engine as _;
+        let n = self.weights.len().min(MAX_FEATURES);
+        let mut out =
+            Vec::with_capacity(COMPACT_MAGIC.len() + 7 + 4 * CLASSES + n * (2 + 2 * CLASSES));
+        out.extend_from_slice(COMPACT_MAGIC);
+        out.push(CLASSES as u8);
+        out.extend_from_slice(&self.lessons.to_le_bytes());
+        for b in self.bias {
+            out.extend_from_slice(&b.clamp(-LIMIT, LIMIT).to_le_bytes());
+        }
+        out.extend_from_slice(&(n as u16).to_le_bytes());
+        for (i, w) in self.weights.iter().take(n) {
+            out.extend_from_slice(&(*i as u16).to_le_bytes());
+            for w in w {
+                let q = (w.clamp(-LIMIT, LIMIT) * COMPACT_SCALE)
+                    .round()
+                    .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+                out.extend_from_slice(&q.to_le_bytes());
+            }
+        }
+        base64::engine::general_purpose::STANDARD.encode(out)
+    }
+
+    /// What `to_compact` wrote, or `None` for anything else: another
+    /// number of categories, features outside the model's, out of order
+    /// or past `MAX_FEATURES`, values that aren't numbers, a wrong length.
+    pub fn from_compact(text: &str) -> Option<Self> {
+        use base64::Engine as _;
+        let most = COMPACT_MAGIC.len() + 7 + 4 * CLASSES + MAX_FEATURES * (2 + 2 * CLASSES);
+        if text.len() > most.div_ceil(3) * 4 {
+            return None;
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(text.trim())
+            .ok()?;
+        let rest = bytes.strip_prefix(COMPACT_MAGIC.as_slice())?;
+        let (&classes, rest) = rest.split_first()?;
+        if usize::from(classes) != CLASSES {
+            return None;
+        }
+        let (lessons, rest) = rest.split_first_chunk::<4>()?;
+        let mut learned = Learned {
+            lessons: u32::from_le_bytes(*lessons),
+            ..Learned::default()
+        };
+        let mut rest = rest;
+        for b in &mut learned.bias {
+            let (v, r) = rest.split_first_chunk::<4>()?;
+            let v = f32::from_le_bytes(*v);
+            if !v.is_finite() {
+                return None;
+            }
+            *b = v.clamp(-LIMIT, LIMIT);
+            rest = r;
+        }
+        let (n, mut rest) = rest.split_first_chunk::<2>()?;
+        let n = usize::from(u16::from_le_bytes(*n));
+        if n > MAX_FEATURES || rest.len() != n * (2 + 2 * CLASSES) {
+            return None;
+        }
+        let mut last: Option<u16> = None;
+        for _ in 0..n {
+            let (i, r) = rest.split_first_chunk::<2>()?;
+            let i = u16::from_le_bytes(*i);
+            if usize::from(i) >= DIM || last.is_some_and(|l| l >= i) {
+                return None;
+            }
+            last = Some(i);
+            rest = r;
+            let mut w = [0.; CLASSES];
+            for w in &mut w {
+                let (q, r) = rest.split_first_chunk::<2>()?;
+                *w = (f32::from(i16::from_le_bytes(*q)) / COMPACT_SCALE).clamp(-LIMIT, LIMIT);
+                rest = r;
+            }
+            learned.weights.insert(u32::from(i), w);
+        }
+        Some(learned)
     }
     /// What it adds to each category's log-probability for features `x`.
     fn adjust(&self, x: &[(usize, f32)]) -> [f32; CLASSES] {
@@ -472,6 +564,16 @@ impl Ai {
         }
         next.generation = generation_of(&next.learned);
         next
+    }
+
+    /// The same model with what was learned `learned` (read again after
+    /// Settings Sync brought another computer's).
+    pub fn with_learned(&self, learned: Learned) -> Self {
+        Self {
+            model: self.model.clone(),
+            generation: generation_of(&learned),
+            learned,
+        }
     }
 
     /// The same model, having forgotten what it learned here.
@@ -745,5 +847,60 @@ mod tests {
         assert!(
             (forgot.probabilities(&webinar(9))[Category::Updates as usize] - before).abs() < 1e-6
         );
+    }
+
+    #[test]
+    fn learning_goes_compact_and_back_exactly() {
+        let mut learned = Learned {
+            lessons: 7,
+            ..Learned::default()
+        };
+        learned.bias[0] = 0.125;
+        learned.bias[CLASSES - 1] = -9.;
+        learned.weights.insert(3, [0.3; CLASSES]);
+        learned.weights.insert((DIM - 1) as u32, [-3.999; CLASSES]);
+        let text = learned.to_compact();
+        let back = Learned::from_compact(&text).unwrap();
+        assert_eq!(back.lessons, 7);
+        assert_eq!(back.bias[CLASSES - 1], -LIMIT, "clamped");
+        assert!((back.weights[&3][0] - 0.3).abs() < 1. / COMPACT_SCALE);
+        // Read back and written again: the same text, so it isn't shared
+        // again for having been read.
+        assert_eq!(back.to_compact(), text);
+        assert_eq!(Learned::default().to_compact().len() % 4, 0);
+        // Anything else is refused.
+        use base64::Engine as _;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(&text)
+            .unwrap();
+        for bad in [
+            raw[..raw.len() - 1].to_vec(),
+            [b"XX1".as_slice(), &raw[3..]].concat(),
+            {
+                let mut r = raw.clone();
+                r[3] = CLASSES as u8 + 1;
+                r
+            },
+            {
+                // Features out of order.
+                let mut r = raw.clone();
+                let first = 3 + 1 + 4 + 4 * CLASSES + 2;
+                let second = first + 2 + 2 * CLASSES;
+                let (a, b) = (r[first..first + 2].to_vec(), r[second..second + 2].to_vec());
+                r[first..first + 2].copy_from_slice(&b);
+                r[second..second + 2].copy_from_slice(&a);
+                r
+            },
+        ] {
+            let text = base64::engine::general_purpose::STANDARD.encode(bad);
+            assert!(Learned::from_compact(&text).is_none());
+        }
+        assert!(Learned::from_compact("not base64!").is_none());
+        let nan = {
+            let mut r = raw.clone();
+            r[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
+            base64::engine::general_purpose::STANDARD.encode(r)
+        };
+        assert!(Learned::from_compact(&nan).is_none());
     }
 }

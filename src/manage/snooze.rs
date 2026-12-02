@@ -87,6 +87,9 @@ pub(crate) static SNOOZE_LIST: ListKind<Snoozed> = ListKind {
     store: store_snooze_list,
     guard: &SNOOZED,
     always_lock: true,
+    codec: None,
+    check: None,
+    every: super::shared::SYNC_EVERY,
 };
 
 /// A snoozed message.
@@ -335,6 +338,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.snooze_proton(a, &current, until);
         }
+        if a.zero_access() {
+            return self.snooze_za(a, &current, until);
+        }
         if a.provider == Provider::Jmap {
             return self.snooze_jmap(a, &current, until);
         }
@@ -398,6 +404,9 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         if a.provider == Provider::Proton {
             return self.wake_due_proton(a);
+        }
+        if a.zero_access() {
+            return self.wake_due_za(a);
         }
         if a.provider == Provider::Jmap {
             return self.wake_due_jmap(a);
@@ -503,6 +512,82 @@ impl Backend {
         }
         self.save_snoozed(None, &a.id, &list)?;
         Ok(folder)
+    }
+    /// Zero-access Pinal Mail: snoozed mail waits in Picacho/Snoozed at the
+    /// server, made if missing; the times are kept on this computer (and
+    /// shared through Picacho's notes), with the messages' ids, which stay
+    /// the same when they move.
+    fn snooze_za(&self, a: &Account, current: &[Mail], until: i64) -> Result<String> {
+        let folder = self.snooze_folder_za(a)?;
+        let moving: Vec<Mail> = current
+            .iter()
+            .filter(|m| !(m.folder == Folder::Other && m.remote_folder == folder))
+            .cloned()
+            .collect();
+        if !moving.is_empty() {
+            let change = Change::MoveTo(folder.clone());
+            self.change_za(a, &moving, &change)?;
+            self.commit_change(&moving, change, false)?;
+        }
+        let mut list = self.snoozed(&a.id);
+        for m in current {
+            list.retain(|s| s.message_id != m.message_id);
+            list.push(Snoozed {
+                message_id: m.message_id.trim().to_owned(),
+                subject: m.subject.clone(),
+                sender: m.sender.clone(),
+                until,
+                folder: folder.clone(),
+                ids: super::zero_access::za_id(a, m)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+                changed: 0,
+            });
+        }
+        self.save_snoozed(None, &a.id, &list)?;
+        Ok(folder)
+    }
+    /// Zero-access Pinal Mail: brings back the messages whose time has come.
+    fn wake_due_za(&self, a: &Account) -> Result<Vec<Snoozed>> {
+        let now = chrono::Utc::now().timestamp();
+        let (due, waiting): (Vec<Snoozed>, Vec<Snoozed>) = self
+            .snoozed(&a.id)
+            .into_iter()
+            .partition(|s| s.until <= now);
+        if due.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut woken = Vec::new();
+        let mut kept = waiting;
+        let mut due = due.into_iter();
+        for s in due.by_ref() {
+            let ids: Vec<String> = if s.ids.is_empty() {
+                // Snoozed elsewhere (the shared list): found by Message-ID.
+                self.store
+                    .summaries(&a.id, Mailbox::Remote(s.folder.clone()))?
+                    .iter()
+                    .filter(|m| m.message_id.trim() == s.message_id)
+                    .filter_map(|m| super::zero_access::za_id(a, m).map(str::to_owned))
+                    .collect()
+            } else {
+                s.ids.clone()
+            };
+            match self.wake_za(a, &ids, &s.folder) {
+                Ok(true) => woken.push(s),
+                // Moved out of Snoozed by hand, or its folder is gone.
+                Ok(false) => {}
+                Err(e) if crate::sync::retry::later(&e) => {
+                    kept.push(s);
+                    kept.extend(due);
+                    self.save_snoozed(None, &a.id, &kept)?;
+                    return Err(e);
+                }
+                Err(_) => {}
+            }
+        }
+        self.save_snoozed(None, &a.id, &kept)?;
+        Ok(woken)
     }
     /// Proton: brings back the messages whose time has come.
     fn wake_due_proton(&self, a: &Account) -> Result<Vec<Snoozed>> {

@@ -6,7 +6,9 @@
 //! message by message. Shipping mail known only by its headers is
 //! downloaded so its tracking numbers can be read. The reader also shows
 //! the tracking numbers of the open message. Its Receipts section (see
-//! `receipts`) lists what the mail says was paid.
+//! `receipts`) lists what the mail says was paid. Its Daily digest (see
+//! `digest`), while summaries are on, shows the inbox's latest digest and
+//! sets when the inbox's digests are written.
 use super::*;
 use crate::manage::local_ai::parcel::Confirmer;
 use crate::manage::parcels::{self, Event, Override, Parcel, STAGES, Source, Status, Tracked};
@@ -56,6 +58,7 @@ impl MailApp {
         // Opened again, it shows its widgets, and every package.
         self.summary_packages = false;
         self.summary_receipts = false;
+        self.summary_digest = false;
         if self.summary_search {
             self.search_parcels(false, w, cx);
         }
@@ -78,6 +81,10 @@ impl MailApp {
         self.summary_fetching = false;
         self.summary_generation += 1;
         self.load_summary(cx);
+        // Its Daily digest widget shows the digests kept.
+        if self.summarizing.on {
+            self.load_digests(cx);
+        }
         cx.notify();
     }
 
@@ -127,7 +134,8 @@ impl MailApp {
                     .flatten();
                 let parcels = b.store.parcels(&accounts, model.as_ref())?;
                 let receipts = b.store.receipts(&accounts)?;
-                Ok((parcels, receipts))
+                let overview = super::overview::read(&b, &accounts, chrono::Utc::now().timestamp());
+                Ok((parcels, receipts, overview))
             },
             move |this, result, cx| {
                 if generation != this.summary_generation {
@@ -138,7 +146,8 @@ impl MailApp {
                     return;
                 }
                 match result {
-                    Ok((scan, mut receipts)) => {
+                    Ok((scan, mut receipts, overview)) => {
+                        this.summary_overview = overview;
                         this.receipts = std::mem::take(&mut receipts.listed);
                         this.receipts_scanned = receipts.scanned;
                         this.apply_hidden_receipts();
@@ -392,6 +401,7 @@ impl MailApp {
         };
         self.summary_packages = true;
         self.summary_receipts = false;
+        self.summary_digest = false;
         // A hidden parcel being edited stays in sight.
         if t.hidden {
             self.summary_show_hidden = true;
@@ -489,6 +499,7 @@ impl MailApp {
         if open {
             self.summary_packages = true;
             self.summary_receipts = false;
+            self.summary_digest = false;
             self.parcel_search.update(cx, |s, cx| s.focus(w, cx));
             self.load_parcel_texts(cx);
         } else {
@@ -739,15 +750,18 @@ impl MailApp {
                 .and_then(|id| self.account_name(id))
                 .unwrap_or_default()
         };
-        let page = self.summary_packages || self.summary_receipts;
+        let page = self.summary_packages || self.summary_receipts || self.summary_digest;
         // The pages are lists that scroll themselves (see `summary_list`);
-        // the widgets, few, scroll as a whole.
-        let body = if self.summary_receipts {
+        // the widgets, few, and the Daily digest page scroll as a whole.
+        let scrolls = !page || self.summary_digest;
+        let body = if self.summary_digest {
+            self.digest_page(cx)
+        } else if self.summary_receipts {
             self.receipts_page(cx)
         } else if page {
             self.packages_page(cx)
         } else {
-            self.summary_widgets(single, all, cx)
+            self.summary_overview(single, all, cx)
         };
         div()
             .id("summary-page")
@@ -786,7 +800,9 @@ impl MailApp {
                                 .child(icon_el("arrow-left", 13., c.accent))
                                 .child(t!("summary-summary"))
                                 .on_click(cx.listener(|this, _, w, cx| {
-                                    let back = if this.summary_receipts {
+                                    let back = if this.summary_digest {
+                                        Action::SummaryDigest(false)
+                                    } else if this.summary_receipts {
                                         Action::SummaryReceipts(false)
                                     } else {
                                         Action::SummaryPackages(false)
@@ -795,42 +811,46 @@ impl MailApp {
                                 })),
                         )
                     })
-                    // The page's name, and the account under it.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(c.ts(17.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(if self.summary_receipts {
-                                        t!("summary-receipts")
-                                    } else if page {
-                                        t!("summary-packages")
-                                    } else {
-                                        t!("summary-summary")
-                                    }),
-                            )
-                            .when(!title.is_empty(), |d| {
-                                d.child(
+                    // The overview greets, with the day; a page says its
+                    // name, with the account under it.
+                    .when(!page, |d| d.child(self.overview_heading(&title).flex_1()))
+                    .when(page, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .child(
                                     div()
-                                        .id("summary-account")
-                                        .debug_selector(|| "summary-account".into())
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(c.ts(12.))
-                                        .text_color(rgb(c.muted))
-                                        .child(title),
+                                        .text_size(c.ts(17.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(if self.summary_digest {
+                                            t!("summarize-digest")
+                                        } else if self.summary_receipts {
+                                            t!("summary-receipts")
+                                        } else {
+                                            t!("summary-packages")
+                                        }),
                                 )
-                            }),
-                    )
+                                .when(!title.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .id("summary-account")
+                                            .debug_selector(|| "summary-account".into())
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(c.ts(12.))
+                                            .text_color(rgb(c.muted))
+                                            .child(title.clone()),
+                                    )
+                                }),
+                        )
+                    })
                     .when(self.summary_loading || self.summary_fetching, |d| {
                         d.child(spinner(13., c.muted))
                     }),
             )
-            .child(if page {
+            .child(if !scrolls {
                 div()
                     .id("summary-scroll")
                     .flex_1()
@@ -852,22 +872,14 @@ impl MailApp {
             })
     }
 
-    /// The Summary's widgets, laid out from the top left: Packages, then
-    /// Receipts.
-    fn summary_widgets(&self, single: bool, all: bool, cx: &Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_start()
-            .gap_4()
-            .child(self.packages_widget(single, all, cx))
-            .child(self.receipts_widget(single, all, cx))
-            .into_any_element()
-    }
-
     /// The Packages widget: the last updated few parcels, and a link to the
     /// Packages page with every one.
-    fn packages_widget(&self, single: bool, all: bool, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn packages_widget(
+        &self,
+        single: bool,
+        all: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let packages = self.listed_parcels(false).count();
         let shown = packages.min(WIDGET_PACKAGES);
@@ -996,16 +1008,22 @@ impl MailApp {
         let c = self.colors();
         let p = &t.parcel;
         let delivered = t.done();
-        let mut detail = vec![status_text(t)];
-        // Its sender as set by hand first, then its carrier, then its
-        // newest email's sender.
+        // Named by what it is where known (set by hand), else by who sent
+        // it (as set by hand, then its newest email's sender, then its
+        // carrier); its number goes with its stage, under.
         let from = t
             .sender
             .clone()
-            .or_else(|| p.carrier.clone())
-            .or_else(|| sender_name(&t.latest().sender));
-        if let Some(from) = from {
-            detail.push(from);
+            .or_else(|| sender_name(&t.latest().sender))
+            .or_else(|| p.carrier.clone());
+        let title = t
+            .name
+            .clone()
+            .or_else(|| from.clone())
+            .unwrap_or_else(|| p.title());
+        let mut detail = vec![status_text(t)];
+        if let Some(carrier) = p.carrier.clone().filter(|c| Some(c) != from.as_ref()) {
+            detail.push(carrier);
         }
         if quiet(t) {
             detail.push(t!("summary-no-news-since", date = date_full(t.updated)));
@@ -1064,21 +1082,19 @@ impl MailApp {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(c.ts(12.))
+                                    .text_size(c.ts(13.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(t.name.clone().unwrap_or_else(|| p.title())),
+                                    .child(title),
                             )
-                            // Named, its order or number still shows beside.
-                            .when(t.name.is_some(), |d| {
-                                d.child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(c.ts(11.))
-                                        .text_color(rgb(c.muted))
-                                        .child(p.title()),
-                                )
-                            }),
+                            // Its order or number beside, smaller.
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(c.ts(11.))
+                                    .text_color(rgb(c.muted))
+                                    .child(p.title()),
+                            ),
                     )
                     .child(
                         div()
@@ -1493,13 +1509,18 @@ impl MailApp {
     /// the first or last.
     pub(super) fn card_edge(&self, row: AnyElement, first: bool, last: bool) -> AnyElement {
         let c = self.colors();
-        div()
+        let edge = div()
             .border_l_1()
             .border_r_1()
             .border_color(rgb(c.border))
-            .when(first, |d| d.mt_3().border_t_1().rounded_t(px(radius_md())))
+            .when(first, |d| d.border_t_1().rounded_t(px(radius_md())))
             .when(last, |d| d.border_b_1().rounded_b(px(radius_md())))
-            .child(row)
+            .child(row);
+        // Spaced from what's above by padding, not a margin: the list
+        // measures each row's own box, so a margin overlapped its neighbour.
+        div()
+            .when(first, |d| d.pt_3())
+            .child(edge)
             .into_any_element()
     }
 
@@ -2145,7 +2166,7 @@ fn parcel_matches(
 }
 
 /// Whether a parcel not delivered has had no news for `QUIET_DAYS`.
-fn quiet(t: &Tracked) -> bool {
+pub(super) fn quiet(t: &Tracked) -> bool {
     t.manual.is_none()
         && !t.finished()
         && t.trouble.is_none()

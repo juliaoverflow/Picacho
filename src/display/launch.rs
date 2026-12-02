@@ -1,6 +1,8 @@
 //! What Picacho was opened to do: write to a `mailto:` address (Picacho as
-//! the default email app), show an email file (.eml or Outlook .msg), or start
-//! a message with files attached (`attach:` and a path: a phone's Share sheet).
+//! the default email app), show an email file (.eml or Outlook .msg), start
+//! a message with files attached (`attach:` and a path: a phone's Share
+//! sheet), or take what macOS's Share menu left (`picacho://share`, whose
+//! files the window collects from the App Group container: `manage::shares`).
 //! These come from the command line, from a later launch (passed on by
 //! `instance`), from the background process handover file (`pending-launch.json`),
 //! or from the system (macOS's open-URL and open-file events), and wait here
@@ -41,14 +43,22 @@ pub fn request(arg: &str) -> Option<String> {
     if crate::manage::widgets::WidgetAction::parse(arg).is_some() {
         return Some(arg.to_owned());
     }
+    // The Share extension's link names no file: it only says to look in the
+    // App Group container, whose shares any link may have Picacho take (it
+    // starts messages; nothing is sent).
+    #[cfg(target_os = "macos")]
+    if crate::manage::shares::is_link(arg) {
+        return Some(crate::manage::shares::LINK.to_owned());
+    }
     if let Some(target) = arg.strip_prefix(NOTIFICATION) {
-        // Opens a message, or starts a reply to it, at most: anyone who can
-        // start Picacho (any program, a link) may ask for this, so never a
-        // button that changes mail (Archive, Delete, Mark as Read), which
-        // notifications' own buttons do where they're pressed.
+        // Opens a message (or a digest, or a reminder's event or task), or
+        // starts a reply to it, at most: anyone who can start Picacho (any
+        // program, a link) may ask for this, so never a button that changes
+        // mail (Archive, Delete, Mark as Read), which notifications' own
+        // buttons do where they're pressed.
         return serde_json::from_str::<super::notify::Target>(target)
             .ok()
-            .filter(|t| matches!(t.action.as_deref(), None | Some("reply")))
+            .filter(super::notify::Target::opens_only)
             .map(|_| arg.to_owned());
     }
     if let Some(path) = arg.strip_prefix("attach:") {
@@ -203,6 +213,39 @@ pub fn load_pending(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether `request` is the Share extension's (`picacho://share`, as
+/// `request` keeps it): the window then takes the shares waiting. Only on
+/// macOS, the one system with that extension on this side.
+pub fn is_shares(request: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        request == crate::manage::shares::LINK
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        false
+    }
+}
+
+/// Asks the window to take what macOS's Share extension left, if anything
+/// waits: when the window opens or is brought forward, should the extension
+/// not have been able to open Picacho itself.
+#[cfg(target_os = "macos")]
+pub fn push_waiting_shares() {
+    if !crate::manage::shares::waiting() {
+        return;
+    }
+    let queued = REQUESTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|r| is_shares(r));
+    if !queued {
+        push(crate::manage::shares::LINK.to_owned());
+    }
+}
+
 /// Keeps a request for the main window.
 pub fn push(request: String) {
     REQUESTS
@@ -240,9 +283,78 @@ pub fn opened(urls: Vec<String>) {
     crate::sync::oauth::opened(others);
 }
 
+/// What a link the system opened Picacho with asks the window for: a
+/// `mailto:` address, or a widget's `picacho://widget/…` link. Never a file,
+/// a notification or `attach:`, which come from Picacho's own side (any app
+/// or web page can open a link).
+#[cfg(any(target_os = "ios", test))]
+pub fn link_request(url: &str) -> Option<String> {
+    request(url).filter(|r| {
+        r.get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("mailto:"))
+            || crate::manage::widgets::WidgetAction::parse(r).is_some()
+    })
+}
+
+/// A link iOS opened Picacho with (its email files come copied, through
+/// `picacho_ios_launch`): `mailto:` and widgets' links are kept for the
+/// window; the rest go to a browser sign-in waiting for its redirect.
+#[cfg(target_os = "ios")]
+pub fn opened_link(url: String) {
+    match link_request(&url) {
+        Some(r) => push(r),
+        None => crate::sync::oauth::opened(vec![url]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_from_anywhere_ask_only_for_mail_and_widgets() {
+        assert_eq!(
+            link_request("mailto:ana@example.com?subject=Hi").as_deref(),
+            Some("mailto:ana@example.com?subject=Hi")
+        );
+        assert_eq!(
+            link_request("MAILTO:ana@example.com").as_deref(),
+            Some("MAILTO:ana@example.com")
+        );
+        assert!(link_request("picacho://widget/compose").is_some());
+        // Sign-in redirects aren't the window's.
+        assert_eq!(link_request("picacho://callback?code=1&state=2"), None);
+        assert_eq!(link_request("tech.pinal.picacho:/oauth?code=1"), None);
+        // Nor files, notifications or attachments, whatever the link says.
+        let dir = std::env::temp_dir().join(format!("picacho-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let eml = dir.join("note.eml");
+        std::fs::write(&eml, "Subject: Hi\r\n\r\nHello").unwrap();
+        let file_url = url::Url::from_file_path(&eml).unwrap().to_string();
+        assert!(request(&file_url).is_some());
+        assert_eq!(link_request(&file_url), None);
+        assert_eq!(link_request(eml.to_str().unwrap()), None);
+        assert_eq!(link_request(&format!("attach:{}", eml.display())), None);
+        let notification = format!(
+            "{NOTIFICATION}{}",
+            serde_json::to_string(&super::super::notify::Target {
+                account: "a".into(),
+                mailbox: crate::manage::model::Folder::Inbox.into(),
+                message: Some("m".into()),
+                messages: vec![],
+                action: None,
+            })
+            .unwrap()
+        );
+        assert!(request(&notification).is_some());
+        assert_eq!(link_request(&notification), None);
+        assert_eq!(link_request("mailto:a@b\nc"), None);
+        assert_eq!(
+            link_request(&format!("mailto:{}", "a".repeat(MAX_REQUEST))),
+            None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn mailto_and_email_files_are_requests() {
@@ -263,6 +375,14 @@ mod tests {
             Some("picacho://widget/compose?account=a1")
         );
         assert_eq!(request("picacho://callback?code=xyz"), None);
+        // The macOS Share extension's link, kept as one request whatever
+        // share it names.
+        let share = format!("picacho://share/{}", uuid::Uuid::new_v4());
+        assert_eq!(
+            request(&share).as_deref(),
+            cfg!(target_os = "macos").then_some("picacho://share")
+        );
+        assert_eq!(request("picacho://share/../x"), None);
         assert_eq!(request("https://example.com"), None);
         assert_eq!(request("mailto:a@b\nc"), None);
         assert!(
@@ -288,6 +408,12 @@ mod tests {
         for action in ["trash", "archive", "read", "delete"] {
             assert!(request(&target(Some(action))).is_none(), "{action}");
         }
+        // A reminder's event or task, and a digest, only open.
+        assert!(request(&target(Some("event:2026-12-02||standup@x"))).is_some());
+        assert!(request(&target(Some("task:t1"))).is_some());
+        assert!(request(&target(Some("digest:2026-12-02|today|a"))).is_some());
+        assert!(request(&target(Some("event:2026-12-02|x|standup"))).is_none());
+        assert!(request(&target(Some("task:"))).is_none());
         let dir = std::env::temp_dir().join(format!("picacho-launch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let eml = dir.join("note.eml");

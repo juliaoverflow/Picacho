@@ -19,8 +19,10 @@
 //! (`empty_on_exit`), within a time limit so closing never hangs.
 //!
 //! Settings are one Store preference (`PREFERENCE`); when each rule last
-//! ran is another (`RUNS`). Neither is shared with other computers: rules
-//! name this computer's accounts, and deleting is best decided on each.
+//! ran is another (`RUNS`), this computer's own. The settings are shared
+//! with other computers only where asked (Settings Sync's encrypted
+//! Cleanup Rules group, `settings_sync`), naming accounts by address
+//! there.
 use super::*;
 use chrono::{Datelike, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -290,7 +292,7 @@ impl RetentionSettings {
     /// Odd values from a file or another computer made sane: rules for
     /// mailboxes that can't have one dropped, one rule per mailbox, a
     /// bounded number of them.
-    fn sanitized(mut self) -> Self {
+    pub(crate) fn sanitized(mut self) -> Self {
         let mut seen = BTreeSet::new();
         self.policies = std::mem::take(&mut self.policies)
             .into_iter()
@@ -777,7 +779,7 @@ impl Backend {
         if a.provider == Provider::Jmap {
             return self.dated_folder_jmap(a, segments);
         }
-        if a.provider == Provider::Proton || a.native_api() || a.ews() {
+        if a.provider == Provider::Proton || a.native_api() || a.ews() || a.zero_access() {
             return self.dated_folder_own(a, segments);
         }
         self.dated_folder_imap(a, segments)

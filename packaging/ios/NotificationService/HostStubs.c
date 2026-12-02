@@ -1,0 +1,116 @@
+// The Notification Service Extension links the same Rust library as the
+// app (libpicacho.a), which calls functions the app's Swift implements
+// (src/ios.rs, src/ios/keys.rs, src/manage/{translate,summarize}/system.rs).
+// None of them is reached while a push is handled; these stand in for them
+// here (weak, should the extension ever implement one itself). A test (src/manage/apns_push.rs,
+// `the_extension_has_every_host_function`) keeps this list complete: a
+// function the library gains is a link error here otherwise.
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define WEAK __attribute__((weak))
+
+typedef void (*PicachoAnswer)(void *context, const uint8_t *answer, size_t len);
+
+// src/ios.rs
+WEAK void picacho_ios_publish_widgets(const uint8_t *json, size_t len) {
+    (void)json;
+    (void)len;
+}
+WEAK void picacho_ios_notify(const uint8_t *json, size_t len) {
+    (void)json;
+    (void)len;
+}
+WEAK void picacho_ios_notification_categories(const uint8_t *json, size_t len) {
+    (void)json;
+    (void)len;
+}
+WEAK void picacho_ios_set_background(bool on) { (void)on; }
+// The extension sets the icon's count from its answer (`badge`) instead.
+WEAK void picacho_ios_set_badge(intptr_t count) { (void)count; }
+// No screen to speak for in an extension.
+WEAK void picacho_ios_announce(const uint8_t *text, size_t len, bool assertive) {
+    (void)text;
+    (void)len;
+    (void)assertive;
+}
+WEAK bool picacho_ios_verify_start(int32_t id, const uint8_t *url, size_t len, const uint8_t *title,
+                                   size_t title_len) {
+    (void)id;
+    (void)url;
+    (void)len;
+    (void)title;
+    (void)title_len;
+    return false;
+}
+WEAK void picacho_ios_verify_close(int32_t id) { (void)id; }
+WEAK void picacho_ios_open_app_settings(void) {}
+WEAK void picacho_ios_write_begin(void) {}
+WEAK void picacho_ios_write_end(void) {}
+// No print dialog in an extension (1: printing isn't available).
+WEAK bool picacho_ios_print_available(void) { return false; }
+WEAK int32_t picacho_ios_print(const uint8_t *pdf, size_t len, const uint8_t *title,
+                               size_t title_len, bool landscape) {
+    (void)pdf;
+    (void)len;
+    (void)title;
+    (void)title_len;
+    (void)landscape;
+    return 1;
+}
+
+// src/ios/keys.rs: no NFC in an extension.
+WEAK bool picacho_ios_nfc_available(void) { return false; }
+WEAK bool picacho_ios_nfc_begin(const uint8_t *message, size_t len, const uint8_t *not_key,
+                                size_t not_key_len, const uint8_t *hold_still,
+                                size_t hold_still_len) {
+    (void)message;
+    (void)len;
+    (void)not_key;
+    (void)not_key_len;
+    (void)hold_still;
+    (void)hold_still_len;
+    return false;
+}
+// 3: the session ended.
+WEAK int32_t picacho_ios_nfc_poll(void) { return 3; }
+// -1: the key was lost.
+WEAK intptr_t picacho_ios_nfc_transceive(const uint8_t *apdu, size_t len, uint8_t *out,
+                                         size_t cap) {
+    (void)apdu;
+    (void)len;
+    (void)out;
+    (void)cap;
+    return -1;
+}
+WEAK void picacho_ios_nfc_message(const uint8_t *message, size_t len) {
+    (void)message;
+    (void)len;
+}
+WEAK void picacho_ios_nfc_end(const uint8_t *error, size_t len) {
+    (void)error;
+    (void)len;
+}
+
+// src/manage/translate/system.rs and src/manage/summarize/system.rs: the
+// system's models aren't offered here; a request is answered with nothing.
+WEAK bool picacho_translation_available(void) { return false; }
+WEAK void picacho_translation_request(const uint8_t *json, size_t len, PicachoAnswer done,
+                                      void *context) {
+    (void)json;
+    (void)len;
+    done(context, NULL, 0);
+}
+WEAK bool picacho_summarize_available(void) { return false; }
+WEAK void picacho_summarize_request(const uint8_t *json, size_t len, PicachoAnswer done,
+                                    void *context) {
+    (void)json;
+    (void)len;
+    done(context, NULL, 0);
+}
+
+// src/ios/scenes.rs: the extension has no windows, let alone scenes.
+WEAK bool picacho_ios_supports_multiple_windows(void) { return false; }
+WEAK void picacho_ios_scene_failed(uint64_t token) { (void)token; }

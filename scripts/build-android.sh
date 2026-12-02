@@ -2,7 +2,8 @@
 # Builds Picacho's release APKs (one per ABI and build) into
 # android/app/build/outputs/apk/<build>/release: "fdroid", free software only
 # (F-Droid and GitHub), and "play", with Google's ML Kit for translating mail
-# on the device (android/app/build.gradle.kts).
+# and summarizing it with Gemini Nano on the device
+# (android/app/build.gradle.kts).
 #
 # Needs the Android SDK (ANDROID_HOME), the NDK (ANDROID_NDK_HOME), cargo-ndk,
 # a JDK 17 or later, and the Rust targets for each ABI:

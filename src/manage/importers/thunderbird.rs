@@ -4,8 +4,22 @@
 //! `ImapMail/` (mbox files beside `.msf` indexes, subfolders in `.sbd`
 //! folders, or Maildir folders with the Maildir store), and its address
 //! books in SQLite files (`abook.sqlite`, `history.sqlite`, `abook-N`).
+//! Each account's message filters are beside its mail
+//! (`msgFilterRules.dat`, `filters`), its calendars kept on this computer
+//! in `calendar-data/local.sqlite` (`calendar`), and its OpenPGP keys in
+//! `pubring.gpg` and `secring.gpg` (`keys`).
 use super::*;
 use std::collections::HashMap;
+
+#[path = "thunderbird_calendar.rs"]
+pub(super) mod calendar;
+#[path = "thunderbird_filters.rs"]
+mod filters;
+#[path = "thunderbird_keys.rs"]
+mod keys;
+
+pub(super) use calendar::read as read_calendar;
+pub(super) use keys::import as import_keys;
 
 /// The largest `prefs.js` and `profiles.ini` read.
 const MAX_PREFS: u64 = 16 * 1024 * 1024;
@@ -172,7 +186,16 @@ pub(super) fn scan_profile_dir(dir: &Path, name: &str) -> Option<FoundProfile> {
             .filter(|s| !s.is_empty())
             .collect()
     };
-    for account in list("mail.accountmanager.accounts") {
+    let accounts = list("mail.accountmanager.accounts");
+    // Each account's first identity's address.
+    let email_of = |account: &str| -> Option<String> {
+        let identity = list(&format!("mail.account.{account}.identities"))
+            .into_iter()
+            .next()?;
+        let email = get(&format!("mail.identity.{identity}.useremail"));
+        email.contains('@').then_some(email)
+    };
+    for account in &accounts {
         let server = get(&format!("mail.account.{account}.server"));
         if server.is_empty() {
             continue;
@@ -193,6 +216,30 @@ pub(super) fn scan_profile_dir(dir: &Path, name: &str) -> Option<FoundProfile> {
                 0,
                 &mut profile.mailboxes,
             );
+            // Its filters: for its own address, or (Local Folders') for
+            // the POP3 accounts that deliver there.
+            let emails: Vec<String> = match kind.as_str() {
+                "imap" | "pop3" => email_of(account).into_iter().collect(),
+                "none" => accounts
+                    .iter()
+                    .filter(|other| {
+                        let theirs = get(&format!("mail.account.{other}.server"));
+                        get(&format!("mail.server.{theirs}.deferred_to_account")) == **account
+                    })
+                    .filter_map(|other| email_of(other))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if matches!(kind.as_str(), "imap" | "pop3" | "none")
+                && let Some(found) = filters::read(
+                    &mail_dir,
+                    &label,
+                    &format!("{}@{}", s("userName"), s("hostname")),
+                    emails,
+                )
+            {
+                profile.filters.push(found);
+            }
         }
         if kind != "imap" && kind != "pop3" {
             continue;
@@ -282,6 +329,8 @@ pub(super) fn scan_profile_dir(dir: &Path, name: &str) -> Option<FoundProfile> {
         });
     }
     profile.address_books = address_books(dir, &prefs);
+    profile.calendars = calendar::calendars(dir, &prefs);
+    profile.keys = keys::found(dir);
     Some(profile)
 }
 
@@ -310,7 +359,7 @@ fn server_dir(profile: &Path, prefs: &HashMap<String, Pref>, server: &str) -> Op
 /// The mailboxes in a server's mail folder: mbox files (with their `.msf`
 /// index beside them, or that start as mbox does) and their `.sbd`
 /// subfolders, or Maildir folders.
-fn mail_folders(
+pub(super) fn mail_folders(
     dir: &Path,
     names: Vec<String>,
     maildir: bool,
@@ -412,7 +461,7 @@ fn address_books(dir: &Path, prefs: &HashMap<String, Pref>) -> Vec<FoundBook> {
             continue;
         }
         match read_sqlite_book(&path) {
-            Ok(cards) if !cards.is_empty() => books.push(FoundBook { name, cards }),
+            Ok(cards) if !cards.is_empty() => books.push(FoundBook::of(name, cards)),
             Ok(_) => {}
             Err(e) => eprintln!("Picacho: couldn't read {}: {e:#}", path.display()),
         }
@@ -564,11 +613,8 @@ user_pref("mail.smtpserver.smtp1.try_ssl", 3);
         drop(db);
         let found = scan_profile_dir(&profile, "default").unwrap();
         assert_eq!(found.address_books.len(), 1);
-        let names: Vec<&str> = found.address_books[0]
-            .cards
-            .iter()
-            .map(|c| c.name.as_str())
-            .collect();
+        let cards = found.address_books[0].cards()?;
+        let names: Vec<&str> = cards.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Bo", "Cy"]);
         let _ = std::fs::remove_dir_all(root);
         Ok(())

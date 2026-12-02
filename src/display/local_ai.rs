@@ -3,7 +3,8 @@
 //! codes the model finds wherever mail is shown, the date and time model
 //! that reads times typed into Snooze and Send Later, the tracking number
 //! model that confirms the parcels the reader and Summary show, and the
-//! reply model that suggests replies under received mail.
+//! reply model that suggests replies under received mail. Summaries have a
+//! group of their own on the page (`summarize.rs`).
 use super::*;
 use crate::manage::local_ai::{self, otp, replies};
 use std::borrow::Cow;
@@ -260,14 +261,27 @@ impl MailApp {
         let Some(code) = self.found_codes(&m).first().cloned() else {
             return;
         };
-        let copied = otp::copyable(&code);
-        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-        // Marked sensitive on Android's own clipboard (see the function).
+        let copied = zeroize::Zeroizing::new(otp::copyable(&code));
+        // Marked sensitive, kept off other devices and cleared after a
+        // while, on each system (see the module).
+        if !crate::display::secret_clipboard::copy(&copied, cx) {
+            self.notice(t!("local-ai-code-not-copied"), true, cx);
+            return;
+        }
+        // Android clears its clipboard itself, when it likes.
         #[cfg(target_os = "android")]
-        crate::android::copy_sensitive_to_system(&copied);
-        #[cfg(not(target_os = "android"))]
-        drop(copied);
         self.notice(t!("local-ai-code-copied"), false, cx);
+        #[cfg(not(target_os = "android"))]
+        self.notice(
+            t!(
+                "local-ai-code-copied-cleared-after",
+                minutes = crate::display::secret_clipboard::LIFETIME
+                    .as_secs()
+                    .div_ceil(60)
+            ),
+            false,
+            cx,
+        );
     }
     pub(super) fn show_codes(&mut self, id: String, show: bool, cx: &mut Context<Self>) {
         if show {
@@ -288,6 +302,97 @@ impl MailApp {
         self.start_parcels(cx);
         self.start_replies(cx);
         self.start_sort_ai(cx);
+        // Who summarizes, for Settings (asked off the window's thread).
+        self.plan_summaries(cx);
+        self.start_attachment_ocr(cx);
+    }
+
+    /// Looks for Tesseract (off the window's thread: it is run to ask its
+    /// version and languages), for Settings and for reading pictures; with
+    /// OCR on, reads what wasn't read with it yet once found.
+    fn start_attachment_ocr(&mut self, cx: &mut Context<Self>) {
+        if !crate::manage::ocr::SUPPORTED {
+            return;
+        }
+        super::summarize::off_thread(
+            self,
+            cx,
+            |_| Ok(crate::manage::ocr::engine().is_some()),
+            |this, found, cx| {
+                let on = this.attachment_ocr && found.unwrap_or(false);
+                crate::manage::ocr::set_on(on);
+                if on {
+                    this.index_texts(cx);
+                }
+            },
+        );
+    }
+
+    /// Settings → Local AI → Text in pictures: on (where Tesseract was
+    /// found), pictures and scans already downloaded are read again with
+    /// it in the background; off, what was read stays in the index.
+    pub(super) fn set_attachment_ocr(&mut self, on: bool, cx: &mut Context<Self>) {
+        let found = matches!(crate::manage::ocr::found(), Some(Some(_)));
+        let on = on && found;
+        self.attachment_ocr = on;
+        self.backend.store.set_preference_soon(
+            crate::manage::ocr::PREFERENCE,
+            if on { "true" } else { "false" },
+        );
+        crate::manage::ocr::set_on(on);
+        if on {
+            self.index_texts(cx);
+        }
+        cx.notify();
+    }
+
+    /// Settings → Local AI → Text in pictures: its switch, and whether
+    /// Tesseract was found (with its version and languages) or how to get
+    /// it.
+    fn attachment_ocr_rows(&self, cx: &Context<Self>) -> Rows {
+        let c = self.colors();
+        let found = crate::manage::ocr::found();
+        let engine = found.flatten();
+        let status = match found {
+            None => t!("local-ai-ocr-looking").to_owned(),
+            Some(Some(e)) => t!(
+                "local-ai-ocr-found",
+                version = e.version.clone(),
+                languages = e.languages.replace('+', ", ")
+            ),
+            Some(None) => t!(
+                "local-ai-ocr-not-found",
+                variable = crate::manage::ocr::PROGRAM_VARIABLE
+            ),
+        };
+        Rows::new()
+            .row(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .when(engine.is_none(), |d| d.opacity(0.5))
+                    .child(self.switch_setting(
+                        t!("local-ai-ocr-read-text-in-pictures"),
+                        t!("local-ai-ocr-read-text-in-pictures-caption"),
+                        "local-ai-ocr".into(),
+                        self.attachment_ocr,
+                        Action::SetAttachmentOcr(engine.is_some() && !self.attachment_ocr),
+                        cx,
+                    )),
+            )
+            .row(
+                div()
+                    .id("local-ai-ocr-status")
+                    .debug_selector(|| "local-ai-ocr-status".into())
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(if matches!(found, Some(None)) {
+                        c.danger
+                    } else {
+                        c.muted
+                    }))
+                    .child(status),
+            )
     }
 
     /// The replies the model suggests for received mail `m` (from its body,
@@ -403,6 +508,7 @@ impl MailApp {
             return;
         };
         let text = s.text.to_owned();
+        self.reread_reply_history();
         self.reply_history.chose(&intent);
         self.save_reply_history();
         self.reply_with_text(text, w, cx);
@@ -410,6 +516,7 @@ impl MailApp {
 
     /// Stops suggesting reply `intent`.
     pub(super) fn dismiss_smart_reply(&mut self, intent: String, cx: &mut Context<Self>) {
+        self.reread_reply_history();
         self.reply_history.dismiss(&intent);
         self.save_reply_history();
         cx.notify();
@@ -425,6 +532,17 @@ impl MailApp {
             cx,
         );
         cx.notify();
+    }
+
+    /// The history as saved, where Settings Sync (here or in the
+    /// background process) brought another computer's since it was read:
+    /// a change starts from it, so none is written over.
+    fn reread_reply_history(&mut self) {
+        let saved = local_ai::reply_history(&self.backend.store);
+        if saved != self.reply_history {
+            self.reply_history = saved;
+            self.reply_history_rev += 1;
+        }
     }
 
     fn save_reply_history(&mut self) {
@@ -580,6 +698,7 @@ impl MailApp {
                             || this.parcel_busy
                             || this.replies_busy
                             || this.sorting.ai_busy
+                            || this.summarizing.downloading
                     })
                     .unwrap_or(false);
                 if !busy {
@@ -738,6 +857,8 @@ impl MailApp {
             self.replies_busy
         } else if model.id == local_ai::CATEGORIES.id {
             self.sorting.ai_busy
+        } else if model.id == local_ai::SUMMARIES.id {
+            self.summarizing.downloading
         } else {
             self.model_busy
         }
@@ -753,6 +874,8 @@ impl MailApp {
             &self.replies_progress
         } else if model.id == local_ai::CATEGORIES.id {
             &self.sorting.ai_progress
+        } else if model.id == local_ai::SUMMARIES.id {
+            &self.summarizing.received
         } else {
             &self.model_progress
         };
@@ -773,6 +896,12 @@ impl MailApp {
         let Some(model) = local_ai::model(&id) else {
             return;
         };
+        // Summaries stay on (the system's model may write them), and the
+        // model is let go of off the window's thread.
+        if model.id == local_ai::SUMMARIES.id {
+            self.delete_summary_model(cx);
+            return;
+        }
         if model.id == local_ai::OTP.id {
             self.set_hide_codes(false, cx);
         }
@@ -815,6 +944,7 @@ impl MailApp {
             self.set_find_parcels(false, cx);
             self.set_suggest_replies(false, cx);
             self.set_sort_ai(false, cx);
+            self.set_summaries(false, cx);
             self.model_error = None;
             self.when_error = None;
             self.parcel_error = None;
@@ -1037,6 +1167,15 @@ impl MailApp {
                 )),
             ))
             .child(self.settings_group(t!("local-ai-features"), features))
+            // Tesseract on this computer: no model of Local AI's, so its
+            // switch leaves it.
+            .when(crate::manage::ocr::SUPPORTED, |d| {
+                d.child(self.settings_group(
+                    t!("local-ai-ocr-text-in-pictures"),
+                    self.attachment_ocr_rows(cx),
+                ))
+            })
+            .child(self.settings_group(t!("summarize-summaries"), self.summaries_group(cx)))
             // Picacho's own translation models run here too; Translation
             // keeps and manages them (Local AI's switch leaves them).
             .child(self.settings_group(
@@ -1201,7 +1340,13 @@ impl MailApp {
         let Some(model) = local_ai::model(id) else {
             return div().into_any_element();
         };
-        let features: Vec<&str> = model.features.to_vec();
+        // Summaries go on without it where the system has a model.
+        let summaries = model.id == local_ai::SUMMARIES.id;
+        let features: Vec<&str> = if summaries {
+            Vec::new()
+        } else {
+            model.features.to_vec()
+        };
         let content = div()
             .flex()
             .flex_col()
@@ -1220,10 +1365,14 @@ impl MailApp {
                 div()
                     .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
-                    .child(t!(
-                        "local-ai-deleting-it-turns-off-these-features",
-                        count = features.len()
-                    )),
+                    .child(if summaries {
+                        t!("summarize-delete-sheet-note").to_owned()
+                    } else {
+                        t!(
+                            "local-ai-deleting-it-turns-off-these-features",
+                            count = features.len()
+                        )
+                    }),
             )
             .children(features.into_iter().map(|f| {
                 div()
@@ -1234,12 +1383,14 @@ impl MailApp {
                     .child(icon_el("close", 12., c.danger))
                     .child(f)
             }))
-            .child(
-                div()
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.muted))
-                    .child(t!("local-ai-turning-the-feature-on-again-downloads")),
-            );
+            .when(!summaries, |d| {
+                d.child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("local-ai-turning-the-feature-on-again-downloads")),
+                )
+            });
         let footer = div()
             .child(div().flex_1())
             .child(self.button(
@@ -1272,9 +1423,9 @@ impl MailApp {
 }
 
 /// Megabytes, as Settings shows sizes.
-fn mb(bytes: u64) -> String {
+pub(super) fn mb(bytes: u64) -> String {
     t!(
         "local-ai-mb",
-        mb = format!("{:.1}", bytes as f64 / 1_000_000.)
+        mb = crate::i18n::decimal(bytes as f64 / 1_000_000., 1)
     )
 }

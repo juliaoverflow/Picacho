@@ -12,6 +12,15 @@ local-ai-this-messages-sign-in-code-is-2 = This message's sign-in code is hidden
 
 local-ai-code-copied = Code copied
 
+# Copied sign-in codes are cleared from the clipboard after a while
+# (src/display/secret_clipboard.rs).
+local-ai-code-copied-cleared-after = { $minutes ->
+        [one] Code copied. It's cleared from the clipboard in { $minutes } minute.
+       *[other] Code copied. It's cleared from the clipboard in { $minutes } minutes.
+    }
+
+local-ai-code-not-copied = This doesn't look like a sign-in code, so it wasn't copied. Show the code to copy it yourself.
+
 local-ai-the-code-model-isnt-ready = The sign-in code model isn't ready yet, so the code can't be picked out. Show the code to copy it yourself.
 
 local-ai-picacho-forgot-which-replies-you-chose = Picacho forgot which replies you chose and turned away
@@ -94,3 +103,15 @@ local-ai-picacho-learned-from-messages-you-moved = { $count ->
 local-ai-picacho-forgot-how-you-sorted = Picacho forgot what it learned from the mail you moved.
 
 local-ai-translation = Translation
+
+local-ai-ocr-text-in-pictures = Text in pictures
+
+local-ai-ocr-read-text-in-pictures = Read text in pictures and scans
+
+local-ai-ocr-read-text-in-pictures-caption = Attachments that are pictures, and PDFs that are scans, are read by Tesseract on this computer so searching finds their words. Nothing is downloaded and nothing leaves the computer; mail already here is read in the background.
+
+local-ai-ocr-looking = Looking for Tesseract…
+
+local-ai-ocr-found = Tesseract { $version }, reading { $languages }.
+
+local-ai-ocr-not-found = Tesseract isn't installed. Install it with your package manager (tesseract-ocr), Homebrew (brew install tesseract) or its Windows installer, then restart Picacho, or name the program in { $variable }.

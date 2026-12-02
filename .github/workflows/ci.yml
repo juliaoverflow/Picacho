@@ -1,5 +1,6 @@
 # The check for dev and every pull request. Only beta and stable deploy
-# (release.yml).
+# (release.yml), and only they are signed: this builds Windows' MSI unsigned,
+# as code from a pull request must never reach a signing key.
 name: CI
 
 on:
@@ -30,3 +31,41 @@ jobs:
         run: sh scripts/check-patches.sh
       - name: Test
         run: cargo test --locked
+
+  windows:
+    name: Windows (${{ matrix.arch }})
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        # ARM64 is cross-compiled with the runner's Visual Studio ARM64 tools.
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.arch }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Signing and widgets script tests
+        shell: pwsh
+        run: |
+          scripts\windows\Signing.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          scripts\windows\Widgets.Tests.ps1
+      - name: Widgets tests
+        shell: pwsh
+        run: dotnet run --project packaging\windows\widgets.Tests -c Release
+      - name: Build the MSI (unsigned)
+        shell: pwsh
+        run: scripts\bundle-windows.ps1 release -Arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned-${{ matrix.arch }}
+          path: dist/*.msi
+          if-no-files-found: error
+          retention-days: 7

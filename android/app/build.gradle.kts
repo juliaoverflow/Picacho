@@ -66,8 +66,9 @@ android {
     // Two builds of the same app: "fdroid", free software only (published
     // to F-Droid and GitHub), and "play", which adds Google's ML Kit for
     // translating mail on the device where Google Play services are
-    // installed (src/play/java/.../Translation.java; src/fdroid has the
-    // same class without it).
+    // installed, and its GenAI summarization (Gemini Nano) for summarizing
+    // mail on phones with AICore (src/play/java/.../Translation.java and
+    // Summarize.java; src/fdroid has the same classes without them).
     flavorDimensions += "store"
     productFlavors {
         create("fdroid") {
@@ -120,5 +121,12 @@ androidComponents {
 dependencies {
     // Translating mail on the device (src/play/java/.../Translation.java).
     "playImplementation"("com.google.mlkit:translate:17.0.3")
+    // Summarizing mail with Gemini Nano (src/play/java/.../Summarize.java).
+    "playImplementation"("com.google.mlkit:genai-summarization:1.0.0-beta1")
+    // Its androidx dependencies bring kotlin-stdlib 1.8 (which has the
+    // jdk7/jdk8 classes in it) beside kotlin-stdlib-jdk7/jdk8 1.6 (which
+    // have the same classes): the BOM puts all three at one version, where
+    // the jdk7/jdk8 artifacts are empty.
+    "playImplementation"(platform("org.jetbrains.kotlin:kotlin-bom:1.8.10"))
     "playImplementation"("com.google.android.gms:play-services-base:18.11.1")
 }

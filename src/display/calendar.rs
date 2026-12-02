@@ -67,6 +67,27 @@ fn event_when_here(e: &Event) -> String {
     }
 }
 
+/// What a reminder of `e` (an event's occurrence, or a task) opens when
+/// its notification is tapped.
+fn reminded(e: &Event) -> crate::display::notify::Reminded {
+    use crate::display::notify::Reminded;
+    if e.task {
+        return Reminded::Task { uid: e.uid.clone() };
+    }
+    // All-day events start at their date's midnight UTC (`parse_in`).
+    let at = chrono::DateTime::from_timestamp(e.start, 0).unwrap_or_default();
+    let day = if e.all_day {
+        at.date_naive()
+    } else {
+        at.with_timezone(&chrono::Local).date_naive()
+    };
+    Reminded::Event {
+        uid: e.uid.clone(),
+        day,
+        occurrence: e.recurrence_id,
+    }
+}
+
 /// Reads "2026-11-24 10:00" (or "2026-11-24" for a date) as local time.
 #[cfg(test)]
 pub(super) fn parse_local(text: &str) -> Option<(i64, bool)> {
@@ -687,7 +708,10 @@ impl MailApp {
                     self.notice(t!("calendar-write-the-times-as-2026-11"), true, cx);
                     return;
                 };
-                let note = value(&self.event_notes, cx);
+                let Some(note) = Self::notes_value(&self.event_notes, cx) else {
+                    self.notice(t!("calendar-notes-too-long"), true, cx);
+                    return;
+                };
                 self.proposing = None;
                 self.task(
                     cx,
@@ -864,6 +888,11 @@ impl MailApp {
                 let Some(uid) = self.event_editing.clone() else {
                     return;
                 };
+                // Another job running (saved twice by Ctrl+Enter, say):
+                // `calendar_run` would drop this one with the editor closed.
+                if self.calendar_busy {
+                    return;
+                }
                 let value =
                     |i: &Entity<InputState>, cx: &Context<Self>| i.read(cx).value().to_string();
                 let summary = value(&self.event_title, cx);
@@ -933,7 +962,11 @@ impl MailApp {
                     .into_iter()
                     .find(|s| !uid.is_empty() && s.event.uid == uid);
                 let location = value(&self.event_location, cx);
-                let description = value(&self.event_notes, cx);
+                let Some(description) = Self::notes_value(&self.event_notes, cx) else {
+                    self.calendar_error = Some(t!("calendar-notes-too-long").into());
+                    cx.notify();
+                    return;
+                };
                 let occurrence = self.event_occurrence.filter(|_| !self.event_all_repeats);
                 if let (Some(at), Some(s)) = (occurrence, &stored)
                     && !s.event.recurrence.is_empty()
@@ -949,9 +982,13 @@ impl MailApp {
                         attendees: s.event.attendees.clone(),
                         ..Default::default()
                     };
+                    let held = self.hand_over_event_lock();
                     self.calendar_run(cx, move |b| {
-                        b.save_occurrence(&uid, at, changed)
-                            .map(|()| t!("calendar-repeat-changed").into())
+                        let saved = b.save_occurrence(&uid, at, changed);
+                        if let Some(uid) = held {
+                            let _ = b.end_event_edit(&uid);
+                        }
+                        saved.map(|()| t!("calendar-repeat-changed").into())
                     });
                     self.event_editing = None;
                     return;
@@ -1032,10 +1069,16 @@ impl MailApp {
                     event.attendees.clear();
                 }
                 let calendar = self.item_editors.event_calendar.clone();
+                let held = self.hand_over_event_lock();
                 self.calendar_run(cx, move |b| {
                     // In the calendar chosen: moved there if it was in another.
                     let calendar = (!calendar.is_empty()).then_some(calendar.as_str());
-                    let saved = b.save_event(event, calendar)?;
+                    let saved = b.save_event(event, calendar);
+                    // Its lock, once saved through it (`event_server.rs`).
+                    if let Some(uid) = held {
+                        let _ = b.end_event_edit(&uid);
+                    }
+                    let saved = saved?;
                     match organizer.filter(|_| invite) {
                         Some(a) => {
                             let n = b.send_invitations(&a, &saved.event.uid)?;
@@ -1047,14 +1090,18 @@ impl MailApp {
                 self.event_editing = None;
             }
             Action::DeleteEvent(uid) => {
+                let held = self.hand_over_event_lock();
                 self.event_editing = None;
                 if let Some(at) = self
                     .event_occurrence
                     .filter(|_| !self.event_all_repeats && self.event_repeat != Repeat::Never)
                 {
                     self.calendar_run(cx, move |b| {
-                        b.delete_occurrence(&uid, at)
-                            .map(|()| t!("calendar-repeat-deleted").into())
+                        let deleted = b.delete_occurrence(&uid, at);
+                        if let Some(uid) = held {
+                            let _ = b.end_event_edit(&uid);
+                        }
+                        deleted.map(|()| t!("calendar-repeat-deleted").into())
                     });
                     return;
                 }
@@ -1074,7 +1121,12 @@ impl MailApp {
                         Some(a) => b.cancel_invitations(&a, &uid).unwrap_or(0),
                         None => 0,
                     };
-                    b.delete_event(&uid)?;
+                    // Its lock is released as it's deleted (`delete_event`).
+                    let deleted = b.delete_event(&uid);
+                    if let Some(uid) = held {
+                        let _ = b.end_event_edit(&uid);
+                    }
+                    deleted?;
                     Ok(if told > 0 {
                         t!("calendar-event-deleted-told-its-cancelled", told = told)
                     } else {
@@ -1222,18 +1274,14 @@ impl MailApp {
                     .map(|ch| if r#"/\:*?"<>|"#.contains(ch) { '-' } else { ch })
                     .collect();
                 let start = self.save_start();
-                let picker = cx.prompt_for_new_path(&start, Some(&format!("{}.ics", file.trim())));
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(path))) = picker.await {
-                        let _ = this.update(cx, |this, cx| {
-                            this.calendar_run(cx, move |b| {
-                                let n = b.export_ics(href.as_deref(), &path)?;
-                                Ok(t!("calendar-exported-events", n = n))
-                            });
-                        });
-                    }
-                })
-                .detach();
+                let name = format!("{}.ics", file.trim());
+                self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+                    this.calendar_run(cx, move |b| {
+                        let n = b.export_ics(href.as_deref(), target.path())?;
+                        target.commit()?;
+                        Ok(t!("calendar-exported-events", n = n))
+                    });
+                });
             }
             Action::DeleteCalendar(href) => {
                 self.calendar_run(cx, move |b| {
@@ -1302,10 +1350,11 @@ impl MailApp {
                 for (input, text) in [
                     (&self.task_title, t.event.summary.clone()),
                     (&self.task_due, due),
-                    (&self.task_notes, t.event.description.clone()),
                 ] {
                     input.update(cx, |i, cx| i.set_text(text, w, cx));
                 }
+                self.task_notes
+                    .update(cx, |i, cx| i.set_text(t.event.description.clone(), w, cx));
                 self.calendar_error = None;
                 self.task_editing = Some(uid);
             }
@@ -1318,8 +1367,17 @@ impl MailApp {
                 let Some(uid) = self.task_editing.clone() else {
                     return;
                 };
+                // Another job running (saved twice by Ctrl+Enter, say):
+                // `calendar_run` would drop this one with the editor closed.
+                if self.calendar_busy {
+                    return;
+                }
                 let title = self.task_title.read(cx).value().trim().to_owned();
-                let notes = self.task_notes.read(cx).value().to_string();
+                let Some(notes) = Self::notes_value(&self.task_notes, cx) else {
+                    self.calendar_error = Some(t!("calendar-notes-too-long").into());
+                    cx.notify();
+                    return;
+                };
                 let due_text = self.task_due.read(cx).value().trim().to_owned();
                 let (due, all_day) = if due_text.is_empty() {
                     (0, false)
@@ -1511,7 +1569,7 @@ impl MailApp {
                     } else {
                         format!("{} · {}", event_when(&e), e.location)
                     };
-                    crate::display::notify::reminder(&e.uid, &e.summary, &body);
+                    crate::display::notify::reminder(&reminded(&e), &e.summary, &body);
                 }
             },
         );
@@ -1532,6 +1590,49 @@ impl MailApp {
                 },
             );
         }
+    }
+
+    /// Opens what a tapped reminder told of: the Calendar on the event's
+    /// day with the event open, or Tasks with the task open. Menus and
+    /// Settings over the mail close, as for mail's notifications.
+    pub(super) fn open_reminded(
+        &mut self,
+        reminded: crate::display::notify::Reminded,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use super::calendar_views::{AppView, CalAction};
+        use crate::display::notify::Reminded;
+        self.menu = None;
+        self.presets_for = None;
+        let view = match reminded {
+            Reminded::Event { .. } => AppView::Calendar,
+            Reminded::Task { .. } => AppView::Tasks,
+        };
+        // Settings → Calendar shown in its place gives way to the view.
+        self.cal.manage = false;
+        let open = CalAction::Open(view);
+        if self.mobile.on {
+            // Slides in on phones, as from Mailboxes; Back returns to
+            // where they were.
+            self.mobile_push(Action::Calendar(open), w, cx);
+        } else if self.app_view != Some(view) || self.modal.is_some() {
+            self.cal_action(open, w, cx);
+        }
+        match reminded {
+            Reminded::Event {
+                uid,
+                day,
+                occurrence,
+            } => {
+                self.cal_action(CalAction::OpenDay(day), w, cx);
+                // Gone since (deleted, or its calendar removed): its day
+                // still shows.
+                self.handle(Action::EditEvent(uid, occurrence), w, cx);
+            }
+            Reminded::Task { uid } => self.handle(Action::EditTask(uid), w, cx),
+        }
+        cx.notify();
     }
 
     /// How often a feed can be read again: (minutes, words).
@@ -1845,15 +1946,21 @@ impl MailApp {
     }
     pub(super) fn organizer_account(&self, e: &Event) -> Option<Account> {
         match &e.organizer {
-            Some(o) => self.accounts.iter().find(|a| {
-                a.email.eq_ignore_ascii_case(&o.email)
-                    || a.identities
-                        .iter()
-                        .any(|i| i.email.trim().eq_ignore_ascii_case(&o.email))
-            }),
-            None => self.accounts.first(),
+            Some(o) => self
+                .accounts
+                .iter()
+                .find(|a| {
+                    a.email.eq_ignore_ascii_case(&o.email)
+                        || a.identities
+                            .iter()
+                            .any(|i| i.email.trim().eq_ignore_ascii_case(&o.email))
+                })
+                .cloned()
+                // Another address of a Proton account whose calendars are
+                // read (a calendar's own address organizes its events).
+                .or_else(|| self.backend.organizing_account(&o.email)),
+            None => self.accounts.first().cloned(),
         }
-        .cloned()
     }
 
     /// A start or end as written: the strict format, else (with Settings →
@@ -1966,10 +2073,11 @@ impl MailApp {
             (&self.event_start, start),
             (&self.event_end, end),
             (&self.event_location, location),
-            (&self.event_notes, notes),
         ] {
             input.update(cx, |i, cx| i.set_text(text.to_owned(), w, cx));
         }
+        self.event_notes
+            .update(cx, |i, cx| i.set_text(notes.to_owned(), w, cx));
         self.event_guests.set_values(guests, w, cx);
         self.calendar_error = None;
         self.event_editing = Some(uid);
@@ -2000,6 +2108,8 @@ impl MailApp {
             self.task(
                 cx,
                 |b| {
+                    // Locks a Picacho that ended unexpectedly left on events.
+                    b.release_leftover_event_locks();
                     let _ = b.sync_calendar()?;
                     // Tasks and storage aren't worth failing the calendar for.
                     let _ = b.sync_tasks();
@@ -2108,11 +2218,26 @@ impl MailApp {
                 &self.event_end.read(cx).value(),
                 self.event_zone_chosen,
             ))
-            .child(labelled(
-                t!("calendar-note-to-the-organizer-optional"),
-                "propose-note",
-                &self.event_notes,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.muted))
+                            .child(t!("calendar-note-to-the-organizer-optional")),
+                    )
+                    .child(self.notes_field(
+                        "propose-note",
+                        t!("calendar-note-to-the-organizer-optional"),
+                        &self.event_notes,
+                        Action::SendProposal(id.to_owned()),
+                        false,
+                        cx,
+                    )),
+            )
             .child(
                 div()
                     .flex()
@@ -2305,12 +2430,14 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_4()
+            .children(self.event_lock_note())
             .child(labelled(
                 t!("calendar-title"),
                 "event-title",
                 &self.event_title,
             ))
             .children(self.event_calendar_choice(cx))
+            .children(self.event_also_in(uid, cx))
             .child(labelled(
                 t!("calendar-starts-2026-11-24-10-00"),
                 "event-start",
@@ -2342,11 +2469,21 @@ impl MailApp {
                 "event-location",
                 &self.event_location,
             ))
-            .child(labelled(
-                t!("calendar-notes"),
-                "event-notes",
-                &self.event_notes,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label(t!("calendar-notes")))
+                    .child(self.notes_field(
+                        "event-notes",
+                        t!("calendar-notes"),
+                        &self.event_notes,
+                        Action::SaveEvent,
+                        busy,
+                        cx,
+                    )),
+            )
             .child(self.multi_field(
                 MultiField::EventGuests,
                 t!("calendar-guests-invited-by-mail"),
@@ -2651,6 +2788,10 @@ impl MailApp {
                 .settings_column()
                 .child(self.settings_group(t!("calendar-calendar-server-caldav"), form))
                 .child(self.calendar_sources_group(cx))
+                .children(self.source_certificates_group(
+                    crate::manage::backend::pim_sources::Pim::Calendar,
+                    cx,
+                ))
                 .into_any_element();
         };
         let synced = self
@@ -2724,6 +2865,16 @@ impl MailApp {
                     )),
             ),
         );
+        // Changes made offline waiting, and what couldn't be done of them.
+        if let Some(rows) = self.offline_rows(
+            "calendar-offline".into(),
+            self.backend.calendar_changes_waiting(),
+            self.backend.calendar_offline_problems(),
+            self.backend.calendar_queues(),
+            cx,
+        ) {
+            server_rows = server_rows.row(rows);
+        }
         // What the server said about shared calendars (JMAP).
         let notices = self.backend.calendar_notices();
         if !notices.is_empty() {
@@ -2770,7 +2921,8 @@ impl MailApp {
                 ),
             );
         }
-        // Google sends them itself, always; Proton Calendar's are its own.
+        // Google sends them itself, always; Proton's servers never do, so
+        // Picacho sends Proton Calendar's by mail, as Proton's apps do.
         if !over_jmap && server.google_account.is_empty() && server.proton_account.is_empty() {
             server_rows = server_rows.row(self.switch_setting(
                 t!("calendar-let-the-server-send-invitations"),
@@ -3108,11 +3260,21 @@ impl MailApp {
                         &self.task_due.read(cx).value(),
                         None,
                     ))
-                    .child(labelled(
-                        t!("calendar-notes"),
-                        "task-notes",
-                        &self.task_notes,
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(label(t!("calendar-notes")))
+                            .child(self.notes_field(
+                                "task-notes",
+                                t!("calendar-notes"),
+                                &self.task_notes,
+                                Action::SaveTask,
+                                busy,
+                                cx,
+                            )),
+                    )
                     .child(
                         div()
                             .flex()
@@ -3222,6 +3384,12 @@ impl MailApp {
             })
             .child(self.settings_group(server_title, server_rows))
             .child(self.calendar_sources_group(cx))
+            .children(
+                self.source_certificates_group(
+                    crate::manage::backend::pim_sources::Pim::Calendar,
+                    cx,
+                ),
+            )
             .child(self.settings_group(t!("calendar-held-to-send-later"), held_rows))
             .into_any_element()
     }

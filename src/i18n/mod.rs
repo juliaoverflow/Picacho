@@ -15,10 +15,29 @@
 //! variables is kept once per language, so `t!("id")` is a `&'static str`
 //! and fits wherever a literal did.
 //!
-//! Adding a language: a folder in `locales/` with the same files, listed
-//! in `catalog::LANGUAGES`. `tests` check that every id the code names
-//! exists in English, that every English message is used, and that each
-//! translation's messages exist in English with the same variables.
+//! Picacho has English and Spanish (`locales/es`). Adding a language: a
+//! folder in `locales/` with every file English has (and `store/listing.ftl`
+//! for app stores), a `files!` constant for it in `catalog.rs` listed in
+//! `catalog::LANGUAGES` with its name in `catalog::NAMES`, and the
+//! platforms' own lists and words, which `tests` name
+//! (`the_platforms_list_the_languages_picacho_has`,
+//! `every_language_has_the_platforms_own_words`). They check that every
+//! id the code names exists in English, that every English message is
+//! used, and that each translation has every English message, with no
+//! variable English lacks, the same variant keys where they aren't plural
+//! forms, and dates chrono can write.
+//!
+//! Right-to-left languages (Arabic, Hebrew, Persian, Urdu…) lay the whole
+//! interface out mirrored: `direction` is the shown language's, unless
+//! Settings → General → Layout direction chooses one (`set_direction`, the
+//! `layout-direction` preference), and the window follows it (GPUI's
+//! `App::set_layout_direction`). A message's variables are isolated from the
+//! text around them (Unicode's FSI…PDI, as Fluent does), so a sender's
+//! Hebrew name keeps its place in an English sentence and an email address
+//! keeps its own in an Arabic one; text that reads left to right
+//! throughout loses the marks again (`settle_isolation`), so it's exactly
+//! what it was before, and text Picacho writes for others (`in_outgoing`,
+//! `in_language`, `in_source`) never carries them.
 
 /// The text of message `id`, or, with `name = value` pairs, the message
 /// with its variables filled in (a `String`).
@@ -42,7 +61,7 @@ mod tests;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue, concurrent::FluentBundle};
 use std::{
     borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex, RwLock},
 };
@@ -55,13 +74,57 @@ pub const PREFERENCE: &str = "language";
 /// the interface's).
 pub const OUTGOING_PREFERENCE: &str = "outgoing-language";
 
+/// The preference choosing the interface's layout direction: "ltr", "rtl",
+/// or "" (or none) for the shown language's.
+pub const DIRECTION_PREFERENCE: &str = "layout-direction";
+
+/// The direction the interface is laid out in, and its text reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    LeftToRight,
+    RightToLeft,
+}
+
+impl Direction {
+    pub fn is_rtl(self) -> bool {
+        self == Self::RightToLeft
+    }
+}
+
+/// What Settings chose for the layout direction: 0 the language's, 1 left
+/// to right, 2 right to left.
+#[cfg(not(test))]
+static DIRECTION_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(test)]
+thread_local! {
+    /// Tests run side by side, each with windows of its own: each test's
+    /// choice is its thread's.
+    static DIRECTION_CHOICE: Cell<u8> = const { Cell::new(0) };
+}
+
+fn chosen_direction() -> u8 {
+    #[cfg(not(test))]
+    return DIRECTION_CHOICE.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    return DIRECTION_CHOICE.get();
+}
+
+fn choose_direction(choice: u8) {
+    #[cfg(not(test))]
+    DIRECTION_CHOICE.store(choice, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    DIRECTION_CHOICE.set(choice);
+}
+
 /// One language's messages, with English behind them.
 struct Catalog {
     /// The language shown.
     language: &'static str,
     bundle: FluentBundle<FluentResource>,
-    /// English, for messages the language lacks (`None` when it's English).
-    english: Option<FluentBundle<FluentResource>>,
+    /// English's catalog, for messages the language lacks (`None` when it's
+    /// English): shared, so each language doesn't parse English again.
+    english: Option<Arc<Catalog>>,
     /// Text without variables, kept for the process's life (one per
     /// message shown, per language chosen).
     kept: Mutex<HashMap<&'static str, &'static str>>,
@@ -76,18 +139,30 @@ static OUTGOING: RwLock<Option<&'static str>> = RwLock::new(None);
 /// The languages loaded so far, each once for the process's life.
 static LOADED: LazyLock<Mutex<HashMap<&'static str, Arc<Catalog>>>> = LazyLock::new(Mutex::default);
 
-/// `language`'s catalog, loaded the first time it's asked for.
+/// `language`'s catalog, loaded the first time it's asked for (with
+/// English's, which it falls back on).
 fn loaded(language: &'static str) -> Arc<Catalog> {
     let mut all = LOADED.lock().unwrap_or_else(|e| e.into_inner());
-    all.entry(language)
-        .or_insert_with(|| Arc::new(Catalog::load(language)))
-        .clone()
+    if let Some(catalog) = all.get(language) {
+        return catalog.clone();
+    }
+    let english = (language != catalog::SOURCE).then(|| {
+        all.entry(catalog::SOURCE)
+            .or_insert_with(|| Arc::new(Catalog::load(catalog::SOURCE, None)))
+            .clone()
+    });
+    let catalog = Arc::new(Catalog::load(language, english));
+    all.insert(language, catalog.clone());
+    catalog
 }
 
 thread_local! {
     /// The language this thread shows instead of the chosen one, inside
     /// `in_source` or `in_language`.
     static OVERRIDE: RefCell<Option<Arc<Catalog>>> = const { RefCell::new(None) };
+    /// How deep this thread is in writing text for others to read (mail,
+    /// the system's lists): text without isolation marks.
+    static PLAIN: Cell<u32> = const { Cell::new(0) };
 }
 
 fn current() -> Arc<Catalog> {
@@ -98,8 +173,8 @@ fn current() -> Arc<Catalog> {
 }
 
 /// `f`'s result with every message in English (the source), whatever the
-/// language shown: for text that leaves Picacho, like the words of an
-/// invitation sent by mail, which stay in English for now.
+/// language shown: for text the system reads in English first, like a
+/// desktop entry's keys without a language.
 #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 pub fn in_source<R>(f: impl FnOnce() -> R) -> R {
     with_catalog(loaded(catalog::SOURCE), f)
@@ -128,8 +203,23 @@ pub fn in_outgoing<R>(f: impl FnOnce() -> R) -> R {
     let chosen = *OUTGOING.read().unwrap_or_else(|e| e.into_inner());
     match chosen {
         Some(language) => in_language(language, f),
-        None => f(),
+        None => plainly(f),
     }
+}
+
+/// `f`'s result with messages written without isolation marks: for text
+/// others read in software of their own (mail, the system's lists), where
+/// the marks could show or get in the way of matching.
+fn plainly<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PLAIN.set(PLAIN.get().saturating_sub(1));
+        }
+    }
+    PLAIN.set(PLAIN.get().saturating_add(1));
+    let _restore = Restore;
+    f()
 }
 
 /// Writes mail in `chosen` (a language code; empty or `None`: the
@@ -150,11 +240,10 @@ fn with_catalog<R>(catalog: Arc<Catalog>, f: impl FnOnce() -> R) -> R {
         }
     }
     let _restore = Restore(OVERRIDE.replace(Some(catalog)));
-    f()
+    plainly(f)
 }
 
 /// The language shown: one of `catalog::LANGUAGES`' codes.
-#[allow(dead_code)]
 pub fn language() -> &'static str {
     current().language
 }
@@ -179,6 +268,110 @@ pub fn set_preference(chosen: Option<&str>) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = loaded(language);
 }
 
+/// Lays the interface out in `chosen` ("ltr" or "rtl"; anything else, or
+/// `None`: the shown language's direction), from now on. The window
+/// follows at `display`'s next `apply_layout_direction`.
+pub fn set_direction(chosen: Option<&str>) {
+    choose_direction(direction_choice_of(chosen));
+}
+
+/// What Settings chose for the layout direction: "ltr", "rtl", or "" for
+/// the shown language's.
+pub fn direction_choice() -> &'static str {
+    direction_choice_name(chosen_direction())
+}
+
+/// The direction the interface is laid out in: Settings' choice, else the
+/// shown language's.
+pub fn direction() -> Direction {
+    resolve_direction(chosen_direction(), current().language)
+}
+
+/// `DIRECTION_CHOICE`'s value for the preference `chosen`.
+fn direction_choice_of(chosen: Option<&str>) -> u8 {
+    match chosen.map(str::trim) {
+        Some("ltr") => 1,
+        Some("rtl") => 2,
+        _ => 0,
+    }
+}
+
+/// The preference's value for `DIRECTION_CHOICE`'s `choice`.
+fn direction_choice_name(choice: u8) -> &'static str {
+    match choice {
+        1 => "ltr",
+        2 => "rtl",
+        _ => "",
+    }
+}
+
+/// The direction for `DIRECTION_CHOICE`'s `choice` with `language` shown.
+fn resolve_direction(choice: u8, language: &str) -> Direction {
+    match choice {
+        1 => Direction::LeftToRight,
+        2 => Direction::RightToLeft,
+        _ => language_direction(language),
+    }
+}
+
+/// The direction `language` (a BCP 47 tag) is written in.
+pub fn language_direction(language: &str) -> Direction {
+    if catalog::is_right_to_left(language) {
+        Direction::RightToLeft
+    } else {
+        Direction::LeftToRight
+    }
+}
+
+/// Whether `text` has anything the Unicode Bidirectional Algorithm lays
+/// out right to left: right-to-left letters, Arabic digits, or
+/// right-to-left embeddings, overrides and isolates.
+pub fn has_right_to_left(text: &str) -> bool {
+    use unicode_bidi::BidiClass::*;
+    !text.is_ascii()
+        && text
+            .chars()
+            .any(|c| matches!(unicode_bidi::bidi_class(c), R | AL | AN | RLE | RLO | RLI))
+}
+
+/// The direction `text` reads in, by its first letter (as HTML's
+/// `dir="auto"`, skipping isolated runs), or `None` when it has no letters.
+/// Reads at most its first 64 KiB.
+pub fn text_direction(text: &str) -> Option<Direction> {
+    const SCAN: usize = 64 * 1024;
+    let mut end = text.len().min(SCAN);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    match unicode_bidi::get_base_direction_full(&text[..end]) {
+        unicode_bidi::Direction::Ltr => Some(Direction::LeftToRight),
+        unicode_bidi::Direction::Rtl => Some(Direction::RightToLeft),
+        unicode_bidi::Direction::Mixed => None,
+    }
+}
+
+/// First strong isolate and pop directional isolate: the marks Fluent puts
+/// around a message's variables.
+const ISOLATE_MARKS: [char; 2] = ['\u{2068}', '\u{2069}'];
+
+/// `text`, a message formatted with isolated variables, as shown: the
+/// marks stay where they decide something (a right-to-left language, or
+/// right-to-left text), and go where everything reads left to right and
+/// they'd change nothing, or where the text is written for others
+/// (`plainly`).
+fn settle_isolation(text: String, language: &str) -> String {
+    if !text.contains(ISOLATE_MARKS) {
+        return text;
+    }
+    let keep =
+        PLAIN.get() == 0 && (language_direction(language).is_rtl() || has_right_to_left(&text));
+    if keep {
+        text
+    } else {
+        text.replace(ISOLATE_MARKS, "")
+    }
+}
+
 /// The system's preferred language Picacho has, or English.
 fn system_language() -> &'static str {
     // Tests read English, whatever the machine's language.
@@ -188,14 +381,26 @@ fn system_language() -> &'static str {
     negotiate(sys_locale::get_locales()).unwrap_or(catalog::SOURCE)
 }
 
-/// The first of `wanted` (BCP 47 tags, most preferred first) that Picacho
-/// has, matching by language with region and script where they decide
-/// (pt-BR, zh-Hant).
+/// The longest language tag `negotiate` reads: BCP 47's longest useful
+/// tags are far shorter, and a preference synced from elsewhere could be
+/// anything.
+const MAX_TAG: usize = 64;
+
+/// The first of `wanted` (BCP 47 tags, or POSIX locales such as
+/// `es_ES.UTF-8@euro`; most preferred first) that Picacho has, matching by
+/// language with region and script where they decide (es-MX → es, pt-BR,
+/// zh-Hant).
 fn negotiate<S: AsRef<str>>(wanted: impl IntoIterator<Item = S>) -> Option<&'static str> {
     use fluent_langneg::{NegotiationStrategy, negotiate_languages};
     let wanted: Vec<LanguageIdentifier> = wanted
         .into_iter()
-        .filter_map(|w| w.as_ref().replace('_', "-").split('.').next()?.parse().ok())
+        .filter_map(|w| {
+            let tag = w.as_ref().split(['.', '@']).next()?.trim();
+            if tag.is_empty() || tag.len() > MAX_TAG {
+                return None;
+            }
+            tag.replace('_', "-").parse().ok()
+        })
         .collect();
     let available: Vec<LanguageIdentifier> = catalog::LANGUAGES
         .iter()
@@ -210,8 +415,7 @@ fn negotiate<S: AsRef<str>>(wanted: impl IntoIterator<Item = S>) -> Option<&'sta
 }
 
 impl Catalog {
-    fn load(language: &'static str) -> Self {
-        let english = (language != catalog::SOURCE).then(|| bundle(catalog::SOURCE));
+    fn load(language: &'static str, english: Option<Arc<Catalog>>) -> Self {
         Self {
             language,
             bundle: bundle(language),
@@ -223,7 +427,7 @@ impl Catalog {
     /// The bundle that has `id`: the language's, else English's.
     fn having(&self, id: &str) -> Option<&FluentBundle<FluentResource>> {
         std::iter::once(&self.bundle)
-            .chain(self.english.as_ref())
+            .chain(self.english.as_ref().map(|english| &english.bundle))
             .find(|b| b.has_message(id))
     }
 
@@ -240,7 +444,7 @@ impl Catalog {
         if !errors.is_empty() {
             eprintln!("Picacho: message {id} in {}: {errors:?}", self.language);
         }
-        text.into_owned()
+        settle_isolation(text.into_owned(), self.language)
     }
 }
 
@@ -249,9 +453,11 @@ impl Catalog {
 fn bundle(language: &'static str) -> FluentBundle<FluentResource> {
     let id: LanguageIdentifier = language.parse().unwrap_or_default();
     let mut bundle = FluentBundle::new_concurrent(vec![id]);
-    // No Unicode isolation marks around variables: GPUI lays out
-    // bidirectional text itself, and the marks would show in some fonts.
-    bundle.set_use_isolating(false);
+    // Variables are isolated from the text around them (FSI…PDI), so text
+    // of the other direction keeps its place; `settle_isolation` removes
+    // the marks where they change nothing. GPUI lays the marks out without
+    // drawing them, in every font.
+    bundle.set_use_isolating(true);
     for source in catalog::files(language) {
         let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(r, errors)| {
             eprintln!("Picacho: locales/{language}: {errors:?}");
@@ -294,6 +500,16 @@ pub fn reword(text: &str) -> Option<&'static str> {
             .map(|(id, _)| *id)
     })?;
     Some(self::text(id))
+}
+
+/// `value` with `places` decimals and the language's decimal mark: "1.5"
+/// in English, "1,5" in Spanish.
+pub fn decimal(value: f64, places: usize) -> String {
+    let text = format!("{value:.places$}");
+    match t!("ui-decimal-separator") {
+        "." => text,
+        mark => text.replacen('.', mark, 1),
+    }
 }
 
 /// Two sentences, one after the other, as the language writes them.

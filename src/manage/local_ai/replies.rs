@@ -409,7 +409,8 @@ pub fn wants_no_reply(from: &str, list_unsubscribe: &str) -> bool {
 }
 
 /// How a person has used each reply: chosen from the suggestions, or
-/// turned away ("Don't Suggest This"). Kept on this device.
+/// turned away ("Don't Suggest This"). Kept on this device, and shared by
+/// Settings Sync's encrypted Local AI Learning group where chosen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct History {

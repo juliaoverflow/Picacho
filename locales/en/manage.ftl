@@ -98,6 +98,8 @@ manage-backend-remove-first-with-this-accounts-sign = Remove { $accounts } first
 
 manage-backend-this-account-has-no-saved-password = This account has no saved password. Sign in again with the password to stop using Kerberos.
 
+manage-backend-client-certificates-are-for-imap-pop3 = Client certificates are for IMAP, POP3, JMAP and Exchange accounts.
+
 manage-backend-this-account-signs-in-as-sign = This account signs in as { $owner }: sign in again there.
 
 manage-backend-this-accounts-mail-is-not-encrypted = This account's mail is not encrypted.
@@ -143,6 +145,8 @@ manage-backend-could-not-download-messages-from-their = Could not download messa
 manage-backend-this-sender-offers-no-way-to = This sender offers no way to unsubscribe.
 
 manage-backend-sends-only-as-its-aliases-settings = { $email } sends only as its aliases (Settings → Forwarding). Choose an alias in From.
+
+manage-backend-autocrypt-reset-not-an-address = “{ $email }” isn’t an email address.
 
 manage-backend-the-message-has-no-sender = The message has no sender.
 
@@ -322,6 +326,9 @@ manage-calendar-this-addition-isnt-from-the-events = This addition isn't from th
 manage-calendar-this-cancellation-isnt-from-the-events = This cancellation isn't from the event's organizer; it wasn't applied.
 
 manage-calendar-this-event-is-no-longer-in-2 = This event is no longer in your calendar.
+manage-calendar-edits-that-calendar-is-no-longer-here = That calendar is no longer here. Read your calendars again.
+manage-calendar-edits-that-calendar-cant-take-events = That calendar can't take events.
+manage-calendar-edits-this-is-the-only-calendar = This is the only calendar the event is in. Delete the event instead.
 
 manage-calendar-only-the-organizer-sends-the-invitations = Only the organizer sends the invitations.
 
@@ -437,6 +444,8 @@ manage-contacts-no-contacts-server-is-set-up = No contacts server is set up.
 
 manage-contacts-this-servers-contacts-are-all-read = This server's contacts are all read already.
 
+manage-contacts-google-directory-workspace-only = Only a Google Workspace account has a directory to search; a personal Google account's contacts are all read already.
+
 manage-contacts-not-a-jmap-address-book = Not a JMAP address book.
 
 manage-contacts-give-the-contact-a-name-or = Give the contact a name or an email address.
@@ -543,6 +552,17 @@ manage-extras-this-server-runs-no-sieve-scripts = This account's filters aren't 
 manage-extras-only-imap-mailboxes-have-access-lists = Only IMAP mailboxes have access lists here.
 
 manage-extras-this-server-doesnt-share-mailboxes-no = This server doesn't share mailboxes (no ACL).
+
+# src/manage/mailbox_acl.rs
+
+manage-mailbox-acl-name-someone = Type the name of the person or group to share with.
+
+# $most: the longest name the server is sent, in bytes
+manage-mailbox-acl-name-too-long = That name is too long (at most { $most } characters).
+
+manage-mailbox-acl-name-has-control-characters = That name has characters that can't be sent to the server.
+
+manage-mailbox-acl-not-a-server-folder = This mailbox isn't a folder on the server, so it can't be shared.
 
 # src/manage/forwarding.rs
 
@@ -689,6 +709,8 @@ manage-local-ai-the-model-has-no-threshold = The model has no threshold
 manage-local-ai-couldnt-delete = Couldn't delete { $path }
 
 manage-local-ai-couldnt-delete-2 = Couldn't delete { $dir }
+
+manage-local-ai-the-model-wont-load = The { $model } won’t load: the file isn’t a model Picacho runs. Delete it and download it again.
 
 # src/manage/local_ai/replies.rs
 
@@ -1245,6 +1267,32 @@ manage-subscriptions-the-sender-refused-the-request = The sender refused the req
 
 manage-subscriptions-the-sender-redirected-the-request-too = The sender redirected the request too many times.
 
+# src/manage/summarize/mod.rs
+
+manage-summarize-turn-on-first = Turn on Summaries first.
+
+manage-summarize-stopped = Summarizing stopped.
+
+manage-summarize-unavailable = Nothing on this device summarizes mail in your language.
+
+manage-summarize-download-first = Download the summary model first (Settings → Local AI → Summaries).
+
+manage-summarize-empty = { $service } wrote nothing for this mail.
+
+# src/manage/summarize/system.rs
+
+manage-summarize-system-failed = { $service } couldn't summarize this mail.
+
+manage-summarize-system-refused = { $service } declined to summarize this mail.
+
+manage-summarize-too-long = This mail is too long for { $service }.
+
+manage-summarize-system-language = { $service } doesn't write your language.
+
+manage-summarize-system-unavailable = { $service } isn't ready yet. Try again later.
+
+manage-summarize-system-busy = { $service } is busy. Try again in a moment.
+
 # src/manage/undo.rs
 
 manage-undo-only-moves-of-this-accounts-mail = Only moves of this account's mail can be undone.
@@ -1352,9 +1400,9 @@ manage-calendar-only-google-accounts = Only Google accounts signed in with Googl
 
 manage-calendar-only-proton-accounts = Only Proton accounts signed in without Bridge keep calendars and contacts here this way.
 
-manage-calendar-proton-calendar-doesnt-send-invitations = Proton Calendar's invitations are sent from Proton's own apps.
+manage-calendar-proton-calendar-doesnt-send-invitations = Proton's servers don't send invitations: Picacho emails them from the calendar's address, as Proton's own apps do.
 
-manage-calendar-proton-calendars-are-made-in-proton = Proton calendars are made, renamed and deleted in Proton Calendar.
+manage-calendar-proton-keeps-the-series-answer = Proton Calendar keeps one answer for this repeating event, so it shows the series' answer for this repeat; the organizer has the answer you sent.
 
 manage-calendar-subscribed-calendars-are-read-only = A subscribed calendar is read-only: its events are its publisher's.
 
@@ -1527,22 +1575,37 @@ manage-system-search-spotlight-said = Spotlight said: { $e }
 
 manage-system-search-spotlight-didnt-answer = Spotlight didn’t answer.
 
+manage-system-search-android-said = Android’s search said: { $e }
+
+manage-system-search-android-didnt-answer = Android’s search didn’t answer.
+
+manage-system-search-android-full = { $count ->
+        [one] Android’s search had no room for 1 message. The newest mail is kept.
+       *[other] Android’s search had no room for { $count } messages. The newest mail is kept.
+    }
+
 manage-system-search-from-on = { $from } · { $date }
 
 manage-system-search-no-session-bus = The desktop’s search can’t reach Picacho: { $e }
 
 manage-connection-this-folder-is-kept-on = This folder is kept on another server ({ $host }).
 manage-jmap-push-no-such-account = There's no such JMAP account for push.
+
+manage-unified-push-description = New mail in Picacho
 manage-extras-this-server-keeps-no-folder-notes = This server keeps no notes on folders.
 manage-extras-this-server-doesnt-run-filters-for = This server doesn't run filters for folders.
 manage-extras-this-server-cant-keep-searches = This server can't keep searches.
-manage-extras-this-server-keeps-no-message-notes = This server keeps no notes on messages.
 manage-extras-this-server-cant-send-decoded-parts = This server can't send decoded parts by address.
-manage-extras-this-server-cant-sort = This server can't sort messages.
 manage-extras-relayed-mail-goes-to-an-imap = Relayed mail goes to an IMAP account's inbox.
 manage-calendar-only-caldav-servers-keep-working-hours = Only CalDAV calendar servers keep working hours here.
-manage-calendar-only-caldav-calendars-are-shared-here = Only CalDAV calendars are shared from here.
-manage-contacts-only-carddav-address-books-are-shared = Only CardDAV address books are shared from here.
+manage-calendar-this-calendar-isnt-shared-from-here = This calendar isn't shared from here: only CalDAV, JMAP, Google, Microsoft 365 and Exchange calendars of your own are.
+manage-calendar-not-someone-to-share-with = That isn't someone to share with.
+manage-contacts-these-address-books-arent-shared-from-here = These address books aren't shared from here: only CardDAV, JMAP, Exchange and Google Workspace ones are.
+manage-contacts-microsoft-365-doesnt-share-address-books = Microsoft 365 doesn't let apps share address books; share them in Outlook.
+manage-pim-sharing-thats-too-long-to-search-for = That's too long to search for.
+# Google Workspace's delegates read and change all of the contacts.
+manage-pim-sharing-google-delegates-contacts-whole = Google shares contacts only to read and write: a delegate reads and changes all of them.
+manage-pim-sharing-not-an-exchange-address-book = That isn't one of the mailbox's address books.
 
 manage-contacts-a-directory-is-read-only = A directory is read-only: its address books can't be made, renamed or deleted here.
 
@@ -1559,3 +1622,91 @@ manage-redirect-too-many-addresses = A message can be redirected to { $count } a
 manage-redirect-not-a-message = This message's source couldn't be read, so it can't be redirected
 
 manage-redirect-cant-redirect-a-draft = A draft can't be redirected: open it and send it instead
+
+manage-offline-the-folder-got-new-mail = Mail arrived in { $folder } after it was deleted offline, so it wasn't deleted
+
+manage-offline-too-many-changes-are-waiting = Too many changes made offline are waiting for a connection: connect to send them first
+
+manage-offline-making-the-folder = Making the folder { $folder }
+
+manage-offline-renaming-the-folder = Renaming the folder { $folder } to { $name }
+
+manage-offline-moving-the-folder = Moving the folder { $folder }
+
+manage-offline-subscribing-to-the-folder = { $subscribed ->
+        [yes] Subscribing to the folder { $folder }
+       *[other] Unsubscribing from the folder { $folder }
+    }
+
+manage-offline-deleting-the-folder = Deleting the folder { $folder }
+
+manage-offline-deleting-messages = { $count ->
+        [one] Deleting a message for good
+       *[other] Deleting { $count } messages for good
+    }
+
+manage-offline-saving-the-filters = Saving the filters
+
+manage-offline-saving = { $kind ->
+        [task] Saving the task { $title }
+        [event] Saving the event { $title }
+       *[other] Saving the contact { $title }
+    }
+
+manage-offline-deleting = { $kind ->
+        [task] Deleting the task { $title }
+        [event] Deleting the event { $title }
+       *[other] Deleting the contact { $title }
+    }
+
+manage-offline-couldnt = { $what } (done offline) didn't work: { $error }
+
+manage-offline-a-change-made-offline-wasnt-made = A change made offline wasn't made
+
+manage-offline-this-change-isnt-for-this-account = This change can't be made here
+
+manage-offline-the-server-is-another-now = it was made for another server than the one set up now
+
+manage-cloud-file-changed = The file changed while it was being uploaded.
+
+manage-cloud-clock-wrong = The storage refused the request because this device’s clock is wrong.
+
+manage-cloud-too-many-requests = The storage is receiving too many requests; try again in a few minutes.
+
+manage-cloud-s3-needs-bucket = Enter the bucket’s name.
+
+manage-cloud-s3-bucket-isnt-valid = The bucket’s name isn’t valid.
+
+manage-cloud-s3-region-isnt-valid = The region isn’t valid: it is letters, digits and dashes, such as eu-west-1.
+
+manage-cloud-s3-key-refused = The storage didn’t accept the access key ID and secret access key.
+
+manage-cloud-s3-access-denied = The access key isn’t allowed to put files in this bucket.
+
+manage-cloud-s3-no-bucket = There’s no bucket named { $bucket } there.
+
+manage-cloud-s3-wrong-region = The bucket is in another region: set its region in Settings → Composing.
+
+manage-cloud-s3-wrong-region-named = The bucket is in the region { $region }: set it in Settings → Composing.
+
+manage-cloud-s3-no-upload = The storage didn’t accept the upload of a large file.
+
+manage-cloud-dropbox-no-token = Dropbox didn’t give Picacho access.
+
+manage-cloud-dropbox-connect-again = Dropbox no longer gives Picacho access: connect it again in Settings → Composing → Large attachments.
+
+manage-cloud-icloud-only-on-apple = iCloud Drive can only be used on a Mac, iPhone or iPad.
+
+manage-cloud-icloud-not-available-ios = iCloud Drive isn’t available: sign in to iCloud and turn on iCloud Drive in Settings.
+
+manage-cloud-icloud-not-entitled = This build of Picacho isn’t signed with its iCloud container, so it can’t use iCloud Drive.
+
+manage-cloud-icloud-not-available = iCloud Drive isn’t available: sign in to iCloud and turn on iCloud Drive in System Settings.
+
+manage-cloud-icloud-upload-failed = iCloud couldn’t upload the file: { $reason }
+
+manage-cloud-icloud-upload-slow = iCloud is taking too long to upload the file.
+
+manage-cloud-icloud-no-link = iCloud didn’t make a link to the file: { $reason }
+
+manage-cloud-proton-drive-upload-failed = Proton Drive didn’t take the file

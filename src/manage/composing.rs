@@ -168,12 +168,54 @@ pub enum CloudKind {
     GoogleDrive,
     /// The OneDrive of an Outlook account using Microsoft Graph.
     OneDrive,
+    /// A Dropbox, connected in the browser (Picacho's own registration
+    /// with Dropbox); its refresh token is in the keychain.
+    Dropbox,
+    /// A bucket of Amazon S3 or any service speaking its API (Cloudflare
+    /// R2, Backblaze B2, Wasabi, MinIO, Ceph…): `url` its endpoint, `user`
+    /// the access key's id, the secret key in the keychain. Links are
+    /// signed (they work for at most a week) unless `public_url` says
+    /// where the bucket is seen publicly.
+    S3,
+    /// iCloud Drive: Picacho's own folder in it where the app is signed
+    /// with its iCloud container (macOS, iPhone and iPad), else, on a Mac,
+    /// the iCloud Drive folder itself; iCloud makes the links.
+    ICloudDrive,
+    /// The Proton Drive of a Proton account (`account`), over its own
+    /// session: files encrypted here, shared with public links.
+    ProtonDrive,
 }
 
 impl CloudKind {
     /// Storage reached through a mail account's own sign-in.
     pub fn uses_account(self) -> bool {
-        matches!(self, CloudKind::GoogleDrive | CloudKind::OneDrive)
+        matches!(
+            self,
+            CloudKind::GoogleDrive | CloudKind::OneDrive | CloudKind::ProtonDrive
+        )
+    }
+    /// Storage signed in to with an address, a user name and a password
+    /// (or access key) typed in Settings.
+    pub fn uses_password(self) -> bool {
+        matches!(
+            self,
+            CloudKind::Nextcloud | CloudKind::WebDav | CloudKind::S3
+        )
+    }
+    /// The storage's name, where it is a service's.
+    pub fn service_name(self) -> Option<&'static str> {
+        match self {
+            CloudKind::GoogleDrive => Some("Google Drive"),
+            CloudKind::OneDrive => Some("OneDrive"),
+            CloudKind::Dropbox => Some("Dropbox"),
+            CloudKind::ICloudDrive => Some("iCloud Drive"),
+            CloudKind::ProtonDrive => Some("Proton Drive"),
+            _ => None,
+        }
+    }
+    /// Whether this device can use it: iCloud Drive is Apple's.
+    pub fn available_here(self) -> bool {
+        self != CloudKind::ICloudDrive || cfg!(any(target_os = "macos", target_os = "ios"))
     }
 }
 
@@ -192,11 +234,18 @@ pub struct CloudStorage {
     /// WebDAV: the address the folder's files are seen at publicly, if
     /// not their WebDAV address.
     pub public_url: String,
-    /// Days a Nextcloud or OneDrive link works for; 0 for no end.
+    /// Days a Nextcloud, OneDrive, Dropbox or Proton Drive link works
+    /// for; 0 for no end (Proton Drive: at most 90). S3's signed links: at
+    /// most 7 (0 is 7).
     pub expire_days: u32,
-    /// Google Drive and OneDrive: the mail account (its id) whose storage
-    /// it is.
+    /// Google Drive, OneDrive and Proton Drive: the mail account (its id)
+    /// whose storage it is.
     pub account: String,
+    /// S3: the bucket.
+    pub bucket: String,
+    /// S3: the region requests are signed for; empty to tell it from the
+    /// endpoint (AWS's, R2's), else `us-east-1`.
+    pub region: String,
 }
 
 impl CloudStorage {
@@ -204,7 +253,36 @@ impl CloudStorage {
         match self.kind {
             CloudKind::None => false,
             k if k.uses_account() => !self.account.is_empty(),
+            // Connected: the Dropbox account's name is kept.
+            CloudKind::Dropbox => !self.user.trim().is_empty(),
+            CloudKind::ICloudDrive => true,
+            CloudKind::S3 => !self.url.trim().is_empty() && !self.bucket.trim().is_empty(),
             _ => !self.url.trim().is_empty(),
+        }
+    }
+    /// Where large files go, as Settings and the composer name it: the
+    /// service (with the account), the bucket, or the server.
+    pub fn host_label(&self, account_email: impl FnOnce(&str) -> Option<String>) -> String {
+        let server = || {
+            let text = self.url.trim();
+            url::Url::parse(text)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_else(|| text.to_owned())
+        };
+        match self.kind {
+            k if k.uses_account() => {
+                let name = k.service_name().unwrap_or_default();
+                match account_email(&self.account) {
+                    Some(email) if !email.is_empty() => format!("{name} ({email})"),
+                    _ => name.to_owned(),
+                }
+            }
+            CloudKind::Dropbox if !self.user.trim().is_empty() => {
+                format!("Dropbox ({})", self.user.trim())
+            }
+            CloudKind::S3 => format!("{} ({})", self.bucket.trim(), server()),
+            k => k.service_name().map(str::to_owned).unwrap_or_else(server),
         }
     }
 }
@@ -501,8 +579,10 @@ pub fn swap_signature(body: &str, old: &str, new: &str, below_quote: bool) -> Op
     Some(out)
 }
 
-/// Where a reply's quote or a forwarded message starts in `body`.
-fn quote_start(body: &str) -> Option<usize> {
+/// Where a reply's quote or a forwarded message starts in `body`: the
+/// line after a blank one that introduces it (`introduces_quote`,
+/// `starts_forward`).
+pub(crate) fn quote_start(body: &str) -> Option<usize> {
     // Each line break that ends a blank line (overlapping: "\n\n\n").
     let after_blank = || {
         body.as_bytes()
@@ -584,23 +664,25 @@ pub struct Placeholders {
     pub subject: String,
 }
 
-/// The placeholders templates can use, with what each stands for, for
-/// Settings to list.
-pub const PLACEHOLDERS: [(&str, &str); 11] = [
-    ("{name}", "the recipient's name"),
-    ("{first_name}", "their first name"),
-    ("{last_name}", "their last name"),
-    ("{email}", "their address"),
-    ("{my_name}", "your name"),
-    ("{my_first_name}", "your first name"),
-    ("{my_email}", "your address"),
-    ("{date}", "today's date"),
-    ("{time}", "the time"),
-    ("{weekday}", "today's weekday"),
-    ("{subject}", "the subject"),
-];
+/// The placeholders templates can use, with what each stands for (in the
+/// language shown), for Settings to list.
+pub fn placeholders() -> [(&'static str, &'static str); 11] {
+    [
+        ("{name}", t!("templates-placeholder-name")),
+        ("{first_name}", t!("templates-placeholder-first-name")),
+        ("{last_name}", t!("templates-placeholder-last-name")),
+        ("{email}", t!("templates-placeholder-email")),
+        ("{my_name}", t!("templates-placeholder-my-name")),
+        ("{my_first_name}", t!("templates-placeholder-my-first-name")),
+        ("{my_email}", t!("templates-placeholder-my-email")),
+        ("{date}", t!("templates-placeholder-date")),
+        ("{time}", t!("templates-placeholder-time")),
+        ("{weekday}", t!("templates-placeholder-weekday")),
+        ("{subject}", t!("templates-placeholder-subject")),
+    ]
+}
 
-/// `text` with its placeholders (`PLACEHOLDERS`, any case, spaces inside
+/// `text` with its placeholders (`placeholders()`, any case, spaces inside
 /// the braces allowed) filled in. Other text in braces stays as it is.
 pub fn fill_placeholders(text: &str, p: &Placeholders) -> String {
     fill_placeholders_with(text, p, &[], false)
@@ -680,7 +762,7 @@ pub fn fill_placeholders_with(
 }
 
 /// A reusable message: its name in menus, and the subject and text it
-/// puts in a draft. Its subject and text may use `PLACEHOLDERS`.
+/// puts in a draft. Its subject and text may use `placeholders()`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Template {

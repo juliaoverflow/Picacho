@@ -1,0 +1,20 @@
+kind: digest
+reader: en
+---
+08:02 | GitHub <notifications@github.example> | [picacho] CI failed on main: android-play build (job 4411)
+08:15 | Priya Raman <priya.raman@northwind-logistics.example> | Q4 freight contract renewal - need your sign-off by Thursday | Baltic wants EUR 47 per pallet, Orbis offers EUR 44 fixed for 12 months; recommendation is Orbis.
+08:31 | Lufthansa <booking@lufthansa.example> | Your booking confirmation: FRA-SFO, 14 Dec, LH454 | Booking code KX7Q2M, seat 34K, check-in opens 30 hours before departure.
+08:47 | Dr. Tomás Ortega <tortega@clinica-sol.example> | Reminder: appointment Wednesday 2 Dec, 10:30 | Please bring your insurance card and the referral letter.
+09:05 | Newsletter <news@rustweekly.example> | This Week in Rust 621 | New releases, call for participation, upcoming events.
+09:20 | Markus Brandt <m.brandt@stadtwerke-lindau.example> | AW: Umzug Serverraum | Hausverwaltung confirms the air conditioning will be accepted on 15 December.
+09:44 | Amazon <shipment-tracking@amazon.example> | Your package has shipped | Arriving Thursday. 1 item: USB-C docking station.
+10:12 | Kim Nguyen <kim@pinaltech.example> | Release 0.42 go/no-go at 15:00 | Two blockers left: Android crash on resume (fixed, needs QA) and the iOS keychain migration.
+10:30 | LinkedIn <messages-noreply@linkedin.example> | You appeared in 14 searches this week | See who's looking at your profile.
+11:02 | Bank of the Lakes <alerts@bankofthelakes.example> | Large card payment: EUR 1,249.00 at Media Markt | If you don't recognise this payment, call us.
+11:30 | Kim Nguyen <kim@pinaltech.example> | Re: Release 0.42 go/no-go at 15:00 | QA passed the Android fix. iOS migration still failing on devices upgraded from 0.39.
+12:15 | Elena Rossi <elena.rossi@studio-rossi.example> | Invoice 2026-118 for logo redesign | EUR 2,400, due 14 December. Final files are attached.
+13:40 | Calendar <calendar-noreply@pinaltech.example> | Invitation: Quarterly planning, Fri 4 Dec 09:00-11:00 | Organizer: Kim Nguyen. Room: Lago.
+14:05 | Stadtbibliothek <ausleihe@stadtbibliothek.example> | Erinnerung: Leihfrist endet am 2. Dezember | 2 Medien: "Designing Data-Intensive Applications", "Die Wand".
+15:20 | Kim Nguyen <kim@pinaltech.example> | Re: Release 0.42 go/no-go at 15:00 | Decision: no-go today. We ship 0.42 Wednesday once the iOS migration is fixed; Julia to review the patch tomorrow morning.
+16:45 | Mom <mama@familie-web.example> | Weihnachten | Kommst du am 24. schon mittags? Oma fragt, ob du den Kartoffelsalat machst.
+17:10 | Spotify <no-reply@spotify.example> | Your 2026 Wrapped is here | Your top artist this year...

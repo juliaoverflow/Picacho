@@ -215,7 +215,7 @@ fn parse_multisearch(data: &[u8]) -> Result<Vec<Found>> {
     // UIDs of the mailboxes already read, which count toward the limit.
     let mut listed = 0;
     for line in other_lines(data, "ESEARCH")? {
-        let tokens = tokens(line);
+        let tokens = tokens(&line);
         let text = |i: usize| match tokens.get(i) {
             Some(Token::Text(t)) => Some(t.as_str()),
             _ => None,
@@ -434,6 +434,38 @@ pub(crate) fn search_string(text: &str, ext: &Extensions, utf8: bool) -> Result<
         Ok(format!("{{{}}}\r\n{text}", text.len()))
     }
 }
+/// How a session takes strings in commands: whether UTF8=ACCEPT is on,
+/// which literals it can send without a go-ahead, and what sends the
+/// synchronizing ones (none: the session can't).
+#[derive(Clone, Copy)]
+pub(crate) struct Strings<'a> {
+    pub(crate) ext: &'a Extensions,
+    pub(crate) utf8: bool,
+    pub(crate) literals: Option<&'a super::stream::Literals>,
+}
+impl Strings<'_> {
+    /// `text`, a name the person typed or the server sent (an ACL
+    /// identifier), as an IMAP string this session takes: quoted where
+    /// it can be, else a literal (`search_string`). Line breaks and NULs
+    /// are refused rather than changed: a literal can't hold NUL (RFC
+    /// 9051 §4.3), and the name would no longer be the one meant.
+    pub(crate) fn string(&self, text: &str) -> Result<String> {
+        ensure!(
+            !text.contains(['\r', '\n', '\0']),
+            t!("sync-imap-invalid-mailbox-name-from-the-server")
+        );
+        search_string(text, self.ext, self.utf8)
+    }
+    /// Runs `command` (with strings made by `string`) and checks the
+    /// server accepted it, returning what it sent.
+    pub(crate) fn run(
+        &self,
+        session: &mut ImapSession,
+        command: &str,
+    ) -> imap::error::Result<Vec<u8>> {
+        run_with_literals(session, self.literals, command)
+    }
+}
 /// Runs `command`, which may hold synchronizing literals (`{n}` CRLF and
 /// n bytes, as `search_string` makes them): each is sent once the server
 /// says to go ahead (RFC 9051 §7.5). Without such literals, or without
@@ -534,7 +566,7 @@ pub(crate) fn sorted_search(
             // end (RFC 7162 §3.1.5); it is no UID.
             let line = match line.find('(') {
                 Some(at) => &line[..at],
-                None => line,
+                None => &line[..],
             };
             for word in line.split_ascii_whitespace() {
                 out.push(
@@ -651,7 +683,7 @@ pub(crate) fn threads(session: &mut ImapSession, criteria: &str) -> Result<Vec<V
         session.run_command_and_read_response(format!("UID THREAD REFERENCES UTF-8 {criteria}"))?;
     let mut out = Vec::new();
     for line in other_lines(&data, "THREAD")? {
-        out.extend(parse_threads(line)?);
+        out.extend(parse_threads(&line)?);
     }
     Ok(out)
 }
@@ -743,7 +775,7 @@ pub(crate) fn select_qresync(
             .trim_start()
             .strip_prefix("(EARLIER)")
             .or_else(|| line.trim_start().strip_prefix("(earlier)"))
-            .unwrap_or(line)
+            .unwrap_or(&line)
             .trim();
         parse_set_into(set, &mut resync.vanished, 0)?;
     }
@@ -775,6 +807,24 @@ pub(crate) fn get_metadata(
     mailbox: &str,
     entries: &[&str],
 ) -> Result<Vec<(String, Option<String>)>> {
+    metadata_with(session, mailbox, entries, false)
+}
+/// The annotations directly below `entries` (GETMETADATA's DEPTH 1, RFC
+/// 5464 §4.2.2), such as each named search under FILTERS'
+/// `/private/filters/values` (RFC 5466 §3.1), with the entries' own.
+pub(crate) fn get_metadata_children(
+    session: &mut ImapSession,
+    mailbox: &str,
+    entries: &[&str],
+) -> Result<Vec<(String, Option<String>)>> {
+    metadata_with(session, mailbox, entries, true)
+}
+fn metadata_with(
+    session: &mut ImapSession,
+    mailbox: &str,
+    entries: &[&str],
+    children: bool,
+) -> Result<Vec<(String, Option<String>)>> {
     ensure!(
         entries
             .iter()
@@ -783,8 +833,9 @@ pub(crate) fn get_metadata(
     );
     // Values past 64 KB aren't sent (MAXSIZE, RFC 5464 §4.2.1): the
     // server says how long the longest was, rather than a huge reply.
+    let depth = if children { " DEPTH 1" } else { "" };
     let data = match session.run_command_and_read_response(format!(
-        "GETMETADATA (MAXSIZE 65536) {} ({})",
+        "GETMETADATA (MAXSIZE 65536{depth}) {} ({})",
         quote(mailbox)?,
         entries.join(" ")
     )) {
@@ -792,8 +843,6 @@ pub(crate) fn get_metadata(
         Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(vec![]),
         Err(e) => return Err(e.into()),
     };
-    // A reply the stream couldn't make readable is an error, not no notes.
-    other_lines(&data, "METADATA")?;
     let mut out = Vec::new();
     for response in responses(&data)? {
         if let imap_proto::Response::MailboxData(imap_proto::MailboxDatum::MetadataSolicited {
@@ -801,12 +850,7 @@ pub(crate) fn get_metadata(
             ..
         }) = response
         {
-            // Entries the stream renamed for the parser, by their names.
-            out.extend(
-                values
-                    .into_iter()
-                    .map(|m| (super::stream::metadata_entry(&m.entry), m.value)),
-            );
+            out.extend(values.into_iter().map(|m| (m.entry, m.value)));
         }
     }
     Ok(out)
@@ -894,10 +938,12 @@ pub(crate) fn notification_overflow(heard: &[u8]) -> bool {
 /// cache keeps their names.
 pub(crate) fn status_mailboxes(heard: &[u8], utf8: bool) -> Vec<String> {
     let mut out = Vec::new();
-    for line in String::from_utf8_lossy(heard).lines() {
-        let Some(rest) = line
-            .strip_prefix("* STATUS ")
-            .or_else(|| line.strip_prefix("* status "))
+    // Each whole, a name sent as a literal too.
+    for reply in super::imap::untagged_replies(heard) {
+        let Some(rest) = reply
+            .get(..7)
+            .filter(|p| p.eq_ignore_ascii_case("STATUS "))
+            .map(|_| &reply[7..])
         else {
             continue;
         };
@@ -937,6 +983,31 @@ pub(crate) fn structure(session: &mut ImapSession, uid: u32) -> Result<Vec<Leaf>
     let mut out = Vec::new();
     leaves(bs, "", &mut out);
     Ok(out)
+}
+/// The leaves of a structure written as IMAP writes it (BODYSTRUCTURE),
+/// as a zero-access message's sealed index keeps it. None where it doesn't
+/// read as one.
+pub(crate) fn leaves_of_text(text: &str) -> Option<Vec<Leaf>> {
+    // Read as the one thing in a FETCH response; literals and line breaks
+    // would end it early or be another command's.
+    if text.is_empty() || text.len() > 64 * 1024 || text.contains(['\r', '\n', '{']) {
+        return None;
+    }
+    let response = format!("* 1 FETCH (BODYSTRUCTURE {text})\r\n");
+    let (rest, parsed) = imap_proto::parse_response(response.as_bytes()).ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let imap_proto::Response::Fetch(_, attributes) = parsed else {
+        return None;
+    };
+    let bs = attributes.iter().find_map(|a| match a {
+        imap_proto::AttributeValue::BodyStructure(bs) => Some(bs),
+        _ => None,
+    })?;
+    let mut out = Vec::new();
+    leaves(bs, "", &mut out);
+    Some(out)
 }
 /// `structure` for several messages of the selected mailbox in one FETCH,
 /// by UID. Messages the server didn't describe are left out.
@@ -1345,6 +1416,29 @@ mod tests {
     }
     use super::*;
 
+    /// A zero-access message's structure, as its sealed index keeps it
+    /// (Picacho Server's BODYSTRUCTURE), reads as the server's would.
+    #[test]
+    fn structures_kept_as_text_read_as_leaves() {
+        let text = r#"(("text" "plain" ("charset" "utf-8") NIL NIL "quoted-printable" 40 1 NIL NIL NIL NIL)("application" "pdf" ("name" "minutes.pdf") NIL NIL "base64" 900 NIL ("attachment" ("filename" "minutes.pdf")) NIL NIL) "mixed" ("boundary" "b1") NIL NIL NIL)"#;
+        let leaves = leaves_of_text(text).unwrap();
+        assert_eq!(leaves.len(), 2);
+        assert_eq!(
+            (
+                leaves[0].section.as_str(),
+                leaves[0].mime.as_str(),
+                leaves[0].is_text()
+            ),
+            ("1", "text/plain", true)
+        );
+        assert_eq!(leaves[1].filename.as_deref(), Some("minutes.pdf"));
+        assert!(leaves[1].attachment && carries_files(&leaves));
+        // Anything else that could be read as more than one structure: not.
+        assert!(leaves_of_text("").is_none());
+        assert!(leaves_of_text(&format!("{text})\r\n* BYE")).is_none());
+        assert!(leaves_of_text("(\"text\" {5}\r\nplain)").is_none());
+    }
+
     #[test]
     fn sets_threads_and_notify_statuses() {
         assert_eq!(parse_set("1:3,7,9:8").unwrap(), vec![1, 2, 3, 7, 8, 9]);
@@ -1384,6 +1478,10 @@ mod tests {
             status_mailboxes("* STATUS \"Café\" (MESSAGES 3)\r\n".as_bytes(), true),
             vec!["Caf&AOk-".to_owned()]
         );
+        assert_eq!(
+            status_mailboxes(b"* status {4}\r\nWork (MESSAGES 1)\r\n", false),
+            vec!["Work".to_owned()]
+        );
         assert_eq!(decode_part(b"aGVsbG8=", "base64").unwrap(), b"hello");
         assert!(decode_part(b"x", "7bit\r\nContent-Type: text/html").is_err());
         // Line breaks only as literals' own, of their stated length.
@@ -1411,6 +1509,29 @@ mod tests {
             search_string("a \"b\"", &plain, false).unwrap(),
             "\"a \\\"b\\\"\""
         );
+        // Names (ACL identifiers) take the same forms, and are refused,
+        // never changed, with a line break or NUL.
+        let strings = |ext, utf8| Strings {
+            ext,
+            utf8,
+            literals: None,
+        };
+        assert_eq!(strings(&plain, false).string("bo").unwrap(), "\"bo\"");
+        assert_eq!(
+            strings(&plain, false).string("Jos\u{e9}").unwrap(),
+            "{5}\r\nJos\u{e9}"
+        );
+        assert_eq!(
+            strings(&plus, false).string("Jos\u{e9}").unwrap(),
+            "{5+}\r\nJos\u{e9}"
+        );
+        assert_eq!(
+            strings(&plain, true).string("Jos\u{e9}").unwrap(),
+            "\"Jos\u{e9}\""
+        );
+        for bad in ["bo\r\nA1 LOGOUT", "bo\n", "bo\0"] {
+            assert!(strings(&plain, false).string(bad).is_err(), "{bad:?}");
+        }
         use super::super::stream::Part;
         let parts = synchronizing_parts("UID SEARCH TEXT {5}\r\ncaf\u{e9} FROM {2+}\r\n\u{e9}");
         assert!(matches!(

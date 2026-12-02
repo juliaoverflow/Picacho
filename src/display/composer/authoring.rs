@@ -1313,15 +1313,9 @@ impl Composer {
         let cloud = &self.options.cloud;
         let (icon, text) = if self.draft.encrypt {
             ("warning", t!("composer-too-large-encrypted").to_owned())
-        } else if cloud.configured() {
-            let host = match cloud.kind {
-                crate::manage::composing::CloudKind::GoogleDrive => "Google Drive".to_owned(),
-                crate::manage::composing::CloudKind::OneDrive => "OneDrive".to_owned(),
-                _ => url::Url::parse(cloud.url.trim())
-                    .ok()
-                    .and_then(|u| u.host_str().map(str::to_owned))
-                    .unwrap_or_else(|| cloud.url.trim().to_owned()),
-            };
+        } else if cloud.configured() && cloud.kind.available_here() {
+            // The service's name or the server's, without the account.
+            let host = cloud.host_label(|_| None);
             ("cloud", t!("composer-too-large-shared", host = host))
         } else {
             ("warning", t!("composer-too-large-set-up-cloud").to_owned())

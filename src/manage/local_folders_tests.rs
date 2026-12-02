@@ -46,6 +46,30 @@ fn account_with(b: &Backend, messages: &[&[u8]]) -> Result<(Account, Vec<Mail>)>
 const ONE: &[u8] = b"From: Ana <ana@example.org>\r\nTo: qa@example.com\r\nSubject: First\r\nDate: Mon, 1 Jan 2024 10:00:00 +0000\r\nMessage-ID: <1@x>\r\n\r\nThe first text\r\n";
 const TWO: &[u8] = b"From: Bo <bo@example.org>\r\nTo: qa@example.com\r\nSubject: Second\r\nDate: Tue, 2 Jan 2024 10:00:00 +0000\r\nMessage-ID: <2@x>\r\n\r\nThe second text\r\n";
 
+/// Names other apps gave become names a folder may have, or none.
+#[test]
+fn names_from_other_apps_are_made_usable() {
+    assert_eq!(name_from("Receipts").as_deref(), Some("Receipts"));
+    assert_eq!(name_from("  a/b\\c:d ").as_deref(), Some("a_b_c_d"));
+    assert_eq!(name_from("..").as_deref(), None);
+    assert_eq!(name_from(" . ").as_deref(), None);
+    assert_eq!(name_from("\u{0}").as_deref(), Some("_"));
+    assert_eq!(name_from(".Trash.").as_deref(), Some("Trash"));
+    assert_eq!(name_from("new").as_deref(), Some("_new"));
+    assert_eq!(name_from("nul.txt").as_deref(), Some("_nul.txt"));
+    assert_eq!(name_from("COM1").as_deref(), Some("_COM1"));
+    // Cut at a character's edge, within the longest name.
+    let long = "é".repeat(200);
+    let cut = name_from(&long).unwrap();
+    assert!(cut.len() <= MAX_NAME && cut.chars().all(|c| c == 'é'));
+    let dotted = format!("{}.é", "a".repeat(MAX_NAME - 1));
+    assert_eq!(name_from(&dotted).unwrap(), "a".repeat(MAX_NAME - 1));
+    for name in ["x", "a/b", "cur", "CON", &long, &dotted] {
+        let made = name_from(name).unwrap();
+        assert_eq!(check_name(&made).unwrap(), made);
+    }
+}
+
 /// Names that would be separators, hidden, Maildir's own, reserved by
 /// Windows or too long are refused; others are trimmed and kept.
 #[test]
@@ -451,8 +475,20 @@ fn files_import_into_a_folder_and_it_exports_as_mbox() -> Result<()> {
     let mbox_path = store.join("two.mbox");
     std::fs::write(&mbox_path, &mbox)?;
     let stop = AtomicBool::new(false);
-    let imported = b.import_into_local(&[eml, mbox_path], &folder, &stop)?;
+    let imported = b.import_into_local(&[eml.clone(), mbox_path.clone()], &folder, &stop)?;
     assert_eq!((imported.done, imported.skipped), (2, 0));
+    // Again: the message with a Message-ID is there already; the one
+    // without can't be told from a new one.
+    let again = b.import_into_local(&[eml.clone(), mbox_path], &folder, &stop)?;
+    assert_eq!((again.done, again.already), (1, 1));
+    let lf_only = b
+        .local_messages(&folder)?
+        .into_iter()
+        .filter(|m| m.summary.subject == "LF only")
+        .map(|m| m.unique)
+        .collect::<Vec<_>>();
+    assert_eq!(lf_only.len(), 2);
+    b.delete_local_messages(&folder, &lf_only[..1])?;
     let listed = b.local_messages(&folder)?;
     assert_eq!(listed.len(), 2);
     assert!(
@@ -474,6 +510,46 @@ fn files_import_into_a_folder_and_it_exports_as_mbox() -> Result<()> {
     })?;
     assert_eq!(back.len(), 2);
     assert_eq!(back[1].raw, TWO);
+    done(b, store)
+}
+
+/// A message that can't be written ends an import into a folder: the rest
+/// aren't tried, what was written stays, and why is said.
+#[cfg(unix)]
+#[test]
+fn an_import_stops_at_a_file_it_cannot_write() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (b, store) = backend()?;
+    let folder = b.create_local_folder(None, "Read only")?;
+    let tmp = folder.dir(&b.local_root()).join("tmp");
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o500))?;
+    // Whoever may write anyway (root) can't see this.
+    let probe = tmp.join("probe");
+    if std::fs::write(&probe, b"x").is_ok() {
+        std::fs::remove_file(&probe)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+        return done(b, store);
+    }
+    let stop = AtomicBool::new(false);
+    let mut refused = 0;
+    let fed = b.import_feed_into_local(&folder, &stop, &mut |add| {
+        for raw in [ONE, TWO, ONE] {
+            let message = MboxMessage {
+                raw: raw.to_vec(),
+                received: None,
+                status: None,
+            };
+            if add(Some(message)).is_err() {
+                refused += 1;
+            }
+        }
+        Ok(())
+    })?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+    assert_eq!(refused, 3);
+    assert_eq!((fed.outcome.done, fed.outcome.skipped), (0, 1));
+    assert!(fed.first_error.is_some() && fed.read_error.is_none());
+    assert!(b.local_messages(&folder)?.is_empty());
     done(b, store)
 }
 

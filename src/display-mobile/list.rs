@@ -131,9 +131,10 @@ impl MailApp {
                 .into_any_element(),
             ]
         } else if self.folder == Folder::Drafts || count == 0 {
-            vec![]
+            vec![self.palette_button(cx)]
         } else {
             vec![
+                self.palette_button(cx),
                 self.touch_text(
                     "mobile-select",
                     t!("mobile-list-select"),
@@ -597,6 +598,9 @@ impl MailApp {
                                     if overdue { c.danger } else { c.accent },
                                 ))
                             })
+                            .when(self.has_message_note(m), |d| {
+                                d.child(icon_el("sticky-note", 14., c.muted))
+                            })
                             .when(m.has_attachments(), |d| {
                                 d.child(icon_el("paperclip", 14., c.muted))
                             }),
@@ -716,6 +720,13 @@ impl MailApp {
             return;
         };
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+        // The row slides as the layout (mirrored right to left) places it:
+        // a finger moving left moves it toward its trailing edge there.
+        let dx = if w.layout_direction().is_rtl() {
+            -dx
+        } else {
+            dx
+        };
         let swiping = self.mobile.swipe.as_ref().is_some_and(|(s, _)| s == id);
         match e.touch_phase {
             TouchPhase::Ended | TouchPhase::Cancelled if swiping => {

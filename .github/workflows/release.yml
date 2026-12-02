@@ -1,6 +1,7 @@
-# Builds Picacho for Android (APKs), Linux (Flatpak) and Windows (an unsigned
-# MSI), publishes the first two to Picacho's own repositories on Cloudflare
-# R2, and creates the GitHub release with all three.
+# Builds Picacho for Android (APKs), Linux (Flatpak, and a .deb, an .rpm and
+# an AppImage) and Windows (an MSI, signed with Azure Artifact Signing),
+# publishes the APKs and the Flatpak to Picacho's own repositories on
+# Cloudflare R2, and creates the GitHub release with all of them.
 #
 #   push to beta     the rolling beta: "Beta Build", no version number. The
 #                    Android app tech.pinal.picacho.beta (beside the release),
@@ -14,8 +15,32 @@
 #                    not tag any other commit (stable-pr.yml checks this
 #                    before a pull request into stable can merge).
 #
-# Pull requests that touch the packaging build both formats without publishing.
+# Pull requests that touch the packaging build every format without
+# publishing (and without signing: their code never sees a signing key).
 # Repositories: https://android.repo.pinal.tech/repo, https://linux.repo.pinal.tech/repo/
+#
+# Windows signing: picacho.exe and the Windows 11 widgets' provider
+# (PicachoWidgets.exe, with the .NET runtime) are built in the "windows"
+# job, for x64 and ARM64, which has no credentials, and signed, packaged
+# (the widgets' MSIX package, the MSI) and signed again in "windows-sign",
+# which runs no cargo or dotnet build: the folder it is handed is checked
+# against the digest the build job computed. That job uses the GitHub
+# environment "windows-signing" (limit its deployment branches to beta and
+# stable), whose variables are:
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID  an Entra app registration with a
+#                       federated credential for
+#                       repo:pinaltech/Picacho:environment:windows-signing
+#                       (OpenID Connect: no secret is stored) and the
+#                       "Artifact Signing Certificate Profile Signer" role on
+#                       the certificate profile
+#   ARTIFACT_SIGNING_ENDPOINT   e.g. https://eus.codesigning.azure.net
+#   ARTIFACT_SIGNING_ACCOUNT    the Artifact Signing account
+#   ARTIFACT_SIGNING_PROFILE    its public-trust certificate profile
+#   PICACHO_WINDOWS_SIGNER      the subject every signature must carry, as
+#                               the profile's certificates name it
+#                               ("CN=Pinal Tech, O=Pinal Tech, L=..., S=..., C=US")
+# A run started by hand must be started from the beta or stable branch for
+# the environment to let it sign.
 name: Release
 
 on:
@@ -34,7 +59,9 @@ on:
       - packaging/**
       - fdroid/**
       - scripts/build-android.sh
+      - scripts/package-linux.sh
       - scripts/bundle-windows.ps1
+      - scripts/windows/**
       - .config/dotnet-tools.json
       - scripts/release/**
       - .github/workflows/release.yml
@@ -273,9 +300,22 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-  windows:
+  # The .deb, .rpm and AppImage (scripts/package-linux.sh), built on Ubuntu
+  # 22.04: they need its C library (2.35) or a later one, so they run on
+  # Ubuntu 22.04, Debian 12, Fedora, openSUSE and the like of the last few
+  # years. Each is installed (or run) before it's published: the .deb here,
+  # the .rpm and the AppImage on Fedora.
+  linux-packages:
     needs: prepare
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -283,36 +323,235 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
-          targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows
+          key: linux-packages-${{ matrix.arch }}
+      - name: Install what Picacho and the packages build with
+        run: |
+          sudo apt-get update -q
+          # Picacho's libraries (docs/ARCHITECTURE.md) and bindgen's clang;
+          # the packaging tools; and what the AppImage carries for WebKit
+          # (glib-networking's TLS, GdkPixbuf's SVG loader, GStreamer's
+          # plugins).
+          sudo apt-get install -y -q --no-install-recommends \
+            build-essential pkg-config clang libclang-dev cmake curl file python3 \
+            libasound2-dev libdbus-1-dev libudev-dev libssl-dev libpcre2-dev libsqlite3-dev \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libx11-xcb-dev libwayland-dev libvulkan-dev libegl1-mesa-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            dpkg-dev rpm patchelf desktop-file-utils appstream zsync \
+            glib-networking librsvg2-common libglib2.0-bin libgdk-pixbuf2.0-bin \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio
+      - name: Build the .deb, .rpm and AppImage
+        env:
+          # "beta" makes the app Picacho Beta, its version "Beta Build".
+          PICACHO_CHANNEL: ${{ needs.prepare.outputs.channel == 'beta' && 'beta' || '' }}
+          # The beta's packages are versioned before the next release
+          # (0.3.0~beta.<run> in the .deb, release 0.beta.<run> in the .rpm).
+          PICACHO_PRERELEASE: ${{ needs.prepare.outputs.channel == 'beta' && format('beta.{0}', needs.prepare.outputs.version) || '' }}
+          PICACHO_PACKAGE_LABEL: ${{ needs.prepare.outputs.label }}
+          # AppImageUpdate and AppImageLauncher find newer AppImages among
+          # the release's (or the rolling beta's) assets.
+          PICACHO_APPIMAGE_UPDATE: ${{ needs.prepare.outputs.publish == 'true' && (needs.prepare.outputs.channel == 'beta' && format('gh-releases-zsync|pinaltech|Picacho|beta-build|picacho-beta-{0}.AppImage.zsync', matrix.arch) || format('gh-releases-zsync|pinaltech|Picacho|latest|picacho-*-{0}.AppImage.zsync', matrix.arch)) || '' }}
+        run: |
+          [ -n "$PICACHO_CHANNEL" ] || unset PICACHO_CHANNEL
+          [ -n "$PICACHO_PRERELEASE" ] || unset PICACHO_PRERELEASE
+          [ -n "$PICACHO_APPIMAGE_UPDATE" ] || unset PICACHO_APPIMAGE_UPDATE
+          scripts/package-linux.sh deb rpm appimage
+          ls -l dist/linux
+      - name: Install the .deb and start Picacho
+        run: |
+          sudo apt-get install -y -q ./dist/linux/picacho-*-${{ matrix.arch }}.deb
+          picacho --widget-json > /dev/null
+          test -f /usr/share/plasma/plasmoids/tech.pinal.picacho.unread/metadata.json
+          test -f /usr/share/polkit-1/actions/tech.pinal.picacho.policy
+          sudo apt-get remove -y -q picacho
+      - name: Install the .rpm and run the AppImage on Fedora
+        run: |
+          docker run --rm -v "$PWD/dist/linux:/packages:ro" fedora:latest sh -euc '
+            dnf install -y -q /packages/picacho-*.rpm
+            picacho --widget-json > /dev/null
+            test -f /usr/share/plasma/plasmoids/tech.pinal.picacho.unread/metadata.json
+            cp /packages/picacho-*.AppImage /tmp/picacho.AppImage
+            HOME=/tmp APPIMAGE_EXTRACT_AND_RUN=1 /tmp/picacho.AppImage --widget-json > /dev/null
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: dist/linux/*
+          if-no-files-found: error
+
+  windows:
+    needs: prepare
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        # ARM64 is cross-compiled with the runner's Visual Studio ARM64 tools.
+        arch: [x64, arm64]
+    outputs:
+      # Each architecture's build, by its digest (Get-PicachoTreeDigest).
+      # Each leg sets only its own, so neither overwrites the other's.
+      digest_x64: ${{ steps.build.outputs.digest_x64 }}
+      digest_arm64: ${{ steps.build.outputs.digest_arm64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.arch }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - name: Build the MSI
+      - name: Signing and widgets tests
+        shell: pwsh
+        run: |
+          scripts\windows\Signing.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          scripts\windows\Widgets.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project packaging\windows\widgets.Tests -c Release
+      - name: Build
+        id: build
         shell: pwsh
         env:
           # "beta" makes the app Picacho Beta, its version "Beta Build".
           PICACHO_CHANNEL: ${{ needs.prepare.outputs.channel == 'beta' && 'beta' || '' }}
+          PUBLISH: ${{ needs.prepare.outputs.publish }}
+          ARCH: ${{ matrix.arch }}
         run: |
           # The runner's Visual Studio build tools, Windows SDK (fxc.exe,
-          # RC.EXE) and Strawberry Perl (OpenSSL) are what the script needs.
-          # Unsigned: no PICACHO_SIGNTOOL_CERT, so SmartScreen warns.
+          # RC.EXE, makepri, makeappx) and Strawberry Perl (OpenSSL) are what
+          # the script needs. No signing settings here: a release's build goes
+          # to windows-sign; a pull request's MSI is built unsigned.
           if (-not $env:PICACHO_CHANNEL) { Remove-Item Env:PICACHO_CHANNEL -ErrorAction SilentlyContinue }
-          & scripts\bundle-windows.ps1 release
-          $label = "${{ needs.prepare.outputs.label }}"
           New-Item -ItemType Directory -Force out | Out-Null
-          # dist\Picacho-<version>-x64[-<culture>].msi -> out\picacho-<label>-x64[-<culture>].msi
-          $msis = Get-ChildItem dist\Picacho-*-x64*.msi
-          if (-not $msis) { throw "No MSI was built" }
-          foreach ($msi in $msis) {
-            $suffix = $msi.Name -replace '^Picacho-.+-x64(.*)\.msi$', '$1'
-            Copy-Item $msi.FullName "out\picacho-$label-x64$suffix.msi"
+          if ($env:PUBLISH -eq "true") {
+            & scripts\bundle-windows.ps1 release -Arch $env:ARCH -Stage build
+            Import-Module scripts\windows\Widgets.psm1
+            $target = (Get-PicachoArchitecture $env:ARCH).RustTarget
+            New-Item -ItemType Directory -Force out\exe | Out-Null
+            Copy-Item "target\$target\release\picacho.exe" out\exe\picacho.exe
+            Copy-Item -Recurse "target\widgets\$($env:ARCH)" out\widgets
+            $digest = Get-PicachoTreeDigest out
+            "digest_$($env:ARCH)=$digest" >> $env:GITHUB_OUTPUT
+          } else {
+            & scripts\bundle-windows.ps1 release -Arch $env:ARCH
+            $msis = Get-ChildItem "dist\Picacho-*-$($env:ARCH)*.msi"
+            if (-not $msis) { throw "No MSI was built" }
+            Copy-Item $msis.FullName out\
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          # A release's unsigned build (picacho.exe and the widgets), for
+          # windows-sign alone; a pull request's unsigned MSI.
+          name: ${{ needs.prepare.outputs.publish == 'true' && format('windows-build-{0}', matrix.arch) || format('windows-unsigned-{0}', matrix.arch) }}
+          path: out/
+          if-no-files-found: error
+          retention-days: ${{ needs.prepare.outputs.publish == 'true' && 1 || 7 }}
+
+  windows-sign:
+    needs: [prepare, windows]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    # The signing account trusts this environment's OpenID Connect tokens
+    # alone; see the top of this file.
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      # WiX, and Artifact Signing's dlib (which needs .NET 10).
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-build-${{ matrix.arch }}
+          path: build/windows
+      - name: Check the settings and the build
+        shell: pwsh
+        env:
+          EXPECTED_DIGEST: ${{ matrix.arch == 'arm64' && needs.windows.outputs.digest_arm64 || needs.windows.outputs.digest_x64 }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          PICACHO_WINDOWS_SIGNER: ${{ vars.PICACHO_WINDOWS_SIGNER }}
+        run: |
+          $missing = @("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "ARTIFACT_SIGNING_ENDPOINT", "ARTIFACT_SIGNING_ACCOUNT",
+            "ARTIFACT_SIGNING_PROFILE", "PICACHO_WINDOWS_SIGNER") |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing) {
+            foreach ($name in $missing) { Write-Host "::error::The windows-signing environment's variable $name is not set" }
+            exit 1
+          }
+          # Exactly what the build job made: picacho.exe alone in exe\, the
+          # widgets' build in widgets\, every file as it hashed them.
+          $exeFiles = @(Get-ChildItem -File -Recurse -Force build\windows\exe)
+          if ($exeFiles.Count -ne 1 -or $exeFiles[0].Name -ne "picacho.exe") { throw "Expected picacho.exe alone, got: $($exeFiles.Name -join ', ')" }
+          $top = @(Get-ChildItem -Force build\windows | ForEach-Object Name | Sort-Object)
+          if (($top -join ",") -ne "exe,widgets") { throw "Expected exe and widgets, got: $($top -join ', ')" }
+          Import-Module scripts\windows\Widgets.psm1
+          $digest = Get-PicachoTreeDigest build\windows
+          if (-not $env:EXPECTED_DIGEST -or $digest -ne $env:EXPECTED_DIGEST) {
+            throw "The build's digest is $digest, not the build job's $($env:EXPECTED_DIGEST)"
+          }
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Sign, build and sign the MSI
+        shell: pwsh
+        env:
+          PICACHO_SIGN_METHOD: artifact-signing
+          PICACHO_REQUIRE_SIGNING: "1"
+          PICACHO_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          PICACHO_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          PICACHO_ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          # azure/login's session alone: not the runner's managed identity
+          # or anything else DefaultAzureCredential would try.
+          PICACHO_ARTIFACT_SIGNING_CREDENTIAL: AzureCliCredential
+          PICACHO_SIGN_SUBJECT: ${{ vars.PICACHO_WINDOWS_SIGNER }}
+          ARCH: ${{ matrix.arch }}
+          LABEL: ${{ needs.prepare.outputs.label }}
+        run: |
+          # Signs picacho.exe and PicachoWidgets.exe, makes and signs the
+          # widgets' package, builds the MSIs around them, signs them, and
+          # checks every signature (valid, timestamped, PICACHO_SIGN_SUBJECT's).
+          & scripts\bundle-windows.ps1 release -Arch $env:ARCH -Stage package -ExeDir build\windows\exe -WidgetsDir build\windows\widgets
+          New-Item -ItemType Directory -Force out | Out-Null
+          # dist\Picacho-<version>-<arch>[-<culture>].msi -> out\picacho-<label>-<arch>[-<culture>].msi
+          $msis = Get-ChildItem "dist\Picacho-*-$($env:ARCH)*.msi"
+          if (-not $msis) { throw "No MSI was built" }
+          foreach ($msi in $msis) {
+            $suffix = $msi.Name -replace "^Picacho-.+-$($env:ARCH)(.*)\.msi$", '$1'
+            Copy-Item $msi.FullName "out\picacho-$($env:LABEL)-$($env:ARCH)$suffix.msi"
+          }
+      - name: Sign out of Azure
+        if: always()
+        shell: pwsh
+        run: |
+          az logout 2>$null
+          az account clear 2>$null
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi-${{ matrix.arch }}
           path: out/*.msi
           if-no-files-found: error
 
@@ -376,7 +615,7 @@ jobs:
           sh scripts/release/publish-flatpak.sh $repos
 
   github-release:
-    needs: [prepare, android, flatpak, windows, publish-android, publish-linux]
+    needs: [prepare, android, flatpak, linux-packages, windows-sign, publish-android, publish-linux]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -385,8 +624,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
+      # The published artifacts by name (not the unsigned windows-build-*).
       - uses: actions/download-artifact@v4
         with:
+          name: android
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flatpak-*
+          path: out
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-packages-*
+          path: out
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-msi-*
           path: out
           merge-multiple: true
       - name: Create the release
@@ -400,10 +655,10 @@ jobs:
 
           **Android:** add `https://android.repo.pinal.tech/repo?fingerprint=a029e7fcd4c66d85aa0baea0f87db04c854c559f056a8b2032b4b26d186ee9d5` in F-Droid, Droid-ify or Neo Store and install Picacho (or Picacho Beta), or install an APK below (`arm64-v8a` for most phones). The `-play-` APKs add on-device translation with Google's ML Kit where Google Play services are installed; the others are free software only.
 
-          **Linux:** `flatpak install --from https://linux.repo.pinal.tech/tech.pinal.picacho.stable.flatpakref` (beta: `tech.pinal.picacho.beta.flatpakref`), or install a `.flatpak` bundle below.
+          **Linux:** `flatpak install --from https://linux.repo.pinal.tech/tech.pinal.picacho.stable.flatpakref` (beta: `tech.pinal.picacho.beta.flatpakref`), or install a `.flatpak` bundle below. Without Flatpak: the `.deb` for Debian, Ubuntu and their relatives (`sudo apt install ./picacho-…-x86_64.deb`), the `.rpm` for Fedora, openSUSE and theirs (`sudo dnf install ./picacho-…-x86_64.rpm`), or the `.AppImage`, which runs on any of them without installing (`chmod +x`, then open it). They need a system from 2022 or later (glibc 2.35); `aarch64` is for 64-bit Arm. The `.deb` and `.rpm` add the KDE Plasma widgets (Inbox, Unread Mail, Calendar, Packages and Receipts), mail in GNOME'"'"'s and KDE'"'"'s searches, and unlocking with your computer'"'"'s sign-in.
 
-          **Windows:** download the `.msi` below, which installs for the current user without administrator rights. It is not code-signed yet, so SmartScreen may warn: choose **More info**, then **Run anyway**.'
-          assets="out/*.apk out/play/*.apk out/*.flatpak out/*.msi"
+          **Windows:** download the `.msi` below (`-x64` for most computers, `-arm64` for Windows on Arm), which installs for the current user without administrator rights and includes the Windows 11 widgets. The installer and the app are signed by Pinal Tech (see **Properties → Digital Signatures**). While a new release builds up reputation with SmartScreen, Windows may still ask before running it: choose **More info**, then **Run anyway**.'
+          assets="out/*.apk out/play/*.apk out/*.flatpak out/*.deb out/*.rpm out/*.AppImage out/*.AppImage.zsync out/*.msi"
           if [ "${{ needs.prepare.outputs.channel }}" = beta ]; then
             # One rolling pre-release: replace the last beta and move its tag.
             {

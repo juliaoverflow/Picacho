@@ -737,8 +737,82 @@ pub enum Printed {
     Viewer,
 }
 
+/// Whether Print can be offered here: always on computers; on phones and
+/// tablets, when the system has printing (Android's print framework is an
+/// optional feature; iOS says whether AirPrint is there).
+pub fn printing_available() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        crate::android::print_available()
+    }
+    #[cfg(target_os = "ios")]
+    {
+        crate::ios::print_available()
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        true
+    }
+}
+
+/// The longest print job name handed to a phone's print dialog, in
+/// characters: it shows on one line, and in the print queue.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+const LONGEST_JOB_NAME: usize = 200;
+
+/// The print job's name for `title` (the subject): one line, without
+/// control or invisible formatting characters (which could make it read
+/// as something else), no longer than `LONGEST_JOB_NAME`; "Message" for
+/// none.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+fn job_name(title: &str) -> String {
+    let mut name = String::with_capacity(title.len().min(LONGEST_JOB_NAME * 4));
+    let mut space = false;
+    for c in title.chars() {
+        let blank = c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}');
+        if blank {
+            space = !name.is_empty();
+            continue;
+        }
+        if space {
+            name.push(' ');
+            space = false;
+        }
+        name.push(c);
+        if name.chars().count() >= LONGEST_JOB_NAME {
+            break;
+        }
+    }
+    if name.is_empty() {
+        t!("html-print-message").to_string()
+    } else {
+        name
+    }
+}
+
+/// `points` (PDF points, 1/72 in) in thousandths of an inch, as Android's
+/// print framework measures paper; 0 for nonsense.
+#[cfg(any(target_os = "android", test))]
+fn mils(points: f32) -> i32 {
+    if points.is_finite() && points > 0. {
+        (points * 1000. / 72.).round().min(i32::MAX as f32) as i32
+    } else {
+        0
+    }
+}
+
+/// The size of the pages `messages_pdf` lays out with `options` (and no
+/// printer's paper), in PDF points: what a phone's print dialog starts on.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+pub fn page_for(options: &PrintOptions) -> (f32, f32) {
+    paper_for(options, None)
+}
+
 /// Prints a generated PDF through the operating system's print dialog
 /// (never via a web browser, and never straight to a printer unasked).
+/// `page` is the PDF's page size, in PDF points.
 ///
 /// - Linux: xdg-desktop-portal's Print dialog (`ashpd::desktop::print`);
 ///   with no portal running, the PDF opens in the system's PDF viewer.
@@ -746,9 +820,15 @@ pub enum Printed {
 ///   dialog and prints through Windows' print system, with no other app.
 /// - macOS: `print_pdf_macos`, on the main thread, shows AppKit's dialog;
 ///   this function only opens the PDF there.
+/// - Android: the print framework's dialog (`PrintManager`, through
+///   `android::print_pdf`), starting on the PDF's paper.
+/// - iOS: `UIPrintInteractionController`'s dialog (`ios::print_pdf`).
+///
+/// On phones it returns once the dialog shows; the system's print queue
+/// reports on the job from there.
 #[allow(unused_variables)]
 #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
-pub fn print_pdf(pdf_bytes: &[u8], title: &str) -> Result<Printed> {
+pub fn print_pdf(pdf_bytes: &[u8], title: &str, page: (f32, f32)) -> Result<Printed> {
     #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
     {
         let path = temp_pdf(title, pdf_bytes)?;
@@ -763,9 +843,17 @@ pub fn print_pdf(pdf_bytes: &[u8], title: &str) -> Result<Printed> {
     {
         anyhow::bail!(t!("html-print-printing-isnt-available-on-this-device"))
     }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "android")]
     {
-        anyhow::bail!(t!("html-print-printing-isnt-available-on-this-device"))
+        let job = job_name(title);
+        let file_name = crate::manage::backend::opened::safe_file_name(&format!("{job}.pdf"));
+        crate::android::print_pdf(pdf_bytes, &job, &file_name, (mils(page.0), mils(page.1)))?;
+        Ok(Printed::Dialog)
+    }
+    #[cfg(target_os = "ios")]
+    {
+        crate::ios::print_pdf(pdf_bytes, &job_name(title), page.0 > page.1)?;
+        Ok(Printed::Dialog)
     }
 }
 
@@ -1101,5 +1189,112 @@ mod tests {
         let pages = count_pages(b"/Type/Page") + count_pages(b"/Type /Page");
         assert!(pages >= 2, "expected multiple pages, got {pages}");
         Ok(())
+    }
+
+    #[test]
+    fn job_names_are_one_clean_bounded_line() {
+        assert_eq!(job_name("  Lunch\non\tFriday  "), "Lunch on Friday");
+        // Bidirectional overrides and invisible characters could make the
+        // name read as something else in the print queue.
+        assert_eq!(job_name("invoice\u{202E}fdp.exe"), "invoice fdp.exe");
+        assert_eq!(job_name("a\u{200B}b\u{FEFF}"), "a b");
+        assert_eq!(
+            job_name(" \u{0007}\r\n "),
+            t!("html-print-message").to_string()
+        );
+        assert_eq!(job_name(""), t!("html-print-message").to_string());
+        let long = "é".repeat(LONGEST_JOB_NAME * 3);
+        assert_eq!(job_name(&long).chars().count(), LONGEST_JOB_NAME);
+        assert_eq!(job_name("Ünïcödé 日本語"), "Ünïcödé 日本語");
+    }
+
+    #[test]
+    fn paper_is_measured_in_mils_for_android() {
+        // A4 and US Letter, as Android's print framework names them.
+        assert_eq!(mils(595.28), 8268);
+        assert_eq!(mils(841.89), 11693);
+        assert_eq!((mils(612.), mils(792.)), (8500, 11000));
+        assert_eq!(mils(0.), 0);
+        assert_eq!(mils(-3.), 0);
+        assert_eq!(mils(f32::NAN), 0);
+        assert_eq!(mils(f32::INFINITY), 0);
+        assert_eq!(mils(f32::MAX), i32::MAX);
+    }
+
+    #[test]
+    fn a_phones_dialog_starts_on_the_pages_paper() {
+        let options = PrintOptions {
+            paper: crate::manage::printing::Paper::Letter,
+            landscape: true,
+            ..PrintOptions::default()
+        };
+        assert_eq!(page_for(&options), (792., 612.));
+        let laid = Laid::new(&[short("x")], &options, None, None).unwrap();
+        assert_eq!(laid.page_size(), page_for(&options));
+        assert!(printing_available());
+    }
+
+    /// The phones' code is built for them alone: its parts across Rust,
+    /// Java and Swift are checked here to agree.
+    #[test]
+    fn phones_print_through_the_systems_dialog() {
+        const ANDROID: &str = include_str!("../../android.rs");
+        const JAVA: &str =
+            include_str!("../../../android/app/src/main/java/tech/pinal/picacho/PrintFile.java");
+        const IOS: &str = include_str!("../../ios.rs");
+        const SWIFT: &str = include_str!("../../../packaging/ios/Print.swift");
+        const PROJECT: &str = include_str!("../../../packaging/ios/project.yml");
+        const PRINT: &str = include_str!("print.rs");
+
+        // No phone bails out unconditionally any more.
+        let body = &PRINT[PRINT.find("pub fn print_pdf(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("crate::android::print_pdf("));
+        assert!(body.contains("crate::ios::print_pdf("));
+
+        // Android: the class, its methods and its answers.
+        assert!(ANDROID.contains("jni_str!(\"tech/pinal/picacho/PrintFile\")"));
+        assert!(JAVA.contains("public static boolean available(Context context)"));
+        assert!(JAVA.contains(
+            "public static int print(Context context, String path, String name, String title,\n            int widthMils, int heightMils)"
+        ));
+        assert!(ANDROID.contains(
+            "\"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)I\""
+        ));
+        for (name, value) in [("SHOWN", 0), ("NO_ACTIVITY", 1), ("UNAVAILABLE", 2)] {
+            assert!(
+                JAVA.contains(&format!("static final int {name} = {value};")),
+                "{name}"
+            );
+            assert!(
+                ANDROID.contains(&format!("pub const {name}: i32 = {value};")),
+                "{name}"
+            );
+        }
+        assert!(JAVA.contains("manager.print(title, adapter, attributes)"));
+        assert!(JAVA.contains("PageRange.ALL_PAGES"));
+
+        // iOS: the functions Swift implements, and their answers.
+        for name in ["picacho_ios_print_available", "picacho_ios_print"] {
+            assert!(SWIFT.contains(&format!("@_cdecl(\"{name}\")")), "{name}");
+            assert!(IOS.contains(&format!("fn {name}(")), "{name}");
+        }
+        for (rust, swift, value) in [
+            ("SHOWN", "shown", 0),
+            ("UNAVAILABLE", "unavailable", 1),
+            ("NO_WINDOW", "noWindow", 2),
+            ("UNPRINTABLE", "unprintable", 3),
+        ] {
+            assert!(
+                IOS.contains(&format!("pub const {rust}: i32 = {value};")),
+                "{rust}"
+            );
+            assert!(
+                SWIFT.contains(&format!("static let {swift}: Int32 = {value}")),
+                "{swift}"
+            );
+        }
+        assert!(SWIFT.contains("UIPrintInteractionController.shared"));
+        assert!(PROJECT.contains("- Print.swift"));
     }
 }

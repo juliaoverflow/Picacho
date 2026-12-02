@@ -43,9 +43,81 @@ finish-args:
   # Notification sounds Picacho plays itself: its built-in sounds and sound
   # files chosen in Settings (manage/sounds.rs).
   - --socket=pulseaudio
+  # KDE Plasma's color scheme, read only, for emails' prefers-contrast where
+  # Plasma's portal doesn't say (src/display/desktop_contrast.rs).
+  - --filesystem=xdg-config/kdeglobals:ro
   # The tray icon while Picacho runs in the background (StatusNotifierItem).
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Instant notifications for JMAP accounts through the desktop's
+  # UnifiedPush distributor (KDE Plasma's, or another), which hands pushes
+  # to Picacho on tech.pinal.picacho.UnifiedPush (src/manage/unified_push.rs).
+  - --talk-name=org.unifiedpush.Distributor.*
+  # The app lock's fingerprint unlock (src/display/biometric/fprintd.rs):
+  # fprintd on the system bus, which itself asks polkit whether the active
+  # session may read the reader (and enrolling stays behind its own
+  # authentication). polkit's dialog isn't offered inside Flatpak, which
+  # can't install Picacho's polkit action.
+  - --system-talk-name=net.reactivated.Fprint
+  # Where the bundled Tesseract finds its language models (the tessdata
+  # module below), whatever prefix it was built to look under.
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
 modules:
+  # Tesseract, for Settings → Local AI → Text in pictures (src/manage/ocr.rs):
+  # inside the sandbox Picacho can't run the host's. It only ever reads the
+  # grayscale PGM Picacho decodes and hands it, never a file from mail. With
+  # the fast English and Spanish models (the interface's languages); others
+  # aren't found inside the sandbox.
+  - name: leptonica
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_PROG=OFF
+      - -DSW_BUILD=OFF
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/cmake
+      - '*.a'
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
+        sha256: 3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205
+  - name: tesseract
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DBUILD_TESTS=OFF
+      - -DDISABLE_ARCHIVE=ON
+      - -DDISABLE_CURL=ON
+      - -DGRAPHICS_DISABLED=ON
+      - -DOPENMP_BUILD=OFF
+      - -DSW_BUILD=OFF
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/cmake
+      - '*.a'
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.1.tar.gz
+        sha256: a7a3f2a7420cb6a6a94d80c24163e183cf1d2f1bed2df3bbc397c81808a57237
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 eng.traineddata /app/share/tessdata/eng.traineddata
+      - install -Dm644 spa.traineddata /app/share/tessdata/spa.traineddata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+        dest-filename: eng.traineddata
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/spa.traineddata
+        sha256: 6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464
+        dest-filename: spa.traineddata
   - name: picacho
     buildsystem: simple
     build-options:
@@ -77,6 +149,11 @@ modules:
       # the app ID's that a Flatpak may own.
       - install -Dm644 packaging/linux/tech.pinal.picacho.search-provider.ini /app/share/gnome-shell/search-providers/tech.pinal.picacho.search-provider.ini
       - install -Dm644 packaging/linux/tech.pinal.picacho.krunner.desktop /app/share/krunner/dbusplugins/tech.pinal.picacho.desktop
+      # A push for the default data directory starts Picacho in the
+      # background when it doesn't run (D-Bus activation). The process
+      # quits at once where running in the background or instant
+      # notifications are off, or Picacho was quit since it last ran.
+      - install -Dm644 packaging/linux/tech.pinal.picacho.UnifiedPush.service /app/share/dbus-1/services/tech.pinal.picacho.UnifiedPush.service
       # The desktop entry and listing with their translations (locales/).
       - python3 scripts/release/l10n.py desktop packaging/flatpak/tech.pinal.picacho.desktop /app/share/applications/tech.pinal.picacho.desktop
       - python3 scripts/release/l10n.py metainfo packaging/flatpak/tech.pinal.picacho.metainfo.xml metainfo.xml

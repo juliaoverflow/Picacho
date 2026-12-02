@@ -407,8 +407,8 @@ pub(crate) mod fake {
 
 use fake::{BASE, Protection, READER, person, start};
 
-fn tls() -> native_tls::TlsConnector {
-    native_tls::TlsConnector::new().unwrap()
+fn tls() -> crate::sync::trust::Tls {
+    crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap())
 }
 
 fn login(user: &'static str, password: &'static str) -> Login<'static> {
@@ -416,6 +416,7 @@ fn login(user: &'static str, password: &'static str) -> Login<'static> {
         user,
         password,
         kerberos: false,
+        external: false,
     }
 }
 
@@ -976,12 +977,133 @@ fn kerberos_signs_in_to_a_directory_bound_to_its_tls_channel() -> Result<()> {
         scope: None,
         filter: String::new(),
     };
-    let mut session = Session::open(&target, &trusted)?;
+    let mut session = Session::open(&target, &trusted.into())?;
     session.sign_in(&Login {
         kerberos: true,
         ..Default::default()
     })?;
     session.close();
     assert!(server.join().unwrap()?);
+    Ok(())
+}
+
+/// A directory over LDAPS that asks for a client certificate: the one
+/// presented signs in with SASL EXTERNAL, nothing else (no DN, no
+/// credentials); a directory without EXTERNAL leaves the connection
+/// anonymous, and one refusing the certificate is an error. Without TLS,
+/// nothing is sent.
+#[test]
+fn a_client_certificate_signs_in_with_sasl_external() -> Result<()> {
+    use crate::sync::client_tls::tests::made;
+    use openssl::ssl::{SslAcceptor, SslMethod, SslVerifyMode};
+    // The directory's own, for the name it's reached by.
+    let group = openssl::ec::EcGroup::from_curve_name(openssl::nid::Nid::X9_62_PRIME256V1)?;
+    let server_key = openssl::pkey::PKey::from_ec_key(openssl::ec::EcKey::generate(&group)?)?;
+    let server_cert = {
+        let mut name = openssl::x509::X509NameBuilder::new()?;
+        name.append_entry_by_text("CN", "localhost")?;
+        let name = name.build();
+        let mut b = openssl::x509::X509::builder()?;
+        b.set_version(2)?;
+        b.set_subject_name(&name)?;
+        b.set_issuer_name(&name)?;
+        b.set_pubkey(&server_key)?;
+        b.set_not_before(&*openssl::asn1::Asn1Time::days_from_now(0)?)?;
+        b.set_not_after(&*openssl::asn1::Asn1Time::days_from_now(30)?)?;
+        let san = openssl::x509::extension::SubjectAlternativeName::new()
+            .dns("localhost")
+            .build(&b.x509v3_context(None, None))?;
+        b.append_extension(san)?;
+        b.sign(&server_key, openssl::hash::MessageDigest::sha256())?;
+        b.build()
+    };
+    let (client_cert, client_key) = made("Ana Lima", 30);
+    let mut b = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls())?;
+    b.set_private_key(&server_key)?;
+    b.set_certificate(&server_cert)?;
+    let mut roots = openssl::x509::store::X509StoreBuilder::new()?;
+    roots.add_cert(client_cert.clone())?;
+    b.set_verify_cert_store(roots.build())?;
+    b.set_verify(SslVerifyMode::PEER | SslVerifyMode::FAIL_IF_NO_PEER_CERT);
+    let acceptor = b.build();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    // Each connection's answer to the bind: success, authMethodNotSupported,
+    // invalidCredentials.
+    let server = std::thread::spawn(move || -> Result<Vec<String>> {
+        let mut presented = Vec::new();
+        for code in [0, 7, 49] {
+            let (socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+            let mut tls = acceptor.accept(socket)?;
+            let cn = tls
+                .ssl()
+                .peer_certificate()
+                .and_then(|c| {
+                    c.subject_name()
+                        .entries_by_nid(openssl::nid::Nid::COMMONNAME)
+                        .next()
+                        .and_then(|e| e.data().to_string().ok())
+                })
+                .unwrap_or_default();
+            presented.push(cn);
+            let m = Message::read(&mut tls)?;
+            ensure!(m.op == BIND_REQUEST);
+            let mut r = ber::Reader::new(&m.body);
+            ensure!(r.expect(ber::INTEGER)?.integer()? == 3);
+            ensure!(r.expect(ber::OCTET_STRING)?.body.is_empty(), "no DN");
+            let mut c = r.expect(SASL_CREDENTIALS)?.children();
+            ensure!(c.expect(ber::OCTET_STRING)?.text() == "EXTERNAL");
+            ensure!(c.next()?.is_none(), "no authorization identity");
+            send(&mut tls, m.id, &fake::result(BIND_RESPONSE, code, ""), &[])?;
+            if code != 49 {
+                ensure!(Message::read(&mut tls)?.op == UNBIND_REQUEST);
+            }
+        }
+        Ok(presented)
+    });
+    let identity = native_tls::Identity::from_pkcs8(
+        &client_cert.to_pem()?,
+        &client_key.private_key_to_pem_pkcs8()?,
+    )?;
+    let client = crate::sync::trust::ClientCert::trusting(
+        identity,
+        vec![native_tls::Certificate::from_pem(&server_cert.to_pem()?)?],
+    );
+    let tls = crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?)
+        .with_client(Some(std::sync::Arc::new(client)));
+    let target = Target {
+        host: "localhost".into(),
+        port,
+        security: Security::Tls,
+        base: String::new(),
+        scope: None,
+        filter: String::new(),
+    };
+    let external = Login {
+        external: true,
+        ..Default::default()
+    };
+    for refused in [false, false, true] {
+        let mut session = Session::open(&target, &tls)?;
+        let signed_in = session.sign_in(&external);
+        assert_eq!(signed_in.is_err(), refused, "{signed_in:?}");
+        if !refused {
+            session.close();
+        }
+    }
+    assert_eq!(server.join().unwrap()?, ["Ana Lima"; 3]);
+
+    // Over a plain connection the certificate was never presented: no
+    // EXTERNAL bind is sent.
+    let f = start(Protection::None, vec![], "pw", true);
+    let plain = Target {
+        port: f.port,
+        security: Security::Plain,
+        ..target
+    };
+    let mut session = Session::open(&plain, &tls)?;
+    assert!(session.sign_in(&external).is_err());
+    assert!(f.seen.lock().unwrap().binds.is_empty());
     Ok(())
 }

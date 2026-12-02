@@ -24,6 +24,9 @@ proton-login-unlock = Unlock
 
 proton-login-two-factor-authentication = Two-factor authentication
 
+# Between two ways to sign in, on the line dividing them
+proton-login-or = or
+
 proton-login-use-the-security-key-or-passkey = Use the security key or passkey you added to your Proton account.
 
 proton-login-proton-asks-for-a-second-factor = Proton asks for a second factor this app can't use. Add an authenticator app or security key in Proton's security settings.

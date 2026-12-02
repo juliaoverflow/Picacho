@@ -821,7 +821,7 @@ pub(crate) struct Delivered {
 fn megabytes(bytes: usize) -> String {
     t!(
         "sync-smtp-mb",
-        megabytes = format!("{:.1}", bytes as f64 / 1_048_576.0)
+        megabytes = crate::i18n::decimal(bytes as f64 / 1_048_576.0, 1)
     )
 }
 
@@ -850,6 +850,9 @@ pub(crate) struct Endpoint {
     pub(crate) implicit_tls: bool,
     /// Signs in with Kerberos (SASL GSSAPI) rather than a password.
     pub(crate) kerberos: bool,
+    /// The account (its id) whose TLS client certificate is presented,
+    /// and signs in where the server offers EXTERNAL (`sync::client_tls`).
+    pub(crate) client_certificate: Option<String>,
 }
 impl Endpoint {
     /// The account's own outgoing server.
@@ -865,6 +868,7 @@ impl Endpoint {
             oauth: a.oauth,
             implicit_tls: crate::manage::model::smtp_implicit_tls(a.smtp_tls, a.smtp_port),
             kerberos: a.kerberos,
+            client_certificate: (!a.client_certificate.is_empty()).then(|| a.id.clone()),
         }
     }
     /// A sending address's own outgoing server.
@@ -878,6 +882,7 @@ impl Endpoint {
             implicit_tls: crate::manage::model::smtp_implicit_tls(s.tls, s.port),
             // A sending address's own server signs in with its password.
             kerberos: false,
+            client_certificate: None,
         })
     }
 }
@@ -1170,22 +1175,33 @@ impl<S: Read + Write + Patience> Session<S> {
             &sasl::PASSWORD_ORDER
         };
         let bound = !self.reader.get_ref().binding().is_empty();
-        let mechanism =
-            sasl::Mechanism::choose_bound(order, limits.auth.iter().map(String::as_str), bound)
-                .with_context(|| {
-                    if limits.auth.is_empty() {
-                        t!(
-                            "sync-smtp-offers-no-sign-in-method-picacho",
-                            host = endpoint.host
-                        )
-                    } else {
-                        t!(
-                            "sync-smtp-offers-no-sign-in-method-it-offers",
-                            host = endpoint.host,
-                            methods = limits.auth.join(", ")
-                        )
-                    }
-                })?;
+        // The client certificate signs in where the server takes it (RFC
+        // 4422 Appendix A), before any other way.
+        let external = endpoint.client_certificate.is_some()
+            && sasl::Mechanism::choose(
+                &[sasl::Mechanism::External],
+                limits.auth.iter().map(String::as_str),
+            )
+            .is_some();
+        let mechanism = external
+            .then_some(sasl::Mechanism::External)
+            .or_else(|| {
+                sasl::Mechanism::choose_bound(order, limits.auth.iter().map(String::as_str), bound)
+            })
+            .with_context(|| {
+                if limits.auth.is_empty() {
+                    t!(
+                        "sync-smtp-offers-no-sign-in-method-picacho",
+                        host = endpoint.host
+                    )
+                } else {
+                    t!(
+                        "sync-smtp-offers-no-sign-in-method-it-offers",
+                        host = endpoint.host,
+                        methods = limits.auth.join(", ")
+                    )
+                }
+            })?;
         let mut exchange = sasl::Exchange::new(
             mechanism,
             sasl::Credentials {
@@ -1382,9 +1398,15 @@ fn open(
         &endpoint.host,
         endpoint.port,
     )?;
+    // The account's client certificate, where it has one.
+    let certificate = match &endpoint.client_certificate {
+        Some(account) => crate::sync::client_tls::of(account, true)?,
+        None => None,
+    };
     let mut session = if endpoint.implicit_tls {
-        let stream = crate::sync::trust::connect(
+        let stream = crate::sync::trust::connect_as(
             tls,
+            certificate.as_deref(),
             &endpoint.host,
             endpoint.port,
             crate::sync::trust::Upgrade::None,
@@ -1446,8 +1468,9 @@ fn open(
                 host = endpoint.host
             )
         );
-        let stream = crate::sync::trust::connect(
+        let stream = crate::sync::trust::connect_as(
             tls,
+            certificate.as_deref(),
             &endpoint.host,
             endpoint.port,
             crate::sync::trust::Upgrade::Smtp,
@@ -2798,10 +2821,12 @@ fn safe_signature_html(html: &str) -> String {
 }
 /// A body's HTML in the document every formatted message is sent in. Its
 /// class lets a draft read back leave the wrapper out (`richtext::html`).
+/// `dir="auto"` has the reader's mail app lay it out the way its text
+/// reads: a message written in Arabic or Hebrew right to left.
 fn html_document(content: &str) -> String {
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head>\
-<body><div class=\"picacho-body\" style=\"font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;\
+<body><div class=\"picacho-body\" dir=\"auto\" style=\"font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;\
 font-size:14px;line-height:1.5\">{content}</div></body></html>"
     )
 }
@@ -3757,6 +3782,34 @@ mod tests {
         })
     }
 
+    /// An account with a client certificate signs in with it (SASL
+    /// EXTERNAL, as itself) where the server offers that, before its
+    /// password; without one, EXTERNAL is never chosen.
+    #[test]
+    fn a_client_certificate_signs_in_with_external() {
+        let ehlo = "250-fixture\r\n250-AUTH PLAIN EXTERNAL\r\n250 ENHANCEDSTATUSCODES\r\n";
+        let mut endpoint = Endpoint {
+            host: "mail.example".into(),
+            port: 587,
+            user: "me".into(),
+            oauth: false,
+            implicit_tls: false,
+            kerberos: false,
+            client_certificate: Some("account".into()),
+        };
+        let mut s = scripted(&format!("{ehlo}235 2.7.0 Accepted\r\n"));
+        let limits = s.ehlo().unwrap();
+        s.authenticate(&endpoint, &limits, "pw").unwrap();
+        let written = String::from_utf8(s.reader.get_ref().written.clone()).unwrap();
+        assert!(written.ends_with("AUTH EXTERNAL =\r\n"), "{written}");
+        endpoint.client_certificate = None;
+        let mut s = scripted(&format!("{ehlo}235 2.7.0 Accepted\r\n"));
+        let limits = s.ehlo().unwrap();
+        s.authenticate(&endpoint, &limits, "pw").unwrap();
+        let written = String::from_utf8(s.reader.get_ref().written.clone()).unwrap();
+        assert!(written.contains("AUTH PLAIN "), "{written}");
+    }
+
     /// RFC 4468 §3: a server refusing to fetch the URL is told apart from
     /// other failures (nothing was delivered, so it can be sent as itself),
     /// and an accepted BURL is an ordinary reply.
@@ -3832,6 +3885,7 @@ mod tests {
             oauth: false,
             implicit_tls: false,
             kerberos: false,
+            client_certificate: None,
         };
         let e = text(s.authenticate(&endpoint, &limits, "pw").unwrap_err());
         assert_eq!(

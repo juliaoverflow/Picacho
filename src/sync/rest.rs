@@ -15,7 +15,7 @@ use std::time::Duration;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 /// The most of an answer read into memory: a message's source at most.
-const MOST: u64 = 64 * 1024 * 1024;
+pub(crate) const MOST: u64 = 64 * 1024 * 1024;
 
 /// The server has no such thing (404): a message or folder gone meanwhile.
 #[derive(Debug)]
@@ -30,6 +30,27 @@ impl std::error::Error for NotFound {}
 /// Whether `e` says the thing asked about is gone (`NotFound`).
 pub fn not_found(e: &anyhow::Error) -> bool {
     e.downcast_ref::<NotFound>().is_some()
+}
+
+/// Any other refusal: its HTTP status, with the service's words (which
+/// are what it shows).
+#[derive(Debug)]
+pub struct Refused {
+    pub status: u16,
+    message: String,
+}
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Refused {}
+
+/// The HTTP status a refusal (`Refused`) came with, if `e` is one.
+pub fn refused_status(e: &anyhow::Error) -> Option<u16> {
+    e.chain()
+        .find_map(|c| c.downcast_ref::<Refused>())
+        .map(|r| r.status)
 }
 
 /// One API's address and the token that signs in to it.
@@ -173,12 +194,16 @@ impl Rest {
                     )
                 )
             }
-            _ => anyhow::anyhow!(t!(
-                "sync-rest-answered",
-                service = self.service,
-                status = status,
-                message = message
-            )),
+            _ => anyhow::Error::new(Refused {
+                status: status.as_u16(),
+                message: t!(
+                    "sync-rest-answered",
+                    service = self.service,
+                    status = status,
+                    message = message
+                )
+                .to_string(),
+            }),
         }
     }
 
@@ -192,6 +217,20 @@ impl Rest {
                 .timeout(TRANSFER_TIMEOUT),
         )?;
         read_bytes(response)
+    }
+    /// The bytes at `path`, written to `out` as they arrive, never held
+    /// whole: at most `most` of them (a large attachment). Returns how many.
+    pub fn get_into(&self, path: &str, out: &mut dyn std::io::Write, most: u64) -> Result<u64> {
+        use std::io::Read as _;
+        let response = self.send(
+            self.request(reqwest::Method::GET, path)?
+                .timeout(TRANSFER_TIMEOUT),
+        )?;
+        let copied = std::io::copy(&mut response.take(most + 1), out)?;
+        if copied > most {
+            bail!(t!("sync-rest-the-answer-was-too-large"));
+        }
+        Ok(copied)
     }
     /// Sends `body` as JSON with `method`; the answer's JSON (null when it
     /// has none, as 204 No Content).
@@ -216,6 +255,10 @@ impl Rest {
     pub fn delete(&self, path: &str) -> Result<()> {
         self.send(self.request(reqwest::Method::DELETE, path)?)?;
         Ok(())
+    }
+    /// DELETE, and the answer's JSON (null without one).
+    pub fn delete_json(&self, path: &str) -> Result<Value> {
+        read_json(self.send(self.request(reqwest::Method::DELETE, path)?)?)
     }
     /// Sends `bytes` of `content_type` with `method`; the answer's JSON.
     pub fn upload(
@@ -296,7 +339,7 @@ pub mod test_server {
     use std::sync::{Arc, Mutex};
 
     /// A request the server saw.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, Default)]
     pub struct Request {
         pub method: String,
         pub path: String,
@@ -304,6 +347,8 @@ pub mod test_server {
         pub body: Vec<u8>,
         /// The Authorization header, as sent.
         pub authorization: String,
+        /// The Range header, as sent; empty without one.
+        pub range: String,
     }
     impl Request {
         pub fn json(&self) -> serde_json::Value {
@@ -391,6 +436,7 @@ pub mod test_server {
                             let path = parts.next().unwrap_or_default().to_owned();
                             let (mut length, mut content_type, mut authorization) =
                                 (0usize, String::new(), String::new());
+                            let mut range = String::new();
                             loop {
                                 let mut line = String::new();
                                 reader.read_line(&mut line).unwrap();
@@ -403,6 +449,7 @@ pub mod test_server {
                                     "content-length" => length = v.trim().parse().unwrap(),
                                     "content-type" => content_type = v.trim().to_owned(),
                                     "authorization" => authorization = v.trim().to_owned(),
+                                    "range" => range = v.trim().to_owned(),
                                     _ => {}
                                 }
                             }
@@ -414,6 +461,7 @@ pub mod test_server {
                                 content_type,
                                 body,
                                 authorization,
+                                range,
                             };
                             seen.lock().unwrap().push(request.clone());
                             let (status, kind, mut reply, headers) = respond(&request);
@@ -495,5 +543,15 @@ mod tests {
         assert!(rest.url("https://example.com/next").is_err());
         assert!(rest.url(&format!("{}/next?x=1", server.base)).is_ok());
         assert_eq!(escape("a b/c"), "a%20b%2Fc");
+    }
+
+    #[test]
+    fn downloads_stream_within_their_bound() {
+        let server = super::test_server::start(|_| (200, "application/pdf".into(), vec![7; 1000]));
+        let rest = Rest::new(&server.base, "token", "Microsoft 365", tls()).unwrap();
+        let mut out = Vec::new();
+        assert_eq!(rest.get_into("/file", &mut out, 1000).unwrap(), 1000);
+        assert_eq!(out, vec![7; 1000]);
+        assert!(rest.get_into("/file", &mut Vec::new(), 999).is_err());
     }
 }

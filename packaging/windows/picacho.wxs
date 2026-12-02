@@ -10,14 +10,35 @@
   the build makes an installer for each (`-culture`, `-loc`), and WiX's UI
   extension brings its dialogs' words in that language.
 
+  The same source makes the x64 and the ARM64 installer (`wix build -arch`).
+  Both share the UpgradeCode, so either replaces the other.
+
+  The Windows 11 Widgets Board provider (packaging/windows/widgets) goes in
+  INSTALLDIR\Widgets: its files come from a fragment that
+  scripts/windows/Widgets.psm1 writes for the staged build
+  (ComponentGroup WidgetsFiles, the exe as WidgetsExeFile), passed to WiX
+  beside this file. After the files are copied, PicachoWidgets.exe
+  -RegisterPackage registers the widgets' sparse MSIX package for the user
+  (and removes it again if the installation rolls back); before files are
+  removed (uninstalling, or an upgrade removing the older version),
+  -UnregisterPackage removes the package, which also ends the provider if
+  it is running. Neither can fail the installation: on Windows 10, which
+  has no Widgets Board, registering does nothing, and what it did is in
+  %TEMP%\Picacho\widgets-registration.log.
+
   Variables (-d on the command line):
     Version         the MSI's version, major.minor.patch (Cargo.toml's)
     ExeDir          the folder with picacho.exe and, for GNU builds,
                     WebView2Loader.dll (MSVC builds link it in)
     WebView2Loader  "yes" to install WebView2Loader.dll
+    Widgets         "yes" to install the widgets (with their fragment)
+    WidgetsDir      the staged widgets' folder, which the fragment names
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <?ifndef Widgets ?>
+  <?define Widgets = "no" ?>
+  <?endif?>
   <Package Name="Picacho"
            Language="!(loc.Language)"
            Version="$(var.Version)"
@@ -28,7 +49,7 @@
 
     <MajorUpgrade AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="!(loc.NewerInstalled)" />
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="PicachoIcon" SourceFile="$(var.ExeDir)\picacho.exe" />
     <Property Id="ARPPRODUCTICON" Value="PicachoIcon" />
@@ -48,9 +69,35 @@
     <!-- Runs the installed picacho.exe without waiting for it. -->
     <CustomAction Id="OpenPicacho" FileRef="PicachoExeFile" ExeCommand="" Return="asyncNoWait" />
 
+    <?if $(var.Widgets) = "yes" ?>
+    <!-- The widgets' sparse package, registered for the user installing
+         (a per-user MSI runs these as that user, not elevated). Return
+         "ignore": the widgets never fail Picacho's installation. -->
+    <CustomAction Id="RegisterWidgets" FileRef="WidgetsExeFile" ExeCommand="-RegisterPackage"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="RegisterWidgetsRollback" FileRef="WidgetsExeFile" ExeCommand="-UnregisterPackage"
+                  Execute="rollback" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="UnregisterWidgets" FileRef="WidgetsExeFile" ExeCommand="-UnregisterPackage"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="UnregisterWidgetsRollback" FileRef="WidgetsExeFile" ExeCommand="-RegisterPackage"
+                  Execute="rollback" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <!-- Removed before its files are (the provider may be running from them). -->
+      <Custom Action="UnregisterWidgetsRollback" Before="UnregisterWidgets" Condition="Installed AND REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="UnregisterWidgets" Before="RemoveFiles" Condition="Installed AND REMOVE~=&quot;ALL&quot;" />
+      <!-- Registered once its files are there; installs, repairs and upgrades alike. -->
+      <Custom Action="RegisterWidgetsRollback" After="InstallFiles" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RegisterWidgets" After="RegisterWidgetsRollback" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+    </InstallExecuteSequence>
+    <?endif?>
+
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
-        <Directory Id="INSTALLDIR" Name="Picacho" />
+        <Directory Id="INSTALLDIR" Name="Picacho">
+          <?if $(var.Widgets) = "yes" ?>
+          <Directory Id="WIDGETSDIR" Name="Widgets" />
+          <?endif?>
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -128,6 +175,9 @@
       <ComponentRef Id="DefaultApp" />
       <?if $(var.WebView2Loader) = "yes" ?>
       <ComponentRef Id="WebView2Loader" />
+      <?endif?>
+      <?if $(var.Widgets) = "yes" ?>
+      <ComponentGroupRef Id="WidgetsFiles" />
       <?endif?>
     </Feature>
   </Package>

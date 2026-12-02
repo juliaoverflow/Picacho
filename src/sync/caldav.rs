@@ -4,7 +4,11 @@
 use crate::sync::{dav, ical, jcal, tzdist};
 use anyhow::{Context, Result, bail, ensure};
 
+mod journal;
 mod share;
+pub use journal::{
+    Journal, create_notebook, delete_journal, journal_notebooks, read_journals, save_journal,
+};
 pub use share::{Share, availability, find_people, set_availability, share, shares};
 
 /// Where and how to reach a CalDAV server.
@@ -47,6 +51,10 @@ pub struct Server {
     /// Bridge) mail account's session and keys: that account's id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub proton_account: String,
+    /// Calendars kept sealed by Pinal Mail, reached through a zero-access
+    /// Pinal account's sign-in and keys (`sync::za`): that account's id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pinal_account: String,
     /// A subscribed calendar feed (`webcal://` or an `.ics` address): read
     /// whole every `refresh_minutes`, never written.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -78,6 +86,7 @@ impl Server {
                 &self.ews_account,
                 &self.google_account,
                 &self.proton_account,
+                &self.pinal_account,
             ]
             .iter()
             .all(|a| a.is_empty())
@@ -91,6 +100,7 @@ impl Server {
             &self.ews_account,
             &self.google_account,
             &self.proton_account,
+            &self.pinal_account,
         ]
         .into_iter()
         .find(|a| !a.is_empty())
@@ -138,6 +148,15 @@ pub struct Calendar {
     /// `text/calendar`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub data_type: String,
+    /// A task service's own list (Exchange's Tasks folder, To Do's and
+    /// Google's first list, a JMAP server's default): it can't be renamed
+    /// or deleted from Picacho.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
+    /// The account may use it but not share it: someone else's calendar
+    /// (Google's below `owner`, Microsoft 365's without `canShare`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_sharing: bool,
 }
 fn is_unlimited(l: &dav::CalendarLimits) -> bool {
     *l == dav::CalendarLimits::default()
@@ -165,7 +184,7 @@ pub struct Stored {
     pub schedule_tag: String,
 }
 
-fn client(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Result<dav::Client> {
+fn client(server: &Server, password: &str, tls: crate::sync::trust::Tls) -> Result<dav::Client> {
     if server.bearer {
         dav::Client::with_token(&server.user, password, tls)
     } else {
@@ -175,7 +194,7 @@ fn client(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Res
 
 /// Whether the server schedules (RFC 6638 §2: `calendar-auto-schedule` in
 /// the DAV header of the calendar home), so it can send invitations itself.
-pub fn schedules(server: &Server, password: &str, tls: native_tls::TlsConnector) -> Result<bool> {
+pub fn schedules(server: &Server, password: &str, tls: crate::sync::trust::Tls) -> Result<bool> {
     let c = client(server, password, tls)?;
     let home = c.home(&server.url, "caldav", "calendar-home-set", dav::CALDAV)?;
     Ok(c.compliance(&home)?
@@ -190,7 +209,7 @@ pub fn schedules(server: &Server, password: &str, tls: native_tls::TlsConnector)
 pub fn scheduling_identity(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<(Vec<String>, Option<String>)> {
     let c = client(server, password, tls)?;
     let (_, principal) = c.principal(&dav::start_url(&server.url, "caldav")?)?;
@@ -216,7 +235,7 @@ pub fn scheduling_identity(
 pub fn calendars(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<Vec<Calendar>> {
     let c = client(server, password, tls)?;
     Ok(dav::discover(
@@ -255,6 +274,8 @@ pub fn calendars(
         components: c.components,
         max_size: c.max_size,
         limits: c.limits,
+        primary: false,
+        no_sharing: false,
     })
     .collect())
 }
@@ -296,11 +317,11 @@ fn query_for(cal: &Calendar, query: &str) -> String {
 struct ZoneService<'a> {
     client: &'a dav::Client,
     server: &'a Server,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     service: std::cell::OnceCell<Option<tzdist::Service>>,
 }
 impl<'a> ZoneService<'a> {
-    fn new(client: &'a dav::Client, server: &'a Server, tls: native_tls::TlsConnector) -> Self {
+    fn new(client: &'a dav::Client, server: &'a Server, tls: crate::sync::trust::Tls) -> Self {
         Self {
             client,
             server,
@@ -320,7 +341,19 @@ impl<'a> ZoneService<'a> {
                     .ok()?
                     .iter()
                     .filter_map(|h| home.join(h).ok())
-                    .find_map(|u| tzdist::Service::open(u.as_str(), self.tls.clone()).ok())
+                    .find_map(|u| {
+                        // The client certificate goes only to the calendar
+                        // server's own host; a service elsewhere it names
+                        // is asked without it.
+                        let tls = if u.host_str() == home.host_str()
+                            && u.port_or_known_default() == home.port_or_known_default()
+                        {
+                            self.tls.clone()
+                        } else {
+                            self.tls.public()
+                        };
+                        tzdist::Service::open(u.as_str(), tls).ok()
+                    })
             })
             .as_ref()
     }
@@ -366,7 +399,7 @@ const TASK_QUERY: &str = "<?xml version=\"1.0\"?><c:calendar-query xmlns:d=\"DAV
 pub fn tasks(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendars: &[Calendar],
 ) -> Result<Vec<Stored>> {
     let c = client(server, password, tls.clone())?;
@@ -414,7 +447,7 @@ const DONE_QUERY: &str = "<?xml version=\"1.0\"?><c:calendar-query xmlns:d=\"DAV
 pub fn completed_tasks(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendars: &[Calendar],
     since: i64,
 ) -> Result<Vec<Stored>> {
@@ -485,7 +518,7 @@ fn stored_task(cal: &str, resource: dav::Resource) -> Option<Stored> {
 pub fn free_busy(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     organizer: &str,
     attendees: &[String],
     from: i64,
@@ -593,7 +626,7 @@ pub fn schedule_response(text: &str) -> Result<Vec<ScheduleAnswer>> {
 pub fn own_free_busy(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendars: &[Calendar],
     from: i64,
     to: i64,
@@ -664,7 +697,7 @@ fn stored(cal: &str, resource: dav::Resource) -> Option<Stored> {
 pub fn events(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendars: &[Calendar],
     from: i64,
     to: i64,
@@ -698,7 +731,7 @@ const MARGIN: i64 = 30 * 86_400;
 pub fn sync(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendars: &[Calendar],
     previous: &[Calendar],
     known: &[Stored],
@@ -791,7 +824,7 @@ pub fn sync(
 pub fn create_calendar(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     name: &str,
     color: &str,
     setup: &dav::CollectionSetup,
@@ -893,7 +926,7 @@ pub fn check_limits(limits: &dav::CalendarLimits, stored: &Stored) -> Result<()>
 pub fn save(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     calendar: &str,
     stored: &Stored,
     server_schedules_this: bool,
@@ -1021,7 +1054,7 @@ fn stored_any(
 pub fn rename_calendar(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     href: &str,
     name: &str,
     color: &str,
@@ -1037,7 +1070,7 @@ pub fn rename_calendar(
 pub fn delete_calendar(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     href: &str,
 ) -> Result<()> {
     client(server, password, tls)?.delete_collection(&url::Url::parse(href)?)
@@ -1048,7 +1081,7 @@ pub fn delete_calendar(
 pub fn quota(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<Option<(u64, u64)>> {
     let c = client(server, password, tls)?;
     let home = c.home(&server.url, "caldav", "calendar-home-set", dav::CALDAV)?;
@@ -1061,7 +1094,7 @@ pub fn quota(
 pub fn inbox(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
 ) -> Result<Vec<dav::Resource>> {
     let c = client(server, password, tls)?;
     let inbox = c.inbox(&server.url)?;
@@ -1118,7 +1151,7 @@ fn inbox_data_type(c: &dav::Client, inbox: &url::Url) -> &'static str {
 pub fn remove_from_inbox(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     item: &dav::Resource,
 ) -> Result<()> {
     client(server, password, tls)?.delete(&item.href, &item.etag)
@@ -1132,7 +1165,7 @@ pub fn remove_from_inbox(
 pub fn attach(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     stored: &Stored,
     path: &std::path::Path,
     replacing: Option<&str>,
@@ -1219,7 +1252,7 @@ pub fn attach(
 pub fn remove_attachment(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     stored: &Stored,
     managed_id: &str,
     occurrence: Option<i64>,
@@ -1258,7 +1291,7 @@ fn rid(series: &ical::Event, at: i64) -> String {
 pub fn move_event(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     stored: &Stored,
     target: &str,
 ) -> Result<Stored> {
@@ -1308,26 +1341,285 @@ pub fn move_event(
 /// Whether the server at `url` binds (RFC 5842 §8.1), asked once per
 /// server in a run.
 fn binds(c: &dav::Client, url: &url::Url) -> bool {
+    classes(c, url).is_some_and(|k| k.iter().any(|c| c == "bind"))
+}
+
+/// The compliance classes of the server at `url` (its DAV header), asked
+/// once per server in a run; `None` where it couldn't be asked (asked
+/// again next time).
+fn classes(c: &dav::Client, url: &url::Url) -> Option<Vec<String>> {
     use std::collections::HashMap;
     use std::sync::{LazyLock, Mutex};
-    static KNOWN: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Default::default);
+    /// The most servers remembered: past them, all are asked again.
+    const MOST: usize = 64;
+    static KNOWN: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Default::default);
     let origin = url.origin().ascii_serialization();
     if let Some(known) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&origin) {
-        return *known;
+        return Some(known.clone());
     }
-    let found = c.binds(url).unwrap_or(false);
-    KNOWN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(origin, found);
-    found
+    let found = c.compliance(url).ok()?;
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if known.len() >= MOST {
+        known.clear();
+    }
+    known.insert(origin, found.clone());
+    Some(found)
+}
+
+/// What a calendar's server lets an event's editor do besides saving it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditSupport {
+    /// Lock it while it's edited (RFC 4918 §18.2, class 2).
+    pub locks: bool,
+    /// Show it in more than one calendar (RFC 5842 §8.1, BIND).
+    pub binds: bool,
+}
+
+/// What the server of `calendar` lets an editor do (`EditSupport`).
+pub fn edit_support(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    calendar: &str,
+) -> Result<EditSupport> {
+    let at = url::Url::parse(calendar)?;
+    let c = client(server, password, tls)?;
+    let found = classes(&c, &at).with_context(|| {
+        t!(
+            "sync-dav-couldnt-reach",
+            host = at.host_str().unwrap_or(t!("sync-dav-the-server"))
+        )
+    })?;
+    Ok(EditSupport {
+        locks: found.iter().any(|k| k == "2"),
+        binds: found.iter().any(|k| k == "bind"),
+    })
+}
+
+/// What locking an event while it's edited came to (`lock_event`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Locking {
+    /// Held here: requests to it submit the lock (`dav::locks`).
+    Held(dav::Lock),
+    /// Someone else holds a lock on it.
+    Taken,
+    /// The server doesn't lock it.
+    Unsupported,
+}
+
+/// Locks the event at `href` for writing while it's edited (RFC 4918
+/// §9.10) for `seconds`, `owner` telling other clients who holds it; once
+/// held, every request to it here submits the lock.
+pub fn lock_event(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    href: &str,
+    owner: &str,
+    seconds: u32,
+) -> Result<Locking> {
+    let at = url::Url::parse(href)?;
+    let c = client(server, password, tls)?;
+    match c.lock(&at, owner, seconds) {
+        Ok(lock) => {
+            dav::locks::hold(&at, &lock.token);
+            Ok(Locking::Held(lock))
+        }
+        Err(e) if e.is::<dav::Locked>() => Ok(Locking::Taken),
+        // RFC 4918 §9.10: a resource that can't be locked.
+        Err(e)
+            if e.downcast_ref::<dav::Answered>()
+                .is_some_and(|a| matches!(a.status().as_u16(), 405 | 501)) =>
+        {
+            Ok(Locking::Unsupported)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Keeps the lock `token` on the event at `href` for `seconds` more,
+/// returning how long the server keeps it. A lock the server no longer
+/// has (`lock_lost`) is no longer submitted.
+pub fn refresh_event_lock(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    href: &str,
+    token: &str,
+    seconds: u32,
+) -> Result<Option<u32>> {
+    let at = url::Url::parse(href)?;
+    let c = client(server, password, tls)?;
+    c.refresh_lock(&at, token, seconds).inspect_err(|e| {
+        if lock_lost(e) {
+            dav::locks::forget(&at, token);
+        }
+    })
+}
+
+/// Whether a lock's refresh failing says the server answered (it no longer
+/// has the lock), rather than that it couldn't be reached now or was busy
+/// (the lock may still be there, and is still submitted).
+pub fn lock_lost(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().is_none() && !e.is::<dav::Busy>()
+}
+
+/// Releases the lock `token` on the event at `href` (RFC 4918 §9.11),
+/// which requests here stop submitting first. One the server no longer
+/// has is released already.
+pub fn unlock_event(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    href: &str,
+    token: &str,
+) -> Result<()> {
+    let at = url::Url::parse(href)?;
+    dav::locks::forget(&at, token);
+    let c = client(server, password, tls)?;
+    match c.unlock(&at, token) {
+        Ok(()) => Ok(()),
+        Err(e)
+            if e.is::<dav::NotFound>()
+                || e.downcast_ref::<dav::Answered>()
+                    .is_some_and(|a| a.status().as_u16() == 409) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Shows the event `stored` in the calendar `target` too, on the same
+/// server (BIND, RFC 5842 §4): the same resource in both, so a change in
+/// one is the other's; nothing is copied. Returns it as listed there.
+pub fn bind_event(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    stored: &Stored,
+    target: &str,
+) -> Result<Stored> {
+    let from = url::Url::parse(&stored.href)?;
+    let collection = url::Url::parse(target)?;
+    ensure!(
+        matches!(collection.scheme(), "https" | "http") && from.origin() == collection.origin(),
+        t!("sync-dav-a-copy-or-move-stays-on")
+    );
+    let c = client(server, password, tls)?;
+    let segment = dav::last_segment(&from)?;
+    let bound = c.bind(&collection, &segment, &from).map_err(|e| {
+        // RFC 5842 §8.1: a server that doesn't bind.
+        if e.downcast_ref::<dav::Answered>()
+            .is_some_and(|a| matches!(a.status().as_u16(), 405 | 501))
+        {
+            anyhow::anyhow!(t!("sync-caldav-this-calendar-server-cant-show-one-event"))
+        } else {
+            e
+        }
+    })?;
+    // The same resource: the same ETag, where the server doesn't say.
+    let (etag, schedule_tag) = c.etag_of(&bound).unwrap_or_default();
+    Ok(Stored {
+        calendar: target.to_owned(),
+        href: bound.to_string(),
+        etag: if etag.is_empty() {
+            stored.etag.clone()
+        } else {
+            etag
+        },
+        schedule_tag: if schedule_tag.is_empty() {
+            stored.schedule_tag.clone()
+        } else {
+            schedule_tag
+        },
+        ..stored.clone()
+    })
+}
+
+/// Whether two listings of an event (the same UID) look like bindings of
+/// one resource without asking the server: the same strong ETag, which
+/// separate copies (another resource each) don't share.
+pub fn same_version(a: &Stored, b: &Stored) -> bool {
+    !a.etag.is_empty() && !a.etag.starts_with("W/") && a.etag == b.etag
+}
+
+/// Which of `others` (listings of `first`'s UID in other calendars) are
+/// bindings of `first`'s resource (RFC 5842), rather than separate copies:
+/// by `resource-id` (§3.1) where the server binds and says, else by
+/// `same_version`. A server that doesn't bind has no bindings.
+pub fn bindings_of(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    first: &Stored,
+    others: &[Stored],
+) -> Vec<bool> {
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let by_version = || others.iter().map(|o| same_version(first, o)).collect();
+    let (Ok(at), Ok(c)) = (url::Url::parse(&first.href), client(server, password, tls)) else {
+        return by_version();
+    };
+    match classes(&c, &at) {
+        Some(k) if !k.iter().any(|c| c == "bind") => return vec![false; others.len()],
+        None => return by_version(),
+        Some(_) => {}
+    }
+    let id = |s: &Stored| {
+        url::Url::parse(&s.href)
+            .ok()
+            .filter(|u| u.origin() == at.origin())
+            .and_then(|u| c.resource_id(&u).ok().flatten())
+    };
+    let Some(mine) = id(first) else {
+        return by_version();
+    };
+    others
+        .iter()
+        .map(|o| match id(o) {
+            Some(theirs) => theirs == mine,
+            None => same_version(first, o),
+        })
+        .collect()
+}
+
+/// Takes the event `stored` out of its calendar alone (UNBIND, RFC 5842
+/// §5), where it is in others too: the resource stays in those.
+pub fn unbind_event(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    stored: &Stored,
+) -> Result<()> {
+    let at = url::Url::parse(&stored.href)?;
+    let collection = url::Url::parse(&stored.calendar)?;
+    let segment = dav::last_segment(&at)?;
+    // Listed in its calendar as that calendar's member, by that name: its
+    // address is the calendar's, and the name (as decoded, however each
+    // was encoded).
+    let decoded = |path: &str| {
+        percent_encoding::percent_decode_str(path.trim_end_matches('/'))
+            .decode_utf8_lossy()
+            .into_owned()
+    };
+    let parent = at.path().rsplit_once('/').map(|(p, _)| decoded(p));
+    ensure!(
+        at.origin() == collection.origin() && parent == Some(decoded(collection.path())),
+        t!("sync-caldav-this-event-has-no-resource-name")
+    );
+    match client(server, password, tls)?.unbind(&collection, &segment) {
+        Err(e) if e.is::<dav::NotFound>() => Ok(()),
+        done => done,
+    }
 }
 
 /// Removes an event.
 pub fn delete(
     server: &Server,
     password: &str,
-    tls: native_tls::TlsConnector,
+    tls: crate::sync::trust::Tls,
     stored: &Stored,
 ) -> Result<()> {
     if stored.href.is_empty() {
@@ -1364,7 +1656,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let srv = Server {
             url: format!("http://127.0.0.1:{port}"),
             user: "ana".into(),
@@ -1456,7 +1748,7 @@ mod tests {
             user: "ana".into(),
             ..Default::default()
         };
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let at = 1_795_510_800; // 2026-11-24T09:00Z
         let stored = Stored {
             event: ical::parse("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e\r\nDTSTART:20261117T090000Z\r\nRRULE:FREQ=WEEKLY\r\nATTACH;MANAGED-ID=m1;FILENAME=agenda.txt;SIZE=12;FMTTYPE=text/plain:https://dav.example/att/m1\r\nATTACH:https://example.org/files/map.png\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").events.remove(0),
@@ -1517,7 +1809,11 @@ mod tests {
             user: "ana".into(),
             ..Default::default()
         };
-        let items = inbox(&srv, "secret", native_tls::TlsConnector::new()?)?;
+        let items = inbox(
+            &srv,
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         server.join().unwrap();
         assert_eq!(items.len(), 1);
         let cal = ical::parse(&items[0].data);
@@ -1560,7 +1856,7 @@ mod tests {
             user: "ana".into(),
             ..Default::default()
         };
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let (addresses, default) = scheduling_identity(&srv, "secret", tls())?;
         assert_eq!(addresses, ["ana@example.org", "a.lopez@example.org"]);
         assert_eq!(default, Some(format!("http://127.0.0.1:{port}/cal/home/")));
@@ -1616,7 +1912,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let srv = Server {
             url: format!("http://127.0.0.1:{port}"),
             user: "ana".into(),
@@ -1731,7 +2027,7 @@ mod tests {
         let busy = own_free_busy(
             &srv,
             "secret",
-            native_tls::TlsConnector::new()?,
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
             &[cal("/cal/work/"), cal("/cal/home/"), tasks],
             from,
             from + 86_400,
@@ -1766,7 +2062,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let srv = Server {
             url: format!("http://127.0.0.1:{port}"),
             user: "ana".into(),
@@ -1864,7 +2160,7 @@ mod tests {
         let found = completed_tasks(
             &srv,
             "secret",
-            native_tls::TlsConnector::new().unwrap(),
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap()),
             &cals,
             now - 90 * 86_400,
         )?;
@@ -1933,7 +2229,7 @@ mod tests {
             }
             _ => ("404 Not Found", String::new()),
         });
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let srv = Server {
             url: format!("http://127.0.0.1:{port}"),
             user: "ana".into(),
@@ -2003,7 +2299,7 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let mut srv = Server {
             url: format!("http://127.0.0.1:{port}"),
             user: "ana".into(),
@@ -2062,12 +2358,13 @@ mod tests {
             user: user.into(),
             ..Default::default()
         };
-        let tls = || native_tls::TlsConnector::new().unwrap();
+        let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
         let tag = uuid::Uuid::new_v4().simple().to_string();
         let setup = |zone: Option<&str>| dav::CollectionSetup {
             description: "Picacho live test".into(),
             timezone: zone.map(str::to_owned),
             timezone_by_id: false,
+            components: Vec::new(),
         };
         let a = create_calendar(
             &srv,

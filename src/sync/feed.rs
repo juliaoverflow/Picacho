@@ -44,7 +44,23 @@ pub fn address(url: &str) -> Result<url::Url> {
             && parsed.host_str().is_some_and(|h| !h.is_empty()),
         t!("sync-feed-isnt-a-calendar-address", url = given)
     );
+    // A Proton Calendar booking page is for booking a time in a browser;
+    // its public links (`…/calendar/v1/url/…/calendar.ics`) are feeds.
+    ensure!(
+        crate::sync::proton::spec::classify_link(&parsed)
+            != Some(crate::sync::proton::spec::ProtonLink::BookingPage),
+        t!("sync-feed-proton-booking-page")
+    );
     Ok(parsed)
+}
+
+/// What a feed is called until it says: Proton Calendar's public links
+/// are all on one host, so they're named for Proton Calendar.
+pub fn default_name(url: &str) -> Option<&'static str> {
+    let parsed = url::Url::parse(url).ok()?;
+    (crate::sync::proton::spec::classify_link(&parsed)
+        == Some(crate::sync::proton::spec::ProtonLink::PublicCalendar))
+    .then_some("Proton Calendar")
 }
 
 /// What reading a feed found.
@@ -59,14 +75,26 @@ pub enum Fetched {
 
 /// Reads the feed at `url`. `validators` are what the last read returned
 /// (empty the first time): with them, an unchanged feed isn't sent again.
-pub fn fetch(url: &str, validators: &str, tls: native_tls::TlsConnector) -> Result<Fetched> {
+pub fn fetch(
+    url: &str,
+    validators: &str,
+    tls: impl Into<crate::sync::trust::Tls>,
+) -> Result<Fetched> {
     use reqwest::header;
     let address = address(url)?;
     let host = address.host_str().unwrap_or_default().to_owned();
+    let tls = tls.into();
+    // A feed presenting a client certificate is followed only on its own
+    // server: the certificate names its holder to whoever asks for it.
+    let redirects = if tls.presents() {
+        crate::sync::trust::same_server_redirects(5)
+    } else {
+        reqwest::redirect::Policy::limited(5)
+    };
     let client = crate::sync::trust::http_client(tls)
         .timeout(Duration::from_secs(90))
         .connect_timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(redirects)
         .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
         .build()?;
     let (etag, modified) = validators.split_once('\n').unwrap_or((validators, ""));
@@ -280,6 +308,18 @@ mod tests {
         assert!(address("ftp://example.org/h.ics").is_err());
         assert!(address("not an address").is_err());
         assert!(address("file:///etc/passwd").is_err());
+    }
+
+    /// Proton Calendar's public links are feeds, named for it; its
+    /// booking pages aren't calendars.
+    #[test]
+    fn proton_links_are_feeds_and_booking_pages_arent() {
+        let link = "https://calendar.proton.me/api/calendar/v1/url/aB3/calendar.ics?CacheKey=x&PassphraseKey=y";
+        assert_eq!(address(link).unwrap().as_str(), link);
+        assert_eq!(default_name(link), Some("Proton Calendar"));
+        assert_eq!(default_name("https://example.org/h.ics"), None);
+        let booking = address("https://calendar.proton.me/bookings#c2VjcmV0").unwrap_err();
+        assert_eq!(booking.to_string(), t!("sync-feed-proton-booking-page"));
     }
 
     const HOLIDAYS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Holidays in Sweden\r\nX-APPLE-CALENDAR-COLOR:#FF2968FF\r\nBEGIN:VEVENT\r\nUID:midsummer\r\nDTSTART;VALUE=DATE:20270625\r\nDTEND;VALUE=DATE:20270626\r\nSUMMARY:Midsommarafton\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:old\r\nDTSTART;VALUE=DATE:19990101\r\nDTEND;VALUE=DATE:19990102\r\nSUMMARY:Long ago\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:standup\r\nDTSTART:19990104T090000Z\r\nDTEND:19990104T091500Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Team standup\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:standup\r\nRECURRENCE-ID:19990111T090000Z\r\nDTSTART:19990111T100000Z\r\nDTEND:19990111T101500Z\r\nSUMMARY:Team standup (late)\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:task\r\nSUMMARY:Not an event\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";

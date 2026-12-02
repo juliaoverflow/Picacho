@@ -22,6 +22,10 @@ const SYNCED: &str = "contacts_synced";
 /// The keychain entry with the CardDAV password.
 #[cfg_attr(test, allow(dead_code))]
 const PASSWORD: &str = "contacts:carddav";
+/// Who the client certificate of the source's own presents names (its
+/// subject), where it has one: kept apart from its server, which syncing
+/// writes again, and in the keychain under `contacts_certificate_owner`.
+const CLIENT_CERTIFICATE: &str = "contacts_client_certificate";
 
 /// Whether a card came from the server (rather than a file or this computer).
 pub fn from_server(card: &Card) -> bool {
@@ -48,6 +52,12 @@ const JMAP_STATE_KEY: &str = "jmap";
 /// `base`'s key in the contacts source worked within (`pim_sources`).
 fn key(base: &str) -> String {
     pim_sources::key(Pim::Contacts, base)
+}
+/// Whose client certificate the contacts source worked in presents, as
+/// `sync::client_tls` keeps it: its password's key (`contacts:carddav`, or
+/// `contacts:carddav@<source>`), never an account's id.
+pub(super) fn contacts_certificate_owner() -> String {
+    key(PASSWORD)
 }
 /// Whether this thread works within one contacts source, rather than
 /// outside all of them (where reading puts them together).
@@ -200,7 +210,7 @@ impl Backend {
     pub fn contacts_synced(&self) -> Option<i64> {
         self.card_pref(SYNCED)?.parse().ok()
     }
-    fn contacts_password(&self) -> Result<String> {
+    pub(super) fn contacts_password(&self) -> Result<String> {
         #[cfg(test)]
         if let Some(s) = &self.test_secret {
             return Ok(s.password.clone());
@@ -214,6 +224,31 @@ impl Backend {
         store::read_secret_text(&key(PASSWORD))?
             .with_context(|| t!("manage-contacts-the-contacts-servers-password-is-missing"))
     }
+    /// The TLS settings for `server` (a CardDAV server or directory, of the
+    /// contacts source worked in): presenting the client certificate of the
+    /// mail account it signs in as, or its own (`Backend::source_tls`).
+    pub(super) fn contacts_tls(&self, server: &carddav::Server) -> Result<crate::sync::trust::Tls> {
+        self.source_tls(
+            &server.mail_account,
+            server.mail_account.is_empty() && !self.contacts_client_certificate().is_empty(),
+            &contacts_certificate_owner(),
+        )
+    }
+    /// Keeps `server` as the contacts source worked in's.
+    #[cfg(test)]
+    pub(super) fn keep_contacts_server(&self, server: &carddav::Server) -> Result<()> {
+        self.set_card_pref(SERVER, &serde_json::to_string(server)?)
+    }
+    /// Who the contacts source worked in's own client certificate names;
+    /// empty where it has none.
+    pub(super) fn contacts_client_certificate(&self) -> String {
+        self.card_pref(CLIENT_CERTIFICATE).unwrap_or_default()
+    }
+    /// Notes (or, empty, forgets) who the contacts source worked in's own
+    /// client certificate names.
+    pub(super) fn note_contacts_client_certificate(&self, label: &str) -> Result<()> {
+        self.set_card_pref(CLIENT_CERTIFICATE, label)
+    }
     /// Signs in to a CardDAV server and reads its address books; the server
     /// and password are kept only once that works.
     pub fn connect_contacts(&self, mut server: carddav::Server, password: &str) -> Result<usize> {
@@ -224,7 +259,7 @@ impl Backend {
         if crate::sync::ldap::is_ldap(&server.url) {
             return self.connect_ldap_contacts(&server.url, &server.user, password, false);
         }
-        let fetched = carddav::fetch_changes(&server, password, self.tls_connector()?, &[])?;
+        let fetched = carddav::fetch_changes(&server, password, self.contacts_tls(&server)?, &[])?;
         let cards = fetched.cards;
         server.book = fetched.book;
         server.states = fetched.states;
@@ -374,6 +409,10 @@ impl Backend {
     fn contacts_proton(&self, server: &carddav::Server) -> Result<Option<Account>> {
         self.contacts_account(&server.proton_account)
     }
+    /// The zero-access Pinal account contacts come from, if any.
+    fn contacts_pinal(&self, server: &carddav::Server) -> Result<Option<Account>> {
+        self.contacts_account(&server.pinal_account)
+    }
     /// Why `server` has one address book only (Exchange's, Google's,
     /// Proton's), if it does.
     fn single_book(&self, server: &carddav::Server) -> Option<()> {
@@ -412,6 +451,12 @@ impl Backend {
             ..Default::default()
         };
         self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+        // Google may allow delegating its contacts, and searching its
+        // directory, by now.
+        self.store
+            .remove_preference(&super::pim_sharing::delegation_refused_key(&a.id))?;
+        self.store
+            .remove_preference(&super::google_pim::directory_refused_key(&a.id))?;
         self.sync_contacts()
     }
     /// Uses the Proton Contacts of a Proton account signed in without
@@ -434,6 +479,128 @@ impl Backend {
         self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
         self.sync_contacts()
     }
+    /// Uses the contacts of a zero-access Pinal account: kept sealed at
+    /// Pinal Mail, opened and sealed here with the account's keys.
+    pub fn connect_pinal_contacts(&self, a: &Account) -> Result<usize> {
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.connect_pinal_contacts(a));
+        }
+        ensure!(a.zero_access(), t!("zero-access-only-zero-access-accounts"));
+        let server = carddav::Server {
+            url: crate::sync::za::api::base(),
+            user: a.email.clone(),
+            pinal_account: a.id.clone(),
+            ..Default::default()
+        };
+        self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+        self.sync_contacts()
+    }
+    /// Reads the sealed address books: for each, only what changed since
+    /// its last sync token, opened here.
+    fn sync_pinal_contacts(&self, a: &Account, mut server: carddav::Server) -> Result<usize> {
+        let (s, _, books) = self.za_collections(a, "addressbook")?;
+        let mut cards: Vec<Card> = self.contacts().into_iter().filter(from_server).collect();
+        let mut states = std::collections::BTreeMap::new();
+        let mut names = std::collections::BTreeMap::new();
+        for book in &books {
+            let href = format!("za:{}", book.id);
+            let prefix = format!("{href}/");
+            let since: i64 = server
+                .states
+                .get(&href)
+                .and_then(|st| st.sync_token.parse().ok())
+                .unwrap_or(0);
+            let mut token = since;
+            if since == 0 || since != book.sync_token {
+                let delta = self.za_dav_changes(&s, book, since)?;
+                token = delta.token;
+                let replaced: HashSet<String> = delta
+                    .changed
+                    .iter()
+                    .map(|(name, _, _)| format!("{prefix}{name}"))
+                    .chain(delta.deleted.iter().map(|name| format!("{prefix}{name}")))
+                    .collect();
+                cards.retain(|c| {
+                    !c.href.starts_with(&prefix) || (!delta.whole && !replaced.contains(&c.href))
+                });
+                for (name, etag, text) in &delta.changed {
+                    for mut card in carddav::parse_vcards(text).into_iter().take(1) {
+                        card.href = format!("{prefix}{name}");
+                        card.etag = etag.clone();
+                        card.vcard = text.clone();
+                        cards.push(card);
+                    }
+                }
+            }
+            states.insert(
+                href.clone(),
+                crate::sync::dav::State {
+                    sync_token: token.to_string(),
+                    ctag: String::new(),
+                },
+            );
+            names.insert(
+                href,
+                carddav::BookLimits {
+                    name: book.name.clone(),
+                    writable: true,
+                    ..Default::default()
+                },
+            );
+        }
+        // Address books gone at the server take their cards along.
+        cards.retain(|c| {
+            !c.href.starts_with("za:") || names.keys().any(|h| c.href.starts_with(&format!("{h}/")))
+        });
+        if server.book.is_empty() || !names.contains_key(&server.book) {
+            server.book = names.keys().next().cloned().unwrap_or_default();
+        }
+        if server.states != states || server.books != names {
+            server.states = states;
+            server.books = names;
+        }
+        self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+        self.replace_server_cards(cards)
+    }
+    /// Saves a contact to a sealed address book (its own, or `book` for a
+    /// new one), sealed here.
+    fn pinal_save_contact(&self, a: &Account, card: &Card, book: &str) -> Result<Card> {
+        let existing = super::zero_access::dav_object(&card.href, ".vcf");
+        let (collection, name) = match existing {
+            Some(found) => found,
+            None => (
+                super::zero_access::dav_collection(book)?.to_owned(),
+                super::zero_access::new_object_name(".vcf"),
+            ),
+        };
+        let text = carddav::write_vcard(card);
+        let (s, _, _) = self.za_collections(a, "addressbook")?;
+        let etag = self.za_dav_put(
+            &s,
+            &collection,
+            "addressbook",
+            &name,
+            &text,
+            Some(card.etag.as_str()).filter(|e| !e.is_empty() && !card.href.is_empty()),
+        )?;
+        Ok(Card {
+            href: format!("za:{collection}/{name}"),
+            etag,
+            vcard: text,
+            ..card.clone()
+        })
+    }
+    fn pinal_delete_contact(&self, a: &Account, card: &Card) -> Result<()> {
+        let Some((collection, name)) = super::zero_access::dav_object(&card.href, ".vcf") else {
+            return Ok(());
+        };
+        let (s, _, _) = self.za_collections(a, "addressbook")?;
+        s.api.delete_object(
+            &collection,
+            &name,
+            Some(card.etag.as_str()).filter(|e| !e.is_empty()),
+        )
+    }
     /// Makes a new address book on the server (MKCOL, or AddressBook/set),
     /// which new contacts then go to.
     pub fn create_address_book(&self, name: &str) -> Result<()> {
@@ -455,6 +622,12 @@ impl Backend {
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
         );
+        if let Some(a) = self.contacts_pinal(&server)? {
+            let (s, _, _) = self.za_collections(&a, "addressbook")?;
+            let made = s.api.create_collection("addressbook", name.trim(), "")?;
+            server.book = format!("za:{}", made.id);
+            return self.set_card_pref(SERVER, &serde_json::to_string(&server)?);
+        }
         server.book = match self.contacts_jmap(&server)? {
             Some(a) => format!(
                 "jmap:{}",
@@ -466,7 +639,7 @@ impl Backend {
             None => carddav::create_book(
                 &server,
                 &self.contacts_password()?,
-                self.tls_connector()?,
+                self.contacts_tls(&server)?,
                 name.trim(),
             )?,
         };
@@ -508,6 +681,15 @@ impl Backend {
                 true,
             )]);
         }
+        if let Some(a) = self.contacts_pinal(&server)? {
+            let (_, _, books) = self.za_collections(&a, "addressbook")?;
+            let books: Vec<(String, String, bool)> = books
+                .into_iter()
+                .map(|b| (format!("za:{}", b.id), b.name, true))
+                .collect();
+            self.remember_book_names(&books)?;
+            return Ok(books);
+        }
         let books = if let Some(a) = self.contacts_jmap(&server)? {
             self.with_jmap_contacts(&a, |s| {
                 Ok(crate::sync::jscal::address_books(s)?
@@ -516,7 +698,11 @@ impl Backend {
                     .collect::<Vec<_>>())
             })?
         } else {
-            carddav::books(&server, &self.contacts_password()?, self.tls_connector()?)?
+            carddav::books(
+                &server,
+                &self.contacts_password()?,
+                self.contacts_tls(&server)?,
+            )?
         };
         self.remember_book_names(&books)?;
         Ok(books)
@@ -541,28 +727,63 @@ impl Backend {
         }
         Ok(())
     }
+    /// Whether `server` can be asked for people beyond the cards read from
+    /// it: a CardDAV server's search (RFC 6352 §8.6), a directory (LDAP,
+    /// Microsoft's, Exchange's), or a JMAP server's directory of people.
+    /// Google's, Proton's and Pinal's cards are all read already.
+    fn server_searches(&self, server: &carddav::Server) -> bool {
+        // Google's contacts are read whole; a Workspace account's
+        // directory is searched.
+        if !server.google_account.is_empty() {
+            return self
+                .contacts_google(server)
+                .ok()
+                .flatten()
+                .is_some_and(|a| self.google_directory_searchable(&a));
+        }
+        server.proton_account.is_empty()
+            && server.pinal_account.is_empty()
+            && (server.jmap_account.is_empty() || self.jmap_has_directory(&server.jmap_account))
+    }
+    /// Whether any contacts source's server can be searched for more
+    /// people (`search_server_contacts`), without asking it.
+    pub fn searches_server_contacts(&self) -> bool {
+        if !within_one() {
+            return self
+                .contacts_source_ids()
+                .iter()
+                .any(|id| self.in_contacts_source(id, || self.searches_server_contacts()));
+        }
+        self.contacts_server()
+            .is_some_and(|s| self.server_searches(&s))
+    }
     /// Asks the server for its contacts whose name, nickname or address
     /// contains `text` (RFC 6352 §8.6), at most 50, and adds those not
     /// here yet: for address books and directories that don't list all
-    /// they hold. Returns how many were new.
+    /// they hold, and a JMAP server's directory of people (RFC 9670).
+    /// Returns how many were new.
     pub fn search_server_contacts(&self, text: &str) -> Result<usize> {
         if !within_one() {
-            // Each source that searches (JMAP's, Google's and Proton's are
-            // read whole already).
+            // Each source that searches (Proton's is read whole already;
+            // Google's are, besides a Workspace account's directory).
+            // One that fails (a JMAP server found to have no directory,
+            // one out of reach) doesn't keep the others' people back.
             let mut added = 0;
             let mut searched = false;
+            let mut failed = None;
             for id in self.contacts_source_ids() {
-                let searches = self.in_contacts_source(&id, || {
-                    self.contacts_server().is_some_and(|s| {
-                        s.jmap_account.is_empty()
-                            && s.google_account.is_empty()
-                            && s.proton_account.is_empty()
-                    })
-                });
-                if searches {
-                    searched = true;
-                    added += self.in_contacts_source(&id, || self.search_server_contacts(text))?;
+                if self.in_contacts_source(&id, || self.searches_server_contacts()) {
+                    match self.in_contacts_source(&id, || self.search_server_contacts(text)) {
+                        Ok(n) => {
+                            searched = true;
+                            added += n;
+                        }
+                        Err(e) => failed = failed.or(Some(e)),
+                    }
                 }
+            }
+            if !searched && let Some(e) = failed {
+                return Err(e);
             }
             ensure!(
                 searched,
@@ -574,14 +795,22 @@ impl Backend {
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
         ensure!(
-            self.contacts_jmap(&server)?.is_none()
-                && server.google_account.is_empty()
-                && server.proton_account.is_empty(),
+            self.server_searches(&server),
             t!("manage-contacts-this-servers-contacts-are-all-read")
         );
         let found = match self.contacts_graph(&server)? {
             // An LDAP directory: its people by name, user name or address.
             _ if let Some(dir) = &server.ldap => self.ldap_search(&server, dir, text, 50)?,
+            // A Google Workspace account's directory: its organization's
+            // people and shared contacts.
+            _ if let Some(a) = self.contacts_google(&server)? => self.google_directory(&a, text)?,
+            // A JMAP server's cards are read whole; its directory of
+            // people (RFC 9670) is searched.
+            _ if let Some(a) = self.contacts_jmap(&server)? => {
+                self.with_jmap_contacts(&a, |s| {
+                    crate::sync::jscal::directory_cards(s, text, crate::sync::jscal::DIRECTORY_MOST)
+                })?
+            }
             // The organization's directory, and people you work with.
             Some(a) => self.with_graph_contacts(&a, |s| s.search_directory(text.trim(), 50))?,
             None if let Some(a) = self.contacts_ews(&server)? => {
@@ -590,18 +819,33 @@ impl Backend {
             None => carddav::search(
                 &server,
                 &self.contacts_password()?,
-                self.tls_connector()?,
+                self.contacts_tls(&server)?,
                 text,
                 50,
             )?,
         };
         let mut all = self.contacts();
         let before = all.len();
+        // A JMAP directory's person already in the address book isn't
+        // added again beside their card.
+        let mut known: HashSet<String> = all
+            .iter()
+            .flat_map(|c| c.emails.iter().map(|e| e.to_lowercase()))
+            .collect();
+        let mut hrefs: HashSet<String> = all
+            .iter()
+            .filter(|c| !c.href.is_empty())
+            .map(|c| c.href.clone())
+            .collect();
         for card in found {
-            if !all
-                .iter()
-                .any(|c| c.href == card.href && !c.href.is_empty())
-            {
+            let listed = (card.href.starts_with(crate::sync::jscal::DIRECTORY_HREF)
+                || card.href.starts_with(crate::sync::google::DIRECTORY_HREF))
+                && card
+                    .emails
+                    .iter()
+                    .any(|e| known.contains(&e.to_lowercase()));
+            if !listed && (card.href.is_empty() || hrefs.insert(card.href.clone())) {
+                known.extend(card.emails.iter().map(|e| e.to_lowercase()));
                 all.push(card);
             }
         }
@@ -627,11 +871,16 @@ impl Backend {
             &server.ews_account,
             &server.google_account,
             &server.proton_account,
+            &server.pinal_account,
         ];
         if api.iter().any(|a| !a.is_empty()) || server.ldap.is_some() {
             return Ok(None);
         }
-        carddav::quota(&server, &self.contacts_password()?, self.tls_connector()?)
+        carddav::quota(
+            &server,
+            &self.contacts_password()?,
+            self.contacts_tls(&server)?,
+        )
     }
     /// Renames an address book on the server.
     pub fn rename_address_book(&self, href: &str, name: &str) -> Result<()> {
@@ -653,6 +902,11 @@ impl Backend {
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
         );
+        if let Some(a) = self.contacts_pinal(&server)? {
+            let id = super::zero_access::dav_collection(href)?;
+            let (s, _, _) = self.za_collections(&a, "addressbook")?;
+            return s.api.update_collection(id, Some(name.trim()), None);
+        }
         match self.contacts_jmap(&server)? {
             Some(a) => {
                 let id = href
@@ -665,7 +919,7 @@ impl Backend {
             None => carddav::rename_book(
                 &server,
                 &self.contacts_password()?,
-                self.tls_connector()?,
+                self.contacts_tls(&server)?,
                 href,
                 name,
             ),
@@ -688,6 +942,24 @@ impl Backend {
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
         );
+        if let Some(a) = self.contacts_pinal(&server)? {
+            let id = super::zero_access::dav_collection(href)?;
+            let (s, _, _) = self.za_collections(&a, "addressbook")?;
+            s.api.delete_collection(id)?;
+            server.states.remove(href);
+            if server.book == href {
+                server.book.clear();
+            }
+            self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+            let prefix = format!("{href}/");
+            let kept: Vec<Card> = self
+                .contacts()
+                .into_iter()
+                .filter(|c| !c.href.starts_with(&prefix))
+                .collect();
+            self.save_contacts(&kept)?;
+            return self.sync_contacts();
+        }
         match self.contacts_jmap(&server)? {
             Some(a) => {
                 let id = href
@@ -700,7 +972,7 @@ impl Backend {
                 carddav::delete_book(
                     &server,
                     &self.contacts_password()?,
-                    self.tls_connector()?,
+                    self.contacts_tls(&server)?,
                     href,
                 )?;
                 server.states.remove(href);
@@ -748,6 +1020,8 @@ impl Backend {
         if let Some(dir) = &server.ldap {
             return self.ldap_sync(&server, dir);
         }
+        // Changes made offline reach the server before it is read.
+        self.replay_contacts(&server)?;
         if let Some(a) = self.contacts_google(&server)? {
             let cards = self.with_google(&a, |s| s.contacts())?;
             return self.replace_server_cards(cards);
@@ -756,6 +1030,9 @@ impl Backend {
             let known: Vec<Card> = self.contacts().into_iter().filter(from_server).collect();
             let cards = self.with_proton_contacts(&a, |s| s.contacts(&known))?;
             return self.replace_server_cards(cards);
+        }
+        if let Some(a) = self.contacts_pinal(&server)? {
+            return self.sync_pinal_contacts(&a, server);
         }
         if let Some(a) = self.contacts_ews(&server)? {
             let cards = self.ews_contacts(&a)?;
@@ -773,7 +1050,15 @@ impl Backend {
                 .get(JMAP_STATE_KEY)
                 .map(|s| s.sync_token.clone())
                 .filter(|t| !t.is_empty());
-            let known: Vec<Card> = self.contacts().into_iter().filter(from_server).collect();
+            // Those found in its directory aren't its cards: let go, as a
+            // full read lets them go.
+            let known: Vec<Card> = self
+                .contacts()
+                .into_iter()
+                .filter(|c| {
+                    from_server(c) && !c.href.starts_with(crate::sync::jscal::DIRECTORY_HREF)
+                })
+                .collect();
             let (cards, book, state) = self.with_jmap_contacts(&a, |s| {
                 if let Some(since) = &since
                     && let Some((changed, gone, state)) =
@@ -827,7 +1112,7 @@ impl Backend {
         let fetched = carddav::fetch_changes(
             &server,
             &self.contacts_password()?,
-            self.tls_connector()?,
+            self.contacts_tls(&server)?,
             &known,
         )?;
         if server.book != fetched.book
@@ -873,12 +1158,18 @@ impl Backend {
         self.save_contacts(&kept)?;
         self.set_card_pref(SERVER, "")?;
         self.set_card_pref(SYNCED, "")?;
+        self.set_card_pref(CLIENT_CERTIFICATE, "")?;
         #[cfg(not(test))]
         store::delete_secret(&key(PASSWORD))?;
+        // Its own client certificate goes with it; a missing keychain
+        // doesn't keep it connected.
+        let _ = crate::sync::client_tls::forget(&contacts_certificate_owner());
         // Another source's keys aren't read again: gone.
         let id = pim_sources::current(Pim::Contacts).unwrap_or_default();
+        // Its changes waiting are for a server it no longer has.
+        self.forget_queue(&offline::contacts_queue_of(&id))?;
         if !id.is_empty() {
-            self.clear_source_keys(&id, &[CARDS, SERVER, SYNCED])?;
+            self.clear_source_keys(&id, &[CARDS, SERVER, SYNCED, CLIENT_CERTIFICATE])?;
         }
         Ok(())
     }
@@ -951,35 +1242,21 @@ impl Backend {
             // Found in the directory: kept here, not written to it.
             Some(_)
                 if card.href.starts_with("graph-directory:")
-                    || card.href.starts_with("ews-directory:") =>
+                    || card.href.starts_with("ews-directory:")
+                    || card.href.starts_with(crate::sync::google::DIRECTORY_HREF)
+                    || card.href.starts_with(crate::sync::jscal::DIRECTORY_HREF) =>
             {
                 Card {
                     href: String::new(),
                     ..card
                 }
             }
-            Some(server) if from_server(&card) || !server.book.is_empty() => {
-                if let Some(a) = self.contacts_google(&server)? {
-                    self.with_google(&a, |s| s.save_contact(&card))?
-                } else if let Some(a) = self.contacts_proton(&server)? {
-                    self.with_proton_contacts(&a, |s| s.save_contact(&card))?
-                } else if let Some(a) = self.contacts_ews(&server)? {
-                    self.ews_save_contact(&a, &card)?
-                } else if let Some(a) = self.contacts_graph(&server)? {
-                    self.with_graph_contacts(&a, |s| s.save_contact(&card))?
-                } else {
-                    match self.contacts_jmap(&server)? {
-                        Some(a) => self.with_jmap_contacts(&a, |s| {
-                            crate::sync::jscal::save_card(s, &card, &server.book)
-                        })?,
-                        None => carddav::save(
-                            &server,
-                            &self.contacts_password()?,
-                            self.tls_connector()?,
-                            &card,
-                        )?,
-                    }
-                }
+            Some(server)
+                if from_server(&card)
+                    || !server.book.is_empty()
+                    || self.waiting_for(&offline::contacts_queue(), &card.uid) =>
+            {
+                self.contact_save(&server, &card)?
             }
             _ => card,
         };
@@ -989,6 +1266,182 @@ impl Backend {
         all.push(saved.clone());
         self.save_contacts(&all)?;
         Ok(saved)
+    }
+    /// Saves a card on the contacts server. Changes made offline go
+    /// first; offline, it is kept here as saved and saved on the server
+    /// with the next connection (`offline.rs`).
+    fn contact_save(&self, server: &carddav::Server, card: &Card) -> Result<Card> {
+        let queue = offline::contacts_queue();
+        self.with_queue(&queue, |first| {
+            // Its saves waiting still are this one's past.
+            self.drop_queued(&queue, &card.uid, |a| {
+                matches!(a, offline::Action::SaveContact { .. })
+            })?;
+            let result = if first {
+                self.replay_contacts_locked(&queue, server)
+            } else {
+                Ok(())
+            };
+            match result.and_then(|()| self.contact_save_now(server, card)) {
+                Err(e) if crate::sync::retry::later(&e) => {
+                    self.enqueue(
+                        &queue,
+                        offline::Action::SaveContact {
+                            server: server.url.clone(),
+                            book: server.book.clone(),
+                            card: card.clone(),
+                        },
+                    )?;
+                    Ok(card.clone())
+                }
+                other => other,
+            }
+        })
+    }
+    /// `contact_save`, on the server.
+    fn contact_save_now(&self, server: &carddav::Server, card: &Card) -> Result<Card> {
+        if let Some(a) = self.contacts_google(server)? {
+            return self.with_google(&a, |s| s.save_contact(card));
+        }
+        if let Some(a) = self.contacts_proton(server)? {
+            return self.with_proton_contacts(&a, |s| s.save_contact(card));
+        }
+        if let Some(a) = self.contacts_pinal(server)? {
+            return self.pinal_save_contact(&a, card, &server.book);
+        }
+        if let Some(a) = self.contacts_ews(server)? {
+            return self.ews_save_contact(&a, card);
+        }
+        if let Some(a) = self.contacts_graph(server)? {
+            return self.with_graph_contacts(&a, |s| s.save_contact(card));
+        }
+        match self.contacts_jmap(server)? {
+            Some(a) => self
+                .with_jmap_contacts(&a, |s| crate::sync::jscal::save_card(s, card, &server.book)),
+            None => carddav::save(
+                server,
+                &self.contacts_password()?,
+                self.contacts_tls(server)?,
+                card,
+            ),
+        }
+    }
+    /// Deletes a card from the contacts server; offline, with the next
+    /// connection.
+    fn contact_delete(&self, server: &carddav::Server, card: &Card) -> Result<()> {
+        let queue = offline::contacts_queue();
+        self.with_queue(&queue, |first| {
+            self.drop_queued(&queue, &card.uid, |a| {
+                matches!(a, offline::Action::SaveContact { .. })
+            })?;
+            let result = if first {
+                self.replay_contacts_locked(&queue, server)
+            } else {
+                Ok(())
+            };
+            match result.and_then(|()| self.contact_delete_now(server, card)) {
+                Err(e) if crate::sync::retry::later(&e) => self.enqueue(
+                    &queue,
+                    offline::Action::DeleteContact {
+                        server: server.url.clone(),
+                        card: card.clone(),
+                    },
+                ),
+                other => other,
+            }
+        })
+    }
+    /// `contact_delete`, on the server.
+    fn contact_delete_now(&self, server: &carddav::Server, card: &Card) -> Result<()> {
+        if let Some(a) = self.contacts_google(server)? {
+            return self.with_google(&a, |s| s.delete_contact(card));
+        }
+        if let Some(a) = self.contacts_proton(server)? {
+            return self.with_proton_contacts(&a, |s| s.delete_contact(card));
+        }
+        if let Some(a) = self.contacts_pinal(server)? {
+            return self.pinal_delete_contact(&a, card);
+        }
+        if let Some(a) = self.contacts_ews(server)? {
+            return self.ews_delete_contact(&a, card);
+        }
+        if let Some(a) = self.contacts_graph(server)? {
+            return self.with_graph_contacts(&a, |s| s.delete_contact(card));
+        }
+        match self.contacts_jmap(server)? {
+            Some(a) => self.with_jmap_contacts(&a, |s| crate::sync::jscal::delete_card(s, card)),
+            None => carddav::delete(
+                server,
+                &self.contacts_password()?,
+                self.contacts_tls(server)?,
+                card,
+            ),
+        }
+    }
+    /// Sends the contacts source's changes made offline, oldest first:
+    /// before it is read again, so the server has them first.
+    fn replay_contacts(&self, server: &carddav::Server) -> Result<()> {
+        let queue = offline::contacts_queue();
+        self.with_queue(&queue, |first| {
+            if first {
+                self.replay_contacts_locked(&queue, server)
+            } else {
+                Ok(())
+            }
+        })
+    }
+    /// `replay_contacts`, its queue's lock held.
+    fn replay_contacts_locked(&self, queue: &str, server: &carddav::Server) -> Result<()> {
+        self.replay_queue(queue, None, |row| {
+            let offline::Queued::Action(q) = row else {
+                bail!(t!("manage-offline-this-change-isnt-for-this-account"));
+            };
+            match &q.action {
+                offline::Action::SaveContact {
+                    server: url,
+                    book,
+                    card,
+                } => {
+                    ensure!(
+                        *url == server.url,
+                        t!("manage-offline-the-server-is-another-now")
+                    );
+                    let mut to = server.clone();
+                    if !book.is_empty() {
+                        to.book.clone_from(book);
+                    }
+                    let saved = self.contact_save_now(&to, card)?;
+                    // Google and Proton name a new card themselves.
+                    let mut all = self.contacts();
+                    all.retain(|c| c.uid != saved.uid && c.uid != card.uid);
+                    all.push(saved);
+                    self.save_contacts(&all)
+                }
+                offline::Action::DeleteContact { server: url, card } => {
+                    ensure!(
+                        *url == server.url,
+                        t!("manage-offline-the-server-is-another-now")
+                    );
+                    self.contact_delete_now(server, card)
+                }
+                _ => bail!(t!("manage-offline-this-change-isnt-for-this-account")),
+            }
+        })
+    }
+    /// How many of the contacts' changes made offline wait for a
+    /// connection, every source's.
+    pub fn contacts_changes_waiting(&self) -> usize {
+        self.contacts_queues()
+            .iter()
+            .map(|q| self.queued_messages(q))
+            .sum()
+    }
+    /// What couldn't be done of the contacts' changes made offline.
+    pub fn contacts_offline_problems(&self) -> Vec<String> {
+        self.contacts_queues()
+            .iter()
+            .flat_map(|q| self.offline_problems(q))
+            .collect()
     }
     /// Every address book contacts are kept in, as last read with them:
     /// each source's books, or the source as one book where its service
@@ -1111,40 +1564,20 @@ impl Backend {
         if from_server(&card)
             && !card.href.starts_with("graph-directory:")
             && !card.href.starts_with("ews-directory:")
+            && !card.href.starts_with(crate::sync::google::DIRECTORY_HREF)
+            && !card.href.starts_with(crate::sync::jscal::DIRECTORY_HREF)
             && !card.href.starts_with("ldap:")
             && let Some(server) = self.contacts_server()
         {
-            if let Some(a) = self.contacts_google(&server)? {
-                self.with_google(&a, |s| s.delete_contact(&card))?;
-                all.retain(|c| c.uid != uid);
-                return self.save_contacts(&all);
-            }
-            if let Some(a) = self.contacts_proton(&server)? {
-                self.with_proton_contacts(&a, |s| s.delete_contact(&card))?;
-                all.retain(|c| c.uid != uid);
-                return self.save_contacts(&all);
-            }
-            if let Some(a) = self.contacts_ews(&server)? {
-                self.ews_delete_contact(&a, &card)?;
-                all.retain(|c| c.uid != uid);
-                return self.save_contacts(&all);
-            }
-            if let Some(a) = self.contacts_graph(&server)? {
-                self.with_graph_contacts(&a, |s| s.delete_contact(&card))?;
-                all.retain(|c| c.uid != uid);
-                return self.save_contacts(&all);
-            }
-            match self.contacts_jmap(&server)? {
-                Some(a) => {
-                    self.with_jmap_contacts(&a, |s| crate::sync::jscal::delete_card(s, &card))?
-                }
-                None => carddav::delete(
-                    &server,
-                    &self.contacts_password()?,
-                    self.tls_connector()?,
-                    &card,
-                )?,
-            }
+            self.contact_delete(&server, &card)?;
+        } else if !from_server(&card) {
+            // Saved offline and not on its server yet: its save isn't sent.
+            let queue = offline::contacts_queue();
+            self.with_queue(&queue, |_| {
+                self.drop_queued(&queue, &card.uid, |a| {
+                    matches!(a, offline::Action::SaveContact { .. })
+                })
+            })?;
         }
         all.retain(|c| c.uid != uid);
         self.save_contacts(&all)
@@ -1259,54 +1692,131 @@ pub fn people(cards: &[Card]) -> Vec<(String, String)> {
     out
 }
 
-/// Sharing address books with other people on the server (RFC 3744
-/// access control), for CardDAV servers: Settings → Contacts.
+/// Sharing address books with other people on the server, for CardDAV
+/// servers (RFC 3744 access control), JMAP servers with a directory
+/// (`shareWith`, RFC 9670 §3), Exchange (a contact folder's permissions)
+/// and Google Workspace (contact delegation, `pim_sharing.rs`): Settings →
+/// Contacts, for the address books listed there (the first source's).
 impl Backend {
-    /// The contacts server, where it's a CardDAV server whose address
-    /// books can be shared (signed in with a password or as a mail
-    /// account is; JMAP, Google and the like are other protocols).
-    fn sharing_contacts_server(&self) -> Result<carddav::Server> {
-        self.contacts_server()
-            .filter(|s| {
-                [
-                    &s.jmap_account,
-                    &s.graph_account,
-                    &s.ews_account,
-                    &s.google_account,
-                    &s.proton_account,
-                ]
+    /// Where the contacts server's address books are shared: a CardDAV
+    /// server signed in with a password or as a mail account is, a JMAP
+    /// account's, Exchange's or Google's. Microsoft Graph has no sharing
+    /// for contact folders; directories (LDAP), Proton's and Pinal's
+    /// sealed ones aren't shared either.
+    fn contacts_sharing(&self) -> Result<super::calendar::SharedOn<carddav::Server>> {
+        use super::calendar::SharedOn;
+        let server = self
+            .contacts_server()
+            .with_context(|| t!("manage-contacts-these-address-books-arent-shared-from-here"))?;
+        if let Some(a) = self.contacts_jmap(&server)? {
+            return Ok(SharedOn::Jmap(Box::new(a)));
+        }
+        if let Some(a) = self.contacts_google(&server)? {
+            return Ok(SharedOn::Google(Box::new(a)));
+        }
+        if let Some(a) = self.contacts_ews(&server)? {
+            return Ok(SharedOn::Ews(Box::new(a)));
+        }
+        if let Some(a) = self.contacts_graph(&server)? {
+            return Ok(SharedOn::Graph(Box::new(a)));
+        }
+        ensure!(
+            [&server.proton_account, &server.pinal_account]
                 .iter()
                 .all(|a| a.is_empty())
-                    && s.ldap.is_none()
-            })
-            .with_context(|| t!("manage-contacts-only-carddav-address-books-are-shared"))
+                && server.ldap.is_none(),
+            t!("manage-contacts-these-address-books-arent-shared-from-here")
+        );
+        Ok(SharedOn::Dav(server))
     }
-    /// Whether address books can be shared here (Settings → Contacts).
+    /// Whether address books can be shared here (Settings → Contacts): a
+    /// JMAP server is assumed to until it says it has no directory, and a
+    /// Google Workspace account until Google refuses.
     pub fn shares_address_books(&self) -> bool {
-        self.sharing_contacts_server().is_ok()
+        use super::calendar::SharedOn;
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.shares_address_books());
+        }
+        match self.contacts_sharing() {
+            Ok(SharedOn::Jmap(a)) => self.jmap_has_directory(&a.id),
+            Ok(SharedOn::Google(a)) => self.google_delegates_contacts(&a),
+            Ok(SharedOn::Dav(_) | SharedOn::Ews(_)) => true,
+            Ok(SharedOn::Graph(_)) | Err(_) => false,
+        }
     }
-    /// People on the contacts server matching `text`, to share with.
+    /// The access address books may be given here: Google delegates
+    /// contacts whole (read & write); others read, or read and write.
+    pub fn address_book_access(&self) -> Vec<crate::sync::dav::Access> {
+        use crate::sync::dav::Access;
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.address_book_access());
+        }
+        match self.contacts_sharing() {
+            Ok(super::calendar::SharedOn::Google(_)) => vec![Access::ReadWrite],
+            _ => vec![Access::Read, Access::ReadWrite],
+        }
+    }
+    /// People on the contacts server matching `text`, to share with: its
+    /// principals, a JMAP server's directory, or for Google and Exchange
+    /// the address typed and the people they (and the contacts here) know
+    /// by it.
     pub fn find_contacts_people(
         &self,
         text: &str,
     ) -> Result<Vec<crate::sync::dav::FoundPrincipal>> {
-        let server = self.sharing_contacts_server()?;
-        carddav::find_people(
-            &server,
-            &self.contacts_password()?,
-            self.tls_connector()?,
-            text,
-        )
+        use super::calendar::SharedOn;
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.find_contacts_people(text));
+        }
+        match self.contacts_sharing()? {
+            SharedOn::Jmap(a) => {
+                self.with_jmap_contacts(&a, |s| crate::sync::jscal::find_people(s, text))
+            }
+            SharedOn::Google(a) => self.google_people(&a, text, false),
+            SharedOn::Ews(a) => self.ews_people(&a, text),
+            SharedOn::Graph(_) => {
+                bail!(t!(
+                    "manage-contacts-microsoft-365-doesnt-share-address-books"
+                ))
+            }
+            SharedOn::Dav(server) => carddav::find_people(
+                &server,
+                &self.contacts_password()?,
+                self.contacts_tls(&server)?,
+                text,
+            ),
+        }
     }
     /// Who address book `href` is shared with.
     pub fn address_book_shares(&self, href: &str) -> Result<Vec<crate::sync::caldav::Share>> {
-        let server = self.sharing_contacts_server()?;
-        carddav::book_shares(
-            &server,
-            &self.contacts_password()?,
-            self.tls_connector()?,
-            href,
-        )
+        use super::calendar::SharedOn;
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.address_book_shares(href));
+        }
+        match self.contacts_sharing()? {
+            SharedOn::Jmap(a) => {
+                let id = jmap_book_id(href)?;
+                self.with_jmap_contacts(&a, |s| crate::sync::jscal::shares(s, "AddressBook", id))
+            }
+            SharedOn::Google(a) => {
+                google_book(href)?;
+                self.google_contact_shares(&a)
+            }
+            SharedOn::Ews(a) => {
+                self.ews_folder_shares(&a, super::pim_sharing::ews_book_folder(href)?)
+            }
+            SharedOn::Graph(_) => {
+                bail!(t!(
+                    "manage-contacts-microsoft-365-doesnt-share-address-books"
+                ))
+            }
+            SharedOn::Dav(server) => carddav::book_shares(
+                &server,
+                &self.contacts_password()?,
+                self.contacts_tls(&server)?,
+                href,
+            ),
+        }
     }
     /// Shares address book `href` with `principal`, to read or to read and
     /// write; `None` stops sharing it with them.
@@ -1316,16 +1826,68 @@ impl Backend {
         principal: &str,
         access: Option<crate::sync::dav::Access>,
     ) -> Result<()> {
-        let server = self.sharing_contacts_server()?;
-        carddav::share_book(
-            &server,
-            &self.contacts_password()?,
-            self.tls_connector()?,
-            href,
-            principal,
-            access,
-        )
+        use super::calendar::SharedOn;
+        if let Some(id) = self.route_first_book() {
+            return self
+                .in_contacts_source(&id, || self.share_address_book(href, principal, access));
+        }
+        // An address book has no free-busy: never taken as "stop sharing".
+        ensure!(
+            access != Some(crate::sync::dav::Access::FreeBusy),
+            t!("sync-jscal-address-books-have-no-free-busy")
+        );
+        ensure!(
+            !principal.is_empty() && principal.len() <= super::calendar::MOST_PRINCIPAL,
+            t!("manage-calendar-not-someone-to-share-with")
+        );
+        match self.contacts_sharing()? {
+            SharedOn::Jmap(a) => {
+                let id = jmap_book_id(href)?;
+                self.with_jmap_contacts(&a, |s| {
+                    crate::sync::jscal::share_one(s, "AddressBook", id, principal, access)
+                })
+            }
+            SharedOn::Google(a) => {
+                google_book(href)?;
+                self.google_share_contacts(&a, principal, access)
+            }
+            SharedOn::Ews(a) => self.ews_share_folder(
+                &a,
+                super::pim_sharing::ews_book_folder(href)?,
+                principal,
+                access,
+            ),
+            SharedOn::Graph(_) => {
+                bail!(t!(
+                    "manage-contacts-microsoft-365-doesnt-share-address-books"
+                ))
+            }
+            SharedOn::Dav(server) => carddav::share_book(
+                &server,
+                &self.contacts_password()?,
+                self.contacts_tls(&server)?,
+                href,
+                principal,
+                access,
+            ),
+        }
     }
+}
+
+/// Checks that `href` is a Google account's single address book.
+fn google_book(href: &str) -> Result<()> {
+    ensure!(
+        href == "google:contacts",
+        t!("manage-contacts-these-address-books-arent-shared-from-here")
+    );
+    Ok(())
+}
+
+/// The id at the JMAP server of address book `href` (`jmap:<id>`).
+fn jmap_book_id(href: &str) -> Result<&str> {
+    href.strip_prefix("jmap:")
+        .filter(|id| !id.is_empty())
+        .with_context(|| t!("manage-contacts-not-a-jmap-address-book"))
 }
 
 #[cfg(test)]

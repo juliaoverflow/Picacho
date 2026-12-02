@@ -7,10 +7,16 @@ store listing (run from the repository root).
   l10n.py metainfo IN OUT    IN with its summary, description and captions
                              in each language (xml:lang) from
                              locales/xx/store/listing.ftl
+  l10n.py plasmoid IN OUT    a KDE Plasma widget's metadata.json IN with
+                             Name[xx] and Description[xx] from
+                             locales/xx/widgets.ftl, and Cargo.toml's
+                             version (as src/display/desktop.rs's `named`
+                             writes it for widgets Picacho installs itself)
 
 English stays as IN has it. A language lacking a message is left out of
 that key. The messages read are plain text (no { } placeholders).
 """
+import json
 import re
 import sys
 from pathlib import Path
@@ -20,8 +26,9 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCALES = ROOT / "locales"
 
 
-def messages(path):
-    """A Fluent file's plain messages: id -> one-line text."""
+def messages(path, only=None):
+    """A Fluent file's plain messages: id -> one-line text. With `only`,
+    just those (the others may have placeables)."""
     if not path.is_file():
         return {}
     out, current = {}, None
@@ -35,6 +42,8 @@ def messages(path):
             out[current] = m.group(2).strip()
         elif current and line[:1].isspace():
             out[current] = (out[current] + " " + line.strip()).strip()
+    if only is not None:
+        out = {key: text for key, text in out.items() if key in only}
     for key, text in out.items():
         if "{" in text:
             raise SystemExit(f"{path}: {key} has a placeable; write it as plain text")
@@ -94,11 +103,42 @@ def metainfo(source):
     return source
 
 
+def crate_version():
+    """Cargo.toml's version (its [package] section's)."""
+    text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    m = re.search(r'^\[package\][^\[]*?^version\s*=\s*"([^"]+)"', text, re.M | re.S)
+    if not m:
+        raise SystemExit("Cargo.toml: no [package] version")
+    return m.group(1)
+
+
+def plasmoid(source):
+    data = json.loads(source)
+    plugin = data["KPlugin"]
+    prefix = "tech.pinal.picacho."
+    if not plugin.get("Id", "").startswith(prefix):
+        raise SystemExit(f"plasmoid: {plugin.get('Id')!r} isn't one of Picacho's widgets")
+    widget = plugin["Id"][len(prefix):]
+    keys = {"Name": f"widgets-plasmoid-{widget}", "Description": f"widgets-plasmoid-{widget}-about"}
+    english = messages(LOCALES / "en" / "widgets.ftl", set(keys.values()))
+    for key, mid in keys.items():
+        if english.get(mid) != plugin.get(key):
+            raise SystemExit(f"plasmoid: {plugin['Id']}'s {key} isn't locales/en/widgets.ftl's {mid}")
+    plugin["Version"] = crate_version()
+    for lang in languages():
+        words = messages(LOCALES / lang / "widgets.ftl", set(keys.values()))
+        locale = lang.replace("-", "_")
+        for key, mid in keys.items():
+            if mid in words and words[mid] != plugin[key]:
+                plugin[f"{key}[{locale}]"] = words[mid]
+    return json.dumps(data, indent=4, ensure_ascii=False) + "\n"
+
+
 def main(argv):
-    if len(argv) != 4 or argv[1] not in ("desktop", "metainfo"):
+    if len(argv) != 4 or argv[1] not in ("desktop", "metainfo", "plasmoid"):
         raise SystemExit(__doc__)
     source = Path(argv[2]).read_text(encoding="utf-8")
-    out = desktop(source) if argv[1] == "desktop" else metainfo(source)
+    out = {"desktop": desktop, "metainfo": metainfo, "plasmoid": plasmoid}[argv[1]](source)
     Path(argv[3]).parent.mkdir(parents=True, exist_ok=True)
     Path(argv[3]).write_text(out, encoding="utf-8")
 

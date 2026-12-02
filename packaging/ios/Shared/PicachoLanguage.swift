@@ -8,15 +8,25 @@ enum PicachoLanguage {
     private static let lock = NSLock()
     private static var code = ""
 
+    /// The language chosen. Locked by hand: the macOS Share extension runs
+    /// on macOS 12, before `NSLocking.withLock`.
+    private static var chosen: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return code
+    }
+
     /// Shows `language` (a BCP 47 tag; empty: the system's) from now on.
     static func use(_ language: String) {
-        lock.withLock { code = language }
+        lock.lock()
+        defer { lock.unlock() }
+        code = language
     }
 
     /// The strings of the language Picacho shows: its .lproj in this
     /// extension's bundle (pt-BR, else pt), else the system's choice.
     static var bundle: Bundle {
-        let language = lock.withLock { code }
+        let language = chosen
         guard !language.isEmpty else { return .main }
         let base = language.split(separator: "-").first.map(String.init) ?? language
         for name in [language, base] {
@@ -29,7 +39,7 @@ enum PicachoLanguage {
 
     /// The locale dates are written in.
     static var locale: Locale {
-        let language = lock.withLock { code }
+        let language = chosen
         return language.isEmpty ? .current : Locale(identifier: language)
     }
 }

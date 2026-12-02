@@ -172,7 +172,13 @@ fn open_backend(path: &Path) -> anyhow::Result<Arc<Backend>> {
     if let Some(backend) = process().backend.clone() {
         return Ok(backend);
     }
-    let backend = display::new_backend(Arc::new(Store::open(path)?));
+    let store = Arc::new(Store::open(path)?);
+    // Mail in the phone's search, when turned on (Settings → Privacy):
+    // kept up to date by whichever of the window and the service opened
+    // the store. A result chosen comes back as an intent
+    // (`AppSearch.resultOf`, `Native.launch`).
+    crate::manage::system_search::start(store.clone(), |_| {});
+    let backend = display::new_backend(store);
     process().install(backend.clone());
     Ok(backend)
 }
@@ -587,12 +593,120 @@ pub fn translation_request(request: &str) -> Option<String> {
     .flatten()
 }
 
+/// Whether Gemini Nano can be asked about summaries here: the Play build,
+/// on a phone with Google Play services and AICore (`Summarize.available`;
+/// the F-Droid build's says no). Which languages it writes is asked per
+/// language (`summarize_request`).
+pub fn summarize_available() -> bool {
+    call_java("Summarize.available", |env, java| {
+        env.call_static_method(
+            &java.summarize,
+            jni_str!("available"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(java.context.as_obj())],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// ML Kit's answer to a summaries request (JSON, see
+/// `manage::summarize::system`), or `None` where it failed. Blocks until
+/// ML Kit answers (or fetches its summarization feature; Summarize.java
+/// bounds every wait); never call it on the main thread.
+pub fn summarize_request(request: &str) -> Option<String> {
+    call_java("Summarize.request", |env, java| {
+        let request = env.new_string(request)?;
+        let answer = env
+            .call_static_method(
+                &java.summarize,
+                jni_str!("request"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[
+                    JValue::Object(java.context.as_obj()),
+                    JValue::Object(&request),
+                ],
+            )?
+            .l()?;
+        Ok(rust_string(env, answer))
+    })
+    .flatten()
+}
+
+/// Whether this phone has AppSearch for the system's search to show mail
+/// from (`AppSearch.available`: Android 12 and later). `None` while the Java
+/// side isn't attached, so a caller can ask again.
+pub fn app_search_available() -> Option<bool> {
+    call_java("AppSearch.available", |env, java| {
+        env.call_static_method(
+            &java.app_search,
+            jni_str!("available"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(java.context.as_obj())],
+        )?
+        .z()
+    })
+}
+
+/// AppSearch's answer to a request (JSON, see
+/// `manage::system_search::app_search`), or `None` where the call itself
+/// failed. Blocks until AppSearch answers (`AppSearch.java` bounds each
+/// wait); never call it on the main thread.
+pub fn app_search_request(request: &str) -> Option<String> {
+    call_java("AppSearch.request", |env, java| {
+        let request = env.new_string(request)?;
+        let answer = env
+            .call_static_method(
+                &java.app_search,
+                jni_str!("request"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[
+                    JValue::Object(java.context.as_obj()),
+                    JValue::Object(&request),
+                ],
+            )?
+            .l()?;
+        Ok(rust_string(env, answer))
+    })
+    .flatten()
+}
+
+/// Says `text` to TalkBack (`Accessibility.announce`): while a screen
+/// reader is on and Picacho is in front (`display::announce`).
+pub fn announce(text: &str) {
+    with_java("Accessibility.announce", |env, java| {
+        let text = env.new_string(text)?;
+        env.call_static_method(
+            &java.accessibility,
+            jni_str!("announce"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[JValue::Object(java.context.as_obj()), JValue::Object(&text)],
+        )?;
+        Ok(())
+    });
+}
+
 /// Whether the system asks apps to reduce motion (Remove animations).
 pub fn reduce_motion() -> bool {
     call_java("Clipboard.reduceMotion", |env, java| {
         env.call_static_method(
             &java.clipboard,
             jni_str!("reduceMotion"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(java.context.as_obj())],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Whether the system asks for more contrast (`Accessibility.moreContrast`:
+/// a contrast level above standard, or High contrast text).
+pub fn more_contrast() -> bool {
+    call_java("Accessibility.moreContrast", |env, java| {
+        env.call_static_method(
+            &java.accessibility,
+            jni_str!("moreContrast"),
             jni_sig!("(Landroid/content/Context;)Z"),
             &[JValue::Object(java.context.as_obj())],
         )?
@@ -654,6 +768,33 @@ pub fn copy_to_system(text: &str) -> bool {
     copied
 }
 
+/// Copies formatted text to Android's clipboard now: `html`, with `text`
+/// for apps that paste only text (`ClipData.newHtmlText`). False when
+/// Android refused it (too large to hand between apps), copying nothing.
+pub fn copy_html_to_system(html: &str, text: &str) -> bool {
+    let copied = call_java("Clipboard.writeHtml", |env, java| {
+        let text = env.new_string(text)?;
+        let html = env.new_string(html)?;
+        env.call_static_method(
+            &java.clipboard,
+            jni_str!("writeHtml"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z"),
+            &[
+                JValue::Object(java.context.as_obj()),
+                JValue::Object(&text),
+                JValue::Object(&html),
+            ],
+        )?
+        .z()
+    }) == Some(true);
+    if copied {
+        // Not copied again, without its formatting, when the app's
+        // clipboard is synced.
+        *CLIPBOARD_SYNCED.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.to_owned());
+    }
+    copied
+}
+
 /// Copies a secret (a sign-in code) to Android's clipboard, marked
 /// sensitive so the system's preview and keyboards' histories leave it out.
 pub fn copy_sensitive_to_system(text: &str) -> bool {
@@ -687,19 +828,15 @@ fn write_system_clipboard(text: &str) -> bool {
     }) == Some(true)
 }
 
-/// Asks where to save `bytes` as `name` with the system's document picker
-/// (`SaveFile`) and saves them there: GPUI has no save dialog on Android.
-/// `Ok(false)` when the person cancelled. Blocks until they answer: call it
-/// off the UI thread.
-pub fn save_as(bytes: &[u8], name: &str, mime: &str) -> anyhow::Result<bool> {
+/// The app's own cache directory (`Context.getCacheDir`): private to it,
+/// and where files are staged for the document picker. Not `temp_dir()`:
+/// with no TMPDIR on Android that is /data/local/tmp, outside the app's
+/// private storage (and not writable under SELinux on most phones).
+pub fn cache_dir() -> anyhow::Result<std::path::PathBuf> {
     if JAVA.get().is_none() {
         anyhow::bail!(t!("android-saving-isnt-available-yet"));
     }
-    // Written whole to the app's own cache first; Java copies it where it
-    // was asked. Not `temp_dir()`: with no TMPDIR on Android that is
-    // /data/local/tmp, outside the app's private storage (and not
-    // writable under SELinux on most phones).
-    let cache = call_java("Context.getCacheDir", |env, java| {
+    call_java("Context.getCacheDir", |env, java| {
         let dir = env
             .call_method(
                 java.context.as_obj(),
@@ -722,83 +859,360 @@ pub fn save_as(bytes: &[u8], name: &str, mime: &str) -> anyhow::Result<bool> {
         Ok(rust_string(env, path))
     })
     .flatten()
-    .ok_or_else(|| anyhow::anyhow!(t!("android-couldnt-save-the-file")))?;
-    let dir = std::path::PathBuf::from(cache).join("picacho-save");
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)?;
+    .map(std::path::PathBuf::from)
+    .ok_or_else(|| anyhow::anyhow!(t!("android-couldnt-save-the-file")))
+}
+
+/// A document the person chose to save to with the system's picker
+/// (`SaveFile.pick`), made there empty: filled with `write_from`, or
+/// removed with `discard` should the save fail.
+#[derive(Debug)]
+pub struct SaveDocument {
+    uri: String,
+}
+
+/// A folder the person chose to save into (`SaveFile.pickFolder`), or one
+/// found or made in it.
+#[derive(Debug)]
+pub struct SaveFolder {
+    uri: String,
+}
+
+/// What a picker answered: a URI, cancelled, or failed.
+fn picked(answer: Option<String>) -> anyhow::Result<Option<String>> {
+    match answer {
+        Some(uri) if uri.is_empty() => Ok(None),
+        Some(uri) => Ok(Some(uri)),
+        None => anyhow::bail!(t!("android-couldnt-save-the-file")),
     }
-    // Copies left by a save the app was closed during (it never came back
-    // to remove them). A day old: no picker stays open that long.
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let old = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age > std::time::Duration::from_secs(86_400));
-            if old {
-                let _ = std::fs::remove_file(entry.path());
-            }
+}
+
+/// Asks where to save a new document named `name` with the system's
+/// document picker: GPUI has no save dialog on Android. `Ok(None)` when the
+/// person cancelled. Blocks until they answer: call it off the UI thread.
+pub fn pick_save_document(name: &str) -> anyhow::Result<Option<SaveDocument>> {
+    if JAVA.get().is_none() {
+        anyhow::bail!(t!("android-saving-isnt-available-yet"));
+    }
+    let answer = call_java("SaveFile.pick", |env, java| {
+        let name = env.new_string(name)?;
+        let uri = env
+            .call_static_method(
+                &java.save_file,
+                jni_str!("pick"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(java.context.as_obj()), JValue::Object(&name)],
+            )?
+            .l()?;
+        Ok(rust_string(env, uri))
+    })
+    .flatten();
+    Ok(picked(answer)?.map(|uri| SaveDocument { uri }))
+}
+
+/// Asks for a folder to save into with the system's document picker.
+/// `Ok(None)` when the person cancelled. Blocks until they answer: call it
+/// off the UI thread.
+pub fn pick_save_folder() -> anyhow::Result<Option<SaveFolder>> {
+    if JAVA.get().is_none() {
+        anyhow::bail!(t!("android-saving-isnt-available-yet"));
+    }
+    let answer = call_java("SaveFile.pickFolder", |env, java| {
+        let uri = env
+            .call_static_method(
+                &java.save_file,
+                jni_str!("pickFolder"),
+                jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"),
+                &[JValue::Object(java.context.as_obj())],
+            )?
+            .l()?;
+        Ok(rust_string(env, uri))
+    })
+    .flatten();
+    Ok(picked(answer)?.map(|uri| SaveFolder { uri }))
+}
+
+/// The name document `uri` is shown by (`SaveFile.displayName`).
+fn display_name(uri: &str) -> Option<String> {
+    call_java("SaveFile.displayName", |env, java| {
+        let uri = env.new_string(uri)?;
+        let name = env
+            .call_static_method(
+                &java.save_file,
+                jni_str!("displayName"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(java.context.as_obj()), JValue::Object(&uri)],
+            )?
+            .l()?;
+        Ok(rust_string(env, name))
+    })
+    .flatten()
+    .filter(|n| !n.trim().is_empty())
+}
+
+impl SaveDocument {
+    /// Copies the file at `source` into the document, replacing what it
+    /// held, and checks all of it arrived. Blocks: off the UI thread.
+    pub fn write_from(&self, source: &Path) -> anyhow::Result<()> {
+        let size = std::fs::metadata(source)?.len();
+        let source = source.to_string_lossy().into_owned();
+        let copied = call_java("SaveFile.copy", |env, java| {
+            let source = env.new_string(&source)?;
+            let uri = env.new_string(&self.uri)?;
+            env.call_static_method(
+                &java.save_file,
+                jni_str!("copy"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)J"),
+                &[
+                    JValue::Object(java.context.as_obj()),
+                    JValue::Object(&source),
+                    JValue::Object(&uri),
+                ],
+            )?
+            .j()
+        });
+        match copied {
+            Some(n) if u64::try_from(n).is_ok_and(|n| n == size) => Ok(()),
+            _ => anyhow::bail!(t!("android-couldnt-save-the-file")),
         }
     }
-    let source = dir.join(format!("{:016x}", rand_suffix()));
-    let written = {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&source)
-            .and_then(|mut f| f.write_all(bytes))
-    };
-    if let Err(e) = written {
-        // A partly written copy (the disk filled) isn't left behind.
-        let _ = std::fs::remove_file(&source);
-        return Err(e.into());
+
+    /// The name it is shown by (the picker's provider may have changed
+    /// the one suggested).
+    pub fn name(&self) -> Option<String> {
+        display_name(&self.uri)
     }
-    let source_path = source.to_string_lossy().into_owned();
-    let outcome = call_java("SaveFile.save", |env, java| {
-        let source = env.new_string(&source_path)?;
-        let name = env.new_string(name)?;
-        let mime = env.new_string(mime)?;
+
+    /// Removes the document: the save it was made for failed, and an
+    /// empty or partial file isn't left where the person looks.
+    pub fn discard(&self) {
+        let _ = call_java("SaveFile.delete", |env, java| {
+            let uri = env.new_string(&self.uri)?;
+            env.call_static_method(
+                &java.save_file,
+                jni_str!("delete"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
+                &[JValue::Object(java.context.as_obj()), JValue::Object(&uri)],
+            )?
+            .z()
+        });
+    }
+}
+
+impl SaveFolder {
+    /// The name it is shown by.
+    pub fn name(&self) -> Option<String> {
+        display_name(&self.uri)
+    }
+
+    /// The child named `name`, a folder if `directory` (`SaveFile.find`).
+    fn find(&self, name: &str, directory: bool) -> Option<String> {
+        call_java("SaveFile.find", |env, java| {
+            let parent = env.new_string(&self.uri)?;
+            let name = env.new_string(name)?;
+            let uri = env
+                .call_static_method(
+                    &java.save_file,
+                    jni_str!("find"),
+                    jni_sig!(
+                        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;"
+                    ),
+                    &[
+                        JValue::Object(java.context.as_obj()),
+                        JValue::Object(&parent),
+                        JValue::Object(&name),
+                        JValue::Bool(directory),
+                    ],
+                )?
+                .l()?;
+            Ok(rust_string(env, uri))
+        })
+        .flatten()
+    }
+
+    /// A new child named `name` (`SaveFile.create`): the provider names it
+    /// apart from one already there.
+    fn create(&self, name: &str, directory: bool) -> anyhow::Result<String> {
+        call_java("SaveFile.create", |env, java| {
+            let parent = env.new_string(&self.uri)?;
+            let name = env.new_string(name)?;
+            let uri = env
+                .call_static_method(
+                    &java.save_file,
+                    jni_str!("create"),
+                    jni_sig!(
+                        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;"
+                    ),
+                    &[
+                        JValue::Object(java.context.as_obj()),
+                        JValue::Object(&parent),
+                        JValue::Object(&name),
+                        JValue::Bool(directory),
+                    ],
+                )?
+                .l()?;
+            Ok(rust_string(env, uri))
+        })
+        .flatten()
+        .ok_or_else(|| anyhow::anyhow!(t!("android-couldnt-save-the-file")))
+    }
+
+    /// The folder named `name` in this one, made if it isn't there.
+    pub fn subfolder(&self, name: &str) -> anyhow::Result<SaveFolder> {
+        let uri = match self.find(name, true) {
+            Some(uri) => uri,
+            None => self.create(name, true)?,
+        };
+        Ok(SaveFolder { uri })
+    }
+
+    /// A new document named `name` in this folder (named apart from one
+    /// already there).
+    pub fn new_file(&self, name: &str) -> anyhow::Result<SaveDocument> {
+        Ok(SaveDocument {
+            uri: self.create(name, false)?,
+        })
+    }
+
+    /// The document named `name` already in this folder, if any.
+    pub fn existing_file(&self, name: &str) -> Option<SaveDocument> {
+        self.find(name, false).map(|uri| SaveDocument { uri })
+    }
+}
+
+/// Whether this device prints, as `PrintFile.available` last said: Android's
+/// print framework is an optional feature, and doesn't come or go.
+static PRINT_AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+/// `PrintFile.print`'s answers.
+mod print_answer {
+    pub const SHOWN: i32 = 0;
+    pub const NO_ACTIVITY: i32 = 1;
+    pub const UNAVAILABLE: i32 = 2;
+}
+
+/// PDFs being handed to the print dialog, under the app's cache: each only
+/// for the moment `PrintFile` takes to open it.
+const PRINT_DIR: &str = "print";
+
+/// Leftovers in `PRINT_DIR` older than this (the app stopped while one was
+/// handed over) are removed with the next print.
+const PRINT_LEFTOVERS: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Whether this device has Android's print framework, so Print is offered.
+/// Asked of Java once; cheap after (the interface asks as it draws).
+pub fn print_available() -> bool {
+    if let Some(available) = PRINT_AVAILABLE.get() {
+        return *available;
+    }
+    if JAVA.get().is_none() {
+        return false;
+    }
+    let available = call_java("PrintFile.available", |env, java| {
         env.call_static_method(
-            &java.save_file,
-            jni_str!("save"),
+            &java.print_file,
+            jni_str!("available"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(java.context.as_obj())],
+        )?
+        .z()
+    })
+    .unwrap_or(false);
+    *PRINT_AVAILABLE.get_or_init(|| available)
+}
+
+/// Shows Android's print dialog (`PrintFile.print`, through `PrintManager`)
+/// for `pdf`, as print job `job`, saved as PDF under `file_name`, starting
+/// on paper of `page_mils` (thousandths of an inch) where the printer has
+/// it. Returns once the dialog is showing: the print framework reports on
+/// the job itself. Blocks for a moment (writing the PDF, the UI thread
+/// getting to it): call it off the UI thread.
+pub fn print_pdf(
+    pdf: &[u8],
+    job: &str,
+    file_name: &str,
+    page_mils: (i32, i32),
+) -> anyhow::Result<()> {
+    if JAVA.get().is_none() {
+        anyhow::bail!(t!("html-print-open-picacho-to-print"));
+    }
+    if !print_available() {
+        anyhow::bail!(t!("html-print-printing-isnt-available-on-this-device"));
+    }
+    let path = print_file(pdf)?;
+    let source = path.to_string_lossy().into_owned();
+    let answer = call_java("PrintFile.print", |env, java| {
+        let source = env.new_string(&source)?;
+        let name = env.new_string(file_name)?;
+        let title = env.new_string(job)?;
+        env.call_static_method(
+            &java.print_file,
+            jni_str!("print"),
             jni_sig!(
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)I"
             ),
             &[
                 JValue::Object(java.context.as_obj()),
                 JValue::Object(&source),
                 JValue::Object(&name),
-                JValue::Object(&mime),
+                JValue::Object(&title),
+                JValue::Int(page_mils.0),
+                JValue::Int(page_mils.1),
             ],
         )?
         .i()
     });
-    let _ = std::fs::remove_file(&source);
-    match outcome {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => anyhow::bail!(t!("android-couldnt-save-the-file")),
+    // `PrintFile` has opened it by now (or never will): its open descriptor
+    // keeps the bytes for the dialog, and no copy of the message stays.
+    let _ = std::fs::remove_file(&path);
+    match answer {
+        Some(print_answer::SHOWN) => Ok(()),
+        Some(print_answer::NO_ACTIVITY) => anyhow::bail!(t!("html-print-open-picacho-to-print")),
+        Some(print_answer::UNAVAILABLE) => {
+            anyhow::bail!(t!("html-print-printing-isnt-available-on-this-device"))
+        }
+        _ => anyhow::bail!(t!("html-print-couldnt-show-the-print-dialog")),
     }
 }
 
-fn rand_suffix() -> u64 {
-    use std::hash::{BuildHasher, Hasher};
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u128(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos()),
-    );
-    h.finish()
+/// Writes `pdf` to a new file of the app's own (its cache's `PRINT_DIR`,
+/// readable by the app alone), first removing leftovers.
+fn print_file(pdf: &[u8]) -> anyhow::Result<std::path::PathBuf> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    let dir = cache_dir()?.join(PRINT_DIR);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let stale = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > PRINT_LEFTOVERS);
+            if stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let path = dir.join(format!("{}.pdf", uuid::Uuid::new_v4().simple()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| {
+            file.write_all(pdf)?;
+            file.flush()
+        });
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&path);
+        return Err(anyhow::Error::new(e).context(t!("html-print-couldnt-show-the-print-dialog")));
+    }
+    Ok(path)
 }
 
 /// A step of Android's Back (`PicachoActivity`'s back callback).
@@ -1055,6 +1469,22 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_nightMode<'caller>(
     });
 }
 
+/// `Native.hardwareKeyboard(connected)`: from the activity's configuration,
+/// on Android's UI thread, at its start and at each configuration change
+/// (a keyboard plugged in, paired, or folded away: the manifest's
+/// `keyboard|keyboardHidden` configChanges).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_hardwareKeyboard<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    connected: jni::sys::jboolean,
+) {
+    native(env, |_| {
+        crate::display::hardware_keyboard::set_connected(connected);
+        Ok(())
+    });
+}
+
 /// `Native.insets(top, bottom, left, right, keyboard)`: from the activity's
 /// window insets listener, on Android's UI thread.
 #[unsafe(no_mangle)]
@@ -1121,6 +1551,8 @@ struct Java {
     browser: Global<JClass<'static>>,
     /// "Save as", with the system's document picker.
     save_file: Global<JClass<'static>>,
+    /// Printing, through Android's print framework (`PrintFile`).
+    print_file: Global<JClass<'static>>,
     /// Home-screen widgets (`WidgetStore`).
     widgets: Global<JClass<'static>>,
     /// The app lock's fingerprint or face prompt (`AppLock`).
@@ -1131,6 +1563,12 @@ struct Java {
     unified_push: Global<JClass<'static>>,
     /// ML Kit's translation (`Translation`; the F-Droid build has none).
     translation: Global<JClass<'static>>,
+    /// Gemini Nano's summaries (`Summarize`; the F-Droid build has none).
+    summarize: Global<JClass<'static>>,
+    /// Mail in the phone's search (`AppSearch`, Android 12 and later).
+    app_search: Global<JClass<'static>>,
+    /// Announcements for screen readers (`Accessibility`).
+    accessibility: Global<JClass<'static>>,
     /// The app's package name (`tech.pinal.picacho`, or the beta's).
     package: String,
 }
@@ -1223,11 +1661,15 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let passkeys = env.find_class(jni_str!("tech/pinal/picacho/Passkeys"))?;
         let browser = env.find_class(jni_str!("tech/pinal/picacho/Browser"))?;
         let save_file = env.find_class(jni_str!("tech/pinal/picacho/SaveFile"))?;
+        let print_file = env.find_class(jni_str!("tech/pinal/picacho/PrintFile"))?;
         let widgets = env.find_class(jni_str!("tech/pinal/picacho/WidgetStore"))?;
         let app_lock = env.find_class(jni_str!("tech/pinal/picacho/AppLock"))?;
         let lang = env.find_class(jni_str!("tech/pinal/picacho/Lang"))?;
         let unified_push = env.find_class(jni_str!("tech/pinal/picacho/UnifiedPush"))?;
         let translation = env.find_class(jni_str!("tech/pinal/picacho/Translation"))?;
+        let summarize = env.find_class(jni_str!("tech/pinal/picacho/Summarize"))?;
+        let app_search = env.find_class(jni_str!("tech/pinal/picacho/AppSearch"))?;
+        let accessibility = env.find_class(jni_str!("tech/pinal/picacho/Accessibility"))?;
         let package = env
             .call_method(
                 &context,
@@ -1250,11 +1692,15 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             passkeys: env.new_global_ref(&passkeys)?,
             browser: env.new_global_ref(&browser)?,
             save_file: env.new_global_ref(&save_file)?,
+            print_file: env.new_global_ref(&print_file)?,
             widgets: env.new_global_ref(&widgets)?,
             app_lock: env.new_global_ref(&app_lock)?,
             lang: env.new_global_ref(&lang)?,
             unified_push: env.new_global_ref(&unified_push)?,
             translation: env.new_global_ref(&translation)?,
+            summarize: env.new_global_ref(&summarize)?,
+            app_search: env.new_global_ref(&app_search)?,
+            accessibility: env.new_global_ref(&accessibility)?,
             package,
         };
         let _ = JAVA.set(java);

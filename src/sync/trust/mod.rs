@@ -17,7 +17,9 @@
 //! account. Web clients for the account's servers are built with
 //! `http_client`, whose connector layer (`http`) checks each connection
 //! before anything is sent on it. Other web clients get the authorities as
-//! extra roots (`add_web_roots`).
+//! extra roots (`add_web_roots`). Where an account (or calendar or contacts
+//! source) has a TLS client certificate, `Tls` carries it beside the
+//! connector, presented under an exception as when verified as usual.
 //!
 //! The settings are a preference in the database (`PREFERENCE`): they
 //! belong to this computer and are never shared through settings sync,
@@ -29,7 +31,7 @@ mod probe;
 mod tests;
 
 pub use cert::{CertInfo, normalize_host, read_certificates, valid_host};
-pub(crate) use http::{http_client, http_client_public};
+pub(crate) use http::{http_client, http_client_public, same_server_redirects};
 pub use probe::{Acceptance, Probe, Upgrade, probe};
 
 use anyhow::{Result, bail, ensure};
@@ -584,6 +586,164 @@ where
     connect_with(&current(), tls, host, port, upgrade, stream, true).map(|(s, _)| s)
 }
 
+/// A TLS client certificate and its key, presented to servers that ask
+/// for one (an account's, `sync::client_tls`), with the connectors made
+/// for it: one verifying the server as `connector` does, kept until the
+/// trust settings change, and one for servers with an exception.
+pub struct ClientCert {
+    identity: native_tls::Identity,
+    verified: Mutex<Option<(u64, native_tls::TlsConnector)>>,
+    lenient: std::sync::OnceLock<native_tls::TlsConnector>,
+    /// Extra roots the server is verified with (tests' own authorities,
+    /// without touching the process's settings).
+    #[cfg(test)]
+    roots: Vec<native_tls::Certificate>,
+}
+
+impl ClientCert {
+    pub fn new(identity: native_tls::Identity) -> Self {
+        Self {
+            identity,
+            verified: Mutex::new(None),
+            lenient: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            roots: Vec::new(),
+        }
+    }
+    /// One whose servers are also verified with `roots` (tests).
+    #[cfg(test)]
+    pub(crate) fn trusting(
+        identity: native_tls::Identity,
+        roots: Vec<native_tls::Certificate>,
+    ) -> Self {
+        Self {
+            roots,
+            ..Self::new(identity)
+        }
+    }
+    fn verified(&self, active: &Active) -> Result<native_tls::TlsConnector, native_tls::Error> {
+        let mut kept = self.verified.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((generation, connector)) = &*kept
+            && *generation == active.generation
+        {
+            return Ok(connector.clone());
+        }
+        let mut builder = base_builder();
+        for root in &active.tls_roots {
+            builder.add_root_certificate(root.clone());
+        }
+        #[cfg(test)]
+        for root in &self.roots {
+            builder.add_root_certificate(root.clone());
+        }
+        let connector = builder.identity(self.identity.clone()).build()?;
+        *kept = Some((active.generation, connector.clone()));
+        Ok(connector)
+    }
+    fn lenient(&self) -> Result<native_tls::TlsConnector, native_tls::Error> {
+        if let Some(c) = self.lenient.get() {
+            return Ok(c.clone());
+        }
+        let connector = base_builder()
+            .identity(self.identity.clone())
+            .danger_accept_invalid_certs(true)
+            .danger_accept_invalid_hostnames(true)
+            .build()?;
+        Ok(self.lenient.get_or_init(|| connector).clone())
+    }
+}
+
+/// The TLS settings for one account's (or calendar or contacts source's)
+/// servers: the usual connector, and the client certificate presented to
+/// them where there is one (`sync::client_tls`).
+///
+/// A `native_tls::TlsConnector` can't say whether it carries an identity,
+/// nor give one to the connector made for a server with an exception, so
+/// the certificate travels beside it: plain connections are secured with
+/// `Tls::connect`, web clients built with `http_client`, both presenting
+/// it. Servers others name (`http_client_public`, redirects elsewhere)
+/// never see it: a certificate names its holder.
+#[derive(Clone)]
+pub struct Tls {
+    base: native_tls::TlsConnector,
+    client: Option<Arc<ClientCert>>,
+}
+
+impl Tls {
+    /// `base` alone, presenting no certificate.
+    pub fn new(base: native_tls::TlsConnector) -> Self {
+        Self { base, client: None }
+    }
+    /// These settings, presenting `client` where there is one.
+    pub fn with_client(self, client: Option<Arc<ClientCert>>) -> Self {
+        Self { client, ..self }
+    }
+    /// The connector without the certificate: for connections where the
+    /// server is verified and nothing more (and for what isn't the
+    /// account's own server).
+    pub fn base(&self) -> &native_tls::TlsConnector {
+        &self.base
+    }
+    /// The certificate presented, if any.
+    pub fn client(&self) -> Option<&ClientCert> {
+        self.client.as_deref()
+    }
+    /// Whether a certificate is presented.
+    pub fn presents(&self) -> bool {
+        self.client.is_some()
+    }
+    /// The same settings without the certificate, for servers others name.
+    pub fn public(&self) -> Self {
+        Self::new(self.base.clone())
+    }
+    /// Secures `stream` to `host`:`port` as `connect` does, presenting the
+    /// certificate where there is one.
+    pub fn connect<S>(
+        &self,
+        host: &str,
+        port: u16,
+        upgrade: Upgrade,
+        stream: S,
+    ) -> Result<native_tls::TlsStream<S>, TlsError>
+    where
+        S: Read + Write + std::fmt::Debug + 'static,
+    {
+        connect_as(&self.base, self.client(), host, port, upgrade, stream)
+    }
+}
+
+impl From<native_tls::TlsConnector> for Tls {
+    fn from(base: native_tls::TlsConnector) -> Self {
+        Self::new(base)
+    }
+}
+
+impl std::fmt::Debug for Tls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the key: only whether there is one.
+        f.debug_struct("Tls")
+            .field("client_certificate", &self.presents())
+            .finish()
+    }
+}
+
+/// `connect`, presenting `client`'s certificate where there is one. With
+/// one, the server is verified as `connector` would (or by its
+/// exception), and `tls` isn't used.
+pub fn connect_as<S>(
+    tls: &native_tls::TlsConnector,
+    client: Option<&ClientCert>,
+    host: &str,
+    port: u16,
+    upgrade: Upgrade,
+    stream: S,
+) -> Result<native_tls::TlsStream<S>, TlsError>
+where
+    S: Read + Write + std::fmt::Debug + 'static,
+{
+    connect_inner(&current(), tls, client, host, port, upgrade, stream, true).map(|(s, _)| s)
+}
+
 /// `connect` with `active`'s settings; also says whether an exception
 /// was what let it through. Certificate problems are remembered for
 /// Settings when `record`.
@@ -599,6 +759,28 @@ fn connect_with<S>(
 where
     S: Read + Write + std::fmt::Debug + 'static,
 {
+    connect_inner(active, tls, None, host, port, upgrade, stream, record)
+}
+
+/// `connect_with`, presenting `client`'s certificate where there is one.
+#[allow(clippy::too_many_arguments)]
+fn connect_inner<S>(
+    active: &Active,
+    tls: &native_tls::TlsConnector,
+    client: Option<&ClientCert>,
+    host: &str,
+    port: u16,
+    upgrade: Upgrade,
+    stream: S,
+    record: bool,
+) -> Result<(native_tls::TlsStream<S>, bool), TlsError>
+where
+    S: Read + Write + std::fmt::Debug + 'static,
+{
+    let unbuilt = |e: native_tls::Error| TlsError::Handshake {
+        error: e.to_string(),
+        certificate: false,
+    };
     let name = host.trim().trim_matches(['[', ']']);
     let normalized = normalize_host(name);
     let failed = |e: native_tls::HandshakeError<S>| {
@@ -610,15 +792,26 @@ where
         TlsError::Handshake { error, certificate }
     };
     let Some(pin) = active.pin(&normalized, port) else {
+        let verified;
+        let tls = match client {
+            Some(client) => {
+                verified = client.verified(active).map_err(unbuilt)?;
+                &verified
+            }
+            None => tls,
+        };
         return tls
             .connect(name, stream)
             .map(|s| (s, false))
             .map_err(failed);
     };
-    let lenient = unverified().map_err(|e| TlsError::Handshake {
-        error: e.to_string(),
-        certificate: false,
-    })?;
+    let lenient = match client {
+        Some(client) => client.lenient().map_err(unbuilt)?,
+        None => unverified().map_err(|e| TlsError::Handshake {
+            error: e.to_string(),
+            certificate: false,
+        })?,
+    };
     let secured = lenient.connect(name, stream).map_err(failed)?;
     // Nothing has been sent yet: the certificate is checked first.
     let found = secured

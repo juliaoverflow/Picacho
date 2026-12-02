@@ -35,6 +35,33 @@ const TREE_WIDTH: f32 = 240.;
 const PREVIEW_WIDTH: f32 = 400.;
 /// Below this width (the room beside the sidebar) one pane shows at a time.
 const SIDE_BY_SIDE: f32 = 900.;
+/// On a tablet, the folder tree stays beside the messages (or the message
+/// open from them) down to this width: an iPad upright.
+const TABLET_TREE_BESIDE: f32 = 600.;
+
+/// How the page lays out its tree, messages and preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Panes {
+    /// One at a time: the tree, an open folder's messages, or a message.
+    One,
+    /// The tree, beside the open folder's messages or, in their place,
+    /// the message open from them (a tablet upright).
+    TreeBeside,
+    /// The tree, the messages and the message open, side by side.
+    All,
+}
+
+/// The panes for `room` across. A tablet (`touch`) keeps the tree beside
+/// the rest down to a narrower width than a desktop window.
+pub(super) fn panes(room: f32, touch: bool) -> Panes {
+    if room >= SIDE_BY_SIDE {
+        Panes::All
+    } else if touch && room >= TABLET_TREE_BESIDE {
+        Panes::TreeBeside
+    } else {
+        Panes::One
+    }
+}
 /// The most lines of a message's text the preview shows.
 const PREVIEW_LINES: usize = 800;
 /// The choices for archiving only older mail, in days (0: all of it).
@@ -384,26 +411,9 @@ fn contains_folded(text: &str, word: &str) -> bool {
 }
 
 /// A folder name made from any text (an account's address, a mailbox's
-/// name): characters a folder can't have replaced, dots trimmed.
+/// name): `local::name_from`, or `_` when nothing is left of it.
 fn safe_name(text: &str) -> String {
-    let cleaned: String = text
-        .chars()
-        .map(|c| {
-            if c.is_control() || "/\\:*?\"<>|".contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let mut cleaned = cleaned.trim().trim_matches('.').trim().to_owned();
-    while cleaned.len() > local::MAX_NAME {
-        cleaned.pop();
-    }
-    match local::check_name(&cleaned) {
-        Ok(name) => name,
-        Err(_) => format!("_{}", cleaned.trim_matches('_')).trim().to_owned(),
-    }
+    local::name_from(text).unwrap_or_else(|| "_".to_owned())
 }
 
 impl MailApp {
@@ -591,6 +601,15 @@ impl MailApp {
             }
         }
         cx.notify();
+    }
+
+    /// Reads the folders again if they were read before (mail was added
+    /// to them from elsewhere, an import from another app): what's shown
+    /// stays current, and nothing is read for a page never opened.
+    pub(super) fn reload_local_if_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.local_view.loaded {
+            self.load_local(cx);
+        }
     }
 
     /// Reads the folders (and the open folder's messages) again, as the
@@ -1067,29 +1086,26 @@ impl MailApp {
             .map(std::path::PathBuf::from)
             .filter(|home| home.is_dir())
             .unwrap_or_else(|| self.save_start());
-        let picker = cx.prompt_for_new_path(&start, Some(&name));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(file))) = picker.await else {
+        self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+            let Some(stop) = this.local_job(t!("ui-exporting").to_owned(), cx) else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
-                let Some(stop) = this.local_job(t!("ui-exporting").to_owned(), cx) else {
-                    return;
-                };
-                this.task(
-                    cx,
-                    move |b| b.export_local(&path, &file, &stop),
-                    move |this, result, cx| {
-                        this.local_view.job = None;
-                        match result {
-                            Ok(o) => this.notice(outcome_notice(&o, Done::Exported, ""), false, cx),
-                            Err(e) => this.notice(format!("{e:#}"), true, cx),
-                        }
-                    },
-                );
-            });
-        })
-        .detach();
+            this.task(
+                cx,
+                move |b| {
+                    let outcome = b.export_local(&path, target.path(), &stop)?;
+                    target.commit()?;
+                    Ok(outcome)
+                },
+                move |this, result, cx| {
+                    this.local_view.job = None;
+                    match result {
+                        Ok(o) => this.notice(outcome_notice(&o, Done::Exported, ""), false, cx),
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    }
+                },
+            );
+        });
     }
 
     /// Keeps the tree in a folder the person chooses.
@@ -1268,31 +1284,23 @@ impl MailApp {
         let stem = stem.trim().trim_matches(['.', '_']).trim();
         let name = format!("{}.eml", if stem.is_empty() { "message" } else { stem });
         let start = self.save_start();
-        let picker = cx.prompt_for_new_path(&start, Some(&name));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(file))) = picker.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.task(
-                    cx,
-                    move |b| {
-                        let raw = b.local_source(&folder, &unique)?;
-                        std::fs::write(&file, raw)?;
-                        Ok(file)
-                    },
-                    |this, result, cx| match result {
-                        Ok(file) => this.notice(
-                            t!("local-folders-saved-file", path = file.display()),
-                            false,
-                            cx,
-                        ),
-                        Err(e) => this.notice(format!("{e:#}"), true, cx),
-                    },
-                );
-            });
-        })
-        .detach();
+        self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+            this.task(
+                cx,
+                move |b| {
+                    let raw = b.local_source(&folder, &unique)?;
+                    std::fs::write(target.path(), raw)?;
+                    target.commit()?;
+                    Ok(target.shown())
+                },
+                |this, result, cx| match result {
+                    Ok(shown) => {
+                        this.notice(t!("local-folders-saved-file", path = shown), false, cx)
+                    }
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                },
+            );
+        });
     }
 
     fn mark_local(
@@ -1394,32 +1402,24 @@ impl MailApp {
             })
             .collect();
         let start = self.save_start();
-        let picker = cx.prompt_for_new_path(&start, Some(name.trim()));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(file))) = picker.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.task(
-                    cx,
-                    move |b| {
-                        let bytes = b.local_attachment(&folder, &unique, part)?;
-                        std::fs::write(&file, bytes)?;
-                        crate::manage::backend::opened::mark_from_internet(&file);
-                        Ok(file)
-                    },
-                    |this, result, cx| match result {
-                        Ok(file) => this.notice(
-                            t!("local-folders-saved-file", path = file.display()),
-                            false,
-                            cx,
-                        ),
-                        Err(e) => this.notice(format!("{e:#}"), true, cx),
-                    },
-                );
-            });
-        })
-        .detach();
+        self.ask_save_file(start, name.trim(), cx, move |this, mut target, cx| {
+            this.task(
+                cx,
+                move |b| {
+                    let bytes = b.local_attachment(&folder, &unique, part)?;
+                    std::fs::write(target.path(), bytes)?;
+                    crate::manage::backend::opened::mark_from_internet(target.path());
+                    target.commit()?;
+                    Ok(target.shown())
+                },
+                |this, result, cx| match result {
+                    Ok(shown) => {
+                        this.notice(t!("local-folders-saved-file", path = shown), false, cx)
+                    }
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                },
+            );
+        });
     }
 
     fn transfer_local(
@@ -2152,43 +2152,46 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = self.colors();
-        let room = if mobile {
-            0.
-        } else {
-            let window = self.window_width.get();
-            window - self.layout(window, self.compact.get()).sidebar
-        };
-        let wide = !mobile && room >= SIDE_BY_SIDE;
         let view = &self.local_view;
+        let tree_beside = || {
+            div()
+                .w(px(TREE_WIDTH))
+                .flex_shrink_0()
+                .h_full()
+                .border_r_1()
+                .border_color(rgb(c.border))
+                .child(self.local_tree(cx))
+        };
         let body = div().flex().flex_1().min_h_0().min_w_0().map(|d| {
-            if wide {
-                d.child(
-                    div()
-                        .w(px(TREE_WIDTH))
-                        .flex_shrink_0()
-                        .h_full()
-                        .border_r_1()
-                        .border_color(rgb(c.border))
-                        .child(self.local_tree(cx)),
-                )
-                .child(self.local_messages_pane(true, cx))
-                .when(view.focused.is_some(), |d| {
-                    d.child(
-                        div()
-                            .w(px(PREVIEW_WIDTH))
-                            .flex_shrink_0()
-                            .h_full()
-                            .border_l_1()
-                            .border_color(rgb(c.border))
-                            .child(self.local_preview(true, cx)),
-                    )
-                })
-            } else if view.open.is_none() {
-                d.child(self.local_tree(cx))
-            } else if view.focused.is_some() {
-                d.child(self.local_preview(false, cx))
-            } else {
-                d.child(self.local_messages_pane(false, cx))
+            match self.local_panes(mobile) {
+                Panes::All => d
+                    .child(tree_beside())
+                    .child(self.local_messages_pane(true, cx))
+                    .when(view.focused.is_some(), |d| {
+                        d.child(
+                            div()
+                                .w(px(PREVIEW_WIDTH))
+                                .flex_shrink_0()
+                                .h_full()
+                                .border_l_1()
+                                .border_color(rgb(c.border))
+                                .child(self.local_preview(true, cx)),
+                        )
+                    }),
+                // The message open takes the messages' place, and goes
+                // back to them; the folders stay.
+                Panes::TreeBeside => d.child(tree_beside()).child(
+                    div().flex_1().min_w_0().h_full().flex().flex_col().child(
+                        if view.open.is_some() && view.focused.is_some() {
+                            self.local_preview(false, cx)
+                        } else {
+                            self.local_messages_pane(true, cx)
+                        },
+                    ),
+                ),
+                Panes::One if view.open.is_none() => d.child(self.local_tree(cx)),
+                Panes::One if view.focused.is_some() => d.child(self.local_preview(false, cx)),
+                Panes::One => d.child(self.local_messages_pane(false, cx)),
             }
         });
         div()
@@ -2209,6 +2212,33 @@ impl MailApp {
             .children(self.local_banners(cx))
             .child(body)
             .into_any_element()
+    }
+
+    /// The panes here: in the room beside the sidebar on a desktop, the
+    /// window's on a tablet, one at a time on a phone (`mobile` is the phone
+    /// or tablet's screen).
+    fn local_panes(&self, mobile: bool) -> Panes {
+        let room = if mobile {
+            self.mobile.pane_room
+        } else {
+            let window = self.window_width.get();
+            window - self.layout(window, self.compact.get()).sidebar
+        };
+        panes(room, mobile)
+    }
+
+    /// What Back does in Local Folders on a phone or tablet before leaving
+    /// them: a message that took the messages' place goes back to them, and
+    /// a folder's messages that took the tree's place go back to the tree.
+    pub(super) fn local_folders_back(&self) -> Option<Action> {
+        let view = &self.local_view;
+        let folder_open = view.open.is_some();
+        match self.local_panes(true) {
+            Panes::All => None,
+            _ if folder_open && view.focused.is_some() => Some(Action::Local(LocalAction::Unfocus)),
+            Panes::One if folder_open => Some(Action::Local(LocalAction::CloseFolder)),
+            Panes::One | Panes::TreeBeside => None,
+        }
     }
 
     fn local_title(&self, cx: &Context<Self>) -> Div {

@@ -1,6 +1,7 @@
 //! Each document lives on its own thread. Parsing, styling, layout, input and
 //! rasterization never run on the UI thread, so opening a heavy newsletter,
 //! hovering links or scrolling never stalls the window.
+use super::accessible::{AccessibleTree, Rect, Sources};
 use super::document::{ContextTarget, EmailDocument, Scroller, Tone};
 use crate::manage::model::InlineParts;
 use blitz_dom::Document;
@@ -110,6 +111,9 @@ pub enum Command {
     },
     /// Bring the element with this id into view (Find in Message).
     Reveal(String),
+    /// Whether a screen reader is listening, and so wants the email's
+    /// structure (`Output::Accessible`) as it is laid out.
+    Accessible(bool),
 }
 
 pub struct Update {
@@ -150,12 +154,13 @@ pub enum Output {
     Hover(Option<String>),
     /// A link was clicked: this address, for the view's owner to open.
     Open(String),
-    /// What a screen reader reads of the email (see
-    /// `EmailDocument::accessible_text`), after its first layout.
-    Accessible {
-        text: String,
-        links: Vec<(String, String)>,
-    },
+    /// What a screen reader is given of the email (see `accessible.rs`),
+    /// once asked for (`Command::Accessible`) and laid out, and again when
+    /// a layout changes it.
+    Accessible(AccessibleTree),
+    /// Where the nodes of the latest `Accessible` tree are painted now, one
+    /// box each, after a restyle moved them.
+    AccessibleBounds(Vec<Rect>),
     /// The renderer failed on this email; nothing more will come.
     Failed,
     Thumbnail {
@@ -292,7 +297,10 @@ fn run(
     let mut word = None;
     let mut hovered: Option<String> = None;
     let mut clicks: Option<Clicks> = None;
-    let mut told_accessible = false;
+    // While a screen reader listens: the tree last sent, and the DOM nodes
+    // its boxes are measured from.
+    let mut accessible: Option<(AccessibleTree, Sources)> = None;
+    let mut wants_accessible = false;
     loop {
         // While resources are arriving, look every 40 ms for them; once
         // none are, sleep until a command comes rather than waking 25 times
@@ -449,6 +457,12 @@ fn run(
                 }
                 Command::Context { x, y } => contexts.push((x / zoom, y / zoom)),
                 Command::Reveal(id) => fragment = Some(id),
+                Command::Accessible(on) => {
+                    wants_accessible = on;
+                    if !on {
+                        accessible = None;
+                    }
+                }
                 Command::Thumbnail {
                     width: w,
                     max_height,
@@ -475,17 +489,35 @@ fn run(
                 doc.set_text_zoom(zoom);
                 height = doc.layout(width);
             }
-            // Once, for screen readers: the email's text and links.
-            if !told_accessible {
-                told_accessible = true;
-                let (text, links) = doc.accessible_text();
-                send(Output::Accessible { text, links });
-            }
         } else if restyle && width > 0 {
             doc.resolve();
             height = doc.content_height();
         }
         let zoom = doc.zoom();
+        // For screen readers: the email's structure, built again by a layout
+        // (a narrower one can show other content), its boxes measured again
+        // by a restyle. Only what changed is sent.
+        if wants_accessible && width > 0 {
+            if relayout || accessible.is_none() {
+                let (tree, sources) = doc.accessible_tree();
+                let tree = tree.scaled(zoom);
+                if accessible.as_ref().is_none_or(|(sent, _)| *sent != tree)
+                    && !send(Output::Accessible(tree.clone()))
+                {
+                    return;
+                }
+                accessible = Some((tree, sources));
+            } else if restyle && let Some((tree, sources)) = &mut accessible {
+                let bounds: Vec<Rect> = doc
+                    .accessible_bounds(sources)
+                    .into_iter()
+                    .map(|b| b.scaled(zoom))
+                    .collect();
+                if tree.set_bounds(bounds) && !send(Output::AccessibleBounds(tree.bounds())) {
+                    return;
+                }
+            }
+        }
         if selection_changed {
             let now = doc.doc.get_selected_text().filter(|s| !s.is_empty());
             selection_changed = now != selection;

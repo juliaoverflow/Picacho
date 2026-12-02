@@ -896,7 +896,9 @@ impl MailApp {
         let icon = svg()
             .path("icons/chevron-right.svg")
             .size(px(12.))
-            .text_color(rgb(c.muted));
+            .text_color(rgb(c.muted))
+            // Pointing left (and turning the other way) right to left.
+            .mirror_in_rtl(true);
         let icon = match self.tree_ui.toggled.get(key) {
             Some((n, since)) if since.elapsed() < TREE_ANIMATION => icon
                 .with_animation(
@@ -1145,14 +1147,17 @@ impl MailApp {
             if folder == Folder::Inbox && (sub_open || self.adding_folder(id, None)) {
                 for row in &rows {
                     let el = match row {
-                        FolderRow::Folder(f) => self.nav_row(
-                            id,
-                            Mailbox::Remote(f.name.clone()),
-                            f.label.clone(),
-                            "folder",
-                            14. + f.depth as f32 * 14.,
-                            cx,
-                        ),
+                        // A folder not subscribed to shows fainter.
+                        FolderRow::Folder(f) => self
+                            .nav_row(
+                                id,
+                                Mailbox::Remote(f.name.clone()),
+                                f.label.clone(),
+                                "folder",
+                                14. + f.depth as f32 * 14.,
+                                cx,
+                            )
+                            .when(f.subscribed == Some(false), |d| d.opacity(0.6)),
                         FolderRow::New { parent, depth } => {
                             match self.new_folder_row(
                                 id,
@@ -1852,7 +1857,18 @@ impl MailApp {
     /// The rows under an account's inbox: its server folders, and a new one
     /// being named or made where it will stay, at the end of its parent.
     pub(super) fn folder_rows(&self, account: &str) -> Vec<FolderRow> {
-        let ordered = self.ordered_folders(account);
+        let mut ordered = self.ordered_folders(account);
+        // Only Subscribed Folders: the others are left out, but for the
+        // one open now.
+        if self.hides_unsubscribed(account) {
+            let open = (self.account.as_deref() == Some(account)).then(|| self.mailbox());
+            ordered.retain(|f| {
+                f.subscribed != Some(false)
+                    || open
+                        .as_ref()
+                        .is_some_and(|m| matches!(m, Mailbox::Remote(n) if *n == f.name))
+            });
+        }
         let adding = match (&self.folder_edit, &self.folder_saving) {
             (Some((a, FolderEdit::New(parent))), _) if a == account => Some(parent.clone()),
             (_, Some((a, FolderEdit::New(parent), _))) if a == account => Some(parent.clone()),
@@ -1907,11 +1923,29 @@ impl MailApp {
                 }
             }
         }
-        order.retain(|n| change.folders.iter().any(|f| f.name == *n));
-        let _ = self.backend.store.set_preference(
-            &format!("folder_order:{account}"),
-            &serde_json::to_string(&order).unwrap_or_default(),
-        );
+        let names: HashSet<&str> = change.folders.iter().map(|f| f.name.as_str()).collect();
+        order.retain(|n| names.contains(n.as_str()));
+        self.save_folder_order(account, order);
+    }
+    /// A folder moved inside another goes after the folders placed there,
+    /// rather than keeping the place it had among its old neighbours.
+    pub(super) fn unplace_folder(&mut self, account: &str, name: &str) {
+        let Some(mut order) = self.folder_order.get(account).cloned() else {
+            return;
+        };
+        let before = order.len();
+        order.retain(|n| n != name);
+        if order.len() != before {
+            self.save_folder_order(account, order);
+        }
+    }
+    /// Keeps the account's folder order, saved off the interface's thread.
+    fn save_folder_order(&mut self, account: &str, order: Vec<String>) {
+        if let Ok(json) = serde_json::to_string(&order) {
+            self.backend
+                .store
+                .set_preference_soon(&format!("folder_order:{account}"), &json);
+        }
         self.folder_order.insert(account.to_owned(), order);
     }
 }
@@ -1925,6 +1959,7 @@ mod folder_order_tests {
             label: name.rsplit('/').next().unwrap().into(),
             depth,
             nestable: true,
+            subscribed: None,
         }
     }
     fn names(folders: &[RemoteFolder]) -> Vec<&str> {

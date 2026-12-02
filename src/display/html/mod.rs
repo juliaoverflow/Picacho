@@ -1,5 +1,6 @@
 //! Reusable HTML renderer. No dependency on MailApp, accounts, storage or sync.
 //! Callers supply HTML and a remote-content policy; this component owns its lifecycle.
+mod accessible;
 mod document;
 mod pdf_scene;
 pub mod print;

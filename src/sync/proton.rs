@@ -56,19 +56,20 @@ WO4BAMcm1u02t4VKw++ttECPt+HUgPUq5pqQWe5Q2cW4TMsE
 /// What builds set for Proton's `x-pm-appversion`
 /// (`<platform>-<token>@<version>`), as with the other sign-in
 /// registrations: `PICACHO_PROTON_APP_TOKEN` and `PICACHO_PROTON_APP_VERSION`.
-const APP_TOKEN: Option<&str> = option_env!("PICACHO_PROTON_APP_TOKEN");
-const APP_VERSION: Option<&str> = option_env!("PICACHO_PROTON_APP_VERSION");
+/// Settings → Developer may set each over the build's (`app_config`).
+const APP_TOKEN: &str = "PICACHO_PROTON_APP_TOKEN";
+const APP_VERSION: &str = "PICACHO_PROTON_APP_VERSION";
 /// The `<platform>` Proton sees in place of the one this build runs on
 /// (`linux`, `macos` or `windows`): `PICACHO_PROTON_APP_PLATFORM_OVERRIDE`.
 /// It doesn't make Direct available by itself.
-const APP_PLATFORM: Option<&str> = option_env!("PICACHO_PROTON_APP_PLATFORM_OVERRIDE");
+const APP_PLATFORM: &str = "PICACHO_PROTON_APP_PLATFORM_OVERRIDE";
 /// The same three for registering this device for push notifications
 /// alone (`POST /core/v4/devices`): `PICACHO_PROTON_PUSH_APP_TOKEN`,
 /// `PICACHO_PROTON_PUSH_APP_VERSION` and `PICACHO_PROTON_PUSH_APP_PLATFORM`.
 /// Each one unset is the one above.
-const PUSH_APP_TOKEN: Option<&str> = option_env!("PICACHO_PROTON_PUSH_APP_TOKEN");
-const PUSH_APP_VERSION: Option<&str> = option_env!("PICACHO_PROTON_PUSH_APP_VERSION");
-const PUSH_APP_PLATFORM: Option<&str> = option_env!("PICACHO_PROTON_PUSH_APP_PLATFORM");
+const PUSH_APP_TOKEN: &str = "PICACHO_PROTON_PUSH_APP_TOKEN";
+const PUSH_APP_VERSION: &str = "PICACHO_PROTON_PUSH_APP_VERSION";
+const PUSH_APP_PLATFORM: &str = "PICACHO_PROTON_PUSH_APP_PLATFORM";
 /// The same three for Proton Pass, where Proton keeps its own aliases
 /// (`proton/aliases.rs`): `PICACHO_PROTON_PASS_APP_TOKEN`,
 /// `PICACHO_PROTON_PASS_APP_VERSION` and `PICACHO_PROTON_PASS_APP_PLATFORM`.
@@ -76,12 +77,13 @@ const PUSH_APP_PLATFORM: Option<&str> = option_env!("PICACHO_PROTON_PUSH_APP_PLA
 /// have; with a token or version set, Pass's requests go through a session
 /// forked from the account's for that registration. Each one unset is the
 /// general one; with neither token nor version, the account's own session.
-const PASS_APP_TOKEN: Option<&str> = option_env!("PICACHO_PROTON_PASS_APP_TOKEN");
-const PASS_APP_VERSION: Option<&str> = option_env!("PICACHO_PROTON_PASS_APP_VERSION");
-const PASS_APP_PLATFORM: Option<&str> = option_env!("PICACHO_PROTON_PASS_APP_PLATFORM");
+const PASS_APP_TOKEN: &str = "PICACHO_PROTON_PASS_APP_TOKEN";
+const PASS_APP_VERSION: &str = "PICACHO_PROTON_PASS_APP_VERSION";
+const PASS_APP_PLATFORM: &str = "PICACHO_PROTON_PASS_APP_PLATFORM";
 
-fn set(value: Option<&'static str>) -> Option<&'static str> {
-    value.filter(|v| !v.trim().is_empty())
+/// A value's setting (`app_config`), trimmed; `None` when unset or empty.
+fn set(name: &str) -> Option<String> {
+    crate::sync::app_config::get(name)
 }
 /// Whether a build with these values may sign in to Proton directly: it
 /// needs at least one of them. The one left out keeps its default.
@@ -90,71 +92,82 @@ fn registered(token: Option<&str>, version: Option<&str>) -> bool {
         .into_iter()
         .any(|v| v.is_some_and(|v| !v.trim().is_empty()))
 }
+/// `registered`, with the values set for these two variables.
+fn registered_as(token: &str, version: &str) -> bool {
+    registered(set(token).as_deref(), set(version).as_deref())
+}
 /// Why Direct isn't offered, when it isn't.
-pub const UNAVAILABLE: &str = "This copy of Picacho was built without Proton's app registration, so Proton Mail Bridge is the only way to connect Proton Mail.";
+pub const UNAVAILABLE: &str = "This copy of Picacho has no Proton app registration, so Proton Mail Bridge is the only way to connect Proton Mail. A registration can be added in Settings → Developer.";
 
 /// Whether this build offers Proton without Bridge (Direct). Without its
 /// app token and version, only Proton Mail Bridge is offered. Tests always
 /// have it, to exercise Direct; the window's flag can turn it off.
 pub fn available() -> bool {
-    cfg!(test) || registered(APP_TOKEN, APP_VERSION)
+    cfg!(test) || registered_as(APP_TOKEN, APP_VERSION)
 }
 /// The app name Proton sees in `x-pm-appversion`.
-fn app_token() -> &'static str {
-    set(APP_TOKEN).unwrap_or("picacho")
+fn app_token() -> String {
+    set(APP_TOKEN).unwrap_or_else(|| "picacho".into())
 }
 /// The app version Proton sees in `x-pm-appversion`.
-fn app_version() -> &'static str {
-    set(APP_VERSION).unwrap_or(env!("CARGO_PKG_VERSION"))
+fn app_version() -> String {
+    set(APP_VERSION).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
+}
+
+/// A deployment made from the settings, kept until they change
+/// (`app_config::generation`).
+type Cached<T> = Mutex<Option<(u64, T)>>;
+fn cached<T: Clone>(slot: &Cached<T>, make: impl FnOnce() -> T) -> T {
+    let generation = crate::sync::app_config::generation();
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((made, value)) = &*slot
+        && *made == generation
+    {
+        return value.clone();
+    }
+    let value = make();
+    *slot = Some((generation, value.clone()));
+    value
 }
 
 fn config() -> Arc<DeploymentConfig> {
-    static CONFIG: OnceLock<Arc<DeploymentConfig>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            Arc::new(DeploymentConfig {
-                api_base_url: API_BASE_URL.into(),
-                modulus_signing_key: MODULUS_SIGNING_KEY.into(),
-                srp_salt_suffix: SRP_SALT_SUFFIX,
-                refresh_redirect_uri: REFRESH_REDIRECT_URI.into(),
-                app_product_token: app_token().into(),
-                app_version: app_version().into(),
-                app_platform: set(APP_PLATFORM).map(|p| p.trim().to_owned()),
-                push_app_product_token: set(PUSH_APP_TOKEN).map(|t| t.trim().to_owned()),
-                push_app_version: set(PUSH_APP_VERSION).map(|v| v.trim().to_owned()),
-                push_app_platform: set(PUSH_APP_PLATFORM).map(|p| p.trim().to_owned()),
-                product_name: "Picacho".into(),
-                api_tls_pins: Vec::new(),
-                // No pins, so no pin-violation reports.
-                tls_report_url: None,
-            })
+    static CONFIG: Cached<Arc<DeploymentConfig>> = Mutex::new(None);
+    cached(&CONFIG, || {
+        Arc::new(DeploymentConfig {
+            api_base_url: API_BASE_URL.into(),
+            modulus_signing_key: MODULUS_SIGNING_KEY.into(),
+            srp_salt_suffix: SRP_SALT_SUFFIX,
+            refresh_redirect_uri: REFRESH_REDIRECT_URI.into(),
+            app_product_token: app_token(),
+            app_version: app_version(),
+            app_platform: set(APP_PLATFORM),
+            push_app_product_token: set(PUSH_APP_TOKEN),
+            push_app_version: set(PUSH_APP_VERSION),
+            push_app_platform: set(PUSH_APP_PLATFORM),
+            product_name: "Picacho".into(),
+            api_tls_pins: Vec::new(),
+            // No pins, so no pin-violation reports.
+            tls_report_url: None,
         })
-        .clone()
+    })
 }
 
 /// The deployment Proton Pass's session identifies as, when this build has
 /// a Pass registration (`PASS_APP_TOKEN`, `PASS_APP_VERSION`).
 fn pass_config() -> Option<Arc<DeploymentConfig>> {
-    static CONFIG: OnceLock<Option<Arc<DeploymentConfig>>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            registered(PASS_APP_TOKEN, PASS_APP_VERSION).then(|| {
-                let general = config();
-                Arc::new(DeploymentConfig {
-                    app_product_token: set(PASS_APP_TOKEN)
-                        .map(|t| t.trim().to_owned())
-                        .unwrap_or_else(|| general.app_product_token.clone()),
-                    app_version: set(PASS_APP_VERSION)
-                        .map(|v| v.trim().to_owned())
-                        .unwrap_or_else(|| general.app_version.clone()),
-                    app_platform: set(PASS_APP_PLATFORM)
-                        .map(|p| p.trim().to_owned())
-                        .or_else(|| general.app_platform.clone()),
-                    ..(*general).clone()
-                })
+    static CONFIG: Cached<Option<Arc<DeploymentConfig>>> = Mutex::new(None);
+    cached(&CONFIG, || {
+        registered_as(PASS_APP_TOKEN, PASS_APP_VERSION).then(|| {
+            let general = config();
+            Arc::new(DeploymentConfig {
+                app_product_token: set(PASS_APP_TOKEN)
+                    .unwrap_or_else(|| general.app_product_token.clone()),
+                app_version: set(PASS_APP_VERSION).unwrap_or_else(|| general.app_version.clone()),
+                app_platform: set(PASS_APP_PLATFORM).or_else(|| general.app_platform.clone()),
+                ..(*general).clone()
             })
         })
-        .clone()
+    })
 }
 
 /// Whether this build signs in to Proton Pass separately (it has a Pass
@@ -256,8 +269,15 @@ fn explain_sign_in(e: ProtonError, step: &str) -> anyhow::Error {
 }
 
 mod aliases;
+mod calendar;
+/// Large attachments shared from the account's Proton Drive.
+pub mod drive;
 mod pim;
-pub use pim::{PROTON_ID, ProtonCalendar, occurrence_id as proton_occurrence_id};
+pub mod spec;
+pub use calendar::{
+    EventWrite, PROTON_INVITE, ProtonCalendar, occurrence_id as proton_occurrence_id,
+    with_prodid as with_proton_prodid,
+};
 
 trait Explained<T> {
     fn explained(self) -> Result<T>;
@@ -425,7 +445,10 @@ fn verify_human(methods: &[String], token: &str, cancel: &AtomicBool) -> Result<
     // The address (with Proton's token in it) goes on the window's standard
     // input: in its arguments, other users of this computer could read it
     // from the process list.
-    let mut child = std::process::Command::new(exe)
+    let mut command = std::process::Command::new(exe);
+    // From an AppImage, the WebKitGTK it carries, with its helpers.
+    crate::display::appimage::prepare_webview(&mut command);
+    let mut child = command
         .arg(VERIFY_FLAG)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -827,6 +850,8 @@ pub struct Session {
     /// New tokens of a Pass session signed in separately (`aliases.rs`),
     /// until `pass_renewed` hands them over to be saved.
     pass_tokens: Arc<Mutex<Option<SessionTokens>>>,
+    /// The account's Proton Drive client, made on first use (`drive.rs`).
+    drive: Mutex<Option<Arc<protected_email_bridge::drive::DriveClient>>>,
 }
 
 /// A folder or label of the account.
@@ -902,6 +927,7 @@ impl Session {
             pass_vault: Mutex::new(None),
             pass_unlocked: AtomicBool::new(false),
             pass_tokens: Arc::new(Mutex::new(None)),
+            drive: Mutex::new(None),
         })
     }
     /// New tokens to save, if Proton issued any since the last call.
@@ -1425,8 +1451,7 @@ mod tests {
         );
         // The platform named at build time, else the one built for.
         let platform = set(APP_PLATFORM)
-            .map(str::trim)
-            .unwrap_or(protected_email_bridge::config::platform_token());
+            .unwrap_or_else(|| protected_email_bridge::config::platform_token().into());
         assert!(
             c.app_version_header().starts_with(&format!("{platform}-")),
             "{}",

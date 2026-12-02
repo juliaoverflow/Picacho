@@ -1,0 +1,80 @@
+kind: thread
+reader: en
+---
+From: Anna Weber <a.weber@stadtwerke-lindau.example>
+Date: Tue, 24 Nov 2026 09:12:40 +0100
+Subject: Umzug Serverraum – Termin und Ablauf
+
+Hallo zusammen,
+
+wie besprochen ziehen wir den Serverraum im Dezember vom Erdgeschoss in den
+neuen Raum im 2. OG um. Ich schlage Samstag, den 12. Dezember vor, weil dann
+die wenigsten Nutzer betroffen sind. Ablauf:
+
+- Freitag 17 Uhr: Ankündigung an alle, dass Dateiserver und VPN ab Samstag
+  7 Uhr nicht erreichbar sind
+- Samstag 7–13 Uhr: Abbau, Transport, Aufbau
+- Samstag ab 13 Uhr: Tests, danach Freigabe
+
+Die Firma Kraus Elektrotechnik verlegt bis zum 9. Dezember die neue
+Stromversorgung im 2. OG. Bitte gebt mir bis Freitag Bescheid, ob der Termin
+für euch passt.
+
+Viele Grüße
+Anna
+
+---
+From: Markus Brandt <m.brandt@stadtwerke-lindau.example>
+Date: Tue, 24 Nov 2026 11:03:15 +0100
+Subject: AW: Umzug Serverraum – Termin und Ablauf
+
+Hallo Anna,
+
+der 12. passt mir grundsätzlich. Aber: die Klimaanlage im 2. OG ist laut
+Hausverwaltung erst am 15. Dezember fertig. Ohne Kühlung können wir die
+Racks nicht dauerhaft betreiben – im Sommer wäre das sofort kritisch, im
+Dezember geht es vielleicht ein paar Tage mit mobilen Geräten, aber das
+würde ich ungern riskieren.
+
+Außerdem läuft am 12. die Monatsabrechnung der Buchhaltung bis mittags,
+die brauchen den Dateiserver.
+
+Gruß
+Markus
+
+---
+From: Sabine Otto <s.otto@stadtwerke-lindau.example>
+Date: Tue, 24 Nov 2026 14:27:51 +0100
+Subject: AW: AW: Umzug Serverraum – Termin und Ablauf
+
+Hallo,
+
+ich kann bestätigen: Die Buchhaltung braucht den Server am 12. bis ca.
+14 Uhr. Am 19. wäre bei uns alles abgeschlossen.
+
+Sabine
+
+---
+From: Anna Weber <a.weber@stadtwerke-lindau.example>
+Date: Wed, 25 Nov 2026 08:55:02 +0100
+Subject: AW: AW: AW: Umzug Serverraum – Termin und Ablauf
+
+Danke euch. Dann verschieben wir auf Samstag, den 19. Dezember, gleicher
+Ablauf. Markus, kannst du bei der Hausverwaltung schriftlich bestätigen
+lassen, dass die Klimaanlage bis zum 15. abgenommen ist? Falls sie sich
+verzögert, brauchen wir bis spätestens 16. Dezember eine Entscheidung, ob
+wir mobile Klimageräte mieten (Angebot liegt bei ca. 600 € pro Woche).
+
+Ich informiere Kraus Elektrotechnik, dass sie etwas mehr Zeit haben.
+
+Anna
+
+---
+From: Markus Brandt <m.brandt@stadtwerke-lindau.example>
+Date: Wed, 25 Nov 2026 16:40:33 +0100
+Subject: AW: AW: AW: AW: Umzug Serverraum – Termin und Ablauf
+
+Hausverwaltung ist angefragt, Antwort kommt laut Herrn Seidel bis Montag.
+Ich melde mich, sobald ich etwas Schriftliches habe.
+
+Markus

@@ -362,7 +362,7 @@ impl MailApp {
     /// After what the workspace on shows changed: leaves a mailbox it
     /// hides, lists All Accounts' mail and suggestions again, counts it,
     /// and has widgets and the tray count again.
-    fn workspace_shown(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn workspace_shown(&mut self, cx: &mut Context<Self>) {
         *self.contacts_cache.borrow_mut() = None;
         self.views_moved(cx);
         self.refresh_counts(cx);

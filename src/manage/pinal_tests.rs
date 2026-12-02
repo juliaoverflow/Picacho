@@ -82,10 +82,13 @@ fn pinal_live() -> Result<()> {
     let cookie = sign_in(&origin, &email, &env("PINAL_E2E_PASSWORD"))?;
 
     // The app's own sign-in, with this test as the browser.
-    let (mut secret, who) = {
+    let signed = {
         let origin = origin.clone();
-        crate::sync::oauth::pinal_driven(move |url| approve(&origin, &cookie, url).unwrap())?
+        crate::sync::oauth::pinal_driven(Default::default(), move |url| {
+            approve(&origin, &cookie, url).unwrap()
+        })?
     };
+    let (mut secret, who) = (signed.secret, signed.who);
     assert_eq!(who.email, email, "the ID token names the mailbox");
     assert!(!secret.refresh_token.is_empty(), "stays signed in");
     println!("signed in as {} ({})", who.email, who.name);

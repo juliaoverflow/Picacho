@@ -1,0 +1,53 @@
+{
+  "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+  "type": "AdaptiveCard",
+  "version": "1.5",
+  "body": [
+    {
+      "type": "TextBlock",
+      "text": "${heading}",
+      "weight": "Bolder",
+      "size": "Medium",
+      "wrap": false
+    },
+    {
+      "type": "Input.ChoiceSet",
+      "id": "account",
+      "label": "${accountText}",
+      "style": "compact",
+      "isRequired": false,
+      "value": "${account}",
+      "choices": [
+        {
+          "$data": "${choices}",
+          "title": "${title}",
+          "value": "${value}"
+        }
+      ]
+    },
+    {
+      "type": "Input.Toggle",
+      "id": "unreadOnly",
+      "title": "${unreadOnlyText}",
+      "value": "${unreadOnly}",
+      "valueOn": "true",
+      "valueOff": "false",
+      "$when": "${hasUnreadOnly}"
+    }
+  ],
+  "actions": [
+    {
+      "type": "Action.Execute",
+      "title": "${saveText}",
+      "verb": "saveCustomization",
+      "associatedInputs": "auto",
+      "style": "positive"
+    },
+    {
+      "type": "Action.Execute",
+      "title": "${cancelText}",
+      "verb": "cancelCustomization",
+      "associatedInputs": "none"
+    }
+  ]
+}

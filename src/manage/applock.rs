@@ -1,5 +1,6 @@
 //! The app lock (Settings → Privacy): a passcode, and optionally Touch ID,
-//! Face ID or the phone's fingerprint or face unlock, asked for when
+//! Face ID, the phone's fingerprint or face unlock, Windows Hello, or on
+//! Linux a fingerprint (fprintd) or the desktop's sign-in (polkit), asked for when
 //! Picacho opens and when it comes back after being away for a while.
 //!
 //! It guards the window, not the data: mail is still checked, sent and
@@ -20,6 +21,9 @@ use zeroize::Zeroizing;
 pub const PREFERENCE: &str = "app_lock";
 /// Wrong passcodes in a row, and when the last was entered.
 const FAILURES: &str = "app_lock_failures";
+/// Fingerprints not recognized in a row (`biometric::misses`), so
+/// restarting Picacho doesn't give the reader more tries.
+const BIOMETRIC_MISSES: &str = "app_lock_biometric_misses";
 /// The preference that keeps mail out of notifications and widgets
 /// ("true" when on).
 const HIDE_CONTENTS: &str = "hide_contents";
@@ -108,9 +112,17 @@ pub struct LockSettings {
     /// The passcode's hash; the lock is off without one.
     #[serde(default)]
     pub passcode: Option<PasscodeHash>,
-    /// Touch ID, Face ID or the phone's biometrics unlock too.
+    /// Touch ID, Face ID, the phone's biometrics, Windows Hello, a
+    /// fingerprint (fprintd) or the computer's sign-in (polkit) unlock too.
     #[serde(default)]
     pub biometrics: bool,
+    /// Which of those `biometrics` was turned on for (`Biometry::id`):
+    /// another found later (a Linux computer whose fingerprints were
+    /// removed offers its sign-in dialog instead) stays off until turned
+    /// on itself. `None`, from before this was kept: whichever the device
+    /// has, as then (one kind per system).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biometry: Option<String>,
     /// Seconds away before locking again; 0 locks as soon as Picacho is left.
     #[serde(default = "default_after")]
     pub after: u64,
@@ -136,6 +148,7 @@ impl LockSettings {
         if self.passcode.is_none() {
             store.remove_preference(PREFERENCE)?;
             store.remove_preference(FAILURES)?;
+            store.remove_preference(BIOMETRIC_MISSES)?;
             LOCK_ON.store(false, Ordering::Relaxed);
             return Ok(());
         }
@@ -156,6 +169,13 @@ impl LockSettings {
     /// Whether `passcode` is the lock's passcode.
     pub fn verify(&self, passcode: &str) -> bool {
         self.passcode.as_ref().is_some_and(|h| h.verify(passcode))
+    }
+
+    /// Whether the kind of biometrics named `id` (`Biometry::id`) may
+    /// unlock: they're on, for that kind (or for whichever, as saved
+    /// before kinds were kept).
+    pub fn allows_biometry(&self, id: &str) -> bool {
+        self.enabled() && self.biometrics && self.biometry.as_deref().is_none_or(|k| k == id)
     }
 }
 
@@ -245,6 +265,25 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Fingerprints not recognized in a row, as last saved.
+pub fn biometric_misses(store: &Store) -> u32 {
+    store
+        .preference(BIOMETRIC_MISSES)
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Saves how many fingerprints in a row weren't recognized.
+pub fn set_biometric_misses(store: &Store, misses: u32) -> Result<()> {
+    if misses == 0 {
+        if store.preference(BIOMETRIC_MISSES).is_some() {
+            store.remove_preference(BIOMETRIC_MISSES)?;
+        }
+        return Ok(());
+    }
+    store.set_preference(BIOMETRIC_MISSES, &misses.to_string())
+}
+
 /// Wrong passcodes in a row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Failures {
@@ -331,17 +370,40 @@ mod tests {
         let settings = LockSettings {
             passcode: Some(PasscodeHash::new("1357")?),
             biometrics: true,
+            biometry: Some("fingerprint".into()),
             after: 0,
         };
         settings.save(&store)?;
         let loaded = LockSettings::load(&store);
         assert_eq!(loaded, settings);
         assert!(loaded.verify("1357"));
+        assert!(loaded.allows_biometry("fingerprint"));
+        // Turned on for the fingerprint, not for the password dialog.
+        assert!(!loaded.allows_biometry("system"));
+        // Saved before kinds were kept: whichever the device has.
+        let older: LockSettings = serde_json::from_str(&serde_json::to_string(&LockSettings {
+            biometry: None,
+            ..settings.clone()
+        })?)?;
+        assert!(older.allows_biometry("touch-id"));
+        assert!(
+            !LockSettings {
+                biometrics: false,
+                ..settings.clone()
+            }
+            .allows_biometry("fingerprint")
+        );
         assert!(loaded.locks_after(Duration::ZERO));
         for _ in 0..5 {
             Failures::record(&store, 50);
         }
         assert_eq!(Failures::load(&store).wait_until(), Some(80));
+        assert_eq!(biometric_misses(&store), 0);
+        set_biometric_misses(&store, 4)?;
+        assert_eq!(biometric_misses(&store), 4);
+        set_biometric_misses(&store, 0)?;
+        assert_eq!(biometric_misses(&store), 0);
+        set_biometric_misses(&store, 2)?;
         Failures::clear(&store);
         assert_eq!(Failures::load(&store), Failures::default());
         assert!(!hides_contents(&store));
@@ -354,6 +416,7 @@ mod tests {
         LockSettings::default().save(&store)?;
         assert!(!LockSettings::load(&store).enabled());
         assert_eq!(Failures::load(&store), Failures::default());
+        assert_eq!(biometric_misses(&store), 0);
         drop(store);
         std::fs::remove_dir_all(dir)?;
         Ok(())

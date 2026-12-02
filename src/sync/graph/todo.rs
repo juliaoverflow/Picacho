@@ -179,6 +179,36 @@ impl Session {
         lists.sort_by_key(|l| !l.default);
         Ok(lists)
     }
+    /// Makes a task list; its id.
+    pub fn create_todo_list(&self, name: &str) -> Result<String> {
+        let made = self
+            .rest
+            .post(&Self::p("/me/todo/lists"), &json!({ "displayName": name }))?;
+        let id = text(&made["id"]);
+        anyhow::ensure!(
+            !id.is_empty(),
+            t!("manage-tasks-the-service-didnt-say-which-list")
+        );
+        Ok(id)
+    }
+    /// Renames a task list.
+    pub fn rename_todo_list(&self, id: &str, name: &str) -> Result<()> {
+        self.rest.patch(
+            &Self::p(&format!("/me/todo/lists/{}", escape(id))),
+            &json!({ "displayName": name }),
+        )?;
+        Ok(())
+    }
+    /// Deletes a task list with its tasks; one already gone is fine.
+    pub fn delete_todo_list(&self, id: &str) -> Result<()> {
+        match self
+            .rest
+            .delete(&Self::p(&format!("/me/todo/lists/{}", escape(id))))
+        {
+            Err(e) if crate::sync::rest::not_found(&e) => Ok(()),
+            other => other,
+        }
+    }
     /// `list`'s tasks as `filter` picks them, with their links and steps.
     fn listed(&self, list: &str, filter: &str, most: usize) -> Result<Vec<Value>> {
         let path = format!(
@@ -390,6 +420,40 @@ mod tests {
             (&json!("completed"), &Value::Null)
         );
         assert!(done.get("linkedResources").is_none());
+    }
+
+    /// A list made, renamed and deleted.
+    #[test]
+    fn to_do_lists_are_made_renamed_and_deleted() {
+        let seen: Arc<Mutex<Vec<(String, String, Value)>>> = Arc::default();
+        let kept = seen.clone();
+        let server = start(move |r| {
+            kept.lock()
+                .unwrap()
+                .push((r.method.clone(), r.path.clone(), r.json()));
+            match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/v1.0/me/todo/lists") => {
+                    answer(201, json!({"id": "trips", "displayName": "Trips"}))
+                }
+                ("PATCH", "/v1.0/me/todo/lists/trips") => answer(200, json!({"id": "trips"})),
+                ("DELETE", "/v1.0/me/todo/lists/trips") => (204, String::new(), Vec::new()),
+                _ => answer(404, json!({"error": {"code": "ErrorItemNotFound"}})),
+            }
+        });
+        let s = Session::open(
+            &server.base,
+            "token",
+            native_tls::TlsConnector::new().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.create_todo_list("Trips").unwrap(), "trips");
+        s.rename_todo_list("trips", "Travel").unwrap();
+        s.delete_todo_list("trips").unwrap();
+        // Gone already: fine.
+        s.delete_todo_list("gone").unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].2["displayName"], "Trips");
+        assert_eq!(seen[1].2["displayName"], "Travel");
     }
 
     /// Lists, the default first; only tasks to do are asked for; a task

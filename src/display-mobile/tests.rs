@@ -2064,3 +2064,182 @@ fn email_controls_fit_beside_the_list_on_a_folding_phone(cx: &mut TestAppContext
         }
     }
 }
+
+/// An email file opened in Picacho (an .eml from Files, say) covers a
+/// phone's screen in its one window, rather than opening a window of its
+/// own no one would see: its bars inside the safe area, its answers within
+/// a thumb's reach. A reply covers it; Back closes the reply, then it.
+#[gpui::test]
+fn an_email_file_covers_a_phone_until_closed(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    let dir = std::env::temp_dir().join(format!("picacho-file-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let eml = dir.join("note.eml");
+    std::fs::write(
+        &eml,
+        "From: Ana <ana@example.com>\r\nTo: bo@example.com\r\nSubject: From a file\r\n\r\nHello from a file.\r\n",
+    )
+    .unwrap();
+    let before = screen(&view, cx);
+    view.update_in(cx, |this, w, cx| this.open_eml_file(&eml, w, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |this, _| this.mobile.mail_file.is_some()));
+    // Shown over the screen it was opened on, which stays beneath.
+    assert_eq!(screen(&view, cx), before);
+    let layer = bounds(cx, "mobile-file");
+    assert_eq!(layer.size, size(px(PHONE.0), px(PHONE.1)));
+    let bar = bounds(cx, "mobile-file-bar");
+    assert!(bar.top() <= px(0.5) && bar.size.height >= px(NOTCH.top + TOUCH - 0.5));
+    let actions = bounds(cx, "mobile-file-actions");
+    assert!(actions.bottom() >= px(PHONE.1 - 0.5), "{actions:?}");
+    assert!(shown(cx, "message-file"));
+    for control in [
+        "mobile-file-close",
+        "mobile-file-reply",
+        "mobile-file-reply-all",
+        "mobile-file-forward",
+    ] {
+        touchable(cx, control);
+    }
+    // Reply: a composer over it, answering the file's sender.
+    let reply = bounds(cx, "mobile-file-reply");
+    cx.simulate_click(reply.center(), Modifiers::none());
+    settle(cx);
+    let (to, subject) = view.read_with(cx, |this, cx| {
+        let draft = &this
+            .mobile_composer(cx)
+            .expect("a reply is open")
+            .read(cx)
+            .draft;
+        (draft.to.clone(), draft.subject.clone())
+    });
+    assert!(to.contains("ana@example.com"), "{to}");
+    assert!(subject.starts_with("Re:"), "{subject}");
+    // Back lets go of the keyboard, closes the reply (keeping its draft),
+    // then the file.
+    for _ in 0..2 {
+        if view.read_with(cx, |this, cx| this.mobile_composer(cx).is_some()) {
+            view.update_in(cx, |this, w, cx| this.close(w, cx));
+            cx.run_until_parked();
+        }
+    }
+    assert!(view.read_with(cx, |this, cx| this.mobile_composer(cx).is_none()));
+    assert!(view.read_with(cx, |this, _| this.mobile.mail_file.is_some()));
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    assert!(view.read_with(cx, |this, _| this.mobile.mail_file.is_none()));
+    assert!(!shown(cx, "mobile-file"));
+    assert_eq!(screen(&view, cx), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The command palette has a button of its own on a touch screen, on the
+/// mailboxes and on the list: tapped, it opens with rows a fingertip tall,
+/// fitting above the keyboard, and key hints only for a hardware keyboard.
+#[gpui::test]
+fn a_tap_opens_the_command_palette(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    assert_eq!(screen(&view, cx), Screen::List);
+    touchable(cx, "mobile-palette");
+    let button = bounds(cx, "mobile-palette");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| assert!(this.palette.open));
+    touchable(cx, "palette-row-0");
+    assert!(!shown(cx, "palette-hints"), "no keys to hint at");
+    // With the keyboard up, the panel stays above it.
+    view.update(cx, |this, cx| {
+        this.mobile.fake_insets = Some(Insets {
+            keyboard: 336.,
+            ..NOTCH
+        });
+        cx.notify();
+    });
+    let panel = bounds(cx, "palette");
+    assert!(panel.top() >= px(NOTCH.top), "{panel:?}");
+    assert!(panel.bottom() <= px(PHONE.1 - 336.), "{panel:?}");
+    // A hardware keyboard: its hints too.
+    view.update(cx, |this, cx| {
+        this.mobile.fake_hardware_keyboard = Some(true);
+        cx.notify();
+    });
+    assert!(shown(cx, "palette-hints"));
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    view.read_with(cx, |this, _| assert!(!this.palette.open));
+
+    // From the mailboxes too.
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    assert_eq!(screen(&view, cx), Screen::Mailboxes);
+    let button = bounds(cx, "mobile-palette");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| assert!(this.palette.open));
+}
+
+/// Settings offers Keyboard Shortcuts on a tablet with a hardware
+/// keyboard, and not on a phone or without one; a key only a hardware
+/// keyboard sends shows there is one before the system says.
+#[gpui::test]
+fn a_tablet_with_a_keyboard_offers_keyboard_shortcuts(cx: &mut TestAppContext) {
+    let (view, cx) = phone(TABLET, cx);
+    view.update(cx, |this, cx| {
+        this.mobile.fake_hardware_keyboard = Some(false);
+        cx.notify();
+    });
+    act(&view, Action::Settings, cx);
+    assert!(shown(cx, "mobile-settings-list"));
+    assert!(!shown(cx, "mobile-settings-shortcuts"));
+
+    view.update(cx, |this, cx| {
+        this.mobile.fake_hardware_keyboard = Some(true);
+        cx.notify();
+    });
+    touchable(cx, "mobile-settings-shortcuts");
+    act(&view, Action::SettingsPage(Page::Shortcuts), cx);
+    view.read_with(cx, |this, _| assert_eq!(this.page, Page::Shortcuts));
+    // Its controls take a fingertip; the file has no editor to open in.
+    touchable(cx, "shortcut-reply");
+    assert!(!shown(cx, "open-shortcuts"));
+
+    // Not on a phone, keyboard or not.
+    cx.simulate_resize(size(px(PHONE.0), px(PHONE.1)));
+    view.update_in(cx, |this, w, cx| {
+        this.handle(Action::SettingsPage(Page::General), w, cx);
+        this.mobile.settings_page = false;
+        this.mobile.settings_last = Some(Page::General);
+    });
+    assert!(shown(cx, "mobile-settings-list"));
+    assert!(!shown(cx, "mobile-settings-shortcuts"));
+}
+
+#[gpui::test]
+fn a_key_only_a_hardware_keyboard_sends_shows_there_is_one(cx: &mut TestAppContext) {
+    let (view, cx) = phone(TABLET, cx);
+    view.read_with(cx, |this, _| {
+        assert!(!this.hardware_keyboard());
+        assert!(!this.shows_shortcuts());
+    });
+    view.update_in(cx, |this, w, cx| w.focus(&this.focus, cx));
+    // Typed text could be a software keyboard's.
+    cx.simulate_keystrokes("a");
+    settle(cx);
+    view.read_with(cx, |this, _| assert!(!this.hardware_keyboard()));
+    cx.simulate_keystrokes("f13");
+    settle(cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.hardware_keyboard());
+        assert!(this.shows_shortcuts());
+    });
+}
+
+/// Security keys need a smart card service or PKCS#11 module, which
+/// phones and tablets don't have: Settings → Encryption leaves them out.
+#[gpui::test]
+fn security_keys_are_left_out_of_mobile_settings(cx: &mut TestAppContext) {
+    let (view, cx) = phone(TABLET, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Encryption), cx);
+    assert!(shown(cx, "settings-page"));
+    assert!(!shown(cx, "security-key-pin"));
+    assert!(!shown(cx, "security-keys-find"));
+    view.read_with(cx, |this, _| assert!(!this.security_keys_available()));
+}

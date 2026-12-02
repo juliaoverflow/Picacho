@@ -178,27 +178,42 @@ impl Client {
         Ok(written)
     }
 
-    /// Whether the server binds (RFC 5842 §8.1: `bind` in the DAV header).
-    pub fn binds(&self, url: &url::Url) -> Result<bool> {
-        Ok(self.compliance(url)?.iter().any(|c| c == "bind"))
-    }
-
     /// Adds a binding named `segment` in `collection` to the resource at
     /// `target` (BIND, RFC 5842 §4): the same resource, reachable at a
-    /// second address. Never over a binding already there. Backend-only
-    /// until the UI calls it (one event in two calendars).
-    #[allow(dead_code)]
-    pub fn bind(&self, collection: &url::Url, segment: &str, target: &url::Url) -> Result<()> {
+    /// second address (one event in two calendars). Never over a binding
+    /// already there. Returns its address there.
+    pub fn bind(
+        &self,
+        collection: &url::Url,
+        segment: &str,
+        target: &url::Url,
+    ) -> Result<url::Url> {
         ensure!(
             target.origin() == collection.origin(),
             t!("sync-dav-a-copy-or-move-stays-on")
         );
-        self.binding("BIND", collection, segment, Some(target))
+        self.binding("BIND", collection, segment, Some(target))?;
+        member_url(collection, segment)
+    }
+
+    /// The resource at `href`'s `resource-id` (RFC 5842 §3.1): the same in
+    /// every binding of one resource, and only in those. `None` where the
+    /// server doesn't say.
+    pub fn resource_id(&self, href: &url::Url) -> Result<Option<String>> {
+        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resource-id/></d:prop></d:propfind>";
+        let text = self.xml("PROPFIND", href, "0", body)?;
+        let doc = parse(&text)?;
+        Ok(doc
+            .descendants()
+            .find(|n| is(n, "resource-id"))
+            .and_then(|n| n.descendants().find(|h| is(h, "href")))
+            .and_then(|h| h.text())
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty() && t.len() <= 1024))
     }
 
     /// Removes the binding `segment` from `collection` (UNBIND, RFC 5842
     /// §5); the resource goes when its last binding does.
-    #[allow(dead_code)]
     pub fn unbind(&self, collection: &url::Url, segment: &str) -> Result<()> {
         self.binding("UNBIND", collection, segment, None)
     }
@@ -218,11 +233,7 @@ impl Client {
             t!("sync-dav-a-copy-or-move-stays-on")
         );
         self.binding("REBIND", collection, segment, Some(from))?;
-        let mut base = collection.clone();
-        if !base.path().ends_with('/') {
-            base.set_path(&format!("{}/", base.path()));
-        }
-        Ok(base.join(&segment_path(segment))?)
+        member_url(collection, segment)
     }
 
     fn binding(
@@ -290,14 +301,62 @@ impl Client {
     }
 }
 
+/// The address of the member named `segment` (one path segment, as
+/// decoded) of `collection`.
+fn member_url(collection: &url::Url, segment: &str) -> Result<url::Url> {
+    ensure!(
+        !segment.is_empty() && !segment.contains('/') && segment != "." && segment != "..",
+        t!("sync-dav-that-name-cant-be-used")
+    );
+    let mut base = collection.clone();
+    base.set_query(None);
+    base.set_fragment(None);
+    if !base.path().ends_with('/') {
+        base.set_path(&format!("{}/", base.path()));
+    }
+    Ok(base.join(&segment_path(segment))?)
+}
+
+/// The last path segment of `href`, decoded: the name it is bound by in its
+/// collection (RFC 5842 §2.1), for binding it elsewhere by that name.
+pub fn last_segment(href: &url::Url) -> Result<String> {
+    let name = href
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .filter(|n| !n.is_empty())
+        .with_context(|| t!("sync-dav-that-name-cant-be-used"))?;
+    let decoded = percent_encoding::percent_decode_str(name)
+        .decode_utf8()
+        .ok()
+        .filter(|d| !d.is_empty() && !d.contains('/') && d != "." && d != "..")
+        .with_context(|| t!("sync-dav-that-name-cant-be-used"))?;
+    Ok(decoded.into_owned())
+}
+
+/// What a path segment can't hold as it is (RFC 3986 §3.3: beyond
+/// `pchar`), percent-encoded; non-ASCII is always encoded.
+const NOT_IN_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
 /// A segment as a relative URL path: percent-encoded, so `#` or `?` in a
-/// name doesn't end it.
+/// name doesn't end it, and otherwise as servers write it (`@`, `:`).
 fn segment_path(segment: &str) -> String {
-    percent_encoding::utf8_percent_encode(segment, percent_encoding::NON_ALPHANUMERIC)
-        .to_string()
-        .replace("%2E", ".")
-        .replace("%2D", "-")
-        .replace("%5F", "_")
+    percent_encoding::utf8_percent_encode(segment, NOT_IN_SEGMENT).to_string()
 }
 
 #[cfg(test)]
@@ -307,7 +366,7 @@ mod tests {
 
     #[test]
     fn bindings_and_members() -> Result<()> {
-        let (port, server) = test_server(4, |method, path, body| {
+        let (port, server) = test_server(5, |method, path, body| {
             match (method, path) {
             ("REBIND", "/cal/work/") => {
                 assert!(body.contains("<d:segment>e.ics</d:segment>"), "{body}");
@@ -316,6 +375,7 @@ mod tests {
                 ("201 Created", String::new())
             }
             ("UNBIND", "/cal/work/") => ("200 OK", String::new()),
+            ("PROPFIND", "/cal/work/e.ics") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/cal/work/e.ics</d:href><d:propstat><d:prop><d:resource-id><d:href>urn:uuid:r-1</d:href></d:resource-id></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", "/cal/work/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/cal/work/</d:href><d:propstat><d:prop><d:add-member><d:href>/cal/work/;add-member</d:href></d:add-member></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("BIND", "/cal/work/") => (
                 "403 Forbidden",
@@ -324,12 +384,20 @@ mod tests {
             _ => ("404 Not Found", String::new()),
         }
         });
-        let c = Client::new("ana", "secret", native_tls::TlsConnector::new()?)?;
+        let c = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
         let base = url::Url::parse(&format!("http://127.0.0.1:{port}"))?;
         let work = base.join("/cal/work/")?;
         let moved = c.rebind(&work, "e.ics", &base.join("/cal/home/e.ics")?)?;
         assert_eq!(moved.path(), "/cal/work/e.ics");
         c.unbind(&work, "e.ics")?;
+        assert_eq!(
+            c.resource_id(&base.join("/cal/work/e.ics")?)?.as_deref(),
+            Some("urn:uuid:r-1")
+        );
         assert_eq!(
             c.add_member(&work)?.map(|u| u.path().to_owned()).as_deref(),
             Some("/cal/work/;add-member")
@@ -345,5 +413,17 @@ mod tests {
     fn segments_are_encoded() {
         assert_eq!(segment_path("a b#c.ics"), "a%20b%23c.ics");
         assert_eq!(segment_path("e-1_x.ics"), "e-1_x.ics");
+        assert_eq!(segment_path("abc@google.com.ics"), "abc@google.com.ics");
+        assert_eq!(segment_path("100%/é?"), "100%25%2F%C3%A9%3F");
+        let work = url::Url::parse("https://dav.example/cal/work").unwrap();
+        assert_eq!(
+            member_url(&work, "a b.ics").unwrap().as_str(),
+            "https://dav.example/cal/work/a%20b.ics"
+        );
+        assert!(member_url(&work, "..").is_err());
+        let at = url::Url::parse("https://dav.example/cal/home/a%40b%20c.ics").unwrap();
+        assert_eq!(last_segment(&at).unwrap(), "a@b c.ics");
+        assert!(last_segment(&url::Url::parse("https://dav.example/cal/").unwrap()).is_err());
+        assert!(last_segment(&url::Url::parse("https://dav.example/a%2Fb").unwrap()).is_err());
     }
 }

@@ -49,75 +49,88 @@ impl MailApp {
     ) -> Div {
         let c = self.colors();
         let phone = self.mobile.on;
-        let track =
-            div()
-                .id(SharedString::from(format!("{id}-track")))
-                .role(Role::RadioGroup)
-                .w_full()
-                .min_w_0()
-                .p(px(3.))
-                .flex()
-                // A phone keeps the choices on one line, scrolling sideways
-                // when they don't fit, rather than dropping some to a new line.
-                .when(!phone, |d| d.flex_wrap())
-                .when(phone, |d| d.overflow_x_scroll())
-                .gap(px(3.))
-                .rounded(px(radius_md()))
-                .bg(rgb(c.bg))
-                .border_1()
-                .border_color(rgb(c.border))
-                .children(
-                    options
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (label, action, active))| {
-                            let selector = format!("{id}-{i}");
-                            div()
-                                .id(SharedString::from(selector.clone()))
-                                .debug_selector(move || selector)
-                                .role(Role::RadioButton)
-                                .aria_label(label.clone())
-                                .aria_selected(active)
-                                .aria_toggled(if active {
-                                    Toggled::True
-                                } else {
-                                    Toggled::False
-                                })
-                                .aria_position_in_set(i + 1)
-                                .focusable()
-                                .tab_stop(true)
-                                .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
-                                .flex_1()
-                                .when(!phone, |d| d.min_w(px(76.)).h(px(28.)).text_size(c.ts(12.)))
-                                // Each choice keeps its whole label; they share
-                                // what room is left.
-                                .when(phone, |d| {
-                                    d.flex_shrink_0()
-                                        .h(px(36.))
-                                        .px_3()
-                                        .text_size(c.ts(14.))
-                                        .whitespace_nowrap()
-                                })
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(radius_sm()))
-                                .font_weight(FontWeight::MEDIUM)
-                                .cursor_pointer()
-                                .when(active, |d| {
-                                    d.bg(rgb(c.raised)).text_color(rgb(c.text)).shadow_sm()
-                                })
-                                .when(!active, |d| {
-                                    d.text_color(rgb(c.muted))
-                                        .hover(move |s| s.text_color(rgb(c.text)))
-                                })
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, w, cx| {
+        let track = div()
+            .id(SharedString::from(format!("{id}-track")))
+            .role(Role::RadioGroup)
+            .w_full()
+            .min_w_0()
+            .p(px(3.))
+            .flex()
+            // A phone keeps the choices on one line, scrolling sideways
+            // when they don't fit, rather than dropping some to a new line.
+            .when(!phone, |d| d.flex_wrap())
+            .when(phone, |d| d.overflow_x_scroll())
+            .gap(px(3.))
+            .rounded(px(radius_md()))
+            .bg(rgb(c.bg))
+            .border_1()
+            .border_color(rgb(c.border))
+            .children(
+                options
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (label, action, active))| {
+                        let selector = format!("{id}-{i}");
+                        let label_selector = format!("{selector}-label");
+                        div()
+                            .id(SharedString::from(selector.clone()))
+                            .debug_selector(move || selector)
+                            .role(Role::RadioButton)
+                            .aria_label(label.clone())
+                            .aria_selected(active)
+                            .aria_toggled(if active {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
+                            .aria_position_in_set(i + 1)
+                            .focusable()
+                            .tab_stop(true)
+                            .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                            .flex_1()
+                            .when(!phone, |d| d.min_w(px(76.)).h(px(28.)).text_size(c.ts(12.)))
+                            // Each choice keeps its whole label; they share
+                            // what room is left.
+                            .when(phone, |d| {
+                                d.flex_shrink_0()
+                                    .h(px(36.))
+                                    .px_3()
+                                    .text_size(c.ts(14.))
+                                    .whitespace_nowrap()
+                            })
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(radius_sm()))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .when(active, |d| {
+                                d.bg(rgb(c.raised)).text_color(rgb(c.text)).shadow_sm()
+                            })
+                            .when(!active, |d| {
+                                d.text_color(rgb(c.muted))
+                                    .hover(move |s| s.text_color(rgb(c.text)))
+                            })
+                            // A long label (an account's address) is cut to
+                            // its share of the track, its whole text a
+                            // tooltip away, rather than spilling over the
+                            // choices beside it.
+                            .min_w_0()
+                            .overflow_hidden()
+                            .when(phone, |d| d.max_w(px(260.)))
+                            .when(super::has_address(&label), |d| {
+                                let full = label.clone();
+                                d.tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
+                            })
+                            .child(super::one_line(label).debug_selector(move || label_selector))
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| {
                                     this.handle(action.clone(), w, cx)
-                                }))
-                        }),
-                );
+                                }),
+                            )
+                    }),
+            );
         div().w_full().min_w_0().child(track)
     }
     pub(super) fn switch(
@@ -161,6 +174,94 @@ impl MailApp {
                 this.flip_switch(flipped.clone());
                 this.handle(action.clone(), w, cx)
             }))
+    }
+    /// A zero-access Pinal account's rows: its mode, with the way to
+    /// Pinal's Privacy tab (modes are switched only there, where the root
+    /// key is); in Open mode, an app password to read it over IMAP instead;
+    /// read that way, signing in again to open it here.
+    fn zero_access_rows(&self, a: &Account, cx: &Context<Self>) -> Vec<AnyElement> {
+        use crate::sync::za::grant::Mode;
+        let Some(za) = a
+            .zero_access
+            .as_ref()
+            .filter(|_| a.service == Service::Pinal)
+        else {
+            return Vec::new();
+        };
+        let c = self.colors();
+        let mode = match za.mode {
+            Mode::Private => t!("zero-access-mode-private"),
+            Mode::Open => t!("zero-access-mode-open"),
+        };
+        let reading = if za.app_password {
+            t!("zero-access-read-with-app-password")
+        } else {
+            t!("zero-access-read-sealed")
+        };
+        let privacy = format!("{}/account#privacy", crate::sync::oauth::pinal_origin());
+        let mut rows = vec![
+            self.setting_row(
+                t!("zero-access-title"),
+                &crate::i18n::sentences(mode, reading),
+                self.button(
+                    format!("za-privacy-{}", a.id),
+                    t!("zero-access-privacy-tab"),
+                    "",
+                    Action::OpenUrl(privacy),
+                    false,
+                    cx,
+                ),
+            )
+            .id(SharedString::from(format!("zero-access-{}", a.id)))
+            .debug_selector(|| "account-zero-access".into())
+            .into_any_element(),
+        ];
+        if za.app_password {
+            rows.push(
+                self.setting_row(
+                    t!("zero-access-open-here-instead"),
+                    t!("zero-access-open-here-instead-about"),
+                    self.button(
+                        format!("za-private-{}", a.id),
+                        t!("ui-sign-in-again"),
+                        "",
+                        Action::Reconnect(a.id.clone()),
+                        false,
+                        cx,
+                    ),
+                )
+                .into_any_element(),
+            );
+        } else {
+            rows.push(
+                self.setting(
+                    t!("zero-access-app-password"),
+                    t!("zero-access-app-password-about"),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("za-app-password")
+                                .debug_selector(|| "za-app-password".into())
+                                .w(px(260.))
+                                .max_w_full()
+                                .child(field(Input::new(&self.za_password_input), c, false)),
+                        )
+                        .child(self.button(
+                            format!("za-use-app-password-{}", a.id),
+                            t!("zero-access-use-app-password"),
+                            "",
+                            Action::UsePinalAppPassword(a.id.clone()),
+                            false,
+                            cx,
+                        )),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
     }
     /// A setting's name, with a short caption under it when there is one.
     pub(super) fn setting_label(&self, title: &str, caption: &str) -> Div {
@@ -280,7 +381,7 @@ impl MailApp {
             if bytes >= 1024.0 * 1024.0 * 1024.0 {
                 t!(
                     "settings-gb",
-                    size = format!("{:.1}", bytes / (1024.0 * 1024.0 * 1024.0))
+                    size = crate::i18n::decimal(bytes / (1024.0 * 1024.0 * 1024.0), 1)
                 )
             } else {
                 t!(
@@ -536,7 +637,7 @@ impl MailApp {
                 Page::Backup,
                 cx,
             ))
-            .when(!self.mobile.on, |nav| {
+            .when(self.shows_shortcuts(), |nav| {
                 nav.child(self.settings_nav(
                     "settings-shortcuts".into(),
                     t!("settings-keyboard-shortcuts").into(),
@@ -545,6 +646,14 @@ impl MailApp {
                     cx,
                 ))
             })
+            // Last of the options: for developers and bug reports.
+            .child(self.settings_nav(
+                "settings-developer".into(),
+                t!("developer-title").into(),
+                icon_el("code", 15., c.muted).into_any_element(),
+                Page::Developer,
+                cx,
+            ))
             .when(!narrow, |nav| {
                 nav.child(
                     div()
@@ -554,7 +663,7 @@ impl MailApp {
                         .text_size(c.ts(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(c.muted))
-                        .child("MAILBOXES"),
+                        .child(t!("settings-mailboxes-heading")),
                 )
             });
         // In the order the sidebar shows them, as the person arranged it.
@@ -672,11 +781,31 @@ impl MailApp {
                 )
             }))
             .collect();
+            let direction = crate::i18n::direction_choice();
+            let direction_choices = [
+                ("", t!("settings-language-automatic")),
+                ("ltr", t!("settings-layout-direction-ltr")),
+                ("rtl", t!("settings-layout-direction-rtl")),
+            ]
+            .into_iter()
+            .map(|(code, label)| {
+                (
+                    label.to_owned(),
+                    Action::SetLayoutDirection(code.to_owned()),
+                    direction == code,
+                )
+            })
+            .collect();
             Rows::new()
                 .row(self.setting(
                     t!("settings-language"),
                     "",
                     self.segmented("language", choices, cx),
+                ))
+                .row(self.setting(
+                    t!("settings-layout-direction"),
+                    t!("settings-layout-direction-caption"),
+                    self.segmented("layout-direction", direction_choices, cx),
                 ))
                 .row(self.setting(
                     t!("settings-outgoing-language"),
@@ -1011,6 +1140,10 @@ impl MailApp {
                 t!("settings-prevent-images-stylesheets-and-fonts-from"),
                 remote,
             ));
+        // Whose mail loads it anyway, while it's blocked.
+        if options.block_remote || !self.remote_senders.is_empty() {
+            rows = rows.row(self.remote_sender_setting(cx));
+        }
         if let Some(proxy) = proxy {
             rows = rows.row(self.toggle_row(
                 t!("settings-proxy-blocks-local-network"),
@@ -1557,9 +1690,13 @@ impl MailApp {
                     .debug_selector(|| "account-sso".into()),
                 )
             })
+            // Zero-access Pinal Mail: its mode (switched only at Pinal),
+            // and how Picacho reads it.
+            .rows(self.zero_access_rows(a, cx))
             .when(
                 matches!(a.provider, Provider::Imap | Provider::Pop3 | Provider::Ews)
                     && !a.oauth
+                    && a.service != Service::Pinal
                     && !cfg!(any(target_os = "android", target_os = "ios")),
                 |rows| {
                     rows.row(self.switch_setting(
@@ -1572,6 +1709,9 @@ impl MailApp {
                     ))
                 },
             )
+            .when(Self::takes_client_certificate(a), |rows| {
+                rows.row(self.client_certificate_setting(a, cx))
+            })
             .when(
                 a.provider == Provider::Ews && !a.oauth && !a.kerberos && a.sso.is_none(),
                 |rows| {
@@ -1822,7 +1962,7 @@ impl MailApp {
             .when(a.provider == Provider::Proton, |rows| {
                 rows.row(self.proton_push_setting(a, cx))
             })
-            .when(a.imap(), |rows| {
+            .when(a.imap() || Backend::can_subscribe_folders(a), |rows| {
                 rows.row(self.switch_setting(
                     t!("settings-only-subscribed-folders"),
                     "",
@@ -1834,7 +1974,9 @@ impl MailApp {
                     }),
                     cx,
                 ))
-            });
+            })
+            // Each folder's subscription, where the server keeps one.
+            .rows(self.folder_subscriptions_setting(a, cx));
 
         // What its messages say about you, and what they ask for.
         let sending = Rows::new()
@@ -2033,7 +2175,7 @@ impl MailApp {
                     .child(self.storage(a))
                     .children(self.server_notes_view(a))
                     .children(self.jmap_access_note(a))
-                    .children(self.offline_note(a)),
+                    .children(self.offline_note(a, cx)),
             )
             .rows(self.server_extras_rows(a, cx))
         });
@@ -2444,11 +2586,14 @@ impl MailApp {
             )
             .debug_selector(|| "background".into());
         if cfg!(any(target_os = "ios", target_os = "android")) {
-            return Rows::new().row(self.toggle_row(
+            let rows = Rows::new().row(self.toggle_row(
                 t!("settings-check-for-mail-in-the-background"),
                 t!("settings-new-mail-scheduled-mail-and-snoozes"),
                 background,
             ));
+            #[cfg(target_os = "ios")]
+            let rows = rows.row(self.instant_notifications_row(cx));
+            return rows.rows(self.app_badge_row(cx));
         }
         let tray = self
             .switch(
@@ -2478,6 +2623,94 @@ impl MailApp {
                 t!("settings-picacho-starts-with-your-computer"),
                 startup,
             ))
+            .rows(self.desktop_instant_notifications_row(cx))
+            .rows(self.app_badge_row(cx))
+    }
+    /// Instant notifications through the desktop's UnifiedPush distributor
+    /// (Linux and the BSDs, `unified_push`), where one was found.
+    fn desktop_instant_notifications_row(&self, cx: &Context<Self>) -> Option<Div> {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        {
+            use crate::manage::unified_push::{self, Status};
+            let status = unified_push::status();
+            let available = unified_push::available();
+            let mut instant = self
+                .switch(
+                    "instant-notifications".into(),
+                    self.instant_notifications && available,
+                    Action::SetInstantNotifications(!self.instant_notifications),
+                    cx,
+                )
+                .debug_selector(|| "instant-notifications".into());
+            if !available {
+                instant = instant.opacity(0.5);
+            }
+            let caption: String = match status {
+                Status::Distributor(name) => t!(
+                    "settings-instant-notifications-desktop-caption",
+                    distributor = name
+                ),
+                Status::NoSessionBus => t!("settings-instant-notifications-no-session-bus").into(),
+                Status::NoDistributor | Status::Starting => {
+                    t!("settings-instant-notifications-no-distributor").into()
+                }
+            };
+            Some(self.toggle_row(t!("settings-instant-notifications"), &caption, instant))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        {
+            let _ = cx;
+            None
+        }
+    }
+    /// The unread count on the app icon (`display::badge`), where the
+    /// system has an icon badge Picacho sets (not Android's).
+    fn app_badge_row(&self, cx: &Context<Self>) -> Option<Div> {
+        if !crate::display::badge::SUPPORTED {
+            return None;
+        }
+        let caption = if cfg!(target_os = "macos") {
+            t!("badge-caption-dock")
+        } else if cfg!(windows) {
+            t!("badge-caption-taskbar")
+        } else if cfg!(target_os = "ios") {
+            t!("badge-caption-home-screen")
+        } else {
+            t!("badge-caption-launcher")
+        };
+        Some(self.switch_setting(
+            t!("badge-setting"),
+            caption,
+            "app-badge".into(),
+            self.app_badge,
+            Action::SetAppBadge(!self.app_badge),
+            cx,
+        ))
+    }
+    /// Instant notifications (iOS), where the push relay and an
+    /// unencrypted store allow them (`apns_push`).
+    #[cfg(target_os = "ios")]
+    fn instant_notifications_row(&self, cx: &Context<Self>) -> Div {
+        let available = crate::manage::apns_push::available(&self.backend.store);
+        let mut instant = self
+            .switch(
+                "instant-notifications".into(),
+                self.instant_notifications && available,
+                Action::SetInstantNotifications(!self.instant_notifications),
+                cx,
+            )
+            .debug_selector(|| "instant-notifications".into());
+        if !available {
+            instant = instant.opacity(0.5);
+        }
+        let caption = if available {
+            t!("settings-instant-notifications-caption")
+        } else if self.backend.store.encrypted() {
+            t!("settings-instant-notifications-encrypted")
+        } else {
+            t!("settings-instant-notifications-no-relay")
+        };
+        self.toggle_row(t!("settings-instant-notifications"), caption, instant)
     }
     /// Moves Settings between a dialog, the full main window and a window
     /// of its own, keeping the page and everything on it.
@@ -2829,6 +3062,7 @@ impl Render for SettingsWindow {
             .key_context("Detached")
             .track_focus(&self.focus)
             .map(|d| window::window_frame(d, c, window))
+            .map(|d| window::detached_insets(d, window))
             .size_full()
             .relative()
             .flex()
@@ -2853,6 +3087,7 @@ impl Render for SettingsWindow {
             .when(!status.is_empty(), |d| {
                 d.child(
                     div()
+                        .id("settings-status")
                         .flex_shrink_0()
                         .px_5()
                         .py_2()
@@ -2860,10 +3095,14 @@ impl Render for SettingsWindow {
                         .border_color(rgb(c.border))
                         .text_size(c.ts(12.))
                         .text_color(rgb(if error { c.danger } else { c.accent }))
+                        // Announced when it was set (`notice_with`).
+                        .role(Role::Status)
+                        .aria_label(status.clone())
                         .child(status),
                 )
             })
             .children(menu)
+            .children(super::announce::live_regions(window, cx))
             .into_any_element()
     }
 }
@@ -2887,6 +3126,7 @@ impl MailApp {
             Page::Privacy => self.privacy_page(cx),
             Page::Network => self.network_page(cx),
             Page::Translation => self.translation_page(cx),
+            Page::Developer => self.developer_page(cx),
             Page::LocalAi => self.local_ai_page(cx),
             Page::Organizing => self.organizing_page(cx),
             Page::InboxControl => self.inbox_control_page(cx),

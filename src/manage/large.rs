@@ -580,7 +580,7 @@ pub(super) fn remove_older_than(
 }
 
 /// A text part's decoded bytes as text, in its charset.
-fn decode_text(bytes: &[u8], leaf: &Leaf) -> String {
+pub(super) fn decode_text(bytes: &[u8], leaf: &Leaf) -> String {
     let mut wrapped = format!(
         "Content-Type: {}; charset=\"{}\"\r\n\r\n",
         leaf.mime,

@@ -1,5 +1,9 @@
 //! An email in a window of its own, opened from the list or the reader.
 //! It reads like the reader; replies open in compose windows.
+//!
+//! A phone has one window: there the message (an email file opened in
+//! Picacho, say) covers the screen inside it, `embedded`, its bars the
+//! phone's own (src/display-mobile/files.rs).
 use super::*;
 
 /// The root view of a message window.
@@ -26,6 +30,10 @@ pub(super) struct MessageWindow {
     /// The plain text as shown (Markdown, quotes split off, codes hidden),
     /// made once for what it's shown with, as `shown_html`.
     shown_text: Option<(u64, SharedString, bool)>,
+    /// Shown inside the main window (a phone's), not in a window of its
+    /// own: only the message is drawn, and replies, links and closing go
+    /// through the app, in that window.
+    embedded: bool,
     _links: Subscription,
     _reveals: Subscription,
 }
@@ -40,6 +48,7 @@ impl MessageWindow {
         options: ReadingOptions,
         app_dark: bool,
         own: Vec<String>,
+        embedded: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let loading = mail.body.is_none() && mail.html.is_none();
@@ -49,6 +58,26 @@ impl MessageWindow {
             HtmlLink::Hovered(url) => {
                 this.hovered = url.clone();
                 cx.notify();
+            }
+            // On a phone, as the reader's: after the link warning, with
+            // email links written here.
+            HtmlLink::Opened(url) if this.embedded => {
+                let html = this.mail.html.clone();
+                if let Some(app) = this.app.upgrade() {
+                    app.update(cx, |app, cx| {
+                        app.open_email_link_from(url.clone(), html.as_deref(), cx);
+                        // A link to another message opens it in the reader,
+                        // beneath: the file gives way to it.
+                        if app
+                            .pending_link
+                            .as_deref()
+                            .is_some_and(|l| l.starts_with("open:"))
+                        {
+                            app.mobile.mail_file = None;
+                            cx.notify();
+                        }
+                    });
+                }
             }
             HtmlLink::Opened(url) => {
                 let url = if this.clean_links(cx) {
@@ -60,10 +89,17 @@ impl MessageWindow {
                     // A link with a known trick (a lookalike name, plain
                     // http…) gets the main window's warning, as the
                     // reader's does, unless its site is trusted there.
-                    if !super::links::link_dangers(&parsed).is_empty()
+                    // So does one whose text names another site.
+                    let html = this.mail.html.clone();
+                    let says = html
+                        .as_deref()
+                        .is_some_and(|html| super::links::shown_elsewhere(html, &parsed).is_some());
+                    if (says || !super::links::link_dangers(&parsed).is_empty())
                         && let Some(app) = this.app.upgrade()
                     {
-                        app.update(cx, |app, cx| app.open_email_link(url, cx));
+                        app.update(cx, |app, cx| {
+                            app.open_email_link_from(url, html.as_deref(), cx)
+                        });
                         let _ = this.main.update(cx, |_, w, _| w.activate_window());
                     } else {
                         cx.open_url(parsed.as_str());
@@ -92,6 +128,7 @@ impl MessageWindow {
             hovered: None,
             shown_html: None,
             shown_text: None,
+            embedded,
             _links: links,
             _reveals: reveals,
         }
@@ -102,6 +139,23 @@ impl MessageWindow {
         self.app
             .upgrade()
             .is_none_or(|app| app.read(cx).clean_links)
+    }
+
+    /// The message shown.
+    pub(super) fn mail(&self) -> &Mail {
+        &self.mail
+    }
+
+    /// Whether its remote images are blocked.
+    pub(super) fn remote_blocked(&self) -> bool {
+        self.options.block_remote
+    }
+
+    /// Loads its remote images, or blocks them again.
+    pub(super) fn toggle_remote(&mut self, cx: &mut Context<Self>) {
+        self.options.block_remote = !self.options.block_remote;
+        self.html.update(cx, |v, cx| v.clear(cx));
+        cx.notify();
     }
 
     fn reply(&self, mode: u8, cx: &mut Context<Self>) {
@@ -146,6 +200,10 @@ impl Render for MessageWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.colors;
         if super::applock::covered(cx) {
+            // Inside the main window, its own lock covers it.
+            if self.embedded {
+                return div().into_any_element();
+            }
             return super::applock::cover(c, window);
         }
         let m = &self.mail;
@@ -156,7 +214,9 @@ impl Render for MessageWindow {
             .map(|app| app.read(cx).hidden_codes(m))
             .unwrap_or_default();
         let subject = crate::manage::local_ai::otp::mask(&m.subject, &codes).into_owned();
-        super::window::set_title(window, &subject);
+        if !self.embedded {
+            super::window::set_title(window, &subject);
+        }
         // A mailbox kept to its aliases shows the alias used in its place.
         let mask = self.app.upgrade().and_then(|app| app.read(cx).mask_for(m));
         let (sender, from) = match &mask {
@@ -318,6 +378,113 @@ impl Render for MessageWindow {
                 .child(icon_el("paperclip", 14., c.muted))
                 .child(format!("{}  ·  {}", a.name, human_size(a.size as u64)))
         });
+        let content = panes::scroll_frame(
+            div()
+                .id("message-window-content")
+                .track_scroll(&self.scroll)
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_y_scroll()
+                .when(self.embedded, |d| d.px_4().pt_4())
+                .when(!self.embedded, |d| d.px_8().pt_6())
+                .pb_10()
+                .child(
+                    div()
+                        .mb_5()
+                        .text_size(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(subject.clone()),
+                )
+                .child(
+                    div()
+                        .mb_6()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(sender_picture(
+                            &m.initials(),
+                            self.app
+                                .upgrade()
+                                .and_then(|app| app.read(cx).brand_marks.get(&m.id).cloned())
+                                .as_ref(),
+                            40.,
+                            0,
+                            c,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_x_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_size(px(13.))
+                                                .child(sender),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .max_w_full()
+                                                .truncate()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(c.muted))
+                                                .child(format!("<{from}>")),
+                                        ),
+                                )
+                                .child(div().text_size(px(11.)).text_color(rgb(c.muted)).child(
+                                    if cc.is_empty() {
+                                        t!("message-window-to", to = to.join(", "))
+                                    } else {
+                                        t!(
+                                            "message-window-to-cc",
+                                            to = to.join(", "),
+                                            cc = cc.join(", ")
+                                        )
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(c.muted))
+                                .child(date_full(m.date)),
+                        ),
+                )
+                .child(body)
+                .children(attachments),
+            &self.scroll,
+        )
+        .children(
+            self.hovered
+                .as_deref()
+                .map(|url| super::links::link_status_pill(url, c)),
+        );
+        // On a phone, the phone's bars are around it (src/display-mobile/files.rs).
+        if self.embedded {
+            return div()
+                .id("message-file")
+                .debug_selector(|| "message-file".into())
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(c.surface))
+                .text_color(rgb(c.text))
+                .font_family(theme::ui_font())
+                .text_size(px(14.))
+                .child(content)
+                .into_any_element();
+        }
         let toolbar = super::window::detached_bar("message-titlebar", c)
             .child(icon_el("mail", 15., c.muted))
             .child(
@@ -381,11 +548,7 @@ impl Render for MessageWindow {
                     },
                     if blocked { "image-off" } else { "image" },
                     cx,
-                    |t, _, cx| {
-                        t.options.block_remote = !t.options.block_remote;
-                        t.html.update(cx, |v, cx| v.clear(cx));
-                        cx.notify();
-                    },
+                    |t, _, cx| t.toggle_remote(cx),
                 ))
             });
         let toolbar =
@@ -395,6 +558,7 @@ impl Render for MessageWindow {
             .key_context("Detached")
             .track_focus(&self.focus)
             .map(|d| super::window::window_frame(d, c, window))
+            .map(|d| super::window::detached_insets(d, window))
             .size_full()
             .flex()
             .flex_col()
@@ -405,110 +569,29 @@ impl Render for MessageWindow {
             .on_action(cx.listener(|_, _: &CloseWindow, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &Close, w, _| w.remove_window()))
             .child(toolbar)
-            .child(
-                panes::scroll_frame(
-                    div()
-                        .id("message-window-content")
-                        .track_scroll(&self.scroll)
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px_8()
-                        .pt_6()
-                        .pb_10()
-                        .child(
-                            div()
-                                .mb_5()
-                                .text_size(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(subject.clone()),
-                        )
-                        .child(
-                            div()
-                                .mb_6()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(sender_picture(
-                                    &m.initials(),
-                                    self.app
-                                        .upgrade()
-                                        .and_then(|app| {
-                                            app.read(cx).brand_marks.get(&m.id).cloned()
-                                        })
-                                        .as_ref(),
-                                    40.,
-                                    0,
-                                    c,
-                                ))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .gap_x_2()
-                                                .items_center()
-                                                .child(
-                                                    div()
-                                                        .min_w_0()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_size(px(13.))
-                                                        .child(sender),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .min_w_0()
-                                                        .max_w_full()
-                                                        .truncate()
-                                                        .text_size(px(11.))
-                                                        .text_color(rgb(c.muted))
-                                                        .child(format!("<{from}>")),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .text_color(rgb(c.muted))
-                                                .child(if cc.is_empty() {
-                                                    t!("message-window-to", to = to.join(", "))
-                                                } else {
-                                                    t!(
-                                                        "message-window-to-cc",
-                                                        to = to.join(", "),
-                                                        cc = cc.join(", ")
-                                                    )
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(c.muted))
-                                        .child(date_full(m.date)),
-                                ),
-                        )
-                        .child(body)
-                        .children(attachments),
-                    &self.scroll,
-                )
-                .children(
-                    self.hovered
-                        .as_deref()
-                        .map(|url| super::links::link_status_pill(url, c)),
-                ),
-            )
+            .child(content)
+            .children(super::announce::live_regions(window, cx))
             .into_any_element()
     }
 }
 
+/// A message window opened in a scene of its own (an iPad's), though the
+/// mail window shows the phone presentation, which shows messages inside
+/// itself (`MailApp::show_mail_window_in`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct SceneWindow {
+    /// The scene the system restored, which the window opens for.
+    pub(super) token: Option<u64>,
+}
+
 impl MailApp {
+    /// Whether a message or a message being written may open in a window
+    /// of its own: on a computer, and on an iPad (each window a scene),
+    /// not on a phone.
+    pub(super) fn has_windows(&self) -> bool {
+        !self.mobile.on || crate::display::scenes::supported()
+    }
+
     /// Opens a message in a window of its own, reading its body first if
     /// the list has only its headers.
     pub(super) fn open_message_window(
@@ -518,10 +601,13 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         // A phone shows one screen: the message opens in the reader.
-        if self.mobile.on {
+        if !self.has_windows() {
             self.handle(Action::Select(id), w, cx);
             return;
         }
+        // An iPad's mail window shows messages inside itself, as a phone's:
+        // a window of its own is a scene.
+        let scene = self.mobile.on.then(SceneWindow::default);
         let Some(mail) = self
             .messages
             .iter()
@@ -532,7 +618,7 @@ impl MailApp {
         };
         self.learn_contacts(&mail, cx);
         if mail.body.is_some() {
-            self.show_mail_window(mail, w, cx);
+            self.show_mail_window_in(mail, scene, w, cx);
             return;
         }
         // Read (and decrypted, if it must be) in the background: not on
@@ -561,7 +647,133 @@ impl MailApp {
                         .unwrap_or(mail)
                 })
                 .await;
-            let _ = this.update_in(cx, |this, w, cx| this.show_mail_window(mail, w, cx));
+            let _ = this.update_in(cx, |this, w, cx| {
+                this.show_mail_window_in(mail, scene, w, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the windows of scenes the system restored (an iPad's, after
+    /// Picacho was ended): each showed a message, which opens in a window
+    /// for its scene again, or a draft, which opens in a composer of its
+    /// own; or the scene goes (the message or draft is gone).
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub(super) fn open_restored_scenes(
+        &mut self,
+        requests: Vec<crate::display::scenes::Request>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::display::scenes::{self, SceneLink};
+        for request in requests {
+            let token = request.token;
+            let link =
+                SceneLink::parse(&request.link).filter(|_| !self.onboarding && self.has_windows());
+            match link {
+                Some(SceneLink::Message { account, id })
+                    if self.accounts.iter().any(|a| a.id == account) =>
+                {
+                    self.open_restored_message(account, id, token, w, cx)
+                }
+                Some(SceneLink::Draft { account, id }) => {
+                    self.open_restored_draft(account, id, token, w, cx)
+                }
+                _ => scenes::failed(token),
+            }
+        }
+    }
+
+    /// Opens message `id` of `account` for restored scene `token`, read
+    /// (and decrypted) off the window's thread, as when it was opened.
+    fn open_restored_message(
+        &mut self,
+        account: String,
+        id: String,
+        token: u64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.backend.clone();
+        cx.spawn_in(w, async move |this, cx| {
+            let mail = cx
+                .background_executor()
+                .spawn(async move {
+                    let mail = backend
+                        .store
+                        .message(&id)
+                        .ok()
+                        .flatten()
+                        .filter(|m| m.account == account && !m.pending)?;
+                    backend.with_readable(vec![mail]).into_iter().next()
+                })
+                .await;
+            let shown = this.update_in(cx, |this, w, cx| match mail {
+                Some(mail) => {
+                    let scene = SceneWindow { token: Some(token) };
+                    this.show_mail_window_in(mail, Some(scene), w, cx)
+                }
+                None => false,
+            });
+            if !shown.unwrap_or(false) {
+                crate::display::scenes::failed(token);
+            }
+        })
+        .detach();
+    }
+
+    /// Opens draft `id` in a composer of its own for restored scene
+    /// `token`, read off the window's thread: one of an account here (the
+    /// one it was saved from then, `_account`, or another since), not one
+    /// being sent, nor one open already.
+    fn open_restored_draft(
+        &mut self,
+        _account: String,
+        id: String,
+        token: u64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.backend.clone();
+        cx.spawn_in(w, async move |this, cx| {
+            let draft = cx
+                .background_executor()
+                .spawn(async move {
+                    // With what was saved just before.
+                    super::composer::wait_for_draft_writes(None);
+                    backend.store.draft(&id).ok().flatten()
+                })
+                .await;
+            let shown = this.update_in(cx, |this, w, cx| {
+                let Some(draft) = draft.filter(|d| this.accounts.iter().any(|a| a.id == d.account))
+                else {
+                    return false;
+                };
+                let busy = this.scheduled_sending.contains(&draft.id)
+                    || this.backend.sending_scheduled(&draft.id)
+                    || this
+                        .composers
+                        .iter()
+                        .any(|c| c.read(cx).draft.id == draft.id);
+                if busy {
+                    return false;
+                }
+                let Some(composer) = this.open_composer(draft, Placement::Window, None, w, cx)
+                else {
+                    return false;
+                };
+                // Remembered for this scene (`open_composer` remembered it
+                // for none).
+                let window = composer.read(cx).window;
+                if let Some(window) = window {
+                    let link = crate::display::scenes::link_of(window.window_id());
+                    crate::display::scenes::remember(window.window_id(), Some(token), link);
+                }
+                window.is_some()
+            });
+            if !shown.unwrap_or(false) {
+                crate::display::scenes::failed(token);
+            }
         })
         .detach();
     }
@@ -612,6 +824,21 @@ impl MailApp {
     }
 
     pub(super) fn show_mail_window(&mut self, mail: Mail, w: &mut Window, cx: &mut Context<Self>) {
+        self.show_mail_window_in(mail, None, w, cx);
+    }
+
+    /// Shows `mail` as `show_mail_window` does, or, for a `scene`, in a
+    /// window of its own though the mail window shows the phone
+    /// presentation (an iPad's scenes), which the system may restore.
+    /// Returns whether it is shown, or (a window) opens once this update is
+    /// over.
+    pub(super) fn show_mail_window_in(
+        &mut self,
+        mail: Mail,
+        scene: Option<SceneWindow>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let id = mail.id.clone();
         let options = self.reading_options(&mail);
         let (app, main, colors, dark) = (
@@ -625,55 +852,126 @@ impl MailApp {
         let needs_body = mail.body.is_none() && mail.html.is_none() || mail.lacks_inline_parts();
         let account = self.account_of(&mail);
         let unread = mail.unread;
-        let made: Rc<std::cell::RefCell<Option<Entity<MessageWindow>>>> = Rc::default();
-        let out = made.clone();
-        let bounds = Bounds::centered(None, size(px(880.), px(780.)), cx);
-        let opened = cx.open_window(
-            window::detached_options(
-                SharedString::from(self.hide_codes(&mail, &mail.subject).into_owned()),
-                bounds,
-            ),
+        // A phone has one window: the message covers the screen in it,
+        // over whatever was shown, until closed (src/display-mobile/files.rs).
+        if self.mobile.on && scene.is_none() {
+            let view = cx.new(|cx| {
+                MessageWindow::new(
+                    mail.clone(),
+                    app,
+                    main,
+                    colors,
+                    options,
+                    dark,
+                    own,
+                    true,
+                    cx,
+                )
+            });
+            self.mobile.mail_file = Some(view.clone());
+            self.menu = None;
+            cx.notify();
+            if unread {
+                self.apply(vec![id], Change::Read(true), cx);
+            }
+            if let Some(a) = account
+                && needs_body
             {
+                self.fill_mail_window(view, a, mail, cx);
+            }
+            return true;
+        }
+        // What would show it again, should the system restore its scene: a
+        // message kept here (not an email file opened).
+        let link = scene
+            .filter(|_| account.is_some() && !id.is_empty())
+            .map(|_| {
+                crate::display::scenes::SceneLink::Message {
+                    account: mail.account.clone(),
+                    id: id.clone(),
+                }
+                .to_link()
+            });
+        let bounds = Bounds::centered(None, size(px(880.), px(780.)), cx);
+        // Locked (a scene restored behind the lock), no subject shows in
+        // the system's window lists until unlocked.
+        let title = if super::applock::covered(cx) {
+            SharedString::from("Picacho")
+        } else {
+            SharedString::from(self.hide_codes(&mail, &mail.subject).into_owned())
+        };
+        // Once this update is over: the window draws as it opens, and draws
+        // from this view (the codes to hide, the aliases to mask).
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let made: Rc<std::cell::RefCell<Option<Entity<MessageWindow>>>> = Rc::default();
+            let out = made.clone();
+            let opened = cx.open_window(window::detached_options(title, bounds), {
                 let mail = mail.clone();
                 move |window, cx| {
                     let view = cx.new(|cx| {
-                        MessageWindow::new(mail, app, main, colors, options, dark, own, cx)
+                        MessageWindow::new(mail, app, main, colors, options, dark, own, false, cx)
                     });
                     {
                         let focus = view.read(cx).focus.clone();
                         focus.focus(window, cx);
                     }
+                    window::detached_opened(window);
                     *out.borrow_mut() = Some(view.clone());
                     cx.new(|cx| Root::new(view, window, cx))
                 }
+            });
+            let handle = match opened {
+                Ok(handle) => AnyWindowHandle::from(handle),
+                Err(e) => {
+                    if let Some(token) = scene.and_then(|s| s.token) {
+                        crate::display::scenes::failed(token);
+                    }
+                    let _ = this.update(cx, |this, cx| this.notice(format!("{e:#}"), true, cx));
+                    return;
+                }
+            };
+            if let Some(scene) = scene {
+                crate::display::scenes::remember(handle.window_id(), scene.token, link);
+            }
+            let view = made.borrow_mut().take();
+            let _ = this.update(cx, |this, cx| {
+                if unread {
+                    this.apply(vec![id], Change::Read(true), cx);
+                }
+                if let (Some(view), Some(a)) = (view, account)
+                    && needs_body
+                {
+                    this.fill_mail_window(view, a, mail, cx);
+                }
+            });
+        });
+        true
+    }
+
+    /// Reads `mail`'s body (and inline images) into the message window
+    /// `view`, which says it's loading meanwhile.
+    fn fill_mail_window(
+        &mut self,
+        view: Entity<MessageWindow>,
+        a: Account,
+        mail: Mail,
+        cx: &mut Context<Self>,
+    ) {
+        let view = view.downgrade();
+        self.task(
+            cx,
+            move |b| b.read(&a, &mail),
+            move |_, result, cx| {
+                let _ = view.update(cx, |v, cx| {
+                    if let Ok(full) = result {
+                        v.mail = full;
+                    }
+                    v.loading = false;
+                    cx.notify();
+                });
             },
         );
-        if let Err(e) = opened {
-            self.notice(format!("{e:#}"), true, cx);
-            return;
-        }
-        if unread {
-            self.apply(vec![id], Change::Read(true), cx);
-        }
-        let (Some(view), Some(a)) = (made.borrow_mut().take(), account) else {
-            return;
-        };
-        if needs_body {
-            let view = view.downgrade();
-            self.task(
-                cx,
-                move |b| b.read(&a, &mail),
-                move |_, result, cx| {
-                    let _ = view.update(cx, |v, cx| {
-                        if let Ok(full) = result {
-                            v.mail = full;
-                        }
-                        v.loading = false;
-                        cx.notify();
-                    });
-                },
-            );
-        }
     }
 }
 
@@ -693,13 +991,21 @@ fn read_email_file(path: &std::path::Path) -> anyhow::Result<Mail> {
     let named_msg = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("msg"));
+    // Only a regular file: opening a FIFO or a device named .eml would wait
+    // (or read) forever. Checked again on the file opened.
+    anyhow::ensure!(
+        std::fs::metadata(path)?.is_file(),
+        t!("message-window-not-an-email-file")
+    );
     let file = std::fs::File::open(path)?;
     let limit = if named_msg {
         MAX_MSG_FILE
     } else {
         MAX_EMAIL_FILE
     };
-    let size = file.metadata()?.len();
+    let meta = file.metadata()?;
+    anyhow::ensure!(meta.is_file(), t!("message-window-not-an-email-file"));
+    let size = meta.len();
     anyhow::ensure!(size <= limit, t!("message-window-the-file-is-too-large"));
     let mut raw = Vec::with_capacity(size as usize);
     file.take(limit + 1).read_to_end(&mut raw)?;
@@ -727,6 +1033,38 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
+    /// iOS takes what the other systems take: `mailto:` links, as a mail
+    /// app that may be the default, and .eml and .msg files, copied no
+    /// larger than they open here.
+    #[test]
+    fn ios_takes_mail_links_and_email_files() {
+        const PROJECT: &str = include_str!("../../packaging/ios/project.yml");
+        const ENTITLEMENTS: &str = include_str!("../../packaging/ios/Picacho.entitlements");
+        const MAIN: &str = include_str!("../../packaging/ios/main.m");
+        const DOCUMENTS: &str = include_str!("../../packaging/ios/Documents.swift");
+        assert!(PROJECT.contains("CFBundleURLSchemes: [mailto]"));
+        assert!(PROJECT.contains("com.apple.developer.mail-client: true"));
+        assert!(ENTITLEMENTS.contains("<key>com.apple.developer.mail-client</key>\n    <true/>"));
+        for kind in [
+            "public.email-message",
+            "com.apple.mail.email",
+            "com.microsoft.outlook.msg",
+        ] {
+            assert!(PROJECT.contains(&format!("- {kind}\n")), "{kind}");
+        }
+        assert!(PROJECT.contains("UTTypeIdentifier: com.microsoft.outlook.msg"));
+        assert!(PROJECT.contains("public.filename-extension: [msg]"));
+        for source in ["- Documents.swift", "- DefaultMailApp.swift"] {
+            assert!(PROJECT.contains(source), "{source}");
+        }
+        for call in ["picacho_ios_open_document", "picacho_ios_open_url"] {
+            assert!(MAIN.contains(call), "{call}");
+        }
+        let mib = |n: u64| format!("Int64 = {} * 1024 * 1024", n / (1024 * 1024));
+        assert!(DOCUMENTS.contains(&format!("mostEml: {}", mib(MAX_EMAIL_FILE))));
+        assert!(DOCUMENTS.contains(&format!("mostMsg: {}", mib(MAX_MSG_FILE))));
+    }
+
     /// An email file larger than may be opened is refused by its size,
     /// before it is read (sparse files here, so nothing is written); one
     /// within it opens.
@@ -750,6 +1088,13 @@ mod tests {
             b"From: ana@example.com\r\nSubject: Hello\r\n\r\nHi\r\n",
         )?;
         assert_eq!(read_email_file(&small)?.subject, "Hello");
+        // A folder named like an email file isn't one.
+        let folder = dir.join("folder.eml");
+        std::fs::create_dir_all(&folder)?;
+        assert_eq!(
+            read_email_file(&folder).unwrap_err().to_string(),
+            t!("message-window-not-an-email-file")
+        );
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

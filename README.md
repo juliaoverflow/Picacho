@@ -46,6 +46,23 @@ flatpak install --from https://linux.repo.pinal.tech/tech.pinal.picacho.stable.f
 For betas, use `tech.pinal.picacho.beta.flatpakref`. To add the repository
 alone: `flatpak remote-add picacho https://linux.repo.pinal.tech/picacho.flatpakrepo`.
 
+Without Flatpak, each [GitHub release](https://github.com/pinaltech/Picacho/releases)
+has a `.deb` (Debian, Ubuntu and their relatives), an `.rpm` (Fedora,
+openSUSE, RHEL and theirs) and an AppImage (any of them, nothing installed),
+for x86_64 and aarch64, on systems from 2022 or later (glibc 2.35):
+
+```sh
+sudo apt install ./picacho-0.2.0-x86_64.deb    # or
+sudo dnf install ./picacho-0.2.0-x86_64.rpm    # or
+chmod +x picacho-0.2.0-x86_64.AppImage && ./picacho-0.2.0-x86_64.AppImage
+```
+
+The `.deb` and `.rpm` also install the KDE Plasma widgets, GNOME's search
+provider and the polkit action for unlocking with your computer's sign-in
+(the AppImage installs the widgets for you when it starts, but can't install
+the other two); AppImageUpdate and AppImageLauncher update the AppImage
+from the releases.
+
 Picacho is a fast, native email client written in Rust with GPUI. It runs without Electron or a webview, and it works with the mail you already have. Gray surfaces, a three-pane layout, rounded controls, and light and dark palettes with a choice of theme colors keep the focus on your mail.
 
 ## Build
@@ -58,12 +75,20 @@ Create an optimized, locally signed macOS application bundle:
 sh scripts/bundle.sh
 ```
 
-The script loads sign-in registrations such as `PICACHO_GOOGLE_CLIENT_ID` from a `.env` file in the project root, if there is one, and compiles them into the app. It uses the locked dependencies and creates `dist/Picacho.app`; on Linux it builds `dist/picacho` instead, with no bundle or signing. On first launch, the Linux build adds a `tech.pinal.picacho` desktop entry and its icon under `~/.local/share` so the dock, app grid and window switcher show the Picacho icon. It updates them whenever a different build runs, and skips them if a system package already installs that entry. The macOS bundle is an ad-hoc signed development build, not an Apple-notarized distribution. To regenerate the icon from `assets/brand/picacho.svg`:
+On Linux, instant notifications for JMAP accounts (Settings → General) come through the desktop's UnifiedPush distributor over D-Bus: KDE Plasma's (System Settings → Push Notifications) or another one installed. Nothing needs installing for Picacho itself: with Keep running in the background on, it writes the session bus's service file that starts its background process for a push under `~/.local/share/dbus-1/services` (the Flatpak exports one). See `docs/PUSH.md`.
+
+On Linux, the app lock's fingerprint unlock talks to fprintd over the system bus and needs no setup beyond enrolling a finger in the system's settings. Its fallback, the desktop's authentication dialog, needs Picacho's polkit action installed (packages do this; for a build from source, as root): `install -Dm644 packaging/linux/tech.pinal.picacho.policy /usr/share/polkit-1/actions/tech.pinal.picacho.policy`. Without it, that option isn't offered.
+
+The script loads sign-in registrations such as `PICACHO_GOOGLE_CLIENT_ID` from a `.env` file in the project root, if there is one, and compiles them into the app. Every key is described in `.env.example`; the app settings among them can also be set or changed in the app, under Settings → Developer → Config, where the compiled-in value is the default. It uses the locked dependencies and creates `dist/Picacho.app`; on Linux it builds `dist/picacho` instead, with no bundle or signing. On first launch, the Linux build adds a `tech.pinal.picacho` desktop entry and its icon under `~/.local/share` so the dock, app grid and window switcher show the Picacho icon. It updates them whenever a different build runs, and skips them if a system package already installs that entry. The macOS bundle is an ad-hoc signed development build, not an Apple-notarized distribution. To regenerate the icon from `assets/brand/picacho.svg`:
 
 ```sh
 swift scripts/icon.swift /tmp/Picacho.iconset
 iconutil -c icns /tmp/Picacho.iconset -o assets/AppIcon.icns
 ```
+
+### Linux packages
+
+`scripts/package-linux.sh` builds the `.deb`, `.rpm` and AppImage the releases have (or those named: `deb`, `rpm`, `appimage`) into `dist/linux/`, as `picacho-<version>-<arch>.<ext>`, for this computer's architecture, with `.env`'s build-time settings compiled in as `bundle.sh` does (or `PICACHO_BINARY=<path>` to package a binary already built). The `.deb` and `.rpm` install `/usr/bin/picacho` with its translated desktop entry, icons and AppStream metainfo, the KDE Plasma widgets in `/usr/share/plasma/plasmoids`, KRunner's plugin and GNOME's search provider, and the polkit action; Picacho then leaves its own copies of the widgets, the plugin and the desktop entry in `~/.local/share` to the package (and removes those it wrote earlier). The AppImage (`scripts/release/appdir.py`) carries the libraries Picacho needs but the C library and graphics stack, among them WebKitGTK with its helper processes and modules for Proton's verification window; it installs the widgets and KRunner's plugin for the user when it starts, and its desktop entry, login item and background process start the `.AppImage` file itself. Build on the oldest system the packages are for (the releases use Ubuntu 22.04), with Picacho's build dependencies (see [Architecture](docs/ARCHITECTURE.md)), `dpkg-dev` (without it, `ar` and `tar` make the `.deb`, depending on Ubuntu 22.04's packages), `rpm` (rpmbuild), and for the AppImage `patchelf`, `glib-networking`, GStreamer's base and good plugins and `zsync`; appimagetool and the AppImage runtime are downloaded once, pinned by their SHA-256. `PICACHO_PRERELEASE=beta.N` versions the packages before Cargo.toml's version (as the beta's are), and `PICACHO_APPIMAGE_UPDATE` embeds the AppImage's update information; the script's header lists every setting. It checks the desktop entry and metainfo where `desktop-file-validate` and `appstreamcli` are installed, that the `.rpm` requires the libraries Picacho links, and that the AppImage starts. The release workflow then installs the `.deb` on Ubuntu, and the `.rpm` and the AppImage on Fedora, before publishing them.
 
 ### Windows
 
@@ -73,7 +98,7 @@ On Windows, with Rust's MSVC toolchain, Visual Studio's C++ build tools and a Wi
 powershell -ExecutionPolicy Bypass -File scripts\bundle-windows.ps1
 ```
 
-This builds `dist\Picacho-<version>-x64.msi`, which installs for the current user without administrator rights (in `%LOCALAPPDATA%\Programs\Picacho`, with a Start menu shortcut). It reads `.env` like `bundle.sh`. The MSI and `picacho.exe` aren't signed unless `PICACHO_SIGNTOOL_CERT` (a `.pfx`) and `PICACHO_SIGNTOOL_PASSWORD` are set, so SmartScreen warns about them until they are. Proton's human verification needs the Microsoft Edge WebView2 runtime, which Windows 11 includes; Windows Hello needs Windows 10 1903 or later. Picacho starts without either and says so when it needs one, and on older Windows versions it offers security keys and phone passkeys itself.
+This builds `dist\Picacho-<version>-x64.msi` (`-Arch arm64` builds `dist\Picacho-<version>-arm64.msi` for Windows on Arm, cross-compiled with rustup's `aarch64-pc-windows-msvc` target and Visual Studio's ARM64 C++ build tools), which installs for the current user without administrator rights (in `%LOCALAPPDATA%\Programs\Picacho`, with a Start menu shortcut). The MSI includes the Windows 11 widgets (`packaging/windows/widgets`, built with the .NET SDK and packaged with the Windows SDK's `makepri` and `makeappx`): their provider goes in `Widgets` beside `picacho.exe`, and the installer registers their sparse MSIX package for the user, which gives the provider the package identity the Widgets Board needs (on Windows 10, which has no Widgets Board, nothing is registered; `%TEMP%\Picacho\widgets-registration.log` says what happened). `-NoWidgets` leaves them out; `scripts\bundle-windows-widgets.ps1 -Register` builds and registers the widgets alone, for trying them out. It reads `.env` like `bundle.sh`, including how to sign `picacho.exe` and the MSI: with Azure Artifact Signing (`PICACHO_ARTIFACT_SIGNING_ENDPOINT`, `_ACCOUNT` and `_PROFILE`, signed in with `az login`; needs the .NET 10 runtime), a certificate in Windows' store such as a hardware token or cloud HSM (`PICACHO_SIGNTOOL_SHA1`), or a `.pfx` (`PICACHO_SIGNTOOL_CERT` and `PICACHO_SIGNTOOL_PASSWORD`); `scripts\windows\Signing.psm1` lists every setting. Each signature is then checked: valid, timestamped and, with `PICACHO_SIGN_SUBJECT`, by that signer. Without any of them the build is unsigned and SmartScreen warns about it; `PICACHO_REQUIRE_SIGNING=1` makes that an error. A signed build signs the widgets' `PicachoWidgets.exe` and their package too (whose publisher is the signing certificate's subject); an unsigned one's package carries the publisher OID that lets Windows 11 install it unsigned. `-Stage build` only compiles (`picacho.exe` and the widgets), and `-Stage package -ExeDir <folder> -WidgetsDir <folder>` signs and packages a build made before, as the release workflow does in separate jobs so that no build script (crates' or NuGet packages') runs where the signing credentials are. Releases and the beta are signed this way in CI (see the top of `.github/workflows/release.yml` for its settings); pull requests and the dev branch build an unsigned MSI. `pwsh scripts/windows/Signing.Tests.ps1` tests the signing settings and checks, `pwsh scripts/windows/Widgets.Tests.ps1` the widgets' package manifest and installer fragment, and `dotnet run --project packaging/windows/widgets.Tests` the widgets' cards, on any system. Proton's human verification needs the Microsoft Edge WebView2 runtime, which Windows 11 includes; Windows Hello needs Windows 10 1903 or later. Picacho starts without either and says so when it needs one, and on older Windows versions it offers security keys and phone passkeys itself.
 
 From Linux, `sh scripts/bundle-windows.sh` cross-builds a debug `picacho.exe` (the `x86_64-pc-windows-gnu` target, with MinGW-w64 and lld) and, with `PICACHO_WIX` set to WiX run under Wine's .NET (see the script), an MSI for trying it under Wine. Debug builds compile GPUI's shaders when they start, from this computer's Cargo registry, so they run only where they were built. Release builds have to be made on Windows.
 
@@ -85,6 +110,8 @@ Apple Development or Developer ID Application certificate across builds:
 ```sh
 PICACHO_CODESIGN_IDENTITY='Apple Development: Your Name (TEAMID)' sh scripts/bundle.sh
 ```
+
+A team's identity also builds Picacho's macOS extensions (`packaging/macos/project.yml`, with Xcode and XcodeGen, `brew install xcodegen`), which need an App Group (`<TEAM ID>.tech.pinal.picacho`) that macOS grants only to apps signed by a team: the Notification Center and Desktop widgets (`PicachoWidgets.appex`) and the Share menu's Picacho (`PicachoShare.appex`, `packaging/macos/ShareExtension`), which copies what's shared into the group's container and opens Picacho with `picacho://share/<id>` to start a message with it (`src/manage/shares.rs`). macOS finds the Share extension once Picacho has been opened from where it is (or after `pluginkit -a dist/Picacho.app/Contents/PlugIns/PicachoShare.appex`); turn it on in System Settings → General → Login Items & Extensions → Sharing. Without a team's identity the bundle has neither. `sh scripts/check-macos-shares.sh` type-checks the Rust side of the shares for macOS from any system.
 
 Picacho caches credentials and denied Keychain reads in memory for the session;
 background checks do not repeatedly reopen a denied entry. Allow access in
@@ -156,8 +183,9 @@ bundle identifier or device. On first install, trust the developer in
 Settings > General > VPN & Device Management. With a free Apple account the
 app runs for 7 days before it must be installed again.
 
-Credentials are kept in the app's own Keychain. As on Android, the iOS app
-has:
+Credentials are kept in the Keychain, in an access group the app shares
+with its Notification Service Extension, readable after the device's first
+unlock. As on Android, the iOS app has:
 
 - System notifications for new mail, with **Mark as Read**, **Archive**,
   **Delete** and **Reply** (`Notifications.swift`).
@@ -167,6 +195,15 @@ has:
   checks each inbox once, sends scheduled mail and brings back snoozed
   mail (`BackgroundRefresh.swift`). iOS decides how often, by how you use
   Picacho; it needs Background App Refresh on for Picacho in Settings.
+- Instant notifications (Settings → General, on by default) for JMAP
+  accounts and Microsoft 365 and Outlook accounts read through Microsoft
+  Graph: Picacho's push relay (`relay/`) passes each
+  push on through APNs, and a Notification Service Extension
+  (`NotificationService/`) checks the account and announces what arrived,
+  with the store the app keeps in its App Group container
+  (`docs/PUSH.md`). Builds signed without push use
+  `PICACHO_IOS_PUSH=0`, and without Apple's notification filtering
+  entitlement `PICACHO_IOS_PUSH_FILTERING=0`.
 - Proton: second factors with a security key held to the top of the iPhone
   (NFC, through Core NFC; iPads have no NFC), or a passkey on another phone
   or tablet by QR code and Bluetooth. Apple's own passkey APIs only sign
@@ -175,14 +212,21 @@ has:
   WKWebView sheet (`Verify.swift`).
 - A Share extension (`ShareExtension/`): text, links, pictures and files
   shared from other apps start a new message.
+- Windows on iPad (multitasking, Stage Manager): messages and messages
+  being written open in windows of their own, each a scene, beside the mail
+  window, and come back when Picacho starts again (`main.m`,
+  `src/ios/scenes.rs`, gpui-mobile's patch 0005).
 - App icons at every iPhone and iPad size
   (`swift scripts/icon.swift packaging/ios/Assets.xcassets/AppIcon.appiconset ios`
   draws them).
 
 Reading security keys needs the NFC Tag Reading capability
 (`com.apple.developer.nfc.readersession.formats` in `project.yml`), and the
-widgets and Share extension an App Group. If your team can't sign for one,
-remove it from `project.yml`; only that feature goes.
+widgets, the Share extension and the Notification Service Extension an App
+Group. If your team can't sign for one, remove it from `project.yml`; only
+that feature goes. Instant notifications need a push relay holding the APNs
+key of the team that signs the app: a build signed by your own team needs
+your own relay (`relay/README.md`).
 
 ### Built-in sign-in
 
@@ -253,7 +297,10 @@ Beyond reading, writing and organizing mail, Picacho has:
     in the Autocrypt headers their mail apps send. A key you imported never
     gets replaced, and an Autocrypt header (which anyone can forge) never
     replaces a key found on the domain or a keyserver. Your signed mail
-    carries your key the same way.
+    carries your key the same way. The composer suggests encrypting when
+    everyone you write to prefers it (Autocrypt), and warns when someone
+    may not be able to read it; **Reset Autocrypt** forgets what a
+    person's Autocrypt headers said.
   - Your own keys are kept in the system keychain; other people's keys
     are kept in Picacho's database.
   - *S/MIME:* import your certificate (`.p12`/`.pfx`). Others'
@@ -275,8 +322,10 @@ Beyond reading, writing and organizing mail, Picacho has:
     certificate, so other devices with it can open them.
   - Pinal Mail's zero-access encryption works without any of this.
 - **App lock and an encrypted database** (Settings → Privacy).
-  - *App lock:* Picacho asks for a passcode, or Touch ID, Face ID or the
-    phone's fingerprint or face unlock, when it opens and when you come back
+  - *App lock:* Picacho asks for a passcode, or Touch ID, Face ID, the
+    phone's fingerprint or face unlock, Windows Hello, or on Linux a
+    fingerprint (fprintd) or the desktop's own sign-in dialog (polkit),
+    when it opens and when you come back
     to it after a while (immediately, or after 1, 5, 15 or 60 minutes away).
     **Lock Picacho** in the Picacho menu (⌥⌘L, Ctrl+Alt+L) locks it at
     once. Its other windows are covered meanwhile, and on phones so is the
@@ -285,7 +334,8 @@ Beyond reading, writing and organizing mail, Picacho has:
     keeps who and what out of notifications and widgets. Tries slow down
     after five wrong passcodes.
   - *System search:* **Show mail in Spotlight** (macOS, iOS), **Show mail
-    in Windows Search** (Windows) or **Show mail in desktop search** (GNOME
+    in Windows Search** (Windows), **Show mail in phone search** (Android 12
+    and later, through AppSearch) or **Show mail in desktop search** (GNOME
     and KDE Plasma on Linux) lets the system's search find your messages by
     subject, people and text, and opens them in Picacho. Off by default,
     and never while mail is hidden outside Picacho. Linux's searches ask
@@ -310,6 +360,17 @@ Beyond reading, writing and organizing mail, Picacho has:
   Thunderbird, Apple Mail, mutt or a backup. **Import Messages…** adds
   `.mbox` files and single `.eml` messages to it on the server (IMAP
   APPEND, JMAP Email/import, Proton's import), or on this computer for POP3.
+  Settings → Backup & Sync → **Import from Another App** brings in
+  Thunderbird's, Apple Mail's, Outlook's, Evolution's and KMail's
+  accounts, mail, address books, calendars and tasks (Outlook's from PST
+  files and Outlook for Mac's `.olm` archives), a Google Takeout
+  download's Gmail (its labels as mailboxes), contacts, calendars and
+  tasks, Thunderbird's, Evolution's, KMail's and Gmail's filters (as
+  rules) and Thunderbird's OpenPGP keys.
+- **English and Spanish** (Settings → General → Language). Picacho follows
+  the system's language, or the one chosen there; mail it writes (reply
+  headers, invitations, read receipts) can be in another (Outgoing mail).
+  Translations are Fluent files in `locales/`; see `src/i18n` to add one.
 - **Screen readers, the keyboard, and reduced motion.** Buttons, links,
   switches, segmented choices, menus, settings pages, folders, messages,
   contacts and events tell assistive technology what they are, what they're
@@ -353,7 +414,8 @@ Work happens on three branches:
 - **dev**: where changes land. Pushes and pull requests run the tests only.
 - **beta**: the rolling beta. Every push builds and publishes "Picacho Beta"
   for Android (`tech.pinal.picacho.beta`, installed beside the release), the
-  Flatpak `beta` branch, and the GitHub pre-release `beta-build`, replacing the last
+  Flatpak `beta` branch, and the GitHub pre-release `beta-build` (with the
+  `.deb`, `.rpm` and AppImage, versioned before the next release), replacing the last
   one. Beta builds have no version number; they call themselves "Beta Build".
 - **stable**: releases. It takes changes only through pull requests, which
   can merge once the tests pass and the version is new. Merging publishes
@@ -373,3 +435,16 @@ repository secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY`, `PICACHO_KEYSTORE_BASE64`,
 `PICACHO_KEYSTORE_PASSWORD`, `FDROID_KEYSTORE_BASE64`,
 `FDROID_KEYSTORE_PASSWORD` and `FLATPAK_GPG_PRIVATE_KEY`.
+
+Windows' installer is signed with Azure Artifact Signing through OpenID
+Connect, so no signing secret is stored in GitHub. The signing job runs in
+the `windows-signing` environment (allow only the `beta` and `stable`
+branches to deploy to it), which needs these variables: `AZURE_CLIENT_ID` and
+`AZURE_TENANT_ID` (an Entra app registration with a federated credential for
+`repo:pinaltech/Picacho:environment:windows-signing` and the "Artifact
+Signing Certificate Profile Signer" role on the certificate profile),
+`ARTIFACT_SIGNING_ENDPOINT`, `ARTIFACT_SIGNING_ACCOUNT`,
+`ARTIFACT_SIGNING_PROFILE`, and `PICACHO_WINDOWS_SIGNER`, the subject the
+profile's certificates carry, which every signature is checked against
+before the release is published. Without them a beta or release fails
+rather than publishing an unsigned installer.

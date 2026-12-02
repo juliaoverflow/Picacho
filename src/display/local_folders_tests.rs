@@ -303,3 +303,100 @@ fn the_preview_draws_html_and_deleting_goes_to_the_trash(cx: &mut TestAppContext
         .collect();
     assert_eq!(names, ["Trash", "Trash/News"]);
 }
+
+/// Shows Local Folders as on a phone or tablet of `width` by `height`, and
+/// says which panes are drawn: the tree, the messages, the message.
+fn touch_panes(
+    width: f32,
+    height: f32,
+    view: &Entity<MailApp>,
+    cx: &mut VisualTestContext,
+) -> (bool, bool, bool) {
+    view.update(cx, |this, cx| {
+        this.mobile.on = true;
+        this.mobile.fake_insets = Some(mobile::Insets::default());
+        cx.notify();
+    });
+    cx.simulate_resize(size(px(width), px(height)));
+    cx.run_until_parked();
+    frame(cx);
+    frame(cx);
+    (
+        cx.debug_bounds("local-folders-tree").is_some(),
+        cx.debug_bounds("local-message-0").is_some(),
+        cx.debug_bounds("local-preview").is_some(),
+    )
+}
+
+/// A tablet keeps the folders beside the messages, and the message open
+/// beside both where it has room; a phone shows one at a time, and Back
+/// steps back through them before leaving.
+#[gpui::test]
+fn a_tablet_lays_local_folders_side_by_side(cx: &mut TestAppContext) {
+    let (view, cx, store, a) = seeded(cx);
+    let backend = view.read_with(cx, |this, _| this.backend.clone());
+    let archive = backend.create_local_folder(None, "Archive").unwrap();
+    act(
+        &view,
+        Action::Local(LocalAction::CopyMail(
+            inbox_ids(&store, &a),
+            archive.clone(),
+            false,
+        )),
+        cx,
+    );
+    act(
+        &view,
+        Action::Calendar(calendar_views::CalAction::Open(
+            calendar_views::AppView::LocalFolders,
+        )),
+        cx,
+    );
+    act(
+        &view,
+        Action::Local(LocalAction::OpenFolder(archive.clone())),
+        cx,
+    );
+    let unique = backend.local_messages(&archive).unwrap()[0].unique.clone();
+    act(&view, Action::Local(LocalAction::Focus(unique)), cx);
+
+    // An iPad in landscape: all three.
+    assert_eq!(touch_panes(1180., 820., &view, cx), (true, true, true));
+    view.read_with(cx, |this, _| assert!(this.local_folders_back().is_none()));
+    // Upright: the folders, beside the message that took the messages'
+    // place; Back goes back to the messages, the folders staying.
+    assert_eq!(touch_panes(820., 1180., &view, cx), (true, false, true));
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    assert_eq!(touch_panes(820., 1180., &view, cx), (true, true, false));
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.app_view,
+            Some(calendar_views::AppView::LocalFolders),
+            "still in Local Folders"
+        );
+        assert!(this.local_folders_back().is_none());
+    });
+    // A phone: one at a time, and Back from the messages to the folders.
+    assert_eq!(touch_panes(390., 844., &view, cx), (false, true, false));
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    assert_eq!(touch_panes(390., 844., &view, cx), (true, false, false));
+    // Then out of Local Folders.
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    view.read_with(cx, |this, _| assert_eq!(this.app_view, None));
+}
+
+#[test]
+fn panes_follow_the_room_and_the_screen() {
+    use super::local_folders::{Panes, panes};
+    // A desktop window: all, or one at a time.
+    assert_eq!(panes(1200., false), Panes::All);
+    assert_eq!(panes(899., false), Panes::One);
+    assert_eq!(panes(700., false), Panes::One);
+    // A tablet keeps the folders beside the rest down to an iPad upright.
+    assert_eq!(panes(1180., true), Panes::All);
+    assert_eq!(panes(820., true), Panes::TreeBeside);
+    assert_eq!(panes(600., true), Panes::TreeBeside);
+    assert_eq!(panes(599., true), Panes::One);
+    // A phone has no room (`Mobile::pane_room`).
+    assert_eq!(panes(0., true), Panes::One);
+}

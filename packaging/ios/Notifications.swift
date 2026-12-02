@@ -1,7 +1,10 @@
 // Picacho's notifications on iOS, for Rust (src/ios.rs `notify`;
 // src/display/notify.rs decides what they say): new mail, mail back from
 // snooze, scheduled mail sent or not, notices from the mail provider and
-// event reminders.
+// event reminders; and the unread count on the Home Screen icon (src/ios.rs
+// `set_badge`, from src/display/badge). Instant notifications are shown by the Notification
+// Service Extension (packaging/ios/NotificationService), with the same
+// targets and buttons.
 //
 // Each carries its target (notify::Target's JSON) in its userInfo. Tapping
 // one opens Picacho there; its buttons (Mark as Read, Archive, Delete for
@@ -34,12 +37,21 @@ final class PicachoNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Picacho announces mail only while its window isn't in front (or from
-    /// a background refresh), so one that arrives in front still shows.
+    /// a background refresh), so one that arrives in front still shows. An
+    /// instant notification (a push, which the Notification Service
+    /// Extension turned into what arrived) doesn't: the window in front
+    /// shows the mail itself.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        if notification.request.trigger is UNPushNotificationTrigger
+            || notification.request.content.userInfo["instant"] as? Bool == true
+        {
+            completionHandler([])
+            return
+        }
         completionHandler([.banner, .list, .sound])
     }
 
@@ -95,6 +107,18 @@ public func picachoIosNotify(_ ptr: UnsafePointer<UInt8>?, _ len: Int) {
     UNUserNotificationCenter.current().add(request) { error in
         if let error {
             NSLog("Picacho: a notification couldn't be shown: %@", error.localizedDescription)
+        }
+    }
+}
+
+/// The number on Picacho's Home Screen icon, as Rust counts it (unread
+/// inbox mail; 0: no badge). Shown only where Settings → Notifications →
+/// Picacho allows badges, which `requestPermission` asks for.
+@_cdecl("picacho_ios_set_badge")
+public func picachoIosSetBadge(_ count: Int) {
+    UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { error in
+        if let error {
+            NSLog("Picacho: the app icon's count couldn't be set: %@", error.localizedDescription)
         }
     }
 }

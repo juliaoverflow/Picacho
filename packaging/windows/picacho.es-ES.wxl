@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer's words (picacho.wxs), in Spanish: a translation of
+  picacho.en-US.wxl. Language is Spanish's Windows LCID (3082, Spain,
+  modern sort). Codepage 1252 holds its accented letters.
+-->
+<WixLocalization Culture="es-ES" Codepage="1252" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="3082" />
+  <String Id="SummaryDescription" Value="Correo electrónico Picacho" />
+  <String Id="NewerInstalled" Value="Ya hay instalada una versión más reciente de Picacho." />
+  <String Id="OpenPicacho" Value="Abrir Picacho" />
+  <String Id="EmailMessage" Value="Mensaje de correo" />
+  <String Id="OutlookEmailMessage" Value="Mensaje de correo de Outlook" />
+  <String Id="ApplicationDescription" Value="Correo rápido y nativo para todas tus bandejas de entrada" />
+  <String Id="ShortcutDescription" Value="Correo electrónico" />
+</WixLocalization>

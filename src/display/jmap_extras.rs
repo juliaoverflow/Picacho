@@ -201,26 +201,30 @@ impl MailApp {
         cx.notify();
     }
 
-    /// Brings in the rest of an open message's conversation from a JMAP
-    /// server (Thread/get): messages in other mailboxes, or not listed
-    /// yet, so the conversation shows whole. Once per conversation.
-    pub(super) fn complete_jmap_thread(&mut self, m: &Mail, cx: &mut Context<Self>) {
+    /// Brings in the rest of an open message's conversation from its
+    /// server (`Backend::server_conversation`: a JMAP server's Thread/get,
+    /// an IMAP server's THREADID or Gmail's X-GM-THRID search, Gmail's,
+    /// Microsoft's and Exchange's own conversations): messages in other
+    /// mailboxes, or not listed yet, so the conversation shows whole. Once
+    /// per conversation, until the list is replaced.
+    pub(super) fn complete_server_thread(&mut self, m: &Mail, cx: &mut Context<Self>) {
         let thread = m.thread_id().to_owned();
-        if !thread.starts_with("jmap:") || !self.threads_completed.insert(thread.clone()) {
-            return;
-        }
-        self.watch_jmap_threads(&m.account, cx);
         let Some(a) = self.accounts.iter().find(|a| a.id == m.account).cloned() else {
             return;
         };
-        if a.provider != crate::manage::model::Provider::Jmap {
+        if !crate::manage::backend::server_thread::asks_server(&a, &thread)
+            || !self.threads_completed.insert(thread.clone())
+        {
             return;
+        }
+        if a.provider == crate::manage::model::Provider::Jmap {
+            self.watch_jmap_threads(&m.account, cx);
         }
         let m = m.clone();
         self.task(
             cx,
             move |b| {
-                let found = b.jmap_conversation(&a, &m)?;
+                let found = b.server_conversation(&a, &m)?;
                 Ok(b.with_readable_previews(found))
             },
             |this, result: anyhow::Result<Vec<Mail>>, cx| {

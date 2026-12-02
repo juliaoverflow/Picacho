@@ -12,9 +12,17 @@ manage-translate-couldnt-reach = Couldn’t reach { $service }.
 
 manage-translate-key-refused = { $service } turned down its API key.
 
+# { $variable } is the setting's name, PICACHO_LIBRETRANSLATE_API_KEY.
+manage-translate-key-needed = { $service } asks for an API key: set { $variable } in Settings → Developer.
+
 manage-translate-quota = The { $service } API key has used up its quota for now.
 
+manage-translate-busy = { $service } is taking too many requests right now. Try again later.
+
 manage-translate-answered = { $service } answered with error { $status }.
+
+# { $message } is the server's own explanation, as it gave it.
+manage-translate-answered-with = { $service } answered with error { $status }: { $message }
 
 manage-translate-system-failed = { $service } couldn’t translate the message.
 
@@ -58,7 +66,7 @@ translate-try-again = Try Again
 
 translate-nothing-translates = This message is in { $language }, which nothing on this device translates yet.
 
-translate-nothing-translates-keys = This message is in { $language }. Picacho has no translation model for it yet, and no translation service is set up: set { $variables } in Picacho’s environment to use one.
+translate-nothing-translates-keys = This message is in { $language }. Picacho has no translation model for it yet, and no translation service is set up: set { $variables } in Settings → Developer (or Picacho’s environment) to use one.
 
 # Settings → Translation.
 
@@ -96,7 +104,7 @@ translate-asks-first = Asks first
 
 translate-stop-allowing = Stop Allowing
 
-translate-services-need-keys = Set { $variables } in Picacho’s environment to translate with more services.
+translate-services-need-keys = Set { $variables } in Settings → Developer (or Picacho’s environment) to translate with more services.
 
 translate-models = Envoy Translate
 

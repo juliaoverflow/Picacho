@@ -784,7 +784,8 @@ pub(crate) enum RunError {
     /// It ran past its deadline.
     Slow,
     /// Its process was stopped (it ran too long or grew too large) or
-    /// ended.
+    /// ended. (Phones run PAC files in-process.)
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     Stopped,
     /// It threw, or its answer couldn't be read.
     Thrown(String),

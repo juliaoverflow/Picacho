@@ -9,8 +9,15 @@
 //!   its tokens, so teaching it the other way, or forgetting it, takes back
 //!   exactly what it added.
 //!
-//! All of it is bounded: tokens past `MAX_TOKEN_ROWS` and taught messages
-//! past `MAX_TRAINED` are pruned, oldest first.
+//! - `junk_forgotten`: messages (by Message-ID's key) whose lesson was
+//!   taken back, and when (milliseconds, so a lesson taken back the
+//!   second it was taught is still later), and `*` for when everything
+//!   was: so Settings
+//!   Sync (`settings_sync`) tells a lesson forgotten from one never shared.
+//!
+//! All of it is bounded: tokens past `MAX_TOKEN_ROWS`, taught messages
+//! past `MAX_TRAINED` and forgotten ones past `MAX_FORGOTTEN` are pruned,
+//! oldest first.
 use super::*;
 use crate::manage::junk::bayes::{MAX_TOKENS, Totals};
 use rusqlite::OptionalExtension as _;
@@ -22,6 +29,16 @@ const PRUNE_TO: i64 = 200_000;
 /// The most taught messages remembered (each with its tokens). Older ones
 /// stay counted; they just can't be taken back.
 const MAX_TRAINED: i64 = 5_000;
+/// The most forgotten lessons remembered.
+const MAX_FORGOTTEN: i64 = 5_000;
+/// `junk_forgotten`'s key for "everything was forgotten".
+const FORGOT_ALL: &str = "*";
+
+/// Whether a lesson's key names its message by Message-ID (`junk::key`'s
+/// `m:`): the same on every computer, unlike a hash of its account's.
+pub fn portable_lesson(key: &str) -> bool {
+    key.starts_with("m:") && key.len() > 2
+}
 
 /// What the junk filter knows, for Settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,7 +125,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS junk_tokens (hash INTEGER PRIMARY KEY, spam INTEGER NOT NULL, ham INTEGER NOT NULL, seen INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS junk_tokens_seen ON junk_tokens(seen);
              CREATE TABLE IF NOT EXISTS junk_trained (key TEXT PRIMARY KEY, spam INTEGER NOT NULL, at INTEGER NOT NULL, tokens BLOB NOT NULL);
-             CREATE INDEX IF NOT EXISTS junk_trained_at ON junk_trained(at);",
+             CREATE INDEX IF NOT EXISTS junk_trained_at ON junk_trained(at);
+             CREATE TABLE IF NOT EXISTS junk_forgotten (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS junk_forgotten_at ON junk_forgotten(at);",
         )?;
         Ok(())
     }
@@ -225,6 +244,9 @@ impl Store {
                     "INSERT OR REPLACE INTO junk_trained (key, spam, at, tokens) VALUES (?1, ?2, ?3, ?4)",
                 )?
                 .execute(params![lesson.key, lesson.spam, now, pack(&tokens)])?;
+                // Taught again: no longer forgotten.
+                tx.prepare_cached("DELETE FROM junk_forgotten WHERE key = ?1")?
+                    .execute([&lesson.key])?;
                 changed += 1;
             }
         }
@@ -244,6 +266,7 @@ impl Store {
         let mut db = self.write();
         let tx = db.transaction()?;
         let mut forgotten = 0;
+        let now = chrono::Utc::now().timestamp_millis();
         {
             let mut before =
                 tx.prepare_cached("SELECT spam, tokens FROM junk_trained WHERE key = ?1")?;
@@ -255,9 +278,18 @@ impl Store {
                     count(&tx, &unpack(&blob), spam, -1)?;
                     tx.prepare_cached("DELETE FROM junk_trained WHERE key = ?1")?
                         .execute([key])?;
+                    if portable_lesson(key) {
+                        tx.prepare_cached(
+                            "INSERT OR REPLACE INTO junk_forgotten (key, at) VALUES (?1, ?2)",
+                        )?
+                        .execute(params![key, now])?;
+                    }
                     forgotten += 1;
                 }
             }
+        }
+        if forgotten > 0 {
+            prune_forgotten(&tx)?;
         }
         tx.commit()?;
         Ok(forgotten)
@@ -270,11 +302,71 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM junk_tokens;
              DELETE FROM junk_trained;
+             DELETE FROM junk_forgotten;
              UPDATE junk_meta SET spam = 0, ham = 0 WHERE id = 1;",
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO junk_forgotten (key, at) VALUES (?1, ?2)",
+            params![FORGOT_ALL, chrono::Utc::now().timestamp_millis()],
         )?;
         tx.commit()?;
         Ok(())
     }
+
+    /// The newest `limit` lessons whose messages are named by Message-ID
+    /// (`portable_lesson`): each key, whether it was junk, and when it was
+    /// taught (seconds). Newest first, by the `at` index.
+    pub fn junk_portable_lessons(&self, limit: usize) -> Result<Vec<(String, bool, i64)>> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT key, spam, at FROM junk_trained WHERE key > 'm:' AND key < 'm;' ORDER BY at DESC LIMIT ?1",
+        )?;
+        let rows = q
+            .query_map([limit as i64], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The lessons taken back after `since` (by key, when, in
+    /// milliseconds: by the `at` index, as what was taken back before a
+    /// lesson can't undo it), and when everything was last forgotten (0:
+    /// never).
+    pub fn junk_forgotten(&self, since: i64) -> Result<(HashMap<String, i64>, i64)> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT key, at FROM junk_forgotten WHERE at > ?1 AND key != ?2 ORDER BY at DESC LIMIT ?3",
+        )?;
+        let keys = q
+            .query_map(params![since, FORGOT_ALL, MAX_FORGOTTEN], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        let all: i64 = db
+            .prepare_cached("SELECT at FROM junk_forgotten WHERE key = ?1")?
+            .query_row([FORGOT_ALL], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0);
+        Ok((keys, all))
+    }
+}
+
+/// Keeps `junk_forgotten` within `MAX_FORGOTTEN`, oldest first (but for
+/// when everything was forgotten).
+fn prune_forgotten(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let n: i64 = tx.query_row("SELECT count(*) FROM junk_forgotten", [], |r| r.get(0))?;
+    if n > MAX_FORGOTTEN {
+        tx.execute(
+            "DELETE FROM junk_forgotten WHERE key IN (SELECT key FROM junk_forgotten WHERE key != ?1 ORDER BY at LIMIT ?2)",
+            params![FORGOT_ALL, n - MAX_FORGOTTEN],
+        )?;
+    }
+    Ok(())
 }
 
 /// Keeps the tables within bounds, in `tx`: the oldest taught messages'
