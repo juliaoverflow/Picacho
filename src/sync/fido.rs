@@ -467,6 +467,26 @@ async fn cancelled(cancel: &AtomicBool) {
 
 const WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Why no security key was found: inside a Flatpak that sees no hidraw
+/// device (the manifest leaves them out, see
+/// packaging/flatpak/tech.pinal.picacho.yml), how to let it see them.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn no_key_found() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        let sandboxed = std::env::var_os("FLATPAK_ID").is_some();
+        let hidraw = std::fs::read_dir("/dev").is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("hidraw"))
+        });
+        if sandboxed && !hidraw {
+            return t!("sync-fido-flatpak-cant-see-security-keys");
+        }
+    }
+    t!("sync-fido-no-security-key-was-found-plug")
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn security_key(
     answers: &Answers,
@@ -494,7 +514,7 @@ async fn security_key(
     let mut auth = tokio::select! {
         found = tokio::time::timeout(WAIT, find) => match found {
             Ok(Some(auth)) => auth,
-            Ok(None) | Err(_) => return Err(anyhow!(t!("sync-fido-no-security-key-was-found-plug")).into()),
+            Ok(None) | Err(_) => return Err(anyhow!(no_key_found()).into()),
         },
         () = cancelled(cancel) => return Err(anyhow!(t!("sync-fido-sign-in-cancelled")).into()),
     };

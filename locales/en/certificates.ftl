@@ -19,6 +19,7 @@ trust-invalid-port = Enter a port between 1 and 65535.
 
 trust-hint-settings = to trust it, see Settings → Network → Certificates
 trust-exception-mismatch = { $host }:{ $port } showed a different certificate from the one you trusted for it (SHA-256 { $found }). If the server's certificate was replaced, examine it again in Settings → Network → Certificates.
+trust-exception-unverifiable-with-client-certificate = Your client certificate goes only to a server verified first, and { $host }'s certificate, trusted by an exception, can't be verified on its own (it is expired, or not self-signed); not connected. Ask for a certificate that verifies, or add the authority that issued it in Settings → Network → Certificates.
 trust-no-certificate = The server showed no certificate.
 trust-certificate-changed = { $host } showed a different certificate on a second connection; try again
 trust-unknown-destination = Picacho couldn't tell which server this connection is to

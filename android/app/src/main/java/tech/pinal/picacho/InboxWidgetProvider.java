@@ -17,13 +17,16 @@ import android.widget.RemoteViews;
 public final class InboxWidgetProvider extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
-        WidgetStore.Snapshot snap = WidgetStore.load(context);
-        for (int id : appWidgetIds) {
-            updateOne(context, manager, id, snap);
-        }
-        if (WidgetStore.needsRefresh(context, snap)) {
-            WidgetStore.refreshFromStoreAsync(context, this);
-        }
+        // The snapshot is read (up to 2 MiB of JSON) off the main thread.
+        WidgetStore.inBackground(this, () -> {
+            WidgetStore.Snapshot snap = WidgetStore.load(context);
+            for (int id : appWidgetIds) {
+                updateOne(context, manager, id, snap);
+            }
+            if (WidgetStore.needsRefresh(context, snap)) {
+                WidgetStore.refreshFromStoreAsync(context, null);
+            }
+        });
     }
 
     @Override

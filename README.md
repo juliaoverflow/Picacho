@@ -75,6 +75,8 @@ Create an optimized, locally signed macOS application bundle:
 sh scripts/bundle.sh
 ```
 
+With a self-hosted push relay (`relay/README.md`; Pinal doesn't run one) set in `.env` or Settings → Developer → Config, Microsoft 365, Outlook and Gmail accounts get instant notifications on every platform, and JMAP accounts on Windows and macOS: through the desktop's or phone's UnifiedPush distributor, or else one Firebase Cloud Messaging connection Picacho keeps to the relay's Firebase project (`PICACHO_RELAY_FCM_*`). A relay that takes Proton's pushes holds the FCM connection Proton pushes to for iPhones and iPads, and for Android and Linux with a distributor, passing on what Proton sends still encrypted to the device's key. See `docs/PUSH.md`.
+
 On Linux, instant notifications for JMAP accounts (Settings → General) come through the desktop's UnifiedPush distributor over D-Bus: KDE Plasma's (System Settings → Push Notifications) or another one installed. Nothing needs installing for Picacho itself: with Keep running in the background on, it writes the session bus's service file that starts its background process for a push under `~/.local/share/dbus-1/services` (the Flatpak exports one). See `docs/PUSH.md`.
 
 On Linux, the app lock's fingerprint unlock talks to fprintd over the system bus and needs no setup beyond enrolling a finger in the system's settings. Its fallback, the desktop's authentication dialog, needs Picacho's polkit action installed (packages do this; for a build from source, as root): `install -Dm644 packaging/linux/tech.pinal.picacho.policy /usr/share/polkit-1/actions/tech.pinal.picacho.policy`. Without it, that option isn't offered.
@@ -196,9 +198,9 @@ unlock. As on Android, the iOS app has:
   mail (`BackgroundRefresh.swift`). iOS decides how often, by how you use
   Picacho; it needs Background App Refresh on for Picacho in Settings.
 - Instant notifications (Settings → General, on by default) for JMAP
-  accounts and Microsoft 365 and Outlook accounts read through Microsoft
-  Graph: Picacho's push relay (`relay/`) passes each
-  push on through APNs, and a Notification Service Extension
+  accounts, Microsoft 365 and Outlook accounts read through Microsoft
+  Graph, and Gmail accounts read through its API: a push relay you host
+  (`relay/`; Pinal doesn't run one) passes each push on through APNs, and a Notification Service Extension
   (`NotificationService/`) checks the account and announces what arrived,
   with the store the app keeps in its App Group container
   (`docs/PUSH.md`). Builds signed without push use

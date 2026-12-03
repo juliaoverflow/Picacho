@@ -345,14 +345,15 @@ impl<'a> ZoneService<'a> {
                         // The client certificate goes only to the calendar
                         // server's own host; a service elsewhere it names
                         // is asked without it.
-                        let tls = if u.host_str() == home.host_str()
+                        // Such a service, named by the calendar server, is
+                        // never one on this computer or its network.
+                        if u.host_str() == home.host_str()
                             && u.port_or_known_default() == home.port_or_known_default()
                         {
-                            self.tls.clone()
+                            tzdist::Service::open(u.as_str(), self.tls.clone()).ok()
                         } else {
-                            self.tls.public()
-                        };
-                        tzdist::Service::open(u.as_str(), tls).ok()
+                            tzdist::Service::open_public(u.as_str(), self.tls.public()).ok()
+                        }
                     })
             })
             .as_ref()
@@ -1140,10 +1141,12 @@ fn inbox_data_type(c: &dav::Client, inbox: &url::Url) -> &'static str {
         ..Default::default()
     })
     .unwrap_or("");
-    KNOWN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(inbox.as_str().to_owned(), found);
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    // Bounded: inboxes are servers' to name.
+    if known.len() >= 256 {
+        known.clear();
+    }
+    known.insert(inbox.as_str().to_owned(), found);
     found
 }
 

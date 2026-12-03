@@ -76,7 +76,10 @@ final class NotificationService: UNNotificationServiceExtension {
     /// describes each; `badge`, the app icon's count, once the inbox was
     /// checked and where Settings shows it), or nil if it had none.
     private func handle(_ answer: [String: Any]?) {
-        guard let base = lock.withLock({ bestAttempt }) else { return }
+        // A copy to change: `serviceExtensionTimeWillExpire` may hand the
+        // kept one to iOS at any moment, from another thread, and it must
+        // never be changed under it.
+        guard let base = lock.withLock({ bestAttempt?.mutableCopy() as? UNMutableNotificationContent }) else { return }
         guard let answer, let outcome = answer["outcome"] as? String, outcome != "failed" else {
             deliver(base)
             return

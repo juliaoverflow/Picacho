@@ -502,20 +502,30 @@ fn synchronizing_parts(command: &str) -> Vec<super::stream::Part<'_>> {
     while let Some(found) = command[at..].find("}\r\n") {
         let close = at + found;
         let after = close + 3;
+        // `{n}` or `{n+}` just before: its n bytes follow.
         let literal = command[..close].rfind('{').and_then(|open| {
-            let digits = &command[open + 1..close];
+            let inside = &command[open + 1..close];
+            let (digits, plus) = match inside.strip_suffix('+') {
+                Some(d) => (d, true),
+                None => (inside, false),
+            };
             (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
                 .then(|| digits.parse::<usize>().ok())
                 .flatten()
-                .filter(|n| after + n <= command.len() && command.is_char_boundary(after + n))
-                .map(|n| (open, n))
+                .and_then(|n| Some((n, after.checked_add(n)?)))
+                .filter(|(_, end)| *end <= command.len() && command.is_char_boundary(*end))
+                .map(|(n, end)| (open, n, end, plus))
         });
         match literal {
-            Some((open, n)) => {
+            // LITERAL+: stays in the text, and so does its content, which
+            // is passed over whole (whatever it holds is data, not a
+            // literal's announcement).
+            Some((_, _, end, true)) => at = end,
+            Some((open, n, end, false)) => {
                 // `Literals::command` announces each literal itself.
                 parts.push(Part::Text(&command[start..open]));
                 parts.push(Part::Literal(&command.as_bytes()[after..after + n]));
-                start = after + n;
+                start = end;
                 at = start;
             }
             None => at = after,
@@ -825,12 +835,10 @@ fn metadata_with(
     entries: &[&str],
     children: bool,
 ) -> Result<Vec<(String, Option<String>)>> {
-    ensure!(
-        entries
-            .iter()
-            .all(|e| e.starts_with('/') && !e.contains([' ', '\r', '\n', '"'])),
-        t!("sync-imap-ext-invalid-metadata-entry")
-    );
+    let entries = entries
+        .iter()
+        .map(|e| entry_string(e))
+        .collect::<Result<Vec<_>>>()?;
     // Values past 64 KB aren't sent (MAXSIZE, RFC 5464 §4.2.1): the
     // server says how long the longest was, rather than a huge reply.
     let depth = if children { " DEPTH 1" } else { "" };
@@ -863,10 +871,7 @@ pub(crate) fn set_metadata(
     entry: &str,
     value: Option<&str>,
 ) -> Result<bool> {
-    ensure!(
-        entry.starts_with('/') && !entry.contains([' ', '\r', '\n', '"']),
-        t!("sync-imap-ext-invalid-metadata-entry")
-    );
+    let entry = entry_string(entry)?;
     let value = match value {
         Some(v) => quote(v)?,
         None => "NIL".into(),
@@ -875,6 +880,26 @@ pub(crate) fn set_metadata(
         session
             .run_command_and_check_ok(format!("SETMETADATA {} ({entry} {value})", quote(mailbox)?)),
     )
+}
+
+/// A METADATA or ANNOTATION entry name (`/private/comment`) for a command
+/// (RFC 5464 and RFC 5257 take an astring there): as it is where it's made
+/// of atom characters (and `*` and `%`, ANNOTATION's wildcards), as every
+/// usual entry is; quoted otherwise, so that `(`, `)`, `{`, a space or a
+/// quote in it can't change the command.
+pub(crate) fn entry_string(entry: &str) -> Result<String> {
+    ensure!(
+        entry.starts_with('/') && !entry.chars().any(char::is_control),
+        t!("sync-imap-ext-invalid-metadata-entry")
+    );
+    let bare = entry.bytes().all(|b| {
+        b.is_ascii_graphic() && !matches!(b, b'(' | b')' | b'{' | b'}' | b'"' | b'\\' | b']')
+    });
+    if bare {
+        Ok(entry.to_owned())
+    } else {
+        quote(entry)
+    }
 }
 
 /// Asks the server to report changes in the selected mailbox and every
@@ -1542,6 +1567,33 @@ mod tests {
         assert!(matches!(
             synchronizing_parts("UID SEARCH ALL").as_slice(),
             [Part::Text("UID SEARCH ALL")]
+        ));
+        // A LITERAL+ literal's content is data, even when it looks like a
+        // literal's announcement: it isn't split there.
+        let tricky = "UID STORE 1 ANNOTATION (\"/comment\" (\"value.priv\" {9+}\r\nab{2}\r\nxy)) X {3}\r\nabc";
+        assert!(matches!(
+            synchronizing_parts(tricky).as_slice(),
+            [Part::Text(t), Part::Literal(b"abc"), Part::Text("")]
+                if t.ends_with("{9+}\r\nab{2}\r\nxy)) X ")
+        ));
+        // Entries: usual ones bare, others quoted, never able to end the
+        // list or start a literal.
+        assert_eq!(
+            entry_string("/private/comment").unwrap(),
+            "/private/comment"
+        );
+        assert_eq!(entry_string("/flags/*").unwrap(), "/flags/*");
+        assert_eq!(
+            entry_string("/private/x) (y {5}").unwrap(),
+            "\"/private/x) (y {5}\""
+        );
+        assert!(entry_string("/a\r\nb").is_err());
+        assert!(entry_string("comment").is_err());
+        // Too many digits to add up: not a literal, and no panic.
+        let huge = format!("TEXT {{{}}}\r\nab", usize::MAX);
+        assert!(matches!(
+            synchronizing_parts(&huge).as_slice(),
+            [Part::Text(_)]
         ));
         assert!(literals_only("TEXT \"a\""));
         assert!(!literals_only("TEXT {3+}\r\nabc\r\nLOGOUT"));

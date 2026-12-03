@@ -39,7 +39,7 @@ const ACCEPT: &str = "image/webp,image/png,image/jpeg,image/gif,image/svg+xml,te
 /// stand for a gigabyte of them, so a sender, with inline images even while
 /// remote content is blocked, could otherwise run the app out of memory.
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
-const MAX_TOTAL_PIXELS: u64 = 160_000_000;
+const MAX_TOTAL_PIXELS: u64 = super::svg_guard::MAX_TOTAL_PIXELS;
 type Fetch = (Request, Box<dyn NetHandler>);
 
 /// What of `bytes` may be handed over, if anything: CSS and fonts as they
@@ -51,7 +51,7 @@ fn admit<'a>(bytes: &'a [u8], used: &AtomicU64) -> Option<std::borrow::Cow<'a, [
     if !font_safe(bytes) {
         return None;
     }
-    let bytes = super::svg_guard::resource(bytes)?;
+    let bytes = super::svg_guard::resource(bytes, used)?;
     let Some((width, height)) = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .ok()
@@ -148,10 +148,15 @@ pub struct Resources {
     /// was let through (see `admit`), so asking again neither counts its
     /// pixels twice nor lets through one refused.
     served: Mutex<std::collections::HashMap<u64, bool>>,
-    /// Decoded image pixels handed over so far (see `admit`).
+    /// Decoded image pixels handed over so far (see `admit`), the
+    /// pictures inside the email's own `<svg>` elements' too.
     pixels: Arc<AtomicU64>,
 }
 impl Resources {
+    /// The count of decoded image pixels handed over so far, shared.
+    pub fn pixels(&self) -> Arc<AtomicU64> {
+        self.pixels.clone()
+    }
     pub fn new(
         blocked: bool,
         inline: Arc<InlineParts>,
@@ -182,7 +187,8 @@ impl Resources {
         let mut served = self.served.lock().unwrap_or_else(|e| e.into_inner());
         match served.get(&hash) {
             // Let through before (its pixels counted then): as handed over then.
-            Some(true) => super::svg_guard::resource(bytes)
+            // Its pixels were counted then: not again.
+            Some(true) => super::svg_guard::resource(bytes, &AtomicU64::new(0))
                 .map(|b| b.into_owned())
                 .unwrap_or_default(),
             Some(false) => Vec::new(),

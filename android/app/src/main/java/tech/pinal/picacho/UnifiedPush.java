@@ -14,6 +14,10 @@ import android.os.Build;
 import android.os.IBinder;
 import java.io.File;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Push through a UnifiedPush distributor (unifiedpush.org; ntfy, NextPush,
@@ -45,6 +49,25 @@ final class UnifiedPush {
     private static final String PREFERENCES = "unifiedpush";
     private static final String DISTRIBUTOR = "distributor";
 
+    /**
+     * Where the distributor's broadcasts are handled: two threads at most,
+     * with a bounded queue, so that a flood of broadcasts (the receiver is
+     * exported: any app can send them) can't start a thread each.
+     * Broadcasts past the queue are dropped.
+     */
+    private static final ThreadPoolExecutor WORKERS =
+            new ThreadPoolExecutor(
+                    2,
+                    2,
+                    30,
+                    TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(32),
+                    r -> new Thread(r, "picacho-push"));
+
+    static {
+        WORKERS.allowCoreThreadTimeOut(true);
+    }
+
     private static boolean installed(Context context, String pkg) {
         Intent intent = new Intent(REGISTER);
         intent.setPackage(pkg);
@@ -72,6 +95,15 @@ final class UnifiedPush {
             }
         }
         return null;
+    }
+
+    /**
+     * Whether a distributor is installed. Without one, a self-hosted push
+     * relay reaches the app through its own FCM connection instead (Rust's
+     * {@code relay_push}).
+     */
+    static boolean hasDistributor(Context context) {
+        return distributor(context) != null;
     }
 
     /** Uses {@code pkg} as the distributor from now on (an UNREGISTERED's useDistributor). */
@@ -152,20 +184,55 @@ final class UnifiedPush {
         return new File(context.getFilesDir(), "picacho").getPath();
     }
 
+    private static boolean handled(String action) {
+        switch (action) {
+            case NEW_ENDPOINT:
+            case MESSAGE:
+            case UNREGISTERED:
+            case REGISTRATION_FAILED:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Whether the broadcast may come from the distributor in use. The
+     * receiver is exported, so any app can send to it: from Android 14 the
+     * sender's package is known when it shares its identity (as the spec
+     * asks distributors to), and one that isn't the distributor in use is
+     * refused. Otherwise (older Android, or a sender that doesn't say) only
+     * the token, a secret between this app and its distributor, vouches.
+     */
+    private static boolean fromDistributor(BroadcastReceiver receiver, Context context) {
+        if (Build.VERSION.SDK_INT < 34) {
+            return true;
+        }
+        String sender = receiver.getSentFromPackage();
+        if (sender == null) {
+            return true;
+        }
+        String pkg = distributor(context);
+        return pkg != null && pkg.equals(sender);
+    }
+
     /** The distributor's broadcasts: endpoints, messages, and endings. */
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             String token = intent.getStringExtra("token");
-            if (action == null || token == null) {
+            if (action == null || token == null || !handled(action)) {
                 return;
             }
-            Native.attach(context.getApplicationContext());
+            final Context app = context.getApplicationContext();
+            if (!fromDistributor(this, app)) {
+                return;
+            }
+            Native.attach(app);
             final String dir = dataDir(context);
             final PendingResult pending = goAsync();
-            final Context app = context.getApplicationContext();
-            new Thread(() -> {
+            Runnable work = () -> {
                 try {
                     switch (action) {
                         case NEW_ENDPOINT: {
@@ -192,10 +259,18 @@ final class UnifiedPush {
                             break;
                         }
                         case UNREGISTERED: {
-                            Native.pushUnregistered(dir, token);
-                            // Moved to another distributor: registered there.
+                            // Moved to another distributor: registered there,
+                            // but only when the token was one of this app's
+                            // subscriptions (which only the distributor in
+                            // use knows): anyone else's UNREGISTERED would
+                            // otherwise make their app the distributor and
+                            // hand it every account's token.
+                            boolean known = Native.pushUnregistered(dir, token);
                             String next = intent.getStringExtra("useDistributor");
-                            if (next != null && installed(app, next)) {
+                            if (known
+                                    && next != null
+                                    && !next.equals(app.getPackageName())
+                                    && installed(app, next)) {
                                 useDistributor(app, next);
                                 Native.pushRegister(dir);
                             }
@@ -217,7 +292,13 @@ final class UnifiedPush {
                 } finally {
                     pending.finish();
                 }
-            }, "picacho-push").start();
+            };
+            try {
+                WORKERS.execute(work);
+            } catch (RejectedExecutionException e) {
+                // Too many waiting: dropped (the mail service's checks go on).
+                pending.finish();
+            }
         }
     }
 

@@ -1216,7 +1216,7 @@ impl<S: Read + Write + Patience> Session<S> {
         // RFC 4954 §4: the first message may go with the command, where the
         // line stays within 512 octets; otherwise it answers the server's
         // empty challenge.
-        let first = exchange.initial().map(|first| {
+        let first = exchange.initial()?.map(|first| {
             if first.is_empty() {
                 "=".to_owned()
             } else {

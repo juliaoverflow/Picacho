@@ -26,6 +26,7 @@ manage-backup-accounts-kept = { $count ->
        *[other] { $count } accounts were here already and were left as they were.
     }
 manage-backup-damaged = This backup is damaged, or isn’t complete.
+manage-backup-unsealed-credentials = This backup holds passwords and keys without a passphrase protecting them, which Picacho never writes; it wasn't read.
 manage-backup-credentials-need-passphrase = A backup with passwords in it needs a passphrase.
 manage-backup-passphrase-too-short = The passphrase needs at least { $min } characters.
 manage-backup-couldnt-seal = Couldn’t encrypt the backup.

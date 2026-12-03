@@ -89,7 +89,7 @@ pub fn fetch(
     let redirects = if tls.presents() {
         crate::sync::trust::same_server_redirects(5)
     } else {
-        reqwest::redirect::Policy::limited(5)
+        crate::sync::trust::secure_redirects(5)
     };
     let client = crate::sync::trust::http_client(tls)
         .timeout(Duration::from_secs(90))

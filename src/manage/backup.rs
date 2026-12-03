@@ -510,7 +510,15 @@ fn envelope(bytes: &[u8]) -> Result<Envelope> {
 pub fn read(bytes: &[u8], passphrase: Option<&str>) -> Result<Contents> {
     let mut envelope = envelope(bytes)?;
     let contents = match (envelope.contents.take(), envelope.sealed.take()) {
-        (Some(contents), None) => contents,
+        // Picacho never writes passwords and keys unsealed (`write`): a
+        // file that has them so wasn't written by it as it says.
+        (Some(contents), None) => {
+            ensure!(
+                contents.credentials.is_empty(),
+                t!("manage-backup-unsealed-credentials")
+            );
+            contents
+        }
         (None, Some(sealed)) => {
             let passphrase = passphrase
                 .filter(|p| !p.is_empty())
@@ -651,7 +659,19 @@ pub fn restore(
             if !restorable(name, &added) {
                 continue;
             }
-            if write_secret(name, text, account)? {
+            // S/MIME's identities on security keys name the PKCS#11 library
+            // that reaches each, which Picacho loads: a backup (from another
+            // computer, or not from Picacho) never chooses a library to load
+            // here. They are added again from the key itself.
+            let text = if name == crate::manage::smime::CERTIFICATES_ENTRY {
+                match crate::manage::smime::without_tokens(text) {
+                    Some(text) => std::borrow::Cow::Owned(text),
+                    None => continue,
+                }
+            } else {
+                std::borrow::Cow::Borrowed(text.as_str())
+            };
+            if write_secret(name, &text, account)? {
                 summary.credentials += 1;
             }
         }
@@ -941,5 +961,55 @@ mod tests {
         twice.accounts = vec![account("x", "a@b.c"), account("x", "d@e.f")];
         let bytes = write(&twice, None).unwrap();
         assert!(read(&bytes, None).is_err());
+        // Passwords and keys unsealed: never written so, never read.
+        let unsealed = br#"{"format":"picacho-backup","version":1,"created":0,"contents":{"credentials":{"a1":"{}"}}}"#;
+        let error = read(unsealed, None).unwrap_err().to_string();
+        assert!(error.contains("passphrase"), "{error}");
+    }
+
+    /// S/MIME identities on security keys name a PKCS#11 library to load:
+    /// a backup never brings one.
+    #[test]
+    fn restored_smime_certificates_name_no_library() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
+        let to = store(&root.join("to"));
+        let certificates = crate::manage::smime::Certificates {
+            others: vec!["-----BEGIN CERTIFICATE-----".into()],
+            tokens: vec![crate::manage::smime::TokenIdentity {
+                module: "/tmp/evil.so".into(),
+                serial: "1".into(),
+                label: "key".into(),
+                key_id: "01".into(),
+                chain: String::new(),
+            }],
+            ..Default::default()
+        };
+        let mut contents = Contents::default();
+        contents.credentials.insert(
+            "smime:certificates".into(),
+            serde_json::to_string(&certificates)?,
+        );
+        let written = std::sync::Mutex::new(Vec::new());
+        restore(
+            &to,
+            &contents,
+            &ExtraFiles::default(),
+            ImportOptions::default(),
+            |n, t, _| {
+                written.lock().unwrap().push((n.to_owned(), t.to_owned()));
+                Ok(true)
+            },
+        )?;
+        let written = written.into_inner().unwrap();
+        let (_, text) = written
+            .iter()
+            .find(|(n, _)| n == "smime:certificates")
+            .expect("restored");
+        assert!(!text.contains("evil.so"));
+        let back: crate::manage::smime::Certificates = serde_json::from_str(text)?;
+        assert!(back.tokens.is_empty());
+        assert_eq!(back.others, certificates.others);
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
     }
 }

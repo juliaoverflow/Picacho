@@ -12,6 +12,10 @@ pub(super) struct Gray {
     pub pixels: Vec<u8>,
 }
 
+/// How many of a PDF's page-sized images may be tried at least, decoded
+/// or not (see `pdf_pictures`).
+const MIN_TRIES: usize = 8;
+
 /// The largest picture decoded: a side, and pixels in all.
 const MAX_SIDE: u32 = 20_000;
 const MAX_PIXELS: u64 = 40_000_000;
@@ -216,13 +220,23 @@ pub(super) fn pdf_page_images(pdf: &[u8]) -> usize {
 
 /// The images of a scanned PDF that are pages, up to `max` of them,
 /// decoded; those in encodings not read here (JBIG2, JPEG 2000…) left out.
-pub(super) fn pdf_pictures(pdf: &[u8], max: usize, mut each: impl FnMut(Gray) -> bool) {
+/// What they inflate is taken from `inflate` (each at most
+/// `MAX_INFLATED`), and at most `max` images more than are decoded are
+/// tried: a PDF of thousands of page-sized images that each inflate and
+/// then fail would otherwise be inflated whole, each in turn.
+pub(super) fn pdf_pictures(
+    pdf: &[u8],
+    max: usize,
+    inflate: &mut u64,
+    mut each: impl FnMut(Gray) -> bool,
+) {
     if super::find(pdf, b"/Encrypt").is_some() {
         return;
     }
     let mut done = 0;
+    let mut tried = 0;
     for (head, data) in RawStreams::new(pdf) {
-        if done >= max {
+        if done >= max || tried >= max.saturating_mul(2).max(MIN_TRIES) || *inflate == 0 {
             break;
         }
         let Some(dict) = ImageDict::of(head) else {
@@ -231,7 +245,8 @@ pub(super) fn pdf_pictures(pdf: &[u8], max: usize, mut each: impl FnMut(Gray) ->
         if dict.pixels() < PAGE_PIXELS {
             continue;
         }
-        let Some(gray) = decode_pdf_image(&dict, data) else {
+        tried += 1;
+        let Some(gray) = decode_pdf_image(&dict, data, inflate) else {
             continue;
         };
         done += 1;
@@ -293,17 +308,26 @@ fn filters(head: &[u8]) -> Vec<&'static str> {
     found.into_iter().map(|(_, k)| k).collect()
 }
 
-fn inflate(data: &[u8], limit: u64) -> Option<Vec<u8>> {
+/// `data` inflated, up to `limit` bytes and what is left of `allowance`,
+/// which pays for them.
+fn inflate(data: &[u8], limit: u64, allowance: &mut u64) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let read = flate2::read::ZlibDecoder::new(data)
-        .take(limit)
+        .take(limit.min(*allowance))
         .read_to_end(&mut out);
+    *allowance = allowance.saturating_sub(out.len() as u64);
     // Damaged streams often still give most rows.
     (read.is_ok() || !out.is_empty()).then_some(out)
 }
 
-fn decode_pdf_image(d: &ImageDict, data: &[u8]) -> Option<Gray> {
+fn decode_pdf_image(d: &ImageDict, data: &[u8], allowance: &mut u64) -> Option<Gray> {
     let filters = filters(d.head);
+    // A scan's image is deflated once, if at all, then perhaps JPEG or
+    // fax: filters stacked deeper are not what scanners write, and each
+    // flate could inflate again what the last one did.
+    if filters.len() > 2 || filters.iter().filter(|f| **f == "flate").count() > 1 {
+        return None;
+    }
     let image_mask = super::find(d.head, b"/ImageMask true").is_some()
         || super::find(d.head, b"/IM true").is_some();
     let inverted = decode_inverted(d.head);
@@ -321,14 +345,15 @@ fn decode_pdf_image(d: &ImageDict, data: &[u8]) -> Option<Gray> {
     // What the samples come to at most: four components of `bpc` bits a
     // pixel, and a predictor's byte a row.
     let sample_bits = 4 * bpc.clamp(1, 16) as u64;
-    let limit = (u64::from(d.width) * sample_bits).div_ceil(8) * u64::from(d.height)
+    let limit = ((u64::from(d.width) * sample_bits).div_ceil(8) * u64::from(d.height)
         + u64::from(d.height)
-        + 1024;
+        + 1024)
+        .min(super::MAX_INFLATED);
     for (i, f) in filters.iter().enumerate() {
         let last = i + 1 == filters.len();
         match *f {
             "flate" => {
-                bytes = std::borrow::Cow::Owned(inflate(&bytes, limit)?);
+                bytes = std::borrow::Cow::Owned(inflate(&bytes, limit, allowance)?);
                 if let Some(p) = int(d.head, b"/Predictor")
                     && p >= 2
                 {
@@ -600,6 +625,46 @@ mod tests {
         // A form is not an image, nor is a huge one decoded.
         assert!(ImageDict::of(b"/Subtype /Form /Image /Width 9 /Height 9").is_none());
         assert!(ImageDict::of(b"/Subtype /Image /Width 90000 /Height 90000").is_none());
+    }
+
+    /// A PDF of many page-sized images that each inflate a lot and then
+    /// fail (a JPEG that isn't one) inflates no more than its allowance,
+    /// tries only so many, and stacked flates aren't inflated at all.
+    #[test]
+    fn pdf_image_bombs_are_bounded() {
+        use std::io::Write as _;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(&vec![0u8; 48 << 20]).unwrap();
+        let bomb = z.finish().unwrap();
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        for i in 0..200 {
+            pdf.extend_from_slice(
+                format!(
+                    "{} 0 obj << /Type /XObject /Subtype /Image /Width 6000 /Height 6000 /BitsPerComponent 16 /ColorSpace /DeviceRGB /Filter [/FlateDecode /DCTDecode] /Length {} >>\nstream\n",
+                    i + 1,
+                    bomb.len()
+                )
+                .as_bytes(),
+            );
+            pdf.extend_from_slice(&bomb);
+            pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        }
+        let start = std::time::Instant::now();
+        let mut left = 64u64 << 20;
+        let mut decoded = 0;
+        pdf_pictures(&pdf, 4, &mut left, |_| {
+            decoded += 1;
+            true
+        });
+        assert_eq!(decoded, 0);
+        // Two streams' worth (32 MiB each) at most, then nothing left.
+        assert_eq!(left, 0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        // Two flates in a row: not even tried.
+        let head = b"/Subtype /Image /Width 600 /Height 600 /Filter [/FlateDecode /FlateDecode]";
+        let mut allowance = 64u64 << 20;
+        assert!(decode_pdf_image(&ImageDict::of(head).unwrap(), &bomb, &mut allowance).is_none());
+        assert_eq!(allowance, 64 << 20);
     }
 
     #[test]

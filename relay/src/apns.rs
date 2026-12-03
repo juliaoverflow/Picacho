@@ -26,6 +26,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const MAX_PAYLOAD: usize = 4096;
 /// How long a provider token is used before a new one is made.
 const TOKEN_LIFETIME: Duration = Duration::from_secs(40 * 60);
+/// APNs refuses provider tokens updated more often than this
+/// (TooManyProviderTokenUpdates).
+const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60);
 /// How long a request to APNs may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// The most of an APNs answer read (its error is a small JSON object).
@@ -52,22 +55,11 @@ pub struct Notification {
     pub payload: Vec<u8>,
 }
 
-/// What APNs did with a notification.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Accepted; APNs' id for it.
-    Delivered(String),
-    /// The device token is no longer valid for the app (it was uninstalled,
-    /// or the token belongs to another app or environment).
-    Gone,
-    /// Too many notifications to the device; try again after this long.
-    Throttled(Duration),
-    /// APNs refused or couldn't be reached, for a reason that isn't the
-    /// sender's (the relay's key, APNs down).
-    Unavailable(String),
-}
+/// What APNs did with a notification (the relay's outcome for any
+/// transport).
+pub use crate::deliver::Outcome;
 
-/// Sends notifications: APNs, or a fake in tests.
+/// Sends notifications to APNs.
 pub trait Sender: Send + Sync + 'static {
     fn send(&self, notification: Notification) -> impl Future<Output = Outcome> + Send;
 }
@@ -165,11 +157,17 @@ impl Apns {
             .build();
         let client =
             hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+                // HTTP/2's keepalive pings and the pool's idle timeout need
+                // a timer: without one hyper panics at the first handshake.
+                .timer(hyper_util::rt::TokioTimer::new())
+                .pool_timer(hyper_util::rt::TokioTimer::new())
                 .http2_only(true)
                 .pool_idle_timeout(Duration::from_secs(30 * 60))
-                // A connection that stopped answering is noticed and replaced.
+                // A connection that stopped answering is noticed and replaced,
+                // idle ones too (APNs keeps connections open for long).
                 .http2_keep_alive_interval(Duration::from_secs(60))
                 .http2_keep_alive_timeout(Duration::from_secs(20))
+                .http2_keep_alive_while_idle(true)
                 .build(connector);
         Ok(Self {
             credentials,
@@ -180,22 +178,28 @@ impl Apns {
         })
     }
 
-    /// The provider token, made again once it is old (or `fresh`: APNs
-    /// said it expired).
-    fn provider_token(&self, fresh: bool) -> Arc<str> {
+    /// The provider token, made again once it is old, or when APNs refused
+    /// `failed` as expired and it is still the one kept and old enough to
+    /// be replaced (Apple refuses updates more often than every 20
+    /// minutes). Many pushes refused at once with the same token make one
+    /// new token, not one each. `None`: `failed` can't be replaced yet.
+    fn provider_token(&self, failed: Option<&Arc<str>>) -> Option<Arc<str>> {
         let mut kept = self.token.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((token, made)) = &*kept
-            && !fresh
-            && made.elapsed() < TOKEN_LIFETIME
-        {
-            return token.clone();
+        if let Some((token, made)) = &*kept {
+            match failed {
+                None if made.elapsed() < TOKEN_LIFETIME => return Some(token.clone()),
+                // Another push replaced it already.
+                Some(failed) if !Arc::ptr_eq(failed, token) => return Some(token.clone()),
+                Some(_) if made.elapsed() < MIN_REFRESH_INTERVAL => return None,
+                _ => {}
+            }
         }
         let iat = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let token: Arc<str> = self.credentials.token(iat).into();
         *kept = Some((token.clone(), Instant::now()));
-        token
+        Some(token)
     }
 
     async fn send_once(
@@ -257,6 +261,10 @@ pub fn outcome(status: u16, id: String, reason: &str) -> Outcome {
         | (400, "BadDeviceToken")
         | (400, "DeviceTokenNotForTopic")
         | (400, "TopicDisallowed") => Outcome::Gone,
+        // About the relay's provider token, not the device.
+        (429, "TooManyProviderTokenUpdates") => {
+            Outcome::Unavailable("APNs refused a provider token update (too many)".into())
+        }
         (429, _) => Outcome::Throttled(Duration::from_secs(60)),
         _ => Outcome::Unavailable(format!("APNs refused it ({status} {reason})")),
     }
@@ -264,18 +272,22 @@ pub fn outcome(status: u16, id: String, reason: &str) -> Outcome {
 
 impl Sender for Apns {
     async fn send(&self, notification: Notification) -> Outcome {
-        let mut fresh = false;
+        let mut failed: Option<Arc<str>> = None;
         loop {
-            let token = self.provider_token(fresh);
+            let Some(token) = self.provider_token(failed.as_ref()) else {
+                return Outcome::Unavailable(
+                    "APNs refused the provider token, too recently made to replace".into(),
+                );
+            };
             match self.send_once(&notification, &token).await {
                 Ok((403, _, reason))
-                    if !fresh
+                    if failed.is_none()
                         && matches!(
                             reason.as_str(),
                             "ExpiredProviderToken" | "InvalidProviderToken"
                         ) =>
                 {
-                    fresh = true;
+                    failed = Some(token);
                 }
                 Ok((status, id, reason)) => return outcome(status, id, &reason),
                 Err(e) => return Outcome::Unavailable(e),
@@ -341,6 +353,35 @@ mod tests {
         assert!(Credentials::from_pem("not a key", "ABC", "TEAM").is_err());
     }
 
+    #[tokio::test]
+    async fn provider_tokens_are_refreshed_once() {
+        use p256::pkcs8::{EncodePrivateKey, LineEnding};
+        let pem = SigningKey::from_slice(&[0x42; 32])
+            .unwrap()
+            .to_pkcs8_pem(LineEnding::LF)
+            .unwrap();
+        let credentials = Credentials::from_pem(&pem, "ABC123DEFG", "TEAM123456").unwrap();
+        let apns = Apns::new(credentials, rustls::RootCertStore::empty()).unwrap();
+        let first = apns.provider_token(None).unwrap();
+        assert!(Arc::ptr_eq(&first, &apns.provider_token(None).unwrap()));
+        // Refused at once: too new to replace.
+        assert!(apns.provider_token(Some(&first)).is_none());
+        // Old enough: replaced once; others refused with the old one get
+        // the new one rather than making their own.
+        {
+            let mut kept = apns.token.lock().unwrap();
+            let made = &mut kept.as_mut().unwrap().1;
+            let Some(older) = made.checked_sub(MIN_REFRESH_INTERVAL) else {
+                return; // The clock started too recently to go back.
+            };
+            *made = older;
+        }
+        let second = apns.provider_token(Some(&first)).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        let third = apns.provider_token(Some(&first)).unwrap();
+        assert!(Arc::ptr_eq(&second, &third));
+    }
+
     #[test]
     fn answers_are_read() {
         assert_eq!(
@@ -352,6 +393,10 @@ mod tests {
         assert!(matches!(
             outcome(429, String::new(), "TooManyRequests"),
             Outcome::Throttled(_)
+        ));
+        assert!(matches!(
+            outcome(429, String::new(), "TooManyProviderTokenUpdates"),
+            Outcome::Unavailable(_)
         ));
         assert!(matches!(
             outcome(500, String::new(), "InternalServerError"),

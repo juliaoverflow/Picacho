@@ -2626,14 +2626,68 @@ impl MailApp {
             .rows(self.desktop_instant_notifications_row(cx))
             .rows(self.app_badge_row(cx))
     }
-    /// Instant notifications through the desktop's UnifiedPush distributor
-    /// (Linux and the BSDs, `unified_push`), where one was found.
+    /// Instant notifications on desktops: through the desktop's UnifiedPush
+    /// distributor (Linux and the BSDs, `unified_push`), where one was
+    /// found, and through a self-hosted push relay's FCM where the desktop
+    /// has none (Windows, macOS, Linux without a distributor: `relay_push`).
     fn desktop_instant_notifications_row(&self, cx: &Context<Self>) -> Option<Div> {
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "windows",
+            target_os = "macos"
+        ))]
         {
-            use crate::manage::unified_push::{self, Status};
-            let status = unified_push::status();
-            let available = unified_push::available();
+            use crate::manage::backend::relay_push;
+            let relay = crate::sync::push_relay::configured().is_some();
+            let through_fcm = relay_push::available_through_fcm();
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            let (available, caption): (bool, String) = {
+                use crate::manage::unified_push::{self, Status};
+                match unified_push::status() {
+                    Status::Distributor(name) if relay => (
+                        true,
+                        t!(
+                            "settings-instant-notifications-desktop-relay-caption",
+                            distributor = name
+                        ),
+                    ),
+                    Status::Distributor(name) => (
+                        true,
+                        t!(
+                            "settings-instant-notifications-desktop-caption",
+                            distributor = name
+                        ),
+                    ),
+                    // JMAP accounts keep their own connection here.
+                    _ if through_fcm => (
+                        true,
+                        t!("settings-instant-notifications-relay-fcm-api-caption").into(),
+                    ),
+                    Status::NoSessionBus => (
+                        false,
+                        t!("settings-instant-notifications-no-session-bus").into(),
+                    ),
+                    Status::NoDistributor | Status::Starting => (
+                        false,
+                        t!("settings-instant-notifications-no-distributor").into(),
+                    ),
+                }
+            };
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            let (available, caption): (bool, String) = if through_fcm {
+                (
+                    true,
+                    t!("settings-instant-notifications-relay-fcm-caption").into(),
+                )
+            } else if relay {
+                (
+                    false,
+                    t!("settings-instant-notifications-no-relay-fcm").into(),
+                )
+            } else {
+                (false, t!("settings-instant-notifications-no-relay").into())
+            };
             let mut instant = self
                 .switch(
                     "instant-notifications".into(),
@@ -2645,19 +2699,14 @@ impl MailApp {
             if !available {
                 instant = instant.opacity(0.5);
             }
-            let caption: String = match status {
-                Status::Distributor(name) => t!(
-                    "settings-instant-notifications-desktop-caption",
-                    distributor = name
-                ),
-                Status::NoSessionBus => t!("settings-instant-notifications-no-session-bus").into(),
-                Status::NoDistributor | Status::Starting => {
-                    t!("settings-instant-notifications-no-distributor").into()
-                }
-            };
             Some(self.toggle_row(t!("settings-instant-notifications"), &caption, instant))
         }
-        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "windows",
+            target_os = "macos"
+        )))]
         {
             let _ = cx;
             None
@@ -2687,7 +2736,7 @@ impl MailApp {
             cx,
         ))
     }
-    /// Instant notifications (iOS), where the push relay and an
+    /// Instant notifications (iOS), where a self-hosted push relay and an
     /// unencrypted store allow them (`apns_push`).
     #[cfg(target_os = "ios")]
     fn instant_notifications_row(&self, cx: &Context<Self>) -> Div {

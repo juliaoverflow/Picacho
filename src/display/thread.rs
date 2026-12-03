@@ -3,7 +3,7 @@
 //! belong together is `manage::conversation`'s, shared with summaries
 //! written as mail arrives.
 
-use crate::manage::conversation::{belongs, members, referenced};
+use crate::manage::conversation::{belongs, referenced};
 pub(super) use crate::manage::conversation::{conversation, conversation_subject};
 use crate::manage::model::Mail;
 use std::collections::{HashMap, HashSet};
@@ -80,6 +80,11 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
     let mut kept = Vec::new();
     let mut counts = HashMap::new();
     let mut candidates: Vec<usize> = Vec::new();
+    // Which messages are already candidates for the row being grouped:
+    // the row's number, so nothing needs clearing (nor sorting, to drop
+    // a message named twice).
+    let mut listed: Vec<usize> = vec![usize::MAX; messages.len()];
+    let mut seen_ids: HashSet<&str> = HashSet::new();
     for &row in rows {
         if taken.contains(&row) {
             continue;
@@ -117,18 +122,27 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
             let replyish = !m.references().is_empty() || m.subject.trim().to_lowercase() != *key;
             candidates.extend(if replyish { all } else { replies });
         }
-        // In the list's order, as `conversation` goes through them.
-        candidates.sort_unstable();
-        candidates.dedup();
-        let found = members(messages, m, key, candidates.iter().copied());
-        // Other copies of the members (labels, folders) go with them.
+        // Each candidate once, checked once: in the conversation, it is
+        // taken (other copies of a member, under labels or folders, go
+        // with it), and counted once per Message-ID, as `members` does.
+        seen_ids.clear();
+        let mut found = 0;
         for &i in &candidates {
-            if belongs(m, key, &messages[i]) {
-                taken.insert(i);
+            if listed[i] == row {
+                continue;
+            }
+            listed[i] = row;
+            let x = &messages[i];
+            if !belongs(m, key, x) {
+                continue;
+            }
+            taken.insert(i);
+            if x.message_id.is_empty() || seen_ids.insert(x.message_id.as_str()) {
+                found += 1;
             }
         }
-        if found.len() > 1 {
-            counts.insert(row, found.len());
+        if found > 1 {
+            counts.insert(row, found);
         }
     }
     (kept, counts)
@@ -139,6 +153,20 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
 pub(super) fn split_quoted(body: &str) -> (&str, Option<&str>) {
     let mut offset = 0;
     let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    // For each line, whether every line from it to the end (or to a "-- "
+    // signature) that isn't blank is quoted: one pass from the end, not a
+    // pass over the rest for each line (L² on a long quoted message).
+    let mut quoted_to_end = vec![true; lines.len() + 1];
+    for i in (0..lines.len()).rev() {
+        let l = lines[i];
+        quoted_to_end[i] = if l.trim().is_empty() {
+            quoted_to_end[i + 1]
+        } else if l.trim_start().starts_with("-- ") {
+            true
+        } else {
+            l.trim_start().starts_with('>') && quoted_to_end[i + 1]
+        };
+    }
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
         let attribution = crate::manage::composing::introduces_quote(t)
@@ -155,12 +183,7 @@ pub(super) fn split_quoted(body: &str) -> (&str, Option<&str>) {
                     .any(|l| l.trim_start().starts_with("Sent:")));
         // A run of quoted lines that continues to the end (ignoring a
         // trailing signature) also counts.
-        let quoted_tail = t.starts_with('>')
-            && lines[i..]
-                .iter()
-                .filter(|l| !l.trim().is_empty())
-                .take_while(|l| !l.trim_start().starts_with("-- "))
-                .all(|l| l.trim_start().starts_with('>'));
+        let quoted_tail = t.starts_with('>') && quoted_to_end[i];
         if (attribution || quoted_tail) && i > 0 {
             let written = body[..offset].trim_end();
             if written.is_empty() {
@@ -239,6 +262,12 @@ mod tests {
         // Inline answers between quotes are not hidden.
         let (_, quoted) = split_quoted("> Lunch?\nYes\n> Where?\nThe usual\n");
         assert!(quoted.is_none());
+        // Long quoted mail ending in a line that isn't quoted: one pass,
+        // not a pass over the rest for every line.
+        let long = format!("Reply\n{}footer\n", "> quoted line\n".repeat(200_000));
+        let started = std::time::Instant::now();
+        assert_eq!(split_quoted(&long).1, None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
         let (_, quoted) = split_quoted("Hi\nFrom: Ana\nSent: Monday\nTo: Bo\n\nOld");
         assert!(quoted.is_some());
     }

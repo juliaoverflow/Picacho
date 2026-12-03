@@ -1,10 +1,7 @@
 package tech.pinal.picacho;
 
 import android.app.LocaleManager;
-import android.appwidget.AppWidgetManager;
-import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Build;
@@ -88,24 +85,12 @@ final class Lang {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /**
+     * Every widget drawn again, in the new language: once, off the main
+     * thread, the snapshot read once for all of them (an update broadcast
+     * to each provider read and parsed it once each, on the main thread).
+     */
     private static void refreshWidgets(Context context) {
-        AppWidgetManager manager = AppWidgetManager.getInstance(context);
-        Class<?>[] providers = {
-            InboxWidgetProvider.class,
-            UnreadWidgetProvider.class,
-            CalendarWidgetProvider.class,
-            PackagesWidgetProvider.class,
-            ReceiptsWidgetProvider.class,
-        };
-        for (Class<?> provider : providers) {
-            int[] ids = manager.getAppWidgetIds(new ComponentName(context, provider));
-            if (ids.length == 0) {
-                continue;
-            }
-            Intent update = new Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-                    .setClass(context, provider)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
-            context.sendBroadcast(update);
-        }
+        WidgetStore.refreshAllAsync(context, null);
     }
 }

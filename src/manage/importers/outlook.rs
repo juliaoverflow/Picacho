@@ -117,14 +117,26 @@ impl Opened {
         }
     }
     /// The message `entry`, with its recipients and attachments (none read
-    /// for one larger than `limit`, which is left out by the caller).
+    /// for one larger than `limit`, which is left out by the caller). Its
+    /// size is what is read, counted as it is (its properties and each
+    /// attachment): the size it gives for itself (`PR_MESSAGE_SIZE`) is
+    /// only a first check, as a file can say anything, and attachments can
+    /// all name the same data.
     fn message(&self, entry: &EntryId, limit: usize) -> Result<(MapiMessage, bool)> {
+        fn bytes_of(props: &MapiProps) -> usize {
+            props.strings.values().map(String::len).sum::<usize>()
+                + props.binaries.values().map(Vec::len).sum::<usize>()
+        }
         macro_rules! read {
             ($store:expr, $message:ty, $attachment:ty) => {{
                 let m = <$message>::read($store.clone(), entry, None)?;
                 let props = props_of(m.properties().iter());
                 let size = props.fixed.get(&0x0E08).copied().unwrap_or(0);
                 if size > limit as u64 {
+                    return Ok((MapiMessage::default(), false));
+                }
+                let mut read = bytes_of(&props);
+                if read > limit {
                     return Ok((MapiMessage::default(), false));
                 }
                 let recipients = rows(m.recipient_table().map(|t| t.as_ref()));
@@ -136,6 +148,13 @@ impl Opened {
                             continue;
                         };
                         let mut props = props_of(a.properties().iter());
+                        read = read.saturating_add(bytes_of(&props));
+                        if let Some(AttachmentData::Binary(data)) = a.data() {
+                            read = read.saturating_add(data.buffer().len());
+                        }
+                        if read > limit {
+                            return Ok((MapiMessage::default(), false));
+                        }
                         match a.data() {
                             Some(AttachmentData::Binary(data)) => {
                                 props.binaries.insert(0x3701, data.buffer().to_vec());
@@ -147,6 +166,10 @@ impl Opened {
                                     recipients: rows(nested.recipient_table().map(|t| t.as_ref())),
                                     attachments: Vec::new(),
                                 };
+                                read = read.saturating_add(bytes_of(&inner.props));
+                                if read > limit {
+                                    return Ok((MapiMessage::default(), false));
+                                }
                                 attachments.push(MapiAttachment::Embedded(props, Box::new(inner)));
                             }
                             None => {}

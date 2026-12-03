@@ -127,9 +127,10 @@ impl Backend {
             }
             return;
         }
-        // The Gmail API and Microsoft Graph: their pushes can't reach a
-        // desktop app, so a small question every half minute stands in. So
-        // for zero-access Pinal Mail: its inbox's mod-sequence.
+        // The Gmail API and Microsoft Graph: their pushes reach Picacho only
+        // through a push relay (`relay_push`), so a small question every
+        // half minute stands in, or every ten while the relay's pushes come.
+        // So for zero-access Pinal Mail: its inbox's mod-sequence.
         if a.native_api() || a.zero_access() {
             self.stop_watching(&a.id);
             if let Some(w) = self.spawn_api_watch(a, Arc::new(changed)) {
@@ -351,11 +352,24 @@ impl Backend {
     }
     /// Asks every `every` whether the account's mailbox changed (see
     /// `mailbox_signature`), saying the inbox did when the answer changes,
-    /// until `stop`.
+    /// until `stop`. While the push relay's pushes for the account reach
+    /// this process (`relay_push_live`), it waits for them instead, asking
+    /// only every `relay_push::PUSHED_WATCH`.
     fn poll_signature(&self, a: &Account, stop: &AtomicBool, changed: &Changed, every: Duration) {
         let mut last: Option<String> = None;
         let mut wait = every;
-        while !pause(stop, wait) {
+        let listening = jmap_push::Listening::new(&a.id);
+        loop {
+            let stopped = if a.native_api() && self.relay_push_live(a) {
+                let longer = wait.max(super::relay_push::PUSHED_WATCH);
+                listening.wait(stop, longer);
+                stop.load(Ordering::Acquire)
+            } else {
+                pause(stop, wait)
+            };
+            if stopped {
+                break;
+            }
             let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.mailbox_signature(a)
             }))

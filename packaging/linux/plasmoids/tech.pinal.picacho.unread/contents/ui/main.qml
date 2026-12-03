@@ -40,6 +40,9 @@ PlasmoidItem {
     // The snapshot file's modification time (to the nanosecond) and size
     // when last read: unchanged, it isn't read (nor parsed) again.
     property string snapshotStamp: ""
+    // `picacho --widget-json` was asked for a snapshot already (see
+    // refreshSnapshot): not again until a Refresh.
+    property bool askedPicacho: false
 
     readonly property bool inPanel: Plasmoid.formFactor === PlasmaCore.Types.Horizontal
         || Plasmoid.formFactor === PlasmaCore.Types.Vertical
@@ -252,6 +255,9 @@ PlasmoidItem {
                     }
                 });
             }
+            // Picacho is asked once (it may not be there, or have nothing
+            // to show yet), not again at every tick; a Refresh asks again.
+            var asking = !root.snapshot && !root.askedPicacho;
             execSource.connectSource(
                 // The file Picacho keeps, as installed or as a Flatpak (at
                 // most 8 MiB of it: a snapshot is a few hundred KiB at
@@ -260,9 +266,10 @@ PlasmoidItem {
                 "f=" + shellQuote(snapshotPath()) + "; [ -r \"$f\" ] || f=" + shellQuote(flatpakSnapshotPath()) + "; "
                 + "if [ -r \"$f\" ]; then s=$(stat -c '%y %s' \"$f\" 2>/dev/null); echo \"$s\"; "
                 + "[ \"$s\" = " + shellQuote(root.snapshotStamp) + " ] || head -c 8388608 \"$f\" 2>/dev/null; "
-                + (root.snapshot ? "" : "else echo; picacho --widget-json 2>/dev/null; ")
+                + (root.snapshot || root.askedPicacho ? "" : "else echo; picacho --widget-json 2>/dev/null; ")
                 + "fi"
             );
+            if (asking) root.askedPicacho = true;
         } catch (e) {}
     }
 
@@ -382,6 +389,7 @@ PlasmoidItem {
                     icon.name: "view-refresh"
                     display: PlasmaComponents.AbstractButton.IconOnly
                     onClicked: {
+                        root.askedPicacho = false;
                         root.snapshotStamp = "";
                         root.refreshSnapshot();
                     }

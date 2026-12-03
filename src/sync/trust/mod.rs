@@ -21,6 +21,14 @@
 //! source) has a TLS client certificate, `Tls` carries it beside the
 //! connector, presented under an exception as when verified as usual.
 //!
+//! A client certificate goes only to a server already verified within the
+//! handshake (native-tls takes no verifying callback, so nothing can be
+//! checked between the server's certificate and the client's): under an
+//! exception, with the exception's certificate as the only root
+//! (`ClientCert::anchored`), so a server showing any other is refused
+//! before the certificate is sent. Such an exception's certificate must
+//! then be able to stand as a root: self-signed and current.
+//!
 //! The settings are a preference in the database (`PREFERENCE`): they
 //! belong to this computer and are never shared through settings sync,
 //! which only takes the settings it lists.
@@ -31,7 +39,7 @@ mod probe;
 mod tests;
 
 pub use cert::{CertInfo, normalize_host, read_certificates, valid_host};
-pub(crate) use http::{http_client, http_client_public, same_server_redirects};
+pub(crate) use http::{http_client, http_client_public, same_server_redirects, secure_redirects};
 pub use probe::{Acceptance, Probe, Upgrade, probe};
 
 use anyhow::{Result, bail, ensure};
@@ -389,6 +397,34 @@ impl Active {
     fn pin(&self, host: &str, port: u16) -> Option<[u8; 32]> {
         self.pins.get(&(host.to_owned(), port)).copied()
     }
+    /// The exception for `host` (normalized) on `port`.
+    fn exception(&self, host: &str, port: u16) -> Option<&Exception> {
+        self.settings
+            .exceptions
+            .iter()
+            .find(|e| e.host == host && e.port == port)
+    }
+    /// Whether `fingerprint` is the self-signed certificate of an exception
+    /// for another server than `host`:`port`: one that, standing as a root
+    /// (`exception_roots`), would verify itself anywhere it names.
+    fn excepted_elsewhere(&self, fingerprint: &[u8; 32], host: &str, port: u16) -> bool {
+        self.settings.exceptions.iter().any(|e| {
+            e.info.sha256 == *fingerprint
+                && e.info.self_issued
+                && !(e.host == host && e.port == port)
+        })
+    }
+    /// The exceptions' certificates that may stand as roots for a server
+    /// named in them: servers', never authorities' (one accepted for a
+    /// server must not vouch for others it signs).
+    fn exception_roots(&self) -> Vec<native_tls::Certificate> {
+        self.settings
+            .exceptions
+            .iter()
+            .filter(|e| !e.info.ca)
+            .filter_map(|e| native_tls::Certificate::from_der(&e.der).ok())
+            .collect()
+    }
     fn has_exceptions(&self) -> bool {
         !self.pins.is_empty()
     }
@@ -588,12 +624,15 @@ where
 
 /// A TLS client certificate and its key, presented to servers that ask
 /// for one (an account's, `sync::client_tls`), with the connectors made
-/// for it: one verifying the server as `connector` does, kept until the
-/// trust settings change, and one for servers with an exception.
+/// for it: one verifying the server as `connector` does, and one that also
+/// takes the exceptions' certificates as roots (web clients), each kept
+/// until the trust settings change; and, for a server with an exception,
+/// one taking only its certificate as root (`anchored`). None ever
+/// presents the certificate to a server it hasn't verified.
 pub struct ClientCert {
     identity: native_tls::Identity,
     verified: Mutex<Option<(u64, native_tls::TlsConnector)>>,
-    lenient: std::sync::OnceLock<native_tls::TlsConnector>,
+    with_exceptions: Mutex<Option<(u64, native_tls::TlsConnector)>>,
     /// Extra roots the server is verified with (tests' own authorities,
     /// without touching the process's settings).
     #[cfg(test)]
@@ -605,7 +644,7 @@ impl ClientCert {
         Self {
             identity,
             verified: Mutex::new(None),
-            lenient: std::sync::OnceLock::new(),
+            with_exceptions: Mutex::new(None),
             #[cfg(test)]
             roots: Vec::new(),
         }
@@ -640,16 +679,54 @@ impl ClientCert {
         *kept = Some((active.generation, connector.clone()));
         Ok(connector)
     }
-    fn lenient(&self) -> Result<native_tls::TlsConnector, native_tls::Error> {
-        if let Some(c) = self.lenient.get() {
-            return Ok(c.clone());
+    /// Verifying as `verified` does, with the exceptions' certificates
+    /// as further roots (`Active::exception_roots`), names checked: for web
+    /// clients, whose servers aren't known when the connector is made. An
+    /// exception's server is then verified within the handshake, before
+    /// the certificate is presented, where its certificate names it and
+    /// stands as a root; its fingerprint is checked after (`http`).
+    fn verified_with_exceptions(
+        &self,
+        active: &Active,
+    ) -> Result<native_tls::TlsConnector, native_tls::Error> {
+        let mut kept = self
+            .with_exceptions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((generation, connector)) = &*kept
+            && *generation == active.generation
+        {
+            return Ok(connector.clone());
         }
-        let connector = base_builder()
-            .identity(self.identity.clone())
-            .danger_accept_invalid_certs(true)
+        let mut builder = base_builder();
+        for root in active
+            .tls_roots
+            .iter()
+            .cloned()
+            .chain(active.exception_roots())
+        {
+            builder.add_root_certificate(root);
+        }
+        #[cfg(test)]
+        for root in &self.roots {
+            builder.add_root_certificate(root.clone());
+        }
+        let connector = builder.identity(self.identity.clone()).build()?;
+        *kept = Some((active.generation, connector.clone()));
+        Ok(connector)
+    }
+    /// For a server with an exception: its certificate (`der`) the only
+    /// root, whatever names it holds. The server is verified with it during
+    /// the handshake, so the certificate is presented only to one showing
+    /// that certificate (or one it signed, which the fingerprint check
+    /// after refuses).
+    fn anchored(&self, der: &[u8]) -> Result<native_tls::TlsConnector, native_tls::Error> {
+        base_builder()
+            .disable_built_in_roots(true)
+            .add_root_certificate(native_tls::Certificate::from_der(der)?)
             .danger_accept_invalid_hostnames(true)
-            .build()?;
-        Ok(self.lenient.get_or_init(|| connector).clone())
+            .identity(self.identity.clone())
+            .build()
     }
 }
 
@@ -805,14 +882,52 @@ where
             .map(|s| (s, false))
             .map_err(failed);
     };
-    let lenient = match client {
-        Some(client) => client.lenient().map_err(unbuilt)?,
-        None => unverified().map_err(|e| TlsError::Handshake {
-            error: e.to_string(),
-            certificate: false,
-        })?,
+    let secured = match client {
+        // Verified against the exception's certificate within the
+        // handshake: a server showing another never gets the client's.
+        // One self-signed is its own root; one an authority issued is
+        // verified as usual (with the authorities trusted here), names and
+        // all.
+        Some(client) => {
+            let exception = active
+                .exception(&normalized, port)
+                .ok_or(TlsError::NoCertificate)?;
+            let connector = if exception.info.self_issued {
+                client.anchored(&exception.der)
+            } else {
+                client.verified(active)
+            }
+            .map_err(unbuilt)?;
+            connector.connect(name, stream).map_err(|e| {
+                let error = e.to_string();
+                let certificate = about_certificate(&error);
+                if certificate && record {
+                    note_rejection(&normalized, port, upgrade, &error);
+                }
+                TlsError::Handshake {
+                    error: if certificate {
+                        format!(
+                            "{} ({error})",
+                            t!(
+                                "trust-exception-unverifiable-with-client-certificate",
+                                host = normalized.as_str()
+                            )
+                        )
+                    } else {
+                        error
+                    },
+                    certificate,
+                }
+            })?
+        }
+        None => {
+            let lenient = unverified().map_err(|e| TlsError::Handshake {
+                error: e.to_string(),
+                certificate: false,
+            })?;
+            lenient.connect(name, stream).map_err(failed)?
+        }
     };
-    let secured = lenient.connect(name, stream).map_err(failed)?;
     // Nothing has been sent yet: the certificate is checked first.
     let found = secured
         .peer_certificate()

@@ -1113,19 +1113,37 @@ impl LimitedAllocator {
         if limit == 0 {
             return true;
         }
-        let n = n as isize;
-        let now = ALLOCATED.fetch_add(n, Ordering::Relaxed) + n;
-        if now > limit as isize {
-            // No limit for what exiting allocates.
+        // A layout's size is at most isize::MAX; the sum saturates rather
+        // than overflowing (a panic, in an allocator).
+        let n = isize::try_from(n).unwrap_or(isize::MAX);
+        let now = ALLOCATED.fetch_add(n, Ordering::Relaxed).saturating_add(n);
+        if now > isize::try_from(limit).unwrap_or(isize::MAX) {
             MEMORY_LIMIT.store(0, Ordering::Relaxed);
-            std::process::exit(EXIT_OVER_MEMORY);
+            // Straight out, with no exit handlers or flushing: those take
+            // locks (stdio's, the allocator's own) a thread may hold right
+            // now, here inside an allocation, and would wait for ever.
+            Self::exit_now();
         }
         true
+    }
+    #[cfg(unix)]
+    fn exit_now() -> ! {
+        // Safety: ends the process; touches nothing of it.
+        unsafe { libc::_exit(EXIT_OVER_MEMORY) }
+    }
+    #[cfg(windows)]
+    fn exit_now() -> ! {
+        // The C runtime's, always linked.
+        unsafe extern "C" {
+            fn _exit(status: i32) -> !;
+        }
+        // Safety: as above.
+        unsafe { _exit(EXIT_OVER_MEMORY) }
     }
     #[inline]
     fn give(n: usize) {
         if MEMORY_LIMIT.load(Ordering::Relaxed) != 0 {
-            ALLOCATED.fetch_sub(n as isize, Ordering::Relaxed);
+            ALLOCATED.fetch_sub(isize::try_from(n).unwrap_or(isize::MAX), Ordering::Relaxed);
         }
     }
 }

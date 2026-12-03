@@ -375,19 +375,56 @@ same version in `Cargo.toml`.
   365 and Outlook accounts read through Microsoft Graph, rather than when
   iOS next lets Picacho check (background app refresh: 15 minutes at the
   soonest, often hours). The server pushes to
-  Picacho's push relay (`relay/`, a server of its own; Pinal runs
-  `https://push.pinal.tech`), which passes it on through Apple's push
+  a Picacho push relay you host yourself (`relay/`, a server of its own;
+  Pinal doesn't run one, so there is none until Settings → Developer →
+  Config or the build names one), which passes it on through Apple's push
   service to a Notification Service Extension: it checks the account with
   the same filtering as every check (rules, junk filter, Screener, VIPs,
   quiet hours) and shows who wrote and about what, with the usual buttons,
   or nothing where nothing new arrived. JMAP's pushes are encrypted to keys
   that never leave the device, and of Microsoft's notifications nothing is
   passed on; the relay keeps nothing. Settings → General →
-  **Instant notifications** (on by default; not with an encrypted local
-  database). The mail store moves into the App Group container the app
+  **Instant notifications** (on by default where a relay is set; not with
+  an encrypted local database). The mail store moves into the App Group container the app
   shares with its extensions, and credentials become readable after the
   phone's first unlock, in a keychain group the extension shares. See
   `docs/PUSH.md`.
+
+- **Instant notifications through a self-hosted push relay on every
+  platform, and for Gmail**. The push relay (`relay/`, which you run
+  yourself: Pinal doesn't) now takes Gmail's notifications as well as JMAP's
+  and Microsoft Graph's (Gmail's `users.watch` on a Cloud Pub/Sub topic of
+  your Google Cloud project, whose push subscription posts to the relay),
+  and reaches every device: through Apple's push service on iPhone and
+  iPad, through the UnifiedPush distributor on Android and Linux (the
+  relay's message encrypted to the device and signed with the relay's VAPID
+  key), and through Firebase Cloud Messaging elsewhere, over one connection
+  Picacho keeps itself to the relay's Firebase project, with no Google
+  library: Windows, macOS, and Android and Linux without a distributor.
+  Microsoft 365, Outlook and Gmail accounts get new mail pushed on all of
+  them, their watchers asking every ten minutes rather than every half
+  minute while pushes come; on Windows and macOS, JMAP accounts too.
+  Settings → General → Instant notifications now shows on Windows and
+  macOS once a relay and its Firebase project are set (Settings → Developer
+  → Config → Push relay, or `PICACHO_PUSH_RELAY` and `PICACHO_RELAY_FCM_*`
+  at build time). The relay can run without APNs, serving only the other
+  transports; it posts to devices' push services only on the public
+  internet, and keeps Gmail's registrations (an HMAC of each address, the
+  endpoints sealed) in `RELAY_STATE_DIR`. Every part of the relay (each
+  transport, Gmail, Proton) is off until its operator turns it on. See
+  `relay/README.md` and `docs/PUSH.md`.
+
+- **Proton Mail's pushes through a self-hosted push relay, on iPhone and
+  iPad, and on Android and Linux with a UnifiedPush distributor**. Where
+  the relay takes them (`RELAY_PROTON=1`), it holds the FCM connection
+  Proton pushes to, logged in with a registration Picacho makes itself with
+  Proton's Firebase project, and passes each push on still encrypted to the
+  device key, which never leaves the device: Picacho registers its sessions
+  with Proton from the device, and the relay never talks to Proton. On iOS
+  the push wakes the Notification Service Extension, which checks the
+  account; on Android and Linux it comes through the distributor and is
+  shown as before, without Picacho keeping a connection of its own.
+  Elsewhere Picacho keeps its own connection, as before.
 
 - **Instant notifications on Linux through the desktop's push service**:
   JMAP accounts get new mail pushed through the desktop's UnifiedPush
@@ -1184,6 +1221,108 @@ same version in `Cargo.toml`.
   again from its start after every line, which a reply full of small
   literals made take time growing with the square of its size (Picacho-Patches'
   imap 0001).
+
+- An email's `<svg>` can no longer smuggle markup past Picacho's checks
+  as the text of an HTML element inside it (`<desc><plaintext>`): such
+  elements are removed, and the SVG is written out for its renderer with
+  all text escaped (Picacho-Patches' blitz-dom 0010). The pictures inside
+  an email's SVGs (and an SVG attachment's preview) share one budget of
+  pixels with its other images, so many pictures each within the limit
+  can't add up to gigabytes; an SVG the checks can't read is refused.
+- A server's SCRAM sign-in must now end with its proof: one that accepts
+  before sending it (or after a step of the sign-in failed) is refused, over
+  IMAP, SMTP, POP3 and ManageSieve. Exchange's Kerberos sign-in likewise
+  needs the server's own answer where the ticket asked for one.
+- A TLS client certificate goes only to a server verified within the
+  handshake: under a certificate exception, against the exception's own
+  certificate (a self-signed one), so a machine in the middle never sees it.
+  An exception whose certificate is expired or issued by an authority that
+  isn't trusted no longer works together with a client certificate (add the
+  authority instead). Web clients presenting a certificate verify in one
+  handshake, without the second connection they made while any exception
+  existed.
+- Android: another app can no longer make itself Picacho's UnifiedPush
+  distributor (and receive every JMAP account's push token) with a forged
+  broadcast: a distributor change is honored only for one of Picacho's own
+  tokens, and from Android 14 only from the distributor in use. Push
+  broadcasts are handled by two threads at most.
+- iPhone and iPad: closing or moving a window no longer risks a crash when a
+  frame is asked for at the same moment, and a notification about to time
+  out is never changed while iOS shows it. A shared file named
+  `share.json` is kept as it was, rather than replaced by the share's own
+  list.
+- Restoring a backup never names a PKCS#11 library to load (security keys
+  are added again from the key), and a backup holding passwords without a
+  passphrase is refused.
+- Opening an attachment that is a program with Open With… shows it in its
+  folder, as Open does. Links in an email that Picacho wouldn't open
+  (`file:`, `javascript:`) aren't handed to screen readers' accessibility
+  tree, and an email link in a message's own window writes a message in
+  Picacho.
+- S/MIME reads what a certificate may be used for from its extensions, not
+  OpenSSL's printed text, which a crafted certificate could make say more.
+- Calendar feeds and redirects presenting a client certificate are never
+  sent from https to plain http; a time zone service a calendar server names
+  on another host is never one on this computer or its network.
+- IMAP: folder note and filter names that need it are quoted, and a note's
+  text sent as a LITERAL+ literal is never read as another literal's start.
+  xCal and xCard never write a property's name as markup, and deeply nested
+  calendars are refused rather than read without end.
+- OpenPGP checks at most 16 signatures of each signed part, and a signature
+  naming a key that isn't here is no longer tried against every key in the
+  keyring.
+- Reading attachments' text and importing archives is bounded: a PDF's
+  images for OCR inflate within the message's allowance, PST messages by
+  what is actually read, Outlook for Mac archives found in Downloads by a
+  budget for the whole scan, Takeout `.tgz` archives to a hundred times
+  their size, and a `.gz` attachment within its archive's allowance; a tar
+  header claiming an impossible size is damage. Encrypted inline-PGP files
+  decrypt within one allowance together.
+- Flatpak: Picacho no longer sees every device and the host's whole Secret
+  Service. USB security keys take `flatpak override --user --device=all
+  tech.pinal.picacho` (Picacho says so when it finds none); a desktop without
+  a Secret portal takes `flatpak override --user
+  --talk-name=org.freedesktop.secrets tech.pinal.picacho`.
+- Push relay: protocol detection has a time limit (a connection that sends
+  nothing no longer holds a slot), `X-Forwarded-For` is believed only from
+  configured proxies, IPv6 clients are limited by their /64, a flood of new
+  clients no longer resets everyone's limits, pushes are limited per device
+  and per sender too, unsigned pushes no longer use up a VAPID endpoint's
+  allowance, APNs' development environment needs `RELAY_ALLOW_SANDBOX=1`,
+  and endpoints name their app by its bundle ID's hash, so `APNS_TOPICS` can
+  be edited (see relay/README.md).
+
+### Performance
+
+- Push relay: real pushes to APNs work (the HTTP/2 client had no timer and
+  panicked at its first connection), idle APNs connections are kept alive,
+  and many pushes refused at once with an expired provider token make one
+  new token, not one each.
+- Marking messages read, starred or labelled, and server conversation ids,
+  write the message's row alone, without reading or rewriting its text.
+  Follow-ups are checked for replies in one pass, not one each.
+- Maildir housekeeping writes each step in one transaction.
+- Exchange (NTLM) signs in once per connection rather than before every
+  request, and other sign-ins no longer wait on one another.
+- Opening a long plain-text message whose quote runs to its end no longer
+  takes time growing with the square of its length. The formatted editor
+  keeps its layout while an input method composes, checks spelling again
+  only in the paragraph changed, and no longer copies the document on every
+  frame. Grouping conversations checks each message once.
+- A notification's Reply and a widget's message link look the message up,
+  and decrypt it, off the window's thread.
+- iPhone and iPad: shares are collected off the main thread, and their old
+  files removed. Android: widgets are drawn off the main thread, a language
+  change redraws them once, and pushes no longer leave a thread waiting out
+  the half minute.
+- Web clients for public lookups are kept rather than built for each,
+  checking recipients' MTA-STS policies uses at most eight threads, and
+  caches of time zones, servers' details and sender checks are bounded.
+- Takeout `.tgz` archives: small files (contacts, calendars, tasks) are kept
+  as they're looked at, rather than inflated from the archive's start again
+  for each import.
+- KDE Plasma's widgets ask Picacho for a snapshot once, not every few
+  seconds while there is none.
 
 ## [0.2.0] - 2026-11-28
 

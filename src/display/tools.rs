@@ -455,9 +455,11 @@ pub(super) fn decode_image_preview(
                 resolve_data: {
                     // Each picture inside checked as usvg reaches it, nested
                     // SVGs' too (`svg_guard::data_allowed`).
+                    // Their pixels from one budget for the whole SVG.
                     let default = resvg::usvg::ImageHrefResolver::default_data_resolver();
+                    let used = std::sync::atomic::AtomicU64::new(0);
                     Box::new(move |mime, data, opts| {
-                        if !crate::display::html::svg_guard::data_allowed(&data) {
+                        if !crate::display::html::svg_guard::data_allowed(&data, &used) {
                             return None;
                         }
                         default(mime, data, opts)
@@ -785,10 +787,36 @@ impl MailApp {
                         .essence_str()
                         .to_owned()
                 };
+                // A program or script from an email isn't handed to an app
+                // either (an interpreter, or Windows' Open With): it's shown
+                // in its folder, as Open does (`opened::runs_code`).
+                let runs_code = |name: &str| crate::manage::backend::opened::runs_code(name);
+                if runs_code(&a.name) {
+                    self.task(
+                        cx,
+                        move |b| b.attachment_file(&account, &m, a.part, &a.name),
+                        move |this, result: anyhow::Result<std::path::PathBuf>, cx| match result {
+                            Ok(path) => {
+                                cx.reveal_path(&path);
+                                this.notice(t!("tools-programs-arent-opened"), true, cx);
+                            }
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        },
+                    );
+                    return;
+                }
                 self.task(
                     cx,
                     move |b| -> anyhow::Result<(std::path::PathBuf, Option<Vec<OpenWithApp>>)> {
                         let path = b.attachment_file(&account, &m, a.part, &a.name)?;
+                        // Saved under another name that runs code: shown
+                        // in its folder (no apps), never opened.
+                        if path
+                            .file_name()
+                            .is_some_and(|n| runs_code(&n.to_string_lossy()))
+                        {
+                            return Ok((path, Some(Vec::new())));
+                        }
                         #[cfg(windows)]
                         {
                             // Windows' own Open With dialog lists the apps.
@@ -830,6 +858,11 @@ impl MailApp {
                         Ok((path, Some(apps))) => {
                             if apps.is_empty() {
                                 cx.reveal_path(&path);
+                                if path.file_name().is_some_and(|n| {
+                                    crate::manage::backend::opened::runs_code(&n.to_string_lossy())
+                                }) {
+                                    this.notice(t!("tools-programs-arent-opened"), true, cx);
+                                }
                                 return;
                             }
                             let mut entries: Vec<Entry> = apps
@@ -868,6 +901,13 @@ impl MailApp {
                 );
             }
             ToolAction::OpenAttachmentIn(path, app) => {
+                if path.file_name().is_some_and(|n| {
+                    crate::manage::backend::opened::runs_code(&n.to_string_lossy())
+                }) {
+                    cx.reveal_path(&path);
+                    self.notice(t!("tools-programs-arent-opened"), true, cx);
+                    return;
+                }
                 if let Err(e) = crate::display::open_with::open_in(&app, &path) {
                     self.notice(
                         t!(
@@ -1755,31 +1795,44 @@ impl MailApp {
                 // a message kept here, of that account, or opens its inbox:
                 // `picacho:` links can come from anywhere (a web page), and
                 // they only ever show what is here.
-                let Some(mailbox) = self
-                    .backend
-                    .store
-                    .message(&id)
-                    .ok()
-                    .flatten()
-                    .filter(|m| m.account == account)
-                    .map(|m| m.mailbox())
-                else {
-                    let account =
-                        Some(account).filter(|a| self.accounts.iter().any(|x| &x.id == a));
-                    self.open_widget_action(WidgetAction::Inbox { account }, w, cx);
-                    return;
+                // Looked up off the window's thread (the cache's reader may
+                // wait on a sync), then opened in the window.
+                let backend = self.backend.clone();
+                let found = {
+                    let (id, account) = (id.clone(), account.clone());
+                    cx.background_spawn(async move {
+                        backend
+                            .store
+                            .message(&id)
+                            .ok()
+                            .flatten()
+                            .filter(|m| m.account == account)
+                            .map(|m| m.mailbox())
+                    })
                 };
-                self.open_notified(
-                    crate::display::notify::Target {
-                        account,
-                        mailbox,
-                        message: Some(id),
-                        messages: Vec::new(),
-                        action: None,
-                    },
-                    w,
-                    cx,
-                );
+                cx.spawn_in(w, async move |this, cx| {
+                    let mailbox = found.await;
+                    let _ = this.update_in(cx, |this, w, cx| {
+                        let Some(mailbox) = mailbox else {
+                            let account =
+                                Some(account).filter(|a| this.accounts.iter().any(|x| &x.id == a));
+                            this.open_widget_action(WidgetAction::Inbox { account }, w, cx);
+                            return;
+                        };
+                        this.open_notified(
+                            crate::display::notify::Target {
+                                account,
+                                mailbox,
+                                message: Some(id),
+                                messages: Vec::new(),
+                                action: None,
+                            },
+                            w,
+                            cx,
+                        );
+                    });
+                })
+                .detach();
             }
             WidgetAction::Compose { account } => {
                 if let Some(id) = account
@@ -1869,17 +1922,28 @@ impl MailApp {
             let Some(id) = target.message.clone() else {
                 return;
             };
-            let store = &self.backend.store;
-            let found = store
-                .message(&id)
-                .ok()
-                .flatten()
-                .or_else(|| store.by_message_id(&id).ok().flatten());
-            let Some(m) = found else { return };
-            w.activate_window();
-            cx.activate(true);
-            let m = self.backend.with_readable(vec![m]).remove(0);
-            self.compose_reply(1, Some(m), None, w, cx);
+            // Found and decrypted off the window's thread (the cache's
+            // reader may wait on a sync; a security key may be asked), the
+            // reply then written in the window.
+            let backend = self.backend.clone();
+            let found = cx.background_spawn(async move {
+                let store = &backend.store;
+                let m = store
+                    .message(&id)
+                    .ok()
+                    .flatten()
+                    .or_else(|| store.by_message_id(&id).ok().flatten())?;
+                backend.with_readable(vec![m]).pop()
+            });
+            cx.spawn_in(w, async move |this, cx| {
+                let Some(m) = found.await else { return };
+                let _ = this.update_in(cx, |this, w, cx| {
+                    w.activate_window();
+                    cx.activate(true);
+                    this.compose_reply(1, Some(m), None, w, cx);
+                });
+            })
+            .detach();
             return;
         }
         let Some(change) = crate::display::notify::quick_change(action) else {

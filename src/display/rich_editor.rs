@@ -130,6 +130,10 @@ pub(super) struct Look {
 pub(super) struct RichEditor {
     pub(super) doc: Doc,
     pub(super) sel: Selection,
+    /// Each block's misspelled words, by what decides them (see
+    /// `Builder::misspelled`): a keystroke lays the document out again,
+    /// and would otherwise check every word of every block.
+    misspellings: std::cell::RefCell<std::collections::HashMap<u64, Vec<std::ops::Range<usize>>>>,
     /// What an input method is composing.
     marked: Option<(Pos, Pos)>,
     /// The style typing continues in, set by a format toggled with nothing
@@ -227,6 +231,7 @@ impl RichEditor {
         Self {
             doc,
             sel: Selection::default(),
+            misspellings: Default::default(),
             marked: None,
             pending: None,
             undo: Vec::new(),
@@ -933,7 +938,7 @@ impl RichEditor {
         let Some(layout) = self.layout.clone() else {
             return;
         };
-        let Some(caret) = layout.caret(&self.doc, self.sel.head) else {
+        let Some(caret) = layout.caret(self.sel.head) else {
             return;
         };
         let x = *self.goal_x.get_or_insert(caret.origin.x);
@@ -1587,7 +1592,7 @@ impl RichEditor {
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 self.selecting = false;
                 let at = layout
-                    .caret(&self.doc, self.sel.start())
+                    .caret(self.sel.start())
                     .map_or(event.position, |c| layout.origin.get() + c.origin);
                 self.open_menu(at, cx);
             }
@@ -1609,7 +1614,7 @@ impl RichEditor {
                     (gpui_base::SelectionEdge::Start, self.sel.start()),
                     (gpui_base::SelectionEdge::End, self.sel.end()),
                 ] {
-                    if let Some(c) = layout.caret(&self.doc, at)
+                    if let Some(c) = layout.caret(at)
                         && gpui_base::TouchHandle::hit_bounds(
                             edge,
                             Bounds::new(o + c.origin, c.size),
@@ -1655,7 +1660,7 @@ impl RichEditor {
                     return false;
                 }
                 let at = layout
-                    .caret(&self.doc, self.sel.start())
+                    .caret(self.sel.start())
                     .map_or(event.position, |c| layout.origin.get() + c.origin);
                 self.open_menu(at, cx);
                 true
@@ -1933,10 +1938,21 @@ impl RichEditor {
     // Positions as input methods see them: UTF-16 offsets in the text,
     // blocks a line apart.
 
+    /// Block `i`'s text's length in UTF-16, counted in its runs (not
+    /// copied out into a string, as each input event asked of every block
+    /// before the caret).
+    fn block_utf16(&self, i: usize) -> usize {
+        self.doc
+            .block(i)
+            .runs
+            .iter()
+            .map(|r| r.text.encode_utf16().count())
+            .sum()
+    }
     fn utf16_of(&self, p: Pos) -> usize {
         let mut n = 0;
         for i in 0..p.block.min(self.doc.blocks.len()) {
-            n += self.block_text(i).encode_utf16().count() + 1;
+            n += self.block_utf16(i) + 1;
         }
         let text = self.block_text(p.block.min(self.doc.blocks.len() - 1));
         n + text[..p.offset.min(text.len())].encode_utf16().count()
@@ -1944,9 +1960,9 @@ impl RichEditor {
     fn pos_of_utf16(&self, u: usize) -> Pos {
         let mut left = u;
         for i in 0..self.doc.blocks.len() {
-            let text = self.block_text(i);
-            let len = text.encode_utf16().count();
+            let len = self.block_utf16(i);
             if left <= len || i + 1 == self.doc.blocks.len() {
+                let text = self.block_text(i);
                 let mut count = 0;
                 for (byte, ch) in text.char_indices() {
                     if count >= left {
@@ -2180,7 +2196,7 @@ impl RichEditor {
     /// Where the caret at `p` is drawn, in the window (tests).
     pub(super) fn caret_rect(&self, p: Pos) -> Option<Bounds<Pixels>> {
         let l = self.layout.as_ref()?;
-        let c = l.caret(&self.doc, p)?;
+        let c = l.caret(p)?;
         Some(Bounds::new(l.origin.get() + c.origin, c.size))
     }
     pub(super) fn menu_open(&self) -> bool {
@@ -2446,7 +2462,7 @@ impl EntityInputHandler for RichEditor {
     ) -> Option<Bounds<Pixels>> {
         let layout = self.layout.as_ref()?;
         let p = self.pos_of_utf16(range.start);
-        let caret = layout.caret(&self.doc, p)?;
+        let caret = layout.caret(p)?;
         Some(Bounds::new(layout.origin.get() + caret.origin, caret.size))
     }
     fn character_index_for_point(
@@ -2786,6 +2802,9 @@ struct LayoutKey {
     transient: u64,
     /// The word being typed, which isn't checked yet.
     typing: Option<(usize, usize)>,
+    /// What an input method is composing (underlined): part of the key,
+    /// so the layout is kept while composing, as at any other time.
+    marked: Option<(Pos, Pos)>,
 }
 
 #[derive(Default)]
@@ -3142,7 +3161,7 @@ impl Layout {
             .map(|i| i.bounds)
     }
     /// The caret's box at `p`.
-    fn caret(&self, _doc: &Doc, p: Pos) -> Option<Bounds<Pixels>> {
+    fn caret(&self, p: Pos) -> Option<Bounds<Pixels>> {
         let b = self.blocks.get(p.block)?;
         let mut last = None;
         for piece in &b.pieces {
@@ -3477,6 +3496,7 @@ fn layout_key(e: &RichEditor, typing: Option<(usize, usize)>) -> LayoutKey {
         ),
         transient: e.transient,
         typing,
+        marked: e.marked,
     }
 }
 
@@ -3879,8 +3899,30 @@ impl Builder<'_> {
             return vec![];
         }
         let b = e.doc.block(bi);
+        // What decides them: the text, the language and the checker's
+        // answers (`epoch`), the word being typed here (not checked yet),
+        // and where links and code are.
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut h);
+            language.hash(&mut h);
+            // A word learned or ignored, a checker made since.
+            crate::manage::spelling::spelling().epoch().hash(&mut h);
+            self.typing
+                .filter(|(block, _)| *block == bi)
+                .map(|(_, at)| at)
+                .hash(&mut h);
+            for run in &b.runs {
+                (run.text.len(), run.style.link.is_some(), run.style.code).hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some(found) = e.misspellings.borrow().get(&key) {
+            return found.clone();
+        }
         let spelling = crate::manage::spelling::spelling();
-        crate::manage::spelling::words(text)
+        let found: Vec<std::ops::Range<usize>> = crate::manage::spelling::words(text)
             .into_iter()
             .filter(|r| self.typing != Some((bi, r.start)))
             .filter(|r| {
@@ -3889,7 +3931,14 @@ impl Builder<'_> {
                     && !style.code
                     && spelling.misspelled(language, &text[r.clone()])
             })
-            .collect()
+            .collect();
+        let mut kept = e.misspellings.borrow_mut();
+        // Bounded: blocks edited away leave entries nothing asks for.
+        if kept.len() >= 4096 {
+            kept.clear();
+        }
+        kept.insert(key, found.clone());
+        found
     }
 
     /// Text and pictures of block `bi` flowed into rows: words wrap at
@@ -4328,8 +4377,7 @@ impl Element for RichText {
             (e.reveal, e.sel.head)
         };
         if reveal {
-            let doc = self.editor.read(cx).doc.clone();
-            if let Some(caret) = layout.caret(&doc, head) {
+            if let Some(caret) = layout.caret(head) {
                 let scroll = self.editor.read(cx).scroll.clone();
                 let caret = Bounds::new(bounds.origin + caret.origin, caret.size);
                 if scroll_to_show(&scroll, caret) {
@@ -4405,7 +4453,9 @@ impl Element for RichText {
             window.set_cursor_style(CursorStyle::ResizeLeftRight, h);
         }
         let highlights = self.editor.read(cx).highlights.clone();
-        let (focus, sel, look, blank, placeholder, doc, handles, resizable) = {
+        // Not the document: what's painted is in the layout, and copying
+        // it every frame cost as much as the document is long.
+        let (focus, sel, look, blank, placeholder, handles, resizable) = {
             let e = self.editor.read(cx);
             (
                 e.focus.clone(),
@@ -4413,7 +4463,6 @@ impl Element for RichText {
                 e.look,
                 e.doc.blocks.len() == 1 && e.doc.block(0).is_empty(),
                 e.placeholder.clone(),
-                e.doc.clone(),
                 e.touch_handles(),
                 e.selected_picture(),
             )
@@ -4636,7 +4685,7 @@ impl Element for RichText {
         }
         if focused
             && sel.is_empty()
-            && let Some(caret) = layout.caret(&doc, sel.head)
+            && let Some(caret) = layout.caret(sel.head)
         {
             window.paint_quad(fill(
                 Bounds::new(o + caret.origin, caret.size),
@@ -4677,7 +4726,7 @@ impl Element for RichText {
                 (gpui_base::SelectionEdge::Start, sel.start()),
                 (gpui_base::SelectionEdge::End, sel.end()),
             ] {
-                if let Some(caret) = layout.caret(&doc, at) {
+                if let Some(caret) = layout.caret(at) {
                     gpui_base::TouchHandle::paint(
                         edge,
                         Bounds::new(o + caret.origin, caret.size),
@@ -4882,7 +4931,6 @@ fn cached_layout(
     if let Some(l) = &e.layout
         && l.key == layout_key(e, typing)
         && l.width == width
-        && e.marked.is_none()
     {
         return l.clone();
     }

@@ -215,6 +215,8 @@ sync-fido-that-security-key-couldnt-be-used = That security key couldn't be used
 
 sync-fido-no-security-key-was-found-plug = No security key was found. Plug one in and try again.
 
+sync-fido-flatpak-cant-see-security-keys = No security key was found: this Flatpak can't see USB security keys unless you let it see your devices. Run `flatpak override --user --device=all tech.pinal.picacho`, start Picacho again, and try again.
+
 sync-fido-sign-in-cancelled = Sign-in cancelled.
 
 sync-fido-your-phone-didnt-connect-in-time = Your phone didn't connect in time. Try again, with Bluetooth on on both devices.
@@ -1451,6 +1453,8 @@ sync-sasl-the-server-sent-an-unexpected-challenge = The server sent an unexpecte
 sync-sasl-the-server-didnt-prove-it-knows = The server didn't prove it knows your password (no SCRAM signature); not signed in.
 
 sync-sasl-the-server-accepted-the-kerberos-sign = The server accepted the Kerberos sign-in before proving who it is; not signed in.
+
+sync-sasl-the-server-accepted-before-the-sign-in-ended = The server accepted the sign-in before it had finished, without proving who it is; not signed in.
 
 sync-sasl-kerberos-made-a-malformed-first-token = Kerberos made a malformed first token.
 

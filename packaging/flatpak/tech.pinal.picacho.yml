@@ -23,22 +23,23 @@ finish-args:
   - --share=ipc
   - --socket=wayland
   - --socket=fallback-x11
-  # GPU rendering, and USB security keys for passkey sign-in (all includes
-  # dri). Security keys are hidraw devices, which only --device=all exposes;
-  # a narrower --device=dri would leave them out, and so would
-  # --device=usb (/dev/bus/usb only) and --device=input (/dev/input), as of
-  # Flatpak 1.18. It also exposes cameras and every other device to an app
-  # that renders untrusted mail: revisit when Flatpak can grant hidraw
-  # alone, or a portal offers security keys.
-  - --device=all
+  # GPU rendering only. USB security keys (passkey sign-in) are hidraw
+  # devices, which only --device=all exposes (--device=usb and
+  # --device=input don't, as of Flatpak 1.18), and that also hands cameras,
+  # microphones and every other device to an app that renders untrusted
+  # mail. So it is the person's choice: `flatpak override --user
+  # --device=all tech.pinal.picacho`, which Picacho says when it finds no
+  # key and can see no hidraw device (sync/fido.rs). Revisit when Flatpak
+  # can grant hidraw alone, or a portal offers security keys.
+  - --device=dri
   # Credentials live in a keyring file in the sandbox, encrypted with a key
   # from the Secret portal (manage/portal_keyring.rs), which needs no
-  # permission here. TRANSITION ONLY: earlier builds kept them in the host's
-  # Secret Service, and each is moved across the first time it is read, so
-  # this release may still talk to it. Remove this line in the release after
-  # it (accounts not opened by then must be signed in to again); until
-  # then, desktops without a Secret portal also keep using the host's.
-  - --talk-name=org.freedesktop.secrets
+  # permission here. The host's whole Secret Service
+  # (org.freedesktop.secrets), which earlier builds kept them in and 0.2.0
+  # moved them out of, is no longer reachable: through it, a compromised
+  # app could read every other app's passwords. A desktop without a Secret
+  # portal can allow it again: `flatpak override --user
+  # --talk-name=org.freedesktop.secrets tech.pinal.picacho`.
   - --talk-name=org.freedesktop.Notifications
   # Notification sounds Picacho plays itself: its built-in sounds and sound
   # files chosen in Settings (manage/sounds.rs).

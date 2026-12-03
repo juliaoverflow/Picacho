@@ -112,13 +112,64 @@ pub(super) fn zip_index<R: Read + std::io::Seek>(
     })
 }
 
+/// The most a gzipped tar may inflate to, for each byte of it: Takeout's
+/// mail, contacts and calendars compress a few times over, pictures not
+/// at all; a gzip bomb, a thousand times and more.
+const MAX_GZ_RATIO: u64 = 100;
+/// What any gzipped tar may inflate to, however small.
+const MIN_GZ_INFLATED: u64 = 1 << 30;
+
+/// Reads `inner` up to `left` bytes, then fails: an archive inflating past
+/// what it could hold is a bomb, and reading it on (to reach an entry, or
+/// past entries left unread) would take as long as it can.
+pub(super) struct Bounded<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R> Bounded<R> {
+    pub(super) fn new(inner: R, most: u64) -> Self {
+        Self { inner, left: most }
+    }
+}
+
+impl<R: Read> Read for Bounded<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            // At the bound: the end, or more than allowed.
+            let mut probe = [0u8; 1];
+            return match self.inner.read(&mut probe)? {
+                0 => Ok(0),
+                _ => Err(std::io::Error::other(
+                    t!("manage-importers-archive-entry-too-large").to_owned(),
+                )),
+            };
+        }
+        let want = buf
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        let n = self.inner.read(&mut buf[..want])?;
+        self.left -= n as u64;
+        Ok(n)
+    }
+}
+
 /// A tar archive's entries read in order, gunzipped first where `gz`
 /// (several gzip members one after the other, as some tools write, read
-/// as one).
+/// as one), inflating to at most `MAX_GZ_RATIO` times its size.
 fn tar_archive(path: &Path, gz: bool) -> Result<tar::Archive<Box<dyn Read>>> {
-    let file = BufReader::new(std::fs::File::open(path)?);
+    let opened = std::fs::File::open(path)?;
+    let size = opened.metadata().map_or(0, |m| m.len());
+    let file = BufReader::new(opened);
     let reader: Box<dyn Read> = if gz {
-        Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(file)))
+        let most = size.saturating_mul(MAX_GZ_RATIO).max(MIN_GZ_INFLATED);
+        Box::new(BufReader::new(Bounded::new(
+            flate2::read::MultiGzDecoder::new(file),
+            most,
+        )))
     } else {
         Box::new(file)
     };
@@ -181,10 +232,76 @@ impl Packed {
     }
 
     /// Its whole content, refused when larger than `most` bytes (whatever
-    /// its header said).
+    /// its header said). A tar's entry kept as it was looked at (`keep`)
+    /// is taken from there, rather than read through the archive again.
     pub(super) fn read_all(&self, most: usize) -> Result<Vec<u8>> {
+        if let Some(bytes) = kept(self) {
+            ensure!(
+                bytes.len() <= most,
+                t!("manage-importers-archive-entry-too-large")
+            );
+            return Ok(bytes.to_vec());
+        }
         self.with_reader(|r| read_bounded(r, most))
     }
+}
+
+/// The most of tar archives' small entries kept (`keep`), all together,
+/// and the largest one kept.
+const MAX_KEPT: usize = 96 * 1024 * 1024;
+const MAX_KEPT_ENTRY: usize = 16 * 1024 * 1024;
+
+/// A tar archive (by its path, size and time) and an entry's name.
+type KeptKey = (PathBuf, u64, Option<std::time::SystemTime>, String);
+
+/// Small entries of tar archives, as they were read while looked at: a tar
+/// (a Takeout's `.tgz`) can only be read from its start, so reading each
+/// of its entries again to import it inflated the archive up to it each
+/// time. Oldest first.
+static KEPT: std::sync::Mutex<std::collections::VecDeque<(KeptKey, Arc<Vec<u8>>)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+fn kept_key(source: &Packed) -> Option<KeptKey> {
+    let Packed::Tar { file, entry } = source else {
+        return None;
+    };
+    let meta = std::fs::metadata(file).ok()?;
+    Some((
+        file.clone(),
+        meta.len(),
+        meta.modified().ok(),
+        entry.clone(),
+    ))
+}
+
+/// Keeps `bytes`, `source`'s whole content just read, if it is a tar's
+/// entry small enough (see `KEPT`).
+pub(super) fn keep(source: &Packed, bytes: &[u8]) {
+    if bytes.len() > MAX_KEPT_ENTRY {
+        return;
+    }
+    let Some(key) = kept_key(source) else {
+        return;
+    };
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|(k, _)| *k != key);
+    kept.push_back((key, Arc::new(bytes.to_vec())));
+    let mut total: usize = kept.iter().map(|(_, b)| b.len()).sum();
+    while total > MAX_KEPT {
+        let Some((_, gone)) = kept.pop_front() else {
+            break;
+        };
+        total -= gone.len();
+    }
+}
+
+fn kept(source: &Packed) -> Option<Arc<Vec<u8>>> {
+    let key = kept_key(source)?;
+    KEPT.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, b)| b.clone())
 }
 
 /// All of `r`, refused when it's more than `most` bytes.
@@ -395,6 +512,41 @@ pub(super) mod tests {
         assert_eq!(normalized("./a\\b/c"), "a/b/c");
         assert_eq!(normalized("//x"), "x");
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    /// What inflates past its bound fails, rather than reading on.
+    #[test]
+    fn inflating_stops_at_its_bound() {
+        let mut exact = Bounded::new(std::io::Cursor::new(vec![1u8; 100]), 100);
+        let mut out = Vec::new();
+        assert!(exact.read_to_end(&mut out).is_ok());
+        assert_eq!(out.len(), 100);
+        let mut over = Bounded::new(std::io::Cursor::new(vec![1u8; 101]), 100);
+        let mut out = Vec::new();
+        assert!(over.read_to_end(&mut out).is_err());
+        assert_eq!(out.len(), 100);
+    }
+
+    /// A tar's entry kept as it was looked at is read from there; one whose
+    /// archive changed since isn't.
+    #[test]
+    fn kept_entries_are_read_again_from_memory() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("picacho-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("t.tgz");
+        write_tgz(&path, &[("a.ics", b"BEGIN:VEVENT")])?;
+        let source = Packed::Tar {
+            file: path.clone(),
+            entry: "a.ics".into(),
+        };
+        keep(&source, b"kept copy");
+        assert_eq!(source.read_all(100)?, b"kept copy");
+        assert!(source.read_all(3).is_err());
+        // Written again (another size): read from the archive.
+        write_tgz(&path, &[("a.ics", b"BEGIN:VEVENT BEGIN:VTODO")])?;
+        assert_eq!(source.read_all(100)?, b"BEGIN:VEVENT BEGIN:VTODO");
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

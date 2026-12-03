@@ -15,6 +15,40 @@ enum PicachoShares {
     private static let most = 8000
     /// Shares left half-written (the extension ended) go after a day.
     private static let stale: TimeInterval = 24 * 60 * 60
+    /// Files taken from shares (Caches/shared) go after a week: a message
+    /// takes a copy of what it attaches.
+    private static let taken: TimeInterval = 7 * 24 * 60 * 60
+    /// Where shares are collected: off the main thread (reading folders and
+    /// moving files as Picacho comes to the front), one collection at a time.
+    private static let queue = DispatchQueue(label: "tech.pinal.picacho.shares", qos: .userInitiated)
+
+    /// Hands every finished share to the window, collected off the main
+    /// thread; each share's requests are handed over together on it.
+    static func collectInBackground() {
+        queue.async {
+            collect()
+            pruneTaken()
+        }
+    }
+
+    /// Removes what shares left in Caches/shared a while ago.
+    private static func pruneTaken() {
+        let files = FileManager.default
+        let caches = files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("shared", isDirectory: true)
+        guard let folders = try? files.contentsOfDirectory(
+            at: caches, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])
+        else {
+            return
+        }
+        for folder in folders {
+            let changed = (try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                ?? .distantPast
+            if changed.timeIntervalSinceNow < -taken {
+                try? files.removeItem(at: folder)
+            }
+        }
+    }
 
     /// Hands every finished share to the window.
     static func collect() {
@@ -51,8 +85,11 @@ enum PicachoShares {
             .appendingPathComponent(folder.lastPathComponent, isDirectory: true)
         try? files.createDirectory(at: caches, withIntermediateDirectories: true)
         for name in shared["files"] as? [String] ?? [] {
-            // A name, not a path: nothing outside the share's folder.
-            guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { continue }
+            // A name, not a path: nothing outside the share's folder, nor
+            // the share's own manifest.
+            guard !name.isEmpty, !name.contains("/"), name != ".", name != "..",
+                name.lowercased() != "share.json"
+            else { continue }
             let from = folder.appendingPathComponent(name)
             let to = caches.appendingPathComponent(name)
             try? files.removeItem(at: to)
@@ -60,8 +97,12 @@ enum PicachoShares {
                 requests.append("attach:" + to.path)
             }
         }
-        for request in requests {
-            withPicachoUTF8(request) { picacho_ios_launch($0, $1) }
+        // Together, on the main thread, as one share's requests start one
+        // message.
+        DispatchQueue.main.async {
+            for request in requests {
+                withPicachoUTF8(request) { picacho_ios_launch($0, $1) }
+            }
         }
     }
 
@@ -94,5 +135,5 @@ enum PicachoShares {
 /// Share extension left.
 @_cdecl("picacho_ios_collect_shares")
 public func picachoIosCollectShares() {
-    PicachoShares.collect()
+    PicachoShares.collectInBackground()
 }

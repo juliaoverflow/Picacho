@@ -494,7 +494,7 @@ impl RichEditor {
             return None;
         }
         let layout = self.layout.as_ref()?;
-        let caret = layout.caret(&self.doc, self.sel.head)?;
+        let caret = layout.caret(self.sel.head)?;
         let at = layout.origin.get() + caret.origin + point(px(0.), caret.size.height + px(4.));
         let look = self.look;
         let entries = self.slash_entries();

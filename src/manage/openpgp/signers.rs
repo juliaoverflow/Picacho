@@ -1,9 +1,17 @@
 //! Finding the key that made a signature: by the Issuer Fingerprint
 //! subpacket (RFC 9580 §5.2.3.35), else by the Issuer Key ID subpacket
 //! (§5.2.3.12), else, for a signature that names no issuer, every key.
+//!
+//! A message's signatures are checked up to `MAX_SIGNATURES` a layer (as
+//! S/MIME's signers are): each may cost a signature check per candidate.
 use super::{Signature, acceptable_signature, good_from, unrevoked, usable_subkeys};
 use pgp::composed::SignedPublicKey;
 use pgp::packet::{PublicKey, PublicSubkey};
+
+/// The most signatures of one signed layer (or one cleartext-signed text)
+/// checked: past it, the rest are left out. A message may carry any number,
+/// each costing a check per candidate key.
+pub(super) const MAX_SIGNATURES: usize = 16;
 
 /// A key that can check signatures: a primary key or one of its subkeys.
 #[derive(Clone, Copy)]
@@ -39,8 +47,11 @@ pub(super) struct Signers<'k> {
 
 /// The keys `signature` may have been made by: those its Issuer
 /// Fingerprint names; for a signature without one (as older apps make),
-/// those its Issuer Key ID names; else, when none of them is here, all of
-/// `public` (whichever made it, it is still theirs). Only keys still good count
+/// those its Issuer Key ID names; for a signature naming no issuer at all,
+/// all of `public` (whichever made it, it is still theirs). One naming a
+/// key that isn't here has no candidates (its verdict: unknown key): trying
+/// every key for it let a message of many such signatures cost a check of
+/// every key in the keyring for each. Only keys still good count
 /// (see `unrevoked` and `usable_subkeys`): one that was revoked or has
 /// expired is unknown, not a failure, as what it signed may well predate
 /// that.
@@ -89,6 +100,13 @@ pub(super) fn signers<'k>(
         return Signers {
             keys: named,
             named: true,
+        };
+    }
+    // It names a key that isn't here: nobody here is tried.
+    if !fingerprints.is_empty() || !ids.is_empty() {
+        return Signers {
+            keys: Vec::new(),
+            named: false,
         };
     }
     let mut all = Vec::new();
@@ -244,6 +262,16 @@ mod tests {
             check(&by_fingerprint, CONTENT, &public(&[&cy]), None),
             Signature::UnknownKey
         );
+        // A signature naming a key that isn't here tries no other key.
+        let others = public(&[&cy]);
+        let (parsed, _) = DetachedSignature::from_string(&by_fingerprint).unwrap();
+        let found = signers(&parsed.signature, &others);
+        assert!(found.keys.is_empty() && !found.named);
+        let (parsed, _) = DetachedSignature::from_string(&by_id).unwrap();
+        assert!(signers(&parsed.signature, &others).keys.is_empty());
+        // One naming nobody tries everyone.
+        let (parsed, _) = DetachedSignature::from_string(&anonymous).unwrap();
+        assert!(!signers(&parsed.signature, &others).keys.is_empty());
     }
 
     /// A signature made with a broken hash (SHA-1, MD5, RIPEMD-160), or past

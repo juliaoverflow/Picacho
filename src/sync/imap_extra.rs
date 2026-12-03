@@ -22,12 +22,32 @@ enum Item {
     Nil,
     List(Vec<Item>),
 }
+/// How deep lists in a reply are made into lists: deeper ones (no reply
+/// read here nests more than a few) are left out, as `Nil`, rather than
+/// recursed into without end.
+const MAX_LIST_DEPTH: usize = 32;
+
 fn tree(line: &str) -> Vec<Item> {
-    fn take(it: &mut std::vec::IntoIter<Token>) -> Vec<Item> {
+    fn take(it: &mut std::vec::IntoIter<Token>, depth: usize) -> Vec<Item> {
         let mut out = Vec::new();
         while let Some(t) = it.next() {
             match t {
-                Token::Open => out.push(Item::List(take(it))),
+                Token::Open if depth >= MAX_LIST_DEPTH => {
+                    // Passed over to its close, without recursing.
+                    let mut open = 1usize;
+                    for t in it.by_ref() {
+                        match t {
+                            Token::Open => open += 1,
+                            Token::Close => open -= 1,
+                            _ => {}
+                        }
+                        if open == 0 {
+                            break;
+                        }
+                    }
+                    out.push(Item::Nil);
+                }
+                Token::Open => out.push(Item::List(take(it, depth + 1))),
                 Token::Close => return out,
                 Token::Nil => out.push(Item::Nil),
                 Token::Text(s) => out.push(Item::Text(s)),
@@ -35,7 +55,7 @@ fn tree(line: &str) -> Vec<Item> {
         }
         out
     }
-    take(&mut tokens(line).into_iter())
+    take(&mut tokens(line).into_iter(), 0)
 }
 fn text(i: Option<&Item>) -> Option<&str> {
     match i {
@@ -357,7 +377,7 @@ fn filter_entries(name: &str, shared: bool) -> Result<(String, String)> {
         !name.is_empty()
             && name.len() <= MOST_FILTER_NAME
             && !name.chars().any(char::is_control)
-            && !name.contains(['/', ' ', '"', '\\', '*', '%']),
+            && !name.contains(['/', ' ', '"', '\\', '*', '%', '(', ')', '[', ']', '{', '}']),
         t!("sync-imap-extra-that-filter-name-cant-be-used")
     );
     let scope = if shared { "shared" } else { "private" };
@@ -568,12 +588,10 @@ pub(crate) fn fetch_annotations(
     uid: u32,
     entries: &[&str],
 ) -> Result<Vec<Annotation>> {
-    ensure!(
-        entries
-            .iter()
-            .all(|e| e.starts_with('/') && !e.contains([' ', '"', '\r', '\n'])),
-        t!("sync-imap-ext-invalid-metadata-entry")
-    );
+    let entries = entries
+        .iter()
+        .map(|e| super::imap_ext::entry_string(e))
+        .collect::<Result<Vec<_>>>()?;
     let data = session.run_command_and_read_response(format!(
         "UID FETCH {uid} (ANNOTATION (({}) (\"value.priv\" \"value.shared\")))",
         entries.join(" ")
@@ -657,10 +675,7 @@ pub(crate) fn store_annotation(
     entry: &str,
     value: Option<&str>,
 ) -> Result<bool> {
-    ensure!(
-        entry.starts_with('/') && !entry.contains([' ', '"', '\r', '\n']),
-        t!("sync-imap-ext-invalid-metadata-entry")
-    );
+    let entry = super::imap_ext::entry_string(entry)?;
     let value = match value {
         Some(v) => annotation_string(v, strings)?,
         None => "NIL".into(),

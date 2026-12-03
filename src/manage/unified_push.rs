@@ -133,11 +133,6 @@ pub fn starts_for_push(store: &Store) -> bool {
         && store.preference(QUIT_PREFERENCE).as_deref() != Some("true")
 }
 
-/// Whether instant notifications can be had: a distributor was found.
-pub fn available() -> bool {
-    matches!(status(), Status::Distributor(_))
-}
-
 /// Picacho's bus name for the data directory `dir`: `BUS_NAME` for the
 /// default one (which a Flatpak's exported service starts), else
 /// `BUS_NAME.P` and 16 hexadecimal digits of the directory's digest, so
@@ -178,7 +173,8 @@ enum Job {
     /// Every account's registration, subscription and activation brought
     /// up to date (the distributor looked for again).
     Reconcile,
-    /// Every JMAP account registered (`jmap_push_register`).
+    /// Every account registered (`push_register`: JMAP's, and those the
+    /// push relay pushes for).
     RegisterAll,
     /// One account registered with the distributor.
     Register {
@@ -339,6 +335,8 @@ pub fn set_enabled(store: &Store, on: bool) {
         eprintln!("Picacho: instant notifications: {e:#}");
     }
     reconcile();
+    // And the push relay's FCM, where it stands in for a distributor.
+    crate::manage::backend::relay_push::reconcile_soon();
 }
 
 impl Shared {
@@ -350,7 +348,7 @@ impl Shared {
             Job::Reconcile => self.reconcile(&backend),
             Job::RegisterAll => {
                 if enabled(&backend.store) {
-                    backend.jmap_push_register();
+                    backend.push_register();
                 }
             }
             Job::Register { token, vapid } => self.register(&backend, &token, vapid.as_deref()),
@@ -385,22 +383,22 @@ impl Shared {
                     );
                     return;
                 }
-                if let Err(e) = backend.jmap_push_endpoint(&token, &endpoint) {
+                if let Err(e) = backend.push_endpoint(&token, &endpoint) {
                     eprintln!("Picacho: instant notifications: could not subscribe: {e:#}");
                 }
             }
-            Call::Message { token, body } => match backend.jmap_push_message(&token, &body) {
+            Call::Message { token, body } => match backend.push_message(&token, &body) {
                 Ok(Some(account)) => {
                     // Its watcher looks; one following the event source
                     // heard of it already.
                     jmap_push::ring(&account.id);
-                    backend.jmap_push_keep_alive(&account);
+                    backend.push_keep_alive(&account);
                 }
                 Ok(None) => {}
                 Err(e) => eprintln!("Picacho: instant notifications: {e:#}"),
             },
             Call::Unregistered { token } => {
-                if let Err(e) = backend.jmap_push_unregistered(&token) {
+                if let Err(e) = backend.push_unregistered(&token) {
                     eprintln!("Picacho: instant notifications: {e:#}");
                 }
             }
@@ -422,26 +420,33 @@ impl Shared {
         let store = &backend.store;
         if !enabled(store) {
             // Before the distributor is forgotten: its registrations go
-            // too (`Job::Unregister`, queued by `jmap_push_disable_all`).
+            // too (`Job::Unregister`, queued by `push_disable_all`).
             if self.chosen().is_none() {
                 self.choose(store);
             }
-            backend.jmap_push_disable_all();
+            backend.push_disable_all();
             (self.activation)(&self.dir, &self.name, false);
             return;
         }
         let chosen = self.choose(store);
+        // Accounts whose pushes come through the distributor: JMAP's, and
+        // where a push relay is set, Graph's and Gmail's.
+        let relay = crate::sync::push_relay::configured().is_some();
         let jmap = store
             .accounts()
             .unwrap_or_default()
             .iter()
-            .any(|a| a.provider == Provider::Jmap);
+            .any(|a| a.provider == Provider::Jmap || (relay && a.native_api()));
         let starts = chosen.is_some() && jmap && super::background::enabled(store);
         (self.activation)(&self.dir, &self.name, starts);
         if chosen.is_some() {
             // Behind any call already waiting: those come before the
             // network round trips of registering every account.
             let _ = self.jobs.try_send(Job::RegisterAll);
+        } else {
+            // No distributor: the push relay reaches this desktop through
+            // its FCM, where it's set up (`relay_push`).
+            backend.relay_push_register();
         }
     }
 
@@ -483,7 +488,7 @@ impl Shared {
                 v2: self.serves_v2(&old),
                 name: old,
             };
-            for token in backend.jmap_push_tokens() {
+            for token in backend.push_tokens() {
                 self.unregister_at(&old, &token);
             }
         }
@@ -602,7 +607,7 @@ impl Shared {
                     "Picacho: instant notifications: the distributor refused a registration: {}",
                     printable(&reason)
                 );
-                if let Err(e) = backend.jmap_push_registration_failed(token) {
+                if let Err(e) = backend.push_registration_failed(token) {
                     eprintln!("Picacho: instant notifications: {e:#}");
                 }
             }
@@ -795,6 +800,10 @@ impl Distributor for BusDistributor {
 
     fn replaces_watch(&self) -> bool {
         self.0.present()
+    }
+
+    fn available(&self) -> bool {
+        self.0.chosen().is_some()
     }
 }
 
@@ -1215,7 +1224,7 @@ mod tests {
         });
         // (The status is the process's: the other test's may show.)
         assert!(matches!(status(), Status::Distributor(d) if d.starts_with("picachotest")));
-        assert!(available());
+        assert!(matches!(status(), Status::Distributor(_)));
         // The distributor is on the bus: pushes may stand in for the event
         // source.
         assert!(SHARED.get().unwrap().present());

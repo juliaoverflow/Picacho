@@ -2434,16 +2434,18 @@ impl Store {
         // including snapshots obtained through the virtual Starred mailbox.
         tx.execute("DELETE FROM messages WHERE account=?1 AND json_extract(data,'$.remote_folder')=?2 AND substr(id,1,?3)<>?4", params![account, remote, prefix.chars().count(), prefix])?;
         if *starred_only {
-            let old: Vec<(String, String)> = {
-                let mut q = tx.prepare(&format!("SELECT id,{FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND json_extract(data,'$.remote_folder')=?2 AND json_extract(data,'$.starred')"))?;
-                q.query_map(params![account, remote], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let old: Vec<String> = {
+                let mut q = tx.prepare_cached("SELECT id FROM messages WHERE account=?1 AND json_extract(data,'$.remote_folder')=?2 AND json_extract(data,'$.starred')")?;
+                q.query_map(params![account, remote], |r| r.get(0))?
                     .collect::<rusqlite::Result<_>>()?
             };
-            for (id, data) in old {
+            for id in old {
                 if !keep.contains(&id) {
-                    let mut mail: Mail = serde_json::from_str(&data)?;
-                    mail.starred = false;
-                    write_messages(&tx, &[mail])?;
+                    change_data(&tx, &id, |mail| {
+                        let was = mail.starred;
+                        mail.starred = false;
+                        was
+                    })?;
                 }
             }
         } else {
@@ -3684,7 +3686,9 @@ impl Store {
     /// `account`'s messages dated `since` or later that name `message_id` in
     /// their References or In-Reply-To, or are in server conversation
     /// `thread` (when not empty): the replies to it and the rest of its
-    /// conversation, its own copies too (`follow_up`).
+    /// conversation, its own copies too (`follow_up`). Their headers only:
+    /// the text and HTML aren't read.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn replies_to(
         &self,
         account: &str,
@@ -3692,16 +3696,37 @@ impl Store {
         thread: &str,
         since: i64,
     ) -> Result<Vec<Mail>> {
+        self.replies_to_any(account, &[(message_id, thread)], since)
+    }
+    /// `replies_to` for several messages (Message-ID, server thread) at
+    /// once, in one pass over what came since `since`.
+    pub fn replies_to_any(
+        &self,
+        account: &str,
+        wanted: &[(&str, &str)],
+        since: i64,
+    ) -> Result<Vec<Mail>> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
         let db = self.read();
         let mut q = db.prepare_cached(
-            &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND date>=?2 AND (instr(coalesce(json_extract(data,'$.references'),''),?3)>0 OR (?4<>'' AND json_extract(data,'$.thread_id')=?4))"),
+            "SELECT data, coalesce(json_extract(data,'$.references'),''), coalesce(json_extract(data,'$.thread_id'),'') FROM messages WHERE account=?1 AND date>=?2",
         )?;
-        let rows = q.query_map(params![account, since, message_id, thread], |r| {
-            r.get::<_, String>(0)
+        let rows = q.query_map(params![account, since], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })?;
         let mut out = Vec::new();
-        for json in rows {
-            if let Ok(m) = serde_json::from_str(&json?) {
+        for row in rows {
+            let (json, references, thread) = row?;
+            let matches = wanted.iter().any(|(id, t)| {
+                (!id.is_empty() && references.contains(id)) || (!t.is_empty() && thread == *t)
+            });
+            if matches && let Ok(m) = serde_json::from_str(&json) {
                 out.push(m);
             }
         }
@@ -4172,10 +4197,9 @@ impl Store {
     }
     pub fn save_raw(&self, id: &str, raw: &[u8]) -> Result<()> {
         let source = self.source_blob(id, raw, None)?;
-        self.db
-            .lock()
-            .unwrap()
-            .execute(SAVE_SOURCE, params![id, source])?;
+        // Through the writer as every write is: iOS's guard against being
+        // suspended mid-write, and the lists' change tracking.
+        self.write().execute(SAVE_SOURCE, params![id, source])?;
         Ok(())
     }
     /// `save_raw` and, where given, the message's row brought up to date
@@ -4490,36 +4514,27 @@ impl Store {
         } in flags
         {
             let id = format!("{prefix}{uid}");
-            let data: Option<String> = {
-                use rusqlite::OptionalExtension;
-                tx.query_row(
-                    &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE id=?1"),
-                    [&id],
-                    |r| r.get(0),
-                )
-                .optional()?
-            };
-            if let Some(data) = data {
-                let mut mail: Mail = serde_json::from_str(&data)?;
+            change_data(&tx, &id, |mail| {
                 let labels_changed = labels.as_ref().is_some_and(|l| *l != mail.labels());
                 // A receipt handled here stays handled: where the mailbox
                 // can't keep $MDNSent (no \* in PERMANENTFLAGS, RFC 3503
                 // §3.1), the server never shows it, and asking again would
                 // send a second receipt.
                 let marks = (*answered, *forwarded, *mdn_sent || mail.mdn_sent);
-                if (mail.unread, mail.starred) != (*unread, *starred)
-                    || labels_changed
-                    || (mail.answered, mail.forwarded, mail.mdn_sent) != marks
+                if (mail.unread, mail.starred) == (*unread, *starred)
+                    && !labels_changed
+                    && (mail.answered, mail.forwarded, mail.mdn_sent) == marks
                 {
-                    mail.unread = *unread;
-                    mail.starred = *starred;
-                    (mail.answered, mail.forwarded, mail.mdn_sent) = marks;
-                    if let Some(labels) = labels {
-                        mail.set_labels(labels.clone());
-                    }
-                    write_messages(&tx, &[mail])?;
+                    return false;
                 }
-            }
+                mail.unread = *unread;
+                mail.starred = *starred;
+                (mail.answered, mail.forwarded, mail.mdn_sent) = marks;
+                if let Some(labels) = labels {
+                    mail.set_labels(labels.clone());
+                }
+                true
+            })?;
         }
         // Removed on the server (QRESYNC's VANISHED), within this generation.
         for id in removed.iter().filter(|id| id.starts_with(prefix)) {
@@ -4542,22 +4557,13 @@ impl Store {
         let mut db = self.write();
         let tx = db.transaction()?;
         for (id, thread) in ids {
-            let data: Option<String> = {
-                use rusqlite::OptionalExtension;
-                tx.query_row(
-                    &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE id=?1"),
-                    [id],
-                    |r| r.get(0),
-                )
-                .optional()?
-            };
-            if let Some(data) = data {
-                let mut mail: Mail = serde_json::from_str(&data)?;
-                if mail.thread_id() != thread.as_str() {
-                    mail.set_thread_id(thread.clone());
-                    write_messages(&tx, &[mail])?;
+            change_data(&tx, id, |mail| {
+                if mail.thread_id() == thread.as_str() {
+                    return false;
                 }
-            }
+                mail.set_thread_id(thread.clone());
+                true
+            })?;
         }
         tx.commit()?;
         Ok(())
@@ -8119,6 +8125,34 @@ fn fts_column_query(column: &str, words: &[String]) -> Option<String> {
         .map(|phrase| format!("{column} : {phrase}"))
         .collect();
     (!words.is_empty()).then(|| words.join(" AND "))
+}
+
+/// Changes message `id`'s data where `change` says it changed something:
+/// its JSON alone, read and written without its text and HTML (which stay
+/// in `message_bodies`, neither joined nor written again). A message not
+/// cached is passed over.
+fn change_data(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    change: impl FnOnce(&mut Mail) -> bool,
+) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    let data: Option<String> = tx
+        .prepare_cached("SELECT data FROM messages WHERE id=?1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    let Some(data) = data else {
+        return Ok(());
+    };
+    let mut mail: Mail = serde_json::from_str(&data)?;
+    if !change(&mut mail) {
+        return Ok(());
+    }
+    tx.prepare_cached(
+        "UPDATE messages SET data=json_remove(?2,'$.body','$.html') WHERE id=?1 AND data IS NOT json_remove(?2,'$.body','$.html')",
+    )?
+    .execute(params![id, serde_json::to_string(&mail)?])?;
+    Ok(())
 }
 
 fn write_messages(tx: &rusqlite::Transaction<'_>, messages: &[Mail]) -> Result<()> {

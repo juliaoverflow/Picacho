@@ -16,6 +16,13 @@
 //!   remembered for an hour, so only the first connection to a server
 //!   costs a second handshake.
 //!
+//! A client presenting a client certificate is never lenient: the
+//! certificate would go to whatever server answered, before any check.
+//! Its connector verifies as usual with the exceptions' certificates as
+//! further roots (`ClientCert::verified_with_exceptions`), in the one
+//! handshake, and the layer then checks an exception's server showed
+//! exactly its certificate.
+//!
 //! Without exceptions, clients keep the usual connector; the layer then
 //! only notes certificate problems for Settings.
 use super::{Active, Tls, TlsError, Upgrade, cert, current, normalize_host, note_rejection};
@@ -31,7 +38,11 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// How long a certificate shown to verify is taken as verifying.
 const VERIFIED_FOR: Duration = Duration::from_secs(60 * 60);
 /// The most servers remembered so.
-const MAX_VERIFIED: usize = 256;
+const MAX_VERIFIED: usize = 1024;
+/// How many second handshakes may show another certificate before the
+/// first is refused: a service behind several servers (a CDN) may show
+/// another of its certificates to each connection.
+const VERIFY_TRIES: usize = 3;
 
 /// A web client's builder for the account's own servers, through the
 /// proxy, with `tls` and the exceptions Settings has; presenting `tls`'s
@@ -61,24 +72,38 @@ fn build(tls: Tls, source: Source, exceptions: bool) -> reqwest::blocking::Clien
         None => tls.base().clone(),
     };
     if exceptions && active.has_exceptions() {
-        let lenient = match tls.client() {
-            Some(client) => client.lenient().map_err(|e| e.to_string()),
-            None => super::unverified().map_err(|e| format!("{e:#}")),
-        };
-        match lenient {
-            Ok(lenient) => {
-                return base
-                    .use_preconfigured_tls(lenient)
+        // With a client certificate: verified within the handshake, the
+        // exceptions' certificates as roots, before it is presented.
+        if let Some(client) = tls.client() {
+            return match client.verified_with_exceptions(&active) {
+                Ok(connector) => base
+                    .use_preconfigured_tls(connector)
                     .tls_info(true)
                     .connector_layer(TrustLayer {
-                        verifier: Some(Arc::new(Verifier { usual, source })),
+                        verifier: Some(Arc::new(Verifier {
+                            usual,
+                            source,
+                            in_handshake: true,
+                        })),
                         refusal: None,
-                    });
-            }
-            // A client certificate's connector that can't be made fails
-            // every connection; without one, servers are verified as usual.
-            Err(e) if tls.presents() => return refusing(base, e),
-            Err(_) => {}
+                    }),
+                // Never quietly without it: every connection fails instead.
+                Err(e) => refusing(base, e.to_string()),
+            };
+        }
+        // Without one, nothing is sent before the layer's check.
+        if let Ok(lenient) = super::unverified() {
+            return base
+                .use_preconfigured_tls(lenient)
+                .tls_info(true)
+                .connector_layer(TrustLayer {
+                    verifier: Some(Arc::new(Verifier {
+                        usual,
+                        source,
+                        in_handshake: false,
+                    })),
+                    refusal: None,
+                });
         }
     }
     base.use_preconfigured_tls(usual)
@@ -100,15 +125,35 @@ fn refusing(
 }
 
 /// Redirects followed on the same server (host and port) only, at most
-/// `most` of them: for a client presenting a client certificate (or
-/// sending a password), which another server must not get.
+/// `most` of them, and never from https to plain http: for a client
+/// presenting a client certificate (or sending a password), which another
+/// server must not get, nor anyone on the way.
 pub(crate) fn same_server_redirects(most: usize) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |attempt| {
         let same = attempt.previous().first().is_some_and(|first| {
             first.host_str() == attempt.url().host_str()
                 && first.port_or_known_default() == attempt.url().port_or_known_default()
+                && (first.scheme() == attempt.url().scheme() || attempt.url().scheme() == "https")
         });
         if same && attempt.previous().len() <= most {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
+/// Redirects to any server, at most `most` of them, but never from https
+/// to plain http: what was asked for privately isn't then sent in the
+/// clear.
+pub(crate) fn secure_redirects(most: usize) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        let downgrade = attempt.url().scheme() != "https"
+            && attempt
+                .previous()
+                .iter()
+                .any(|previous| previous.scheme() == "https");
+        if !downgrade && attempt.previous().len() <= most {
             attempt.follow()
         } else {
             attempt.stop()
@@ -137,6 +182,10 @@ struct Verifier {
     /// The usual TLS settings, for verifying servers without exceptions.
     usual: native_tls::TlsConnector,
     source: Source,
+    /// The connection was verified in its handshake (the client
+    /// certificate's connector): only exceptions' fingerprints are left
+    /// to check, with no second handshake.
+    in_handshake: bool,
 }
 
 /// Servers whose certificate was lately shown to verify: by settings'
@@ -157,8 +206,14 @@ fn remember_verified(generation: u64, host: &str, port: u16, found: [u8; 32]) {
     let map = kept.get_or_insert_with(HashMap::new);
     if map.len() >= MAX_VERIFIED {
         map.retain(|(g, ..), (_, at)| *g == generation && at.elapsed() < VERIFIED_FOR);
-        if map.len() >= MAX_VERIFIED {
-            map.clear();
+        // Still full: the oldest goes, not every other server's.
+        if map.len() >= MAX_VERIFIED
+            && let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest);
         }
     }
     map.insert((generation, host.to_owned(), port), (found, Instant::now()));
@@ -186,33 +241,56 @@ impl Verifier {
             note_rejection(&normalized, port, Upgrade::None, &error.to_string());
             return Err(error.into());
         }
+        if self.in_handshake {
+            // Verified as usual in the handshake, unless only by an
+            // exception's certificate standing as a root for a server it
+            // wasn't accepted for.
+            if active.excepted_elsewhere(&found, &normalized, port) {
+                return Err(BoxError::from(TlsError::Handshake {
+                    error: t!("trust-certificate-changed", host = normalized.as_str()).to_owned(),
+                    certificate: true,
+                }));
+            }
+            return Ok(());
+        }
         if verified_lately(active.generation, &normalized, port, &found) {
             return Ok(());
         }
-        let verifier = self.clone();
-        let blocking_host = host.clone();
-        let shown =
-            tokio::task::spawn_blocking(move || verifier.usual_certificate(&blocking_host, port))
-                .await
-                .map_err(|e| BoxError::from(e.to_string()))??;
-        if shown != found {
-            // The server showed another certificate the second time: one
-            // of the two connections wasn't to the real server (or it
-            // has several certificates, which a retry sorts out).
-            return Err(BoxError::from(t!(
-                "trust-certificate-changed",
-                host = normalized.as_str()
-            )));
+        for _ in 0..VERIFY_TRIES {
+            let verifier = self.clone();
+            let blocking_host = host.clone();
+            let shown = tokio::task::spawn_blocking(move || {
+                verifier.usual_certificate(&blocking_host, port)
+            })
+            .await
+            .map_err(|e| BoxError::from(e.to_string()))??;
+            if shown == found {
+                remember_verified(active.generation, &normalized, port, found);
+                return Ok(());
+            }
         }
-        remember_verified(active.generation, &normalized, port, found);
-        Ok(())
+        // The server showed another certificate each time: one of the
+        // connections wasn't to the real server (or it has so many
+        // certificates that none came round again).
+        Err(BoxError::from(t!(
+            "trust-certificate-changed",
+            host = normalized.as_str()
+        )))
     }
 
     /// The certificate `host`:`port` shows to a connection that verifies
     /// it as usual. Blocks.
     fn usual_certificate(&self, host: &str, port: u16) -> Result<[u8; 32], BoxError> {
-        let wire = crate::sync::imap::tcp(crate::sync::proxy::Service::Web, host, port)
-            .map_err(|e| BoxError::from(format!("{e:#}")))?;
+        let wire = match crate::sync::imap::tcp(crate::sync::proxy::Service::Web, host, port) {
+            Ok(wire) => wire,
+            // No tunnel of Picacho's own (an HTTPS proxy): through the web
+            // client's, which takes every kind.
+            Err(e) => {
+                return self
+                    .usual_certificate_over_web(host, port)
+                    .map_err(|_| BoxError::from(format!("{e:#}")));
+            }
+        };
         let name = host.trim_matches(['[', ']']);
         let secured = self.usual.connect(name, wire).map_err(|e| {
             let error = e.to_string();
@@ -229,6 +307,33 @@ impl Verifier {
             .and_then(|c| c.to_der().ok())
             .ok_or_else(|| BoxError::from(TlsError::NoCertificate))?;
         Ok(cert::sha256(&der))
+    }
+}
+
+impl Verifier {
+    /// `usual_certificate`, over a web client with the usual settings and
+    /// the proxy settings web clients follow: a `HEAD /` whose answer
+    /// doesn't matter, only the certificate of the connection it took.
+    fn usual_certificate_over_web(&self, host: &str, port: u16) -> Result<[u8; 32], BoxError> {
+        let client = crate::sync::proxy::http_client()
+            .use_preconfigured_tls(self.usual.clone())
+            .tls_info(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(20))
+            .build()?;
+        let name = host.trim_matches(['[', ']']);
+        let url = if name.contains(':') {
+            format!("https://[{name}]:{port}/")
+        } else {
+            format!("https://{name}:{port}/")
+        };
+        let response = client.head(url).send()?;
+        let der = response
+            .extensions()
+            .get::<reqwest::tls::TlsInfo>()
+            .and_then(|info| info.peer_certificate())
+            .ok_or_else(|| BoxError::from(TlsError::NoCertificate))?;
+        Ok(cert::sha256(der))
     }
 }
 

@@ -402,6 +402,7 @@ impl EmailDocument {
             cancelled.clone(),
             pending.clone(),
         );
+        let pixels = resources.pixels();
         let links = resources::Links::default();
         let clicked = links.clicked.clone();
         let doc = HtmlDocument::from_html(
@@ -444,7 +445,7 @@ impl EmailDocument {
             preferences: None,
         };
         // Before the first layout, which hands `<svg>` elements to usvg.
-        email.remove_svg_file_images();
+        email.remove_svg_file_images(&pixels);
         if blocked {
             email.prepare_blocked_images();
         }
@@ -534,31 +535,69 @@ impl EmailDocument {
     }
     /// Takes from the email's `<svg>` elements' pictures (`<image>`,
     /// `<feImage>`) every address but a picture inside the email (see
-    /// `svg_guard`): Blitz has usvg read them with its default options,
-    /// which read any path named from disk, a Windows UNC path over the
-    /// network, past the resource provider and with remote content blocked.
-    fn remove_svg_file_images(&mut self) {
+    /// `svg_guard`), their pixels paid for from the email's (`pixels`,
+    /// shared with its other images): Blitz has usvg read them with options
+    /// that load what they name from its image cache only, but checks no
+    /// size of its own.
+    ///
+    /// And removes from them HTML's raw text elements (`<style>`,
+    /// `<plaintext>` and the like, reachable inside an `<svg>` through
+    /// `<desc>`, `<title>` and `<foreignObject>`): what they hold is text in
+    /// the DOM, so an `<image>` written in one is never seen here, but Blitz
+    /// writes the `<svg>` out as XML for usvg, where it could become one
+    /// (Picacho-Patches' blitz-dom escapes it; this doesn't rely on it).
+    fn remove_svg_file_images(&mut self, pixels: &std::sync::atomic::AtomicU64) {
+        const RAW_TEXT: &[&str] = &[
+            "style",
+            "script",
+            "xmp",
+            "iframe",
+            "noembed",
+            "noframes",
+            "plaintext",
+            "noscript",
+            "textarea",
+            "title",
+        ];
         let mut refused: Vec<(NodeId, QualName)> = Vec::new();
-        for id in self.elements() {
-            let Some(element) = self.doc.get_node(id).and_then(|n| n.element_data()) else {
+        let mut raw: Vec<NodeId> = Vec::new();
+        // Depth-first with whether each node is inside an `<svg>`.
+        let mut stack = vec![(self.doc.root_node().id, false)];
+        while let Some((id, in_svg)) = stack.pop() {
+            let Some(node) = self.doc.get_node(id) else {
                 continue;
             };
-            let local = &*element.name.local;
-            if !(local.eq_ignore_ascii_case("image") || local.eq_ignore_ascii_case("feimage")) {
-                continue;
-            }
-            for attr in element.attrs() {
-                if &*attr.name.local == "href" && !super::svg_guard::href_allowed(&attr.value, 0) {
-                    refused.push((id, attr.name.clone()));
+            let mut inside = in_svg;
+            if let Some(element) = node.element_data() {
+                let local = &*element.name.local;
+                let html = &*element.name.ns == "http://www.w3.org/1999/xhtml";
+                if in_svg && html && RAW_TEXT.iter().any(|r| local.eq_ignore_ascii_case(r)) {
+                    raw.push(id);
+                    continue;
+                }
+                inside |= &*element.name.ns == "http://www.w3.org/2000/svg"
+                    && local.eq_ignore_ascii_case("svg");
+                if local.eq_ignore_ascii_case("image") || local.eq_ignore_ascii_case("feimage") {
+                    for attr in element.attrs() {
+                        if &*attr.name.local == "href"
+                            && !super::svg_guard::href_allowed(&attr.value, 0, pixels)
+                        {
+                            refused.push((id, attr.name.clone()));
+                        }
+                    }
                 }
             }
+            stack.extend(node.children.iter().rev().map(|&c| (c, inside)));
         }
-        if refused.is_empty() {
+        if refused.is_empty() && raw.is_empty() {
             return;
         }
         let mut mutator = self.doc.mutate();
         for (id, name) in refused {
             mutator.clear_attribute(id, name);
+        }
+        for id in raw {
+            mutator.remove_and_drop_node(id);
         }
     }
     /// Marks the blocks whose lines hold only images (see `READER_CSS`):

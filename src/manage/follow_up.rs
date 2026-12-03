@@ -466,8 +466,37 @@ impl Backend {
                 }
             }
             let mut answered = Vec::new();
-            for f in &list {
-                if let Some(reply) = self.reply_to(a, f)? {
+            // Every follow-up's replies found in one pass over what came
+            // since the oldest was sent, rather than a pass each.
+            let threads: Vec<String> = list
+                .iter()
+                .map(|f| {
+                    Ok(self
+                        .store
+                        .thread_of(&a.id, &f.message_id)?
+                        .filter(|t| account_wide_thread(t))
+                        .unwrap_or_default())
+                })
+                .collect::<Result<_>>()?;
+            let wanted: Vec<(&str, &str)> = list
+                .iter()
+                .zip(&threads)
+                .map(|(f, t)| (f.message_id.as_str(), t.as_str()))
+                .collect();
+            let since = list.iter().map(|f| f.sent - SKEW).min().unwrap_or(0);
+            let candidates = self.store.replies_to_any(&a.id, &wanted, since)?;
+            let own = own_addresses(a);
+            for (f, thread) in list.iter().zip(&threads) {
+                let reply = candidates
+                    .iter()
+                    .filter(|m| m.date >= f.sent - SKEW)
+                    .find(|m| {
+                        (m.references().contains(f.message_id.as_str())
+                            || (!thread.is_empty() && m.thread_id() == thread.as_str()))
+                            && answers(f, thread, &own, m)
+                    })
+                    .cloned();
+                if let Some(reply) = reply {
                     let who = if reply.sender.trim().is_empty() {
                         reply.from
                     } else {

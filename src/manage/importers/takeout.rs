@@ -30,6 +30,9 @@ use std::sync::{Condvar, Mutex};
 /// The largest Tasks JSON and filters file read.
 const MAX_JSON: usize = 64 * 1024 * 1024;
 const MAX_FILTERS_FILE: usize = 4 * 1024 * 1024;
+/// The largest contacts file read whole as it's looked at (and kept for
+/// importing, `packed::keep`); larger ones are counted as they stream by.
+const MAX_KEPT_CARDS: usize = 16 * 1024 * 1024;
 /// The most label mailboxes a mailbox is said to have.
 const MAX_PLACES: usize = 10_000;
 /// How many bytes of messages may wait between reading and importing.
@@ -264,9 +267,19 @@ fn look_at(
             found.mail.push((source, labels));
         }
     } else if lower.ends_with(".vcf") {
-        let count = packed::count_in(&[], reader, b"BEGIN:VCARD", MAX_VCARD_FILE);
-        if count > 0 {
-            found.books.push((stem(name), source, count));
+        // A small one read whole, and kept (`packed::keep`) for importing.
+        if fits(MAX_KEPT_CARDS) {
+            let bytes = packed::read_bounded(reader, MAX_KEPT_CARDS).unwrap_or_default();
+            let count = memchr::memmem::find_iter(&bytes, b"BEGIN:VCARD").count();
+            if count > 0 {
+                packed::keep(&source, &bytes);
+                found.books.push((stem(name), source, count));
+            }
+        } else {
+            let count = packed::count_in(&[], reader, b"BEGIN:VCARD", MAX_VCARD_FILE);
+            if count > 0 {
+                found.books.push((stem(name), source, count));
+            }
         }
     } else if lower.ends_with(".ics") && fits(ical_text::MOST_CALENDAR) {
         // Both counted in one read: the file is read once.
@@ -274,12 +287,14 @@ fn look_at(
         let events = memchr::memmem::find_iter(&bytes, b"BEGIN:VEVENT").count();
         let tasks = memchr::memmem::find_iter(&bytes, b"BEGIN:VTODO").count();
         if events + tasks > 0 {
+            packed::keep(&source, &bytes);
             found.calendars.push((stem(name), source, events, tasks));
         }
     } else if lower.ends_with(".json") && fits(MAX_JSON) {
         if let Ok(bytes) = packed::read_bounded(reader, MAX_JSON)
             && let Some(lists) = task_lists(&bytes)
         {
+            packed::keep(&source, &bytes);
             found.tasks.push((source, lists));
         }
     } else if lower.ends_with(".xml")

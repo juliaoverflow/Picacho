@@ -526,10 +526,12 @@ pub struct Session {
     /// The TLS channel's binding (RFC 5929 tls-server-end-point), once
     /// the server's certificate was seen; sign-ins are bound to it.
     binding: Binding,
-    /// One request at a time: NTLM's two legs must go over the one kept
-    /// connection, which a request from another thread could take between
-    /// them.
+    /// One request at a time, with NTLM: its two legs must go over the one
+    /// kept connection, which a request from another thread could take
+    /// between them, and requests after go over that connection, signed in.
     one_at_a_time: std::sync::Mutex<()>,
+    /// The kept connection is signed in with NTLM (see `send_kept`).
+    ntlm_kept: std::sync::atomic::AtomicBool,
     /// The kind of item (`Message`, `MeetingRequest`, `CalendarItem`…) each
     /// id was last seen as: changes name it, as Exchange's schema wants.
     kinds: std::sync::Mutex<std::collections::HashMap<String, String>>,
@@ -708,7 +710,23 @@ fn post(
     binding: &Binding,
     reach: Reach,
 ) -> Result<(u16, Vec<u8>)> {
-    read(send(
+    post_kept(http, url, auth, content_type, body, binding, reach, None)
+}
+
+/// `post`, over a client whose one kept connection NTLM may have signed in
+/// already (`kept`, see `send`).
+#[allow(clippy::too_many_arguments)]
+fn post_kept(
+    http: &reqwest::blocking::Client,
+    url: &str,
+    auth: &Auth,
+    content_type: &str,
+    body: &[u8],
+    binding: &Binding,
+    reach: Reach,
+    kept: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(u16, Vec<u8>)> {
+    read(send_kept(
         http,
         url,
         auth,
@@ -717,6 +735,7 @@ fn post(
         binding,
         reach,
         Some(TRANSFER_TIMEOUT),
+        kept,
     )?)
 }
 
@@ -738,6 +757,37 @@ fn send(
     // a transfer's limit set here would cut short.
     timeout: Option<Duration>,
 ) -> Result<reqwest::blocking::Response> {
+    send_kept(
+        http,
+        url,
+        auth,
+        content_type,
+        body,
+        binding,
+        reach,
+        timeout,
+        None,
+    )
+}
+
+/// `send`. With `kept`, NTLM's sign-in is of the client's one kept
+/// connection (NTLM signs in a connection, not a request): once it has
+/// (`kept` set), requests go on it as they are, and the handshake (two
+/// round trips) runs again only when the server asks (401), rather than
+/// before every request.
+#[allow(clippy::too_many_arguments)]
+fn send_kept(
+    http: &reqwest::blocking::Client,
+    url: &str,
+    auth: &Auth,
+    content_type: &str,
+    body: &[u8],
+    binding: &Binding,
+    reach: Reach,
+    timeout: Option<Duration>,
+    kept: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<reqwest::blocking::Response> {
+    use std::sync::atomic::Ordering;
     let request =
         |authorization: Option<String>, with_body: bool| -> Result<reqwest::blocking::Response> {
             let mut b = http
@@ -793,6 +843,17 @@ fn send(
         }
         Auth::Bearer(token) => checked(request(Some(format!("Bearer {token}")), true)?),
         Auth::Ntlm(id) => {
+            // Signed in already: sent as it is, unless the server asks again.
+            if let Some(kept) = kept
+                && kept.load(Ordering::Acquire)
+            {
+                let response = request(None, true)?;
+                if response.status().as_u16() != 401 {
+                    return Ok(response);
+                }
+                let _ = read(response);
+                kept.store(false, Ordering::Release);
+            }
             // The handshake's first leg carries no body; the same kept
             // connection carries the second.
             let first = request(Some(format!("NTLM {}", b64(&ntlm::negotiate()))), false)?;
@@ -824,7 +885,11 @@ fn send(
                 bound.as_deref(),
                 Some(&format!("HTTP/{host}")),
             );
-            checked(request(Some(format!("NTLM {}", b64(&answer))), true)?)
+            let response = checked(request(Some(format!("NTLM {}", b64(&answer))), true)?)?;
+            if let Some(kept) = kept {
+                kept.store(true, Ordering::Release);
+            }
+            Ok(response)
         }
         Auth::Kerberos => {
             // Over TLS, the ticket is bound to the channel: where the
@@ -840,17 +905,25 @@ fn send(
                 Some(data) => crate::sync::gss::start_bound(&target, data)?,
                 None => crate::sync::gss::start(&target)?,
             };
-            let (token, _) = context.step(&[])?;
+            let (token, mut done) = context.step(&[])?;
             let response = request(Some(format!("Negotiate {}", b64(&token))), true)?;
-            // The server proves it is the service named (mutual).
-            if let Some(back) = response
-                .headers()
-                .get(reqwest::header::WWW_AUTHENTICATE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.strip_prefix("Negotiate "))
-                && response.status().is_success()
-            {
-                context.step(&unb64(back)?)?;
+            // The server proves it is the service named (mutual): where the
+            // context isn't established by the first token alone, a server
+            // that accepts without its own token hasn't.
+            if response.status().is_success() {
+                if let Some(back) = response
+                    .headers()
+                    .get(reqwest::header::WWW_AUTHENTICATE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Negotiate "))
+                {
+                    done = context.step(&unb64(back)?)?.1;
+                }
+                if !done {
+                    let _ = read(response);
+                    return Err(anyhow::Error::new(AccessFailure::Authentication)
+                        .context(t!("sync-sasl-the-server-accepted-the-kerberos-sign")));
+                }
             }
             checked(response)
         }
@@ -867,6 +940,7 @@ impl Session {
             folders: std::sync::Mutex::new(Vec::new()),
             binding: Binding::default(),
             one_at_a_time: std::sync::Mutex::new(()),
+            ntlm_kept: std::sync::atomic::AtomicBool::new(false),
             kinds: Default::default(),
             tls,
         })
@@ -885,8 +959,11 @@ impl Session {
     fn call(&self, body: &str, allow: &[&str]) -> Result<String> {
         let envelope = Self::envelope(body);
         let (status, bytes) = {
-            let _one = self.one_at_a_time.lock().unwrap_or_else(|e| e.into_inner());
-            post(
+            // Only NTLM's sign-in is the connection's; other sign-ins go
+            // with each request, which may then go side by side.
+            let _one = matches!(self.auth, Auth::Ntlm(_))
+                .then(|| self.one_at_a_time.lock().unwrap_or_else(|e| e.into_inner()));
+            post_kept(
                 &self.http,
                 &self.url,
                 &self.auth,
@@ -894,6 +971,7 @@ impl Session {
                 envelope.as_bytes(),
                 &self.binding,
                 Reach::Server,
+                Some(&self.ntlm_kept),
             )?
         };
         let answer = String::from_utf8_lossy(&bytes).into_owned();

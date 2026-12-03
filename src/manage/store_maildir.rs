@@ -283,25 +283,34 @@ impl Store {
         if gone.is_empty() {
             return Ok(false);
         }
-        for source in &gone {
-            let named: bool = self
-                .read()
-                .query_row(
-                    &format!(
-                        "SELECT 1 FROM message_sources WHERE {} AND source=?1 LIMIT 1",
-                        is_ref_sql("source")
-                    ),
-                    [source],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
+        // Which are still named, looked up with one reader; the files then
+        // removed, and the step's rows forgotten in one transaction (a
+        // file already gone, if this is cut short, is passed over next
+        // time).
+        let named: Vec<bool> = {
+            let db = self.read();
+            let mut q = db.prepare_cached(&format!(
+                "SELECT 1 FROM message_sources WHERE {} AND source=?1 LIMIT 1",
+                is_ref_sql("source")
+            ))?;
+            gone.iter()
+                .map(|source| Ok(q.query_row([source], |_| Ok(())).optional()?.is_some()))
+                .collect::<Result<_>>()?
+        };
+        for (source, named) in gone.iter().zip(&named) {
             if !named && let Err(e) = maildir::remove(source) {
                 eprintln!("Picacho: couldn't remove a message file: {e:#}");
             }
-            self.write()
-                .execute("DELETE FROM maildir_gone WHERE source=?1", [source])?;
         }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        {
+            let mut forget = tx.prepare_cached("DELETE FROM maildir_gone WHERE source=?1")?;
+            for source in &gone {
+                forget.execute([source])?;
+            }
+        }
+        tx.commit()?;
         Ok(gone.len() == STEP_ROWS)
     }
 
@@ -323,6 +332,13 @@ impl Store {
         if rows.is_empty() {
             return Ok(false);
         }
+        // Each account's folder looked up once a step; the files moved;
+        // then the step's rows written in one transaction. (A step cut
+        // short leaves a moved file's row naming where it was: read, it is
+        // missing, and the message downloads again.)
+        let mut folders: std::collections::HashMap<String, String> = Default::default();
+        // (id, new ref, old ref, shared)
+        let mut moves: Vec<(String, Vec<u8>, Vec<u8>, bool)> = Vec::new();
         for (id, data, source) in &rows {
             let moved = (|| -> Result<()> {
                 let (Some(data), Some(source)) = (data, source) else {
@@ -333,39 +349,52 @@ impl Store {
                 };
                 let m: Mail = serde_json::from_str(data)?;
                 let place = Place::of(&m);
-                let dir =
-                    maildir::dir_for(&self.maildir_root, &self.account_folder(&m.account), &place);
+                let folder = folders
+                    .entry(m.account.clone())
+                    .or_insert_with(|| self.account_folder(&m.account));
+                let dir = maildir::dir_for(&self.maildir_root, folder, &place);
                 let Some(to) = maildir::moved_path(&path, &dir, &place.flags) else {
                     return Ok(());
                 };
-                let shared: i64 = self.read().query_row(
-                    &format!(
+                let shared: i64 = self
+                    .read()
+                    .prepare_cached(&format!(
                         "SELECT COUNT(*) FROM message_sources WHERE {} AND source=?1",
                         is_ref_sql("source")
-                    ),
-                    [source],
-                    |r| r.get(0),
-                )?;
+                    ))?
+                    .query_row([source], |r| r.get(0))?;
                 maildir::relocate(&path, &to, shared > 1)?;
-                // Moved already: not a file to remove.
-                let mut db = self.write();
-                let tx = db.transaction()?;
-                tx.execute(
-                    "UPDATE message_sources SET source=?2 WHERE id=?1 AND source=?3",
-                    params![id, maildir::make_ref(&to), source],
-                )?;
-                if shared <= 1 {
-                    tx.execute("DELETE FROM maildir_gone WHERE source=?1", [source])?;
-                }
-                tx.commit()?;
+                moves.push((
+                    id.clone(),
+                    maildir::make_ref(&to),
+                    source.clone(),
+                    shared > 1,
+                ));
                 Ok(())
             })();
             if let Err(e) = moved {
                 eprintln!("Picacho: couldn't move a message file: {e:#}");
             }
-            self.write()
-                .execute("DELETE FROM maildir_dirty WHERE id=?1", [id])?;
         }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        {
+            let mut renamed = tx
+                .prepare_cached("UPDATE message_sources SET source=?2 WHERE id=?1 AND source=?3")?;
+            // Moved already: not a file to remove.
+            let mut kept = tx.prepare_cached("DELETE FROM maildir_gone WHERE source=?1")?;
+            for (id, to, from, shared) in &moves {
+                renamed.execute(params![id, to, from])?;
+                if !shared {
+                    kept.execute([from])?;
+                }
+            }
+            let mut clean = tx.prepare_cached("DELETE FROM maildir_dirty WHERE id=?1")?;
+            for (id, _, _) in &rows {
+                clean.execute([id])?;
+            }
+        }
+        tx.commit()?;
         Ok(rows.len() == STEP_ROWS)
     }
 
@@ -406,35 +435,63 @@ impl Store {
             return Ok(true);
         }
         let mut bytes = 0;
+        let mut folders: std::collections::HashMap<String, String> = Default::default();
+        let mut delivered: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let mut failed = None;
         for (done, (id, data, size)) in candidates.iter().enumerate() {
             if done > 0 && bytes + size > STEP_BYTES {
                 break;
             }
             bytes += size;
+            // Past it next time, whatever happens to it now.
             *self
                 .maildir_cursor
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = id.clone();
-            let raw = self.raw(id)?;
-            let Some(raw) = raw else { continue };
-            let m: Mail = serde_json::from_str(data)?;
-            let place = Place::of(&m);
-            let dir =
-                maildir::dir_for(&self.maildir_root, &self.account_folder(&m.account), &place);
-            let path = maildir::deliver(&dir, &raw, &place.flags)?;
-            let changed = self.write().execute(
-                &format!(
-                    "UPDATE message_sources SET raw=NULL, source=?2 WHERE id=?1 AND NOT {}",
-                    is_ref_sql("source")
-                ),
-                params![id, maildir::make_ref(&path)],
-            )?;
-            if changed == 0 {
-                // Saved again meanwhile (and so to the tree).
-                let _ = std::fs::remove_file(&path);
+            let step = (|| -> Result<()> {
+                let Some(raw) = self.raw(id)? else {
+                    return Ok(());
+                };
+                let m: Mail = serde_json::from_str(data)?;
+                let place = Place::of(&m);
+                let folder = folders
+                    .entry(m.account.clone())
+                    .or_insert_with(|| self.account_folder(&m.account));
+                let dir = maildir::dir_for(&self.maildir_root, folder, &place);
+                delivered.push((id.clone(), maildir::deliver(&dir, &raw, &place.flags)?));
+                Ok(())
+            })();
+            if let Err(e) = step {
+                failed = Some(e);
+                break;
             }
         }
-        Ok(true)
+        // The files written, their rows changed in one transaction. (Cut
+        // short, the files are nobody's, and the sweep takes them.)
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        let mut replaced = Vec::new();
+        {
+            let mut moved = tx.prepare_cached(&format!(
+                "UPDATE message_sources SET raw=NULL, source=?2 WHERE id=?1 AND NOT {}",
+                is_ref_sql("source")
+            ))?;
+            for (id, path) in &delivered {
+                if moved.execute(params![id, maildir::make_ref(path)])? == 0 {
+                    // Saved again meanwhile (and so to the tree).
+                    replaced.push(path.clone());
+                }
+            }
+        }
+        tx.commit()?;
+        drop(db);
+        for path in replaced {
+            let _ = std::fs::remove_file(&path);
+        }
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(true),
+        }
     }
 
     /// Maildir storage off: sources kept as files come back into the
@@ -453,6 +510,10 @@ impl Store {
             return Ok(false);
         }
         let mut bytes = 0;
+        // Read (and packed) first, then written in one transaction.
+        // (id, its file's ref, the source packed, or None: unreadable)
+        type Back<'a> = (&'a String, &'a Vec<u8>, Option<Vec<u8>>);
+        let mut back: Vec<Back> = Vec::new();
         for (i, (id, source)) in rows.iter().enumerate() {
             if i > 0 && bytes > STEP_BYTES {
                 break;
@@ -460,23 +521,32 @@ impl Store {
             match maildir::read(source, MAX_SOURCE, true) {
                 Ok(raw) => {
                     bytes += raw.len();
-                    let packed = pack(&raw)?;
-                    // The trigger notes the file as gone.
-                    self.write().execute(
-                        "UPDATE message_sources SET raw=NULL, source=?2 WHERE id=?1 AND source=?3",
-                        params![id, packed, source],
-                    )?;
+                    back.push((id, source, Some(pack(&raw)?)));
                 }
                 Err(e) => {
                     // A file gone or unreadable: its message downloads again.
                     eprintln!("Picacho: a message file couldn't be read back: {e:#}");
-                    self.write().execute(
-                        "DELETE FROM message_sources WHERE id=?1 AND source=?2",
-                        params![id, source],
-                    )?;
+                    back.push((id, source, None));
                 }
             }
         }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        {
+            // The trigger notes each file as gone.
+            let mut packed_in = tx.prepare_cached(
+                "UPDATE message_sources SET raw=NULL, source=?2 WHERE id=?1 AND source=?3",
+            )?;
+            let mut lost =
+                tx.prepare_cached("DELETE FROM message_sources WHERE id=?1 AND source=?2")?;
+            for (id, source, packed) in &back {
+                match packed {
+                    Some(packed) => packed_in.execute(params![id, packed, source])?,
+                    None => lost.execute(params![id, source])?,
+                };
+            }
+        }
+        tx.commit()?;
         Ok(true)
     }
 
@@ -489,25 +559,38 @@ impl Store {
         }
         let now = std::time::SystemTime::now();
         let mut removed = 0;
-        for (path, modified) in maildir::files(&self.maildir_root, SWEEP_FILES) {
-            if now.duration_since(modified).unwrap_or_default() < maildir::ORPHAN_AGE {
-                continue;
-            }
-            let source = maildir::make_ref(&path);
-            let named: bool = self
-                .read()
-                .query_row(
-                    &format!(
-                        "SELECT 1 FROM message_sources WHERE {} AND source=?1 LIMIT 1",
-                        is_ref_sql("source")
-                    ),
-                    [&source],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
-            if !named && std::fs::remove_file(&path).is_ok() {
-                removed += 1;
+        let old: Vec<std::path::PathBuf> = maildir::files(&self.maildir_root, SWEEP_FILES)
+            .into_iter()
+            .filter(|(_, modified)| {
+                now.duration_since(*modified).unwrap_or_default() >= maildir::ORPHAN_AGE
+            })
+            .map(|(path, _)| path)
+            .collect();
+        // Looked up a chunk at a time, each with one reader and one
+        // compiled statement (not a reader taken and a statement compiled
+        // for each of up to millions of files), letting the reader go
+        // between chunks.
+        const CHUNK: usize = 512;
+        for chunk in old.chunks(CHUNK) {
+            let orphans: Vec<&std::path::PathBuf> = {
+                let db = self.read();
+                let mut q = db.prepare_cached(&format!(
+                    "SELECT 1 FROM message_sources WHERE {} AND source=?1 LIMIT 1",
+                    is_ref_sql("source")
+                ))?;
+                let mut orphans = Vec::new();
+                for path in chunk {
+                    let source = maildir::make_ref(path);
+                    if q.query_row([&source], |_| Ok(())).optional()?.is_none() {
+                        orphans.push(path);
+                    }
+                }
+                orphans
+            };
+            for path in orphans {
+                if std::fs::remove_file(path).is_ok() {
+                    removed += 1;
+                }
             }
         }
         maildir::clean_tmp(&self.maildir_root, maildir::ORPHAN_AGE);

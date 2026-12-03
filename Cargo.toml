@@ -173,6 +173,11 @@ x509-parser = "0.18"
 # Its Drive client shares large attachments from Proton Drive
 # (sync/proton/drive.rs).
 protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "57ea63b135108e5a87e71ff7ef82763c95b92cda" }
+# Picacho's own FCM connection to a self-hosted push relay's Firebase
+# project, where no other push service reaches the device
+# (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
+# the same patch (see [patch] below).
+fcm_receiver_rs = { git = "https://github.com/agusibrahim/fcm_receiver.rs", rev = "fc4309843e7cc8220d382b5fe09b3e7697e08d83" }
 webauthn-rs-proto = "=0.6.2"
 # The QR code a phone scans to sign in with its passkey.
 qrcode = { version = "0.15", default-features = false }

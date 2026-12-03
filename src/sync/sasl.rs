@@ -207,6 +207,9 @@ enum State {
     GssLayer(Box<dyn crate::sync::gss::Context>),
     /// GS2-KRB5: the context is being established.
     Gs2Context(Box<dyn crate::sync::gss::Context>),
+    /// A step failed (a check, a reply that couldn't be read): the server
+    /// can't rightly accept the sign-in from here.
+    Failed,
     Done,
 }
 
@@ -265,11 +268,14 @@ impl Exchange {
         self.mechanism
     }
     /// The first message, for mechanisms where the client speaks first.
-    pub(crate) fn initial(&mut self) -> Option<Vec<u8>> {
+    /// An error is the sign-in's: a step that fails leaves the exchange
+    /// failed, never done (a server answering success at once would
+    /// otherwise skip what it had to prove).
+    pub(crate) fn initial(&mut self) -> Result<Option<Vec<u8>>> {
         if !self.mechanism.client_first() || !matches!(self.state, State::Start) {
-            return None;
+            return Ok(None);
         }
-        self.step(&[]).ok()
+        self.step(&[]).map(Some)
     }
     /// The answer to a server challenge (already base64-decoded).
     pub(crate) fn step(&mut self, challenge: &[u8]) -> Result<Vec<u8>> {
@@ -286,7 +292,9 @@ impl Exchange {
             binding: _,
             service,
         } = &self.credentials;
-        let state = std::mem::replace(&mut self.state, State::Done);
+        // Failed until the step succeeds: an error on the way (`?`) leaves
+        // it so, and `finish` refuses it.
+        let state = std::mem::replace(&mut self.state, State::Failed);
         let (answer, next) = match (self.mechanism, state) {
             (Mechanism::Plain, State::Start) => (
                 format!("{}\0{user}\0{secret}", self.authzid).into_bytes(),
@@ -537,17 +545,21 @@ impl Exchange {
     }
     /// After the server accepted: for SCRAM, that it also proved itself.
     /// Servers may send their signature with the success reply instead of
-    /// as a challenge; `success` is that reply's data, if any.
+    /// as a challenge; `success` is that reply's data, if any. Only an
+    /// exchange that ran to its end may be accepted: a server that says
+    /// yes before SCRAM's signature (or before its first challenge), or
+    /// after a step failed, is refused.
     pub(crate) fn finish(&mut self, success: Option<&[u8]>) -> Result<()> {
         if let (State::ScramFinal { .. }, Some(data)) = (&self.state, success) {
             self.step(data)?;
         }
         match &self.state {
+            State::Done => Ok(()),
             State::ScramFinal { .. } => bail!(t!("sync-sasl-the-server-didnt-prove-it-knows")),
             _ if self.unfinished_gss() => {
                 bail!(t!("sync-sasl-the-server-accepted-the-kerberos-sign"))
             }
-            _ => Ok(()),
+            _ => bail!(t!("sync-sasl-the-server-accepted-before-the-sign-in-ended")),
         }
     }
     /// Why a token was refused, when the server said (OAUTHBEARER/XOAUTH2).
@@ -900,7 +912,7 @@ mod tests {
         let mut x = Exchange::new(Mechanism::ScramSha1, credentials("user", "pencil"));
         x.nonce = Some("fyko+d2lbbFgONRv9qkxdawL".into());
         assert_eq!(
-            x.initial().unwrap(),
+            x.initial().unwrap().unwrap(),
             b"n,,n=user,r=fyko+d2lbbFgONRv9qkxdawL"
         );
         let answer =
@@ -919,7 +931,10 @@ mod tests {
         let start = || {
             let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil"));
             x.nonce = Some("rOprNGfwEbeRWgbNEkqO".into());
-            assert_eq!(x.initial().unwrap(), b"n,,n=user,r=rOprNGfwEbeRWgbNEkqO");
+            assert_eq!(
+                x.initial().unwrap().unwrap(),
+                b"n,,n=user,r=rOprNGfwEbeRWgbNEkqO"
+            );
             let answer = x
                 .step(b"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
                 .unwrap();
@@ -940,10 +955,21 @@ mod tests {
         // Nor can one that never answers with a signature pass.
         let mut x = start();
         assert!(x.finish(None).is_err());
+        // Nor one that accepts before its first challenge (RFC 5802 §5).
+        let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil"));
+        assert!(x.initial()?.is_some());
+        assert!(x.finish(None).is_err());
+        assert!(x.finish(Some(b"v=AAAA")).is_err());
+        // Nor one that accepts after a step failed.
+        let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil"));
+        x.nonce = Some("abc".into());
+        x.initial()?;
+        assert!(x.step(b"r=xyz123,s=QSXCR+Q6sek8bf92,i=4096").is_err());
+        assert!(x.finish(None).is_err());
         // A nonce that doesn't extend ours is refused.
         let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil"));
         x.nonce = Some("abc".into());
-        x.initial();
+        let _ = x.initial();
         assert!(x.step(b"r=xyz123,s=QSXCR+Q6sek8bf92,i=4096").is_err());
         Ok(())
     }
@@ -966,7 +992,7 @@ mod tests {
         let mut x = Exchange::new(Mechanism::ScramSha256Plus, c);
         x.nonce = Some("rOprNGfwEbeRWgbNEkqO".into());
         assert_eq!(
-            x.initial().unwrap(),
+            x.initial().unwrap().unwrap(),
             b"p=tls-server-end-point,,n=user,r=rOprNGfwEbeRWgbNEkqO"
         );
         let answer = String::from_utf8(x.step(
@@ -975,9 +1001,11 @@ mod tests {
         let mut expected = b"p=tls-server-end-point,,".to_vec();
         expected.extend([0xAB; 32]);
         assert!(answer.starts_with(&format!("c={},r=", STANDARD.encode(&expected))));
-        // Without a binding, -PLUS can't start.
+        // Without a binding, -PLUS can't start, and a server that accepts
+        // at once isn't believed.
         let mut x = Exchange::new(Mechanism::ScramSha1Plus, credentials("user", "pencil"));
-        assert!(x.initial().is_none());
+        assert!(x.initial().is_err());
+        assert!(x.finish(None).is_err());
         Ok(())
     }
 
@@ -990,7 +1018,10 @@ mod tests {
         let mut x =
             Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil")).acting_as("");
         x.nonce = Some("rOprNGfwEbeRWgbNEkqO".into());
-        assert_eq!(x.initial().unwrap(), b"n,,n=user,r=rOprNGfwEbeRWgbNEkqO");
+        assert_eq!(
+            x.initial().unwrap().unwrap(),
+            b"n,,n=user,r=rOprNGfwEbeRWgbNEkqO"
+        );
         let answer = x.step(b"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")?;
         assert_eq!(answer, b"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=".to_vec());
         x.finish(Some(b"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="))?;
@@ -998,7 +1029,10 @@ mod tests {
         let mut x = Exchange::new(Mechanism::ScramSha256, credentials("user", "pencil"))
             .acting_as("shared=box,1");
         x.nonce = Some("abc".into());
-        assert_eq!(x.initial().unwrap(), b"n,a=shared=3Dbox=2C1,n=user,r=abc");
+        assert_eq!(
+            x.initial().unwrap().unwrap(),
+            b"n,a=shared=3Dbox=2C1,n=user,r=abc"
+        );
         let answer = String::from_utf8(x.step(b"r=abcdef,s=QSXCR+Q6sek8bf92,i=4096")?)?;
         assert!(
             answer.starts_with(&format!("c={},", STANDARD.encode("n,a=shared=3Dbox=2C1,"))),
@@ -1010,15 +1044,15 @@ mod tests {
         let mut x = Exchange::new(Mechanism::ScramSha256Plus, c).acting_as("shared");
         x.nonce = Some("abc".into());
         assert_eq!(
-            x.initial().unwrap(),
+            x.initial().unwrap().unwrap(),
             b"p=tls-server-end-point,a=shared,n=user,r=abc"
         );
         // PLAIN: authzid NUL authcid NUL password.
         let mut x =
             Exchange::new(Mechanism::Plain, credentials("ana", "secret")).acting_as("shared");
-        assert_eq!(x.initial().unwrap(), b"shared\0ana\0secret");
+        assert_eq!(x.initial().unwrap().unwrap(), b"shared\0ana\0secret");
         let mut x = Exchange::new(Mechanism::Plain, credentials("ana", "secret"));
-        assert_eq!(x.initial().unwrap(), b"\0ana\0secret");
+        assert_eq!(x.initial().unwrap().unwrap(), b"\0ana\0secret");
         Ok(())
     }
 
@@ -1027,11 +1061,11 @@ mod tests {
     #[test]
     fn external_sends_only_the_authorization_identity() -> Result<()> {
         let mut x = Exchange::new(Mechanism::External, credentials("ana", "unused"));
-        assert_eq!(x.initial().unwrap(), b"");
+        assert_eq!(x.initial().unwrap().unwrap(), b"");
         x.finish(None)?;
         let mut x =
             Exchange::new(Mechanism::External, credentials("ana", "unused")).acting_as("shared");
-        assert_eq!(x.initial().unwrap(), b"shared");
+        assert_eq!(x.initial().unwrap().unwrap(), b"shared");
         for order in [&PASSWORD_ORDER[..], &TOKEN_ORDER[..], &KERBEROS_ORDER[..]] {
             assert_eq!(Mechanism::choose_bound(order, ["EXTERNAL"], true), None);
         }
@@ -1042,7 +1076,7 @@ mod tests {
     #[test]
     fn cram_md5_matches_rfc_2195() -> Result<()> {
         let mut x = Exchange::new(Mechanism::CramMd5, credentials("tim", "tanstaaftanstaaf"));
-        assert!(x.initial().is_none());
+        assert!(x.initial().unwrap().is_none());
         let answer = x.step(b"<1896.697170952@postoffice.reston.mci.net>")?;
         assert_eq!(answer, b"tim b913a602c7eda7a495b4e6e7334d3890");
         Ok(())
@@ -1051,9 +1085,9 @@ mod tests {
     #[test]
     fn plain_login_and_token_messages() -> Result<()> {
         let mut x = Exchange::new(Mechanism::Plain, credentials("ana", "secret"));
-        assert_eq!(x.initial().unwrap(), b"\0ana\0secret");
+        assert_eq!(x.initial().unwrap().unwrap(), b"\0ana\0secret");
         let mut x = Exchange::new(Mechanism::Login, credentials("ana", "secret"));
-        assert!(x.initial().is_none());
+        assert!(x.initial().unwrap().is_none());
         assert_eq!(x.step(b"Username:")?, b"ana");
         assert_eq!(x.step(b"Password:")?, b"secret");
         let mut x = Exchange::new(
@@ -1061,7 +1095,7 @@ mod tests {
             credentials("ana@example.com", "tok"),
         );
         assert_eq!(
-            x.initial().unwrap(),
+            x.initial().unwrap().unwrap(),
             b"n,a=ana@example.com,\x01host=mail.example.com\x01port=993\x01auth=Bearer tok\x01\x01"
         );
         // An error challenge is answered with ^A, and its reason kept.
@@ -1069,7 +1103,7 @@ mod tests {
         assert_eq!(x.refusal(), Some("invalid_token"));
         let mut x = Exchange::new(Mechanism::XOAuth2, credentials("ana@example.com", "tok"));
         assert_eq!(
-            x.initial().unwrap(),
+            x.initial().unwrap().unwrap(),
             b"user=ana@example.com\x01auth=Bearer tok\x01\x01"
         );
         assert_eq!(saslname("a=b,c"), "a=3Db=2Cc");
@@ -1165,7 +1199,10 @@ mod tests {
         }
         let mut x = Exchange::new(Mechanism::Gs2Krb5, credentials("ana", ""));
         x.gss = Some(Box::new(Framed(framed.clone(), true)));
-        assert_eq!(x.initial().unwrap(), [b"n,,".as_slice(), inner].concat());
+        assert_eq!(
+            x.initial().unwrap().unwrap(),
+            [b"n,,".as_slice(), inner].concat()
+        );
         assert!(x.unfinished_gss());
         assert!(x.step(b"ap-rep")?.is_empty());
         x.finish(None)?;
@@ -1175,17 +1212,17 @@ mod tests {
         let mut x = Exchange::new(Mechanism::Gs2Krb5Plus, c).acting_as("shared");
         x.gss = Some(Box::new(Framed(framed.clone(), true)));
         assert_eq!(
-            x.initial().unwrap(),
+            x.initial().unwrap().unwrap(),
             [b"p=tls-server-end-point,a=shared,".as_slice(), inner].concat()
         );
         // A server that can't prove itself, or accepts too early, fails.
         let mut x = Exchange::new(Mechanism::Gs2Krb5, credentials("ana", ""));
         x.gss = Some(Box::new(Framed(framed.clone(), false)));
-        x.initial();
+        let _ = x.initial();
         assert!(x.step(b"ap-rep").is_err());
         let mut x = Exchange::new(Mechanism::Gs2Krb5, credentials("ana", ""));
         x.gss = Some(Box::new(Framed(framed, true)));
-        x.initial();
+        let _ = x.initial();
         assert!(x.finish(None).is_err());
         Ok(())
     }
@@ -1207,7 +1244,7 @@ mod tests {
         );
         let mut x = kerberos_exchange("ana", true);
         // The context's first token goes with the command.
-        assert_eq!(x.initial().unwrap(), b"ap-req");
+        assert_eq!(x.initial().unwrap().unwrap(), b"ap-req");
         // The server's reply completes the context; the client sends nothing.
         assert!(x.step(b"ap-rep")?.is_empty());
         // Accepting now would be too early: the layer exchange is unfinished.
@@ -1218,33 +1255,33 @@ mod tests {
         x.finish(None)?;
         // A server that only offers integrity or privacy layers is refused.
         let mut x = kerberos_exchange("ana", true);
-        x.initial();
+        let _ = x.initial();
         x.step(b"ap-rep")?;
         assert!(x.step(b"W\x06\x00\x10\x00").is_err());
         // A server that can't prove itself (no mutual authentication) fails.
         let mut x = kerberos_exchange("ana", false);
-        x.initial();
+        let _ = x.initial();
         assert!(x.step(b"ap-rep").is_err());
         // A server accepting before the layer exchange isn't trusted.
         let mut x = kerberos_exchange("ana", true);
-        x.initial();
+        let _ = x.initial();
         x.step(b"ap-rep")?;
         assert!(x.finish(None).is_err());
         // One empty challenge is answered; the offer must come next, not
         // empty challenges without end.
         let mut x = kerberos_exchange("ana", true);
-        x.initial();
+        let _ = x.initial();
         x.step(b"ap-rep")?;
         assert!(x.step(b"")?.is_empty());
         assert!(x.step(b"").is_err());
         let mut x = kerberos_exchange("ana", true);
-        x.initial();
+        let _ = x.initial();
         x.step(b"ap-rep")?;
         x.step(b"")?;
         assert_eq!(x.step(b"W\x01\x00\x10\x00")?, b"W\x01\x00\x00\x00ana");
         // An authorization identity is the one asked for instead.
         let mut x = kerberos_exchange("ana", true).acting_as("shared");
-        x.initial();
+        let _ = x.initial();
         x.step(b"ap-rep")?;
         assert_eq!(x.step(b"W\x01\x00\x10\x00")?, b"W\x01\x00\x00\x00shared");
         Ok(())

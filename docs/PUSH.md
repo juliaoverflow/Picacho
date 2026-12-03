@@ -9,10 +9,24 @@ account an endpoint and hands back what arrives there:
 
 | Platform | Distributor | Module |
 | --- | --- | --- |
-| iPhone and iPad | Picacho's push relay, through APNs | `apns_push`, `relay/` |
+| iPhone and iPad | a self-hosted Picacho push relay, through APNs | `apns_push`, `relay/` |
 | Android | a UnifiedPush distributor app (ntfy, NextPush…) | `android.rs`, `UnifiedPush.java` |
 | Linux and the BSDs | the desktop's UnifiedPush distributor, over D-Bus | `unified_push` |
-| macOS and Windows | none (see below) | |
+| macOS and Windows | a self-hosted push relay, through Picacho's own FCM connection | `relay_push`, `relay_fcm`, `relay/` |
+
+Microsoft 365 and Outlook accounts read through Microsoft Graph, and Gmail
+accounts read through its API, push only through a **self-hosted push
+relay** (`relay/`, see [The relay](#the-relay)), on every platform: their
+servers can't push to a device's distributor themselves
+([below](#through-a-self-hosted-relay-elsewhere)).
+
+| Kind of account | iPhone, iPad | Android, Linux with a distributor | Windows, macOS; Android, Linux without one |
+| --- | --- | --- | --- |
+| JMAP (Fastmail, Stalwart…) | relay → APNs | the distributor | relay → FCM (Windows, macOS); its own connection (Android, Linux) |
+| Microsoft 365, Outlook (Graph) | relay → APNs | relay → the distributor | relay → FCM |
+| Gmail (its API) | relay → APNs | relay → the distributor | relay → FCM |
+| Proton Mail (Direct) | relay (its FCM connection for the device) → APNs | relay (the same) → the distributor | Picacho's own FCM connection to Proton's project |
+| IMAP, POP3, Exchange | — | IMAP IDLE, Exchange's streaming, polling | the same |
 
 The pushes only say that something changed; the account is then checked
 as every check does it (rules, junk filter, Screener, VIPs, quiet hours).
@@ -25,18 +39,18 @@ refresh (`BackgroundRefresh.swift`) is 15 minutes at the soonest, often
 hours, and never while Background App Refresh is off. The only way a server
 reaches an iPhone or iPad at once is Apple's push service (APNs), through a
 provider that holds the app's APNs key. Picacho's is the **push relay**
-(`relay/`): it gives each account a Web Push endpoint (RFC 8030), and passes
+(`relay/`, self-hosted only: see [The relay](#the-relay)): it gives each account a Web Push endpoint (RFC 8030), and passes
 what the account's server pushes there on to the device as an APNs
 notification that Picacho's **Notification Service Extension** handles.
 
 This covers accounts whose server pushes to a URL it is given: JMAP
-(RFC 8620 §7.2, Fastmail, Stalwart, Cyrus…), and Microsoft 365 and Outlook
+(RFC 8620 §7.2, Fastmail, Stalwart, Cyrus…), Microsoft 365 and Outlook
 accounts read through Microsoft Graph (its change notifications,
-`src/manage/graph_push.rs`). IMAP has no such way (IDLE needs the
-connection iOS ends), and a relay that watched IMAP for you would need your
-password; Gmail's API pushes only to a Cloud Pub/Sub topic of the app's
-own project, one for every user, which a relay keeping nothing about you
-can't route. Those accounts keep background app refresh.
+`src/manage/graph_push.rs`), and Gmail accounts read through its API
+(`users.watch` on the relay's Cloud Pub/Sub topic, whose push subscription
+posts to the relay, `src/manage/gmail_push.rs`). IMAP has no such way (IDLE
+needs the connection iOS ends), and a relay that watched IMAP for you would
+need your password. Those accounts keep background app refresh.
 
 ### The path of a push
 
@@ -146,30 +160,67 @@ the folder stays out of backups (`PicachoShared.prepare`).
 ### The relay
 
 `relay/` is a server of its own (a crate with its own lockfile; see
-`relay/README.md` to run one). It keeps nothing: each endpoint's last path
-segment is its registration (APNs token, instance, environment, topic,
+`relay/README.md` to run one). It takes pushes from JMAP servers (Web
+Push), Microsoft Graph and Gmail (through a Cloud Pub/Sub push
+subscription), and passes them on through APNs, the device's own Web Push
+subscription (a UnifiedPush distributor's endpoint, the relay's message
+encrypted to it with RFC 8291 and signed with the relay's VAPID key) or FCM
+(HTTP v1, a data message), whichever the device registered with. It keeps
+nothing about JMAP's and Graph's registrations: each endpoint's last path
+segment is its registration (how the device is reached, instance, kind,
 VAPID key) sealed with AES-256-GCM under the relay's key, with a nonce
 derived from what is sealed, so registering again gives the same endpoint
 and nothing about the device can be read or changed in it. Keys rotate
-(older ones still open endpoints).
+(older ones still open endpoints). Gmail's notifications name only the
+mailbox's address, so for Gmail the relay keeps, per address (as an HMAC
+under a key derived from the seal key), the sealed endpoints registered for
+it, until eight days after their last registration (`relay/src/gmail.rs`,
+written to `RELAY_STATE_DIR`).
 
-What the relay learns: the device's APNs token, a random name per account,
-the account server's VAPID key, and when pushes arrive (and from where).
-It can't read what they say: each is encrypted to the device's keys
-(RFC 8291), which never leave it. What APNs learns: that Picacho has a
-notification for the device, with the encrypted message.
+What the relay learns: how the device is reached (its APNs or FCM token,
+or its push service's endpoint), a random name per account, the account
+server's VAPID key, when pushes arrive (and from where), for Gmail the
+account's address, and for Proton the FCM credentials of the registration
+it listens with and the session id each push names (see
+[Proton Mail through the relay](#proton-mail-through-the-relay)). Every
+part of the relay (each transport, Gmail, Proton) is off until its
+operator turns it on. It can't read what JMAP's pushes say: each is
+encrypted to the device's keys (RFC 8291), which never leave it; Graph's
+and Gmail's notifications aren't passed on at all, only that the account
+has news. What APNs, the distributor's push service or FCM learns: that
+Picacho has a push for the device, with the encrypted message.
 
-Hardening: registrations are limited per client address and pushes per
-endpoint (token buckets in a bounded map); bodies over 4096 bytes are
-refused before they're read; headers, bodies, TLS handshakes and requests
-have timeouts; connections are capped; only the bundle IDs it's configured
-for may register (`APNS_TOPICS`); VAPID tokens must name the relay's origin,
-be ES256 and expire within a day; nothing about a device is logged.
+Hardening: registrations are limited per client network (an IPv4 address
+or an IPv6 /64), and pushes per endpoint, per device and per sender
+network (token buckets in bounded maps that let the least recently used go,
+never all at once); pushes refused for their VAPID signature are counted
+against the sender's network, not the endpoint's allowance; `X-Forwarded-For`
+is believed only from the proxies configured (`RELAY_TRUSTED_PROXIES`), its
+last entry; bodies over 4096 bytes are refused before they're read, and
+Graph's notifications are counted, not kept, once a delivery slot is free;
+headers, bodies, TLS handshakes, requests and the first bytes of a
+connection (before its protocol is known) have timeouts; connections are
+capped; only the bundle IDs it's configured for may register
+(`APNS_TOPICS`; endpoints name their app by a hash of its bundle ID, so the
+list can change), and APNs' development environment only where the relay
+allows it (`RELAY_ALLOW_SANDBOX`, for apps signed for development); VAPID
+tokens must name the relay's origin, be ES256 and expire within a day;
+the APNs provider token is replaced once for many refusals, and never
+sooner than Apple allows; the relay posts to devices' Web Push endpoints
+only on the public internet (names resolved and private, loopback,
+link-local and similar addresses refused, no redirects followed); Gmail's
+pushes need the subscription's secret; nothing about a device is logged.
 
-Pinal runs one at `https://push.pinal.tech`. Settings → Developer → Config
-(`PICACHO_PUSH_RELAY`, `.env.example`) names another; saved empty, instant
-notifications are off. A relay must hold the APNs key of the team that
-signs the app: one built and signed by you needs your own relay.
+**The relay is for self-hosting only. Pinal doesn't run one and won't.**
+Picacho names no relay by itself: until a build sets `PICACHO_PUSH_RELAY`
+(`.env.example`) or Settings → Developer → Config names one, nothing goes
+through a relay (instant notifications aren't offered on iPhone, iPad,
+Windows and macOS), and nothing about the device is sent anywhere. Saved
+empty, it's off. For iOS, a relay must hold the APNs key of the team that
+signs the app; for Gmail, its topic must be in the Google Cloud project of
+the build's OAuth client; for FCM, the build names the relay's Firebase
+project (`PICACHO_RELAY_FCM_*`). So whoever builds Picacho runs the relay
+for it.
 
 ### Building
 
@@ -257,21 +308,126 @@ or that none runs. The Flatpak has `--talk-name=org.unifiedpush.Distributor.*`.
 To test against a bus of its own:
 `dbus-run-session -- cargo test -- --ignored over_the_session_bus`.
 
+## Through a self-hosted relay elsewhere
+
+Away from iOS, the relay carries what a distributor can't take straight
+from the account's server (`src/manage/relay_push.rs`): Graph's change
+notifications (Graph checks its `notificationUrl` by having it echo a
+token, which a push service doesn't do) and Gmail's (which go only to a
+Pub/Sub topic); and on Windows and macOS, which have no distributor, JMAP's
+too.
+
+```
+JMAP server / Microsoft Graph / Gmail → Pub/Sub ──▶ push relay ──▶
+   the distributor's push service (Web Push, encrypted RFC 8291) ──▶ distributor ──▶ Picacho
+   or FCM (a data message) ──▶ Picacho's own FCM connection
+       → the account named: its watcher looks (or, Android, the accounts are checked)
+```
+
+1. **The route** (`Route`). Picacho asks the relay what it serves
+   (`GET /v1/info`, at most hourly). With a distributor on the platform
+   that's there (`Distributor::available`: an app installed on Android, one
+   on Linux's session bus) and a relay that delivers Web Push, each Graph
+   and Gmail account is registered with the distributor by its random
+   token, with the relay's VAPID key; the endpoint that comes back is
+   registered with the relay (`"transport": "webpush"`, with this
+   installation's Web Push keys, the same JMAP's subscriptions use). The
+   distributor's callbacks (`push_endpoint`, `push_message`,
+   `push_unregistered`…) tell JMAP's tokens from these. Without a
+   distributor, and with the relay's Firebase project set
+   (`PICACHO_RELAY_FCM_*`), Picacho keeps one FCM connection of its own to
+   that project (`src/sync/relay_fcm.rs`, the client Proton's push uses;
+   its registration kept in the keychain) and registers each account with
+   its token (`"transport": "fcm"`). On Windows and macOS this connection
+   is JMAP push's distributor too (`FcmDistributor`).
+2. **Subscribing.** The relay's endpoint is kept (`relay_endpoints`), and
+   the account's server subscribed to it as on iOS: Graph's subscription,
+   Gmail's watch, JMAP's push subscription. Everything is registered again
+   at start and every six hours (on Linux, as `unified_push` reconciles), and
+   a push that arrives renews its subscription when it's close to expiring.
+3. **Hearing pushes.** What arrives names the account (`{"i": …}`). Its
+   watcher, which otherwise asks Graph or Gmail whether the inbox changed
+   every half minute, waits for pushes while they reach this process
+   (`relay_push_live`: a subscription that lasts, and a distributor on the
+   bus or the FCM connection up), asking only every ten minutes; a push
+   rings it (`jmap_push::ring`). On Android, a push with no watcher to hear
+   it has the accounts checked, as for JMAP's.
+
+Settings → General → **Instant notifications** turns it off on desktops
+(every subscription, watch and registration goes, and the FCM connection
+stops). On Linux it says whether pushes come through the desktop's
+distributor or the relay's FCM; on Windows and macOS, it's offered once
+the relay and its Firebase project are set.
+
+## Proton Mail through the relay
+
+Proton pushes only to FCM tokens of its own Firebase project, each push an
+OpenPGP message encrypted to a key the device registered with Proton
+(`POST /core/v4/devices` takes the token and the key apart). So where a
+relay takes Proton's pushes (`RELAY_PROTON=1`; it says so in `/v1/info`),
+the token can be one the relay listens for while the key stays on the
+device (`src/manage/proton_relay.rs`, `relay/src/proton.rs`):
+
+```
+Proton ──FCM (encrypted to the device key)──▶ the relay's FCM connection for the device ──▶
+   APNs ──▶ the Notification Service Extension: the account its session is, checked
+   or the distributor (Web Push, encrypted again to the installation) ──▶ Picacho:
+       opened with the device key, shown as Picacho's own connection shows it
+```
+
+1. **A registration of its own.** Picacho checks in with Proton's Firebase
+   project and registers (`proton_push::relay_credentials`, the same
+   project settings as its own connection, `PICACHO_PROTON_FCM_*`), once;
+   the Android ID, security token and FCM token are kept in the keychain,
+   apart from those of its own connection, so the two never log in as the
+   same device.
+2. **The route** (`proton_relay_route`): on iOS, APNs, where instant
+   notifications can be had and the relay delivers through APNs; on Android
+   and Linux, the distributor, where there is one and the relay delivers Web
+   Push (registered with it by a name of its own, the relay's VAPID key with
+   it). Elsewhere, or while the distributor's endpoint is awaited or the
+   relay can't be reached, Picacho's own connection, as without a relay.
+3. **Registering.** The relay is given the Android ID and security token
+   and how the device is reached (`"kind": "proton"`), and holds an FCM
+   connection logged in as the device. Picacho's sessions are registered
+   with Proton from the device, as always, with the registration's token
+   and the device key (`proton_push::start_relayed`): the relay never talks
+   to Proton. It's registered again every six hours (the relay keeps it 30
+   days after the last), and dropped from the relay when no account wants
+   Proton's pushes any more, or instant notifications are turned off.
+4. **Hearing pushes.** The relay passes each push on as it came, its
+   session (`UID`) and `encryptedMessage`. Through the distributor, it goes
+   to the running push client (`proton_push::relayed`), which opens it with
+   the device key, drops one it handled before and shows it, as it would
+   one from its own connection; with no client running (a push that started
+   the app), the account the session is gets checked. On iOS the extension
+   checks the account its session is (`proton_push_sessions` keeps which
+   account each session is, as the extension doesn't open Proton's
+   sessions), applying every filter, as for any pushed account.
+
+What the relay learns: the FCM credentials of that registration (which
+receive what's sent to it, and nothing else), the Proton session id each
+push names, and when pushes arrive; never what they say, nor anything that
+signs in to Proton. What Google sees: the registration connecting from the
+relay rather than the device.
+
 ## Where it isn't offered
 
-- **macOS.** No system service hands Web Push to apps. Apple's push
-  service would, through the relay as on iOS, but only to an app signed
-  with the push entitlement and a provisioning profile, and while Picacho
-  runs (its window or its background process) it already follows each
-  account's event source; when it doesn't, macOS would show the push's
-  placeholder text rather than the mail, without a Notification Service
-  Extension built and signed around Picacho's library. Picacho keeps
-  running in the background instead (Settings → General).
-- **Windows.** Windows' push service (WNS) reaches only packaged (MSIX)
-  apps, through credentials held by a cloud service of the app's; Picacho
-  installs as an MSI. As on macOS, its background process follows each
-  account's event source.
-- **IMAP and Gmail, everywhere.** IMAP has no push to a URL (IDLE needs a
-  connection); Gmail's API pushes only to a Cloud Pub/Sub topic of the
-  app's own project. Microsoft Graph's change notifications go through the
-  relay on iOS only.
+- **Without a relay.** Graph's and Gmail's accounts are watched by asking
+  every half minute while Picacho runs (and on iOS, by background app
+  refresh); on Windows and macOS, JMAP's accounts follow their event
+  source while Picacho (or its background process) runs.
+- **macOS and Windows' own push services.** Apple's push service would
+  reach a Mac only through an app signed with the push entitlement, and
+  show the push's placeholder text without a Notification Service
+  Extension built around Picacho's library; Windows' (WNS) reaches only
+  packaged apps through a cloud service's credentials, and Picacho installs
+  as an MSI. Both would only stand in for a connection that Picacho's
+  background process keeps anyway, which the relay's FCM does with one
+  connection for every account.
+- **IMAP, everywhere.** IMAP has no push to a URL (IDLE needs a
+  connection), and a relay watching IMAP would need the password.
+- **Proton through the relay, on Windows and macOS** (and Android and
+  Linux without a distributor): the relay could only hand Proton's pushes
+  to another FCM connection there, in place of the one Picacho keeps to
+  Proton's project; it keeps its own.

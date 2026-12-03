@@ -193,6 +193,9 @@ public final class VerifyActivity extends Activity {
         for (byte b : random) {
             secret.append(String.format("%02x", b));
         }
+        // A page loaded again gets a channel of its own: the last one's
+        // end here is closed, not left open for the activity's life.
+        closePort();
         WebMessagePort[] ports = view.createWebMessageChannel();
         port = ports[0];
         port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -231,6 +234,13 @@ public final class VerifyActivity extends Activity {
                 view.postWebMessage(new WebMessage(key, new WebMessagePort[] {ports[1]}), origin));
     }
 
+    private void closePort() {
+        if (port != null) {
+            port.close();
+            port = null;
+        }
+    }
+
     private void answer(String value) {
         if (value == null) {
             answered = true;
@@ -261,6 +271,7 @@ public final class VerifyActivity extends Activity {
         if (!answered && isFinishing()) {
             answer(null);
         }
+        closePort();
         if (web != null) {
             // Its pages and images from the check too, not only cookies and
             // storage (the cache is shared by the app's web views).

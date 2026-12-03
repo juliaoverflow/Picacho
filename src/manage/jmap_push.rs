@@ -52,9 +52,25 @@ pub trait Distributor: Send + Sync {
     fn replaces_watch(&self) -> bool {
         false
     }
+    /// Whether a distributor is there to register with now (a desktop's on
+    /// its session bus, an app installed on a phone). Without one, the push
+    /// relay reaches the device through FCM instead (`relay_push`).
+    fn available(&self) -> bool {
+        true
+    }
+    /// Whether it's the platform's own push service (UnifiedPush, APNs),
+    /// rather than the push relay's FCM standing in for one.
+    fn native(&self) -> bool {
+        true
+    }
 }
 
 static DISTRIBUTOR: OnceLock<Box<dyn Distributor>> = OnceLock::new();
+
+/// The platform's distributor, once set.
+pub(crate) fn distributor() -> Option<&'static dyn Distributor> {
+    DISTRIBUTOR.get().map(|d| d.as_ref())
+}
 
 /// Sets the platform's distributor, once, at start.
 #[cfg_attr(
@@ -359,7 +375,7 @@ fn preference_key(account: &str) -> String {
     allow(dead_code)
 )]
 impl Backend {
-    fn push_keys(&self) -> Result<webpush::Keys> {
+    pub(crate) fn push_keys(&self) -> Result<webpush::Keys> {
         if let Some(text) = read_keys()? {
             return webpush::Keys::from_secret(&text);
         }
@@ -697,5 +713,10 @@ impl Backend {
 /// push arrives without the app running (`android.rs`).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn on_push(backend: &Arc<Backend>, token: &str, body: &[u8]) -> Result<bool> {
-    Ok(backend.jmap_push_message(token, body)?.is_some())
+    // JMAP's pushes, and what the push relay passes on for other accounts.
+    let account = backend.push_message(token, body)?;
+    if let Some(a) = &account {
+        backend.push_keep_alive(a);
+    }
+    Ok(account.is_some())
 }

@@ -230,7 +230,11 @@ final class ShareViewController: UIViewController {
         var n = 2
         let stem = (safe as NSString).deletingPathExtension
         let ext = (safe as NSString).pathExtension
-        while taken.contains(unique) || FileManager.default.fileExists(atPath: folder.appendingPathComponent(unique).path) {
+        // share.json is the share's own manifest (written last, over any
+        // file of that name): a file so named gets another.
+        while taken.contains(unique) || unique.lowercased() == "share.json"
+            || FileManager.default.fileExists(atPath: folder.appendingPathComponent(unique).path)
+        {
             unique = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
             n += 1
         }

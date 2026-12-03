@@ -323,7 +323,7 @@ impl<T: Read + Write> PopSession<T> {
         // where the whole line stays within POP3's 255 octets; else it
         // follows the server's empty challenge.
         let mut command = format!("AUTH {}", exchange.mechanism().name());
-        if let Some(first) = exchange.initial() {
+        if let Some(first) = exchange.initial()? {
             let encoded = if first.is_empty() {
                 "=".to_owned()
             } else {

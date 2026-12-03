@@ -78,6 +78,9 @@ pub(super) fn launch(store: Arc<Store>, listener: Option<instance::Listener>, cx
     // distributor (instant notifications, Settings → General).
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     crate::manage::unified_push::start(&backend, crate::display::push_activation::set);
+    // Microsoft 365, Outlook and Gmail accounts' pushes (and on Windows and
+    // macOS, JMAP's) through a self-hosted push relay, where one is set.
+    crate::manage::backend::relay_push::start(&backend);
     // Mail in Spotlight or Windows Search, when turned on (Settings → Privacy).
     crate::manage::system_search::start(backend.store.clone(), |link| {
         if let Some(request) = crate::display::launch::request(&link) {

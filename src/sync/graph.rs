@@ -239,7 +239,6 @@ pub fn time(v: &Value) -> i64 {
 }
 /// A subscription's id as Graph gives it (a GUID), checked before it goes
 /// into a path.
-#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 fn subscription_id(v: &Value) -> Result<String> {
     let id = v.as_str().unwrap_or_default();
     ensure!(
@@ -300,7 +299,6 @@ impl Session {
     /// each notification carrying `client_state`. Graph checks `url` before
     /// it answers (the relay echoes its validation token). Returns the
     /// subscription's id and when it expires.
-    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
     pub fn create_subscription(
         &self,
         url: &str,
@@ -324,7 +322,6 @@ impl Session {
     }
 
     /// Extends subscription `id` until `expires`; returns when it expires.
-    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
     pub fn renew_subscription(&self, id: &str, expires: i64) -> Result<i64> {
         let id = subscription_id(&Value::from(id))?;
         let v = self.rest.patch(
@@ -336,7 +333,6 @@ impl Session {
     }
 
     /// Ends subscription `id`.
-    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
     pub fn delete_subscription(&self, id: &str) -> Result<()> {
         let id = subscription_id(&Value::from(id))?;
         self.rest.delete(&Self::p(&format!("/subscriptions/{id}")))

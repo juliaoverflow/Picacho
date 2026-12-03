@@ -962,6 +962,26 @@ pub(crate) fn http_client() -> reqwest::blocking::ClientBuilder {
     crate::sync::trust::add_web_roots(reqwest::blocking::Client::builder().proxy(reqwest_proxy()))
 }
 
+/// A web client kept in `slot`, built by `build` the first time and again
+/// once the trust settings change (`http_client` builds their authorities
+/// in; the proxy is looked up for each request, so it may change freely).
+/// Building one per request loaded the system's roots again, started a
+/// thread, and kept no connection for the next.
+pub(crate) fn kept_client(
+    slot: &'static std::sync::Mutex<Option<(u64, reqwest::blocking::Client)>>,
+    build: impl FnOnce() -> anyhow::Result<reqwest::blocking::Client>,
+) -> anyhow::Result<reqwest::blocking::Client> {
+    let generation = crate::sync::trust::generation();
+    if let Some((built, client)) = &*slot.lock().unwrap_or_else(|e| e.into_inner())
+        && *built == generation
+    {
+        return Ok(client.clone());
+    }
+    let client = build()?;
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, client.clone()));
+    Ok(client)
+}
+
 /// Why a connection couldn't be made.
 #[derive(Debug)]
 pub(crate) struct ConnectError {

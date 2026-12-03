@@ -20,6 +20,16 @@
 //! Configuration. Without at least its API
 //! key, app id and project id, push isn't offered.
 //!
+//! With a self-hosted push relay that takes Proton's pushes, the
+//! connection can be the relay's instead (`start_relayed`): this
+//! installation registers with the Firebase project itself (a registration
+//! of its own, `relay_credentials`), hands the relay the check-in that lets
+//! it log in as this device, and registers its sessions with Proton with
+//! that token and its own device key, as always. The relay passes on what
+//! Proton sends, still encrypted to the device key, through APNs or the
+//! UnifiedPush distributor; it comes back here (`relayed`) and is opened as
+//! any push.
+//!
 //! Nothing here touches the database or the UI: `manage` says which
 //! sessions to register and shows what arrives.
 use anyhow::{Context, Result, anyhow};
@@ -30,7 +40,8 @@ use protected_email_bridge::{
         Registrar, SecureStore, Sender,
         fcm::{FcmAndroidApp, FcmConfig, FcmPushProvider},
         registration::{
-            ApiConnectivity, RegistrationObserver, SessionContext, SessionProvider, StoredSession,
+            ApiConnectivity, Environment, RegistrationObserver, SessionContext, SessionProvider,
+            StoredSession,
         },
         seen::{SEEN_ENTRY, SeenNotifications},
     },
@@ -344,16 +355,24 @@ pub type Deliver = Arc<dyn Fn(&str, Presentation) + Send + Sync>;
 /// pushes: the account's id, and the error if Proton refused it.
 pub type Status = Arc<dyn Fn(&str, std::result::Result<(), String>) + Send + Sync>;
 
-/// The running client: the cloud-messaging connection, the registration
-/// process and the task that opens what arrives.
+/// The running client: the cloud-messaging connection (this
+/// installation's, or the relay's for it), the registration process and the
+/// task that opens what arrives.
 struct Running {
-    provider: FcmPushProvider,
+    /// This installation's connection; `None` where the relay holds one.
+    provider: Option<FcmPushProvider>,
+    /// The token the relay's connection receives for, where it does.
+    relayed: Option<String>,
+    /// Where pushes the relay passed on go (`relayed`).
+    envelopes: mpsc::UnboundedSender<PushEnvelope>,
     registrar: tokio::task::JoinHandle<()>,
     receiver: tokio::task::JoinHandle<()>,
 }
 impl Drop for Running {
     fn drop(&mut self) {
-        self.provider.stop();
+        if let Some(provider) = &self.provider {
+            provider.stop();
+        }
         self.registrar.abort();
         self.receiver.abort();
     }
@@ -406,6 +425,28 @@ pub fn start(
     deliver: Deliver,
     status: Status,
 ) -> Result<()> {
+    start_with(store, deliver, status, None)
+}
+
+/// Starts receiving through the push relay's connection for `token` (see
+/// `relay_credentials`), rather than one of this installation's: the
+/// sessions are registered with Proton for that token, and the relay's
+/// pushes come to `relayed`. A client running the other way stops first.
+pub fn start_relayed(
+    store: Arc<crate::manage::store::Store>,
+    deliver: Deliver,
+    status: Status,
+    token: String,
+) -> Result<()> {
+    start_with(store, deliver, status, Some(token))
+}
+
+fn start_with(
+    store: Arc<crate::manage::store::Store>,
+    deliver: Deliver,
+    status: Status,
+    relayed: Option<String>,
+) -> Result<()> {
     // Where the handled pushes are kept (see `Keychain`); before anything
     // reads them. One store for the process's life.
     let _ = CACHE.set(store);
@@ -413,8 +454,11 @@ pub fn start(
     *c.deliver.lock().unwrap() = Some(deliver);
     *c.status.lock().unwrap() = Some(status);
     let mut running = c.running.lock().unwrap();
-    if running.is_some() {
-        return Ok(());
+    match running.as_ref() {
+        Some(r) if r.relayed == relayed => return Ok(()),
+        // The other way, or another token: started again.
+        Some(_) => drop(running.take()),
+        None => {}
     }
     let config = firebase().with_context(|| t!("sync-proton-push-this-copy-of-picacho-has-no"))?;
     // Firebase's and Proton's connections are their own, around Tor.
@@ -430,27 +474,39 @@ pub fn start(
         ))
     })?;
     let (envelopes, received) = mpsc::unbounded_channel();
-    let provider = FcmPushProvider::start(
-        config,
-        Arc::new(Keychain),
-        Arc::new(|record| {
-            client().records.send_if_modified(|current| {
-                if current.as_ref() == Some(&record) {
-                    false
-                } else {
-                    *current = Some(record);
-                    true
-                }
-            });
-        }),
-        envelopes,
-    )
-    .map_err(|e| {
-        anyhow!(t!(
-            "sync-proton-push-couldnt-start-receiving-pushes",
-            error = e.to_string()
-        ))
-    })?;
+    let keep_record = |record: DeviceRegistrationRecord| {
+        client().records.send_if_modified(|current| {
+            if current.as_ref() == Some(&record) {
+                false
+            } else {
+                *current = Some(record);
+                true
+            }
+        });
+    };
+    let provider = match &relayed {
+        Some(token) => {
+            keep_record(DeviceRegistrationRecord::new(
+                token.clone(),
+                Environment::AndroidCloudMessaging,
+            ));
+            None
+        }
+        None => Some(
+            FcmPushProvider::start(
+                config,
+                Arc::new(Keychain),
+                Arc::new(keep_record),
+                envelopes.clone(),
+            )
+            .map_err(|e| {
+                anyhow!(t!(
+                    "sync-proton-push-couldnt-start-receiving-pushes",
+                    error = e.to_string()
+                ))
+            })?,
+        ),
+    };
     let registrar = Registrar::new(
         c.sessions.clone(),
         c.keys.clone(),
@@ -464,6 +520,8 @@ pub fn start(
     let receiver = runtime.spawn(receive(received));
     *running = Some(Running {
         provider,
+        relayed,
+        envelopes,
         registrar,
         receiver,
     });
@@ -483,6 +541,102 @@ pub fn stop() {
 /// Whether pushes are being received.
 pub fn running() -> bool {
     client().running.lock().unwrap().is_some()
+}
+
+/// The keychain entry (`Keychain`) of this installation's registration for
+/// the relay's connection.
+const RELAY_CREDENTIALS: &str = "relay-credentials";
+
+/// This installation's registration with Proton's Firebase project for the
+/// push relay to receive with: its Android ID, security token and FCM token.
+/// Made once (a check-in and a registration, as Proton's Android app makes
+/// them), then kept in the keychain; apart from the connection's own
+/// (`start`), so the two never log in as the same device.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RelayCredentials {
+    pub android_id: u64,
+    pub security_token: u64,
+    pub token: String,
+    /// The project it's for (registered again for another).
+    project: String,
+}
+
+impl std::fmt::Debug for RelayCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RelayCredentials").finish_non_exhaustive()
+    }
+}
+
+/// This installation's registration for the relay (see `RelayCredentials`),
+/// made the first time. Blocks on the network then.
+pub fn relay_credentials() -> Result<RelayCredentials> {
+    let config = firebase().with_context(|| t!("sync-proton-push-this-copy-of-picacho-has-no"))?;
+    if let Some(kept) = Keychain
+        .get(RELAY_CREDENTIALS)
+        .map_err(|e| anyhow!("{e}"))?
+        .and_then(|text| serde_json::from_str::<RelayCredentials>(&text).ok())
+        .filter(|c| c.project == config.project_id)
+    {
+        return Ok(kept);
+    }
+    crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
+    let mut fcm = fcm_receiver_rs::client::FcmClient::new(
+        config.api_key.clone(),
+        config.app_id.clone(),
+        config.project_id.clone(),
+    )
+    .map_err(|e| anyhow!("{e}"))?;
+    fcm.android_app = config
+        .android_app
+        .as_ref()
+        .map(|a| fcm_receiver_rs::client::AndroidApp {
+            gcm_sender_id: a.gcm_sender_id.clone(),
+            android_package: a.android_package.clone(),
+            android_package_cert: a.android_package_cert.clone(),
+        });
+    if let Some(v) = &config.vapid_key {
+        fcm.vapid_key = v.clone();
+    }
+    // Keys the registration wants; the relay's connection never decrypts
+    // with them (Proton's pushes come as fields).
+    fcm.create_new_keys().map_err(|e| anyhow!("{e}"))?;
+    let (token, _, android_id, security_token) = off_runtime(|| fcm.register()).map_err(|e| {
+        anyhow!(t!(
+            "sync-proton-push-couldnt-start-receiving-pushes",
+            error = e.to_string()
+        ))
+    })?;
+    let made = RelayCredentials {
+        android_id,
+        security_token,
+        token,
+        project: config.project_id.clone(),
+    };
+    let json = Zeroizing::new(serde_json::to_string(&made)?);
+    Keychain
+        .put(RELAY_CREDENTIALS, &json)
+        .map_err(|e| anyhow!("{e}"))?;
+    Ok(made)
+}
+
+/// A push the relay passed on (Proton's fields as JSON: `UID`,
+/// `encryptedMessage`). `Ok(true)` once it's handed to the running client,
+/// which opens and shows it; `Ok(false)` when no client runs here.
+pub fn relayed(json: &[u8]) -> Result<bool> {
+    let value: serde_json::Value =
+        serde_json::from_slice(json).context("the relayed push is malformed")?;
+    let envelope = PushEnvelope::from_json(&value).context("the relayed push isn't Proton's")?;
+    let running = client().running.lock().unwrap();
+    match running.as_ref() {
+        Some(r) => Ok(r.envelopes.send(envelope).is_ok()),
+        None => Ok(false),
+    }
+}
+
+/// The Proton session a relayed push is for (its `UID`), without opening it.
+pub fn relayed_session(json: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    PushEnvelope::from_json(&value).map(|e| e.uid)
 }
 
 /// The sessions to register (and take pushes for), replacing the last

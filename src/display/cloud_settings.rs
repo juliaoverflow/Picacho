@@ -466,41 +466,42 @@ impl MailApp {
             .row(self.setting_row(t!("cloud-settings-kind"), "", kinds));
         if ui.kind.uses_account() {
             let accounts = self.cloud_accounts(ui.kind);
-            rows = if accounts.is_empty() {
-                rows.row(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
-                    match ui.kind {
-                        CloudKind::GoogleDrive => t!("cloud-settings-no-google-account"),
-                        CloudKind::ProtonDrive => t!("cloud-settings-no-proton-account"),
-                        _ => t!("cloud-settings-no-graph-account"),
-                    },
-                ))
-            } else {
-                let choices = self
-                    .segmented(
-                        "cloud-account",
-                        accounts
-                            .iter()
-                            .map(|a| {
-                                (
-                                    a.email.clone(),
-                                    act(CloudAction::Account(a.id.clone())),
-                                    a.id == ui.account,
-                                )
-                            })
-                            .collect(),
-                        cx,
-                    )
-                    .max_w(px(460.));
-                rows.row(self.setting_row(
-                    t!("cloud-settings-account"),
-                    if ui.kind == CloudKind::ProtonDrive {
-                        t!("cloud-settings-proton-account-caption")
-                    } else {
-                        t!("cloud-settings-account-caption")
-                    },
-                    choices,
-                ))
-            };
+            rows =
+                if accounts.is_empty() {
+                    rows.row(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
+                        match ui.kind {
+                            CloudKind::GoogleDrive => t!("cloud-settings-no-google-account"),
+                            CloudKind::ProtonDrive => t!("cloud-settings-no-proton-account"),
+                            _ => t!("cloud-settings-no-graph-account"),
+                        },
+                    ))
+                } else {
+                    let choices = self
+                        .segmented(
+                            "cloud-account",
+                            accounts
+                                .iter()
+                                .map(|a| {
+                                    (
+                                        a.email.clone(),
+                                        act(CloudAction::Account(a.id.clone())),
+                                        a.id == ui.account,
+                                    )
+                                })
+                                .collect(),
+                            cx,
+                        )
+                        .max_w(px(460.));
+                    rows.row(self.setting_row(
+                        t!("cloud-settings-account"),
+                        if ui.kind == CloudKind::ProtonDrive {
+                            t!("cloud-settings-proton-account-caption")
+                        } else {
+                            t!("cloud-settings-account-caption")
+                        },
+                        choices,
+                    ))
+                };
             rows = rows.row(self.setting_row(
                 t!("cloud-settings-folder"),
                 "",

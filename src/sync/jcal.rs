@@ -138,6 +138,21 @@ fn parse_line(line: &str) -> Option<Line> {
     })
 }
 
+/// How deep components nest at most (a VCALENDAR's VEVENT's VALARM is
+/// three): deeper data is malformed, rather than recursed into without
+/// end as it's converted.
+const MAX_DEPTH: usize = 32;
+
+/// Whether `name` may be written as an XML element's name: a property's,
+/// a parameter's, a component's or a recurrence rule part's, all of which
+/// come from the data (RFC 5545 §3.1's names are letters, digits and
+/// dashes). Anything else could close the element and open others.
+fn xml_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 fn parse_text(text: &str) -> Result<Vec<Component>> {
     let mut stack: Vec<Component> = Vec::new();
     let mut top = Vec::new();
@@ -146,6 +161,7 @@ fn parse_text(text: &str) -> Result<Vec<Component>> {
             continue;
         };
         match line.name.as_str() {
+            "BEGIN" if stack.len() >= MAX_DEPTH => bail!(t!("sync-jcal-the-data-is-malformed")),
             "BEGIN" => stack.push(Component {
                 name: line.value.trim().to_ascii_uppercase(),
                 ..Default::default()
@@ -741,6 +757,11 @@ fn component_to_json(kind: Kind, c: &Component) -> Value {
 }
 
 fn component_from_json(kind: Kind, v: &Value) -> Result<Component> {
+    component_from_json_at(kind, v, 0)
+}
+
+fn component_from_json_at(kind: Kind, v: &Value, depth: usize) -> Result<Component> {
+    ensure!(depth < MAX_DEPTH, t!("sync-jcal-the-data-is-malformed"));
     let items = v
         .as_array()
         .context(t!("sync-jcal-the-data-is-malformed"))?;
@@ -760,7 +781,8 @@ fn component_from_json(kind: Kind, v: &Value) -> Result<Component> {
     }
     if let Some(subs) = items.get(2).and_then(Value::as_array) {
         for s in subs {
-            c.components.push(component_from_json(kind, s)?);
+            c.components
+                .push(component_from_json_at(kind, s, depth + 1)?);
         }
     }
     Ok(c)
@@ -894,10 +916,17 @@ fn param_type(name: &str) -> &'static str {
 
 fn line_to_xml(kind: Kind, line: &Line, out: &mut String) {
     let name = line.name.to_ascii_lowercase();
+    // A name that can't be an element's is left out, never written.
+    if !xml_name(&name) {
+        return;
+    }
     let ty = value_type(kind, line);
     out.push_str(&format!("<{name}>"));
-    let params: Vec<&(String, Vec<String>)> =
-        line.params.iter().filter(|(k, _)| k != "VALUE").collect();
+    let params: Vec<&(String, Vec<String>)> = line
+        .params
+        .iter()
+        .filter(|(k, _)| k != "VALUE" && xml_name(k))
+        .collect();
     if !params.is_empty() {
         out.push_str("<parameters>");
         for (k, values) in params {
@@ -962,6 +991,9 @@ fn line_to_xml(kind: Kind, line: &Line, out: &mut String) {
                         .collect();
                     parts.extend(rule);
                     for (k, val) in parts {
+                        if !xml_name(&k) {
+                            continue;
+                        }
                         let items = match val {
                             Value::Array(a) => a,
                             other => vec![other],
@@ -1010,6 +1042,9 @@ fn line_to_xml(kind: Kind, line: &Line, out: &mut String) {
 
 fn component_to_xml(kind: Kind, c: &Component, out: &mut String) {
     let name = c.name.to_ascii_lowercase();
+    if !xml_name(&name) {
+        return;
+    }
     out.push_str(&format!("<{name}>"));
     match kind {
         Kind::Calendar => {
@@ -1190,6 +1225,10 @@ fn line_from_xml(kind: Kind, node: roxmltree::Node, group: &str) -> Line {
 }
 
 fn component_from_xml(kind: Kind, node: roxmltree::Node) -> Component {
+    component_from_xml_at(kind, node, 0)
+}
+
+fn component_from_xml_at(kind: Kind, node: roxmltree::Node, depth: usize) -> Component {
     let mut c = Component {
         name: node.tag_name().name().to_ascii_uppercase(),
         ..Default::default()
@@ -1201,9 +1240,10 @@ fn component_from_xml(kind: Kind, node: roxmltree::Node) -> Component {
                     c.properties.push(line_from_xml(kind, p, ""));
                 }
             }
-            (Kind::Calendar, "components") => {
+            // Deeper than components nest: left out.
+            (Kind::Calendar, "components") if depth + 1 < MAX_DEPTH => {
                 for s in child.children().filter(|c| c.is_element()) {
-                    c.components.push(component_from_xml(kind, s));
+                    c.components.push(component_from_xml_at(kind, s, depth + 1));
                 }
             }
             (Kind::Card, "group") => {
@@ -1242,6 +1282,41 @@ fn from_xml(kind: Kind, xml: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Names from the data never become markup: a property, parameter,
+    /// component or recurrence part whose name can't be an element's is
+    /// left out of xCal.
+    #[test]
+    fn names_never_inject_xml() -> Result<()> {
+        let hostile = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1\r\nX-A></x-a><evil>:v\r\nSUMMARY;X-P></x-p><evil a=\"1\">=v:s\r\nRRULE:FREQ=DAILY;X></x><evil>=1\r\nEND:VEVENT\r\nBEGIN:X></x><evil>\r\nEND:X></x><evil>\r\nEND:VCALENDAR\r\n";
+        let x = to_xml(Kind::Calendar, hostile)?;
+        assert!(!x.contains("<evil"), "{x}");
+        assert!(roxmltree::Document::parse(&x).is_ok(), "{x}");
+        assert!(x.contains("<uid>"));
+        Ok(())
+    }
+
+    /// Components nested past any calendar's are malformed (text, jCal)
+    /// or left out (xCal), never recursed into without end.
+    #[test]
+    fn deep_nesting_is_bounded() {
+        let deep = "BEGIN:VCALENDAR\r\n".to_owned()
+            + &"BEGIN:X\r\n".repeat(10_000)
+            + &"END:X\r\n".repeat(10_000)
+            + "END:VCALENDAR\r\n";
+        assert!(to_jcal(&deep).is_err());
+        let mut json = serde_json::json!(["vcalendar", [], []]);
+        for _ in 0..100 {
+            json = serde_json::json!(["x", [], [json]]);
+        }
+        assert!(from_jcal(&json).is_err());
+        let xml = format!(
+            "<icalendar xmlns=\"{XCAL_NS}\"><vcalendar>{}{}</vcalendar></icalendar>",
+            "<components><x>".repeat(500),
+            "</x></components>".repeat(500)
+        );
+        let _ = from_xml(Kind::Calendar, &xml);
+    }
 
     const EVENT: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:e1\r\nDTSTAMP:20261120T080000Z\r\nDTSTART;TZID=Europe/Berlin:20261124T090000\r\nDURATION:PT1H\r\nSUMMARY:Plan\\, then lunch\r\nCATEGORIES:Work,Q4\r\nGEO:52.52;13.405\r\nRRULE:FREQ=WEEKLY;COUNT=5;BYDAY=MO,WE\r\nATTENDEE;CN=\"Bo, Ek\";PARTSTAT=ACCEPTED:mailto:bo@example.se\r\nEXDATE;VALUE=DATE:20261201\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 

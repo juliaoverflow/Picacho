@@ -616,17 +616,26 @@ fn xml_text(xml: &str) -> String {
 /// A PDF's text, and with OCR (`reading`), that of the pages of a scan: a
 /// PDF with little text for its images that are pages.
 fn pdf_read(pdf: &[u8], reading: &mut Reading) -> String {
+    let before = reading.inflate;
     let mut text = pdf_text(pdf, &mut reading.inflate);
+    let text_inflated = before - reading.inflate;
     let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
     let pages = pictures::pdf_page_images(pdf);
     if pages == 0 || letters >= SCAN_TEXT_PER_PAGE.saturating_mul(pages) || !reading.picture() {
         return text;
     }
-    pictures::pdf_pictures(pdf, MAX_OCR_PICTURES, |page| {
+    // What the pictures inflate comes from the document's allowance and
+    // the message's, as its text streams' does.
+    let allowed = MAX_DOCUMENT_INFLATED
+        .saturating_sub(text_inflated)
+        .min(reading.inflate);
+    let mut left = allowed;
+    pictures::pdf_pictures(pdf, MAX_OCR_PICTURES, &mut left, |page| {
         let read = reading.read(page);
         push(&mut text, &read);
         text.len() < MAX_PART_TEXT && reading.picture()
     });
+    reading.inflate -= allowed - left;
     text
 }
 

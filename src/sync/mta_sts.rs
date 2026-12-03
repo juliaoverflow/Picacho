@@ -154,21 +154,20 @@ fn fetch(domain: &str) -> Result<Policy> {
     // One client for every fetch, reaching servers on the internet only:
     // the domain is a recipient's, anyone's to choose, and its name could
     // otherwise lead to this computer's network.
-    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
-    let client = match CLIENT.get() {
-        Some(client) => client,
-        None => {
-            let built = crate::sync::proxy::http_client()
-                .min_tls_version(reqwest::tls::Version::TLS_1_2)
-                .timeout(Duration::from_secs(10))
-                .https_only(true)
-                .redirect(reqwest::redirect::Policy::none())
-                .dns_resolver(std::sync::Arc::new(super::public_net::PublicOnly))
-                .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
-                .build()?;
-            CLIENT.get_or_init(|| built)
-        }
-    };
+    // Kept while the trust settings stay the same (their authorities are
+    // built in).
+    static CLIENT: std::sync::Mutex<Option<(u64, reqwest::blocking::Client)>> =
+        std::sync::Mutex::new(None);
+    let client = &crate::sync::proxy::kept_client(&CLIENT, || {
+        Ok(crate::sync::proxy::http_client()
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
+            .timeout(Duration::from_secs(10))
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(std::sync::Arc::new(super::public_net::PublicOnly))
+            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .build()?)
+    })?;
     let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
     let parsed =
         url::Url::parse(&url).with_context(|| t!("sync-mta-sts-couldnt-fetch", url = url))?;
@@ -329,21 +328,47 @@ pub(crate) fn domains(fields: &[&str]) -> Vec<String> {
     out
 }
 
+/// How many domains are checked at once.
+const CHECKERS: usize = 8;
+
 /// Of these domains, those where mail requiring TLS would bounce, checked
-/// at once rather than one after another.
+/// several at once (at most `CHECKERS` threads, each taking the next
+/// domain), each domain once, in the order given.
 pub(crate) fn unprotected(domains: &[String]) -> Vec<String> {
+    let mut unique: Vec<&String> = Vec::new();
+    for d in domains {
+        if !unique.contains(&d) {
+            unique.push(d);
+        }
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let found: Vec<std::sync::Mutex<bool>> = unique
+        .iter()
+        .map(|_| std::sync::Mutex::new(false))
+        .collect();
     std::thread::scope(|scope| {
-        let checks: Vec<_> = domains
-            .iter()
-            .map(|d| (d, scope.spawn(move || protection(d))))
-            .collect();
-        checks
-            .into_iter()
-            .filter_map(|(d, check)| {
-                matches!(check.join(), Ok(Protection::None)).then(|| d.clone())
-            })
-            .collect()
-    })
+        for _ in 0..CHECKERS.min(unique.len()) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(d) = unique.get(i) else { break };
+                    // A check that panicked counts as not bouncing, as one
+                    // that failed does (and doesn't end the others).
+                    let checked =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| protection(d)));
+                    if matches!(checked, Ok(Protection::None)) {
+                        *found[i].lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    }
+                }
+            });
+        }
+    });
+    unique
+        .into_iter()
+        .zip(&found)
+        .filter(|(_, bad)| *bad.lock().unwrap_or_else(|e| e.into_inner()))
+        .map(|(d, _)| d.clone())
+        .collect()
 }
 
 #[cfg(test)]

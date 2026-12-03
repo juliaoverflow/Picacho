@@ -36,6 +36,9 @@ pub struct Service {
 }
 
 /// Zones already fetched: (service, tzid) → VTIMEZONE text.
+/// The most zones kept (`FETCHED`), and their text in all.
+const MAX_KEPT_ZONES: usize = 512;
+const MAX_KEPT_BYTES: usize = 8 * 1024 * 1024;
 static FETCHED: LazyLock<Mutex<HashMap<(String, String), String>>> =
     LazyLock::new(Default::default);
 
@@ -61,6 +64,17 @@ impl Service {
     /// `/.well-known/timezone` leads to one (RFC 7808 §4.2.1.3). Reads its
     /// capabilities.
     pub fn open(url: &str, tls: impl Into<crate::sync::trust::Tls>) -> Result<Self> {
+        Self::open_with(url, tls.into(), false)
+    }
+
+    /// `open`, for a service another server named (a CalDAV server's
+    /// `timezone-service-set` on another host): never on this computer or
+    /// its network, nor redirected there (`public_net`).
+    pub fn open_public(url: &str, tls: impl Into<crate::sync::trust::Tls>) -> Result<Self> {
+        Self::open_with(url, tls.into(), true)
+    }
+
+    fn open_with(url: &str, tls: crate::sync::trust::Tls, public: bool) -> Result<Self> {
         let mut base = url::Url::parse(url.trim())
             .or_else(|_| url::Url::parse(&format!("https://{}", url.trim())))
             .context(t!("sync-tzdist-the-address-isnt-valid"))?;
@@ -73,14 +87,26 @@ impl Service {
         } else if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
-        let tls = tls.into();
-        // Presenting a client certificate, redirects stay on the server.
+        if public {
+            ensure!(
+                !crate::sync::public_net::reaches_inside(&base),
+                t!("sync-tzdist-the-service-pointed-elsewhere")
+            );
+        }
+        // Presenting a client certificate, redirects stay on the server; a
+        // service another server named is kept off the local network.
         let redirects = if tls.presents() {
             crate::sync::trust::same_server_redirects(10)
+        } else if public {
+            crate::sync::public_net::public_redirects(10)
         } else {
             reqwest::redirect::Policy::default()
         };
-        let http = crate::sync::trust::http_client(tls)
+        let mut http = crate::sync::trust::http_client(tls);
+        if public {
+            http = http.dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly));
+        }
+        let http = http
             .redirect(redirects)
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
@@ -198,10 +224,13 @@ impl Service {
         let text = read_body(self.get(&url, "text/calendar")?)?;
         let zone = vtimezone_of(&text)
             .with_context(|| t!("sync-tzdist-the-service-doesnt-have-that-zone"))?;
-        FETCHED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, zone.clone());
+        let mut kept = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+        // Bounded (each zone may be up to `MOST`): past it, fetched again.
+        let held: usize = kept.values().map(String::len).sum();
+        if kept.len() >= MAX_KEPT_ZONES || held + zone.len() > MAX_KEPT_BYTES {
+            kept.clear();
+        }
+        kept.insert(key, zone.clone());
         Ok(zone)
     }
 }

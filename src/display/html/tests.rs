@@ -872,6 +872,53 @@ fn svg_images_naming_files_are_not_loaded() {
     email.layout(400);
 }
 
+/// Markup written as text in an HTML raw text element inside an `<svg>`
+/// (through `<desc>`, an HTML integration point) never reaches usvg as an
+/// `<image>`: the element is removed, and Blitz writes text out escaped.
+#[test]
+fn svg_raw_text_smuggles_no_images() {
+    for raw in ["plaintext", "noembed", "xmp", "style", "noframes"] {
+        let html = format!(
+            r#"<p>x</p><svg id="s" width="10" height="10"><desc><{raw}></desc><image href="/etc/passwd" width="9" height="9"/></{raw}></desc></svg><p>y</p>"#
+        );
+        let mut email = EmailDocument::new(&html, true);
+        let svg = email.doc.query_selector("#s").unwrap().unwrap();
+        let source = email.doc.get_node(svg).unwrap().svg_source();
+        assert!(!source.contains("<image"), "{raw}: {source}");
+        assert!(!source.contains(&format!("<{raw}")), "{raw}: {source}");
+        email.layout(400);
+    }
+}
+
+/// The pictures of an email's `<svg>` elements are paid for from one
+/// budget: many, each within the limit, can't add up to gigabytes.
+#[test]
+fn svg_pictures_share_the_emails_budget() {
+    let mut png = Vec::new();
+    image::GrayImage::new(6000, 6000)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    let images: String = (0..10)
+        .map(|i| format!(r#"<image id="i{i}" href="data:image/png;base64,{b64}"/>"#))
+        .collect();
+    let html = format!(r#"<svg width="10" height="10">{images}</svg>"#);
+    let email = EmailDocument::new(&html, true);
+    let kept = (0..10)
+        .filter(|i| {
+            let node = email
+                .doc
+                .query_selector(&format!("#i{i}"))
+                .unwrap()
+                .unwrap();
+            let element = email.doc.get_node(node).unwrap().element_data().unwrap();
+            element.attrs().iter().any(|a| &*a.name.local == "href")
+        })
+        .count();
+    assert_eq!(kept, 4);
+}
+
 /// The `dir` attribute of the email's `<body>`, as laid out.
 fn body_dir(email: &EmailDocument) -> Option<String> {
     let mut stack = vec![email.doc.root_node().id];

@@ -229,8 +229,11 @@ pub(super) fn attachments(
         .collect();
     let mut covered = vec![false; files.len()];
     let mut parts = Vec::with_capacity(files.len());
+    // What all the files decrypt to, together: each is held at once, and
+    // a message may carry many that each decompress to the limit.
+    let mut left = crate::manage::store::MAX_SOURCE;
     for (i, leaf) in files.iter().enumerate() {
-        if let Some((part, covers)) = opened(leaf, secret, depth, sealed) {
+        if let Some((part, covers)) = opened(leaf, secret, depth, sealed, &mut left) {
             covered[i] = covers;
             parts.push(part);
             continue;
@@ -292,8 +295,9 @@ fn opened(
     secret: &Secrets,
     mut depth: usize,
     sealed: &dyn Fn(&Message<'_>) -> bool,
+    left: &mut u64,
 ) -> Option<(Vec<u8>, bool)> {
-    if secret.is_empty() {
+    if secret.is_empty() || *left == 0 {
         return None;
     }
     let name = file_name(leaf)?;
@@ -321,15 +325,17 @@ fn opened(
     let mut message = nested::unwrap_message(message, secret, &mut depth)?;
     let inner = {
         use std::io::Read as _;
-        let limit = crate::manage::store::MAX_SOURCE;
+        let limit = crate::manage::store::MAX_SOURCE.min(*left);
         let mut inner = Vec::new();
         (&mut message)
             .take(limit + 1)
             .read_to_end(&mut inner)
             .ok()?;
         if inner.len() as u64 > limit {
+            // Past what's left: left as it came, encrypted.
             return None;
         }
+        *left -= inner.len() as u64;
         inner
     };
     let covers = sealed(&message);

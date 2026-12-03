@@ -586,6 +586,39 @@ public final class WidgetStore {
         });
     }
 
+    /**
+     * Runs {@code work} (reading the snapshot, drawing widgets) off the main
+     * thread, keeping {@code receiver}'s broadcast alive until it is done
+     * (none: nothing to keep).
+     */
+    static void inBackground(BroadcastReceiver receiver, Runnable work) {
+        BroadcastReceiver.PendingResult pending = receiver != null ? receiver.goAsync() : null;
+        DRAWER.execute(() -> {
+            try {
+                work.run();
+            } catch (Throwable e) {
+                Log.w(TAG, "could not update widgets", e);
+            } finally {
+                if (pending != null) {
+                    pending.finish();
+                }
+            }
+        });
+    }
+
+    /** {@link #refreshAll}, off the main thread (see {@link #inBackground}). */
+    static void refreshAllAsync(Context context, BroadcastReceiver receiver) {
+        Context app = context.getApplicationContext();
+        inBackground(receiver, () -> refreshAll(app));
+    }
+
+    /** The thread widgets are drawn on, one update after another. */
+    private static final ExecutorService DRAWER = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "picacho-widget-draw");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     /** The thread widget refreshes run on, one after another. */
     private static final ExecutorService REFRESHER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "picacho-widget-refresh");

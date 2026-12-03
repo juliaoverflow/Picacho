@@ -136,22 +136,43 @@ impl Backend {
             if proton_push::running() {
                 proton_push::stop();
             }
+            self.proton_relay_stop();
             return;
         }
         let (pushed, registered) = (Arc::downgrade(self), Arc::downgrade(self));
-        let started = proton_push::start(
-            self.store.clone(),
-            Arc::new(move |account, presentation| {
-                if let Some(backend) = pushed.upgrade() {
-                    backend.proton_pushed(account, presentation);
+        let deliver: proton_push::Deliver = Arc::new(move |account, presentation| {
+            if let Some(backend) = pushed.upgrade() {
+                backend.proton_pushed(account, presentation);
+            }
+        });
+        let status: proton_push::Status = Arc::new(move |account, result| {
+            if let Some(backend) = registered.upgrade() {
+                backend.set_proton_push_failure(account, result.err());
+            }
+        });
+        // Through a self-hosted push relay where it takes Proton's pushes
+        // and reaches this device (`proton_relay`); otherwise (or while the
+        // distributor's endpoint is awaited, or the relay can't be reached)
+        // through Picacho's own connection.
+        let relayed = match self.proton_relay_route() {
+            Some(route) => match self.proton_relay_register(&route) {
+                Ok(token) => token,
+                Err(e) => {
+                    proton_push::note(&format!("the push relay: {e:#}"));
+                    None
                 }
-            }),
-            Arc::new(move |account, result| {
-                if let Some(backend) = registered.upgrade() {
-                    backend.set_proton_push_failure(account, result.err());
-                }
-            }),
-        );
+            },
+            None => {
+                self.proton_relay_stop();
+                None
+            }
+        };
+        let started = match relayed {
+            Some(token) => proton_push::start_relayed(self.store.clone(), deliver, status, token),
+            // On iOS, Picacho's own connection lasts only while it shows;
+            // it's what there is without the relay.
+            None => proton_push::start(self.store.clone(), deliver, status),
+        };
         if let Err(e) = started {
             proton_push::note(&format!("{e:#}"));
             // No account that wants pushes gets them.
@@ -179,11 +200,18 @@ impl Backend {
         let wanted = self.wants_proton_push();
         self.keep_proton_push_failures(&wanted);
         let sessions = self.proton.lock().unwrap();
-        let list = wanted
+        let list: Vec<proton_push::Registration> = wanted
             .iter()
             .filter_map(|a| sessions.get(&a.id).map(|s| s.push_registration(&a.id)))
             .collect();
         drop(sessions);
+        // Which account each session is, for relayed pushes handled where
+        // the sessions aren't open (iOS's extension).
+        let named: Vec<(String, String)> = list
+            .iter()
+            .map(|r| (r.uid.clone(), r.account.clone()))
+            .collect();
+        self.keep_proton_sessions(&named);
         proton_push::set_sessions(list);
     }
     /// Shows a push for `account` (Picacho's id), if it still wants pushes

@@ -3,6 +3,7 @@
 //! MIME level (RFC 3156 parts nested in each other) and at the OpenPGP
 //! packet level (RFC 9580 §10.3.1: decrypting or decompressing yields a new
 //! OpenPGP message, which may itself be encrypted, compressed or signed).
+use super::signers::MAX_SIGNATURES;
 use super::{Keyring, Secrets, Signature, Verdict};
 use pgp::composed::{Message, SignedPublicKey, TheRing};
 use pgp::types::Password;
@@ -151,7 +152,7 @@ pub(super) fn message_signature(
     let mut signature = Signature::None;
     let mut layer = message;
     while let Message::Signed { reader, .. } = layer {
-        let verdicts: Vec<Signature> = (0..reader.num_signatures())
+        let verdicts: Vec<Signature> = (0..reader.num_signatures().min(MAX_SIGNATURES))
             .filter_map(|index| {
                 let made = reader.signature(index)?;
                 Some(super::signers::verdict(made, public, from, |v| {
@@ -185,7 +186,7 @@ pub(super) fn message_signature_and_signers<'k>(
     let mut layer = message;
     while let Message::Signed { reader, .. } = layer {
         let mut verdicts = Vec::new();
-        for index in 0..reader.num_signatures() {
+        for index in 0..reader.num_signatures().min(MAX_SIGNATURES) {
             let Some(made) = reader.signature(index) else {
                 continue;
             };

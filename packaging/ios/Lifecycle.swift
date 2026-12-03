@@ -23,7 +23,7 @@ public func picachoIosAppLaunched() {
 @_cdecl("picacho_ios_scene_started")
 public func picachoIosSceneStarted() {
     PicachoNotifications.requestPermission()
-    PicachoShares.collect()
+    PicachoShares.collectInBackground()
 }
 
 /// Picacho left the screen (the last of its scenes did): asks to be woken

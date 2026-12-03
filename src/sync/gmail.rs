@@ -237,6 +237,39 @@ impl Session {
         })
     }
 
+    // Push notifications (`manage::gmail_push`).
+
+    /// Has Gmail tell the Cloud Pub/Sub topic `topic`
+    /// (`projects/<project>/topics/<topic>`, of the project this app's
+    /// OAuth client is in) of changes to the inbox, for seven days at most
+    /// (`users.watch`). Watching again replaces the watch. Returns when it
+    /// expires (Unix seconds).
+    pub fn watch(&self, topic: &str) -> Result<i64> {
+        let v = self.rest.post(
+            &format!("{USER}/watch"),
+            &json!({
+                "topicName": topic,
+                "labelIds": ["INBOX"],
+                "labelFilterBehavior": "include",
+            }),
+        )?;
+        // Milliseconds, as a string.
+        let expires = v["expiration"]
+            .as_str()
+            .and_then(|e| e.parse::<i64>().ok())
+            .or_else(|| v["expiration"].as_i64())
+            .map(|ms| ms / 1000)
+            .unwrap_or_default();
+        anyhow::ensure!(expires > 0, "Gmail's watch has no expiration");
+        Ok(expires)
+    }
+
+    /// Stops Gmail's notifications for the mailbox (`users.stop`).
+    pub fn stop_watching(&self) -> Result<()> {
+        self.rest.post(&format!("{USER}/stop"), &json!({}))?;
+        Ok(())
+    }
+
     // Labels.
 
     /// Reads the labels again.

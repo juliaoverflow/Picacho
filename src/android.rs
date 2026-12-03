@@ -194,6 +194,10 @@ impl Process {
         // made again where they expired or were never verified, and the
         // distributor stays in step (UnifiedPush asks apps to register
         // again from time to time).
+        // Microsoft 365, Outlook and Gmail accounts' pushes come through a
+        // self-hosted push relay where one is set (`relay_push`): to the
+        // distributor, or without one, to Picacho's own FCM connection.
+        crate::manage::backend::relay_push::start(&backend);
         let pushing = backend.clone();
         let _ = std::thread::Builder::new()
             .name("picacho-push-register".into())
@@ -273,6 +277,18 @@ impl crate::manage::backend::jmap_push::Distributor for UnifiedPushDistributor {
             .map(drop)
         });
     }
+    fn available(&self) -> bool {
+        call_java("UnifiedPush.hasDistributor", |env, java| {
+            env.call_static_method(
+                &java.unified_push,
+                jni_str!("hasDistributor"),
+                jni_sig!("(Landroid/content/Context;)Z"),
+                &[JValue::Object(java.context.as_obj())],
+            )?
+            .z()
+        })
+        .unwrap_or(false)
+    }
     fn unregister(&self, instance: &str) {
         with_java("UnifiedPush.unregister", |env, java| {
             let token = env.new_string(instance)?;
@@ -291,8 +307,9 @@ impl crate::manage::backend::jmap_push::Distributor for UnifiedPushDistributor {
 }
 
 /// `Native.pushEndpoint(String dataDir, String token, String endpoint)`: a
-/// UnifiedPush distributor's endpoint for a JMAP account; its server is
-/// subscribed to it. On the receiver's thread.
+/// UnifiedPush distributor's endpoint for an account: a JMAP account's
+/// server is subscribed to it; another account is registered with the push
+/// relay for it (`relay_push`). On the receiver's thread.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_tech_pinal_picacho_Native_pushEndpoint<'caller>(
     env: EnvUnowned<'caller>,
@@ -306,8 +323,8 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_pushEndpoint<'caller>(
         let (token, endpoint) = (token.to_string(), endpoint.to_string());
         match open_backend(&path) {
             Ok(backend) => {
-                if let Err(e) = backend.jmap_push_endpoint(&token, &endpoint) {
-                    log::warn!("JMAP push: could not subscribe: {e:#}");
+                if let Err(e) = backend.push_endpoint(&token, &endpoint) {
+                    log::warn!("push: could not subscribe: {e:#}");
                 }
             }
             Err(e) => log::error!("JMAP push: could not open the mail store: {e:#}"),
@@ -340,28 +357,32 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_pushMessage<'caller>(
             }
         };
         match crate::manage::backend::jmap_push::on_push(&backend, &token, &bytes) {
-            Ok(true) => {
-                // With the monitor running, its watch already heard it.
-                let monitoring = process().monitor.is_some() || process().ui;
-                if !monitoring {
-                    let cancel = Arc::new(AtomicBool::new(false));
-                    let stop = cancel.clone();
-                    // A receiver has about half a minute.
-                    let _ = std::thread::Builder::new()
-                        .name("picacho-push-deadline".into())
-                        .spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_secs(25));
-                            stop.store(true, Ordering::SeqCst);
-                        });
-                    let announce: background::Announce = Box::new(display::notify::announce);
-                    background::check_once(backend, &announce, cancel);
-                }
-            }
+            Ok(true) => check_after_push(backend),
             Ok(false) => {}
-            Err(e) => log::warn!("JMAP push: {e:#}"),
+            Err(e) => log::warn!("push: {e:#}"),
         }
         Ok(())
     });
+}
+
+/// A push said an account changed: unless the monitor (or the window)
+/// heard it already, the accounts are checked and new mail announced, as
+/// the background monitor would, within a receiver's time.
+pub(crate) fn check_after_push(backend: Arc<Backend>) {
+    let monitoring = process().monitor.is_some() || process().ui;
+    if monitoring {
+        return;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    // A receiver has about half a minute; the deadline's thread goes once
+    // the check is done.
+    let _deadline = crate::manage::deadline::Deadline::start(
+        "picacho-push-deadline",
+        std::time::Duration::from_secs(25),
+        cancel.clone(),
+    );
+    let announce: background::Announce = Box::new(display::notify::announce);
+    background::check_once(backend, &announce, cancel);
 }
 
 /// `Native.pushRegistrationFailed(String dataDir, String token)`: the
@@ -376,7 +397,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_pushRegistrationFailed<'ca
     native(env, |_| {
         let path = std::path::PathBuf::from(data_dir.to_string());
         if let Ok(backend) = open_backend(&path)
-            && let Err(e) = backend.jmap_push_registration_failed(&token.to_string())
+            && let Err(e) = backend.push_registration_failed(&token.to_string())
         {
             log::warn!("JMAP push: {e:#}");
         }
@@ -395,7 +416,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_pushRegister<'caller>(
     native(env, |_| {
         let path = std::path::PathBuf::from(data_dir.to_string());
         match open_backend(&path) {
-            Ok(backend) => backend.jmap_push_register(),
+            Ok(backend) => backend.push_register(),
             Err(e) => log::error!("JMAP push: could not open the mail store: {e:#}"),
         }
         Ok(())
@@ -403,23 +424,31 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_pushRegister<'caller>(
 }
 
 /// `Native.pushUnregistered(String dataDir, String token)`: the distributor
-/// dropped a JMAP account's endpoint.
+/// dropped a JMAP account's endpoint. Whether `token` was a JMAP account's
+/// (only then may the broadcast move the app to another distributor: the
+/// receiver is exported, and the token is what vouches for its sender).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_tech_pinal_picacho_Native_pushUnregistered<'caller>(
     env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     data_dir: JString<'caller>,
     token: JString<'caller>,
-) {
+) -> jni::sys::jboolean {
+    let mut known = false;
     native(env, |_| {
         let path = std::path::PathBuf::from(data_dir.to_string());
+        let token = token.to_string();
         if let Ok(backend) = open_backend(&path)
-            && let Err(e) = backend.jmap_push_unregistered(&token.to_string())
+            && backend.push_known(&token)
         {
-            log::warn!("JMAP push: {e:#}");
+            known = true;
+            if let Err(e) = backend.push_unregistered(&token) {
+                log::warn!("JMAP push: {e:#}");
+            }
         }
         Ok(())
     });
+    known
 }
 
 /// Tells Android's home-screen widgets (`WidgetStore.refreshAll`) that

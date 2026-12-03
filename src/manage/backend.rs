@@ -100,6 +100,9 @@ mod proton;
 pub use proton::ProtonDriveSharer;
 #[path = "proton_push.rs"]
 mod proton_push;
+/// Proton's pushes through a self-hosted push relay that takes them.
+#[path = "proton_relay.rs"]
+pub mod proton_relay;
 #[path = "redirect.rs"]
 pub mod redirect;
 #[path = "zero_access.rs"]
@@ -114,10 +117,12 @@ use api_parts::{apart_mail, apart_text, api_whole_most};
 mod ews;
 #[path = "gmail.rs"]
 mod gmail;
+/// Gmail's notifications through the push relay (its Cloud Pub/Sub topic).
+#[path = "gmail_push.rs"]
+pub mod gmail_push;
 #[path = "graph.rs"]
 mod graph;
-/// Microsoft Graph's change notifications through the push relay (iOS).
-#[cfg(any(target_os = "ios", test))]
+/// Microsoft Graph's change notifications through the push relay.
 #[path = "graph_push.rs"]
 pub mod graph_push;
 #[path = "jmap.rs"]
@@ -125,6 +130,10 @@ mod jmap;
 /// JMAP push subscriptions through the platform's push distributor.
 #[path = "jmap_push.rs"]
 pub mod jmap_push;
+/// Instant notifications through a self-hosted push relay, and the
+/// distributor's callbacks for every account it pushes for.
+#[path = "relay_push.rs"]
+pub mod relay_push;
 pub use crate::sync::fido::{Method as KeyMethod, NeedsPin, Prompt as KeyPrompt};
 pub use extras::{KeptSearch, ServerNotes};
 pub use jmap::HeldSubmission;
@@ -5676,7 +5685,9 @@ impl Backend {
             CloudKind::None => bail!(t!("manage-outgoing-cloud-not-set-up")),
             CloudKind::ICloudDrive => return Ok(Sharer::ICloud(icloud::ICloud::new(storage)?)),
             CloudKind::ProtonDrive => {
-                return Ok(Sharer::ProtonDrive(Box::new(self.proton_drive_sharer(storage)?)));
+                return Ok(Sharer::ProtonDrive(Box::new(
+                    self.proton_drive_sharer(storage)?,
+                )));
             }
             CloudKind::Dropbox => {
                 let kept = dropbox::Kept::parse(&kept())

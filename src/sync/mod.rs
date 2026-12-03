@@ -46,8 +46,13 @@ pub(crate) mod proton_push;
 /// The proxy connections go through (Settings → Network).
 pub mod proxy;
 pub(crate) mod public_net;
-/// The relay that gives iPhones and iPads Web Push endpoints (APNs).
+/// A self-hosted push relay: endpoints mail servers push to, passed on to
+/// the device through APNs, its UnifiedPush distributor or FCM.
 pub(crate) mod push_relay;
+/// Picacho's own FCM connection to a self-hosted push relay's Firebase
+/// project, where no other push service reaches the device.
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod relay_fcm;
 pub(crate) mod rest;
 pub(crate) mod retry;
 pub(crate) mod sasl;

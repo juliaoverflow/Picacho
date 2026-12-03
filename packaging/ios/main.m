@@ -35,6 +35,7 @@
 #import <CoreSpotlight/CoreSpotlight.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import <os/lock.h>
 
 extern bool picacho_ios_start(void);
 // gpui-mobile (src/ios/ffi.rs in its crate).
@@ -148,11 +149,6 @@ static NSString *activityType(NSString *suffix) {
 
 @class PicachoScene;
 
-// Forwards GPUI's frame waker to its scene without keeping it alive.
-@interface PicachoWaker : NSObject
-@property(nonatomic, weak) PicachoScene *scene;
-@end
-
 // Forwards the display link's ticks without keeping the scene alive (the
 // link retains its target; the scene retains the link).
 @interface PicachoTicker : NSObject
@@ -164,7 +160,8 @@ static NSString *activityType(NSString *suffix) {
 @property(nonatomic, weak) UIWindowScene *windowScene;
 @property(nonatomic, strong) CADisplayLink *link;
 @property(nonatomic, weak) UIScreen *linkScreen;
-@property(nonatomic, strong) PicachoWaker *waker;
+// The token GPUI's frame waker names this scene by (see `wake`); 0 for none.
+@property(nonatomic) uintptr_t wakerToken;
 // The GPUI window shown, and its id (gpui-mobile's): 0 and NULL for none.
 @property(nonatomic) uint64_t windowID;
 @property(nonatomic) void *gpuiWindow;
@@ -443,14 +440,59 @@ static void hostWindowActivate(void *window, uint64_t windowID, void *context) {
     dispatch_async(dispatch_get_main_queue(), ^{ activateWindow(windowID); });
 }
 
+// GPUI's frame wakers name their scenes by a token, never by a pointer:
+// a pointer handed to Rust could be called with after its object was freed
+// (a scene detached, a window closed), from any thread. A token whose scene
+// is gone (forgotten, or the scene freed: the table holds it weakly) finds
+// nothing.
+static os_unfair_lock wakersLock = OS_UNFAIR_LOCK_INIT;
+static NSMapTable<NSNumber *, PicachoScene *> *wakers;
+static uintptr_t lastWaker;
+
+static uintptr_t rememberWaker(PicachoScene *scene) {
+    os_unfair_lock_lock(&wakersLock);
+    if (wakers == nil) {
+        wakers = [NSMapTable strongToWeakObjectsMapTable];
+    }
+    uintptr_t token = ++lastWaker;
+    if (token == 0) {
+        token = ++lastWaker;
+    }
+    [wakers setObject:scene forKey:@(token)];
+    os_unfair_lock_unlock(&wakersLock);
+    return token;
+}
+
+static void forgetWaker(uintptr_t token) {
+    if (token == 0) {
+        return;
+    }
+    os_unfair_lock_lock(&wakersLock);
+    [wakers removeObjectForKey:@(token)];
+    os_unfair_lock_unlock(&wakersLock);
+}
+
 // GPUI wants a frame (a view changed, an animation, typed text): `context`
-// is the scene's PicachoWaker, valid until the scene clears it.
+// is the scene's waker token (see `rememberWaker`).
 static void wake(void *context) {
-    PicachoWaker *waker = (__bridge PicachoWaker *)context;
+    uintptr_t token = (uintptr_t)context;
+    os_unfair_lock_lock(&wakersLock);
+    // Retained here, under the lock, if it is still there.
+    PicachoScene *scene = [wakers objectForKey:@(token)];
+    os_unfair_lock_unlock(&wakersLock);
+    if (scene == nil) {
+        return;
+    }
     if ([NSThread isMainThread]) {
-        [waker.scene wake];
+        if (scene.wakerToken == token) {
+            [scene wake];
+        }
     } else {
-        dispatch_async(dispatch_get_main_queue(), ^{ [waker.scene wake]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (scene.wakerToken == token) {
+              [scene wake];
+          }
+        });
     }
 }
 
@@ -645,9 +687,9 @@ void picacho_ios_scene_failed(uint64_t token) {
     // Lays it out for this scene's size and screen, and gives the scene
     // the window's title.
     gpui_ios_layout_view(gpuiWindow);
-    self.waker = [PicachoWaker new];
-    self.waker.scene = self;
-    gpui_ios_set_frame_waker(gpuiWindow, wake, (__bridge void *)self.waker);
+    forgetWaker(self.wakerToken);
+    self.wakerToken = rememberWaker(self);
+    gpui_ios_set_frame_waker(gpuiWindow, wake, (void *)self.wakerToken);
     [self startDisplayLink];
     gpui_ios_window_set_visible(gpuiWindow, self.inForeground);
     gpui_ios_window_set_active(gpuiWindow, self.isActive && self.window.isKeyWindow);
@@ -663,12 +705,13 @@ void picacho_ios_scene_failed(uint64_t token) {
     void *gpuiWindow = self.gpuiWindow;
     [self.link invalidate];
     self.link = nil;
+    forgetWaker(self.wakerToken);
+    self.wakerToken = 0;
     if (gpuiWindow != NULL) {
         gpui_ios_set_frame_waker(gpuiWindow, NULL, NULL);
         gpui_ios_window_set_active(gpuiWindow, false);
         gpui_ios_window_set_visible(gpuiWindow, false);
     }
-    self.waker = nil;
     self.gpuiWindow = NULL;
     self.windowID = 0;
     self.window.rootViewController = nil;
@@ -681,7 +724,10 @@ void picacho_ios_scene_failed(uint64_t token) {
 - (void)windowClosed {
     [self.link invalidate];
     self.link = nil;
-    self.waker = nil;
+    // The window is going (GPUI clears its waker itself): the token finds
+    // nothing from now on, whenever it is called with.
+    forgetWaker(self.wakerToken);
+    self.wakerToken = 0;
     self.gpuiWindow = NULL;
     self.windowID = 0;
     __weak PicachoScene *weakSelf = self;
@@ -942,9 +988,6 @@ void picacho_ios_scene_failed(uint64_t token) {
     noteForeground(self, NO);
 }
 
-@end
-
-@implementation PicachoWaker
 @end
 
 @implementation PicachoTicker

@@ -324,13 +324,13 @@ pub unsafe extern "C" fn picacho_nse_receive(
                 let _turn = NSE_TURN.lock().unwrap_or_else(|e| e.into_inner());
                 let cancel = Arc::new(AtomicBool::new(false));
                 *NSE_CANCEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
-                let stop = cancel.clone();
-                let _ = std::thread::Builder::new()
-                    .name("picacho-nse-deadline".into())
-                    .spawn(move || {
-                        std::thread::sleep(NSE_TIME);
-                        stop.store(true, Ordering::Relaxed);
-                    });
+                // Goes as soon as the push is handled (dropped at the end
+                // of this thread), rather than sleeping out its time.
+                let _deadline = manage::deadline::Deadline::start(
+                    "picacho-nse-deadline",
+                    NSE_TIME,
+                    cancel.clone(),
+                );
                 *CAPTURED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
                 let mut badge = None;
                 let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

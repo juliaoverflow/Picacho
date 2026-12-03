@@ -1459,9 +1459,16 @@ enum Action {
     SetProxyBlocksLocalNetwork(bool),
     /// Keep running in the background once the windows close.
     SetBackground(bool),
-    /// Instant notifications through the push relay (iOS, `apns_push`) or
-    /// the desktop's UnifiedPush distributor (Linux, `unified_push`).
-    #[cfg(any(target_os = "ios", target_os = "linux", target_os = "freebsd"))]
+    /// Instant notifications through the push relay (iOS, `apns_push`;
+    /// Windows and macOS, `relay_push`) or the desktop's UnifiedPush
+    /// distributor (Linux, `unified_push`).
+    #[cfg(any(
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "windows",
+        target_os = "macos"
+    ))]
     SetInstantNotifications(bool),
     /// Shows the interface in this language (a code; empty: the system's).
     SetLanguage(String),
@@ -2553,10 +2560,17 @@ pub struct MailApp {
     app_badge: bool,
     /// Picacho starts in the background when the person signs in (desktop).
     start_in_background: bool,
-    /// Instant notifications through Picacho's push relay (iOS; Settings →
-    /// General, see `apns_push`) or the desktop's UnifiedPush distributor
-    /// (Linux and the BSDs, `unified_push`).
-    #[cfg(any(target_os = "ios", target_os = "linux", target_os = "freebsd"))]
+    /// Instant notifications through a self-hosted push relay (iOS;
+    /// Settings → General, see `apns_push`; Windows and macOS,
+    /// `relay_push`) or the desktop's UnifiedPush distributor (Linux and the
+    /// BSDs, `unified_push`).
+    #[cfg(any(
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "windows",
+        target_os = "macos"
+    ))]
     instant_notifications: bool,
     /// Its window closed and the background monitor checks mail now (see
     /// `retire`).
@@ -3129,6 +3143,8 @@ impl MailApp {
         let instant_notifications = crate::manage::apns_push::enabled(&store);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let instant_notifications = crate::manage::unified_push::enabled(&store);
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        let instant_notifications = crate::manage::backend::relay_push::enabled(&store);
         drop(store);
         let search = reworded(cx.new(|cx| {
             InputState::new(window, cx)
@@ -4253,7 +4269,13 @@ impl MailApp {
             tray_icon,
             app_badge,
             start_in_background,
-            #[cfg(any(target_os = "ios", target_os = "linux", target_os = "freebsd"))]
+            #[cfg(any(
+                target_os = "ios",
+                target_os = "linux",
+                target_os = "freebsd",
+                target_os = "windows",
+                target_os = "macos"
+            ))]
             instant_notifications,
             retired: false,
             closing: None,
@@ -9672,6 +9694,11 @@ impl MailApp {
     /// With Settings → Privacy's "Check senders when opening messages",
     /// checks the opened message's sender (and its brand logo), once.
     fn check_brand_on_open(&mut self, a: Account, m: Mail, cx: &mut Context<Self>) {
+        // Bounded over a long session: past it, a message opened again
+        // is checked again.
+        if self.brand_checked.len() >= 20_000 {
+            self.brand_checked.clear();
+        }
         if cfg!(test) || !self.brand_auto || !self.brand_checked.insert(m.id.clone()) {
             return;
         }
@@ -11264,6 +11291,18 @@ impl MailApp {
                 // A quick write; the registrations follow on their own thread.
                 cx.background_executor()
                     .spawn(async move { crate::manage::unified_push::set_enabled(&store, on) })
+                    .detach();
+                cx.notify();
+            }
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            Action::SetInstantNotifications(on) => {
+                self.instant_notifications = on;
+                let store = self.backend.store.clone();
+                // A quick write; the registrations follow on their own thread.
+                cx.background_executor()
+                    .spawn(
+                        async move { crate::manage::backend::relay_push::set_enabled(&store, on) },
+                    )
                     .detach();
                 cx.notify();
             }

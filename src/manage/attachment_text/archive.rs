@@ -413,7 +413,11 @@ fn tar_stream(r: &mut dyn Read, sink: &mut Sink) -> bool {
         let Some(size) = tar_number(&header[124..136]) else {
             return false;
         };
-        let padded = size.div_ceil(512) * 512;
+        // A size the 12-byte field can't hold in octal, written in base
+        // 256, may be any u64: one that can't be padded is damage.
+        let Some(padded) = size.checked_next_multiple_of(512) else {
+            return false;
+        };
         let kind = header[156];
         match kind {
             // GNU long name, and pax extended headers (their path=).
@@ -545,8 +549,13 @@ fn gzip(bytes: &[u8], name: &str, sink: &mut Sink) {
         return;
     }
     let mut data = head;
-    let left = (MAX_PART as u64 + 1).saturating_sub(data.len() as u64);
-    if decoder.take(left).read_to_end(&mut data).is_err() || data.len() > MAX_PART {
+    // Within what the archive's files may still inflate to, as a zip's.
+    let most = sink.budget.min(MAX_PART as u64 + 1);
+    let left = most.saturating_sub(data.len() as u64);
+    let read = decoder.take(left).read_to_end(&mut data);
+    sink.inflated += data.len() as u64;
+    if read.is_err() || data.len() > MAX_PART || data.len() as u64 > sink.budget {
+        sink.budget = sink.budget.saturating_sub(data.len() as u64);
         return;
     }
     sink.contents(&data, &inner);
@@ -742,6 +751,41 @@ mod tests {
         out.extend(data);
         out.resize(out.len().div_ceil(512) * 512, 0);
         out
+    }
+
+    /// A size in base 256 that can't be padded to a block is damage, not
+    /// a panic (or a wrap to nothing, misreading what follows).
+    #[test]
+    fn tar_sizes_past_any_block_are_damage() {
+        let mut t = tar_entry("huge.bin", b"", b'0');
+        let mut size = [0u8; 12];
+        size[0] = 0x80;
+        size[4..].fill(0xFF);
+        t[124..136].copy_from_slice(&size);
+        t[148..156].copy_from_slice(b"        ");
+        let sum: u32 = t[..512].iter().map(|&b| u32::from(b)).sum();
+        t[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+        t.extend(tar_entry("after.txt", b"never read", b'0'));
+        let text = archive_text(&t, Archive::Tar, "a.tar", 1 << 20, u64::MAX, &mut read_text).0;
+        assert!(!text.contains("never read"), "{text}");
+    }
+
+    /// A gzipped file's inflating counts against the archive's allowance.
+    #[test]
+    fn gzipped_files_take_from_the_allowance() {
+        use std::io::Write as _;
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&vec![b'a'; 4 << 20]).unwrap();
+        let gz = z.finish().unwrap();
+        let (_, inflated) = archive_text(
+            &gz,
+            Archive::Gzip,
+            "notes.txt.gz",
+            1 << 20,
+            1 << 20,
+            &mut read_text,
+        );
+        assert!(inflated <= (1 << 20) + 1, "{inflated}");
     }
 
     #[test]

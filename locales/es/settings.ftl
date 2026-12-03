@@ -434,13 +434,21 @@ settings-new-mail-scheduled-mail-and-snoozes = Seguir buscando correo, enviando 
 
 settings-instant-notifications = Notificaciones instantáneas
 
-settings-instant-notifications-caption = El correo nuevo se anuncia en cuanto llega, para las cuentas JMAP, Microsoft 365 y Outlook, a través del relé push de Picacho y el servicio push de Apple, que saben cuándo llega correo, pero no qué dice.
+settings-instant-notifications-caption = El correo nuevo se anuncia en cuanto llega, para las cuentas JMAP, Microsoft 365, Outlook y Gmail, a través de tu relé push y el servicio push de Apple, que saben cuándo llega correo, pero no qué dice.
 
 settings-instant-notifications-encrypted = No disponible mientras la base de datos local está cifrada (Ajustes → Privacidad).
 
 settings-instant-notifications-no-relay = No disponible: no hay ningún relé push definido (Ajustes → Desarrollo → Configuración).
 
 settings-instant-notifications-desktop-caption = El correo nuevo de las cuentas JMAP se anuncia en cuanto llega a través del servicio push del escritorio ({ $distributor }), que mantiene una sola conexión para todas las apps y sabe cuándo llega correo, pero no qué dice. Con Seguir ejecutándose en segundo plano activado, un push inicia Picacho en segundo plano.
+
+settings-instant-notifications-no-relay-fcm = No disponible: el proyecto de Firebase del relé push no está definido (Ajustes → Desarrollo → Configuración).
+
+settings-instant-notifications-relay-fcm-caption = El correo nuevo de las cuentas JMAP, Microsoft 365, Outlook y Gmail se anuncia en cuanto llega a través de tu relé push y Firebase Cloud Messaging, con una sola conexión para todas las cuentas. Saben cuándo llega correo, pero no qué dice.
+
+settings-instant-notifications-relay-fcm-api-caption = El correo nuevo de las cuentas Microsoft 365, Outlook y Gmail se anuncia en cuanto llega a través de tu relé push y Firebase Cloud Messaging, con una sola conexión para todas las cuentas. Saben cuándo llega correo, pero no qué dice.
+
+settings-instant-notifications-desktop-relay-caption = El correo nuevo de las cuentas JMAP, Microsoft 365, Outlook y Gmail se anuncia en cuanto llega a través del servicio push del escritorio ({ $distributor }) y tu relé push, que saben cuándo llega correo, pero no qué dice. Con Seguir ejecutándose en segundo plano activado, un push inicia Picacho en segundo plano.
 
 settings-instant-notifications-no-distributor = No disponible: no hay ningún distribuidor UnifiedPush en este escritorio (KDE Plasma tiene uno: Preferencias del sistema → Notificaciones push).
 

@@ -26,7 +26,7 @@ use crate::sync::msg::{MsgAttachment, ParsedMsg};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use roxmltree::Node;
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read as _;
+use std::io::Read;
 use std::sync::Arc;
 
 /// The folder each account's mail is in, and attachments' inside it.
@@ -47,8 +47,33 @@ const MAX_DEPTH: usize = 32;
 const MAX_FOLDERS: usize = 10_000;
 /// The most attachments read for a message.
 const MAX_ATTACHMENTS: usize = 1024;
+/// The most a scan inflates of an archive's XML files beside the mail, all
+/// of them together: an archive found in Downloads is scanned without
+/// being asked for, and each may inflate to `MAX_ITEMS_XML`.
+const MAX_SCAN_INFLATED: u64 = 512 * 1024 * 1024;
 
 use super::super::archive;
+
+/// Reads `inner`, taking what it reads from `left`, and ends where `left`
+/// runs out.
+struct Charged<'a, R> {
+    inner: R,
+    left: &'a mut u64,
+}
+
+impl<R: Read> Read for Charged<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let want = buf
+            .len()
+            .min(usize::try_from(*self.left).unwrap_or(usize::MAX));
+        if want == 0 {
+            return Ok(0);
+        }
+        let n = self.inner.read(&mut buf[..want])?;
+        *self.left -= n as u64;
+        Ok(n)
+    }
+}
 
 /// Outlook for Mac's archives where people keep what they export: the
 /// Downloads, Documents and Desktop folders (not their subfolders).
@@ -219,9 +244,17 @@ fn scan_olm_unguarded(file: &Path) -> Result<FoundProfile> {
     }
     // The other XML files: what each holds, from its first element, and
     // how many items (counted as it's read through, not parsed).
+    let mut budget = MAX_SCAN_INFLATED;
     for (i, name) in others {
-        let Ok(mut entry) = zip.by_index(i) else {
+        if budget == 0 {
+            break;
+        }
+        let Ok(entry) = zip.by_index(i) else {
             continue;
+        };
+        let mut entry = Charged {
+            inner: entry,
+            left: &mut budget,
         };
         let mut start = vec![0u8; 4096];
         let mut read = 0;

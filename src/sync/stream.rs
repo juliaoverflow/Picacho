@@ -355,18 +355,23 @@ impl ImapStream {
             if !d.input.is_empty() {
                 // Inflate what is buffered; the server flushes after each
                 // response, so what arrived usually inflates completely.
-                let mut out = vec![0; 32 * 1024];
+                // Into the output buffer kept from the last time (emptied
+                // above), not a new one each read.
+                d.output.resize(32 * 1024, 0);
                 let (before_in, before_out) = (d.decompress.total_in(), d.decompress.total_out());
                 let status = d
                     .decompress
-                    .decompress(&d.input, &mut out, FlushDecompress::Sync)
+                    .decompress(&d.input, &mut d.output, FlushDecompress::Sync)
                     .map_err(invalid)?;
                 let used = (d.decompress.total_in() - before_in) as usize;
                 let made = (d.decompress.total_out() - before_out) as usize;
                 d.input.drain(..used);
-                d.spend(made)?;
-                out.truncate(made);
-                d.output = out;
+                d.output.truncate(made);
+                if let Err(e) = d.spend(made) {
+                    // Past the response's budget: nothing of it handed out.
+                    d.output.clear();
+                    return Err(e);
+                }
                 if status == Status::StreamEnd && made == 0 {
                     return Err(invalid(t!("sync-stream-the-server-ended-compression")));
                 }
@@ -423,7 +428,9 @@ impl ImapStream {
         }
         // Each write is a whole command line or literal; a sync flush sends
         // it at once, as the server must see it to answer.
-        let mut out = Vec::with_capacity(buf.len() / 2 + 64);
+        // Room for it all at once (a sync flush can make a little more
+        // than it was given), rather than growing on the first pass.
+        let mut out = Vec::with_capacity(buf.len() + 64);
         let mut consumed = 0;
         loop {
             out.reserve(buf.len() + 64);

@@ -38,6 +38,7 @@ pub enum Group {
     Fastmail,
     Dropbox,
     Pinal,
+    PushRelay,
     Proton,
     ProtonPush,
     ProtonPass,
@@ -47,12 +48,13 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 11] = [
+    pub const ALL: [Group; 12] = [
         Group::Google,
         Group::Microsoft,
         Group::Fastmail,
         Group::Dropbox,
         Group::Pinal,
+        Group::PushRelay,
         Group::Proton,
         Group::ProtonPush,
         Group::ProtonPass,
@@ -194,17 +196,63 @@ pub static KEYS: &[Key] = &[
         "http://127.0.0.1:2080",
         Some("https://mail.sonoran.exchange")
     ),
-    // Instant notifications on iPhones and iPads (`manage::apns_push`):
-    // the relay that gives each account a Web Push endpoint and passes its
-    // server's pushes on through APNs. Turned off (saved empty), they
-    // aren't offered.
+    // Instant notifications through a self-hosted push relay (Pinal runs
+    // none; `sync::push_relay`): the relay that gives each account an
+    // endpoint its server pushes to, and passes the pushes on to the device
+    // (APNs on iOS; elsewhere the desktop's or phone's UnifiedPush
+    // distributor, or the FCM connection below). Unset or saved empty, it
+    // isn't used.
     key!(
         "PICACHO_PUSH_RELAY",
-        Pinal,
+        PushRelay,
         Development,
         false,
-        "https://push.example.com",
-        Some(crate::sync::push_relay::PINAL_RELAY)
+        "https://push.example.com"
+    ),
+    // The relay's Firebase project, for Picacho's own FCM connection where
+    // no UnifiedPush distributor reaches the device (`sync::relay_fcm`):
+    // the project the relay sends through (its FCM_SERVICE_ACCOUNT_FILE).
+    key!(
+        "PICACHO_RELAY_FCM_API_KEY",
+        PushRelay,
+        Development,
+        true,
+        "AIzaSyA-1234567890abcdefghijklmnopqrstu"
+    ),
+    key!(
+        "PICACHO_RELAY_FCM_APP_ID",
+        PushRelay,
+        Development,
+        false,
+        "1:123456789012:android:0123456789abcdef"
+    ),
+    key!(
+        "PICACHO_RELAY_FCM_PROJECT_ID",
+        PushRelay,
+        Development,
+        false,
+        "my-relay-project"
+    ),
+    key!(
+        "PICACHO_RELAY_FCM_SENDER_ID",
+        PushRelay,
+        Development,
+        false,
+        "123456789012"
+    ),
+    key!(
+        "PICACHO_RELAY_FCM_PACKAGE",
+        PushRelay,
+        Development,
+        false,
+        "tech.pinal.picacho"
+    ),
+    key!(
+        "PICACHO_RELAY_FCM_CERT_SHA1",
+        PushRelay,
+        Development,
+        false,
+        "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01"
     ),
     key!("PICACHO_PROTON_APP_TOKEN", Proton, Never, false, "bridge"),
     key!("PICACHO_PROTON_APP_VERSION", Proton, Never, false, "3.27.2"),

@@ -36,6 +36,10 @@ pub(crate) struct Fake {
     /// Sources read (`format=raw`), and files read by attachment id.
     pub raws: usize,
     pub attachment_reads: usize,
+    /// `users.watch` requests (their bodies), and whether `users.stop` came
+    /// after the last.
+    pub watches: Vec<Value>,
+    pub stopped: bool,
 }
 
 impl Fake {
@@ -235,6 +239,18 @@ impl Fake {
                 "emailAddress": "qa@example.com", "messagesTotal": self.messages.len(),
                 "historyId": self.history_id.to_string(),
             })),
+            ("POST", p) if p == format!("{base}/watch") => {
+                self.watches.push(r.json());
+                self.stopped = false;
+                let expires = (chrono::Utc::now().timestamp() + 7 * 86_400) * 1000;
+                ok(
+                    json!({ "historyId": self.history_id.to_string(), "expiration": expires.to_string() }),
+                )
+            }
+            ("POST", p) if p == format!("{base}/stop") => {
+                self.stopped = true;
+                answer(204, Value::Null)
+            }
             ("GET", p) if p == format!("{base}/labels") => ok(json!({
                 "labels": self.labels.iter().map(|(id, name, system)| json!({
                     "id": id, "name": name, "type": if *system { "system" } else { "user" }

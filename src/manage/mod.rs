@@ -38,6 +38,9 @@ pub mod composing;
 pub mod conversation;
 pub mod crypto;
 pub mod custom_headers;
+/// Time limits on work, kept by a thread that goes when the work is done.
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+pub mod deadline;
 /// Settings → Developer: the phone layout preview.
 pub mod developer;
 pub mod forwarding;

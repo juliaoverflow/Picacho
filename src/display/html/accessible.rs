@@ -1183,10 +1183,15 @@ pub(super) fn accesskit_node(node: &AccessibleNode, scale: f32) -> accesskit::No
         }
         Kind::Link(href) => {
             out.set_label(node.text.as_str());
-            out.set_url(href.as_str());
-            let mut description = href.clone();
-            truncate(&mut description, MAX_DESCRIPTION);
-            out.set_description(description);
+            // Only an address Picacho would open (web, mail) is handed to
+            // the system's accessibility tree: an email's `file:` or
+            // `javascript:` link isn't one for an assistive app to follow.
+            if let Some(url) = super::openable_url(href) {
+                out.set_url(url.as_str());
+                let mut description = url.to_string();
+                truncate(&mut description, MAX_DESCRIPTION);
+                out.set_description(description);
+            }
             out.add_action(accesskit::Action::Click);
         }
         Kind::Image => out.set_label(node.text.as_str()),
@@ -1604,6 +1609,16 @@ mod tests {
         let long = accesskit_node(&node(Kind::Link(long.clone()), "x"), 1.);
         assert_eq!(long.url(), Some(long_url(&long)));
         assert!(long.description().unwrap().len() <= MAX_DESCRIPTION);
+        // Addresses Picacho wouldn't open aren't handed over.
+        for href in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "smb://host/share",
+        ] {
+            let link = accesskit_node(&node(Kind::Link(href.into()), "x"), 1.);
+            assert_eq!(link.url(), None, "{href}");
+            assert_eq!(link.description(), None, "{href}");
+        }
     }
 
     fn long_url(node: &accesskit::Node) -> &str {

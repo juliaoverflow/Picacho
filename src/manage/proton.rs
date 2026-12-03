@@ -1616,4 +1616,3 @@ mod tests {
         assert_eq!(list[0].depth, 1);
     }
 }
-

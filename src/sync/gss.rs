@@ -1186,7 +1186,7 @@ pub(crate) mod tests {
                 service: "imap",
             },
         );
-        let first = sasl.initial().unwrap();
+        let first = sasl.initial().unwrap().unwrap();
         let header = b"p=tls-server-end-point,,";
         let inner = first
             .strip_prefix(header.as_slice())

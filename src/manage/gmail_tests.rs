@@ -447,3 +447,149 @@ fn gmail_mail_with_attachments_is_read_ahead_without_them() -> Result<()> {
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
+
+/// Gmail's instant notifications through the push relay: the account is
+/// registered with its address and the relay's topic watched (the inbox
+/// only), kept while it lasts and renewed within a day of expiring; a push
+/// (carrying nothing of Gmail's) names the account; turned off, the watch
+/// stops.
+#[test]
+fn gmail_inboxes_are_watched_through_the_relay() -> Result<()> {
+    use crate::manage::apns_push::{self, Received};
+    use crate::sync::push_relay::{Kind, tests::relay};
+    let (server, fake) = serve(Fake::new());
+    let (b, a, path) = setup(server.port)?;
+    let b = Arc::new(b);
+    apns_push::keep_device(&b.store, &"0f".repeat(32), false)?;
+    let token = b.gmail_push_token(&a.id)?;
+    assert_ne!(token, a.id);
+    let (address, served) = relay("200 OK", |address| {
+        serde_json::json!({
+            "endpoint": format!("{address}/v1/push/gmail-sealed"),
+            "topic": "projects/picacho-test/topics/gmail",
+        })
+        .to_string()
+    });
+    apns_push::register_now(
+        &b,
+        &address,
+        "tech.pinal.picacho",
+        &token,
+        None,
+        Kind::Gmail,
+    )?;
+    let asked = served.join().unwrap();
+    assert!(asked.contains(r#""kind":"gmail""#), "{asked}");
+    assert!(
+        asked.contains(&format!(r#""account":"{}""#, a.email)),
+        "{asked}"
+    );
+    let watches = fake.lock().unwrap().watches.clone();
+    assert_eq!(watches.len(), 1);
+    assert_eq!(
+        watches[0]["topicName"],
+        "projects/picacho-test/topics/gmail"
+    );
+    assert_eq!(watches[0]["labelIds"], serde_json::json!(["INBOX"]));
+    assert!(b.gmail_push_watching(&a));
+    // Kept: neither the relay (gone) nor Gmail is asked again.
+    apns_push::register_now(
+        &b,
+        &address,
+        "tech.pinal.picacho",
+        &token,
+        None,
+        Kind::Gmail,
+    )?;
+    assert_eq!(fake.lock().unwrap().watches.len(), 1);
+    // Within a day of expiring: watched again.
+    let key = format!("gmail_push:{}", a.id);
+    let mut kept: serde_json::Value = serde_json::from_str(&b.store.preference(&key).unwrap())?;
+    kept["expires"] = (chrono::Utc::now().timestamp() + 3600).into();
+    b.store.set_preference(&key, &kept.to_string())?;
+    apns_push::register_now(
+        &b,
+        &address,
+        "tech.pinal.picacho",
+        &token,
+        None,
+        Kind::Gmail,
+    )?;
+    assert_eq!(fake.lock().unwrap().watches.len(), 2);
+    // A push names the account: checked.
+    let push =
+        serde_json::json!({ "aps": { "mutable-content": 1 }, "picacho": { "v": 1, "i": token } });
+    let pushed = apns_push::read_payload(push.to_string().as_bytes())?;
+    let announce: crate::manage::background::Announce = Box::new(|_| {});
+    assert_eq!(
+        apns_push::receive(&b, &pushed, &announce, Arc::default())?,
+        Received::Checked(true)
+    );
+    // Through the relay's FCM (or a distributor), the same delivery names it.
+    let (named, _) = b.relayed_account(&token)?;
+    assert_eq!(named.id, a.id);
+    assert_eq!(
+        b.relay_fcm_message(format!(r#"{{"v":1,"i":"{token}"}}"#).as_bytes())?
+            .map(|a| a.id),
+        Some(a.id.clone())
+    );
+    // Turned off: the watch stops, and a new token next time.
+    b.gmail_push_disable_all();
+    assert!(fake.lock().unwrap().stopped);
+    assert!(!b.gmail_push_watching(&a));
+    assert_ne!(b.gmail_push_token(&a.id)?, token);
+    drop(b);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// Away from iOS, through the platform's distributor: the distributor's
+/// endpoint is registered with the relay with this installation's Web Push
+/// keys, the inbox watched; what the relay posts there, encrypted to those
+/// keys, names the account (the distributor's callbacks tell it from
+/// JMAP's tokens).
+#[test]
+fn gmail_pushes_reach_a_distributor_through_the_relay() -> Result<()> {
+    use crate::sync::push_relay::tests::relay;
+    let (server, fake) = serve(Fake::new());
+    let (b, a, path) = setup(server.port)?;
+    let token = b.gmail_push_token(&a.id)?;
+    let (address, served) = relay("200 OK", |address| {
+        serde_json::json!({
+            "endpoint": format!("{address}/v1/push/gmail-up"),
+            "topic": "projects/picacho-test/topics/gmail",
+        })
+        .to_string()
+    });
+    b.relay_push_endpoint_at(&address, &token, "https://up.example/push/abc")?;
+    let asked = served.join().unwrap();
+    assert!(asked.contains(r#""transport":"webpush""#), "{asked}");
+    assert!(
+        asked.contains(r#""endpoint":"https://up.example/push/abc""#),
+        "{asked}"
+    );
+    assert!(asked.contains(r#""p256dh":""#) && asked.contains(r#""auth":""#));
+    assert_eq!(fake.lock().unwrap().watches.len(), 1);
+    assert!(b.push_known(&token));
+    // What the relay posts: its JSON, encrypted to this installation.
+    let keys = b.push_keys()?;
+    let body = crate::sync::webpush::encrypt_for_test(
+        &keys.p256dh()?,
+        &keys.auth(),
+        format!(r#"{{"v":1,"i":"{token}"}}"#).as_bytes(),
+    )?;
+    assert_eq!(
+        b.push_message(&token, &body)?.map(|a| a.id),
+        Some(a.id.clone())
+    );
+    // Naming another account, or not encrypted to this installation: refused.
+    let other = crate::sync::webpush::encrypt_for_test(
+        &keys.p256dh()?,
+        &keys.auth(),
+        br#"{"v":1,"i":"someone-else"}"#,
+    )?;
+    assert!(b.push_message(&token, &other).is_err());
+    assert!(b.push_message(&token, b"plain").is_err());
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

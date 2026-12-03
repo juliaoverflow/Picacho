@@ -94,7 +94,11 @@ impl MessageWindow {
                     let says = html
                         .as_deref()
                         .is_some_and(|html| super::links::shown_elsewhere(html, &parsed).is_some());
-                    if (says || !super::links::link_dangers(&parsed).is_empty())
+                    // An email link writes a message in Picacho, as the
+                    // main window's do (`open_email_link_from`), never
+                    // handed to whatever the system opens `mailto:` with.
+                    let mail = parsed.scheme() == "mailto";
+                    if (mail || says || !super::links::link_dangers(&parsed).is_empty())
                         && let Some(app) = this.app.upgrade()
                     {
                         app.update(cx, |app, cx| {

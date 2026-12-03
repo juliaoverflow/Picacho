@@ -137,7 +137,8 @@ impl Store {
         )?;
         tx.execute(
             "UPDATE local_index SET dir = ?2 || substr(dir, ?3) WHERE dir = ?1 OR (dir >= ?4 AND dir < ?5)",
-            params![from, to, from.len() as i64 + 1, start, end],
+            // SQLite counts a text's characters, not its bytes.
+            params![from, to, from.chars().count() as i64 + 1, start, end],
         )?;
         tx.commit()?;
         Ok(())
@@ -227,6 +228,20 @@ mod tests {
         assert_eq!(s.keep_local_index(&keep)?, 1);
         assert_eq!(s.local_index("/r/X")?.len(), 1);
         assert!(s.local_index("/r/Y")?.is_empty());
+        // Names past ASCII: the subfolder's path is cut where its parent's
+        // ends, in characters.
+        s.update_local_index("/r/Café", &[row("1")], &[])?;
+        s.update_local_index("/r/Café/Año", &[row("2")], &[])?;
+        s.move_local_index("/r/Café", "/r/Tè", '/')?;
+        assert_eq!(s.local_index("/r/Tè")?, vec![row("1")]);
+        assert_eq!(s.local_index("/r/Tè/Año")?, vec![row("2")]);
+        assert_eq!(
+            s.local_index_dirs()?
+                .iter()
+                .filter(|d| d.contains("Caf"))
+                .count(),
+            0
+        );
         drop(s);
         let _ = std::fs::remove_dir_all(p);
         Ok(())

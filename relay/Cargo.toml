@@ -3,7 +3,7 @@ name = "picacho-push-relay"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
-description = "Picacho's push relay: Web Push (RFC 8030) endpoints that reach iPhones and iPads through APNs"
+description = "Picacho's self-hosted push relay: mail servers' pushes (Web Push, Microsoft Graph, Gmail) passed on to devices through APNs, Web Push or FCM"
 license = "MIT"
 publish = false
 
@@ -22,12 +22,14 @@ path = "src/main.rs"
 aes-gcm = "0.10"
 base64 = "0.22"
 bytes = "1"
+hkdf = "0.12"
 hmac = "0.12"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
-hyper-rustls = { version = "0.27", default-features = false, features = ["http2", "ring", "tls12"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "tls12"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "server-auto", "server-graceful", "tokio"] }
-p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
+p256 = { version = "0.13", features = ["ecdh", "ecdsa", "pkcs8", "pem"] }
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
@@ -35,8 +37,10 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tower-service = "0.3"
 
 [dev-dependencies]
+rcgen = "0.13"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 
 [profile.release]

@@ -440,13 +440,21 @@ settings-new-mail-scheduled-mail-and-snoozes = Keep checking for mail, sending s
 
 settings-instant-notifications = Instant notifications
 
-settings-instant-notifications-caption = New mail is announced as it arrives, for JMAP, Microsoft 365 and Outlook accounts, through Picacho's push relay and Apple's push service, which learn when mail arrives but not what it says.
+settings-instant-notifications-caption = New mail is announced as it arrives, for JMAP, Microsoft 365, Outlook and Gmail accounts, through your push relay and Apple's push service, which learn when mail arrives but not what it says.
 
 settings-instant-notifications-encrypted = Not available while the local database is encrypted (Settings → Privacy).
 
 settings-instant-notifications-no-relay = Not available: no push relay is set (Settings → Developer → Config).
 
 settings-instant-notifications-desktop-caption = New mail in JMAP accounts is announced as it arrives through the desktop's push service ({ $distributor }), which keeps one connection for every app and learns when mail arrives but not what it says. With Keep running in the background on, a push starts Picacho in the background.
+
+settings-instant-notifications-no-relay-fcm = Not available: the push relay's Firebase project isn't set (Settings → Developer → Config).
+
+settings-instant-notifications-relay-fcm-caption = New mail in JMAP, Microsoft 365, Outlook and Gmail accounts is announced as it arrives through your push relay and Firebase Cloud Messaging, over one connection for every account. They learn when mail arrives but not what it says.
+
+settings-instant-notifications-relay-fcm-api-caption = New mail in Microsoft 365, Outlook and Gmail accounts is announced as it arrives through your push relay and Firebase Cloud Messaging, over one connection for every account. They learn when mail arrives but not what it says.
+
+settings-instant-notifications-desktop-relay-caption = New mail in JMAP, Microsoft 365, Outlook and Gmail accounts is announced as it arrives through the desktop's push service ({ $distributor }) and your push relay, which learn when mail arrives but not what it says. With Keep running in the background on, a push starts Picacho in the background.
 
 settings-instant-notifications-no-distributor = Not available: no UnifiedPush distributor runs on this desktop (KDE Plasma has one: System Settings → Push Notifications).
 

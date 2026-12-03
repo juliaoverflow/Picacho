@@ -29,6 +29,17 @@ pub use token::TokenIdentity;
 
 #[cfg_attr(test, allow(dead_code))]
 const ENTRY: &str = "smime:certificates";
+/// The keychain entry the certificates are kept in.
+pub(crate) const CERTIFICATES_ENTRY: &str = ENTRY;
+
+/// `json` (kept `Certificates`) without its identities on security keys
+/// (`tokens`), each naming a PKCS#11 library to load; None if it isn't
+/// certificates as kept.
+pub(crate) fn without_tokens(json: &str) -> Option<String> {
+    let mut certificates: Certificates = serde_json::from_str(json).ok()?;
+    certificates.tokens.clear();
+    serde_json::to_string(&certificates).ok()
+}
 
 /// Your identities and others' certificates, as PEM.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -233,21 +244,27 @@ fn usable_for_mail(cert: &X509) -> bool {
     if cert.not_before() > now || cert.not_after() < now {
         return false;
     }
-    // X509v3 Key Usage and Extended Key Usage, as OpenSSL prints them.
-    let Ok(text) = cert.to_text() else {
+    // Key Usage and Extended Key Usage from the certificate's own
+    // extensions (DER): OpenSSL's printed text put the subject's fields
+    // first, where a name written to look like those lines was taken for
+    // them.
+    let Ok(der) = cert.to_der() else {
         return false;
     };
-    let text = String::from_utf8_lossy(&text);
-    let listed = |name: &str| {
-        let mut lines = text.lines();
-        lines
-            .find(|l| l.trim_start().starts_with(name))
-            .map(|_| lines.next().unwrap_or_default().to_owned())
+    let Ok((_, parsed)) = x509_parser::parse_x509_certificate(&der) else {
+        return false;
     };
-    let signs = listed("X509v3 Key Usage")
-        .is_none_or(|v| v.contains("Digital Signature") || v.contains("Non Repudiation"));
-    let mail = listed("X509v3 Extended Key Usage")
-        .is_none_or(|v| v.contains("E-mail Protection") || v.contains("Any Extended Key Usage"));
+    let signs = match parsed.key_usage() {
+        Ok(Some(usage)) => usage.value.digital_signature() || usage.value.non_repudiation(),
+        Ok(None) => true,
+        // Listed twice, or unreadable: not for signing.
+        Err(_) => false,
+    };
+    let mail = match parsed.extended_key_usage() {
+        Ok(Some(eku)) => eku.value.email_protection || eku.value.any,
+        Ok(None) => true,
+        Err(_) => false,
+    };
     signs && mail
 }
 
@@ -2009,6 +2026,41 @@ pub(crate) mod tests {
         assert!(!usable_for_mail(&make(Some(web), 0, 30)));
         assert!(!usable_for_mail(&make(None, -60, -30)), "expired");
         assert!(!usable_for_mail(&make(None, 10, 30)), "not yet valid");
+        // A subject written to look like OpenSSL's printed extensions
+        // doesn't stand for them: a web server's certificate stays one.
+        let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let mut name = openssl::x509::X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "X509v3 Extended Key Usage")
+            .unwrap();
+        name.append_entry_by_text("O", "E-mail Protection, Digital Signature")
+            .unwrap();
+        let name = name.build();
+        let mut b = X509::builder().unwrap();
+        b.set_version(2).unwrap();
+        b.set_subject_name(&name).unwrap();
+        b.set_issuer_name(&name).unwrap();
+        b.set_pubkey(&key).unwrap();
+        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        b.set_not_after(&Asn1Time::days_from_now(30).unwrap())
+            .unwrap();
+        // Printed on lines of its own, before the real extensions.
+        #[allow(deprecated)]
+        let comment = openssl::x509::X509Extension::new_nid(
+            None,
+            None,
+            openssl::nid::Nid::NETSCAPE_COMMENT,
+            "X509v3 Key Usage:\nDigital Signature\nX509v3 Extended Key Usage:\nE-mail Protection",
+        )
+        .unwrap();
+        b.append_extension(comment).unwrap();
+        b.append_extension(KeyUsage::new().key_encipherment().build().unwrap())
+            .unwrap();
+        let mut web = ExtendedKeyUsage::new();
+        web.server_auth();
+        b.append_extension(web.build().unwrap()).unwrap();
+        b.sign(&key, MessageDigest::sha256()).unwrap();
+        assert!(!usable_for_mail(&b.build()));
     }
 
     /// Text in a charset other than UTF-8 comes out byte for byte.

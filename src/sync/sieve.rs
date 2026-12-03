@@ -1171,7 +1171,10 @@ fn open(
         },
     );
     let mut line = format!("AUTHENTICATE \"{}\"", mechanism.name());
-    if let Some(first) = exchange.initial() {
+    if let Some(first) = exchange
+        .initial()
+        .context(crate::manage::status::AccessFailure::Authentication)?
+    {
         line.push(' ');
         line.push_str(&sasl_string(&sasl::encode(&first)));
     }

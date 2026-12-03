@@ -1565,6 +1565,7 @@ fn open_inline(
         let verdicts: Vec<Signature> = message
             .signatures()
             .iter()
+            .take(signers::MAX_SIGNATURES)
             .map(|sig| signers::verdict(sig, &public, from, |v| v.verifies(sig, signed.as_bytes())))
             .collect();
         let signature = verdicts

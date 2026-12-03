@@ -5,10 +5,10 @@
 //! refresh: 15 minutes at the soonest, often hours). Pushes reach the phone
 //! through Apple's push service (APNs) instead, the only way iOS has: an
 //! account whose server pushes (JMAP, RFC 8620 §7.2; Microsoft 365 and
-//! Outlook through Graph's change notifications, `graph_push`) is
-//! subscribed to an endpoint of Picacho's push relay (`sync::push_relay`),
-//! which passes each push on through APNs as a notification with
-//! `mutable-content`.
+//! Outlook through Graph's change notifications, `graph_push`; Gmail
+//! through the relay's Pub/Sub topic, `gmail_push`) is subscribed to an
+//! endpoint of a self-hosted push relay (`sync::push_relay`), which passes
+//! each push on through APNs as a notification with `mutable-content`.
 //! iOS then runs Picacho's Notification Service Extension
 //! (packaging/ios/NotificationService), which hands the push to `receive`:
 //! the message, encrypted to this device's keys (RFC 8291), is decrypted
@@ -19,7 +19,7 @@
 //! the push's own text, and nothing where nothing new arrived.
 //!
 //! This module is JMAP push's distributor on iOS (`jmap_push::Distributor`),
-//! and registers Graph's accounts the same way (`reconcile`):
+//! and registers Graph's and Gmail's accounts the same way (`reconcile`):
 //! registering an account asks the relay for its endpoint (kept, so the
 //! relay is asked again only when the device's token, the relay or the
 //! server's VAPID key changes) and subscribes the account's server to it.
@@ -33,25 +33,24 @@
 //! the extension can't open it where it lives then (`app_group`).
 use crate::manage::backend::Backend;
 use crate::manage::backend::jmap_push::Distributor;
+use crate::manage::backend::relay_push::{self, forget};
 use crate::manage::background::{self, Announce};
 use crate::manage::store::Store;
-use crate::sync::push_relay::{self, Kind};
+use crate::sync::push_relay::{self, Kind, Transport};
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::time::Duration;
 
 /// Settings → General: instant notifications ("false" turns them off).
-pub const PREFERENCE: &str = "instant_notifications";
+pub const PREFERENCE: &str = relay_push::PREFERENCE;
 /// The device's APNs token, as last given (`Device`'s JSON).
 const DEVICE: &str = "apns_device";
-/// The relay's endpoints, by the distributor's instance (`Cached`).
+/// The relay's endpoints, by the distributor's instance
+/// (`relay_push::Cached`).
 const ENDPOINTS: &str = "apns_endpoints";
-/// How many endpoints are remembered (one per JMAP account).
-const MOST_ENDPOINTS: usize = 64;
 /// How often every account is registered again: subscriptions are
 /// extended before they expire, and made again where they were lost.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -83,19 +82,6 @@ impl Device {
     }
 }
 
-/// An endpoint the relay gave, and for what.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Cached {
-    relay: String,
-    device: String,
-    #[serde(default)]
-    vapid: String,
-    endpoint: String,
-    /// When it was given (Unix seconds), so the oldest go first.
-    #[serde(default)]
-    made: i64,
-}
-
 /// Whether instant notifications are on (Settings → General).
 pub fn enabled(store: &Store) -> bool {
     store.preference(PREFERENCE).as_deref() != Some("false")
@@ -107,44 +93,27 @@ pub fn available(store: &Store) -> bool {
     push_relay::configured().is_some() && !store.encrypted()
 }
 
+/// How the relay reaches this device through APNs: its token, whether the
+/// app was signed for development, and the app's bundle ID (in the app's
+/// process, once `install` and the app delegate gave them).
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) fn apns_target(store: &Store) -> Option<(String, bool, String)> {
+    let device = device(store)?;
+    let topic = SHARED.get()?.topic.clone();
+    Some((device.token, device.sandbox, topic))
+}
+
 fn device(store: &Store) -> Option<Device> {
     store
         .preference(DEVICE)
         .and_then(|v| serde_json::from_str(&v).ok())
 }
 
-fn endpoints(store: &Store) -> BTreeMap<String, Cached> {
-    store
-        .preference(ENDPOINTS)
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_default()
-}
-
-fn keep_endpoints(store: &Store, mut kept: BTreeMap<String, Cached>) {
-    while kept.len() > MOST_ENDPOINTS {
-        let Some(oldest) = kept
-            .iter()
-            .min_by_key(|(_, c)| c.made)
-            .map(|(k, _)| k.clone())
-        else {
-            break;
-        };
-        kept.remove(&oldest);
-    }
-    match serde_json::to_string(&kept) {
-        Ok(json) => {
-            if let Err(e) = store.set_preference(ENDPOINTS, &json) {
-                eprintln!("Picacho: instant notifications: couldn't keep the endpoints: {e:#}");
-            }
-        }
-        Err(e) => eprintln!("Picacho: instant notifications: {e}"),
-    }
-}
-
 /// Registers the account `instance` names: its endpoint from the relay at
 /// `relay` (the one kept, if it was for this device, relay and VAPID key),
 /// and its server subscribed to it: a JMAP push subscription (`WebPush`),
-/// or a Graph change notification subscription (`Graph`).
+/// a Graph change notification subscription (`Graph`) or Gmail's watch
+/// (`Gmail`).
 pub(crate) fn register_now(
     backend: &Backend,
     relay: &str,
@@ -153,44 +122,21 @@ pub(crate) fn register_now(
     vapid: Option<&str>,
     kind: Kind,
 ) -> Result<()> {
-    let store = &backend.store;
-    let device = device(store).context("no APNs token yet")?;
-    let digest = device.digest();
-    let mut kept = endpoints(store);
-    let wanted =
-        |c: &Cached| c.relay == relay && c.device == digest && c.vapid == vapid.unwrap_or_default();
-    let endpoint = match kept.get(instance).filter(|c| wanted(c)) {
-        Some(c) => c.endpoint.clone(),
-        None => {
-            let endpoint = push_relay::register(
-                relay,
-                &push_relay::Registration {
-                    device_token: &device.token,
-                    topic,
-                    sandbox: device.sandbox,
-                    instance,
-                    vapid,
-                    kind,
-                },
-            )?;
-            kept.insert(
-                instance.to_owned(),
-                Cached {
-                    relay: relay.to_owned(),
-                    device: digest,
-                    vapid: vapid.unwrap_or_default().to_owned(),
-                    endpoint: endpoint.clone(),
-                    made: chrono::Utc::now().timestamp(),
-                },
-            );
-            keep_endpoints(store, kept);
-            endpoint
-        }
-    };
-    match kind {
-        Kind::WebPush => backend.jmap_push_endpoint(instance, &endpoint),
-        Kind::Graph => backend.graph_push_subscribe(instance, &endpoint),
-    }
+    let device = device(&backend.store).context("no APNs token yet")?;
+    relay_push::register_with(
+        backend,
+        ENDPOINTS,
+        relay,
+        &Transport::Apns {
+            device_token: &device.token,
+            topic,
+            sandbox: device.sandbox,
+        },
+        &device.digest(),
+        instance,
+        vapid,
+        kind,
+    )
 }
 
 /// A registration waiting for the relay: the instance, the server's VAPID
@@ -251,13 +197,12 @@ impl Shared {
         };
         if let Err(e) = register_now(&backend, &relay, &self.topic, instance, vapid, kind) {
             eprintln!("Picacho: instant notifications: couldn't register an account: {e:#}");
-            let mut kept = endpoints(&backend.store);
-            if kept.remove(instance).is_some() {
-                keep_endpoints(&backend.store, kept);
-            }
+            forget(&backend.store, ENDPOINTS, instance);
             let failed = match kind {
                 Kind::WebPush => backend.jmap_push_registration_failed(instance),
                 Kind::Graph => backend.graph_push_registration_failed(instance),
+                Kind::Gmail => backend.gmail_push_registration_failed(instance),
+                Kind::Proton => Ok(()),
             };
             if let Err(e) = failed {
                 eprintln!("Picacho: instant notifications: {e:#}");
@@ -285,12 +230,9 @@ impl Distributor for RelayDistributor {
     }
 
     fn unregister(&self, instance: &str) {
-        // The relay keeps nothing: only the endpoint kept here goes.
+        // The relay keeps nothing of it: only the endpoint kept here goes.
         if let Some(backend) = self.0.backend.upgrade() {
-            let mut kept = endpoints(&backend.store);
-            if kept.remove(instance).is_some() {
-                keep_endpoints(&backend.store, kept);
-            }
+            forget(&backend.store, ENDPOINTS, instance);
         }
     }
 }
@@ -298,12 +240,15 @@ impl Distributor for RelayDistributor {
 /// Registers every account (when instant notifications are on and can be
 /// had), or removes every subscription (when they aren't).
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-pub fn reconcile(backend: &Backend) {
+pub fn reconcile(backend: &Arc<Backend>) {
     let store = &backend.store;
+    // Proton's registration with the relay too, where it takes them (it
+    // decides for itself; it lasts 30 days after the last).
+    backend.reconcile_proton_push();
     if enabled(store) && available(store) {
         backend.jmap_push_register();
-        // Graph's accounts, without a distributor of JMAP push's: queued
-        // here (once the token is known).
+        // Graph's and Gmail's accounts, without a distributor of JMAP
+        // push's: queued here (once the token is known).
         if let Some(shared) = SHARED.get()
             && device(store).is_some()
         {
@@ -313,10 +258,17 @@ pub fn reconcile(backend: &Backend) {
                     Err(e) => eprintln!("Picacho: instant notifications: {e:#}"),
                 }
             }
+            for a in backend.gmail_push_accounts() {
+                match backend.gmail_push_token(&a.id) {
+                    Ok(token) => shared.queue(&token, None, Kind::Gmail),
+                    Err(e) => eprintln!("Picacho: instant notifications: {e:#}"),
+                }
+            }
         }
     } else {
         backend.jmap_push_disable_all();
         backend.graph_push_disable_all();
+        backend.gmail_push_disable_all();
     }
 }
 
@@ -471,23 +423,26 @@ pub fn receive(
     cancel: Arc<AtomicBool>,
 ) -> Result<Received> {
     let account = match &pushed.body {
+        // Proton's, through the relay's connection: the account its session
+        // is, checked (the extension doesn't keep Proton's sessions open to
+        // show the push itself, and the check applies every filter).
+        _ if backend.is_proton_relay(&pushed.instance) => {
+            backend.proton_relayed_account(pushed.body.as_deref())?
+        }
         Some(body) => match backend.jmap_push_message(&pushed.instance, body)? {
             Some(account) => account,
             None => return Ok(Received::Quiet),
         },
-        // Too large to carry (JMAP), or Graph's, which carry none.
+        // Too large to carry (JMAP), or Graph's and Gmail's, which carry
+        // none.
         None => backend
             .push_account(&pushed.instance)
-            .or_else(|_| backend.graph_push_account(&pushed.instance))?,
+            .or_else(|_| backend.relayed_account(&pushed.instance).map(|(a, _)| a))?,
     };
     let checked = background::check_pushed(backend.clone(), &account, announce, cancel.clone());
     // The subscription is extended here too: the app may not run for days.
     if !cancel.load(std::sync::atomic::Ordering::Relaxed) {
-        if account.graph() {
-            backend.graph_push_keep_alive(&account);
-        } else {
-            backend.jmap_push_keep_alive(&account);
-        }
+        backend.push_keep_alive(&account);
     }
     Ok(Received::Checked(checked))
 }
@@ -591,27 +546,7 @@ mod tests {
     }
 
     #[test]
-    fn endpoints_are_kept_bounded_and_devices_named_by_digest() {
-        let dir = std::env::temp_dir().join(format!("picacho-apns-{}", uuid::Uuid::new_v4()));
-        let store = Store::open(&dir).unwrap();
-        let mut kept = BTreeMap::new();
-        for i in 0..(MOST_ENDPOINTS + 5) {
-            kept.insert(
-                format!("i{i}"),
-                Cached {
-                    relay: "https://push.example".into(),
-                    device: "d".into(),
-                    vapid: String::new(),
-                    endpoint: format!("https://push.example/v1/push/{i}"),
-                    made: i as i64,
-                },
-            );
-        }
-        keep_endpoints(&store, kept);
-        let back = endpoints(&store);
-        assert_eq!(back.len(), MOST_ENDPOINTS);
-        // The oldest went.
-        assert!(!back.contains_key("i0") && back.contains_key(&format!("i{}", MOST_ENDPOINTS + 4)));
+    fn devices_are_named_by_digest() {
         let device = Device {
             token: "ab".repeat(32),
             sandbox: false,
@@ -625,10 +560,5 @@ mod tests {
             }
             .digest()
         );
-        assert!(enabled(&store));
-        store.set_preference(PREFERENCE, "false").unwrap();
-        assert!(!enabled(&store));
-        drop(store);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

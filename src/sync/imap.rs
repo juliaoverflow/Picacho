@@ -314,10 +314,13 @@ fn authenticate(
     };
     // With SASL-IR the client's first message follows the mechanism's name
     // ("=" when empty); the imap crate sends the command as given.
-    let command = match initial_response
-        .then(|| auth.exchange.borrow_mut().initial())
-        .flatten()
-    {
+    let first = if initial_response {
+        let first = auth.exchange.borrow_mut().initial();
+        first.map_err(|e| e.context(crate::manage::status::AccessFailure::Authentication))?
+    } else {
+        None
+    };
+    let command = match first {
         Some(first) if first.is_empty() => format!("{} =", mechanism.name()),
         Some(first) => format!("{} {}", mechanism.name(), sasl::encode(&first)),
         None => mechanism.name().to_owned(),

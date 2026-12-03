@@ -337,6 +337,10 @@ impl MailApp {
             return;
         };
         let id = m.id.clone();
+        // Bounded over a long session: only the latest answers are kept.
+        if self.deliveries.len() >= 256 {
+            self.deliveries.clear();
+        }
         self.deliveries.insert(
             id.clone(),
             t!("jmap-extras-asking-the-tracking-servers").into(),

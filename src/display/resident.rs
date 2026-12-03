@@ -80,7 +80,6 @@ fn run_as(dir: &Path, pushed: bool) -> anyhow::Result<()> {
     // Windows show none: this process has no Dock icon or taskbar button).
     super::badge::start(&store);
     let backend_for_notifications = backend.clone();
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let backend_for_push = backend.clone();
     let announce: background::Announce = Box::new(super::notify::announce);
     let monitor = match Monitor::start(backend, announce) {
@@ -112,6 +111,8 @@ fn run_as(dir: &Path, pushed: bool) -> anyhow::Result<()> {
     // while it runs, and start it when it doesn't.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     crate::manage::unified_push::start(&backend_for_push, super::push_activation::set);
+    // And those a self-hosted push relay pushes for (`relay_push`).
+    crate::manage::backend::relay_push::start(&backend_for_push);
     let launches = commands.clone();
     let socket = listener.serve(move || launches.unbounded_send(TrayCommand::Open).is_ok());
     let state = State {

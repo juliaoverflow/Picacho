@@ -1,28 +1,51 @@
 //! The relay's HTTP API.
 //!
-//! - `POST /v1/register` (the app): `{"device_token", "topic", "sandbox",
-//!   "instance", "vapid", "kind"}` → `{"endpoint"}`, a push endpoint for
-//!   that registration (sealed, see `seal`): Web Push's, or (`"kind":
-//!   "graph"`) a Microsoft Graph subscription's `notificationUrl`.
+//! - `POST /v1/register` (the app): where the device is reached (`"transport":
+//!   "apns"` with `device_token`, `topic` and `sandbox`; `"webpush"` with the
+//!   device's own `endpoint`, `p256dh` and `auth`; `"fcm"` with its `token`),
+//!   `instance`, `vapid` and `kind` → `{"endpoint"}`, a push endpoint for that
+//!   registration (sealed, see `seal`): Web Push's, a Microsoft Graph
+//!   subscription's `notificationUrl` (`"kind": "graph"`), or for Gmail
+//!   (`"kind": "gmail"`, with the mailbox's `account`) a registration that
+//!   Gmail's Pub/Sub pushes reach, with the `topic` the app has Gmail
+//!   push to.
+//!   With `"kind": "proton"` and the device's FCM `android_id` and
+//!   `security_token`, the relay holds an FCM connection for the device and
+//!   passes Proton's pushes to it on (`proton`).
+//! - `POST /v1/unregister` (the app): `{"endpoint", "account"}` drops a
+//!   Gmail registration, `{"android_id", "security_token"}` a Proton one
+//!   (others keep nothing to drop).
+//! - `GET /v1/info`: the transports and kinds the relay serves, its VAPID
+//!   key for devices' push services, and Gmail's topic.
 //! - `POST /v1/push/<token>` (the push sender, RFC 8030 §5): the encrypted
-//!   message, passed on to the device through APNs. `201 Created` once
-//!   APNs took it; `404` for an endpoint this relay didn't make, `410` once
-//!   the device token is no longer valid (RFC 8030 §6.2: the sender then
+//!   message, passed on to the device. `201 Created` once the device's push
+//!   service took it; `404` for an endpoint this relay didn't make, `410`
+//!   once the device no longer takes pushes (RFC 8030 §6.2: the sender then
 //!   drops the subscription), `401`/`403` for pushes not signed with the
 //!   subscription's VAPID key, `413` for bodies over 4096 bytes, `429`
 //!   when the endpoint sends too many. For Graph: its validation request
 //!   (`?validationToken=`) has the token echoed as plain text; a change
 //!   notification is answered `202 Accepted` at once (Graph wants an answer
 //!   within three seconds) and passed on as a bare "check the account".
+//! - `POST /v1/gmail?secret=<secret>` (a Cloud Pub/Sub push subscription):
+//!   Gmail's notification, passed on as a bare "check the account" to every
+//!   registration for the address it names; `204` once read.
 //! - `GET /healthz`: `ok`.
 //!
-//! Nothing is kept: neither the registrations (they're in the endpoints)
-//! nor the messages (APNs holds what waits for a device). The log names
-//! endpoints by a fingerprint, never by their token.
-use crate::apns::{self, Notification, Outcome, Sender};
-use crate::limit::Limiter;
-use crate::seal::{self, Kind, Registration, Sealer};
+//! Nothing is kept but Gmail's and Proton's registrations (`gmail`,
+//! `proton`): neither the other
+//! registrations (they're in the endpoints) nor the messages (the device's
+//! push service holds what waits for it). The log names endpoints by a
+//! fingerprint, never by their token.
+use crate::config::in_network;
+use crate::deliver::{Deliver, Delivery, Outcome};
+use crate::gmail::{self, Gmail};
+use crate::limit::{Limiter, network_of};
+use crate::mcs::Credentials;
+use crate::proton::Proton;
+use crate::seal::{self, AUTH_LEN, Kind, Registration, Sealer, Target, Topic, Transport};
 use crate::{vapid, webpush};
+use base64::Engine as _;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Body;
@@ -44,44 +67,131 @@ const MAX_GRAPH_BODY: usize = 256 * 1024;
 const MAX_VALIDATION_TOKEN: usize = 1024;
 /// How many Graph notifications may be on their way to APNs at once.
 const GRAPH_DELIVERIES: usize = 1024;
+/// How many Web Push messages may be on their way to APNs at once.
+const PUSH_DELIVERIES: usize = 2048;
+/// Pushes refused for their VAPID signature, per sender network: a burst
+/// and a number per minute. Counted apart from the endpoint's pushes, so
+/// that unsigned pushes can't use up a subscription's allowance.
+const REFUSED_LIMIT: (u32, u32) = (30, 60);
 
 /// The relay's state, shared by every connection.
-pub struct Relay<S> {
+pub struct Relay<D> {
     origin: String,
     topics: Vec<String>,
     sealer: Sealer,
-    sender: Arc<S>,
+    deliver: Arc<D>,
+    gmail: Option<Arc<Gmail>>,
+    proton: Option<Arc<Proton<D>>>,
     /// Graph's notifications are passed on after they're answered.
     deliveries: Arc<tokio::sync::Semaphore>,
+    /// Web Push messages on their way to APNs.
+    push_deliveries: tokio::sync::Semaphore,
     trust_proxy: bool,
+    trusted_proxies: Vec<(IpAddr, u8)>,
+    allow_sandbox: bool,
+    /// Per client network.
     registrations: Limiter<IpAddr>,
+    /// Per endpoint.
     pushes: Limiter<[u8; 16]>,
+    /// Per device (whatever its endpoints).
+    device_pushes: Limiter<[u8; 16]>,
+    /// Per sender network.
+    senders: Limiter<IpAddr>,
+    /// Per sender network, pushes refused for their VAPID signature.
+    refused: Limiter<IpAddr>,
 }
 
 /// What a relay is made with, apart from its sender.
 pub struct Settings {
     pub origin: String,
+    /// The bundle IDs apps may register with APNs for (none without APNs).
     pub topics: Vec<String>,
     pub seal_key: [u8; 32],
     pub old_seal_keys: Vec<[u8; 32]>,
     pub trust_proxy: bool,
+    pub trusted_proxies: Vec<(IpAddr, u8)>,
+    pub allow_sandbox: bool,
     pub register_limit: (u32, u32),
     pub push_limit: (u32, u32),
+    pub device_push_limit: (u32, u32),
+    pub sender_limit: (u32, u32),
+    /// Gmail's pushes, where the relay takes them.
+    pub gmail: Option<Gmail>,
+    /// Proton's pushes, where the relay takes them.
+    pub proton: Option<ProtonSettings>,
+}
+
+/// How the relay holds FCM connections for Proton's pushes.
+pub struct ProtonSettings {
+    /// Where the registrations are kept.
+    pub state_dir: std::path::PathBuf,
+    /// Devices it holds connections for, at most.
+    pub most: usize,
+    pub tls: tokio_rustls::TlsConnector,
+    /// Where FCM is reached.
+    pub address: (String, u16),
 }
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegisterRequest {
-    device_token: String,
-    topic: String,
+    /// "apns" (the default), "webpush" or "fcm".
+    #[serde(default)]
+    transport: Option<String>,
+    /// APNs: the device token (hexadecimal), the app's bundle ID, and its
+    /// environment.
+    #[serde(default)]
+    device_token: Option<String>,
+    #[serde(default)]
+    topic: Option<String>,
     #[serde(default)]
     sandbox: bool,
+    /// Web Push: the device's subscription (RFC 8030, its keys RFC 8291).
+    #[serde(default)]
+    endpoint: Option<String>,
+    #[serde(default)]
+    p256dh: Option<String>,
+    #[serde(default)]
+    auth: Option<String>,
+    /// FCM: the registration token.
+    #[serde(default)]
+    token: Option<String>,
     instance: String,
     #[serde(default)]
     vapid: Option<String>,
-    /// "webpush" (the default) or "graph".
+    /// "webpush" (the default), "graph" or "gmail".
     #[serde(default)]
     kind: Option<String>,
+    /// Gmail: the mailbox's address.
+    #[serde(default)]
+    account: Option<String>,
+    /// Proton: the device's FCM check-in (decimal numbers, as strings).
+    #[serde(default)]
+    android_id: Option<String>,
+    #[serde(default)]
+    security_token: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnregisterRequest {
+    #[serde(default)]
+    endpoint: Option<String>,
+    #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
+    android_id: Option<String>,
+    #[serde(default)]
+    security_token: Option<String>,
+}
+
+/// A device's FCM credentials, as the app sends them.
+fn credentials(android_id: Option<&str>, security_token: Option<&str>) -> Option<Credentials> {
+    let number = |s: Option<&str>| s?.trim().parse::<u64>().ok().filter(|n| *n != 0);
+    Some(Credentials {
+        android_id: number(android_id)?,
+        security_token: number(security_token)?,
+    })
 }
 
 fn now_unix() -> u64 {
@@ -164,6 +274,94 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Reads and drops a body of at most `max` bytes, frame by frame, without
+/// keeping it.
+async fn drain_body<B>(body: B, max: usize) -> Result<(), StatusCode>
+where
+    B: Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    if body.size_hint().lower() > max as u64 {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let drain = async {
+        let mut body = std::pin::pin!(body);
+        let mut seen = 0usize;
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|_| StatusCode::BAD_REQUEST)?;
+            if let Some(data) = frame.data_ref() {
+                seen = seen.saturating_add(data.len());
+                if seen > max {
+                    return Err(StatusCode::PAYLOAD_TOO_LARGE);
+                }
+            }
+        }
+        Ok(())
+    };
+    tokio::time::timeout(BODY_TIMEOUT, drain)
+        .await
+        .unwrap_or(Err(StatusCode::REQUEST_TIMEOUT))
+}
+
+/// The registration's APNs topic (bundle ID), where it goes through APNs,
+/// or why it no longer leads anywhere.
+fn resolve_topic<D: Deliver>(
+    deliver: &D,
+    topics: &[String],
+    allow_sandbox: bool,
+    registration: &Registration,
+) -> Result<Option<String>, &'static str> {
+    if !deliver.serves(registration.target.transport()) {
+        return Err("this relay no longer delivers that way");
+    }
+    match &registration.target {
+        Target::Apns { topic, sandbox, .. } => {
+            let Some(topic) = topic.resolve(topics) else {
+                // The topic was taken off APNS_TOPICS since.
+                return Err("this relay no longer serves that app");
+            };
+            if *sandbox && !allow_sandbox {
+                return Err("this relay no longer serves APNs' development environment");
+            }
+            Ok(Some(topic.clone()))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Decodes base64url (padded or not) of exactly `N` bytes.
+fn unbase64<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let text = text.trim().trim_end_matches('=');
+    if text.len() > N * 2 {
+        return None;
+    }
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .ok()?
+        .try_into()
+        .ok()
+}
+
+/// Whether a request says it carries JSON.
+fn is_json<B>(request: &Request<B>) -> bool {
+    request
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.trim()
+                .to_ascii_lowercase()
+                .starts_with("application/json")
+        })
+}
+
+/// The value of `name` in a query string, as given (not decoded).
+fn query_value<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+}
+
 /// Reads a body of at most `max` bytes: `None` past it (or when it took
 /// too long or broke off).
 async fn read_body<B>(body: B, max: usize) -> Result<Bytes, StatusCode>
@@ -187,29 +385,82 @@ where
     }
 }
 
-impl<S: Sender> Relay<S> {
-    pub fn new(settings: Settings, sender: S) -> Self {
-        Self {
-            origin: settings.origin,
-            topics: settings.topics,
-            sealer: Sealer::new(&settings.seal_key, &settings.old_seal_keys),
-            sender: Arc::new(sender),
-            deliveries: Arc::new(tokio::sync::Semaphore::new(GRAPH_DELIVERIES)),
-            trust_proxy: settings.trust_proxy,
-            registrations: Limiter::new(settings.register_limit.0, settings.register_limit.1),
-            pushes: Limiter::new(settings.push_limit.0, settings.push_limit.1),
-        }
+impl<D: Deliver> Relay<D> {
+    pub fn new(settings: Settings, deliver: D) -> Self {
+        Self::try_new(settings, deliver).unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// The client's address: the connection's, or the proxy's last
-    /// X-Forwarded-For entry when the relay is told to trust it.
+    /// The relay, or why it can't be made (Proton's kept registrations
+    /// unreadable).
+    pub fn try_new(settings: Settings, deliver: D) -> Result<Self, String> {
+        let deliver = Arc::new(deliver);
+        let sealer = Sealer::new(&settings.seal_key, &settings.old_seal_keys);
+        let proton = match settings.proton {
+            Some(p) => {
+                let (topics, allow_sandbox, serves) = (
+                    settings.topics.clone(),
+                    settings.allow_sandbox,
+                    deliver.clone(),
+                );
+                Some(Proton::new(
+                    deliver.clone(),
+                    &sealer,
+                    &settings.seal_key,
+                    &settings.old_seal_keys,
+                    p.state_dir,
+                    p.most,
+                    p.tls,
+                    p.address,
+                    move |r| resolve_topic(&*serves, &topics, allow_sandbox, r),
+                )?)
+            }
+            None => None,
+        };
+        Ok(Self {
+            origin: settings.origin,
+            topics: settings.topics,
+            sealer,
+            deliver,
+            gmail: settings.gmail.map(Arc::new),
+            proton,
+            deliveries: Arc::new(tokio::sync::Semaphore::new(GRAPH_DELIVERIES)),
+            push_deliveries: tokio::sync::Semaphore::new(PUSH_DELIVERIES),
+            trust_proxy: settings.trust_proxy,
+            trusted_proxies: settings.trusted_proxies,
+            allow_sandbox: settings.allow_sandbox,
+            registrations: Limiter::new(settings.register_limit.0, settings.register_limit.1),
+            pushes: Limiter::new(settings.push_limit.0, settings.push_limit.1),
+            device_pushes: Limiter::new(settings.device_push_limit.0, settings.device_push_limit.1),
+            senders: Limiter::new(settings.sender_limit.0, settings.sender_limit.1),
+            refused: Limiter::new(REFUSED_LIMIT.0, REFUSED_LIMIT.1),
+        })
+    }
+
+    /// Proton's connections, where the relay holds them (for writing them
+    /// out now and then).
+    pub fn proton(&self) -> Option<Arc<Proton<D>>> {
+        self.proton.clone()
+    }
+
+    /// Gmail's registrations, where the relay takes Gmail's pushes (for
+    /// writing them out now and then).
+    pub fn gmail(&self) -> Option<Arc<Gmail>> {
+        self.gmail.clone()
+    }
+
+    /// The client's address: the connection's, or, when the relay is told
+    /// to trust its proxy and the connection comes from one, the last
+    /// entry of the last X-Forwarded-For header (the one the proxy added:
+    /// anything before it is the client's to say).
     fn client<B>(&self, request: &Request<B>, peer: IpAddr) -> IpAddr {
-        if !self.trust_proxy {
+        if !self.trust_proxy || !self.trusted_proxies.iter().any(|n| in_network(peer, *n)) {
             return peer;
         }
         request
             .headers()
-            .get("x-forwarded-for")
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.rsplit(',').next())
             .and_then(|v| v.trim().parse().ok())
@@ -225,15 +476,22 @@ impl<S: Sender> Relay<S> {
         let path = request.uri().path().to_owned();
         match (request.method(), path.as_str()) {
             (&Method::GET, "/healthz") => text(StatusCode::OK, "ok"),
+            (&Method::GET, "/v1/info") => self.info(),
             (&Method::POST, "/v1/register") => {
                 let client = self.client(&request, peer);
                 self.register(request, client).await
             }
+            (&Method::POST, "/v1/unregister") => {
+                let client = self.client(&request, peer);
+                self.unregister(request, client).await
+            }
+            (&Method::POST, "/v1/gmail") => self.gmail_push(request).await,
             (&Method::POST, p) if p.starts_with(PUSH_PATH) => {
                 let token = p[PUSH_PATH.len()..].to_owned();
-                self.push(request, &token).await
+                let client = self.client(&request, peer);
+                self.push(request, &token, client).await
             }
-            (_, "/healthz" | "/v1/register") => {
+            (_, "/healthz" | "/v1/info" | "/v1/register" | "/v1/unregister" | "/v1/gmail") => {
                 text(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
             }
             (_, p) if p.starts_with(PUSH_PATH) => {
@@ -243,27 +501,123 @@ impl<S: Sender> Relay<S> {
         }
     }
 
+    /// The kinds of senders the relay takes.
+    fn info_kinds(&self) -> Vec<&'static str> {
+        let mut kinds = vec!["webpush", "graph"];
+        if self.gmail.is_some() {
+            kinds.push("gmail");
+        }
+        if self.proton.is_some() {
+            kinds.push("proton");
+        }
+        kinds
+    }
+
+    /// What the relay serves.
+    fn info(&self) -> Response<Full<Bytes>> {
+        let transports: Vec<&str> = [Transport::Apns, Transport::WebPush, Transport::Fcm]
+            .into_iter()
+            .filter(|t| self.deliver.serves(*t))
+            .map(Transport::name)
+            .collect();
+        let kinds = self.info_kinds();
+        json(
+            StatusCode::OK,
+            &serde_json::json!({
+                "transports": transports,
+                "kinds": kinds,
+                "vapid": self.deliver.vapid(),
+                "gmail_topic": self.gmail.as_ref().map(|g| g.topic.clone()),
+            }),
+        )
+    }
+
+    /// Where the registration asks pushes to go, or why it can't be.
+    fn target(&self, asked: &RegisterRequest) -> Result<Target, Response<Full<Bytes>>> {
+        let refuse = |status, why: &str| Err(text(status, why));
+        let transport = match asked.transport.as_deref() {
+            None | Some("apns") => Transport::Apns,
+            Some("webpush") => Transport::WebPush,
+            Some("fcm") => Transport::Fcm,
+            Some(_) => {
+                return refuse(
+                    StatusCode::BAD_REQUEST,
+                    "the transport must be apns, webpush or fcm",
+                );
+            }
+        };
+        let topic = asked.topic.as_deref().unwrap_or_default();
+        if transport == Transport::Apns && !self.topics.iter().any(|t| t == topic) {
+            return refuse(StatusCode::FORBIDDEN, "this relay doesn't serve that app");
+        }
+        if !self.deliver.serves(transport) {
+            return Err(text(
+                StatusCode::FORBIDDEN,
+                &format!("this relay doesn't deliver through {}", transport.name()),
+            ));
+        }
+        if asked.sandbox && transport != Transport::Apns {
+            return refuse(StatusCode::BAD_REQUEST, "only APNs has a sandbox");
+        }
+        if asked.sandbox && !self.allow_sandbox {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "this relay doesn't serve APNs' development environment",
+            );
+        }
+        match transport {
+            Transport::Apns => {
+                let Some(device_token) =
+                    asked.device_token.as_deref().and_then(|t| unhex(t.trim()))
+                else {
+                    return refuse(
+                        StatusCode::BAD_REQUEST,
+                        "the device token must be hexadecimal",
+                    );
+                };
+                Ok(Target::Apns {
+                    device_token,
+                    sandbox: asked.sandbox,
+                    topic: Topic::named(topic),
+                })
+            }
+            Transport::WebPush => {
+                let endpoint = asked.endpoint.as_deref().unwrap_or_default().trim();
+                let p256dh = asked
+                    .p256dh
+                    .as_deref()
+                    .and_then(unbase64::<{ seal::VAPID_KEY_LEN }>);
+                let auth = asked.auth.as_deref().and_then(unbase64::<AUTH_LEN>);
+                let (Some(p256dh), Some(auth)) = (p256dh, auth) else {
+                    return refuse(
+                        StatusCode::BAD_REQUEST,
+                        "p256dh and auth must be the subscription's keys in base64url",
+                    );
+                };
+                Ok(Target::WebPush {
+                    endpoint: endpoint.to_owned(),
+                    p256dh,
+                    auth,
+                })
+            }
+            Transport::Fcm => Ok(Target::Fcm {
+                token: asked.token.as_deref().unwrap_or_default().trim().to_owned(),
+            }),
+        }
+    }
+
     async fn register<B>(&self, request: Request<B>, client: IpAddr) -> Response<Full<Bytes>>
     where
         B: Body<Data = Bytes>,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        if let Err(wait) = self.registrations.take(&client, Instant::now()) {
+        if let Err(wait) = self.registrations.take(&network_of(client), Instant::now()) {
             return retry_after(
                 text(StatusCode::TOO_MANY_REQUESTS, "too many registrations"),
                 wait,
             );
         }
-        let json_type = request
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| {
-                v.trim()
-                    .to_ascii_lowercase()
-                    .starts_with("application/json")
-            });
-        if !json_type {
+        if !is_json(&request) {
             return text(StatusCode::UNSUPPORTED_MEDIA_TYPE, "send JSON");
         }
         let body = match read_body(request.into_body(), MAX_REGISTER).await {
@@ -273,19 +627,47 @@ impl<S: Sender> Relay<S> {
         let Ok(asked) = serde_json::from_slice::<RegisterRequest>(&body) else {
             return text(StatusCode::BAD_REQUEST, "the registration is malformed");
         };
-        let Some(topic) = self.topics.iter().position(|t| *t == asked.topic) else {
-            return text(StatusCode::FORBIDDEN, "this relay doesn't serve that app");
-        };
-        let Some(device_token) = unhex(asked.device_token.trim()) else {
-            return text(
-                StatusCode::BAD_REQUEST,
-                "the device token must be hexadecimal",
-            );
+        let target = match self.target(&asked) {
+            Ok(t) => t,
+            Err(response) => return response,
         };
         let kind = match asked.kind.as_deref() {
             None | Some("webpush") => Kind::WebPush,
             Some("graph") => Kind::Graph,
-            Some(_) => return text(StatusCode::BAD_REQUEST, "the kind must be webpush or graph"),
+            Some("gmail") => Kind::Gmail,
+            Some("proton") => Kind::Proton,
+            Some(_) => {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "the kind must be webpush, graph, gmail or proton",
+                );
+            }
+        };
+        let proton_credentials =
+            credentials(asked.android_id.as_deref(), asked.security_token.as_deref());
+        let proton = match (kind, &self.proton) {
+            (Kind::Proton, None) => {
+                return text(
+                    StatusCode::FORBIDDEN,
+                    "this relay doesn't take Proton's pushes",
+                );
+            }
+            (Kind::Proton, Some(p)) => match proton_credentials {
+                Some(c) => Some((p.clone(), c)),
+                None => {
+                    return text(
+                        StatusCode::BAD_REQUEST,
+                        "a Proton registration gives the device's android_id and security_token",
+                    );
+                }
+            },
+            _ if asked.android_id.is_some() || asked.security_token.is_some() => {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "only Proton's registrations give FCM credentials",
+                );
+            }
+            _ => None,
         };
         let vapid = match asked.vapid.as_deref().map(str::trim) {
             None | Some("") => None,
@@ -300,24 +682,238 @@ impl<S: Sender> Relay<S> {
             },
         };
         let registration = Registration {
-            device_token,
+            target,
             instance: asked.instance,
-            sandbox: asked.sandbox,
-            topic: topic as u8,
             vapid,
             kind,
         };
         if let Err(why) = registration.check() {
             return text(StatusCode::BAD_REQUEST, why);
         }
-        let token = self.sealer.seal(&registration);
-        json(
-            StatusCode::OK,
-            &serde_json::json!({ "endpoint": format!("{}{PUSH_PATH}{token}", self.origin) }),
+        let account = asked.account.as_deref().map(str::trim);
+        let gmail = match (kind, &self.gmail, account) {
+            (Kind::Gmail, None, _) => {
+                return text(
+                    StatusCode::FORBIDDEN,
+                    "this relay doesn't take Gmail's pushes",
+                );
+            }
+            (Kind::Gmail, Some(g), Some(a)) if gmail::valid_address(a) => Some((g, a)),
+            (Kind::Gmail, Some(_), _) => {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "a Gmail registration names its account's address",
+                );
+            }
+            (_, _, Some(_)) => {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "only Gmail's registrations name an account",
+                );
+            }
+            _ => None,
+        };
+        let Some(token) = self.sealer.seal(&registration) else {
+            return text(
+                StatusCode::BAD_REQUEST,
+                "the registration is too large for an endpoint",
+            );
+        };
+        if let Some((p, c)) = proton {
+            let topic = match self.resolve(&registration) {
+                Ok(t) => t,
+                Err(why) => return text(StatusCode::FORBIDDEN, why),
+            };
+            if !p.add(c, token.clone(), registration, topic) {
+                return retry_after(
+                    text(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "no room for more Proton devices",
+                    ),
+                    Duration::from_secs(3600),
+                );
+            }
+        }
+        let mut answer =
+            serde_json::json!({ "endpoint": format!("{}{PUSH_PATH}{token}", self.origin) });
+        if let Some((g, address)) = gmail {
+            if !g.add(address, &token, now_unix()) {
+                return retry_after(
+                    text(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "no room for more Gmail accounts",
+                    ),
+                    Duration::from_secs(3600),
+                );
+            }
+            answer["topic"] = g.topic.clone().into();
+        }
+        json(StatusCode::OK, &answer)
+    }
+
+    async fn unregister<B>(&self, request: Request<B>, client: IpAddr) -> Response<Full<Bytes>>
+    where
+        B: Body<Data = Bytes>,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        if let Err(wait) = self.registrations.take(&network_of(client), Instant::now()) {
+            return retry_after(
+                text(StatusCode::TOO_MANY_REQUESTS, "too many registrations"),
+                wait,
+            );
+        }
+        if !is_json(&request) {
+            return text(StatusCode::UNSUPPORTED_MEDIA_TYPE, "send JSON");
+        }
+        let body = match read_body(request.into_body(), MAX_REGISTER).await {
+            Ok(b) => b,
+            Err(status) => return text(status, "the request couldn't be read"),
+        };
+        let Ok(asked) = serde_json::from_slice::<UnregisterRequest>(&body) else {
+            return text(StatusCode::BAD_REQUEST, "the request is malformed");
+        };
+        if let (Some(p), Some(c)) = (
+            &self.proton,
+            credentials(asked.android_id.as_deref(), asked.security_token.as_deref()),
+        ) {
+            return if p.remove(c) {
+                text(StatusCode::OK, "")
+            } else {
+                text(StatusCode::NOT_FOUND, "no such registration")
+            };
+        }
+        let Some(endpoint) = asked.endpoint.as_deref() else {
+            return text(StatusCode::BAD_REQUEST, "name the registration");
+        };
+        let prefix = format!("{}{PUSH_PATH}", self.origin);
+        let token = endpoint.strip_prefix(&prefix).unwrap_or(endpoint);
+        let Some(registration) = self.sealer.open(token) else {
+            return text(StatusCode::NOT_FOUND, "no such registration");
+        };
+        if let (Kind::Gmail, Some(g), Some(address)) =
+            (registration.kind, &self.gmail, asked.account.as_deref())
+        {
+            g.remove(address, token);
+        }
+        text(StatusCode::OK, "")
+    }
+
+    /// A Cloud Pub/Sub push of Gmail's notification: every registration
+    /// for the address it names is told to check the account.
+    async fn gmail_push<B>(&self, request: Request<B>) -> Response<Full<Bytes>>
+    where
+        B: Body<Data = Bytes>,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let Some(gmail) = self.gmail.clone() else {
+            return text(StatusCode::NOT_FOUND, "not found");
+        };
+        let secret = query_value(request.uri().query(), "secret").unwrap_or_default();
+        if !gmail.secret_matches(secret) {
+            return text(StatusCode::FORBIDDEN, "not the push subscription's secret");
+        }
+        let body = match read_body(request.into_body(), gmail::MAX_PUSH).await {
+            Ok(b) => b,
+            Err(status) => return text(status, "the push couldn't be read"),
+        };
+        let Some(address) = gmail::address_of(&body) else {
+            // Answered all the same: Pub/Sub would send it again for ever.
+            eprintln!("relay: a Gmail push that names no address, dropped");
+            return text(StatusCode::NO_CONTENT, "");
+        };
+        let now = Instant::now();
+        let mut deliveries = Vec::new();
+        for token in gmail.endpoints(&address, now_unix()) {
+            let Some(registration) = self.sealer.open(&token) else {
+                // Sealed with a key no longer configured.
+                gmail.remove(&address, &token);
+                continue;
+            };
+            let Ok(topic) = self.resolve(&registration) else {
+                gmail.remove(&address, &token);
+                continue;
+            };
+            let fingerprint = seal::fingerprint(&token);
+            if self.debit(&fingerprint, &registration, now).is_err() {
+                continue;
+            }
+            deliveries.push((
+                token,
+                fingerprint,
+                self.bare(&registration, topic, &fingerprint, "gmail"),
+            ));
+        }
+        for (token, fingerprint, delivery) in deliveries {
+            // No room: Pub/Sub sends it again later.
+            let Ok(permit) = self.deliveries.clone().try_acquire_owned() else {
+                return retry_after(
+                    text(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "too many notifications on their way",
+                    ),
+                    Duration::from_secs(10),
+                );
+            };
+            let deliver = self.deliver.clone();
+            let gmail = gmail.clone();
+            let address = address.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                let name = hex(&fingerprint[..6]);
+                match deliver.deliver(delivery).await {
+                    Outcome::Delivered(_) => {}
+                    Outcome::Gone => {
+                        eprintln!("relay: endpoint {name} no longer reaches its device");
+                        gmail.remove(&address, &token);
+                    }
+                    Outcome::Throttled(_) => eprintln!("relay: a push for {name} was throttled"),
+                    Outcome::Unavailable(why) => {
+                        eprintln!("relay: push for {name} not delivered: {why}")
+                    }
+                }
+            });
+        }
+        text(StatusCode::NO_CONTENT, "")
+    }
+
+    /// The registration's APNs topic (bundle ID), where it goes through
+    /// APNs, or why it no longer leads anywhere.
+    fn resolve(&self, registration: &Registration) -> Result<Option<String>, &'static str> {
+        resolve_topic(
+            &*self.deliver,
+            &self.topics,
+            self.allow_sandbox,
+            registration,
         )
     }
 
-    async fn push<B>(&self, request: Request<B>, token: &str) -> Response<Full<Bytes>>
+    /// A bare "check the account" for `registration`: Graph's and Gmail's
+    /// pushes, which carry nothing for the device.
+    fn bare(
+        &self,
+        registration: &Registration,
+        topic: Option<String>,
+        fingerprint: &[u8; 16],
+        what: &str,
+    ) -> Delivery {
+        Delivery {
+            target: registration.target.clone(),
+            topic,
+            instance: registration.instance.clone(),
+            body: Vec::new(),
+            urgent: true,
+            ttl: 3600,
+            // A burst of changes makes one check.
+            collapse: Some(format!("{}.{what}", hex(&fingerprint[..4]))),
+        }
+    }
+
+    async fn push<B>(
+        &self,
+        request: Request<B>,
+        token: &str,
+        client: IpAddr,
+    ) -> Response<Full<Bytes>>
     where
         B: Body<Data = Bytes>,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
@@ -325,15 +921,31 @@ impl<S: Sender> Relay<S> {
         let Some(registration) = self.sealer.open(token) else {
             return text(StatusCode::NOT_FOUND, "no such subscription");
         };
-        let Some(topic) = self.topics.get(usize::from(registration.topic)) else {
-            // The topic was taken off APNS_TOPICS since.
-            return text(StatusCode::GONE, "this relay no longer serves that app");
-        };
-        let fingerprint = seal::fingerprint(token);
-        if let Err(wait) = self.pushes.take(&fingerprint, Instant::now()) {
-            return retry_after(text(StatusCode::TOO_MANY_REQUESTS, "too many pushes"), wait);
+        if matches!(registration.kind, Kind::Gmail | Kind::Proton) {
+            // Gmail's pushes come through Pub/Sub (`/v1/gmail`), Proton's
+            // through the relay's FCM connections.
+            return text(StatusCode::NOT_FOUND, "no such subscription");
         }
+        let topic = match self.resolve(&registration) {
+            Ok(topic) => topic,
+            Err(why) => return text(StatusCode::GONE, why),
+        };
+        let now = Instant::now();
+        let sender = network_of(client);
+        if let Err(wait) = self.senders.take(&sender, now) {
+            return retry_after(
+                text(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "too many pushes from your network",
+                ),
+                wait,
+            );
+        }
+        let fingerprint = seal::fingerprint(token);
         if registration.kind == Kind::Graph {
+            if let Err(response) = self.debit(&fingerprint, &registration, now) {
+                return response;
+            }
             return self
                 .graph(request, &registration, topic, &fingerprint)
                 .await;
@@ -354,6 +966,14 @@ impl<S: Sender> Relay<S> {
                 now_unix(),
             )
         {
+            // Refusals are counted against the sender's network, not the
+            // endpoint: whoever only knows its URL can't use up its pushes.
+            if let Err(wait) = self.refused.take(&sender, now) {
+                return retry_after(
+                    text(StatusCode::TOO_MANY_REQUESTS, "too many unsigned pushes"),
+                    wait,
+                );
+            }
             return match refusal {
                 vapid::Refusal::Missing => {
                     let mut response = text(
@@ -367,6 +987,9 @@ impl<S: Sender> Relay<S> {
                 }
                 vapid::Refusal::Forbidden(why) => text(StatusCode::FORBIDDEN, why),
             };
+        }
+        if let Err(response) = self.debit(&fingerprint, &registration, now) {
+            return response;
         }
         let (ttl, urgency, topic_header, encoding) = (
             header("ttl"),
@@ -393,27 +1016,32 @@ impl<S: Sender> Relay<S> {
                 );
             }
         };
-        let notification = Notification {
-            device_token: hex(&registration.device_token),
-            topic: topic.clone(),
-            sandbox: registration.sandbox,
-            priority: match message.urgency {
-                webpush::Urgency::VeryLow | webpush::Urgency::Low => 5,
-                webpush::Urgency::Normal | webpush::Urgency::High => 10,
-            },
-            expiration: if message.ttl == 0 {
-                0
-            } else {
-                now_unix() + u64::from(message.ttl)
-            },
+        let delivery = Delivery {
+            target: registration.target.clone(),
+            topic,
+            instance: registration.instance.clone(),
+            body: body.to_vec(),
+            urgent: matches!(
+                message.urgency,
+                webpush::Urgency::Normal | webpush::Urgency::High
+            ),
+            ttl: message.ttl,
             // One account's messages replace each other while waiting.
-            collapse_id: message
+            collapse: message
                 .topic
                 .as_ref()
                 .map(|t| format!("{}.{t}", hex(&fingerprint[..4]))),
-            payload: apns::payload(&registration.instance, &body),
         };
-        match self.sender.send(notification).await {
+        let Ok(_permit) = self.push_deliveries.try_acquire() else {
+            return retry_after(
+                text(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "too many pushes on their way",
+                ),
+                Duration::from_secs(10),
+            );
+        };
+        match self.deliver.deliver(delivery).await {
             Outcome::Delivered(id) => {
                 let id = if id.is_empty()
                     || id.len() > 64
@@ -464,14 +1092,37 @@ impl<S: Sender> Relay<S> {
     }
 }
 
-impl<S: Sender> Relay<S> {
+impl<D: Deliver> Relay<D> {
+    /// Takes one push from the endpoint's allowance and its device's.
+    fn debit(
+        &self,
+        fingerprint: &[u8; 16],
+        registration: &Registration,
+        now: Instant,
+    ) -> Result<(), Response<Full<Bytes>>> {
+        self.pushes.take(fingerprint, now).map_err(|wait| {
+            retry_after(text(StatusCode::TOO_MANY_REQUESTS, "too many pushes"), wait)
+        })?;
+        self.device_pushes
+            .take(&registration.target.device_key(), now)
+            .map_err(|wait| {
+                retry_after(
+                    text(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "too many pushes to the device",
+                    ),
+                    wait,
+                )
+            })
+    }
+
     /// A request to a Graph subscription's endpoint: its validation, or a
     /// change notification.
     async fn graph<B>(
         &self,
         request: Request<B>,
         registration: &Registration,
-        topic: &str,
+        topic: Option<String>,
         fingerprint: &[u8; 16],
     ) -> Response<Full<Bytes>>
     where
@@ -491,9 +1142,9 @@ impl<S: Sender> Relay<S> {
             headers.insert("cache-control", "no-store".parse().expect("valid"));
             return response;
         }
-        if let Err(status) = read_body(request.into_body(), MAX_GRAPH_BODY).await {
-            return text(status, "the notification couldn't be read");
-        }
+        // The permit first: a notification that can't be passed on isn't
+        // read at all. Its body says nothing the relay passes on: it is
+        // counted, not kept.
         let Ok(permit) = self.deliveries.clone().try_acquire_owned() else {
             return retry_after(
                 text(
@@ -503,24 +1154,18 @@ impl<S: Sender> Relay<S> {
                 Duration::from_secs(10),
             );
         };
-        let notification = Notification {
-            device_token: hex(&registration.device_token),
-            topic: topic.to_owned(),
-            sandbox: registration.sandbox,
-            priority: 10,
-            expiration: now_unix() + 3600,
-            // A burst of changes makes one check.
-            collapse_id: Some(format!("{}.graph", hex(&fingerprint[..4]))),
-            payload: apns::payload(&registration.instance, &[]),
-        };
-        let sender = self.sender.clone();
+        if let Err(status) = drain_body(request.into_body(), MAX_GRAPH_BODY).await {
+            return text(status, "the notification couldn't be read");
+        }
+        let delivery = self.bare(registration, topic, fingerprint, "graph");
+        let deliver = self.deliver.clone();
         let name = hex(&fingerprint[..6]);
         tokio::spawn(async move {
             let _permit = permit;
-            match sender.send(notification).await {
+            match deliver.deliver(delivery).await {
                 Outcome::Delivered(_) => {}
                 Outcome::Gone => eprintln!("relay: endpoint {name} no longer reaches its device"),
-                Outcome::Throttled(_) => eprintln!("relay: APNs throttled a push for {name}"),
+                Outcome::Throttled(_) => eprintln!("relay: a push for {name} was throttled"),
                 Outcome::Unavailable(why) => {
                     eprintln!("relay: push for {name} not delivered: {why}")
                 }
@@ -533,24 +1178,42 @@ impl<S: Sender> Relay<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
     use std::sync::Mutex;
 
-    /// Records what it was asked to send and answers as told.
+    /// Records what it was asked to deliver and answers as told; delivers
+    /// every way but those taken off `serves`.
     struct Fake {
-        sent: Mutex<Vec<Notification>>,
+        sent: Mutex<Vec<Delivery>>,
         answer: Mutex<Outcome>,
+        refused: Mutex<Vec<Transport>>,
     }
 
-    impl Sender for std::sync::Arc<Fake> {
-        async fn send(&self, notification: Notification) -> Outcome {
-            self.sent.lock().unwrap().push(notification);
+    impl Deliver for std::sync::Arc<Fake> {
+        async fn deliver(&self, delivery: Delivery) -> Outcome {
+            self.sent.lock().unwrap().push(delivery);
             self.answer.lock().unwrap().clone()
+        }
+
+        fn serves(&self, transport: Transport) -> bool {
+            !self.refused.lock().unwrap().contains(&transport)
+        }
+
+        fn vapid(&self) -> Option<String> {
+            Some("relay-vapid-key".into())
+        }
+    }
+
+    /// The device token a delivery went to, for APNs.
+    fn apns_token(d: &Delivery) -> String {
+        match &d.target {
+            Target::Apns { device_token, .. } => hex(device_token),
+            other => panic!("not APNs: {other:?}"),
         }
     }
 
     const ORIGIN: &str = "https://push.example";
+    const GMAIL_SECRET: &str = "gmail-push-secret-0123456789";
     const TOKEN: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
     fn relay() -> (Relay<std::sync::Arc<Fake>>, std::sync::Arc<Fake>) {
@@ -559,6 +1222,7 @@ mod tests {
             answer: Mutex::new(Outcome::Delivered(
                 "5b1c3a2e-1111-2222-3333-444455556666".into(),
             )),
+            refused: Mutex::new(Vec::new()),
         });
         let relay = Relay::new(
             Settings {
@@ -567,8 +1231,26 @@ mod tests {
                 seal_key: [5; 32],
                 old_seal_keys: Vec::new(),
                 trust_proxy: false,
+                trusted_proxies: crate::config::parse_networks(
+                    crate::config::DEFAULT_TRUSTED_PROXIES,
+                )
+                .unwrap(),
+                allow_sandbox: true,
                 register_limit: (100, 600),
                 push_limit: (3, 60),
+                device_push_limit: (100, 600),
+                sender_limit: (100, 600),
+                proton: None,
+                gmail: Some(
+                    Gmail::new(
+                        "projects/p/topics/gmail".into(),
+                        GMAIL_SECRET.into(),
+                        &[5; 32],
+                        &[],
+                        None,
+                    )
+                    .unwrap(),
+                ),
             },
             fake.clone(),
         );
@@ -680,18 +1362,14 @@ mod tests {
         );
         assert_eq!(response.headers()["ttl"], "60");
         let sent = fake.sent.lock().unwrap().pop().unwrap();
-        assert_eq!(sent.device_token, TOKEN);
-        assert_eq!(sent.topic, "tech.pinal.picacho");
-        assert!(sent.sandbox);
-        assert_eq!(sent.priority, 5);
-        assert!(sent.expiration > now_unix());
-        assert!(sent.collapse_id.unwrap().ends_with(".mail"));
-        let payload: serde_json::Value = serde_json::from_slice(&sent.payload).unwrap();
-        assert_eq!(
-            payload["picacho"]["i"],
-            "0b7f6a2e-4c1d-4f7e-9a51-3f0f4a6c2d11"
-        );
-        assert_eq!(payload["picacho"]["b"], B64.encode(&message));
+        assert_eq!(apns_token(&sent), TOKEN);
+        assert!(matches!(sent.target, Target::Apns { sandbox: true, .. }));
+        assert_eq!(sent.topic.as_deref(), Some("tech.pinal.picacho"));
+        assert!(!sent.urgent);
+        assert_eq!(sent.ttl, 60);
+        assert!(sent.collapse.unwrap().ends_with(".mail"));
+        assert_eq!(sent.instance, "0b7f6a2e-4c1d-4f7e-9a51-3f0f4a6c2d11");
+        assert_eq!(sent.body, message);
     }
 
     #[tokio::test]
@@ -867,14 +1545,10 @@ mod tests {
             }
             tokio::task::yield_now().await;
         };
-        let payload: serde_json::Value = serde_json::from_slice(&sent.payload).unwrap();
-        assert_eq!(
-            payload["picacho"]["i"],
-            "0b7f6a2e-4c1d-4f7e-9a51-3f0f4a6c2d11"
-        );
-        assert!(payload["picacho"].get("b").is_none());
-        assert_eq!(sent.priority, 10);
-        assert!(sent.collapse_id.unwrap().ends_with(".graph"));
+        assert_eq!(sent.instance, "0b7f6a2e-4c1d-4f7e-9a51-3f0f4a6c2d11");
+        assert!(sent.body.is_empty());
+        assert!(sent.urgent);
+        assert!(sent.collapse.unwrap().ends_with(".graph"));
         // A malformed token isn't echoed (nor a control character).
         let bad = relay
             .handle(
@@ -905,6 +1579,144 @@ mod tests {
         )
         .await;
         assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn unsigned_pushes_dont_use_up_the_endpoint() {
+        let (relay, fake) = relay();
+        let (signing, key) = vapid::tests::sender();
+        let k = B64.encode(key);
+        let path = endpoint(&relay, Some(&k)).await;
+        // Many more unsigned pushes than the endpoint's allowance (3).
+        for _ in 0..10 {
+            let status = relay
+                .handle(request(Method::POST, &path, &[], vec![]), PEER)
+                .await
+                .status();
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let jwt = vapid::tests::token(
+            &signing,
+            serde_json::json!({ "aud": ORIGIN, "exp": now_unix() + 600 }),
+        );
+        let authorization = format!("vapid t={jwt}, k={k}");
+        let signed = relay
+            .handle(
+                request(
+                    Method::POST,
+                    &path,
+                    &[("authorization", &authorization)],
+                    vec![],
+                ),
+                PEER,
+            )
+            .await;
+        assert_eq!(signed.status(), StatusCode::CREATED);
+        assert_eq!(fake.sent.lock().unwrap().len(), 1);
+        // The sender's refusals run out on their own.
+        let other: IpAddr = "203.0.113.5".parse().unwrap();
+        let mut limited = false;
+        for _ in 0..100 {
+            let status = relay
+                .handle(request(Method::POST, &path, &[], vec![]), other)
+                .await
+                .status();
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                limited = true;
+                break;
+            }
+        }
+        assert!(limited);
+    }
+
+    #[test]
+    fn forwarded_addresses_are_believed_only_from_proxies() {
+        let (mut relay, _) = relay();
+        let spoofed = Request::builder()
+            .header("x-forwarded-for", "198.51.100.1")
+            .header("x-forwarded-for", "203.0.113.7, 192.0.2.9")
+            .body(())
+            .unwrap();
+        let outside: IpAddr = "203.0.113.200".parse().unwrap();
+        assert_eq!(relay.client(&spoofed, PEER), PEER);
+        relay.trust_proxy = true;
+        // The last entry of the last header: what the proxy appended.
+        assert_eq!(
+            relay.client(&spoofed, PEER),
+            "192.0.2.9".parse::<IpAddr>().unwrap()
+        );
+        // Not from a proxy: the header is the client's own.
+        assert_eq!(relay.client(&spoofed, outside), outside);
+    }
+
+    #[tokio::test]
+    async fn sandbox_takes_opting_in() {
+        let (mut relay, _) = relay();
+        let path = endpoint(&relay, None).await;
+        relay.allow_sandbox = false;
+        let refused = register(
+            &relay,
+            serde_json::json!({
+                "device_token": TOKEN, "topic": "tech.pinal.picacho", "sandbox": true,
+                "instance": "abc",
+            }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        let status = relay
+            .handle(request(Method::POST, &path, &[], vec![]), PEER)
+            .await
+            .status();
+        assert_eq!(status, StatusCode::GONE);
+    }
+
+    #[tokio::test]
+    async fn devices_have_a_limit_of_their_own() {
+        let (mut relay, fake) = relay();
+        relay.pushes = Limiter::new(100, 600);
+        relay.device_pushes = Limiter::new(2, 1);
+        let mut statuses = Vec::new();
+        for i in 0..4 {
+            // Another endpoint each time, the same device.
+            let response = register(
+                &relay,
+                serde_json::json!({
+                    "device_token": TOKEN, "topic": "tech.pinal.picacho",
+                    "instance": format!("account{i}"), "kind": "graph",
+                }),
+            )
+            .await;
+            let v: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+            let path = v["endpoint"].as_str().unwrap()[ORIGIN.len()..].to_owned();
+            statuses.push(
+                relay
+                    .handle(request(Method::POST, &path, &[], vec![]), PEER)
+                    .await
+                    .status(),
+            );
+        }
+        assert_eq!(
+            statuses,
+            [
+                StatusCode::ACCEPTED,
+                StatusCode::ACCEPTED,
+                StatusCode::TOO_MANY_REQUESTS,
+                StatusCode::TOO_MANY_REQUESTS
+            ]
+        );
+        drop(fake);
+    }
+
+    #[tokio::test]
+    async fn graph_bodies_are_counted_not_kept() {
+        assert_eq!(
+            drain_body(Full::new(Bytes::from(vec![0u8; 100])), 100).await,
+            Ok(())
+        );
+        assert_eq!(
+            drain_body(Full::new(Bytes::from(vec![0u8; 101])), 100).await,
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
     }
 
     #[test]
@@ -999,5 +1811,335 @@ mod tests {
             .await;
         assert_eq!(huge.status(), StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(register(&relay, base).await.status(), StatusCode::OK);
+    }
+
+    /// A real P-256 point, for `p256dh`.
+    fn point() -> String {
+        use p256::elliptic_curve::sec1::ToEncodedPoint;
+        let secret = p256::SecretKey::from_slice(&[0x11; 32]).unwrap();
+        B64.encode(secret.public_key().to_encoded_point(false).as_bytes())
+    }
+
+    async fn endpoint_from(
+        relay: &Relay<std::sync::Arc<Fake>>,
+        registration: serde_json::Value,
+    ) -> (String, serde_json::Value) {
+        let response = register(relay, registration).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+        let path = v["endpoint"].as_str().unwrap()[ORIGIN.len()..].to_owned();
+        (path, v)
+    }
+
+    #[tokio::test]
+    async fn devices_without_apns_are_reached_too() {
+        let (relay, fake) = relay();
+        let (webpush, _) = endpoint_from(
+            &relay,
+            serde_json::json!({
+                "transport": "webpush", "endpoint": "https://up.example/push/abc",
+                "p256dh": point(), "auth": B64.encode([7u8; 16]),
+                "instance": "acct-1", "kind": "graph",
+            }),
+        )
+        .await;
+        let response = relay
+            .handle(request(Method::POST, &webpush, &[], vec![]), PEER)
+            .await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let sent = loop {
+            if let Some(n) = fake.sent.lock().unwrap().pop() {
+                break n;
+            }
+            tokio::task::yield_now().await;
+        };
+        assert!(
+            matches!(&sent.target, Target::WebPush { endpoint, auth, .. } if endpoint == "https://up.example/push/abc" && auth == &[7; 16])
+        );
+        assert_eq!(sent.topic, None);
+        assert_eq!(sent.instance, "acct-1");
+        // A JMAP server pushing to a device on FCM.
+        let (fcm, _) = endpoint_from(
+            &relay,
+            serde_json::json!({
+                "transport": "fcm", "token": "fcm-token:APA91b_123",
+                "instance": "acct-2",
+            }),
+        )
+        .await;
+        let response = relay
+            .handle(
+                request(
+                    Method::POST,
+                    &fcm,
+                    &[("content-encoding", "aes128gcm")],
+                    vec![1; 100],
+                ),
+                PEER,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let sent = fake.sent.lock().unwrap().pop().unwrap();
+        assert!(matches!(&sent.target, Target::Fcm { token } if token == "fcm-token:APA91b_123"));
+        assert_eq!(sent.body, vec![1; 100]);
+        // A way the relay stopped delivering: gone.
+        fake.refused.lock().unwrap().push(Transport::Fcm);
+        let status = relay
+            .handle(request(Method::POST, &fcm, &[], vec![]), PEER)
+            .await
+            .status();
+        assert_eq!(status, StatusCode::GONE);
+        let refused = register(
+            &relay,
+            serde_json::json!({ "transport": "fcm", "token": "fcm-token:APA91b_123", "instance": "a" }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        // What isn't a device's subscription is refused.
+        for bad in [
+            serde_json::json!({ "transport": "webpush", "endpoint": "http://up.example/x", "p256dh": point(), "auth": B64.encode([7u8; 16]), "instance": "a" }),
+            serde_json::json!({ "transport": "webpush", "endpoint": "https://up.example/x", "p256dh": "AAAA", "auth": B64.encode([7u8; 16]), "instance": "a" }),
+            serde_json::json!({ "transport": "webpush", "endpoint": "https://up.example/x", "p256dh": point(), "instance": "a" }),
+            serde_json::json!({ "transport": "webpush", "endpoint": "https://up.example/x", "p256dh": point(), "auth": B64.encode([7u8; 16]), "instance": "a", "sandbox": true }),
+            serde_json::json!({ "transport": "carrier-pigeon", "instance": "a" }),
+        ] {
+            assert_eq!(
+                register(&relay, bad.clone()).await.status(),
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
+        }
+        let info = relay
+            .handle(request(Method::GET, "/v1/info", &[], vec![]), PEER)
+            .await;
+        let info: serde_json::Value = serde_json::from_str(&body(info).await).unwrap();
+        assert_eq!(info["transports"], serde_json::json!(["apns", "webpush"]));
+        assert_eq!(
+            info["kinds"],
+            serde_json::json!(["webpush", "graph", "gmail"])
+        );
+        assert_eq!(info["vapid"], "relay-vapid-key");
+        assert_eq!(info["gmail_topic"], "projects/p/topics/gmail");
+    }
+
+    fn pubsub(address: &str) -> Vec<u8> {
+        let data = base64::engine::general_purpose::STANDARD
+            .encode(format!(r#"{{"emailAddress":"{address}","historyId":42}}"#));
+        serde_json::json!({ "message": { "data": data, "messageId": "1" }, "subscription": "s" })
+            .to_string()
+            .into_bytes()
+    }
+
+    #[tokio::test]
+    async fn gmail_pushes_reach_every_registration_for_the_address() {
+        let (relay, fake) = relay();
+        let (path, answer) = endpoint_from(
+            &relay,
+            serde_json::json!({
+                "device_token": TOKEN, "topic": "tech.pinal.picacho", "instance": "gmail-1",
+                "kind": "gmail", "account": "Someone@Gmail.com",
+            }),
+        )
+        .await;
+        assert_eq!(answer["topic"], "projects/p/topics/gmail");
+        endpoint_from(
+            &relay,
+            serde_json::json!({
+                "transport": "fcm", "token": "fcm-token:APA91b_123", "instance": "gmail-2",
+                "kind": "gmail", "account": "someone@gmail.com",
+            }),
+        )
+        .await;
+        // Nobody pushes to the endpoint itself.
+        let status = relay
+            .handle(request(Method::POST, &path, &[], vec![]), PEER)
+            .await
+            .status();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // Pub/Sub's push, with the secret.
+        let gmail = format!("/v1/gmail?secret={GMAIL_SECRET}");
+        let response = relay
+            .handle(
+                request(
+                    Method::POST,
+                    &gmail,
+                    &[("content-type", "application/json")],
+                    pubsub("someone@gmail.com"),
+                ),
+                PEER,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let mut sent = Vec::new();
+        while sent.len() < 2 {
+            if let Some(n) = fake.sent.lock().unwrap().pop() {
+                sent.push(n);
+            }
+            tokio::task::yield_now().await;
+        }
+        let mut instances: Vec<&str> = sent.iter().map(|d| d.instance.as_str()).collect();
+        instances.sort();
+        assert_eq!(instances, ["gmail-1", "gmail-2"]);
+        assert!(sent.iter().all(|d| d.body.is_empty() && d.urgent));
+        // Without the secret, or for nobody's address: nothing.
+        let wrong = relay
+            .handle(
+                request(
+                    Method::POST,
+                    "/v1/gmail?secret=nope",
+                    &[],
+                    pubsub("someone@gmail.com"),
+                ),
+                PEER,
+            )
+            .await;
+        assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+        let nobody = relay
+            .handle(
+                request(Method::POST, &gmail, &[], pubsub("nobody@gmail.com")),
+                PEER,
+            )
+            .await;
+        assert_eq!(nobody.status(), StatusCode::NO_CONTENT);
+        let malformed = relay
+            .handle(request(Method::POST, &gmail, &[], b"{}".to_vec()), PEER)
+            .await;
+        assert_eq!(malformed.status(), StatusCode::NO_CONTENT);
+        tokio::task::yield_now().await;
+        assert!(fake.sent.lock().unwrap().is_empty());
+        // Unregistered: no longer told.
+        let response = relay
+            .handle(
+                request(
+                    Method::POST,
+                    "/v1/unregister",
+                    &[("content-type", "application/json")],
+                    serde_json::json!({ "endpoint": format!("{ORIGIN}{path}"), "account": "someone@gmail.com" })
+                        .to_string()
+                        .into_bytes(),
+                ),
+                PEER,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            relay
+                .gmail()
+                .unwrap()
+                .endpoints("someone@gmail.com", now_unix())
+                .len(),
+            1
+        );
+        // Gmail's registrations name their account, and only theirs do.
+        for bad in [
+            serde_json::json!({ "device_token": TOKEN, "topic": "tech.pinal.picacho", "instance": "a", "kind": "gmail" }),
+            serde_json::json!({ "device_token": TOKEN, "topic": "tech.pinal.picacho", "instance": "a", "kind": "gmail", "account": "nope" }),
+            serde_json::json!({ "device_token": TOKEN, "topic": "tech.pinal.picacho", "instance": "a", "account": "a@b.c" }),
+        ] {
+            assert_eq!(
+                register(&relay, bad.clone()).await.status(),
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn proton_registrations_hold_a_connection_for_the_device() {
+        let (relay, _) = relay();
+        let base = serde_json::json!({
+            "transport": "fcm", "token": "device-fcm-token-123", "instance": "proton-1",
+            "kind": "proton", "android_id": "4660", "security_token": "77",
+        });
+        // Off unless configured.
+        assert_eq!(
+            register(&relay, base.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let dir = std::env::temp_dir().join(format!("relay-proton-server-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = std::sync::Arc::new(Fake {
+            sent: Mutex::new(Vec::new()),
+            answer: Mutex::new(Outcome::Delivered(String::new())),
+            refused: Mutex::new(Vec::new()),
+        });
+        let relay = Relay::new(
+            Settings {
+                origin: ORIGIN.into(),
+                topics: vec!["tech.pinal.picacho".into()],
+                seal_key: [5; 32],
+                old_seal_keys: Vec::new(),
+                trust_proxy: false,
+                trusted_proxies: Vec::new(),
+                allow_sandbox: true,
+                register_limit: (100, 600),
+                push_limit: (3, 60),
+                device_push_limit: (100, 600),
+                sender_limit: (100, 600),
+                gmail: None,
+                proton: Some(ProtonSettings {
+                    state_dir: dir.clone(),
+                    most: 1,
+                    tls: Proton::<std::sync::Arc<Fake>>::connector(rustls::RootCertStore::empty())
+                        .unwrap(),
+                    // Nowhere: the connection fails and is tried again.
+                    address: ("127.0.0.1".into(), 1),
+                }),
+            },
+            fake,
+        );
+        let response = register(&relay, base.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+        let path = v["endpoint"].as_str().unwrap()[ORIGIN.len()..].to_owned();
+        assert_eq!(relay.proton().unwrap().len(), 1);
+        // Registering again renews it; another device has no room (most 1).
+        assert_eq!(
+            register(&relay, base.clone()).await.status(),
+            StatusCode::OK
+        );
+        let mut other = base.clone();
+        other["android_id"] = "999".into();
+        assert_eq!(
+            register(&relay, other).await.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        // Nobody pushes to the endpoint itself.
+        let status = relay
+            .handle(request(Method::POST, &path, &[], vec![]), PEER)
+            .await
+            .status();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // Credentials are needed, and only Proton gives them.
+        let mut bare = base.clone();
+        bare.as_object_mut().unwrap().remove("security_token");
+        assert_eq!(
+            register(&relay, bare).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        let mut graph = base.clone();
+        graph["kind"] = "graph".into();
+        assert_eq!(
+            register(&relay, graph).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert!(relay.info_kinds().contains(&"proton"));
+        // Dropped by its owner only.
+        let unregister = |android_id: &str, token: &str| {
+            request(
+                Method::POST,
+                "/v1/unregister",
+                &[("content-type", "application/json")],
+                serde_json::json!({ "android_id": android_id, "security_token": token })
+                    .to_string()
+                    .into_bytes(),
+            )
+        };
+        let status = relay.handle(unregister("4660", "1"), PEER).await.status();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let status = relay.handle(unregister("4660", "77"), PEER).await.status();
+        assert_eq!(status, StatusCode::OK);
+        assert!(relay.proton().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

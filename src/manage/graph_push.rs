@@ -1,11 +1,11 @@
-//! Microsoft 365 and Outlook accounts' new mail pushed to iPhones and iPads
-//! (`apns_push`): a Microsoft Graph change notification subscription on
-//! the account's inbox, whose `notificationUrl` is an endpoint of Picacho's
-//! push relay (`sync::push_relay`, `Kind::Graph`). The relay answers
-//! Graph's validation and passes each notification on through APNs as a
-//! bare "check the account" (notifications aren't encrypted, so nothing of
-//! theirs is passed on); the Notification Service Extension checks the
-//! account as for a JMAP push.
+//! Microsoft 365 and Outlook accounts' new mail pushed through the push
+//! relay (`apns_push` on iPhones and iPads, `relay_push` elsewhere): a
+//! Microsoft Graph change notification subscription on the account's inbox,
+//! whose `notificationUrl` is an endpoint of the relay (`sync::push_relay`,
+//! `Kind::Graph`). The relay answers Graph's validation and passes each
+//! notification on to the device as a bare "check the account"
+//! (notifications aren't encrypted, so nothing of theirs is passed on);
+//! the account is then checked as for a JMAP push.
 //!
 //! The account is named to the relay by a random token, never its id. A
 //! subscription on mail lasts at most 4230 minutes: it's extended when less
@@ -123,9 +123,14 @@ impl Backend {
         self.keep_graph_subscription(&a.id, &kept)
     }
 
+    /// Whether `account`'s subscription is on and lasts a while yet.
+    pub(crate) fn graph_push_subscribed(&self, account: &Account) -> bool {
+        let kept = self.graph_subscription(&account.id);
+        !kept.id.is_empty() && kept.expires - chrono::Utc::now().timestamp() > 600
+    }
+
     /// Extends `account`'s subscription if it expires within a day (a
-    /// push that arrived, in the extension).
-    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    /// push that arrived).
     pub(crate) fn graph_push_keep_alive(&self, account: &Account) {
         let mut kept = self.graph_subscription(&account.id);
         let now = chrono::Utc::now().timestamp();

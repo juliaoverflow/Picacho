@@ -21,6 +21,7 @@ manage-backup-accounts-kept = { $count ->
        *[other] { $count } cuentas ya estaban aquí y se dejaron como estaban.
     }
 manage-backup-damaged = Esta copia de seguridad está dañada o incompleta.
+manage-backup-unsealed-credentials = Esta copia de seguridad guarda contraseñas y claves sin una frase de contraseña que las proteja, algo que Picacho nunca escribe; no se leyó.
 manage-backup-credentials-need-passphrase = Una copia de seguridad con contraseñas necesita una frase de contraseña.
 manage-backup-passphrase-too-short = La frase de contraseña necesita al menos { $min } caracteres.
 manage-backup-couldnt-seal = No se pudo cifrar la copia de seguridad.

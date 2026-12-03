@@ -90,8 +90,11 @@ final class Native {
     /** A push for {@code token}, encrypted (RFC 8291). Blocks while handled. */
     static native void pushMessage(String dataDir, String token, byte[] body);
 
-    /** The distributor dropped {@code token}'s endpoint. Blocks. */
-    static native void pushUnregistered(String dataDir, String token);
+    /**
+     * The distributor dropped {@code token}'s endpoint. Blocks. Whether
+     * {@code token} was one of this app's subscriptions.
+     */
+    static native boolean pushUnregistered(String dataDir, String token);
 
     /** The distributor couldn't register {@code token}. Blocks. */
     static native void pushRegistrationFailed(String dataDir, String token);

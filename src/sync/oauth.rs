@@ -211,7 +211,12 @@ pub fn jmap_metadata(host: &str, port: u16) -> Result<Metadata> {
         // A document that can't be used is passed over for the next one.
         match found.and_then(|v| issued_by(&v, &origin).and_then(|()| parse_metadata(&v))) {
             Ok(m) => {
-                KNOWN.lock().unwrap().push((origin, m.clone()));
+                let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+                // Bounded: the oldest goes past a few dozen servers.
+                if known.len() >= 32 {
+                    known.remove(0);
+                }
+                known.push((origin, m.clone()));
                 return Ok(m);
             }
             Err(e) => last = Some(e),
@@ -653,11 +658,15 @@ impl BoundedJson for reqwest::blocking::Response {
     }
 }
 fn http() -> Result<reqwest::blocking::Client> {
-    Ok(crate::sync::proxy::http_client()
-        .min_tls_version(reqwest::tls::Version::TLS_1_2)
-        .timeout(Duration::from_secs(30))
-        .redirect(same_origin_redirects())
-        .build()?)
+    static CLIENT: std::sync::Mutex<Option<(u64, reqwest::blocking::Client)>> =
+        std::sync::Mutex::new(None);
+    crate::sync::proxy::kept_client(&CLIENT, || {
+        Ok(crate::sync::proxy::http_client()
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
+            .timeout(Duration::from_secs(30))
+            .redirect(same_origin_redirects())
+            .build()?)
+    })
 }
 /// Redirects followed only within the origin first asked (scheme, host and
 /// port), a few at most. A 307 or 308 sends a POST's body again: a token

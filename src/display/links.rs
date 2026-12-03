@@ -303,16 +303,22 @@ impl MailApp {
             let id =
                 crate::manage::subscriptions::percent_decoded(id.split('/').next().unwrap_or(id));
             let id = format!("<{}>", id.trim_matches(['<', '>']));
-            match self.backend.store.by_message_id(&id).ok().flatten() {
-                Some(m) => {
-                    if !self.messages.iter().any(|x| x.id == m.id) {
-                        self.messages.push(m.clone());
+            // Looked up off the window's thread: the cache's reader may
+            // wait on a sync.
+            self.task(
+                cx,
+                move |b| Ok(b.store.by_message_id(&id).ok().flatten()),
+                |this, found: anyhow::Result<Option<Mail>>, cx| match found.ok().flatten() {
+                    Some(m) => {
+                        if !this.messages.iter().any(|x| x.id == m.id) {
+                            this.messages.push(m.clone());
+                        }
+                        this.pending_link = Some(format!("open:{}", m.id));
+                        cx.notify();
                     }
-                    self.pending_link = Some(format!("open:{}", m.id));
-                    cx.notify();
-                }
-                None => self.notice(t!("links-that-message-isnt-in-your-mailbox"), true, cx),
-            }
+                    None => this.notice(t!("links-that-message-isnt-in-your-mailbox"), true, cx),
+                },
+            );
             return;
         }
         self.menu = None;

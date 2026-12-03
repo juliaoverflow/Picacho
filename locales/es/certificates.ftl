@@ -15,6 +15,7 @@ trust-invalid-port = Introduce un puerto entre 1 y 65535.
 
 trust-hint-settings = para confiar en él, consulta Ajustes → Red → Certificados
 trust-exception-mismatch = { $host }:{ $port } mostró un certificado distinto del que aceptaste para él (SHA-256 { $found }). Si se sustituyó el certificado del servidor, vuelve a examinarlo en Ajustes → Red → Certificados.
+trust-exception-unverifiable-with-client-certificate = Tu certificado de cliente solo se envía a un servidor verificado antes, y el certificado de { $host }, aceptado por una excepción, no se puede verificar por sí solo (ha caducado o no es autofirmado); no se conectó. Pide un certificado que se verifique o añade la autoridad que lo emitió en Ajustes → Red → Certificados.
 trust-no-certificate = El servidor no mostró ningún certificado.
 trust-certificate-changed = { $host } mostró un certificado distinto en una segunda conexión; vuelve a intentarlo
 trust-unknown-destination = Picacho no pudo saber a qué servidor va esta conexión

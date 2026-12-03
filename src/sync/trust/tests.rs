@@ -930,15 +930,175 @@ fn client_certificates_are_presented_when_asked() {
         matches!(refused, Err(_) | Ok(Err(_))) || matches!(&refused, Ok(Ok(l)) if l.is_empty()),
         "refused without one"
     );
-    // A server with an exception gets it too.
+    // A server with an exception for a certificate an authority issued
+    // gets it once the authority is trusted (verified as usual, then its
+    // fingerprint checked)...
     let mut excepted = Settings::default();
     excepted
         .add_exception("127.0.0.1", port, &server.der())
         .unwrap();
+    excepted.add_authority_der(&ca.der()).unwrap();
     let excepted = active(excepted);
     assert_eq!(hello(connect(&excepted, Some(&cert)).unwrap()), "hello\n");
+    // ...and never while the server can't be verified before it would
+    // be sent.
+    let mut unverifiable = Settings::default();
+    unverifiable
+        .add_exception("127.0.0.1", port, &server.der())
+        .unwrap();
+    let error = connect(&active(unverifiable), Some(&cert)).unwrap_err();
+    assert!(error.to_string().contains("client certificate"), "{error}");
     done.store(true, Ordering::SeqCst);
     let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+}
+
+/// A server asking for a client certificate, showing `leaf`: whether the
+/// client presented one to it, for each connection, until dropped.
+fn recording_server(leaf: &Made, http: bool) -> (u16, Arc<AtomicUsize>) {
+    use openssl::ssl::{SslAcceptor, SslMethod, SslVerifyMode};
+    let mut b = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+    b.set_private_key(&leaf.key).unwrap();
+    b.set_certificate(&leaf.cert).unwrap();
+    let presented = Arc::new(AtomicUsize::new(0));
+    let seen = presented.clone();
+    b.set_verify_callback(SslVerifyMode::PEER, move |_, ctx| {
+        if ctx.error_depth() == 0 {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }
+        true
+    });
+    let acceptor = Arc::new(b.build());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let acceptor = acceptor.clone();
+            std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                if let Ok(mut tls) = acceptor.accept(stream) {
+                    if http {
+                        let mut request = Vec::new();
+                        let mut byte = [0u8; 1];
+                        while !request.ends_with(b"\r\n\r\n") && request.len() < 16_384 {
+                            match tls.read(&mut byte) {
+                                Ok(1) => request.push(byte[0]),
+                                _ => return,
+                            }
+                        }
+                        let _ = tls.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        );
+                    } else {
+                        let _ = tls.write_all(b"hello\n");
+                    }
+                    let _ = tls.flush();
+                }
+            });
+        }
+    });
+    (port, presented)
+}
+
+/// Under an exception, a client certificate goes only to a server showing
+/// the exception's certificate, checked within the handshake: one showing
+/// another (a machine in the middle) never sees it.
+#[test]
+fn client_certificates_go_only_to_the_excepted_certificate() {
+    let ca = make("Client Root", &[], true, None, -1, 365);
+    let client = make_client("ana", &ca);
+    let identity = native_tls::Identity::from_pkcs8(
+        &client.pem(),
+        &client.key.private_key_to_pem_pkcs8().unwrap(),
+    )
+    .unwrap();
+    let cert = ClientCert::new(identity);
+    // Self-signed, for another name: an exception's usual reasons.
+    let real = make("nas.local", &["nas.local"], false, None, -1, 30);
+    let impostor = make("nas.local", &["nas.local"], false, None, -1, 30);
+    for (shown, accepted) in [(&real, true), (&impostor, false)] {
+        let (port, presented) = recording_server(shown, false);
+        let mut settings = Settings::default();
+        settings
+            .add_exception("127.0.0.1", port, &real.der())
+            .unwrap();
+        let settings = active(settings);
+        let usual = connector_for(&settings).unwrap();
+        let result = connect_inner(
+            &settings,
+            &usual,
+            Some(&cert),
+            "127.0.0.1",
+            port,
+            Upgrade::None,
+            tcp(port),
+            false,
+        );
+        if accepted {
+            assert_eq!(hello(result.unwrap().0), "hello\n");
+            assert!(presented.load(Ordering::SeqCst) >= 1);
+        } else {
+            assert!(result.is_err());
+            // Give the server's side a moment to finish.
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(
+                presented.load(Ordering::SeqCst),
+                0,
+                "presented to the impostor"
+            );
+        }
+    }
+    let web = |settings: Arc<Active>| {
+        let identity = native_tls::Identity::from_pkcs8(
+            &client.pem(),
+            &client.key.private_key_to_pem_pkcs8().unwrap(),
+        )
+        .unwrap();
+        let tls = Tls::new(connector_for(&settings).unwrap())
+            .with_client(Some(Arc::new(ClientCert::new(identity))));
+        super::http::client_with(tls, settings)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+    };
+    // Web clients check names (their servers aren't known when the
+    // connector is made): an exception's certificate for another name
+    // can't be verified first, so the certificate goes to neither.
+    for shown in [&real, &impostor] {
+        let (port, presented) = recording_server(shown, true);
+        let mut settings = Settings::default();
+        settings
+            .add_exception("127.0.0.1", port, &real.der())
+            .unwrap();
+        assert!(get(&web(active(settings)), port).is_err());
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(presented.load(Ordering::SeqCst), 0);
+    }
+    // One naming the server's address: verified first, then presented;
+    // an impostor's (the same name, another key) is refused in the
+    // handshake.
+    let named = make("127.0.0.1", &["127.0.0.1"], false, None, -1, 30);
+    let impostor = make("127.0.0.1", &["127.0.0.1"], false, None, -1, 30);
+    for (shown, accepted) in [(&named, true), (&impostor, false)] {
+        let (port, presented) = recording_server(shown, true);
+        let mut settings = Settings::default();
+        settings
+            .add_exception("127.0.0.1", port, &named.der())
+            .unwrap();
+        let result = get(&web(active(settings)), port);
+        if accepted {
+            assert_eq!(result.unwrap(), "ok");
+            assert!(presented.load(Ordering::SeqCst) >= 1);
+        } else {
+            assert!(result.is_err());
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(
+                presented.load(Ordering::SeqCst),
+                0,
+                "presented to the impostor"
+            );
+        }
+    }
 }
 
 /// Web clients for an account's servers present its client certificate,
@@ -975,16 +1135,28 @@ fn web_clients_present_client_certificates() {
     // Without it, or stripped for servers others name: refused.
     assert!(get(&build(Tls::new(usual.clone()), &trusting), port).is_err());
     assert!(get(&build(tls.public(), &trusting), port).is_err());
-    // Under an exception: the certificate goes with the lenient connector.
+    // Under an exception for a certificate an authority issued, not
+    // trusted: never presented to a server that can't be verified first.
     let mut excepted = Settings::default();
     excepted
         .add_exception("127.0.0.1", port, &server.der())
         .unwrap();
     let excepted = active(excepted);
-    assert_eq!(get(&build(tls.clone(), &excepted), port).unwrap(), "ok");
+    assert!(get(&build(tls.clone(), &excepted), port).is_err());
     assert!(get(&build(Tls::new(usual.clone()), &excepted), port).is_err());
-    // Exceptions for others: this server is verified as usual with a
-    // second handshake, which presents the certificate too.
+    // With the authority trusted too: verified, then its fingerprint
+    // checked.
+    let mut excepted = Settings::default();
+    excepted
+        .add_exception("127.0.0.1", port, &server.der())
+        .unwrap();
+    excepted.add_authority_der(&ca.der()).unwrap();
+    assert_eq!(
+        get(&build(tls.clone(), &active(excepted)), port).unwrap(),
+        "ok"
+    );
+    // Exceptions for others: this server is verified as usual, in the
+    // one handshake, which presents the certificate.
     let mut both = Settings::default();
     both.add_authority_der(&ca.der()).unwrap();
     both.add_exception("127.0.0.1", 1, &server.der()).unwrap();
