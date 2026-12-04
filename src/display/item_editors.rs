@@ -164,6 +164,9 @@ pub(super) struct ItemEditors {
     pub(super) event_calendar: String,
     /// The address book a new contact goes to (source, href).
     pub(super) contact_book: (String, String),
+    /// The event editor's fields' scroll, so a part opened below what's
+    /// shown (Find a Time) can be brought into view.
+    pub(super) event_scroll: ScrollHandle,
 }
 
 impl ItemEditors {
@@ -177,6 +180,7 @@ impl ItemEditors {
             asked: false,
             event_calendar: String::new(),
             contact_book: Default::default(),
+            event_scroll: ScrollHandle::new(),
         }
     }
 
@@ -784,6 +788,9 @@ impl MailApp {
             .child(
                 div()
                     .id(SharedString::from(format!("{}-editor-fields", kind.key())))
+                    .when(kind == ItemKind::Event, |d| {
+                        d.track_scroll(&self.item_editors.event_scroll)
+                    })
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

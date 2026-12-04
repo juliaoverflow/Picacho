@@ -427,6 +427,8 @@ pub(super) enum CalAction {
     /// Shows the view's settings (Calendar's or Contacts') in place of
     /// the view, or hides them.
     Manage(bool),
+    /// Shows the Day view a column for each calendar, or one for all.
+    Split(bool),
     /// Shows or hides the custom repeat form.
     Custom(bool),
     Freq(Freq),
@@ -447,6 +449,9 @@ pub(super) enum CalAction {
 /// The preference keeping the calendars hidden in the Calendar view (a
 /// JSON list of hrefs).
 pub(super) const HIDDEN_CALENDARS: &str = "calendars_hidden";
+
+/// The preference keeping the Day view a column for each calendar ("1").
+pub(super) const DAY_SPLIT: &str = "calendar_day_split";
 
 /// Inputs to `custom_rule`, grouped so tests and UI build the exact same RRULE.
 #[derive(Clone, Debug, Default)]
@@ -495,6 +500,8 @@ pub(super) struct CalViews {
     pub(super) drag: Option<GridDrag>,
     /// An event dropped elsewhere, until it is saved there.
     pub(super) moving: Option<Moving>,
+    /// The Day view's events in a column for each calendar shown.
+    pub(super) split: bool,
 }
 impl CalViews {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
@@ -524,6 +531,7 @@ impl CalViews {
             contacts_book: None,
             drag: None,
             moving: None,
+            split: false,
         }
     }
 
@@ -533,6 +541,7 @@ impl CalViews {
             .preference(HIDDEN_CALENDARS)
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
+        self.split = store.preference(DAY_SPLIT).is_some_and(|v| v == "1");
     }
 }
 
@@ -638,6 +647,19 @@ impl MailApp {
                 d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             })
             .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
+    }
+
+    /// The calendars the Day view shows a column each for, split: those
+    /// with events shown (href, name). Fewer than two: it isn't split.
+    pub(super) fn day_columns(&self) -> Vec<(String, String)> {
+        self.backend
+            .calendar_list()
+            .into_iter()
+            .filter(|cal| {
+                cal.events && self.shows_calendar(&cal.href) && !self.cal.hidden.contains(&cal.href)
+            })
+            .map(|cal| (cal.href, cal.name))
+            .collect()
     }
 
     /// The calendars whose events the view shows, each turned off and on
@@ -1153,6 +1175,12 @@ impl MailApp {
                 self.cal.manage = false;
             }
             CalAction::Manage(on) => self.cal.manage = on,
+            CalAction::Split(on) => {
+                self.cal.split = on;
+                self.backend
+                    .store
+                    .set_preference_soon(DAY_SPLIT, if on { "1" } else { "" });
+            }
             CalAction::ToggleCalendar(href) => {
                 if !self.cal.hidden.remove(&href) {
                     self.cal.hidden.insert(href);
@@ -1788,8 +1816,50 @@ impl MailApp {
             _ => {
                 // Day and Week: hour-by-hour time grid (00:00–23:00), with an
                 // all-day strip above and overlapping events placed side-by-side.
-                let day_list: Vec<NaiveDate> =
-                    (0..days).map(|i| from + Days::days(i as i64)).collect();
+                // A column for each day; a split Day view's, one for each
+                // calendar shown instead: (its day, its calendar, its key in
+                // the elements' ids, its heading).
+                let split_cals = if view == CalendarView::Day && self.cal.split {
+                    self.day_columns()
+                } else {
+                    Vec::new()
+                };
+                let split = split_cals.len() > 1;
+                let cal_colors = self.calendar_colors();
+                let cols: Vec<(NaiveDate, Option<String>, String, String)> = if split {
+                    split_cals
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (href, name))| {
+                            (
+                                from,
+                                Some(href.clone()),
+                                format!("{from}-{i}"),
+                                name.clone(),
+                            )
+                        })
+                        .collect()
+                } else {
+                    (0..days)
+                        .map(|i| {
+                            let day = from + Days::days(i as i64);
+                            let heading = day
+                                .format(if days == 1 { "%A, %b %-d" } else { "%a %-d" })
+                                .to_string();
+                            (day, None, day.to_string(), heading)
+                        })
+                        .collect()
+                };
+                let ncols = cols.len();
+                // Whether event `uid` is drawn in a column of calendar
+                // `href`: one whose calendar has no column goes in the first.
+                let in_col = |uid: &str, href: &Option<String>| match href {
+                    None => true,
+                    Some(h) => match calendar_of.get(uid) {
+                        Some(cal) if split_cals.iter().any(|(s, _)| s == cal) => cal == h,
+                        _ => split_cals.first().is_some_and(|(s, _)| s == h),
+                    },
+                };
                 let mut day_headers = div()
                     .flex()
                     .bg(rgb(c.bg))
@@ -1798,11 +1868,12 @@ impl MailApp {
                     .child(div().w(px(GUTTER_WIDTH)).flex_shrink_0());
                 let mut has_all_day = false;
                 let mut all_day_by_day: Vec<Vec<&crate::sync::ical::Event>> =
-                    Vec::with_capacity(days);
-                for &day in &day_list {
+                    Vec::with_capacity(ncols);
+                for (day, href, _, heading) in &cols {
+                    let day = *day;
                     let all_day: Vec<&crate::sync::ical::Event> = events
                         .iter()
-                        .filter(|e| e.all_day && on_day(e, day))
+                        .filter(|e| e.all_day && on_day(e, day) && in_col(&e.uid, href))
                         .collect();
                     has_all_day |= !all_day.is_empty();
                     all_day_by_day.push(all_day);
@@ -1816,12 +1887,27 @@ impl MailApp {
                             .border_color(rgb(c.border))
                             .text_size(c.ts(12.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(if day == today { c.accent } else { c.text }))
-                            .truncate()
-                            .child(
-                                day.format(if days == 1 { "%A, %b %-d" } else { "%a %-d" })
-                                    .to_string(),
-                            ),
+                            .text_color(rgb(if day == today && !split {
+                                c.accent
+                            } else {
+                                c.text
+                            }))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .when_some(
+                                href.as_ref().and_then(|h| cal_colors.get(h).copied()),
+                                |d, color| {
+                                    d.child(
+                                        div()
+                                            .size(px(9.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(rgb(color)),
+                                    )
+                                },
+                            )
+                            .child(div().min_w_0().truncate().child(heading.clone())),
                     );
                 }
 
@@ -1845,9 +1931,9 @@ impl MailApp {
                                 .child(t!("calendar-views-all-day")),
                         );
                     for (i, all_day) in all_day_by_day.iter().enumerate() {
-                        let day = day_list[i];
+                        let (day, key) = (cols[i].0, &cols[i].2);
                         let mut cell = div()
-                            .id(SharedString::from(format!("allday-cell-{day}")))
+                            .id(SharedString::from(format!("allday-cell-{key}")))
                             .flex_1()
                             .min_w_0()
                             .min_h(px(24.))
@@ -1858,7 +1944,7 @@ impl MailApp {
                             .border_l_1()
                             .border_color(rgb(c.border));
                         for (k, e) in all_day.iter().enumerate() {
-                            cell = cell.child(chip(e, format!("allday-{day}-{k}"), day));
+                            cell = cell.child(chip(e, format!("allday-{key}-{k}"), day));
                         }
                         row = row.child(day_target(cell, day));
                     }
@@ -1888,15 +1974,17 @@ impl MailApp {
 
                 let mut columns = div().flex().h(px(total_h)).child(gutter);
 
-                for &day in &day_list {
+                for (day, href, key, _) in &cols {
+                    let day = *day;
                     let todays: Vec<&crate::sync::ical::Event> = events
                         .iter()
-                        .filter(|e| !e.all_day && on_day(e, day))
+                        .filter(|e| !e.all_day && on_day(e, day) && in_col(&e.uid, href))
                         .collect();
                     let placed = layout_day_events(&todays, day);
+                    let col_key = key.clone();
                     let mut col = div()
-                        .id(SharedString::from(format!("time-col-{day}")))
-                        .debug_selector(move || format!("time-col-{day}"))
+                        .id(SharedString::from(format!("time-col-{key}")))
+                        .debug_selector(move || format!("time-col-{col_key}"))
                         .flex_1()
                         .min_w_0()
                         .h(px(total_h))
@@ -1978,9 +2066,10 @@ impl MailApp {
                         let width_frac = 1. / p.cols as f32;
                         let tall = p.height >= 36.;
                         let can_move = movable(e);
+                        let block_key = format!("grid-event-{key}-{k}");
                         let mut block = div()
-                            .id(SharedString::from(format!("grid-event-{day}-{k}")))
-                            .debug_selector(move || format!("grid-event-{day}-{k}"))
+                            .id(SharedString::from(block_key.clone()))
+                            .debug_selector(move || block_key)
                             .absolute()
                             .top(px(p.top + 1.))
                             .h(px((p.height - 2.).max(18.)))
@@ -2036,7 +2125,7 @@ impl MailApp {
                             if e.end <= column_end {
                                 block = block.child(
                                     div()
-                                        .id(SharedString::from(format!("grid-resize-{day}-{k}")))
+                                        .id(SharedString::from(format!("grid-resize-{key}-{k}")))
                                         .absolute()
                                         .bottom_0()
                                         .left_0()
@@ -2051,7 +2140,7 @@ impl MailApp {
                     }
 
                     // The event dragged, where it would go.
-                    if let Some(g) = grid_drag.filter(|g| g.day == day) {
+                    if let Some(g) = grid_drag.filter(|g| g.day == day && in_col(&g.uid, href)) {
                         let from = day_start(day);
                         let span = (column_end - from).max(1) as f32;
                         let day_px = 24. * HOUR_HEIGHT;
@@ -2135,8 +2224,8 @@ impl MailApp {
                     .border_color(rgb(c.border))
                     .rounded(px(radius_sm()))
                     .overflow_hidden()
-                    .when(phone && days > 1, |d| {
-                        d.min_w(px(GUTTER_WIDTH + days as f32 * PHONE_DAY_WIDTH))
+                    .when(phone && ncols > 1, |d| {
+                        d.min_w(px(GUTTER_WIDTH + ncols as f32 * PHONE_DAY_WIDTH))
                     })
                     .child(day_headers)
                     .children(all_day_row)
@@ -2148,7 +2237,7 @@ impl MailApp {
                             .overflow_y_scroll()
                             .child(columns),
                     );
-                if phone && days > 1 {
+                if phone && ncols > 1 {
                     div()
                         .id("calendar-week-scroll")
                         .debug_selector(|| "calendar-week-scroll".into())
@@ -2544,6 +2633,22 @@ impl MailApp {
             )
             .children(stepper)
             .children(inline)
+            // A day can be shown a column for each calendar.
+            .when(
+                view == CalendarView::Day && self.day_columns().len() > 1,
+                |d| {
+                    let on = self.cal.split;
+                    d.child(self.choice_chip(
+                        "calendar-day-split".into(),
+                        t!("calendar-views-by-calendar").into(),
+                        String::new(),
+                        None,
+                        on,
+                        act(CalAction::Split(!on)),
+                        cx,
+                    ))
+                },
+            )
             // Phones and tablets print where the system does.
             .when(crate::display::html::print::printing_available(), |d| {
                 d.child(self.icon_action(
@@ -2765,6 +2870,10 @@ impl MailApp {
                                     )
                                 }),
                         )
+                        .children(e.meeting().filter(|_| !e.cancelled).map(|m| {
+                            let label = m.label();
+                            self.join_chip(format!("event-join-{i}"), m.url, label, cx)
+                        }))
                         .on_click({
                             let uid = e.uid.clone();
                             let occurrence = e.recurrence_id;

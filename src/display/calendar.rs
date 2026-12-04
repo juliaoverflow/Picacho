@@ -438,6 +438,17 @@ impl MailApp {
                 .when(!people.is_empty(), |d| {
                     d.child(row(t!("calendar-guests"), people))
                 })
+                // Its video meeting, a click away (not once it's cancelled).
+                .when_some(e.meeting().filter(|_| !e.cancelled), |d, meeting| {
+                    d.child(div().mt_1().flex().child(self.button(
+                        "invite-join",
+                        &meeting.label(),
+                        "video",
+                        Action::JoinMeeting(meeting.url),
+                        false,
+                        cx,
+                    )))
+                })
                 .when(invited, |d| {
                     d.child(
                         div()
@@ -1439,65 +1450,9 @@ impl MailApp {
                     Ok(t!("calendar-invitations-sent-again-to", n = n))
                 });
             }
+            // The Find a Time grid, on the event's day (`find_time.rs`).
             Action::CheckFreeBusy => {
-                let guests: Vec<String> = self
-                    .event_guests
-                    .values(cx)
-                    .into_iter()
-                    .filter(|g| g.contains('@'))
-                    .collect();
-                let around = self
-                    .read_when(self.event_start.read(cx).value().trim())
-                    .map(|(t, ..)| t)
-                    .unwrap_or_else(|| chrono::Utc::now().timestamp());
-                let Some(organizer) = self.accounts.first().map(|a| a.email.clone()) else {
-                    return;
-                };
-                self.free_busy = Some(t!("calendar-looking").into());
-                self.task(
-                    cx,
-                    move |b| {
-                        let from = around - around.rem_euclid(86_400);
-                        b.free_busy(&organizer, &guests, from, from + 86_400)
-                    },
-                    |this, result, cx| {
-                        this.free_busy = Some(match result {
-                            Ok(found) if found.iter().all(|f| f.busy.is_empty()) => {
-                                t!("calendar-everyone-is-free-that-day").into()
-                            }
-                            Ok(found) => found
-                                .iter()
-                                .map(|f| {
-                                    let times: Vec<String> = f
-                                        .busy
-                                        .iter()
-                                        .map(|(s, e)| {
-                                            let at = |t: i64| {
-                                                chrono::DateTime::from_timestamp(t, 0)
-                                                    .unwrap_or_default()
-                                                    .with_timezone(&chrono::Local)
-                                                    .local(t!("dates-calendar-time"))
-                                            };
-                                            format!("{}–{}", at(*s), at(*e))
-                                        })
-                                        .collect();
-                                    if times.is_empty() {
-                                        t!("calendar-is-free", attendee = f.attendee)
-                                    } else {
-                                        t!(
-                                            "calendar-is-busy",
-                                            attendee = f.attendee,
-                                            times = times.join(", ")
-                                        )
-                                    }
-                                })
-                                .collect::<Vec<_>>()
-                                .join(". "),
-                            Err(e) => format!("{e:#}"),
-                        });
-                        cx.notify();
-                    },
-                );
+                self.find_time_action(super::find_time::FindTimeAction::Open, w, cx)
             }
             Action::ListHeld(id) => {
                 let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
@@ -1569,7 +1524,13 @@ impl MailApp {
                     } else {
                         format!("{} · {}", event_when(&e), e.location)
                     };
-                    crate::display::notify::reminder(&reminded(&e), &e.summary, &body);
+                    let meeting = e.meeting().filter(|_| !e.cancelled);
+                    crate::display::notify::reminder(
+                        &reminded(&e),
+                        &e.summary,
+                        &body,
+                        meeting.as_ref().map(|m| m.url.as_str()),
+                    );
                 }
             },
         );
@@ -1849,6 +1810,76 @@ impl MailApp {
     /// address organizes it, or (for a new event) the first.
     /// The event's attached files (ATTACH); those the server keeps (RFC
     /// 8607 MANAGED-ID) can be removed here.
+    /// A small Join button for an event's video meeting in a list whose
+    /// rows open the event when clicked: a click on it joins only.
+    /// `label` says which meeting it joins ("Join Zoom"), for its tooltip
+    /// and screen readers.
+    pub(super) fn join_chip(
+        &self,
+        id: impl Into<SharedString>,
+        url: String,
+        label: String,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let id: SharedString = id.into();
+        let selector = id.to_string();
+        div()
+            .id(id)
+            .debug_selector(move || selector)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py(px(3.))
+            .rounded(px(radius_sm()))
+            .bg(rgb(c.soft))
+            .text_color(rgb(c.accent))
+            .text_size(c.ts(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(c.border)))
+            .child(icon_el("video", 13., c.accent))
+            .child(t!("widgets-join"))
+            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, w, cx| {
+                cx.stop_propagation();
+                this.handle(Action::JoinMeeting(url.clone()), w, cx)
+            }))
+    }
+
+    /// The event's video meeting, to join in one click: as saved (its
+    /// CONFERENCE, its calendar's own properties) with the place and notes
+    /// as they are typed now.
+    fn event_meeting(&self, uid: &str, cx: &Context<Self>) -> Option<AnyElement> {
+        let mut event = self
+            .backend
+            .stored_event(uid)
+            .filter(|_| !uid.is_empty())
+            .map(|s| s.event)
+            .unwrap_or_default();
+        event.location = Self::value(&self.event_location, cx);
+        event.description = Self::value(&self.event_notes, cx);
+        let meeting = event.meeting()?;
+        Some(
+            div()
+                .flex()
+                .child(self.button(
+                    "event-join",
+                    &meeting.label(),
+                    "video",
+                    Action::JoinMeeting(meeting.url),
+                    true,
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    }
+
     fn event_attachments(&self, uid: &str, cx: &Context<Self>) -> Option<AnyElement> {
         let c = self.colors();
         let stored = self.backend.stored_event(uid).filter(|_| !uid.is_empty())?;
@@ -2469,6 +2500,7 @@ impl MailApp {
                 "event-location",
                 &self.event_location,
             ))
+            .children(self.event_meeting(uid, cx))
             .child(
                 div()
                     .flex()
@@ -2492,29 +2524,15 @@ impl MailApp {
             ))
             .children(self.undelivered_guests(uid, cx))
             .children(self.event_attachments(uid, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(self.button(
-                        "event-free-busy",
-                        t!("calendar-when-are-they-free"),
-                        "calendar",
-                        Action::CheckFreeBusy,
-                        false,
-                        cx,
-                    ))
-                    .children(self.free_busy.clone().map(|text| {
-                        div()
-                            .id("event-free-busy-result")
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(c.ts(11.5))
-                            .text_color(rgb(c.muted))
-                            .child(text)
-                    })),
-            )
+            .child(div().flex().items_center().gap_2().child(self.button(
+                "event-free-busy",
+                t!("calendar-find-a-time"),
+                "calendar",
+                Action::CheckFreeBusy,
+                false,
+                cx,
+            )))
+            .children(self.find_time_panel(cx))
             .child(
                 div()
                     .flex()
@@ -2903,7 +2921,7 @@ impl MailApp {
                 self.setting(
                     t!("calendar-new-events-go-to"),
                     "",
-                    self.segmented(
+                    self.dropdown(
                         "calendar-default",
                         calendars
                             .iter()

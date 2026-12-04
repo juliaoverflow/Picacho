@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Text Android shows outside Picacho's own screens, in German: a
+  translation of values/strings.xml, with the same names.
+-->
+<resources>
+    <string name="channel_mail">Neue E-Mails</string>
+    <string name="channel_mail_description">Neue Nachrichten in Ihren Posteingängen und Hinweise Ihres E-Mail-Anbieters.</string>
+    <string name="channel_background">E-Mails abrufen</string>
+    <string name="channel_background_description">Wird angezeigt, während Picacho im Hintergrund nach neuen E-Mails sieht.</string>
+    <string name="channel_sign_in">Anmeldung</string>
+    <string name="channel_sign_in_description">Wird angezeigt, während Sie sich im Browser bei einem Konto anmelden.</string>
+
+    <string name="notification_checking">Nach neuen E-Mails sehen</string>
+    <string name="notification_checking_text">Picacho benachrichtigt Sie, wenn neue E-Mails ankommen.</string>
+    <string name="notification_stop">Beenden</string>
+    <string name="notification_signing_in">Anmeldung</string>
+    <string name="notification_signing_in_text">Schließen Sie die Anmeldung im Browser ab und kehren Sie zu Picacho zurück.</string>
+
+    <string name="verify_title">Bestätigen Sie, dass Sie es sind</string>
+
+    <string name="widget_inbox_label">Posteingang</string>
+    <string name="widget_inbox_description">Neueste Nachrichten im Posteingang, Anzahl ungelesener Nachrichten und schnelles Verfassen</string>
+    <string name="widget_unread_label">Ungelesene E-Mails</string>
+    <string name="widget_unread_description">Anzahl ungelesener Nachrichten, neueste Nachricht und schnelles Verfassen</string>
+    <string name="widget_calendar_label">Kalender</string>
+    <string name="widget_calendar_description">Anstehende Kalendertermine</string>
+    <string name="widget_packages_label">Sendungen</string>
+    <string name="widget_packages_description">Ihre zuletzt verfolgten Sendungen und ihr Zustellfortschritt</string>
+    <string name="widget_receipts_label">Belege</string>
+    <string name="widget_receipts_description">Ihre neuesten Belege und Erstattungen</string>
+    <plurals name="widget_view_all">
+        <item quantity="one">%1$d anzeigen</item>
+        <item quantity="other">Alle %1$d anzeigen</item>
+    </plurals>
+    <string name="widget_all_inboxes">Alle Posteingänge</string>
+    <string name="widget_all_accounts">Alle Konten</string>
+    <string name="widget_inbox_title">Posteingang</string>
+    <string name="widget_unread_title">Ungelesen</string>
+    <string name="widget_compose">Verfassen</string>
+    <string name="widget_refresh">Aktualisieren</string>
+    <string name="widget_empty_inbox">Keine Nachrichten im Posteingang</string>
+    <string name="widget_empty_unread">Alles erledigt</string>
+    <string name="widget_empty_accounts">Öffnen Sie Picacho, um ein Konto hinzuzufügen</string>
+    <string name="widget_empty_calendar">Keine anstehenden Termine</string>
+    <string name="widget_join">Beitreten</string>
+    <string name="widget_no_calendar">Verbinden Sie einen Kalender in den Einstellungen</string>
+    <string name="widget_empty_packages">Keine aktuellen Sendungen</string>
+    <string name="widget_empty_receipts">Keine aktuellen Belege</string>
+    <string name="widget_refund_tag">Erstattung</string>
+    <string name="widget_config_title">Widget-Einstellungen</string>
+    <string name="widget_config_account">Konto</string>
+    <string name="widget_config_unread_only">Nur ungelesene Nachrichten anzeigen</string>
+    <string name="widget_config_done">Speichern</string>
+    <string name="widget_config_cancel">Abbrechen</string>
+    <string name="widget_unknown_sender">(Unbekannter Absender)</string>
+    <string name="widget_no_subject">(Kein Betreff)</string>
+    <string name="widget_package">Sendung</string>
+    <string name="widget_receipt">Beleg</string>
+    <string name="widget_expected">Erwartet am %1$s</string>
+    <string name="widget_order">Bestellung %1$s</string>
+    <string name="widget_today">Heute</string>
+    <string name="widget_tomorrow">Morgen</string>
+    <string name="widget_all_day">Ganztägig</string>
+    <string name="widget_config_account_name">%1$s (%2$s)</string>
+</resources>

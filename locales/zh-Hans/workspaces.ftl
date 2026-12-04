@@ -1,0 +1,79 @@
+# Picacho in Simplified Chinese: a community translation of locales/en/workspaces.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+workspaces-workspaces = 工作区
+workspaces-everything = 全部
+workspaces-everything-caption = 所有账号、日历和通讯录
+workspaces-switch-workspace = 切换工作区
+workspaces-new-workspace = 添加工作区
+workspaces-edit-workspace = 编辑 { $name }…
+workspaces-all-workspaces = 所有工作区…
+workspaces-new-name = 工作区 { $number }
+workspaces-name-placeholder = 名称，例如“工作”或“个人”
+workspaces-now-showing = 工作区：{ $name }
+workspaces-deleted = 已删除工作区 { $name }。
+workspaces-unread-elsewhere =
+    此工作区隐藏的账号中有 { $count } 封未读邮件
+workspaces-next-workspace = 下一个工作区
+workspaces-previous-workspace = 上一个工作区
+workspaces-caption = 工作区会将一组账号、日历和通讯录一起显示（例如“工作”或“个人”），并决定它打开时哪些通知会显示。可在侧边栏顶端切换。
+workspaces-on = 打开
+workspaces-on-now = 这个工作区已打开。
+workspaces-switch = 切换
+workspaces-switch-to-this = 切换到这个工作区
+workspaces-move-up = 上移
+workspaces-move-down = 下移
+workspaces-start-from = 起始范本
+workspaces-start-from-caption = “工作”和“专注”会采用目前打开的账号；“个人”则采用其他账号。之后可以随意变更。
+workspaces-template-work = 工作
+workspaces-template-personal = 个人
+workspaces-template-focus = 专注
+workspaces-template-blank = 空白
+workspaces-every-account = 所有账号
+workspaces-every-calendar = 所有日历
+workspaces-every-address-book = 所有通讯录
+workspaces-only-these = 仅限这些
+workspaces-accounts =
+    { $count } 个账号
+workspaces-calendars =
+    { $count } 个日历
+workspaces-all-notifications = 所有通知
+workspaces-no-notifications = 无通知
+workspaces-window = { $days } { $start }–{ $end }
+workspaces-all-day = { $days }，全天
+workspaces-follow-schedules = 依调度切换
+workspaces-follow-schedules-caption = 有调度的工作区会自动打开。你手动选择的工作区会一直保持打开，直到下一个调度开始或结束。
+workspaces-color = 颜色 { $number }
+workspaces-shows = 显示
+workspaces-accounts-title = 账号
+workspaces-accounts-caption = 侧边栏和“所有账号”会列出这些账号，小工具也会计入它们。发送给其他账号的邮件仍会持续送达。
+workspaces-keeps-one-account = 工作区至少要显示一个账号。
+workspaces-calendars-title = 日历
+workspaces-calendars-caption = 日历会显示这些日历的活动、工作和提醒。
+workspaces-no-calendars = 尚未设置任何日历。请在“设置 → 日历”中添加。
+workspaces-task-list = { $name }（工作）
+workspaces-contacts-title = 通讯录
+workspaces-contacts-caption = “联系人”页面和撰写窗口的建议会使用这些通讯录。
+workspaces-on-this-computer = 在这部设备上
+workspaces-behavior = 通知与撰写
+workspaces-notifications = 通知
+workspaces-alerts-workspace = 此工作区的
+workspaces-alerts-everything = 全部
+workspaces-alerts-nothing = 无
+workspaces-alerts-workspace-caption = 会通知发送给此工作区账号的新邮件，以及其日历的提醒。
+workspaces-alerts-everything-caption = 会通知所有账号的新邮件和所有提醒，就像没有工作区时一样。
+workspaces-alerts-nothing-caption = 此工作区打开时，不会通知任何内容。
+workspaces-write-from = 在“所有账号”中撰写的新邮件发件人
+workspaces-write-from-caption = 在单一邮箱中，会使用该邮箱的账号撰写。
+workspaces-from-the-open-mailbox = 目前打开的邮箱
+workspaces-schedule = 调度
+workspaces-schedule-caption = 在这些时间自动打开此工作区。若两个调度重叠，则以列表中位置较前的工作区为准。
+workspaces-preset-work-hours = 平日 9–5
+workspaces-preset-evenings = 晚上
+workspaces-preset-weekends = 周末
+workspaces-custom-time = 其他时间
+workspaces-delete-workspace = 删除工作区
+workspaces-delete-question = 要删除 { $name } 吗？其账号和邮件不会受到影响。
+workspaces-cancel = 取消
+workspaces-delete = 删除

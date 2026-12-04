@@ -595,6 +595,21 @@ struct CalendarWidgetView: View {
                                 }
                             }
                             Spacer(minLength: 0)
+                            // Its video meeting, a tap away (small widgets
+                            // have one link only: the Calendar).
+                            if family != .systemSmall && ev.joinable {
+                                Link(destination: WidgetLinks.join(uid: ev.uid, start: ev.start)) {
+                                    Label(String(localized: "Join", bundle: .picacho), systemImage: "video.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(accent.opacity(0.16), in: Capsule())
+                                        .foregroundStyle(accent)
+                                }
+                                .accessibilityLabel(ev.joinService.map {
+                                    String(localized: "Join \($0)", bundle: .picacho)
+                                } ?? String(localized: "Join Meeting", bundle: .picacho))
+                            }
                         }
                     }
                 }

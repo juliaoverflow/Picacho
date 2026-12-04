@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer's words (picacho.wxs), in Arabic: a translation of
+  picacho.en-US.wxl. Language is Arabic's Windows LCID (1025, Saudi Arabia).
+  Codepage 1256 (Windows Arabic) holds its letters.
+-->
+<WixLocalization Culture="ar-SA" Codepage="1256" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1025" />
+  <String Id="SummaryDescription" Value="بريد Picacho الإلكتروني" />
+  <String Id="NewerInstalled" Value="يوجد بالفعل إصدار أحدث من Picacho مثبّت." />
+  <String Id="OpenPicacho" Value="فتح Picacho" />
+  <String Id="EmailMessage" Value="رسالة بريد إلكتروني" />
+  <String Id="OutlookEmailMessage" Value="رسالة بريد إلكتروني من Outlook" />
+  <String Id="ApplicationDescription" Value="بريد إلكتروني سريع وأصلي لكل صناديق الوارد لديك" />
+  <String Id="ShortcutDescription" Value="البريد الإلكتروني" />
+</WixLocalization>

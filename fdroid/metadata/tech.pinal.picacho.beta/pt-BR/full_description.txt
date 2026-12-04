@@ -1,0 +1,3 @@
+Esta é a versão beta contínua do Picacho, criada a partir de cada alteração do ramo beta dele. Ela é instalada ao lado da versão publicada e pode ser menos estável.
+
+O Picacho é um cliente de e-mail rápido e nativo, escrito em Rust com GPUI. Ele funciona sem Electron nem webview, com as contas de e-mail que você já tem. Superfícies cinza, um layout de três painéis, controles arredondados e paletas clara e escura com cores de tema à sua escolha mantêm o foco nos seus e-mails.

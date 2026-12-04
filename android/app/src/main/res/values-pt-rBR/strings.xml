@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  O texto que o Android mostra fora das telas do próprio Picacho:
+  notificações e seus canais, a tela de verificação do Proton e os widgets
+  da tela inicial, em português do Brasil. O restante do texto do Picacho
+  está em locales/, na raiz do repositório.
+-->
+<resources>
+    <!-- Notification channels, listed in Android's settings for Picacho -->
+    <string name="channel_mail">Novos e-mails</string>
+    <string name="channel_mail_description">Novas mensagens nas suas caixas de entrada e avisos do seu provedor de e-mail.</string>
+    <string name="channel_background">Verificando novos e-mails</string>
+    <string name="channel_background_description">Exibido enquanto o Picacho verifica novos e-mails em segundo plano.</string>
+    <string name="channel_sign_in">Entrando</string>
+    <string name="channel_sign_in_description">Exibido enquanto você entra em uma conta pelo navegador.</string>
+
+    <!-- Notifications -->
+    <string name="notification_checking">Verificando novos e-mails</string>
+    <string name="notification_checking_text">O Picacho avisa quando chegar um novo e-mail.</string>
+    <!-- Button: stop checking for mail in the background -->
+    <string name="notification_stop">Parar</string>
+    <string name="notification_signing_in">Entrando</string>
+    <string name="notification_signing_in_text">Conclua o login no navegador e volte ao Picacho.</string>
+
+    <!-- Title of the screen where Proton checks that it's you (a CAPTCHA) -->
+    <string name="verify_title">Confirme que é você</string>
+
+    <!-- Home screen widgets -->
+    <string name="widget_inbox_label">Caixa de entrada</string>
+    <string name="widget_inbox_description">Mensagens recentes da caixa de entrada, contagem de não lidas e escrita rápida</string>
+    <string name="widget_unread_label">E-mails não lidos</string>
+    <string name="widget_unread_description">Contagem de não lidas, última mensagem e escrita rápida</string>
+    <string name="widget_calendar_label">Agenda</string>
+    <string name="widget_calendar_description">Próximos eventos da agenda</string>
+    <string name="widget_packages_label">Encomendas</string>
+    <string name="widget_packages_description">Suas encomendas rastreadas recentes e o andamento das entregas</string>
+    <string name="widget_receipts_label">Recibos</string>
+    <string name="widget_receipts_description">Seus recibos e reembolsos recentes</string>
+    <!-- Link to the full list. %1$d: how many there are -->
+    <plurals name="widget_view_all">
+        <item quantity="one">Ver todos (%1$d)</item>
+        <item quantity="many">Ver todos (%1$d)</item>
+        <item quantity="other">Ver todos (%1$d)</item>
+    </plurals>
+    <string name="widget_all_inboxes">Todas as caixas de entrada</string>
+    <string name="widget_all_accounts">Todas as contas</string>
+    <string name="widget_inbox_title">Caixa de entrada</string>
+    <string name="widget_unread_title">Não lidas</string>
+    <string name="widget_compose">Escrever</string>
+    <string name="widget_refresh">Atualizar</string>
+    <string name="widget_empty_inbox">Nenhuma mensagem na caixa de entrada</string>
+    <string name="widget_empty_unread">Tudo em dia</string>
+    <string name="widget_empty_accounts">Abra o Picacho para adicionar uma conta</string>
+    <string name="widget_empty_calendar">Nenhum evento próximo</string>
+    <string name="widget_join">Entrar</string>
+    <string name="widget_no_calendar">Conecte uma agenda em Ajustes</string>
+    <string name="widget_empty_packages">Nenhuma encomenda recente</string>
+    <string name="widget_empty_receipts">Nenhum recibo recente</string>
+    <string name="widget_refund_tag">Reembolso</string>
+    <string name="widget_config_title">Ajustes do widget</string>
+    <string name="widget_config_account">Conta</string>
+    <string name="widget_config_unread_only">Mostrar somente mensagens não lidas</string>
+    <string name="widget_config_done">Salvar</string>
+    <string name="widget_config_cancel">Cancelar</string>
+    <string name="widget_unknown_sender">(Remetente desconhecido)</string>
+    <string name="widget_no_subject">(Sem assunto)</string>
+    <!-- Stands in for a package without a name -->
+    <string name="widget_package">Encomenda</string>
+    <!-- Stands in for a receipt without a shop name -->
+    <string name="widget_receipt">Recibo</string>
+    <!-- %1$s: when the package should arrive, for example "Nov 26" -->
+    <string name="widget_expected">Previsto para %1$s</string>
+    <!-- %1$s: the order number -->
+    <string name="widget_order">Pedido %1$s</string>
+    <string name="widget_today">Hoje</string>
+    <string name="widget_tomorrow">Amanhã</string>
+    <!-- An event that lasts all day, shown after its day -->
+    <string name="widget_all_day">Dia inteiro</string>
+    <!-- An account in the widget settings. %1$s: its name; %2$s: its address -->
+    <string name="widget_config_account_name">%1$s (%2$s)</string>
+</resources>

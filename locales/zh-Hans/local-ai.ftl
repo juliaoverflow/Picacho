@@ -1,0 +1,56 @@
+# Picacho in Simplified Chinese: a community translation of locales/en/local-ai.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+local-ai-hide-code = 隐藏验证码
+local-ai-show-code = 显示验证码
+local-ai-copy-code = 复制验证码
+local-ai-this-messages-sign-in-code-is = 这封邮件的登录验证码已显示。
+local-ai-this-messages-sign-in-code-is-2 = 这封邮件的登录验证码已隐藏。
+local-ai-code-copied = 验证码已复制
+local-ai-code-copied-cleared-after = 验证码已复制。{ $minutes } 分钟后会从剪贴板清除。
+local-ai-code-not-copied = 这看起来不像登录验证码，因此未复制。请显示验证码后自行复制。
+local-ai-the-code-model-isnt-ready = 登录验证码模型尚未就绪，因此无法找出验证码。请显示验证码后自行复制。
+local-ai-picacho-forgot-which-replies-you-chose = Picacho 已忘记你选用和拒绝的回复
+local-ai-deleted-the = 已删除{ $to_lowercase }
+local-ai-try-again = 再试一次
+local-ai-local-ai = 本机 AI
+local-ai-turning-this-off-deletes-every-model = 关闭此功能会删除它下载的所有模型。
+local-ai-features = 功能
+local-ai-hide-sign-in-codes = 隐藏登录验证码
+local-ai-find-two-factor-verification-and-sign = 在主旨和通知中，将登录验证码显示为 { $b }{ $b }{ $b }{ $b }{ $b }{ $b }。需下载 { $size }。
+local-ai-understand-typed-dates = 理解输入的日期
+local-ai-type-when-to-snooze-a-message = 可用“明天 6 点”之类的词语延后邮件或稍后发送。需下载 { $size }。
+local-ai-find-tracking-numbers = 找出追踪编号
+local-ai-confirm-the-tracking-numbers-found-in = 更准确地找出追踪编号。需下载 { $size }。
+local-ai-suggest-replies = 建议回复
+local-ai-offer-a-few-short-replies-under = 在收到的邮件下方提供几个简短的回复。需下载 { $size }。
+local-ai-picacho-remembers-which-suggested-replies-you = Picacho 会记住你选用的建议回复。
+local-ai-picacho-remembers-which-suggested-replies-you-2 = Picacho 会记住你选用的建议回复，以及你拒绝的 { $hidden } 个。
+local-ai-forget = 忘记
+local-ai-models = 模型
+local-ai-on-this-computer = 这部设备上有 { $size }。
+local-ai-installing = 正在安装…
+local-ai-downloading-of = 正在下载… { $percent }%，共 { $size }
+local-ai-installed = 已安装 · { $size }
+local-ai-not-installed-download = 未安装 · 需下载 { $size }
+local-ai-used-by = { $detail } · 用于{ $features }
+local-ai-delete-model = @删除模型
+local-ai-delete-the = 要删除 { $model }（{ $size }）吗？
+local-ai-deleting-it-turns-off-these-features = 删除后会关闭以下功能：
+local-ai-turning-the-feature-on-again-downloads = 再次打开此功能时会重新下载模型。
+local-ai-cancel = 取消
+local-ai-delete = 删除
+local-ai-delete-model-2 = 删除模型
+local-ai-mb = { $mb } MB
+local-ai-sort-the-inbox = 分类收件箱
+local-ai-sort-the-inbox-caption = 规则无法确定时，由 { $size } 的模型阅读每封邮件的发件人、主旨和预览，以选择其收件箱类别，并从你移动的邮件中学习
+local-ai-picacho-learned-from-messages-you-moved = Picacho 已从你移到其他类别的 { $count } 封邮件中学习。
+local-ai-picacho-forgot-how-you-sorted = Picacho 已忘记从你移动的邮件中学到的内容。
+local-ai-translation = 翻译
+local-ai-ocr-text-in-pictures = 图片中的文字
+local-ai-ocr-read-text-in-pictures = 读取图片和扫描档中的文字
+local-ai-ocr-read-text-in-pictures-caption = 图片附件和扫描的 PDF 会由这部设备上的 Tesseract 读取，让搜索能找到其中的字词。不会下载任何内容，也不会有任何数据离开这部设备；已在这里的邮件会在背景读取。
+local-ai-ocr-looking = 正在寻找 Tesseract…
+local-ai-ocr-found = Tesseract { $version }，读取 { $languages }。
+local-ai-ocr-not-found = 尚未安装 Tesseract。请使用套件管理员（tesseract-ocr）、Homebrew（brew install tesseract）或其 Windows 安装程序安装，然后重新启动 Picacho，或在 { $variable } 中指定程序。

@@ -1,0 +1,268 @@
+# Picacho in Traditional Chinese: a community translation of locales/en/contacts.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+contacts-contacts = 聯絡人
+
+contacts-in-your-address-book-the-composer = { $count ->
+        [0] 尚未儲存任何地址。
+       *[other] 已儲存 { $count } 個地址。
+    }
+
+contacts-contacts-server-carddav = 聯絡人伺服器（CardDAV 或 LDAP）
+
+contacts-signed-in-as-read-read-again = { $how ->
+        [account] { $user }，透過你的 { $email } 帳號 · 上次讀取：{ $synced }
+        [anonymous] 未登入 · 上次讀取：{ $synced }
+        [kerberos] 使用 Kerberos · 上次讀取：{ $synced }
+       *[password] { $user } · 上次讀取：{ $synced }
+    }
+
+contacts-reading = 讀取中…
+
+contacts-read-now = 立即讀取
+
+contacts-disconnect = 中斷連線
+
+contacts-new-address-book = 新增通訊錄
+
+contacts-make-address-book = 建立通訊錄
+
+contacts-read-and-edit-your-address-books = Fastmail、iCloud、Nextcloud、Radicale 或其他 CardDAV 伺服器，或是 Active Directory、OpenLDAP 等 LDAP 目錄。
+
+contacts-server = 伺服器
+
+contacts-user-name = 使用者名稱
+
+contacts-password = 密碼
+
+contacts-connecting = 連線中…
+
+contacts-connect = 連線
+
+contacts-files = 檔案
+
+contacts-vcard-files = vCard、CSV 和 LDIF 檔案
+
+contacts-files-hint = 匯入功能可讀取 vCard、CSV（來自 Google、Outlook 或 Thunderbird）和 LDIF 檔案。
+
+contacts-import = 匯入…
+
+contacts-export = 匯出…
+
+contacts-export-csv = 匯出 CSV…
+
+contacts-export-ldif = 匯出 LDIF…
+
+contacts-remove-those-on-this-computer = 移除這部裝置上的聯絡人
+
+contacts-read-contacts = 已讀取 { $n } 位聯絡人
+
+contacts-import-2 = 匯入
+
+contacts-imported-contacts = 已匯入 { $n } 位聯絡人
+
+contacts-contacts-vcf = Contacts.vcf
+
+contacts-contacts-csv = Contacts.csv
+
+contacts-contacts-ldif = Contacts.ldif
+
+contacts-exported-contacts = 已匯出 { $n } 位聯絡人
+
+contacts-read-contacts-from = 已從 { $email } 讀取 { $n } 位聯絡人
+
+contacts-the-server-has-no-one-else = 伺服器上沒有符合的其他人。
+
+contacts-found-1-more-on-the-server = 在伺服器上又找到 1 位
+
+contacts-found-more-on-the-server = 在伺服器上又找到 { $n } 位
+
+contacts-write-the-new-name-in-the = 請先在欄位中輸入新名稱。
+
+contacts-renamed-the-address-book = 已將通訊錄重新命名為 { $name }
+
+contacts-deleted-the-address-book = 已刪除通訊錄
+
+contacts-made-the-address-book = 已建立通訊錄 { $name }
+
+contacts-saved = 已儲存 { $name }
+
+contacts-address-books = 通訊錄
+
+contacts-rename-or-delete-the-servers-address = 重新命名或刪除伺服器上的通訊錄。
+
+contacts-show = 顯示
+
+contacts-new-contacts-go-here = { $name }（新聯絡人會存放於此）
+
+contacts-rename = 重新命名
+
+contacts-delete = 刪除
+
+contacts-the-server-keeps-mb-of-yours = 已使用 { $used } MB，剩餘 { $left } MB。
+
+contacts-rename-uses-the-name-written-in = 重新命名會使用上方欄位中的名稱。
+
+contacts-new-contact = 新增聯絡人
+
+contacts-edit-contact = 編輯聯絡人
+
+contacts-new-contact-2 = 新增聯絡人
+
+contacts-edit-contact-2 = 編輯聯絡人
+
+contacts-name = 姓名
+
+contacts-email-addresses = 電子郵件地址
+
+contacts-phone-numbers = 電話號碼
+
+contacts-organization = 組織
+
+contacts-note = 備註
+
+contacts-postal-addresses = 郵寄地址
+
+contacts-birthday = 生日
+
+contacts-job-title = 職稱
+
+contacts-nicknames = 暱稱
+
+contacts-web-and-chat = 網站與聊天
+
+contacts-anniversary = 紀念日
+
+contacts-members-makes-it-a-group = 成員（會變成群組）
+
+contacts-saved-to-your-contacts-server = 已儲存至你的聯絡人伺服器。
+
+contacts-saved-on-this-computer = 已儲存在這部裝置上。
+
+contacts-save = 儲存
+
+contacts-cancel = 取消
+
+contacts-no-contacts-yet = 尚無聯絡人。
+
+contacts-no-one-matches = 沒有符合的人。
+
+contacts-search-the-server = 搜尋伺服器
+
+contacts-people = 人員
+
+contacts-showing-200-of-type-to-narrow = 顯示 { $total } 位中的 200 位。請輸入文字縮小範圍。
+
+contacts-never = 從未
+
+contacts-more-address-books = 更多通訊錄
+
+contacts-add-another-account = 在這些通訊錄旁加入另一個帳號的聯絡人：可以是郵件帳號的服務供應商（沿用目前的登入狀態），或是另一個聯絡人伺服器。
+
+contacts-add-address-books = 新增通訊錄
+
+contacts-address-book-removed = 已移除通訊錄
+
+contacts-remove = 移除
+
+contacts-source-caption = { $kind ->
+        [google] Google 聯絡人 · 上次讀取：{ $synced }
+        [proton] Proton 聯絡人 · 上次讀取：{ $synced }
+        [exchange] Exchange · 上次讀取：{ $synced }
+        [jmap] JMAP · 上次讀取：{ $synced }
+        [ldap] 目錄（LDAP）· 上次讀取：{ $synced }
+       *[carddav] CardDAV · 上次讀取：{ $synced }
+    }
+
+contacts-delete-address-book-title = 要刪除通訊錄嗎？
+
+contacts-delete-address-book-body = 「{ $name }」及其中的所有聯絡人都會從伺服器刪除。此動作無法復原。
+
+contacts-delete-contact-title = 要刪除聯絡人嗎？
+
+contacts-delete-contact-body = 「{ $name }」會從你的聯絡人中刪除。此動作無法復原。
+
+contacts-server-disconnected = 已中斷與聯絡人伺服器的連線
+
+contacts-imported-removed = 已移除匯入的聯絡人
+
+contacts-contact-deleted = 已刪除聯絡人
+
+contacts-contacts-settings = 聯絡人設定
+
+contacts-optional = 選填
+
+contacts-pronouns = 代名詞
+
+contacts-grammatical-gender = 語法性別
+
+contacts-gender-placeholder = 陰性、陽性、中性、通性…（選填）
+
+contacts-grammatical-gender-is-one-of = 語法性別可為：有生性（animate）、通性（common）、陰性（feminine）、無生性（inanimate）、陽性（masculine）或中性（neuter）。
+
+contacts-language = 語言
+
+contacts-language-placeholder = en、de-CH…（選填）
+
+contacts-contact-uris = 聯絡方式
+
+contacts-social-profiles = 社群檔案
+
+contacts-birthplace = 出生地
+
+contacts-place-of-death = 逝世地點
+
+contacts-date-of-death = 逝世日期
+
+contacts-address-book = 通訊錄
+
+contacts-all-address-books = 全部
+
+contacts-duplicates = 重複項目
+contacts-duplicates-title = 重複的聯絡人
+contacts-duplicates-hint = 在所有通訊錄中，依相同的電子郵件地址、電話號碼或全名，找出重複儲存的人。
+contacts-find-duplicates = 尋找重複項目
+contacts-no-duplicates = 沒有重複儲存的人。
+contacts-duplicates-found = { $n ->
+        [one] 有 1 人重複儲存，會合併到最先顯示的名片中。
+       *[other] 有 { $n } 人重複儲存，每人都會合併到最先顯示的名片中。
+    }
+contacts-duplicates-close = 完成
+contacts-merge = 合併
+contacts-merge-all = 全部合併
+contacts-merge-all-title = 要合併所有重複項目嗎？
+contacts-merge-all-body = { $n ->
+        [one] 1 人的名片會合併為一張，其餘名片會被刪除。
+       *[other] { $n } 人的名片會各自合併為一張，其餘名片會被刪除。
+    }
+contacts-merged = { $n ->
+        [one] 已合併到 { $name }
+       *[other] 已將 { $n } 張名片合併到 { $name }
+    }
+contacts-merged-all = { $n ->
+        [one] 已合併 1 人的名片
+       *[other] 已合併 { $n } 人的名片
+    }
+
+contacts-ldap-hint = 目錄格式：ldaps://ldap.example.com/dc=example,dc=com（或使用 StartTLS 的 ldap://），或使用 ldap:///dc=example,dc=com 在 DNS 中尋找其伺服器。可用 DN 或 user@domain 登入、使用 Kerberos 登入，或兩者都不用，以未登入方式讀取。
+
+contacts-ldap-kept-offline = 保留在這部裝置上的人員
+
+contacts-ldap-kept-offline-hint = 目錄中有地址的人員，供你輸入時提供建議。其他人請以搜尋尋找。
+
+contacts-ldap-search-only = 僅搜尋
+
+contacts-ldap-people = { $n }
+
+contacts-ldap-kerberos = 使用 Kerberos 登入
+
+contacts-ldap-kerberos-hint = 適用於目錄：使用這部裝置的 Kerberos 票證（kinit 或 Windows 網域登入），而非密碼。
+
+contacts-ldap-live = 輸入時即時查詢
+
+contacts-ldap-live-hint = 輸入收件人時，除了保留在這部裝置上的人員外，也向目錄查詢。
+
+contacts-ldap-live-on = 輸入時會向目錄查詢。
+
+contacts-ldap-live-off = 輸入時不再向目錄查詢。

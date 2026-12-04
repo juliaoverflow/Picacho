@@ -1,0 +1,95 @@
+# Picacho in Arabic: a community translation of locales/en/mobile.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+mobile-chrome-back = رجوع
+mobile-chrome-new-message = رسالة جديدة
+mobile-chrome-undo = تراجع
+mobile-chrome-dismiss = تجاهل
+mobile-compose-close = إغلاق
+mobile-compose-close-and-save = إغلاق والحفظ في المسودات
+mobile-compose-edit = تحرير
+mobile-compose-preview = معاينة
+mobile-list-read = مقروءة
+mobile-list-unread = غير مقروءة
+mobile-list-archive = أرشفة
+mobile-list-trash = المهملات
+mobile-list-delete = حذف
+mobile-list-none = لا شيء
+mobile-list-all = الكل
+mobile-list-done = تم
+mobile-list-select = تحديد
+mobile-list-select-messages = تحديد الرسائل
+mobile-list-selected = { $count ->
+       *[other] { $shown } محددة
+    }
+mobile-list-listing-mail = جارٍ سرد البريد…
+mobile-list-listing-mail-of = جارٍ سرد البريد · { $listed } من { $total }
+mobile-list-settings = الإعدادات
+mobile-list-starred = المميّزة بنجمة
+mobile-list-attachments = المرفقات
+mobile-list-sort = ترتيب
+mobile-list-pull-down-to-refresh = اسحب للأسفل للتحديث
+mobile-list-refreshing = جارٍ التحديث…
+mobile-list-search = بحث
+mobile-list-cancel = إلغاء
+mobile-list-mark-as-unread = تعليم كغير مقروءة
+mobile-list-mark-as-read = تعليم كمقروءة
+mobile-list-unstar = إزالة النجمة
+mobile-list-star = نجمة
+mobile-list-move-to-folder = نقل إلى مجلد
+mobile-list-move-to-trash = نقل إلى سلة المهملات
+mobile-list-more = المزيد
+mobile-mailboxes-settings = الإعدادات
+mobile-mailboxes-mailboxes = صناديق البريد
+mobile-mailboxes-calendar = التقويم
+mobile-mailboxes-contacts = جهات الاتصال
+mobile-mailboxes-add-account = إضافة حساب
+mobile-mailboxes-subscriptions = الاشتراكات
+mobile-mailboxes-waiting-for = بانتظار الرد
+mobile-mailboxes-summary = الملخص
+mobile-mailboxes-account-actions = إجراءات الحساب
+mobile-mailboxes-actions = الإجراءات
+mobile-mailboxes-checking-for-mail = جارٍ التحقق من البريد…
+mobile-mailboxes-downloading-of = جارٍ تنزيل { $done } من { $total }
+mobile-mailboxes-offline = غير متصل
+mobile-mailboxes-unread = { $count ->
+       *[other] { $shown } غير مقروءة
+    }
+mobile-mailboxes-up-to-date = محدّث
+mobile-mailboxes-hide-folders = إخفاء المجلدات
+mobile-mailboxes-show-folders = إظهار المجلدات
+mobile-mod-no-message-selected = لم تُحدَّد أي رسالة
+mobile-reader-previous-message = الرسالة السابقة
+mobile-reader-next-message = الرسالة التالية
+mobile-reader-reply = رد
+mobile-reader-reply-all = رد على الجميع
+mobile-reader-reply-list = رد على القائمة
+mobile-reader-forward = إعادة توجيه
+mobile-reader-archive = أرشفة
+mobile-reader-move-to-trash = نقل إلى سلة المهملات
+mobile-reader-move-to-folder = نقل إلى مجلد
+mobile-reader-snooze = غفوة
+mobile-reader-remind-me-if-no-reply = ذكّرني إن لم يأتِ رد
+mobile-reader-more = المزيد
+mobile-reader-message-details = تفاصيل الرسالة
+mobile-reorder-done = تم
+mobile-reorder-edit = تحرير
+mobile-reorder-accounts = الحسابات
+mobile-reorder-drag-to-change-the-order-all = اسحب ≡ لتغيير الترتيب. تبقى «كل الحسابات» أولًا.
+mobile-settings-mailbox = صندوق البريد
+mobile-settings-needs-attention = يحتاج إلى انتباه
+mobile-settings-something-didnt-work = حدث خلل ما
+mobile-settings-settings = الإعدادات
+mobile-settings-subscriptions = الاشتراكات
+mobile-settings-summary = الملخص
+mobile-settings-source-code = الشيفرة المصدرية
+mobile-settings-website = الموقع الإلكتروني
+mobile-sheets-cancel = إلغاء
+mobile-sheets-be-careful-with-this-link = احذر من هذا الرابط
+mobile-sheets-links-in-email-are-the-most = الروابط في البريد الإلكتروني أكثر الطرق شيوعًا لسرقة كلمات المرور والأموال. يأخذك هذا الرابط إلى:
+mobile-sheets-open-it-only-if-you-expected = افتحه فقط إذا كنت تتوقع هذه الرسالة وتعرف الموقع. لا تسجّل الدخول أو تدفع أبدًا في صفحة أوصلك إليها رابط: اذهب إلى الموقع بنفسك.
+mobile-sheets-go-back = رجوع
+mobile-sheets-open-anyway = فتح على أي حال
+mobile-sheets-always-trust = الوثوق دائمًا بـ { $site }
+mobile-sheets-copy-link = نسخ الرابط

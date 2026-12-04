@@ -369,10 +369,15 @@ Beyond reading, writing and organizing mail, Picacho has:
   download's Gmail (its labels as mailboxes), contacts, calendars and
   tasks, Thunderbird's, Evolution's, KMail's and Gmail's filters (as
   rules) and Thunderbird's OpenPGP keys.
-- **English and Spanish** (Settings → General → Language). Picacho follows
-  the system's language, or the one chosen there; mail it writes (reply
-  headers, invitations, read receipts) can be in another (Outgoing mail).
-  Translations are Fluent files in `locales/`; see `src/i18n` to add one.
+- **English, Spanish, German, Japanese, Simplified and Traditional Chinese, Arabic, Hebrew and Russian, with more on the way**
+  (Settings → General → Language). Picacho follows the system's language,
+  or the one chosen there; mail it writes (reply headers, invitations,
+  read receipts) can be in another (Outgoing mail). French, Brazilian
+  Portuguese and Simplified Chinese are
+  community translations under way, offered with how much is translated
+  (English fills in the rest); Arabic and Hebrew lay the interface out
+  right to left. Translations are Fluent files in `locales/`, translated on
+  Weblate: see [Translating Picacho](docs/TRANSLATING.md).
 - **Screen readers, the keyboard, and reduced motion.** Buttons, links,
   switches, segmented choices, menus, settings pages, folders, messages,
   contacts and events tell assistive technology what they are, what they're
@@ -408,6 +413,7 @@ The setup lists the supported services. Each one signs in the simplest way it al
 - [Architecture](docs/ARCHITECTURE.md): module boundaries and extension points
 - [Synchronization](docs/SYNCHRONIZATION.md) and [display](docs/DISPLAY.md): behavior contracts and checks
 - [Verification](docs/VERIFICATION.md): checks that have been run
+- [Translating Picacho](docs/TRANSLATING.md): languages, Weblate and the translation checks
 
 ## Releasing
 

@@ -1,0 +1,13 @@
+# Picacho בעברית: תרגום של locales/en/links.ftl
+
+links-not-secure-the-page-isnt-encrypted = לא מאובטח: הדף אינו מוצפן (http).
+links-it-goes-to-a-bare-ip = הקישור מוביל לכתובת IP חשופה, לא לאתר בעל שם.
+links-its-address-uses-look-alike-letters = הכתובת משתמשת באותיות דומות מאלפביתים אחרים.
+links-its-address-is-unusually-long-the = הכתובת ארוכה באופן חריג; האתר האמיתי נמצא בסופה.
+links-its-address-hides-the-real-site = הכתובת מסתירה את האתר האמיתי אחרי סימן @.
+links-that-message-isnt-in-your-mailbox = ההודעה הזו אינה בתיבת הדואר שלכם.
+links-picacho-only-opens-web-and-email = Picacho פותח רק קישורי אינטרנט ודואר אלקטרוני.
+links-no-app-on-this-phone-can = אין בטלפון הזה אפליקציה שיכולה לפתוח את הקישור.
+links-links-to-open-without-asking = קישורים אל { $site } נפתחים ללא שאלה
+links-link-copied = הקישור הועתק
+links-its-text-shows-but-it-goes-to = הטקסט שלו מציג { $shown }, אבל הוא מוביל אל { $site }.

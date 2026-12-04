@@ -1,0 +1,37 @@
+# Picacho בעברית: תרגום של locales/en/profiles.ftl
+
+profiles-window-title = פרופילי Picacho
+profiles-choose = בחירת פרופיל
+profiles-explained = כל פרופיל שומר את החשבונות, ההגדרות והדואר שלו. בחרו את הפרופיל לפתיחה, או צרו חדש.
+profiles-new-name-placeholder = שם הפרופיל
+profiles-create = פרופיל חדש
+profiles-rename = שינוי שם
+profiles-unlist = הסרה מהרשימה
+profiles-confirm-unlist = הסרה מהרשימה
+profiles-delete = מחיקה…
+profiles-confirm-delete = מחיקת הפרופיל והדואר שלו
+profiles-delete-warning = מחיקת פרופיל מסירה את התיקייה שלו: החשבונות, ההגדרות והדואר ששמורים עבורו במחשב הזה. הדואר שבשרתים שלכם נשאר.
+profiles-start-by-default = התחלה עם הפרופיל הזה
+profiles-starts-by-default = מופעל כברירת מחדל
+profiles-ask-at-start = שאילה איזה פרופיל לפתוח בעת הפעלת Picacho
+profiles-quit = יציאה
+profiles-start = הפעלת Picacho
+profiles-start-with = פתיחת { $name }
+profiles-last-opened = נפתח לאחרונה { $when }
+profiles-never-opened = מעולם לא נפתח
+manage-profiles-default-name = ברירת מחדל
+manage-profiles-too-many = יש יותר מדי פרופילים. הסירו אחד קודם.
+manage-profiles-no-folder-for-profiles = ל-Picacho אין תיקייה לשמירת פרופילים במחשב הזה.
+manage-profiles-folder-exists = { $path } כבר קיימת.
+manage-profiles-couldnt-make-folder = לא ניתן ליצור את התיקייה { $path }.
+manage-profiles-not-a-folder = { $path } אינה תיקייה.
+manage-profiles-folder-already-listed = התיקייה הזו כבר הפרופיל “{ $name }”.
+manage-profiles-no-such-profile = הפרופיל הזה כבר לא קיים.
+manage-profiles-default-stays = אפשר לשנות את שם פרופיל ברירת המחדל, אבל לא להסיר אותו.
+manage-profiles-is-open = “{ $name }” פתוח. צאו קודם מ-Picacho באותו פרופיל.
+manage-profiles-not-picachos = ב-{ $path } יש קבצים שאינם של Picacho, ולכן היא לא נמחקה. הסירו את הפרופיל מהרשימה, ואז מחקו את התיקייה בעצמכם.
+manage-profiles-couldnt-delete = לא ניתן למחוק את { $path }.
+manage-profiles-name-taken = כבר יש פרופיל בשם “{ $name }”.
+manage-profiles-name-needed = תנו שם לפרופיל.
+manage-profiles-name-too-long = שם פרופיל יכול להכיל לכל היותר { $max } תווים.
+manage-profiles-name-control = שם פרופיל חייב להיות בשורה אחת.

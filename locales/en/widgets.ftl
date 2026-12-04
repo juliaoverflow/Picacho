@@ -24,6 +24,7 @@ widgets-title-unread = { $title } · Unread
 
 # Button
 widgets-refresh = Refresh
+widgets-join = Join
 
 # Button: write a new message
 widgets-compose = Compose

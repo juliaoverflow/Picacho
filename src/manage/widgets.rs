@@ -247,6 +247,14 @@ pub struct WidgetEvent {
     pub all_day: bool,
     pub calendar_name: String,
     pub calendar_color: String,
+    /// Its video meeting's link (`Event::meeting`), for a Join button;
+    /// empty where it has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub join_url: String,
+    /// The meeting's service ("Zoom", "Google Meet"…), not translated;
+    /// empty for none or one Picacho doesn't know.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub join_service: String,
 }
 
 /// A recently updated package shown in the Packages widget.
@@ -304,6 +312,11 @@ pub enum WidgetAction {
     Receipts { account: Option<String> },
     /// Open or focus the built-in desktop widget window (macOS, Linux, Windows).
     Panel,
+    /// Join an event's video meeting (the Calendar widget's Join): the
+    /// event by UID, and the start of the occurrence shown. The link is
+    /// looked up in the calendar, not carried, so a link from elsewhere
+    /// opens nothing but a meeting of the person's own.
+    Join { uid: String, start: Option<i64> },
 }
 
 impl WidgetAction {
@@ -318,6 +331,7 @@ impl WidgetAction {
             Self::Packages { .. } => url::Url::parse("picacho://widget/packages").unwrap(),
             Self::Receipts { .. } => url::Url::parse("picacho://widget/receipts").unwrap(),
             Self::Panel => url::Url::parse("picacho://widget/panel").unwrap(),
+            Self::Join { .. } => url::Url::parse("picacho://widget/join").unwrap(),
         };
         match self {
             Self::Inbox { account: Some(acc) }
@@ -332,6 +346,13 @@ impl WidgetAction {
                 url.query_pairs_mut()
                     .append_pair("account", account)
                     .append_pair("id", id);
+            }
+            Self::Join { uid, start } => {
+                url.query_pairs_mut().append_pair("uid", uid);
+                if let Some(start) = start {
+                    url.query_pairs_mut()
+                        .append_pair("start", &start.to_string());
+                }
             }
             _ => {}
         }
@@ -384,6 +405,13 @@ impl WidgetAction {
                 account: param("account"),
             }),
             "panel" => Some(Self::Panel),
+            "join" => Some(Self::Join {
+                uid: param("uid")?,
+                start: match param("start") {
+                    Some(s) => Some(s.parse().ok()?),
+                    None => None,
+                },
+            }),
             _ => None,
         }
     }
@@ -687,6 +715,9 @@ fn labels(snap: &Snapshot) -> BTreeMap<String, String> {
             t!("widgets-hide-when-nothing-is-unread").to_owned(),
         ),
         ("refresh", t!("widgets-refresh").to_owned()),
+        ("join", t!("widgets-join").to_owned()),
+        ("join-meeting", t!("sync-ical-join-meeting").to_owned()),
+        ("join-service", t!("sync-ical-join-service", service = "%1")),
         ("compose", t!("widgets-compose").to_owned()),
         ("unknown-sender", t!("widgets-unknown-sender").to_owned()),
         ("no-subject", t!("manage-widgets-no-subject").to_owned()),
@@ -817,6 +848,9 @@ pub fn redact(snap: &mut Snapshot) {
         e.location.clear();
         // A calendar's name can say as much as its events ("Oncology").
         e.calendar_name.clear();
+        // A meeting's link can let anyone in, and names who holds it.
+        e.join_url.clear();
+        e.join_service.clear();
     }
     for p in &mut snap.packages {
         p.title = t!("manage-widgets-package").to_owned();
@@ -1233,6 +1267,7 @@ pub fn calendar_agenda(
                 }
             }
             let title = collapse_whitespace(&occ.summary);
+            let meeting = occ.meeting();
             out.push(WidgetEvent {
                 uid: occ.uid,
                 title: if title.is_empty() {
@@ -1246,6 +1281,12 @@ pub fn calendar_agenda(
                 all_day: occ.all_day,
                 calendar_name: cal_name.to_owned(),
                 calendar_color: cal_color.to_owned(),
+                join_service: meeting
+                    .as_ref()
+                    .and_then(|m| m.service)
+                    .map(|s| s.name().to_owned())
+                    .unwrap_or_default(),
+                join_url: meeting.map(|m| m.url).unwrap_or_default(),
             });
         }
     }
@@ -1616,11 +1657,15 @@ mod redact_tests {
             all_day: false,
             calendar_name: "Home".into(),
             calendar_color: String::new(),
+            join_url: "https://zoom.us/j/555?pwd=secret".into(),
+            join_service: "Zoom".into(),
         });
         redact(&mut snap);
         let json = serde_json::to_string(&snap).unwrap();
         // Nor the account's name: it says whose mail it is.
-        for secret in ["Ana", "Salary", "salary", "Doctor", "Clinic", "Work"] {
+        for secret in [
+            "Ana", "Salary", "salary", "Doctor", "Clinic", "Work", "zoom", "Zoom",
+        ] {
             assert!(!json.contains(secret), "{secret} in {json}");
         }
         assert_eq!(snap.total_unread, 3);
@@ -1673,6 +1718,14 @@ mod tests {
                 account: Some("acc-2".into()),
             },
             WidgetAction::Panel,
+            WidgetAction::Join {
+                uid: "ev&1@example.com".into(),
+                start: Some(1_796_000_000),
+            },
+            WidgetAction::Join {
+                uid: "ev2".into(),
+                start: None,
+            },
         ];
         for action in cases {
             let uri = action.to_uri();
@@ -1691,6 +1744,11 @@ mod tests {
             None
         );
         assert_eq!(WidgetAction::parse("picacho://widget/inbox\n"), None);
+        assert_eq!(WidgetAction::parse("picacho://widget/join"), None);
+        assert_eq!(
+            WidgetAction::parse("picacho://widget/join?uid=a&start=soon"),
+            None
+        );
     }
 
     #[test]
@@ -1967,6 +2025,7 @@ mod tests {
                 uid: "repeat-1".into(),
                 summary: "Design review".into(),
                 location: "Room 4B".into(),
+                description: "Dial in: https://meet.google.com/abc-defg-hij".into(),
                 start: now + 3600,
                 end: now + 7200,
                 recurrence: "FREQ=DAILY;COUNT=3".into(),
@@ -2002,6 +2061,12 @@ mod tests {
         assert_eq!(snap.events[0].location, "Room 4B");
         assert_eq!(snap.events[0].calendar_name, "Work");
         assert_eq!(snap.events[0].calendar_color, "#18B965");
+        // Its video meeting, found in the notes, for a Join button.
+        assert_eq!(
+            snap.events[0].join_url,
+            "https://meet.google.com/abc-defg-hij"
+        );
+        assert_eq!(snap.events[0].join_service, "Google Meet");
         assert_eq!(snap.events[0].start, now + 3600);
         assert_eq!(snap.events[1].start, now + 3600 + 86_400);
 
@@ -2078,6 +2143,8 @@ mod tests {
                 all_day: false,
                 calendar_name: "Work".into(),
                 calendar_color: "#246846".into(),
+                join_url: String::new(),
+                join_service: String::new(),
             }],
             packages: Vec::new(),
             receipts: Vec::new(),

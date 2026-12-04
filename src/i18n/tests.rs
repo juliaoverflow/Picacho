@@ -323,10 +323,17 @@ fn every_translation_has_every_english_message_with_englishs_variant_words() {
             .keys()
             .filter(|id| !translated.contains_key(*id))
             .collect();
-        assert!(missing.is_empty(), "locales/{code} lacks {missing:#?}");
+        // A community translation under way may lack messages (English
+        // shows instead); a complete one has every one.
+        assert!(
+            missing.is_empty() || !is_complete(code),
+            "locales/{code} lacks {missing:#?}"
+        );
         let translated_selects = selects(code);
         for (id, source) in &english_selects {
-            let ours = &translated_selects[id];
+            let Some(ours) = translated_selects.get(id) else {
+                continue;
+            };
             // Words that aren't plural forms ([accepted], [week]) are what
             // Picacho passes: each must still have its variant.
             for (on, words) in source {
@@ -367,9 +374,10 @@ fn every_message_formats_without_errors_in_every_language() {
     for &(code, _) in catalog::LANGUAGES {
         let bundle = bundle(code);
         for (id, vars) in &english {
-            let message = bundle
-                .get_message(id)
-                .unwrap_or_else(|| panic!("{code}: no {id}"));
+            let Some(message) = bundle.get_message(id) else {
+                assert!(!is_complete(code), "{code}: no {id}");
+                continue;
+            };
             let pattern = message.value().unwrap();
             // Each variable as a number (singular and plural forms) and as
             // text (the default variants of word keys).
@@ -452,7 +460,100 @@ fn spanish_reads_in_spanish() {
     // A word the window keeps, shown again in the language shown now.
     assert_eq!(reword(settings), Some("Settings"));
     // Each language's name, in its own words.
-    assert_eq!(languages(), &[("en", "English"), ("es", "Español")]);
+    assert_eq!(&languages()[..2], &[("en", "English"), ("es", "Español")]);
+    assert!(languages().contains(&("zh-Hant", "繁體中文")));
+}
+
+#[test]
+fn simplified_chinese_reads_in_chinese() {
+    let (open, unread, settings) = in_language("zh-Hans", || {
+        (
+            t!("tray-open-picacho"),
+            t!("tray-unread", count = 2),
+            t!("settings-settings"),
+        )
+    });
+    assert_eq!(open, "打开 Picacho");
+    assert_eq!(unread, "2 封未读邮件");
+    assert_eq!(settings, "设置");
+    // Each language's own plural forms.
+    let arabic = |count: u32| in_language("ar", || t!("tray-unread", count = count));
+    assert_eq!(arabic(2), "رسالتان غير مقروءتين");
+    assert_eq!(arabic(5), "5 رسائل غير مقروءة");
+    assert_eq!(arabic(11), "11 رسالة غير مقروءة");
+    let hebrew = |count: u32| in_language("he", || t!("tray-unread", count = count));
+    assert_eq!(hebrew(1), "הודעה אחת שלא נקראה");
+    assert_eq!(hebrew(2), "שתי הודעות שלא נקראו");
+    assert_eq!(
+        in_language("ja", || sentences("一。", "二。")),
+        "一。二。",
+        "no space between Japanese sentences"
+    );
+}
+
+#[test]
+fn russian_reads_in_russian_with_its_plural_forms() {
+    let unread = |count: u32| in_language("ru", || t!("tray-unread", count = count));
+    assert_eq!(unread(1), "1 непрочитанное сообщение");
+    assert_eq!(unread(2), "2 непрочитанных сообщения");
+    assert_eq!(unread(5), "5 непрочитанных сообщений");
+    assert_eq!(unread(21), "21 непрочитанное сообщение");
+    assert_eq!(in_language("ru", || t!("settings-settings")), "Настройки");
+    assert_eq!(in_language("ru", || decimal(1.5, 1)), "1,5");
+    assert_eq!(
+        in_language("ru", || {
+            use chrono::{TimeZone, Utc};
+            dates::format(
+                &Utc.with_ymd_and_hms(2026, 11, 24, 15, 5, 0).unwrap(),
+                t!("dates-long-date"),
+            )
+        }),
+        "вторник, 24 ноября 2026 г."
+    );
+    assert_eq!(translated_percent("ru"), 100);
+    for wanted in ["ru", "ru-RU", "ru_UA.UTF-8"] {
+        assert_eq!(
+            super::negotiate([wanted], catalog::COMPLETE),
+            Some("ru"),
+            "{wanted}"
+        );
+    }
+}
+
+#[test]
+fn german_reads_in_german() {
+    let (settings, one, many, date) = in_language("de", || {
+        (
+            t!("settings-settings"),
+            t!("tray-unread", count = 1),
+            t!("tray-unread", count = 3),
+            t!("dates-month-day"),
+        )
+    });
+    assert_eq!(settings, "Einstellungen");
+    assert_eq!(one, "1 ungelesene Nachricht");
+    assert_eq!(many, "3 ungelesene Nachrichten");
+    assert_eq!(date, "%-d. %b");
+    assert_eq!(in_language("de", || decimal(1.5, 1)), "1,5");
+    assert_eq!(translated_percent("de"), 100);
+}
+
+#[test]
+fn japanese_reads_in_japanese() {
+    let (settings, unread, date, joined) = in_language("ja", || {
+        (
+            t!("settings-settings"),
+            t!("tray-unread", count = 3),
+            t!("dates-month-day"),
+            sentences("一。", "二。"),
+        )
+    });
+    assert_eq!(settings, "設定");
+    assert_eq!(unread, "未読メッセージ 3 件");
+    assert_eq!(date, "%-m月%-d日");
+    assert_eq!(joined, "一。二。");
+    assert_eq!(in_language("ja", || decimal(1.5, 1)), "1.5");
+    assert_eq!(translated_percent("ja"), 100);
 }
 
 #[test]
@@ -477,9 +578,11 @@ fn messages_read_in_english_with_their_variables() {
     assert_eq!(t!("app-name"), "Picacho");
     // Kept once: the same text each time.
     assert!(std::ptr::eq(t!("app-name"), t!("app-name")));
-    assert_eq!(negotiate(["en-US"]), Some("en"));
-    assert_eq!(negotiate(["en_GB.UTF-8"]), Some("en"));
-    assert_eq!(negotiate(["tlh"]), None);
+    let all = codes();
+    let negotiate = |wanted: &[&str]| super::negotiate(wanted.iter(), catalog::COMPLETE);
+    assert_eq!(negotiate(&["en-US"]), Some("en"));
+    assert_eq!(negotiate(&["en_GB.UTF-8"]), Some("en"));
+    assert_eq!(negotiate(&["tlh"]), None);
     // Spanish wherever it's spoken, from BCP 47 tags or POSIX locales.
     for wanted in [
         "es",
@@ -489,14 +592,50 @@ fn messages_read_in_english_with_their_variables() {
         "es_ES@euro",
         " es-AR ",
     ] {
-        assert_eq!(negotiate([wanted]), Some("es"), "{wanted}");
+        assert_eq!(negotiate(&[wanted]), Some("es"), "{wanted}");
     }
-    // The first Picacho has, in the reader's order.
-    assert_eq!(negotiate(["fr-FR", "es-ES", "en-US"]), Some("es"));
-    assert_eq!(negotiate(["en-GB", "es"]), Some("en"));
+    // German wherever it's spoken.
+    for wanted in ["de", "de-AT", "de_CH.UTF-8", "de-DE"] {
+        assert_eq!(negotiate(&[wanted]), Some("de"), "{wanted}");
+    }
+    // French wherever it's spoken.
+    for wanted in ["fr", "fr-FR", "fr_CA.UTF-8", "fr-CH"] {
+        assert_eq!(negotiate(&[wanted]), Some("fr"), "{wanted}");
+    }
+    // Japanese.
+    for wanted in ["ja", "ja-JP", "ja_JP.UTF-8"] {
+        assert_eq!(negotiate(&[wanted]), Some("ja"), "{wanted}");
+    }
+    // The first Picacho has throughout, in the reader's order.
+    assert_eq!(negotiate(&["zh-CN", "es-ES", "en-US"]), Some("zh-Hans"));
+    assert_eq!(negotiate(&["zh-TW", "es-ES"]), Some("zh-Hant"));
+    assert_eq!(negotiate(&["en-GB", "es"]), Some("en"));
     // Nothing usable.
-    assert_eq!(negotiate(["", "C", "POSIX"]), None);
-    assert_eq!(negotiate([format!("es-{}", "x".repeat(100))]), None);
+    assert_eq!(negotiate(&["", "C", "POSIX"]), None);
+    let long = format!("es-{}", "x".repeat(100));
+    assert_eq!(negotiate(&[long.as_str()]), None);
+    // Among every language, as Settings chooses: by region and script.
+    for (wanted, code) in [
+        ("fr-CA", "fr"),
+        ("de_AT.UTF-8", "de"),
+        ("pt-BR", "pt-BR"),
+        ("pt", "pt-BR"),
+        ("pt-PT", "pt-BR"),
+        ("ja-JP", "ja"),
+        ("zh-Hans", "zh-Hans"),
+        ("zh-CN", "zh-Hans"),
+        ("zh-SG", "zh-Hans"),
+        ("zh-Hant", "zh-Hant"),
+        ("zh-TW", "zh-Hant"),
+        ("zh-HK", "zh-Hant"),
+        ("ar-EG", "ar"),
+        ("he-IL", "he"),
+        ("iw", "he"),
+        ("ru-RU", "ru"),
+        ("ru_UA.UTF-8", "ru"),
+    ] {
+        assert_eq!(super::negotiate([wanted], &all), Some(code), "{wanted}");
+    }
     // Plurals and variables, without isolation marks around them.
     let bundle = {
         let mut b = FluentBundle::new_concurrent(vec!["en".parse().unwrap()]);
@@ -581,12 +720,92 @@ fn windows_culture(code: &str) -> &'static str {
     match code {
         "en" => "en-US",
         "es" => "es-ES",
+        "fr" => "fr-FR",
+        "de" => "de-DE",
+        "pt-BR" => "pt-BR",
+        "ja" => "ja-JP",
+        "zh-Hans" => "zh-CN",
+        "zh-Hant" => "zh-TW",
+        "ar" => "ar-SA",
+        "he" => "he-IL",
+        "ru" => "ru-RU",
         other => panic!("give {other} a Windows culture (picacho.<culture>.wxl)"),
     }
 }
 
+/// Android's resource folder qualifier for a language: `values-es`,
+/// `values-pt-rBR`, `values-b+zh+Hans`.
+fn android_qualifier(code: &str) -> String {
+    match code.split_once('-') {
+        None => code.to_owned(),
+        Some((language, region)) if region.len() == 2 => format!("{language}-r{region}"),
+        Some(_) => format!("b+{}", code.replace('-', "+")),
+    }
+}
+
 #[test]
-fn every_language_has_the_platforms_own_words() {
+fn android_and_windows_name_each_language_as_they_do() {
+    assert_eq!(android_qualifier("es"), "es");
+    assert_eq!(android_qualifier("pt-BR"), "pt-rBR");
+    assert_eq!(android_qualifier("zh-Hant"), "b+zh+Hant");
+    for &(code, _) in catalog::LANGUAGES {
+        windows_culture(code);
+    }
+}
+
+#[test]
+fn every_locales_folder_is_a_language_picacho_has() {
+    let ours: BTreeSet<String> = codes().into_iter().map(str::to_owned).collect();
+    let on_disk: BTreeSet<String> = std::fs::read_dir(root().join("locales"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        on_disk, ours,
+        "catalog::LANGUAGES lists every folder in locales/"
+    );
+    for code in catalog::COMPLETE {
+        assert!(ours.contains(*code), "COMPLETE names {code}");
+    }
+    assert_eq!(catalog::LANGUAGES[0].0, catalog::SOURCE);
+    for (&(code, _), &(named, _)) in catalog::LANGUAGES.iter().zip(&catalog::NAMES) {
+        assert_eq!(code, named, "NAMES is in LANGUAGES' order");
+    }
+}
+
+#[test]
+fn community_translations_say_how_much_is_done() {
+    assert_eq!(percent_of(0, 0), 100);
+    assert_eq!(percent_of(10, 10), 100);
+    assert_eq!(percent_of(999, 1000), 99);
+    assert_eq!(percent_of(1, 1000), 0);
+    assert_eq!(percent_of(1, 3), 33);
+    for code in catalog::COMPLETE {
+        assert_eq!(translated_percent(code), 100, "{code}");
+    }
+    // Each community translation has started, and isn't complete yet (a
+    // finished one moves to COMPLETE).
+    for &(code, _) in catalog::LANGUAGES {
+        if is_complete(code) {
+            continue;
+        }
+        let percent = translated_percent(code);
+        assert!(
+            percent < 100,
+            "{code} is translated throughout: add it to COMPLETE"
+        );
+        assert!(
+            in_language(code, || t!("tray-open-picacho")) != t!("tray-open-picacho"),
+            "{code} has a few messages at least"
+        );
+    }
+    assert_eq!(translated_percent("tlh"), 0);
+}
+
+#[test]
+fn every_complete_language_has_the_platforms_own_words() {
     let read = |path: &str| {
         std::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
     };
@@ -607,7 +826,7 @@ fn every_language_has_the_platforms_own_words() {
         "packaging/ios/ShareExtension/Localizable.xcstrings",
         "packaging/ios/NotificationService/Localizable.xcstrings",
     ];
-    for (code, _) in catalog::LANGUAGES {
+    for code in catalog::COMPLETE {
         let culture = windows_culture(code);
         // The app stores' listing.
         let listing = read(&format!("locales/{code}/store/listing.ftl"));
@@ -668,7 +887,8 @@ fn every_language_has_the_platforms_own_words() {
         );
         // Android's notifications and widgets.
         let android = read(&format!(
-            "android/app/src/main/res/values-{code}/strings.xml"
+            "android/app/src/main/res/values-{}/strings.xml",
+            android_qualifier(code)
         ));
         assert_eq!(
             names(&android, "name=\""),
@@ -698,7 +918,7 @@ fn outgoing_mail_follows_its_own_choice() {
     set_outgoing(Some("tlh"));
     assert_eq!(in_outgoing(language), current().language);
     set_outgoing(None);
-    assert_eq!(in_every_language(language), ["en", "es"]);
+    assert_eq!(in_every_language(language), codes());
 }
 
 #[test]
@@ -737,9 +957,13 @@ fn right_to_left_languages_are_told_by_language_and_script() {
     ] {
         assert_eq!(language_direction(ltr), Direction::LeftToRight, "{ltr}");
     }
-    // Picacho's own languages read left to right.
+    // Picacho's own languages: Arabic and Hebrew right to left.
     for &(code, _) in catalog::LANGUAGES {
-        assert_eq!(language_direction(code), Direction::LeftToRight, "{code}");
+        let expected = match code {
+            "ar" | "he" => Direction::RightToLeft,
+            _ => Direction::LeftToRight,
+        };
+        assert_eq!(language_direction(code), expected, "{code}");
     }
 }
 

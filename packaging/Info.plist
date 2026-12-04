@@ -7,7 +7,7 @@
        per-app language setting. A test (src/i18n/tests.rs) keeps this list
        the same as Picacho's; packaging/macos/<language>.lproj has the
        words below in each. -->
-  <key>CFBundleLocalizations</key><array><string>en</string><string>es</string></array>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>es</string><string>fr</string><string>de</string><string>pt-BR</string><string>ja</string><string>zh-Hans</string><string>zh-Hant</string><string>ar</string><string>he</string><string>ru</string></array>
   <key>CFBundleDisplayName</key><string>Picacho</string>
   <key>CFBundleIdentifier</key><string>tech.pinal.picacho</string>
   <key>CFBundleExecutable</key><string>picacho</string>

@@ -776,6 +776,15 @@ impl MailApp {
                                 )
                             }),
                     )
+                    // Its video meeting, joined without opening the Calendar.
+                    .when(!e.join_url.is_empty(), |d| {
+                        d.child(self.join_chip(
+                            format!("overview-event-join-{i}"),
+                            e.join_url.clone(),
+                            crate::sync::ical::meeting::join_label(&e.join_service),
+                            cx,
+                        ))
+                    })
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.handle(
                             Action::Calendar(calendar_views::CalAction::Open(

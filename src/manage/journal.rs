@@ -16,9 +16,20 @@
 //! change made here is kept beside it as a note of its own. Reading a
 //! notebook downloads only what changed since it was last read where the
 //! server can say (a sync token or ctag).
+//!
+//! Notebooks on this computer are shared, encrypted, with the person's
+//! other computers through the account chosen for settings sync, where
+//! the Notebooks group is chosen (`share`): the way to have them on each
+//! computer for accounts whose calendars keep no journals (Google,
+//! iCloud, Microsoft, Exchange, JMAP).
 use super::*;
 use crate::manage::store::{JournalRow, JournalState};
 use crate::sync::caldav::{self, Journal};
+
+#[path = "journal_share.rs"]
+mod share;
+pub use share::SharedNote;
+pub(crate) use share::check_shared_notebooks;
 
 /// Notebooks kept on this computer are of this source.
 pub const LOCAL_SOURCE: &str = "local";
@@ -66,6 +77,15 @@ pub struct Notebook {
     /// It was read whole once: later reads ask only for what changed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read: bool,
+    /// When it was made or renamed here (milliseconds since the epoch; 0:
+    /// before that was kept), for one on this computer: the newer name
+    /// wins where it's shared with other computers (`share`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub changed: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 impl Notebook {
@@ -492,12 +512,17 @@ impl Backend {
         let Some(row) = self.store.journal_note(notebook, uid) else {
             return Ok(());
         };
-        let on_server = note_of(&row).is_some_and(|n| !n.href.is_empty());
+        let note = note_of(&row);
+        let on_server = note.as_ref().is_some_and(|n| !n.href.is_empty());
         if on_server {
             self.store
                 .save_journal_note(notebook, uid, now(), JournalState::Deleted, &row.data)
         } else {
-            self.store.remove_journal_note(notebook, uid)
+            self.store.remove_journal_note(notebook, uid)?;
+            if let Some(note) = note {
+                share::note_removed(&self.store, notebook, &note)?;
+            }
+            Ok(())
         }
     }
     /// Deletes note `uid` of `notebook`.
@@ -516,6 +541,7 @@ impl Backend {
                 name,
                 source: LOCAL_SOURCE.to_owned(),
                 writable: true,
+                changed: share::now_ms(),
                 ..Default::default()
             }
         } else {
@@ -534,6 +560,7 @@ impl Backend {
                 color: cal.color.clone(),
                 calendar: Some(cal),
                 read: false,
+                changed: 0,
             }
         };
         self.save_notebook(&nb)?;
@@ -556,6 +583,8 @@ impl Backend {
             if let Some(cal) = nb.calendar.as_mut() {
                 cal.name = name.clone();
             }
+        } else {
+            nb.changed = share::now_ms().max(nb.changed + 1);
         }
         nb.name = name;
         self.save_notebook(&nb)
@@ -576,6 +605,9 @@ impl Backend {
             })?;
         }
         let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+        if nb.local() {
+            share::notebook_removed(&self.store, &nb)?;
+        }
         self.store.remove_journal_notebook(&nb.id)?;
         if self.store.preference(DEFAULT_NOTEBOOK).as_deref() == Some(id) {
             self.store.remove_preference(DEFAULT_NOTEBOOK)?;

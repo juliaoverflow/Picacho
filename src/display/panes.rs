@@ -93,6 +93,7 @@ impl MailApp {
                 .flex()
                 .flex_col()
                 .child(content)
+                .child(self.outbox_status(collapsed, cx))
                 .child(self.download_status(collapsed, cx))
         };
         let tree = || {

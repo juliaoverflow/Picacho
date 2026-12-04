@@ -135,7 +135,7 @@ targets:
         # The languages Picacho has (locales/), so iOS offers them in its
         # per-app language setting. A test (src/i18n/tests.rs) keeps this
         # list the same as Picacho's.
-        CFBundleLocalizations: [en, es]
+        CFBundleLocalizations: [en, es, fr, de, pt-BR, ja, zh-Hans, zh-Hant, ar, he, ru]
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
@@ -175,9 +175,10 @@ targets:
           - CFBundleURLName: tech.pinal.picacho.mailto
             CFBundleURLSchemes: [mailto]
         # Email files opened in Picacho from Files, Mail or a share sheet's
-        # Open in Picacho: shown as a message (Documents.swift). Not opened
-        # in place: iOS hands Picacho a copy (Documents/Inbox), which
-        # Documents.swift copies into its caches and removes.
+        # Open in Picacho: shown as a message (Documents.swift), which
+        # copies each into its caches (inside the file's security scope
+        # where iOS opens it in place, or from the copy iOS made in
+        # Documents/Inbox, which it removes).
         CFBundleDocumentTypes:
           - CFBundleTypeName: Email Message
             CFBundleTypeRole: Viewer
@@ -186,7 +187,12 @@ targets:
               - public.email-message
               - com.apple.mail.email
               - com.microsoft.outlook.msg
-        LSSupportsOpeningDocumentsInPlace: false
+        # The app's Documents show in Files (On My iPhone › Picacho), where
+        # scheduled backups go unless a cloud storage is chosen
+        # (src/manage/backup_schedule.rs, `default_folder`). Picacho's data
+        # is in Library, never there.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         # Outlook's .msg, which iOS doesn't declare itself.
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.microsoft.outlook.msg

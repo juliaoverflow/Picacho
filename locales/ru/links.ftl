@@ -1,0 +1,24 @@
+# Picacho по-русски (перевод locales/en; там же комментарии к каждому
+# сообщению).
+
+links-not-secure-the-page-isnt-encrypted = Небезопасно: страница не зашифрована (http).
+
+links-it-goes-to-a-bare-ip = Ссылка ведёт на голый IP-адрес, а не на сайт с названием.
+
+links-its-address-uses-look-alike-letters = В адресе использованы похожие буквы из других алфавитов.
+
+links-its-address-is-unusually-long-the = Адрес необычно длинный; настоящий сайт указан в его конце.
+
+links-its-address-hides-the-real-site = Адрес скрывает настоящий сайт после символа @.
+
+links-that-message-isnt-in-your-mailbox = Этого сообщения нет в вашем почтовом ящике.
+
+links-picacho-only-opens-web-and-email = Picacho открывает только веб-ссылки и ссылки на электронную почту.
+
+links-no-app-on-this-phone-can = Ни одно приложение на этом телефоне не может открыть эту ссылку.
+
+links-links-to-open-without-asking = Ссылки на { $site } открываются без вопросов
+
+links-link-copied = Ссылка скопирована
+
+links-its-text-shows-but-it-goes-to = В тексте ссылки указано { $shown }, но она ведёт на { $site }.

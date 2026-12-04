@@ -17,6 +17,7 @@ manage-journal-that-notebook-is-no-longer-there = That notebook is no longer the
 manage-journal-that-notebook-cant-take-notes = That notebook can't take notes: it's read-only.
 manage-journal-that-server-cant-keep-notebooks = Notebooks are kept on this computer or on a CalDAV server set up in Settings → Calendar.
 manage-journal-this-notebook-stays = The Notes notebook on this computer can't be deleted.
+manage-journal-shared-notebooks-cant-be-read = The notebooks shared by your other computers can't be read.
 
 manage-message-notes-the-note-is-too-long = A note on a message can be at most { $most } KB.
 manage-message-notes-the-shared-notes-cant-be-read = The notes on messages kept on the server can't be read.

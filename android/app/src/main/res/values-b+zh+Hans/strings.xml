@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Text Android shows outside Picacho's own screens, in Simplified Chinese: a
+  translation of values/strings.xml, with the same names.
+-->
+<resources>
+    <string name="channel_mail">新邮件</string>
+    <string name="channel_mail_description">你收件箱中的新邮件，以及来自邮件服务供应商的通知。</string>
+    <string name="channel_background">检查邮件</string>
+    <string name="channel_background_description">Picacho 在背景检查新邮件时显示。</string>
+    <string name="channel_sign_in">登录中</string>
+    <string name="channel_sign_in_description">你在浏览器中登录账号时显示。</string>
+    <string name="notification_checking">正在检查新邮件</string>
+    <string name="notification_checking_text">有新邮件时，Picacho 会通知你。</string>
+    <string name="notification_stop">停止</string>
+    <string name="notification_signing_in">登录中</string>
+    <string name="notification_signing_in_text">请在浏览器中完成登录，然后回到 Picacho。</string>
+    <string name="verify_title">确认是你本人</string>
+    <string name="widget_inbox_label">收件箱</string>
+    <string name="widget_inbox_description">最近的收件箱邮件、未读数量和快速撰写</string>
+    <string name="widget_unread_label">未读邮件</string>
+    <string name="widget_unread_description">未读数量、最新邮件和快速撰写</string>
+    <string name="widget_calendar_label">日历</string>
+    <string name="widget_calendar_description">即将到来的日历活动</string>
+    <string name="widget_packages_label">包裹</string>
+    <string name="widget_packages_description">你最近追踪的包裹和配送进度</string>
+    <string name="widget_receipts_label">收据</string>
+    <string name="widget_receipts_description">你最近的收据和退款</string>
+    <string name="widget_all_inboxes">所有收件箱</string>
+    <string name="widget_all_accounts">所有账号</string>
+    <string name="widget_inbox_title">收件箱</string>
+    <string name="widget_unread_title">未读</string>
+    <string name="widget_compose">撰写</string>
+    <string name="widget_refresh">刷新</string>
+    <string name="widget_empty_inbox">收件箱中没有邮件</string>
+    <string name="widget_empty_unread">已全部处理完</string>
+    <string name="widget_empty_accounts">打开 Picacho 以添加账号</string>
+    <string name="widget_empty_calendar">没有即将到来的活动</string>
+    <string name="widget_join">加入</string>
+    <string name="widget_no_calendar">请在“设置”中连接日历</string>
+    <string name="widget_empty_packages">最近没有包裹</string>
+    <string name="widget_empty_receipts">最近没有收据</string>
+    <string name="widget_refund_tag">退款</string>
+    <string name="widget_config_title">小工具设置</string>
+    <string name="widget_config_account">账号</string>
+    <string name="widget_config_unread_only">只显示未读邮件</string>
+    <string name="widget_config_done">保存</string>
+    <string name="widget_config_cancel">取消</string>
+    <string name="widget_unknown_sender">（未知发件人）</string>
+    <string name="widget_no_subject">（无主旨）</string>
+    <string name="widget_package">包裹</string>
+    <string name="widget_receipt">收据</string>
+    <string name="widget_expected">预计 %1$s</string>
+    <string name="widget_order">订单 %1$s</string>
+    <string name="widget_today">今天</string>
+    <string name="widget_tomorrow">明天</string>
+    <string name="widget_all_day">全天</string>
+    <string name="widget_config_account_name">%1$s（%2$s）</string>
+    <plurals name="widget_view_all">
+        <item quantity="other">查看全部 %1$d</item>
+    </plurals>
+</resources>

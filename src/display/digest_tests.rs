@@ -299,6 +299,7 @@ fn a_digests_notification_opens_it(cx: &mut TestAppContext) {
         message: None,
         messages: Vec::new(),
         action: Some(digest.id().action()),
+        join: None,
     };
     view.update_in(cx, |this, w, cx| this.open_notified(target, w, cx));
     cx.run_until_parked();

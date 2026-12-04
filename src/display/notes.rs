@@ -122,6 +122,11 @@ impl NotesView {
             cache: Default::default(),
         }
     }
+    /// Forgets the notebooks and notes read, so they're read again (taken
+    /// from another computer, maybe in another process).
+    pub(super) fn forget_shown(&self) {
+        *self.cache.borrow_mut() = None;
+    }
     /// The text fields, for a phone's keyboard.
     pub(super) fn lines(&self) -> [&Entity<InputState>; 4] {
         [&self.search, &self.title, &self.tags, &self.notebook_name]
@@ -668,7 +673,7 @@ impl MailApp {
                 NotebookNaming::New(chosen) => {
                     let sources = self.backend.notebook_sources();
                     (sources.len() > 1).then(|| {
-                        self.segmented(
+                        self.dropdown(
                             "notes-notebook-source",
                             sources
                                 .into_iter()
@@ -766,7 +771,7 @@ impl MailApp {
         let editor = self.notes.editing.clone().map(|editing| {
             let writable: Vec<&model::Notebook> = books.iter().filter(|nb| nb.writable).collect();
             let targets = (writable.len() > 1).then(|| {
-                self.segmented(
+                self.dropdown(
                     "notes-target",
                     writable
                         .iter()

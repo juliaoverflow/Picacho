@@ -380,6 +380,8 @@ sync-ical-completed = Completed
 sync-ical-in-progress = In progress
 
 sync-ical-join = Join
+sync-ical-join-meeting = Join Meeting
+sync-ical-join-service = Join { $service }
 
 sync-ical-where = Where
 

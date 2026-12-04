@@ -2199,7 +2199,7 @@ impl MailApp {
                 Some(small(t!("organize-no-templates-yet").into()).into_any_element())
             }
             RuleKind::AutoReply => Some(
-                self.segmented(
+                self.dropdown(
                     "rule-template",
                     templates
                         .iter()

@@ -586,6 +586,7 @@ mod tests {
                 message: Some("msg42".into()),
                 messages: vec!["msg42".into()],
                 action: Some("reply".into()),
+                join: None,
             })
             .unwrap()
         );

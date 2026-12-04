@@ -38,6 +38,10 @@ pub struct Target {
     /// background process starts) with a reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// A calendar reminder's video meeting (`Event::meeting`'s link), which
+    /// its Join Meeting button opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
 }
 
 impl Target {
@@ -48,6 +52,7 @@ impl Target {
             message: message.filter(|m| !m.is_empty()).map(str::to_owned),
             messages: Vec::new(),
             action: None,
+            join: None,
         }
     }
     /// Where a calendar reminder's notification goes: no account or
@@ -59,7 +64,16 @@ impl Target {
             message: None,
             messages: Vec::new(),
             action: Some(reminded.action()),
+            join: None,
         }
+    }
+    /// The meeting a Join Meeting button opens, if it still may be
+    /// opened (`meeting::joinable`): targets come back from the platform's
+    /// side.
+    pub fn meeting(&self) -> Option<String> {
+        self.join
+            .as_deref()
+            .and_then(crate::sync::ical::meeting::joinable)
     }
     /// What a reminder's notification tells of, if it's one.
     pub fn reminded(&self) -> Option<Reminded> {
@@ -179,6 +193,9 @@ impl Reminded {
         }
     }
 }
+
+/// A reminder's Join Meeting button's key.
+pub const JOIN: &str = "join";
 
 /// What a button other than Reply changes.
 pub fn quick_change(action: &str) -> Option<Change> {
@@ -388,21 +405,30 @@ fn quick_several() -> [(&'static str, &'static str); 3] {
 /// iOS's notification categories: each names the buttons its
 /// notifications have (registered once, `ios::register_categories`).
 #[cfg(target_os = "ios")]
-pub fn categories() -> [(&'static str, Vec<(&'static str, &'static str)>); 2] {
+pub fn categories() -> [(&'static str, Vec<(&'static str, &'static str)>); 3] {
     [
         (CATEGORY_ONE, quick_one().to_vec()),
         (CATEGORY_SEVERAL, quick_several().to_vec()),
+        (CATEGORY_MEETING, join_button().to_vec()),
     ]
+}
+/// A reminder's button for its video meeting.
+fn join_button() -> [(&'static str, &'static str); 1] {
+    [(JOIN, t!("notify-join-meeting"))]
 }
 #[cfg(target_os = "ios")]
 const CATEGORY_ONE: &str = "mail-one";
 #[cfg(target_os = "ios")]
 const CATEGORY_SEVERAL: &str = "mail-several";
+#[cfg(target_os = "ios")]
+const CATEGORY_MEETING: &str = "reminder-meeting";
 /// The category of a notification with `buttons`: none without any.
 #[cfg(any(target_os = "ios", test))]
 fn category(buttons: &[(&str, &str)]) -> &'static str {
     if buttons.is_empty() {
         ""
+    } else if buttons.iter().any(|(k, _)| *k == JOIN) {
+        "reminder-meeting"
     } else if buttons.iter().any(|(k, _)| *k == "reply") {
         "mail-one"
     } else {
@@ -627,9 +653,15 @@ pub fn announce(announcement: crate::manage::background::Announcement<'_>) {
             account_id,
             to,
             subject,
+            outbox,
         } => show(
             format!("sent:{account}"),
-            t!("notify-scheduled-message-sent").to_owned(),
+            if outbox {
+                t!("notify-outbox-message-sent")
+            } else {
+                t!("notify-scheduled-message-sent")
+            }
+            .to_owned(),
             account.to_owned(),
             if crate::manage::applock::hiding() {
                 String::new()
@@ -678,12 +710,26 @@ pub fn announce(announcement: crate::manage::background::Announcement<'_>) {
             draft,
             subject,
             error,
+            outbox,
         } => show(
             format!("unsent:{draft}"),
-            t!("notify-a-scheduled-message-wasnt-sent").to_owned(),
+            if outbox {
+                t!("notify-an-outbox-message-wasnt-sent")
+            } else {
+                t!("notify-a-scheduled-message-wasnt-sent")
+            }
+            .to_owned(),
             account.to_owned(),
-            if crate::manage::applock::hiding() {
+            if crate::manage::applock::hiding() && outbox {
+                t!("notify-its-in-the-outbox").to_owned()
+            } else if crate::manage::applock::hiding() {
                 t!("notify-its-in-drafts").to_owned()
+            } else if outbox {
+                t!(
+                    "notify-its-in-the-outbox-2",
+                    subject = or_untitled(subject),
+                    error = error
+                )
             } else {
                 t!(
                     "notify-its-in-drafts-2",
@@ -718,14 +764,26 @@ pub fn account_notice(account: &str, account_id: &str, title: &str, body: &str) 
 }
 
 /// A calendar reminder: the event's (or task's) title, and when and where.
-/// Tapping it opens what it reminds of (`MailApp::open_reminded`).
-pub fn reminder(reminded: &Reminded, title: &str, body: &str) {
+/// Tapping it opens what it reminds of (`MailApp::open_reminded`); its
+/// Join Meeting button, where it has a video meeting (`meeting`, its
+/// link), opens that.
+pub fn reminder(reminded: &Reminded, title: &str, body: &str, meeting: Option<&str>) {
     let hiding = crate::manage::applock::hiding();
     // A UID too long to carry back (no calendar writes one) still shows,
     // as notifications without a target do.
-    let target = Target::reminder(reminded);
+    let mut target = Target::reminder(reminded);
+    // Not while mail is hidden outside Picacho: the link says what the
+    // notification doesn't.
+    target.join = meeting
+        .filter(|_| !hiding)
+        .and_then(crate::sync::ical::meeting::joinable);
+    let buttons: &[(&str, &str)] = if target.join.is_some() {
+        &join_button()
+    } else {
+        &[]
+    };
     let target = target.reminded().is_some().then_some(target);
-    show(
+    show_with(
         format!("reminder:{}", reminded.uid()),
         if hiding {
             t!("notify-upcoming-event").to_owned()
@@ -739,6 +797,7 @@ pub fn reminder(reminded: &Reminded, title: &str, body: &str) {
             body.to_owned()
         },
         target,
+        buttons,
     );
 }
 
@@ -776,6 +835,10 @@ fn show_with(
             buttons
                 .iter()
                 .filter_map(|(key, label)| {
+                    // Join Meeting opens the link itself (`Notifier.java`).
+                    if *key == JOIN {
+                        return Some(format!("{key}\t{label}\t{}", t.meeting()?));
+                    }
                     let mut t = t.clone();
                     t.action = Some((*key).to_owned());
                     Some(format!(
@@ -896,8 +959,31 @@ fn show_with(
 fn respond(target: &str, action: &str) {
     if action == "default" {
         clicked(target);
+    } else if action == JOIN {
+        join(target);
     } else if is_quick(action) {
         quick(target, action);
+    }
+}
+
+/// A reminder's Join Meeting pressed (`target` as `Target`'s JSON): its
+/// meeting opens in the browser (or the service's app), with or without
+/// a window.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    windows,
+    target_os = "macos"
+))]
+fn join(target: &str) {
+    let Some(url) = serde_json::from_str::<Target>(target)
+        .ok()
+        .and_then(|t| t.meeting())
+    else {
+        return;
+    };
+    if let Err(e) = open::that_detached(&url) {
+        eprintln!("Picacho: the meeting couldn't be opened: {e}");
     }
 }
 
@@ -997,7 +1083,35 @@ mod tests {
     fn categories_follow_the_buttons() {
         assert_eq!(category(&quick_one()), "mail-one");
         assert_eq!(category(&quick_several()), "mail-several");
+        assert_eq!(category(&join_button()), "reminder-meeting");
         assert_eq!(category(&[]), "");
+    }
+
+    #[test]
+    fn a_reminders_meeting_travels_with_it_and_only_a_web_link_opens() {
+        let reminded = Reminded::Task { uid: "t".into() };
+        let mut target = Target::reminder(&reminded);
+        assert!(!serde_json::to_string(&target).unwrap().contains("join"));
+        target.join = Some("https://meet.google.com/abc-defg-hij".into());
+        let back: Target = serde_json::from_str(&serde_json::to_string(&target).unwrap()).unwrap();
+        assert_eq!(
+            back.meeting().as_deref(),
+            Some("https://meet.google.com/abc-defg-hij")
+        );
+        // Still the reminder it was: tapping it opens the task.
+        assert_eq!(back.reminded(), Some(reminded));
+        // Targets come back from outside: anything but https opens nothing.
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "http://x.example/",
+        ] {
+            target.join = Some(bad.into());
+            assert_eq!(target.meeting(), None, "{bad}");
+        }
+        // Join isn't a button that changes mail, nor a plain open.
+        assert_eq!(quick_change(JOIN), None);
+        assert!(!is_quick(JOIN));
     }
 
     #[test]

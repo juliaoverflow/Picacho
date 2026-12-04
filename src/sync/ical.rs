@@ -11,9 +11,12 @@ mod availability;
 mod extended;
 /// Calendars as one `.ics` file (export), and one read in parts (import).
 pub mod files;
+/// Video meetings to join: `Event::meeting`.
+pub mod meeting;
 mod rscale;
 pub use availability::{
-    Availability, availability_busy, parse_availability, working_hours, write_availability,
+    Availability, WorkWeek, availability_busy, away_from_work, outside, parse_availability,
+    working_hours, write_availability,
 };
 pub use rscale::known_scale;
 
@@ -599,10 +602,15 @@ fn kept_lines(lines: &[String]) -> String {
 pub struct FreeBusy {
     pub attendee: String,
     pub busy: Vec<(i64, i64)>,
+    /// When they're outside their working hours, as far as the server
+    /// says (FBTYPE=BUSY-UNAVAILABLE, Exchange's working hours, JMAP's
+    /// "unavailable"): empty where it doesn't.
+    pub away: Vec<(i64, i64)>,
 }
 
 /// The busy periods in VFREEBUSY components (FREEBUSY lines, other than
-/// FBTYPE=FREE), each with its ATTENDEE.
+/// FBTYPE=FREE), each with its ATTENDEE; BUSY-UNAVAILABLE ones (outside
+/// working hours, RFC 7953 §4) as their time away instead.
 pub fn parse_free_busy(text: &str) -> Vec<FreeBusy> {
     let mut out = Vec::new();
     let mut current: Option<FreeBusy> = None;
@@ -626,9 +634,11 @@ pub fn parse_free_busy(text: &str) -> Vec<FreeBusy> {
             }
             "FREEBUSY" => {
                 let Some(fb) = current.as_mut() else { continue };
-                if param(&params, "FBTYPE").is_some_and(|t| t.eq_ignore_ascii_case("FREE")) {
+                let kind = param(&params, "FBTYPE").unwrap_or_default();
+                if kind.eq_ignore_ascii_case("FREE") {
                     continue;
                 }
+                let away = kind.eq_ignore_ascii_case("BUSY-UNAVAILABLE");
                 for period in value.split(',') {
                     let Some((from, to)) = period.split_once('/') else {
                         continue;
@@ -640,7 +650,11 @@ pub fn parse_free_busy(text: &str) -> Vec<FreeBusy> {
                         .map(|(t, _)| t)
                         .or_else(|| parse_duration(to).map(|d| start + d));
                     if let Some(end) = end {
-                        fb.busy.push((start, end));
+                        if away {
+                            fb.away.push((start, end));
+                        } else {
+                            fb.busy.push((start, end));
+                        }
                     }
                 }
             }
@@ -4456,11 +4470,14 @@ mod tests {
         let mail = "Content-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VTODO\r\nUID:t\r\nDUE:20261130T090000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
         assert!(from_message(mail.as_bytes()).is_none_or(|c| c.events.is_empty()));
         let fb = parse_free_busy(
-            "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VFREEBUSY\r\nATTENDEE:mailto:bo@example.se\r\nFREEBUSY;FBTYPE=BUSY:20261124T090000Z/20261124T100000Z,20261124T130000Z/PT30M\r\nFREEBUSY;FBTYPE=FREE:20261124T100000Z/20261124T130000Z\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n",
+            "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VFREEBUSY\r\nATTENDEE:mailto:bo@example.se\r\nFREEBUSY;FBTYPE=BUSY:20261124T090000Z/20261124T100000Z,20261124T130000Z/PT30M\r\nFREEBUSY;FBTYPE=FREE:20261124T100000Z/20261124T130000Z\r\nFREEBUSY;FBTYPE=BUSY-UNAVAILABLE:20261124T000000Z/20261124T080000Z\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n",
         );
         assert_eq!(fb.len(), 1);
         assert_eq!(fb[0].attendee, "bo@example.se");
         assert_eq!(fb[0].busy.len(), 2);
+        // Outside working hours: away, not busy.
+        assert_eq!(fb[0].away.len(), 1);
+        assert_eq!(fb[0].away[0].1 - fb[0].away[0].0, 8 * 3600);
         assert_eq!(fb[0].busy[1].1 - fb[0].busy[1].0, 1800);
         let req = free_busy_request("ana@example.org", &["bo@example.se".into()], 0, 3600);
         assert!(req.contains("BEGIN:VFREEBUSY") && req.contains("ATTENDEE:mailto:bo@example.se"));

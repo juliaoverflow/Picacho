@@ -88,6 +88,25 @@ pub(crate) fn answer_json(response: reqwest::blocking::Response) -> serde_json::
 /// when none), its parts made safe, and in it one for today and this
 /// message, so names never clash with other messages' files.
 pub(crate) fn message_folder(folder: &str) -> Vec<String> {
+    let mut segments = storage_folder(folder);
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    segments.push(format!(
+        "{today}-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    ));
+    segments
+}
+
+/// The folder scheduled backups go in (`backup_schedule`): the storage's
+/// `folder` (Picacho when none), its parts made safe, and `Backups` in it.
+pub(crate) fn backup_folder(folder: &str) -> Vec<String> {
+    let mut segments = storage_folder(folder);
+    segments.push("Backups".into());
+    segments
+}
+
+/// The storage's `folder`, its parts made safe; Picacho when none.
+fn storage_folder(folder: &str) -> Vec<String> {
     let mut segments: Vec<String> = folder
         .split(['/', '\\'])
         .map(|s| {
@@ -103,11 +122,6 @@ pub(crate) fn message_folder(folder: &str) -> Vec<String> {
     if segments.is_empty() {
         segments.push("Picacho".into());
     }
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    segments.push(format!(
-        "{today}-{}",
-        &uuid::Uuid::new_v4().simple().to_string()[..8]
-    ));
     segments
 }
 
@@ -162,6 +176,8 @@ mod tests {
         assert_eq!(f.len(), 4);
         assert_ne!(message_folder("")[1], message_folder("")[1]);
         assert_eq!(message_folder("")[0], "Picacho");
+        assert_eq!(backup_folder(" Mail / ../x"), ["Mail", "x", "Backups"]);
+        assert_eq!(backup_folder(""), ["Picacho", "Backups"]);
     }
 
     #[test]

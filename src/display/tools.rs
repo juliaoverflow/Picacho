@@ -1826,6 +1826,7 @@ impl MailApp {
                                 message: Some(id),
                                 messages: Vec::new(),
                                 action: None,
+                                join: None,
                             },
                             w,
                             cx,
@@ -1892,6 +1893,12 @@ impl MailApp {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 self.open_widget_window(w, cx);
             }
+            // Its meeting, as the calendar has it now; gone (or without
+            // one since), the Calendar.
+            WidgetAction::Join { uid, start } => match self.backend.event_meeting(&uid, start) {
+                Some(m) => self.join_meeting(&m.url, cx),
+                None => self.open_widget_action(WidgetAction::Calendar, w, cx),
+            },
         }
         cx.notify();
     }

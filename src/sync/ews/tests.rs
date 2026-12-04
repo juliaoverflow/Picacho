@@ -1471,7 +1471,7 @@ impl Fake {
                     .filter(|c| c.is_element())
                     .count();
                 (0..people)
-                    .map(|_| "<m:FreeBusyResponse><m:ResponseMessage ResponseClass=\"Success\"><m:ResponseCode>NoError</m:ResponseCode></m:ResponseMessage><m:FreeBusyView><t:CalendarEventArray><t:CalendarEvent><t:StartTime>2026-12-01T10:00:00</t:StartTime><t:EndTime>2026-12-01T11:00:00</t:EndTime><t:BusyType>Busy</t:BusyType></t:CalendarEvent></t:CalendarEventArray></m:FreeBusyView></m:FreeBusyResponse>".to_owned())
+                    .map(|_| "<m:FreeBusyResponse><m:ResponseMessage ResponseClass=\"Success\"><m:ResponseCode>NoError</m:ResponseCode></m:ResponseMessage><m:FreeBusyView><t:CalendarEventArray><t:CalendarEvent><t:StartTime>2026-12-01T10:00:00</t:StartTime><t:EndTime>2026-12-01T11:00:00</t:EndTime><t:BusyType>Busy</t:BusyType></t:CalendarEvent></t:CalendarEventArray><t:WorkingHours><t:TimeZone><t:Bias>-60</t:Bias><t:StandardTime><t:Bias>0</t:Bias><t:Time>03:00:00</t:Time><t:DayOrder>5</t:DayOrder><t:Month>10</t:Month><t:DayOfWeek>Sunday</t:DayOfWeek></t:StandardTime><t:DaylightTime><t:Bias>-60</t:Bias><t:Time>02:00:00</t:Time><t:DayOrder>5</t:DayOrder><t:Month>3</t:Month><t:DayOfWeek>Sunday</t:DayOfWeek></t:DaylightTime></t:TimeZone><t:WorkingPeriodArray><t:WorkingPeriod><t:DayOfWeek>Monday Tuesday Wednesday Thursday Friday</t:DayOfWeek><t:StartTimeInMinutes>480</t:StartTimeInMinutes><t:EndTimeInMinutes>1020</t:EndTimeInMinutes></t:WorkingPeriod></t:WorkingPeriodArray></t:WorkingHours></m:FreeBusyView></m:FreeBusyResponse>".to_owned())
                     .collect()
             }
             "Subscribe" => {
@@ -2280,4 +2280,67 @@ fn item_parts_list_files_and_notice_truncated_text() {
     );
     let doc = roxmltree::Document::parse(&truncated).unwrap();
     assert!(!item_parts(doc.root_element()).complete);
+}
+
+/// Exchange's working hours are in the mailbox's own zone, its daylight
+/// saving rules and all: northern zones' summer within the year, southern
+/// ones' across its turn.
+#[test]
+fn working_hours_are_read_in_the_mailboxs_own_zone() {
+    let hours = |zone: &str| {
+        format!(
+            "<WorkingHours><TimeZone>{zone}</TimeZone><WorkingPeriodArray><WorkingPeriod><DayOfWeek>Weekday</DayOfWeek><StartTimeInMinutes>540</StartTimeInMinutes><EndTimeInMinutes>1020</EndTimeInMinutes></WorkingPeriod></WorkingPeriodArray></WorkingHours>"
+        )
+    };
+    use chrono::TimeZone;
+    let utc = |y, m, d, h| {
+        chrono::Utc
+            .with_ymd_and_hms(y, m, d, h, 0, 0)
+            .unwrap()
+            .timestamp()
+    };
+    let away = |xml: &str, from: i64| {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        working_hours_away(doc.root_element(), from, from + 86_400)
+    };
+    // Central Europe: an hour ahead in winter, two in summer (from the
+    // last Sunday of March to the last of October).
+    let europe = hours(
+        "<Bias>-60</Bias><StandardTime><Bias>0</Bias><Time>03:00:00</Time><DayOrder>5</DayOrder><Month>10</Month><DayOfWeek>Sunday</DayOfWeek></StandardTime><DaylightTime><Bias>-60</Bias><Time>02:00:00</Time><DayOrder>5</DayOrder><Month>3</Month><DayOfWeek>Sunday</DayOfWeek></DaylightTime>",
+    );
+    // Wednesday 1 July 2026: 9:00–17:00 there is 7:00–15:00 UTC.
+    let july = utc(2026, 7, 1, 0);
+    assert_eq!(
+        away(&europe, july),
+        [
+            (july, utc(2026, 7, 1, 7)),
+            (utc(2026, 7, 1, 15), july + 86_400)
+        ]
+    );
+    // Wednesday 2 December 2026: 8:00–16:00 UTC.
+    let december = utc(2026, 12, 2, 0);
+    assert_eq!(
+        away(&europe, december),
+        [
+            (december, utc(2026, 12, 2, 8)),
+            (utc(2026, 12, 2, 16), december + 86_400)
+        ]
+    );
+    // Sydney: ten hours ahead, eleven from the first Sunday of October
+    // to the first of April. Its Wednesday 2 December, 9:00–17:00, is
+    // Tuesday 22:00 to Wednesday 6:00 UTC.
+    let sydney = hours(
+        "<Bias>-600</Bias><StandardTime><Bias>0</Bias><Time>03:00:00</Time><DayOrder>1</DayOrder><Month>4</Month><DayOfWeek>Sunday</DayOfWeek></StandardTime><DaylightTime><Bias>-60</Bias><Time>02:00:00</Time><DayOrder>1</DayOrder><Month>10</Month><DayOfWeek>Sunday</DayOfWeek></DaylightTime>",
+    );
+    let from = utc(2026, 12, 1, 12);
+    assert_eq!(
+        away(&sydney, from),
+        [
+            (from, utc(2026, 12, 1, 22)),
+            (utc(2026, 12, 2, 6), from + 86_400)
+        ]
+    );
+    // No zone given: nothing known.
+    let doc = roxmltree::Document::parse("<WorkingHours/>").unwrap();
+    assert!(working_hours_away(doc.root_element(), from, from + 86_400).is_empty());
 }

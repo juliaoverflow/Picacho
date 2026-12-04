@@ -55,4 +55,21 @@
             android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>
+
+    <!-- Joins the event's video meeting (Zoom, Google Meet, Teams…). -->
+    <TextView
+        android:id="@+id/widget_cal_join"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/widget_pill"
+        android:minHeight="32dp"
+        android:gravity="center"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:text="@string/widget_join"
+        android:textColor="@color/widget_accent_default"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 </LinearLayout>

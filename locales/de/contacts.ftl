@@ -1,0 +1,292 @@
+# Picacho auf Deutsch (übersetzt aus locales/en; dort stehen die Kommentare
+# zu jeder Nachricht).
+
+contacts-contacts = Kontakte
+
+contacts-in-your-address-book-the-composer = { $count ->
+        [0] Keine Adressen gespeichert.
+        [one] { $count } Adresse gespeichert.
+       *[other] { $count } Adressen gespeichert.
+    }
+
+contacts-contacts-server-carddav = Kontaktserver (CardDAV oder LDAP)
+
+contacts-signed-in-as-read-read-again = { $how ->
+        [account] { $user }, über Ihr Konto { $email } · Gelesen { $synced }
+        [anonymous] Ohne Anmeldung · Gelesen { $synced }
+        [kerberos] Mit Kerberos · Gelesen { $synced }
+       *[password] { $user } · Gelesen { $synced }
+    }
+
+contacts-reading = Wird gelesen …
+
+contacts-read-now = Jetzt lesen
+
+contacts-disconnect = Trennen
+
+contacts-new-address-book = Neues Adressbuch
+
+contacts-make-address-book = Adressbuch erstellen
+
+contacts-read-and-edit-your-address-books = Fastmail, iCloud, Nextcloud, Radicale oder ein anderer CardDAV-Server, oder ein LDAP-Verzeichnis wie Active Directory oder OpenLDAP.
+
+contacts-server = Server
+
+contacts-user-name = Benutzername
+
+contacts-password = Passwort
+
+contacts-connecting = Verbindung wird hergestellt …
+
+contacts-connect = Verbinden
+
+contacts-files = Dateien
+
+contacts-vcard-files = vCard-, CSV- und LDIF-Dateien
+
+contacts-files-hint = Der Import liest vCard-, CSV- (von Google, Outlook oder Thunderbird) und LDIF-Dateien.
+
+contacts-import = Importieren …
+
+contacts-export = Exportieren …
+
+contacts-export-csv = CSV exportieren …
+
+contacts-export-ldif = LDIF exportieren …
+
+contacts-remove-those-on-this-computer = Die auf diesem Gerät entfernen
+
+contacts-read-contacts = { $n ->
+        [one] { $n } Kontakt gelesen
+       *[other] { $n } Kontakte gelesen
+    }
+
+contacts-import-2 = Importieren
+
+contacts-imported-contacts = { $n ->
+        [one] { $n } Kontakt importiert
+       *[other] { $n } Kontakte importiert
+    }
+
+contacts-contacts-vcf = Kontakte.vcf
+
+contacts-contacts-csv = Kontakte.csv
+
+contacts-contacts-ldif = Kontakte.ldif
+
+contacts-exported-contacts = { $n ->
+        [one] { $n } Kontakt exportiert
+       *[other] { $n } Kontakte exportiert
+    }
+
+contacts-read-contacts-from = { $n ->
+        [one] { $n } Kontakt von { $email } gelesen
+       *[other] { $n } Kontakte von { $email } gelesen
+    }
+
+contacts-the-server-has-no-one-else = Der Server hat niemand anderen unter diesem Namen.
+
+contacts-found-1-more-on-the-server = 1 weitere Person auf dem Server gefunden
+
+contacts-found-more-on-the-server = { $n } weitere auf dem Server gefunden
+
+contacts-write-the-new-name-in-the = Schreiben Sie zuerst den neuen Namen in das Feld.
+
+contacts-renamed-the-address-book = Adressbuch in { $name } umbenannt
+
+contacts-deleted-the-address-book = Adressbuch gelöscht
+
+contacts-made-the-address-book = Adressbuch { $name } erstellt
+
+contacts-saved = { $name } gespeichert
+
+contacts-address-books = Adressbücher
+
+contacts-rename-or-delete-the-servers-address = Die Adressbücher des Servers umbenennen oder löschen.
+
+contacts-show = Anzeigen
+
+contacts-new-contacts-go-here = { $name } (neue Kontakte kommen hierher)
+
+contacts-rename = Umbenennen
+
+contacts-delete = Löschen
+
+contacts-the-server-keeps-mb-of-yours = { $used } MB belegt, { $left } MB frei.
+
+contacts-rename-uses-the-name-written-in = „Umbenennen“ verwendet den Namen im Feld oben.
+
+contacts-new-contact = Neuer Kontakt
+
+contacts-edit-contact = Kontakt bearbeiten
+
+contacts-new-contact-2 = Neuer Kontakt
+
+contacts-edit-contact-2 = Kontakt bearbeiten
+
+contacts-name = Name
+
+contacts-email-addresses = E-Mail-Adressen
+
+contacts-phone-numbers = Telefonnummern
+
+contacts-organization = Organisation
+
+contacts-note = Notiz
+
+contacts-postal-addresses = Postanschriften
+
+contacts-birthday = Geburtstag
+
+contacts-job-title = Position
+
+contacts-nicknames = Spitznamen
+
+contacts-web-and-chat = Web und Chat
+
+contacts-anniversary = Jahrestag
+
+contacts-members-makes-it-a-group = Mitglieder (macht daraus eine Gruppe)
+
+contacts-saved-to-your-contacts-server = Auf Ihrem Kontaktserver gespeichert.
+
+contacts-saved-on-this-computer = Auf diesem Gerät gespeichert.
+
+contacts-save = Speichern
+
+contacts-cancel = Abbrechen
+
+contacts-no-contacts-yet = Noch keine Kontakte.
+
+contacts-no-one-matches = Niemand passt.
+
+contacts-search-the-server = Server durchsuchen
+
+contacts-people = Personen
+
+contacts-showing-200-of-type-to-narrow = 200 von { $total } werden angezeigt. Tippen Sie, um sie einzugrenzen.
+
+contacts-never = nie
+
+contacts-more-address-books = Weitere Adressbücher
+
+contacts-add-another-account = Fügen Sie die Kontakte eines anderen Kontos neben diesen hinzu: den Anbieter eines E-Mail-Kontos, so angemeldet, wie es bereits ist, oder einen anderen Kontaktserver.
+
+contacts-add-address-books = Adressbücher hinzufügen
+
+contacts-address-book-removed = Adressbuch entfernt
+
+contacts-remove = Entfernen
+
+contacts-source-caption = { $kind ->
+        [google] Google Kontakte · Gelesen { $synced }
+        [proton] Proton Kontakte · Gelesen { $synced }
+        [exchange] Exchange · Gelesen { $synced }
+        [jmap] JMAP · Gelesen { $synced }
+        [ldap] Verzeichnis (LDAP) · Gelesen { $synced }
+       *[carddav] CardDAV · Gelesen { $synced }
+    }
+
+contacts-delete-address-book-title = Adressbuch löschen?
+
+contacts-delete-address-book-body = „{ $name }“ und alle Kontakte darin werden vom Server gelöscht. Das kann nicht rückgängig gemacht werden.
+
+contacts-delete-contact-title = Kontakt löschen?
+
+contacts-delete-contact-body = „{ $name }“ wird aus Ihren Kontakten gelöscht. Das kann nicht rückgängig gemacht werden.
+
+contacts-server-disconnected = Kontaktserver getrennt
+
+contacts-imported-removed = Importierte Kontakte entfernt
+
+contacts-contact-deleted = Kontakt gelöscht
+
+contacts-contacts-settings = Kontakteinstellungen
+
+contacts-optional = Optional
+
+contacts-pronouns = Pronomen
+
+contacts-grammatical-gender = Grammatisches Geschlecht
+
+contacts-gender-placeholder = feminin, maskulin, neutral, utrum … (optional)
+
+contacts-grammatical-gender-is-one-of = Das grammatische Geschlecht ist eines von animate, common, feminine, inanimate, masculine oder neuter.
+
+contacts-language = Sprache
+
+contacts-language-placeholder = en, de-CH … (optional)
+
+contacts-contact-uris = Kontaktformulare
+
+contacts-social-profiles = Soziale Profile
+
+contacts-birthplace = Geburtsort
+
+contacts-place-of-death = Sterbeort
+
+contacts-date-of-death = Sterbedatum
+
+contacts-address-book = Adressbuch
+
+contacts-all-address-books = Alle
+
+contacts-duplicates = Duplikate
+
+contacts-duplicates-title = Doppelte Kontakte
+
+contacts-duplicates-hint = Findet Personen, die mehr als einmal gespeichert sind, anhand einer gemeinsamen E-Mail-Adresse, Telefonnummer oder eines vollständigen Namens, in allen Adressbüchern.
+
+contacts-find-duplicates = Duplikate suchen
+
+contacts-no-duplicates = Niemand ist doppelt gespeichert.
+
+contacts-duplicates-found = { $n ->
+        [one] 1 Person ist mehr als einmal gespeichert. Sie wird in die zuerst angezeigte Karte zusammengeführt.
+       *[other] { $n } Personen sind mehr als einmal gespeichert. Jede wird in die zuerst angezeigte Karte zusammengeführt.
+    }
+
+contacts-duplicates-close = Fertig
+
+contacts-merge = Zusammenführen
+
+contacts-merge-all = Alle zusammenführen
+
+contacts-merge-all-title = Alle Duplikate zusammenführen?
+
+contacts-merge-all-body = { $n ->
+        [one] Die Karten von 1 Person werden zu einer Karte, und die anderen werden gelöscht.
+       *[other] Die Karten von { $n } Personen werden jeweils zu einer Karte, und die anderen werden gelöscht.
+    }
+
+contacts-merged = { $n ->
+        [one] In { $name } zusammengeführt
+       *[other] { $n } Karten in { $name } zusammengeführt
+    }
+
+contacts-merged-all = { $n ->
+        [one] Die Karten von 1 Person zusammengeführt
+       *[other] Die Karten von { $n } Personen zusammengeführt
+    }
+
+contacts-ldap-hint = Für ein Verzeichnis: ldaps://ldap.example.com/dc=example,dc=com (oder ldap://, das StartTLS verwendet), oder ldap:///dc=example,dc=com, um seine Server im DNS zu finden. Melden Sie sich als DN oder user@domain an, mit Kerberos, oder mit keinem von beiden, um es ohne Anmeldung zu lesen.
+
+contacts-ldap-kept-offline = Auf diesem Gerät gespeicherte Personen
+
+contacts-ldap-kept-offline-hint = Die Personen des Verzeichnisses mit einer Adresse, für Vorschläge beim Tippen. Durchsuchen Sie es nach allen anderen.
+
+contacts-ldap-search-only = Nur suchen
+
+contacts-ldap-people = { $n }
+
+contacts-ldap-kerberos = Mit Kerberos anmelden
+
+contacts-ldap-kerberos-hint = Für ein Verzeichnis: verwendet das Kerberos-Ticket dieses Computers (kinit oder eine Windows-Domänenanmeldung) statt eines Passworts.
+
+contacts-ldap-live = Beim Tippen nachschlagen
+
+contacts-ldap-live-hint = Das Verzeichnis beim Eingeben von Empfängern nach Personen fragen, neben den auf diesem Gerät gespeicherten.
+
+contacts-ldap-live-on = Das Verzeichnis wird beim Tippen gefragt.
+
+contacts-ldap-live-off = Das Verzeichnis wird beim Tippen nicht mehr gefragt.

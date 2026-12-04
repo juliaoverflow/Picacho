@@ -717,13 +717,17 @@ impl Backend {
     }
 
     /// Background downloads: up to `max` messages only listed so far.
-    pub(super) fn download_batch_za(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
+    pub(super) fn download_batch_za(
+        &self,
+        a: &Account,
+        max: usize,
+        plan: &crate::manage::offline_policy::Plan,
+    ) -> Result<usize> {
         let mut stored = 0;
-        let prefetch = prefetch_for(a);
         let mut saving = self.store.source_batch();
         for m in self
             .store
-            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?
+            .missing_planned(&a.id, MAX_MESSAGE, max.min(20), plan)?
         {
             // Someone is opening a message: let them go first.
             if stored > 0 && self.someone_waiting(&a.id) {
@@ -731,7 +735,7 @@ impl Backend {
             }
             // Mail with attachments: its text alone now, the attachments
             // when it is opened (`Prefetch::Text`).
-            let raw = if prefetch == Prefetch::Text && m.has_attachments {
+            let raw = if plan.prefetch_of(&m) == Prefetch::Text && m.has_attachments {
                 match self.za_text_ahead(a, &m)? {
                     ZaAhead::Whole(raw) => raw,
                     ZaAhead::Text(next) => {

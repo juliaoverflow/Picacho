@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows widgets' text in Traditional Chinese: a translation of
+  Strings.resx, with the same names. Keep {0} and {1}, which Picacho fills in.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Inbox" xml:space="preserve">
+    <value>收件匣</value>
+  </data>
+  <data name="AllInboxes" xml:space="preserve">
+    <value>所有收件匣</value>
+  </data>
+  <data name="AllAccounts" xml:space="preserve">
+    <value>所有帳號</value>
+  </data>
+  <data name="UnknownSender" xml:space="preserve">
+    <value>（未知寄件人）</value>
+  </data>
+  <data name="NoSubject" xml:space="preserve">
+    <value>（無主旨）</value>
+  </data>
+  <data name="NoTitle" xml:space="preserve">
+    <value>（無標題）</value>
+    <comment>Stands in for an event without a title</comment>
+  </data>
+  <data name="OpenToAddAccount" xml:space="preserve">
+    <value>開啟 Picacho 以新增帳號</value>
+  </data>
+  <data name="NoMessagesInInbox" xml:space="preserve">
+    <value>收件匣中沒有郵件</value>
+  </data>
+  <data name="AllCaughtUp" xml:space="preserve">
+    <value>已全部處理完</value>
+    <comment>No unread messages</comment>
+  </data>
+  <data name="UnreadMessage" xml:space="preserve">
+    <value>封未讀郵件</value>
+    <comment>Under an unread count of 1, shown larger above it</comment>
+  </data>
+  <data name="UnreadMessages" xml:space="preserve">
+    <value>封未讀郵件</value>
+    <comment>Under an unread count other than 1, shown larger above it</comment>
+  </data>
+  <data name="Compose" xml:space="preserve">
+    <value>撰寫</value>
+    <comment>Button: write a new message</comment>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>重新整理</value>
+    <comment>Button</comment>
+  </data>
+  <data name="Calendar" xml:space="preserve">
+    <value>行事曆</value>
+    <comment>The Calendar widget's title</comment>
+  </data>
+  <data name="OpenCalendar" xml:space="preserve">
+    <value>開啟行事曆</value>
+    <comment>Button</comment>
+  </data>
+  <data name="NoUpcomingEvents" xml:space="preserve">
+    <value>沒有即將到來的活動</value>
+  </data>
+  <data name="ConnectCalendar" xml:space="preserve">
+    <value>請在「設定」中連接行事曆</value>
+  </data>
+  <data name="Today" xml:space="preserve">
+    <value>今天</value>
+  </data>
+  <data name="Tomorrow" xml:space="preserve">
+    <value>明天</value>
+  </data>
+  <data name="AllDay" xml:space="preserve">
+    <value>全天</value>
+    <comment>An event that lasts all day, after its day</comment>
+  </data>
+  <data name="Packages" xml:space="preserve">
+    <value>包裹</value>
+    <comment>The Packages widget's title</comment>
+  </data>
+  <data name="Package" xml:space="preserve">
+    <value>包裹</value>
+    <comment>Stands in for a package without a name</comment>
+  </data>
+  <data name="Expected" xml:space="preserve">
+    <value>預計 {0}</value>
+    <comment>{0}: when the package should arrive, for example Nov 26</comment>
+  </data>
+  <data name="NoRecentPackages" xml:space="preserve">
+    <value>最近沒有包裹</value>
+  </data>
+  <data name="AllPackages" xml:space="preserve">
+    <value>所有包裹</value>
+    <comment>Button: opens every package in Picacho's Summary</comment>
+  </data>
+  <data name="Receipts" xml:space="preserve">
+    <value>收據</value>
+    <comment>The Receipts widget's title</comment>
+  </data>
+  <data name="Receipt" xml:space="preserve">
+    <value>收據</value>
+    <comment>Stands in for a receipt without a shop name</comment>
+  </data>
+  <data name="Order" xml:space="preserve">
+    <value>訂單 {0}</value>
+    <comment>{0}: the order number</comment>
+  </data>
+  <data name="NoRecentReceipts" xml:space="preserve">
+    <value>最近沒有收據</value>
+  </data>
+  <data name="AllReceipts" xml:space="preserve">
+    <value>所有收據</value>
+    <comment>Button: opens every receipt in Picacho's Summary</comment>
+  </data>
+  <data name="ViewAll" xml:space="preserve">
+    <value>檢視全部 {0}</value>
+    <comment>Opens the whole list. {0}: how many there are</comment>
+  </data>
+  <data name="NoUnreadMessages" xml:space="preserve">
+    <value>沒有未讀郵件</value>
+    <comment>The Inbox widget, set to show unread messages only, when there are none</comment>
+  </data>
+  <data name="TitleUnread" xml:space="preserve">
+    <value>{0} · 未讀</value>
+    <comment>The Inbox widget's title when it shows only unread messages. {0}: the account, or Inbox</comment>
+  </data>
+  <data name="UnreadMail" xml:space="preserve">
+    <value>未讀郵件</value>
+    <comment>The Unread Mail widget's name, atop its settings</comment>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>帳號：</value>
+    <comment>Labels the account choice in a widget's settings</comment>
+  </data>
+  <data name="AccountName" xml:space="preserve">
+    <value>{0}（{1}）</value>
+    <comment>An account in a widget's settings. {0}: its name; {1}: its address</comment>
+  </data>
+  <data name="ShowUnreadOnly" xml:space="preserve">
+    <value>只顯示未讀郵件</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>儲存</value>
+    <comment>Button: keeps a widget's settings</comment>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>取消</value>
+    <comment>Button: leaves a widget's settings unchanged</comment>
+  </data>
+  <data name="Join" xml:space="preserve">
+    <value>加入</value>
+  </data>
+</root>

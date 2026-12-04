@@ -8,6 +8,7 @@ mod journal;
 mod share;
 pub use journal::{
     Journal, create_notebook, delete_journal, journal_notebooks, read_journals, save_journal,
+    to_text as journal_text,
 };
 pub use share::{Share, availability, find_people, set_availability, share, shares};
 
@@ -623,7 +624,8 @@ pub fn schedule_response(text: &str) -> Result<Vec<ScheduleAnswer>> {
 /// When the account is busy in `calendars` over `from`..`to`, by each
 /// calendar's free-busy-query REPORT (RFC 4791 §7.10): the server works
 /// out the busy time itself, repeats and all, and gives only the periods,
-/// not the events. Periods from every calendar, merged and in order.
+/// not the events. Periods from every calendar, merged and in order; time
+/// outside working hours (BUSY-UNAVAILABLE) as `away`.
 pub fn own_free_busy(
     server: &Server,
     password: &str,
@@ -631,7 +633,7 @@ pub fn own_free_busy(
     calendars: &[Calendar],
     from: i64,
     to: i64,
-) -> Result<Vec<(i64, i64)>> {
+) -> Result<ical::FreeBusy> {
     ensure!(
         to > from,
         t!("sync-caldav-the-time-asked-about-ends-before")
@@ -643,28 +645,34 @@ pub fn own_free_busy(
         stamp(from),
         stamp(to)
     );
-    let mut busy = Vec::new();
+    let (mut busy, mut away) = (Vec::new(), Vec::new());
     for cal in calendars
         .iter()
         .filter(|c| c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
     {
         // RFC 4791 §7.10: a 200 with a text/calendar VFREEBUSY.
         let text = c.report_text(&url::Url::parse(&cal.href)?, &body)?;
-        busy.extend(
-            ical::parse_free_busy(&text)
-                .into_iter()
-                .flat_map(|f| f.busy),
-        );
-    }
-    busy.sort();
-    let mut merged: Vec<(i64, i64)> = Vec::new();
-    for (start, end) in busy {
-        match merged.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => merged.push((start, end)),
+        for f in ical::parse_free_busy(&text) {
+            busy.extend(f.busy);
+            away.extend(f.away);
         }
     }
-    Ok(merged)
+    let merged = |mut periods: Vec<(i64, i64)>| {
+        periods.sort();
+        let mut out: Vec<(i64, i64)> = Vec::new();
+        for (start, end) in periods {
+            match out.last_mut() {
+                Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                _ => out.push((start, end)),
+            }
+        }
+        out
+    };
+    Ok(ical::FreeBusy {
+        attendee: String::new(),
+        busy: merged(busy),
+        away: merged(away),
+    })
 }
 
 /// A resource's events as kept: the series (or single event) and its
@@ -2036,12 +2044,13 @@ mod tests {
             from + 86_400,
         )?;
         assert_eq!(
-            busy,
+            busy.busy,
             [
                 (from + 9 * 3600, from + 10 * 3600 + 1800),
                 (from + 15 * 3600, from + 16 * 3600)
             ]
         );
+        assert!(busy.away.is_empty());
         assert_eq!(server.join().unwrap().len(), 2);
         Ok(())
     }

@@ -180,6 +180,79 @@ impl DriveShare {
         Ok(target)
     }
 
+    /// Uploads `upload` as `name` into the folder (a backup: no link is
+    /// made), named apart from a file there already.
+    pub fn put(&self, upload: crate::manage::cloud::Upload, name: &str) -> Result<()> {
+        let len = upload.len;
+        let reader = ChannelReader::start(upload);
+        block_on(async {
+            let (vol, folder) = self.target().await?;
+            let name = self
+                .client
+                .find_available_name(&vol, &folder, name, false)
+                .await
+                .map_err(explained)?;
+            let params = UploadParams {
+                media_type: Some("application/octet-stream".into()),
+                name,
+                size: Some(len),
+                ..Default::default()
+            };
+            self.client
+                .upload_file(&vol, &folder, &params, reader)
+                .await
+                .map_err(explained)?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .context(t!("manage-cloud-proton-drive-upload-failed"))
+    }
+
+    /// The files in the folder: (link id, name).
+    async fn files(&self) -> Result<(String, Vec<(String, String)>)> {
+        let (vol, folder) = self.target().await?;
+        let children = self
+            .client
+            .list_children(&vol, &folder, false)
+            .await
+            .map_err(explained)?;
+        let files = children
+            .iter()
+            .filter(|n| n.is_listed() && n.details.is_file())
+            .filter_map(|n| Some((n.link_id().to_owned(), n.name().ok()?.to_owned())))
+            .collect();
+        Ok((vol, files))
+    }
+
+    /// The names of the files in the folder.
+    pub fn list(&self) -> Result<Vec<String>> {
+        block_on(async {
+            Ok(self
+                .files()
+                .await?
+                .1
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect())
+        })
+    }
+
+    /// Moves the file `name` in the folder to Proton Drive's trash (one
+    /// already gone is no error).
+    pub fn delete(&self, name: &str) -> Result<()> {
+        block_on(async {
+            let (vol, files) = self.files().await?;
+            let ids: Vec<String> = files
+                .into_iter()
+                .filter(|(_, n)| n == name)
+                .map(|(id, _)| id)
+                .collect();
+            if !ids.is_empty() {
+                self.client.trash(&vol, &ids).await.map_err(explained)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Uploads `upload` as `name` and returns its public link.
     pub fn share(&self, upload: crate::manage::cloud::Upload, name: &str) -> Result<String> {
         let len = upload.len;

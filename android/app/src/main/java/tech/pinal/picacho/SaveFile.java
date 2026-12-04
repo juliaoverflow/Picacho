@@ -40,6 +40,7 @@ public final class SaveFile extends Activity {
     private static final String TAG = "picacho";
     private static final String EXTRA_NAME = "name";
     private static final String EXTRA_FOLDER = "folder";
+    private static final String EXTRA_LASTING = "lasting";
     private static final int PICK = 1;
     private static final String FALLBACK_MIME = "application/octet-stream";
 
@@ -72,10 +73,24 @@ public final class SaveFile extends Activity {
      * be shown.
      */
     public static String pickFolder(Context context) throws InterruptedException {
-        return prompt(context, null, true);
+        return prompt(context, null, true, false);
+    }
+
+    /**
+     * Asks for a folder scheduled backups go in from now on, keeping
+     * access to it past restarts (a persistable grant): its document URI,
+     * {@link #CANCELLED}, or null if the picker couldn't be shown.
+     */
+    public static String pickLastingFolder(Context context) throws InterruptedException {
+        return prompt(context, null, true, true);
     }
 
     private static String prompt(Context context, String name, boolean folder)
+            throws InterruptedException {
+        return prompt(context, name, folder, false);
+    }
+
+    private static String prompt(Context context, String name, boolean folder, boolean lasting)
             throws InterruptedException {
         synchronized (prompts) {
             CountDownLatch latch = new CountDownLatch(1);
@@ -86,7 +101,8 @@ public final class SaveFile extends Activity {
             Context from = activity != null ? activity : context;
             Intent intent = new Intent(from, SaveFile.class)
                     .putExtra(EXTRA_NAME, name)
-                    .putExtra(EXTRA_FOLDER, folder);
+                    .putExtra(EXTRA_FOLDER, folder)
+                    .putExtra(EXTRA_LASTING, lasting);
             if (activity == null) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             }
@@ -120,7 +136,8 @@ public final class SaveFile extends Activity {
         if (getIntent().getBooleanExtra(EXTRA_FOLDER, false)) {
             ask = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         } else {
             String name = getIntent().getStringExtra(EXTRA_NAME);
             ask = new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -151,6 +168,12 @@ public final class SaveFile extends Activity {
         }
         // A tree: the document at its top, which children are made under.
         try {
+            if (getIntent().getBooleanExtra(EXTRA_LASTING, false)) {
+                // Scheduled backups write here later, after restarts.
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            }
             Uri top = DocumentsContract.buildDocumentUriUsingTree(
                     uri, DocumentsContract.getTreeDocumentId(uri));
             deliver(top.toString());
@@ -302,6 +325,40 @@ public final class SaveFile extends Activity {
             Log.w(TAG, "could not list a folder saved into", e);
         }
         return null;
+    }
+
+    /**
+     * The names of the files (not folders) in the folder document
+     * {@code parent}, one per line, or null if it can't be listed.
+     */
+    public static String list(Context context, String parent) {
+        try {
+            Uri folder = Uri.parse(parent);
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                    folder, DocumentsContract.getDocumentId(folder));
+            String[] columns = {
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+            };
+            StringBuilder names = new StringBuilder();
+            try (Cursor cursor = context.getContentResolver()
+                    .query(children, columns, null, null, null)) {
+                while (cursor != null && cursor.moveToNext()) {
+                    if (cursor.isNull(0) || DocumentsContract.Document.MIME_TYPE_DIR
+                            .equals(cursor.getString(1))) {
+                        continue;
+                    }
+                    String name = cursor.getString(0);
+                    if (name.indexOf('\n') < 0) {
+                        names.append(name).append('\n');
+                    }
+                }
+            }
+            return names.toString();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not list a folder saved into", e);
+            return null;
+        }
     }
 
     /** The name the document {@code uri} is shown by, or null. */

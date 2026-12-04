@@ -77,6 +77,9 @@ pub mod memory;
 pub mod model;
 /// Optional local OCR of pictures and scanned PDFs for the index (Tesseract).
 pub mod ocr;
+/// What each folder keeps for reading offline: how far back, with or
+/// without attachments, and letting go of what falls out of range.
+pub mod offline_policy;
 pub mod openpgp;
 /// Pinned and muted mail, saved searches, blocked senders and rules kept here.
 pub mod organize;

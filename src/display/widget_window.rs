@@ -483,6 +483,10 @@ impl DesktopWidgetWindow {
                                         .child(ev.location.clone()),
                                 )
                             }),
+                    )
+                    .children(
+                        crate::sync::ical::meeting::joinable(&ev.join_url)
+                            .map(|url| join_button(i, url, &ev.join_service, c, cx)),
                     ),
             );
         }
@@ -1265,4 +1269,42 @@ impl MailApp {
             }
         }
     }
+}
+
+/// An event's Join button: opens its video meeting in the browser (or the
+/// service's app) without bringing Picacho's window forward.
+fn join_button(
+    i: usize,
+    url: String,
+    service: &str,
+    c: Colors,
+    cx: &mut Context<DesktopWidgetWindow>,
+) -> impl IntoElement {
+    let label = crate::sync::ical::meeting::join_label(service);
+    div()
+        .id(SharedString::from(format!("desktop-widget-join-{i}")))
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .self_center()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py(px(2.))
+        .rounded(px(radius_sm()))
+        .bg(rgb(c.soft))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(c.accent))
+        .cursor_pointer()
+        .hover(move |s| s.bg(rgb(c.border)))
+        .child(icon_el("video", 12., c.accent))
+        .child(t!("widgets-join"))
+        .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            cx.open_url(&url);
+        }))
 }

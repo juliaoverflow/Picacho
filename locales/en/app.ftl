@@ -23,6 +23,11 @@ app-sentences = { $first } { $second }
 
 settings-language = Language
 settings-language-automatic = Automatic
+settings-dropdown-unset = Choose…
+
+# A community translation under way in Settings' language lists: its name
+# and how much of Picacho it translates (the rest shows in English)
+settings-language-partly-translated = { $name } ({ $percent }%)
 
 # How the interface is laid out: from left to right, or mirrored from right
 # to left as Arabic, Hebrew, Persian and Urdu read

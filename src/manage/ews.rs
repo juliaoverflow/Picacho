@@ -463,11 +463,15 @@ impl Backend {
         Ok(raw)
     }
 
-    pub(super) fn download_batch_ews(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
-        let prefetch = prefetch_for(a);
+    pub(super) fn download_batch_ews(
+        &self,
+        a: &Account,
+        max: usize,
+        plan: &crate::manage::offline_policy::Plan,
+    ) -> Result<usize> {
         let missing = self
             .store
-            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?;
+            .missing_planned(&a.id, MAX_MESSAGE, max.min(20), plan)?;
         if missing.is_empty() {
             return Ok(0);
         }
@@ -475,7 +479,7 @@ impl Backend {
         // the attachments when it is opened (`Prefetch::Text`).
         let (texts, missing): (Vec<Mail>, Vec<Mail>) = missing
             .into_iter()
-            .partition(|m| prefetch == Prefetch::Text && m.has_attachments);
+            .partition(|m| plan.prefetch_of(m) == Prefetch::Text && m.has_attachments);
         let (texts_kept, whole) = self.keep_api_texts(a, texts)?;
         let missing: Vec<Mail> = missing.into_iter().chain(whole).collect();
         if missing.is_empty() || (texts_kept > 0 && self.someone_waiting(&a.id)) {

@@ -302,6 +302,16 @@ fn exchange_calendars_contacts_and_directory_through_graph() -> Result<()> {
         1_796_086_400,
     )?;
     assert_eq!(busy[0].busy.len(), 1);
+    // Working 8:00 to 17:00 on weekdays, an hour ahead of UTC in winter:
+    // away until 7:00 UTC that Monday and from 16:00.
+    let monday = 1_795_996_800; // 2026-11-30T00:00Z
+    assert_eq!(
+        busy[0].away,
+        [
+            (1_796_000_000, monday + 7 * 3600),
+            (monday + 16 * 3600, 1_796_086_400)
+        ]
+    );
 
     // Contacts: Exchange's; saved and deleted there.
     assert_eq!(b.use_mail_account_for_contacts(&a, cancel)?, 1);

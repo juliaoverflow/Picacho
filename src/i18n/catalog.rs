@@ -5,12 +5,47 @@
 pub const SOURCE: &str = "en";
 
 /// Each language's code (BCP 47) and its files: name and text, as in
-/// `locales/<code>/`. English first.
-pub const LANGUAGES: &[(&str, &[(&str, &str)])] = &[("en", EN), ("es", ES)];
+/// `locales/<code>/`. English first, then the complete translations, then
+/// the community's.
+pub const LANGUAGES: &[(&str, &[(&str, &str)])] = &[
+    ("en", EN),
+    ("es", ES),
+    ("fr", FR),
+    ("de", DE),
+    ("pt-BR", PT_BR),
+    ("ja", JA),
+    ("zh-Hans", ZH_HANS),
+    ("zh-Hant", ZH_HANT),
+    ("ar", AR),
+    ("he", HE),
+    ("ru", RU),
+];
 
 /// Each language's name, in that language, for Settings: in the order of
 /// `LANGUAGES`.
-pub const NAMES: [(&str, &str); 2] = [("en", "English"), ("es", "Español")];
+pub const NAMES: [(&str, &str); 11] = [
+    ("en", "English"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("pt-BR", "Português (Brasil)"),
+    ("ja", "日本語"),
+    ("zh-Hans", "简体中文"),
+    ("zh-Hant", "繁體中文"),
+    ("ar", "العربية"),
+    ("he", "עברית"),
+    ("ru", "Русский"),
+];
+
+/// The languages translated throughout: every English message, and the
+/// platforms' own words (Android, Apple, Windows, the app stores). Only
+/// these are chosen from the system's languages. The others are community
+/// translations under way (docs/TRANSLATING.md): offered in Settings with
+/// how much is translated, English showing where they lack a message, and
+/// moved here once they have every message and the platforms' words.
+pub const COMPLETE: &[&str] = &[
+    "en", "es", "fr", "de", "pt-BR", "ja", "zh-Hans", "zh-Hant", "ar", "he", "ru",
+];
 
 /// Languages written right to left (ISO 639 codes), whose interface is
 /// laid out mirrored: Arabic and the languages written in its script,
@@ -46,7 +81,8 @@ pub fn is_right_to_left(language: &str) -> bool {
 }
 
 /// `(name, text)` for each of the files every language has, from
-/// `locales/<code>/`: a language missing one doesn't build.
+/// `locales/<code>/`: a language missing one doesn't build (a community
+/// translation's may hold only its header, or a few messages).
 macro_rules! files {
     ($code:literal) => {
         files!(
@@ -102,8 +138,10 @@ macro_rules! files {
             "network.ftl",
             "notes.ftl",
             "notify.ftl",
+            "offline-policy.ftl",
             "open-with.ftl",
             "organize.ftl",
+            "outbox.ftl",
             "outgoing.ftl",
             "overview.ftl",
             "palette.ftl",
@@ -161,6 +199,33 @@ const EN: &[(&str, &str)] = files!("en");
 
 /// Spanish (`locales/es`).
 const ES: &[(&str, &str)] = files!("es");
+
+/// French (`locales/fr`), a community translation.
+const FR: &[(&str, &str)] = files!("fr");
+
+/// German (`locales/de`).
+const DE: &[(&str, &str)] = files!("de");
+
+/// Brazilian Portuguese (`locales/pt-BR`), a community translation.
+const PT_BR: &[(&str, &str)] = files!("pt-BR");
+
+/// Japanese (`locales/ja`), a community translation.
+const JA: &[(&str, &str)] = files!("ja");
+
+/// Simplified Chinese (`locales/zh-Hans`), a community translation.
+const ZH_HANS: &[(&str, &str)] = files!("zh-Hans");
+
+/// Traditional Chinese (`locales/zh-Hant`).
+const ZH_HANT: &[(&str, &str)] = files!("zh-Hant");
+
+/// Arabic (`locales/ar`), a community translation, laid out right to left.
+const AR: &[(&str, &str)] = files!("ar");
+
+/// Hebrew (`locales/he`), a community translation, laid out right to left.
+const HE: &[(&str, &str)] = files!("he");
+
+/// Russian (`locales/ru`).
+const RU: &[(&str, &str)] = files!("ru");
 
 /// The text of `language`'s files.
 pub fn files(language: &str) -> impl Iterator<Item = &'static str> {

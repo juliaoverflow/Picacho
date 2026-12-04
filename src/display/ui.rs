@@ -48,6 +48,13 @@ mod label_colors_tests;
 #[cfg(test)]
 #[path = "layout_direction_tests.rs"]
 mod layout_direction_tests;
+#[path = "offline_policy.rs"]
+mod offline_policy;
+#[path = "outbox.rs"]
+mod outbox;
+#[cfg(test)]
+#[path = "outbox_tests.rs"]
+mod outbox_tests;
 #[path = "retention.rs"]
 mod retention;
 #[path = "security_keys.rs"]
@@ -194,6 +201,8 @@ mod calendar_print;
 mod calendar_views;
 #[path = "cloud_settings.rs"]
 mod cloud_settings;
+#[path = "find_time.rs"]
+mod find_time;
 #[cfg(test)]
 #[path = "follow_up_tests.rs"]
 mod follow_up_tests;
@@ -872,6 +881,8 @@ enum Modal {
     Local(local_folders::LocalModal),
     /// Who a server folder is shared with (`mailbox_sharing`).
     MailboxSharing,
+    /// Messages sent offline, waiting for a connection (`outbox`).
+    Outbox,
 }
 /// A question before an action that can't be undone: its title, what
 /// happens, the confirming button's label and the action it runs.
@@ -997,6 +1008,8 @@ struct PopupMenu {
     /// The window it opened in, when not the main window (popped-out
     /// Settings draws its own menus).
     window: Option<WindowId>,
+    /// The dropdown it was opened from (its id), which shows itself open.
+    owner: Option<SharedString>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
@@ -1243,6 +1256,8 @@ enum Action {
     NewEvent,
     /// Opens an event for editing: (UID, which repeat of a repeating one).
     EditEvent(String, Option<i64>),
+    /// Opens an event's video meeting (`Event::meeting`'s link).
+    JoinMeeting(String),
     /// Edits only this repeat (false) or every repeat (true).
     EventScope(bool),
     EventRepeat(calendar::Repeat),
@@ -1293,6 +1308,8 @@ enum Action {
     ServerScheduling(bool),
     /// Looks up when the event's guests are busy around its time.
     CheckFreeBusy,
+    /// The event editor's Find a Time grid (`find_time.rs`).
+    FindTime(find_time::FindTimeAction),
     /// Sends the edited event's invitations again (its uid), for guests
     /// the server couldn't reach (RFC 6638 SCHEDULE-STATUS).
     ResendInvitations(String),
@@ -1902,6 +1919,11 @@ enum Action {
     /// Archiving by date, folder cleanup rules and emptying on closing
     /// (`retention`).
     Retention(retention::RetentionAction),
+    /// The Outbox: messages sent offline, waiting for a connection
+    /// (`outbox`).
+    Outbox(outbox::OutboxAction),
+    /// What folders keep for reading offline (`offline_policy`).
+    OfflinePolicy(offline_policy::OfflineAction),
     /// Moving server folders under others and subscribing to them
     /// (`remote_folders`).
     RemoteFolders(remote_folders::FolderAction),
@@ -2180,6 +2202,9 @@ pub struct MailApp {
     /// Messages waiting out their undo delay, or being sent.
     outbox: Vec<compose::Outgoing>,
     outbox_generation: u64,
+    /// Messages sent offline, waiting in the Outbox for a connection
+    /// (`outbox`), as last read.
+    outbox_items: Vec<Draft>,
     /// Inline replies by the message they answer.
     inline_replies: HashMap<String, EntityId>,
     composer_subscriptions: HashMap<EntityId, Subscription>,
@@ -2397,6 +2422,8 @@ pub struct MailApp {
     label_ui: label_colors::LabelUi,
     /// Archiving by date and folder cleanup, and Settings' state for them.
     retention: retention::RetentionUi,
+    /// What folders keep for reading offline, and Settings' state for it.
+    offline: offline_policy::OfflineUi,
     /// Server folders being moved or subscribed to, and Settings' list of
     /// subscriptions (`remote_folders`).
     remote_folder_ui: remote_folders::RemoteFolderUi,
@@ -2908,7 +2935,8 @@ pub struct MailApp {
     /// The event editor's dealings with the event's server: its lock, and
     /// the calendars it's in (`event_server.rs`).
     event_server: event_server::EventServer,
-    free_busy: Option<String>,
+    /// The event editor's Find a Time grid, while it's open.
+    free_busy: Option<find_time::FindTime>,
     held: Option<(String, Vec<crate::manage::backend::HeldSubmission>)>,
     /// A JMAP account's identities on its server, as last loaded.
     server_identities: Option<jmap_extras::ServerIdentities>,
@@ -3227,6 +3255,7 @@ impl MailApp {
             );
         }
         let retention = retention::RetentionUi::load(&backend.store);
+        let offline = offline_policy::OfflineUi::load(&backend.store);
         let control = crate::manage::inbox_control::InboxControl::load(&backend.store);
         let control_ui = inbox_control::ControlUi::new(window, cx);
         let toolbars = crate::manage::toolbar::Toolbars::load(&backend.store);
@@ -4144,6 +4173,7 @@ impl MailApp {
             compose_options,
             outbox: vec![],
             outbox_generation: 0,
+            outbox_items: vec![],
             inline_replies: HashMap::new(),
             composer_subscriptions: HashMap::new(),
             signature_input,
@@ -4535,6 +4565,7 @@ impl MailApp {
             labels,
             label_ui,
             retention,
+            offline,
             remote_folder_ui: remote_folders::RemoteFolderUi::default(),
             control,
             control_ui,
@@ -4692,6 +4723,8 @@ impl MailApp {
             this.load_avatar(a, cx);
         }
         this.start_local_ai(cx);
+        // What waits in the Outbox, for the sidebar (sent by `send_due`).
+        this.load_outbox(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -5518,17 +5551,12 @@ impl MailApp {
         let forwarding = self.forwarding.clone();
         let all_mail = self.shows_all_mail();
         let now = chrono::Utc::now().timestamp();
-        let offline: Vec<(String, i64, crate::manage::store::Prefetch)> = self
+        // Each account's range, and its folders' own (`offline_policy`).
+        let offline_accounts: Vec<Account> = self
             .accounts
             .iter()
             .filter(|a| a.provider != Provider::Pop3)
-            .filter_map(|a| {
-                Some((
-                    a.id.clone(),
-                    a.sync.offline_since(now)?,
-                    crate::manage::backend::prefetch_for(a),
-                ))
-            })
+            .cloned()
             .collect();
         // Virtual folders of unread mail show how much is in them.
         let scopes = self.virtual_scopes();
@@ -5536,6 +5564,13 @@ impl MailApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    use crate::manage::offline_policy::{OfflinePolicies, Plan};
+                    let policies = OfflinePolicies::load(&store);
+                    let offline: Vec<(String, Plan)> = offline_accounts
+                        .iter()
+                        .map(|a| (a.id.clone(), Plan::for_account(a, &policies, now)))
+                        .filter(|(_, plan)| plan.downloads_any())
+                        .collect();
                     let virtual_unread = virtual_folders::count_unread(&store, scopes);
                     let raw = store.unread_counts()?;
                     // Recipients are only read when an alias has a view of its own.
@@ -5549,7 +5584,10 @@ impl MailApp {
                     crate::manage::widgets::publish_soon(store.clone());
                     Ok::<_, anyhow::Error>((
                         fwd::view_counts(raw, &rows, &accounts, &forwarding, all_mail),
-                        store.download_counts(crate::sync::transport::MAX_MESSAGE, &offline)?,
+                        store.download_counts_planned(
+                            crate::sync::transport::MAX_MESSAGE,
+                            &offline,
+                        )?,
                         virtual_unread,
                     ))
                 })
@@ -5857,6 +5895,7 @@ impl MailApp {
             key: self.menu_anim,
             opened: std::time::Instant::now(),
             window: None,
+            owner: None,
         });
         // Keyboard and screen reader users land in the menu; Tab moves
         // through its items and Escape closes it.
@@ -5983,6 +6022,21 @@ impl MailApp {
                 t!("local-folders-archive-mailbox"),
                 "hard-drive-download",
                 Action::Local(local_folders::LocalAction::ArchiveMailbox(
+                    id.into(),
+                    mailbox.clone(),
+                )),
+            ));
+        }
+        if self
+            .accounts
+            .iter()
+            .any(|a| a.id == id && a.provider != Provider::Pop3)
+            && crate::manage::offline_policy::takes_policy(&mailbox)
+        {
+            entries.push(entry(
+                t!("offline-policy-menu"),
+                "download",
+                Action::OfflinePolicy(offline_policy::OfflineAction::Edit(
                     id.into(),
                     mailbox.clone(),
                 )),
@@ -7551,8 +7605,19 @@ impl MailApp {
                                         d.subject.clone()
                                     },
                                     // Scheduled ones say when they go, or why
-                                    // they didn't.
+                                    // they didn't; the Outbox's that they wait.
                                     snippet: match d.send_at {
+                                        Some(_) if d.outbox.is_some() => {
+                                            if d.send_error.is_empty() {
+                                                t!("outbox-draft-waiting", body = d.body)
+                                            } else {
+                                                t!(
+                                                    "outbox-draft-failed",
+                                                    send_error = d.send_error,
+                                                    body = d.body
+                                                )
+                                            }
+                                        }
                                         Some(at) => {
                                             let when = crate::manage::composing::describe_later(
                                                 at,
@@ -7615,9 +7680,16 @@ impl MailApp {
     ) {
         // A calendar reminder's: no account, its event or task instead.
         let reminded = target.reminded();
+        // A reminder's Join Meeting, pressed where the system opens
+        // Picacho for it (iOS): its meeting.
+        let meeting = target
+            .meeting()
+            .filter(|_| target.action.as_deref() == Some(crate::display::notify::JOIN));
         if self.onboarding
             || self.retired
-            || (reminded.is_none() && !self.accounts.iter().any(|a| a.id == target.account))
+            || (reminded.is_none()
+                && meeting.is_none()
+                && !self.accounts.iter().any(|a| a.id == target.account))
         {
             return;
         }
@@ -7625,6 +7697,10 @@ impl MailApp {
             if self.lock.deferred.len() < 256 {
                 self.lock.deferred.push(applock::Deferred::Open(target));
             }
+            return;
+        }
+        if let Some(url) = meeting {
+            self.join_meeting(&url, cx);
             return;
         }
         if let Some(reminded) = reminded {
@@ -10663,6 +10739,7 @@ impl MailApp {
             Action::Start => self.begin_setup(Step::Provider, w, cx),
             Action::ChooseService(service) => self.choose_service(service, w, cx),
             Action::OpenLink(url) => self.open_external(url, cx),
+            Action::JoinMeeting(url) => self.join_meeting(&url, cx),
             Action::Discover => {
                 if self.step == Step::Email
                     && (self.onboarding || self.modal == Some(Modal::Connect))
@@ -11502,6 +11579,7 @@ impl MailApp {
                     message: Some(id),
                     messages: Vec::new(),
                     action: None,
+                    join: None,
                 },
                 w,
                 cx,
@@ -11924,6 +12002,8 @@ impl MailApp {
             Action::Junk(action) => self.junk_action(action, cx),
             Action::Labels(action) => self.label_action(action, w, cx),
             Action::Retention(action) => self.retention_action(action, w, cx),
+            Action::Outbox(action) => self.outbox_action(action, w, cx),
+            Action::OfflinePolicy(action) => self.offline_policy_action(action, w, cx),
             Action::RemoteFolders(action) => self.remote_folder_action(action, w, cx),
             Action::MailboxSharing(action) => self.mailbox_sharing_action(action, w, cx),
             Action::Tools(action) => self.tool_action(action, w, cx),
@@ -11936,6 +12016,7 @@ impl MailApp {
             Action::Certificates(action) => self.certificates_action(action, w, cx),
             Action::Migration(action) => self.migration_action(action, w, cx),
             Action::Calendar(action) => self.cal_action(action, w, cx),
+            Action::FindTime(action) => self.find_time_action(action, w, cx),
             Action::Lock(action) => self.lock_action(action, w, cx),
             Action::Tabs(action) => self.tabs_action(action, w, cx),
             Action::Palette(action) => self.palette_action(action, w, cx),
@@ -12009,8 +12090,9 @@ impl MailApp {
         if window && self.account.as_ref() == Some(&id) {
             self.open_mailbox(Some(id), self.mailbox(), w, cx);
         }
-        // A wider offline range starts downloading now; any change recounts.
-        if offline != OFFLINE_WHEN_OPENED {
+        // A wider offline range starts downloading now (or a narrower one
+        // lets go of what fell out of it); any change recounts.
+        if offline != OFFLINE_WHEN_OPENED || account.sync.offline_trim {
             self.download_account(account.clone(), cx);
         }
         // Proton's event watcher restarts at the new pace (or stops).
@@ -15861,6 +15943,7 @@ impl MailApp {
             Modal::NewLabel(_) => t!("ui-new-label-2"),
             Modal::Redirect => t!("redirect-title"),
             Modal::MailboxSharing => t!("mailbox-sharing-title"),
+            Modal::Outbox => t!("outbox-title"),
             Modal::Original => match self.source_view {
                 SourceView::Headers => t!("ui-message-headers"),
                 SourceView::Html => t!("ui-message-html"),
@@ -15892,6 +15975,7 @@ impl MailApp {
             Modal::NewLabel(target) => self.new_label_modal(target),
             Modal::Redirect => self.redirect_modal(cx),
             Modal::MailboxSharing => self.mailbox_sharing_modal(cx),
+            Modal::Outbox => self.outbox_modal(cx),
             Modal::Local(m) => self.local_modal(m, cx),
             Modal::Original => self.original_modal(cx),
             Modal::AvatarPresets(id) => self.presets_modal(id, cx),
@@ -15927,7 +16011,7 @@ impl MailApp {
                 Modal::AvatarPresets(_) => 560.,
                 Modal::Snooze(_) | Modal::FollowUp(_) => 600.,
                 Modal::Redirect | Modal::Local(local_folders::LocalModal::Archive) => 460.,
-                Modal::MailboxSharing => 560.,
+                Modal::MailboxSharing | Modal::Outbox => 560.,
                 Modal::Local(_) => 400.,
                 Modal::RemoveAccount(_)
                 | Modal::DeleteFolder(..)
@@ -18909,6 +18993,7 @@ mod tests {
             notify: false,
             offline_days: 365,
             offline_attachments: true,
+            offline_trim: true,
             proton_events_seconds: 60,
             proton_push: true,
             subscribed_only: true,
@@ -20373,6 +20458,7 @@ mod tests {
                     message: Some(m.id.clone()),
                     messages: Vec::new(),
                     action: None,
+                    join: None,
                 },
                 w,
                 cx,

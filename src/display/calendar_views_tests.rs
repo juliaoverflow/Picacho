@@ -199,3 +199,205 @@ fn an_event_dragged_on_the_time_grid_shows_where_it_goes(cx: &mut TestAppContext
         );
     });
 }
+
+/// `with_event`, and a second calendar, "Work", with "Standup" tomorrow
+/// from 9:00 to 9:30.
+fn with_two_calendars() -> Arc<Store> {
+    let store = with_event();
+    let work = "http://127.0.0.1:9/cal/work/";
+    let set = |key: &str, value: String| store.set_preference(key, &value).unwrap();
+    set(
+        "calendars",
+        serde_json::to_string(&[
+            Calendar {
+                href: HOME.into(),
+                name: "Home".into(),
+                writable: true,
+                ..Default::default()
+            },
+            Calendar {
+                href: work.into(),
+                name: "Work".into(),
+                writable: true,
+                ..Default::default()
+            },
+        ])
+        .unwrap(),
+    );
+    let mut events: Vec<Stored> =
+        serde_json::from_str(&store.preference("calendar_events").unwrap()).unwrap();
+    let day = tomorrow();
+    events.push(Stored {
+        event: Event {
+            uid: "standup".into(),
+            summary: "Standup".into(),
+            start: at(day, 9),
+            end: at(day, 9) + 1800,
+            ..Default::default()
+        },
+        calendar: work.into(),
+        href: format!("{work}standup.ics"),
+        ..Default::default()
+    });
+    set("calendar_events", serde_json::to_string(&events).unwrap());
+    store
+}
+
+#[gpui::test]
+fn a_day_is_shown_a_column_for_each_calendar(cx: &mut TestAppContext) {
+    let (view, cx) = open(with_two_calendars(), cx);
+    act(
+        &view,
+        Action::Calendar(CalAction::Open(AppView::Calendar)),
+        cx,
+    );
+    let day = tomorrow();
+    act(&view, Action::Calendar(CalAction::OpenDay(day)), cx);
+    frame(cx);
+    // One column, both events in it.
+    assert!(cx.debug_bounds(leak(format!("time-col-{day}"))).is_some());
+    assert!(
+        cx.debug_bounds(leak(format!("grid-event-{day}-1")))
+            .is_some()
+    );
+    assert!(cx.debug_bounds("calendar-day-split").is_some());
+    act(&view, Action::Calendar(CalAction::Split(true)), cx);
+    frame(cx);
+    // A column for Home and one for Work, side by side, each event in its own.
+    let home = cx
+        .debug_bounds(leak(format!("time-col-{day}-0")))
+        .expect("Home's column");
+    let work = cx
+        .debug_bounds(leak(format!("time-col-{day}-1")))
+        .expect("Work's column");
+    assert!(work.left() >= home.right() - px(1.));
+    let dentist = cx
+        .debug_bounds(leak(format!("grid-event-{day}-0-0")))
+        .unwrap();
+    let standup = cx
+        .debug_bounds(leak(format!("grid-event-{day}-1-0")))
+        .unwrap();
+    assert!(home.contains(&dentist.center()) && work.contains(&standup.center()));
+    assert!(
+        cx.debug_bounds(leak(format!("grid-event-{day}-0-1")))
+            .is_none()
+    );
+    // Kept for next time; the week isn't split.
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.backend
+                .store
+                .preference(super::calendar_views::DAY_SPLIT)
+                .as_deref(),
+            Some("1")
+        );
+    });
+    act(
+        &view,
+        Action::Calendar(CalAction::View(CalendarView::Week)),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds(leak(format!("time-col-{day}"))).is_some());
+    assert!(cx.debug_bounds("calendar-day-split").is_none());
+}
+
+#[gpui::test]
+fn find_a_time_shows_whos_busy_and_moves_the_event(cx: &mut TestAppContext) {
+    use super::find_time::FindTimeAction;
+    use crate::sync::ical::FreeBusy;
+    let (view, cx) = open(with_event(), cx);
+    act(
+        &view,
+        Action::Calendar(CalAction::Open(AppView::Calendar)),
+        cx,
+    );
+    act(&view, Action::EditEvent("dentist".into(), None), cx);
+    view.update_in(cx, |this, w, cx| {
+        this.event_guests
+            .set_values(vec!["bo@example.org".into()], w, cx)
+    });
+    act(&view, Action::FindTime(FindTimeAction::Open), cx);
+    cx.run_until_parked();
+    frame(cx);
+    let day = tomorrow();
+    // The dentist being moved isn't counted against Ana at its own time.
+    view.read_with(cx, |this, _| {
+        let (own, others) = this.own_time(at(day, 0), at(day + Days::days(1), 0));
+        assert_eq!(own, [(at(day, 10), at(day, 11))]);
+        assert!(others.is_empty());
+    });
+    // The event's day, a row for the organizer and one for the guest; the
+    // server out of reach is said.
+    view.read_with(cx, |this, _| {
+        let f = this.free_busy.as_ref().expect("the grid open");
+        assert_eq!(f.day, day);
+        assert_eq!(f.people, ["ana@example.org", "bo@example.org"]);
+        assert!(f.error.is_some());
+    });
+    assert!(cx.debug_bounds("event-find-time").is_some());
+    assert!(cx.debug_bounds("find-time-row-1").is_some());
+    assert!(cx.debug_bounds("find-time-error").is_some());
+    // As a server would answer: Ana at the dentist; Bo busy from 8:00 to
+    // 9:00, and at work from 9:30 until 17:00.
+    view.update(cx, |this, cx| {
+        let f = this.free_busy.as_mut().unwrap();
+        f.error = None;
+        f.found = Some(vec![
+            FreeBusy {
+                attendee: "ana@example.org".into(),
+                busy: vec![(at(day, 10), at(day, 11))],
+                ..Default::default()
+            },
+            FreeBusy {
+                attendee: "bo@example.org".into(),
+                busy: vec![(at(day, 8), at(day, 9))],
+                away: vec![
+                    (at(day, 0), at(day, 9) + 1800),
+                    (at(day, 17), at(day + Days::days(1), 0)),
+                ],
+            },
+        ]);
+        cx.notify();
+    });
+    frame(cx);
+    frame(cx);
+    // Bo's time away is shaded in his row.
+    assert!(cx.debug_bounds("find-time-away-1-0").is_some());
+    // Opened below the editor's fold, it was scrolled into view.
+    let editor = cx.debug_bounds("event-editor").unwrap();
+    let first = cx
+        .debug_bounds("find-time-suggestion-0")
+        .expect("times free for everyone");
+    assert!(editor.contains(&first.center()), "{first:?} in {editor:?}");
+    // The first hour both are free and Bo is at work: 11:00.
+    cx.simulate_click(first.center(), Modifiers::none());
+    cx.run_until_parked();
+    let fields = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |this, cx| {
+            (
+                this.event_start.read(cx).value().to_string(),
+                this.event_end.read(cx).value().to_string(),
+            )
+        })
+    };
+    let ymd = day.format("%Y-%m-%d");
+    assert_eq!(fields(cx), (format!("{ymd} 11:00"), format!("{ymd} 12:00")));
+    // A slot of the grid pressed: 14:00 (slots of half an hour from 6:00).
+    let slot = cx
+        .debug_bounds(leak(format!(
+            "find-time-slot-1-{}",
+            (14 - super::find_time::FROM_HOUR) * 2
+        )))
+        .unwrap();
+    cx.simulate_click(slot.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(fields(cx), (format!("{ymd} 14:00"), format!("{ymd} 15:00")));
+    act(&view, Action::FindTime(FindTimeAction::Day(1)), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.free_busy.as_ref().unwrap().day, day + Days::days(1))
+    });
+    act(&view, Action::FindTime(FindTimeAction::Close), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("event-find-time").is_none());
+}

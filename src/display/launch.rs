@@ -343,6 +343,7 @@ mod tests {
                 message: Some("m".into()),
                 messages: vec![],
                 action: None,
+                join: None,
             })
             .unwrap()
         );
@@ -399,6 +400,7 @@ mod tests {
                     message: Some("m".into()),
                     messages: vec![],
                     action: action.map(str::to_owned),
+                    join: None,
                 })
                 .unwrap()
             )

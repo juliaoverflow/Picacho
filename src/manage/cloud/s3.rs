@@ -19,6 +19,8 @@ use std::time::Duration;
 /// at most 10,000 of them): what a request holds in memory.
 const PART: usize = 16 * 1024 * 1024;
 const MAX_PARTS: u64 = 10_000;
+/// The most pages of a folder's listing read (a thousand names each).
+const MAX_LIST_PAGES: usize = 20;
 /// The longest a signed link works for (SigV4's own limit).
 pub const MAX_LINK_DAYS: u32 = 7;
 
@@ -408,6 +410,82 @@ impl S3 {
             self.multipart(upload, &key, &described)?;
         }
         self.link(&key)
+    }
+
+    /// Uploads `local` as `name` in `folder` (a backup: no link is made).
+    pub fn put(&self, local: &Path, folder: &[String], name: &str) -> Result<()> {
+        self.put_upload(Upload::open(local)?, folder, name)
+    }
+
+    fn put_upload(&self, upload: Upload, folder: &[String], name: &str) -> Result<()> {
+        let mut key = folder.to_vec();
+        key.push(crate::manage::backend::opened::safe_file_name(name));
+        let described = [("content-type", "application/octet-stream".to_owned())];
+        if upload.len <= self.part_size as u64 {
+            let bytes = upload
+                .into_bytes(self.part_size)
+                .map_err(|_| anyhow::anyhow!(t!("manage-cloud-file-changed")))?;
+            let response = self.send("PUT", &key, &[], &described, Some(bytes))?;
+            self.ok(response)?;
+            Ok(())
+        } else {
+            self.multipart(upload, &key, &described)
+        }
+    }
+
+    /// The names of the files directly in `folder` (ListObjectsV2, a page
+    /// at a time, at most `MAX_LIST_PAGES` of them).
+    pub fn list(&self, folder: &[String]) -> Result<Vec<String>> {
+        let mut prefix = folder.join("/");
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        let mut names = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..MAX_LIST_PAGES {
+            let mut query = vec![
+                ("delimiter".to_owned(), sigv4::encode("/")),
+                ("list-type".to_owned(), "2".to_owned()),
+                ("prefix".to_owned(), sigv4::encode(&prefix)),
+            ];
+            if let Some(t) = &token {
+                query.push(("continuation-token".to_owned(), sigv4::encode(t)));
+            }
+            let response = self.send("GET", &[], &query, &[], None)?;
+            let text = answer_text(self.ok(response)?)?;
+            let doc = roxmltree::Document::parse(text.trim())
+                .map_err(|_| anyhow::anyhow!(t!("manage-cloud-s3-no-upload")))?;
+            for key in doc
+                .descendants()
+                .filter(|n| n.tag_name().name() == "Contents")
+                .filter_map(|n| n.children().find(|c| c.tag_name().name() == "Key"))
+                .filter_map(|n| n.text())
+            {
+                if let Some(name) = key.strip_prefix(prefix.as_str())
+                    && !name.is_empty()
+                    && !name.contains('/')
+                {
+                    names.push(name.to_owned());
+                }
+            }
+            let truncated = xml_text(&text, "IsTruncated").is_some_and(|t| t == "true");
+            token = xml_text(&text, "NextContinuationToken");
+            if !truncated || token.is_none() {
+                break;
+            }
+        }
+        Ok(names)
+    }
+
+    /// Deletes the file `name` in `folder` (one already gone is no error).
+    pub fn delete(&self, folder: &[String], name: &str) -> Result<()> {
+        let mut key = folder.to_vec();
+        key.push(name.to_owned());
+        let response = self.send("DELETE", &key, &[], &[], None)?;
+        if response.status().as_u16() == 404 {
+            return Ok(());
+        }
+        self.ok(response).map(|_| ())
     }
 
     /// Uploads a large file a part at a time; given up, the upload is
@@ -801,6 +879,58 @@ mod tests {
             seen.last().unwrap().starts_with("DELETE ")
                 && seen.last().unwrap().contains("?uploadId=u2 "),
             "{seen:?}"
+        );
+    }
+
+    /// Backups go under their own names in the folder given, are listed
+    /// a page at a time, and old ones deleted.
+    #[test]
+    fn backups_are_put_listed_and_deleted() {
+        let (base, seen) = test_server(|method, path, _| {
+            match method {
+            "GET" if !path.contains("continuation-token") => (
+                "200 OK".into(),
+                String::new(),
+                "<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>Large/Backups/a.picacho-backup</Key></Contents><Contents><Key>Large/Backups/sub/x</Key></Contents><NextContinuationToken>t/1</NextContinuationToken></ListBucketResult>".into(),
+            ),
+            "GET" => (
+                "200 OK".into(),
+                String::new(),
+                "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>Large/Backups/b c.picacho-backup</Key></Contents></ListBucketResult>".into(),
+            ),
+            "DELETE" if path.contains("gone") => {
+                ("404 Not Found".into(), String::new(), String::new())
+            }
+            _ => ("200 OK".into(), "ETag: \"e\"\r\n".into(), String::new()),
+        }
+        });
+        let s3 = S3::new(&storage(&base), "secret", tls()).unwrap();
+        let folder = crate::manage::cloud::backup_folder("Large");
+        s3.put_upload(
+            Upload::from_bytes(vec![1u8; 10]),
+            &folder,
+            "a b.picacho-backup",
+        )
+        .unwrap();
+        assert_eq!(
+            s3.list(&folder).unwrap(),
+            ["a.picacho-backup", "b c.picacho-backup"]
+        );
+        s3.delete(&folder, "a.picacho-backup").unwrap();
+        s3.delete(&folder, "gone").unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(
+            seen[0],
+            "PUT /mail-files/Large/Backups/a%20b.picacho-backup 10 aws4"
+        );
+        assert_eq!(
+            seen[1],
+            "GET /mail-files?delimiter=%2F&list-type=2&prefix=Large%2FBackups%2F 0 aws4"
+        );
+        assert!(seen[2].contains("?continuation-token=t%2F1&"), "{seen:?}");
+        assert_eq!(
+            seen[3],
+            "DELETE /mail-files/Large/Backups/a.picacho-backup 0 aws4"
         );
     }
 

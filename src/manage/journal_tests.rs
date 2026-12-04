@@ -280,3 +280,209 @@ fn notebooks_of_servers_no_longer_set_up_go() -> Result<()> {
     );
     Ok(())
 }
+
+/// Two computers' notebooks on this computer, exchanged as Settings Sync
+/// does (`share`): merged both ways, changes and removals following, a
+/// notebook removed on one while a note was added to it on the other
+/// kept with that note, and nothing removed here since brought back.
+#[test]
+fn notebooks_on_this_computer_are_shared_between_computers() -> Result<()> {
+    use crate::manage::backend::shared::now_ms;
+    let (a, _pa) = backend()?;
+    let (b, _pb) = backend()?;
+    // Until both hold the list merged, nothing more to share: at most a
+    // round more, for a notebook kept for a note added to it.
+    let exchange = || -> Result<()> {
+        for _ in 0..3 {
+            let merged = a.shared_notebooks().merge(b.shared_notebooks(), now_ms());
+            a.take_shared_notebooks(&merged)?;
+            b.take_shared_notebooks(&merged)?;
+            if a.shared_notebooks() == merged && b.shared_notebooks() == merged {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("never the same on both")
+    };
+    let titles = |x: &Backend, nb: Option<&str>| {
+        let mut t: Vec<String> = x.user_notes(nb).iter().map(|n| n.title()).collect();
+        t.sort();
+        t
+    };
+    let diary = a.create_notebook(LOCAL_SOURCE, "Diary")?;
+    let monday = a.add_user_note(&NoteDraft {
+        title: "Monday".into(),
+        notebook: diary.id.clone(),
+        ..Default::default()
+    })?;
+    let ideas = a.add_user_note(&NoteDraft {
+        title: "Ideas".into(),
+        ..Default::default()
+    })?;
+    b.add_user_note(&NoteDraft {
+        title: "Shopping".into(),
+        ..Default::default()
+    })?;
+    // Shared sealed, never merged when unreadable.
+    let mut bad = a.shared_notebooks();
+    bad.entries[0].name = Some("Two\nlines".into());
+    assert!(a.take_shared_notebooks(&bad).is_err());
+    exchange()?;
+    assert_eq!(titles(&b, None), ["Ideas", "Monday", "Shopping"]);
+    assert_eq!(b.notebook(&diary.id).unwrap().name, "Diary");
+    assert_eq!(titles(&a, Some(DEFAULT_LOCAL)), ["Ideas", "Shopping"]);
+
+    // Changed on one, deleted and renamed on the other.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    b.edit_user_note(
+        &diary.id,
+        monday.uid(),
+        &NoteDraft {
+            title: "Monday".into(),
+            body: "Rain".into(),
+            ..Default::default()
+        },
+    )?;
+    a.delete_user_note(DEFAULT_LOCAL, ideas.uid())?;
+    a.rename_notebook(&diary.id, "Journal")?;
+    exchange()?;
+    assert_eq!(titles(&b, None), ["Monday", "Shopping"]);
+    assert_eq!(
+        a.user_note(&diary.id, monday.uid())
+            .unwrap()
+            .journal
+            .description,
+        "Rain"
+    );
+    assert_eq!(b.notebook(&diary.id).unwrap().name, "Journal");
+
+    // Removed on one while a note was added on the other: kept, with it.
+    b.delete_notebook(&diary.id)?;
+    a.add_user_note(&NoteDraft {
+        title: "Tuesday".into(),
+        notebook: diary.id.clone(),
+        ..Default::default()
+    })?;
+    exchange()?;
+    assert_eq!(titles(&a, Some(&diary.id)), ["Tuesday"]);
+    assert_eq!(titles(&b, Some(&diary.id)), ["Tuesday"]);
+    assert_eq!(b.notebook(&diary.id).unwrap().name, "Journal");
+    // Removed with no note left: gone on both.
+    let tuesday = a.user_notes(Some(&diary.id)).remove(0);
+    b.delete_notebook(&diary.id)?;
+    exchange()?;
+    assert!(a.notebook(&diary.id).is_none());
+    assert!(a.user_note(&diary.id, tuesday.uid()).is_none());
+
+    // Deleted here after the list was read: not brought back.
+    let list = a.shared_notebooks();
+    let shopping = a.user_notes(None).remove(0);
+    a.delete_user_note(DEFAULT_LOCAL, shopping.uid())?;
+    a.take_shared_notebooks(&list.merge(b.shared_notebooks(), now_ms()))?;
+    assert!(a.user_notes(None).is_empty());
+    exchange()?;
+    assert!(b.user_notes(None).is_empty());
+    Ok(())
+}
+
+/// One note changed on two computers within the same second (as LAST-
+/// MODIFIED counts): each keeps the same one, whichever shares first.
+#[test]
+fn a_note_changed_on_two_computers_in_one_second_ends_the_same_on_both() -> Result<()> {
+    use crate::manage::backend::shared::now_ms;
+    let (a, _pa) = backend()?;
+    let (b, _pb) = backend()?;
+    let note = a.add_user_note(&NoteDraft {
+        title: "Plan".into(),
+        ..Default::default()
+    })?;
+    b.take_shared_notebooks(&a.shared_notebooks())?;
+    // Each changes it, stamped with the same second.
+    let at = note.journal.modified + 5;
+    for (x, text) in [(&a, "From A"), (&b, "From B")] {
+        let mut n = x.user_note(DEFAULT_LOCAL, note.uid()).unwrap();
+        n.journal.description = text.into();
+        n.journal.modified = at;
+        x.store.save_journal_note(
+            DEFAULT_LOCAL,
+            note.uid(),
+            at,
+            JournalState::Clean,
+            &serde_json::to_string(&n)?,
+        )?;
+    }
+    // Through a server, as `shared` does: A writes its list there, B
+    // merges into its own and writes that, then A merges again.
+    let server = a.shared_notebooks();
+    let server = b.shared_notebooks().merge(server, now_ms());
+    b.take_shared_notebooks(&server)?;
+    let server = a.shared_notebooks().merge(server, now_ms());
+    a.take_shared_notebooks(&server)?;
+    let text = |x: &Backend| {
+        x.user_note(DEFAULT_LOCAL, note.uid())
+            .unwrap()
+            .journal
+            .description
+    };
+    assert_eq!(text(&a), text(&b));
+    assert_eq!(a.shared_notebooks(), b.shared_notebooks());
+    Ok(())
+}
+
+/// Notes past what fits deflated stay on this computer, the oldest ones,
+/// and are counted for Settings.
+#[test]
+fn notes_past_what_fits_stay_here_and_are_counted() -> Result<()> {
+    use flate2::{Compression, write::DeflateEncoder};
+    use std::io::Write as _;
+    let (b, _p) = backend()?;
+    let small = b.add_user_note(&NoteDraft {
+        title: "Small".into(),
+        ..Default::default()
+    })?;
+    assert_eq!(b.shared_notebooks_left_out(), 0);
+    // Older than the rest (all made within a second or so).
+    let mut older = small.clone();
+    older.journal.created -= 100;
+    older.journal.modified -= 100;
+    b.store.save_journal_note(
+        DEFAULT_LOCAL,
+        small.uid(),
+        older.changed(),
+        JournalState::Clean,
+        &serde_json::to_string(&older)?,
+    )?;
+    // Text that hardly compresses: 24 notes of 240 KB.
+    let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+    let alphabet = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ,.";
+    for i in 0..24 {
+        let body: String = (0..240 * 1024)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                alphabet[(x % alphabet.len() as u64) as usize] as char
+            })
+            .collect();
+        b.add_user_note(&NoteDraft {
+            title: format!("Big {i}"),
+            body,
+            ..Default::default()
+        })?;
+    }
+    let left_out = b.shared_notebooks_left_out();
+    let list = b.shared_notebooks();
+    let shared = list.entries.len();
+    assert!(
+        left_out > 0 && shared > 1,
+        "{left_out} left out, {shared} shared"
+    );
+    assert_eq!(shared + left_out, 25);
+    // The oldest go first: the first note made is left out.
+    assert!(!list.entries.iter().any(|e| e.key.ends_with(small.uid())));
+    // As sealed: deflated, inside the bound.
+    let mut deflate = DeflateEncoder::new(Vec::new(), Compression::default());
+    deflate.write_all(serde_json::to_string(&list)?.as_bytes())?;
+    let packed = deflate.finish()?.len() as u64;
+    assert!(packed <= share::MOST_PACKED, "{packed}");
+    Ok(())
+}

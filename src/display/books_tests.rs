@@ -254,6 +254,7 @@ fn a_reminder_tapped_opens_its_event_on_its_day_and_a_task_in_tasks(cx: &mut Tes
         message: None,
         messages: Vec::new(),
         action: Some(reminded.action()),
+        join: None,
     };
     let day = chrono::DateTime::from_timestamp(tomorrow, 0)
         .unwrap()
@@ -307,4 +308,43 @@ fn a_reminder_tapped_opens_its_event_on_its_day_and_a_task_in_tasks(cx: &mut Tes
     view.read_with(cx, |this, _| {
         assert_eq!(this.app_view, Some(AppView::Tasks))
     });
+}
+
+#[gpui::test]
+fn an_events_video_meeting_is_joined_in_one_click(cx: &mut TestAppContext) {
+    let store = several();
+    // Standup's notes name its Zoom meeting.
+    let mut events: Vec<Stored> =
+        serde_json::from_str(&store.preference("calendar_events").unwrap()).unwrap();
+    let zoom = "https://us02web.zoom.us/j/81234567890?pwd=abc";
+    events[1].event.description = format!("Join Zoom Meeting\n{zoom}\nMeeting ID: 812");
+    store
+        .set_preference("calendar_events", &serde_json::to_string(&events).unwrap())
+        .unwrap();
+    let (view, cx) = open(store, cx);
+    act(
+        &view,
+        Action::Calendar(CalAction::Open(AppView::Calendar)),
+        cx,
+    );
+    frame(cx);
+    // The agenda: Join on Standup's row (the second), not Dentist's.
+    assert!(cx.debug_bounds("event-join-0").is_none());
+    let join = cx
+        .debug_bounds("event-join-1")
+        .expect("Join on Standup")
+        .center();
+    cx.simulate_click(join, Modifiers::none());
+    frame(cx);
+    assert_eq!(cx.opened_url().as_deref(), Some(zoom));
+    // It joined only: the event didn't open as the row's click does.
+    view.read_with(cx, |this, _| assert_eq!(this.event_editing, None));
+    // Its details: Join Zoom, beside where it is.
+    act(&view, Action::EditEvent("Standup".into(), None), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("event-join").is_some());
+    act(&view, Action::CancelEventEdit, cx);
+    act(&view, Action::EditEvent("Dentist".into(), None), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("event-join").is_none());
 }

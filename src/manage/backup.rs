@@ -33,6 +33,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+/// Full archives of the profile: all mail, calendars, contacts and notes.
+#[path = "profile_archive.rs"]
+pub mod profile_archive;
+/// Backups made on their own, daily or weekly.
+#[path = "backup_schedule.rs"]
+pub mod schedule;
+
 /// A backup file's extension.
 pub const EXTENSION: &str = "picacho-backup";
 /// What the file says it is.
@@ -122,6 +129,8 @@ const NOT_BACKED_UP: &[&str] = &[
     "local_folders",
     // Widgets' and the window's states.
     "widget",
+    // Scheduled backups: where this computer keeps them, and how they went.
+    "backup_schedule",
     "open_tabs",
     "last_place",
     "system_search",
@@ -424,6 +433,18 @@ fn derive(passphrase: &str, kdf: &KdfParams) -> Result<Zeroizing<[u8; 32]>> {
     crate::manage::crypto::argon2(passphrase, &salt, kdf)
 }
 
+/// The key derivation's settings for something sealed now, with a new salt.
+fn new_kdf() -> KdfParams {
+    let salt: [u8; 16] = rand::random();
+    KdfParams {
+        alg: "argon2id".into(),
+        memory_kib: KDF_MEMORY_KIB,
+        iterations: KDF_ITERATIONS,
+        parallelism: KDF_PARALLELISM,
+        salt: base64::engine::general_purpose::STANDARD.encode(salt),
+    }
+}
+
 /// `contents` as a backup file's bytes, sealed with `passphrase` if given.
 pub fn write(contents: &Contents, passphrase: Option<&str>) -> Result<Vec<u8>> {
     if !contents.credentials.is_empty() {
@@ -446,14 +467,7 @@ pub fn write(contents: &Contents, passphrase: Option<&str>) -> Result<Vec<u8>> {
                 passphrase.chars().count() >= MIN_PASSPHRASE,
                 t!("manage-backup-passphrase-too-short", min = MIN_PASSPHRASE)
             );
-            let salt: [u8; 16] = rand::random();
-            let kdf = KdfParams {
-                alg: "argon2id".into(),
-                memory_kib: KDF_MEMORY_KIB,
-                iterations: KDF_ITERATIONS,
-                parallelism: KDF_PARALLELISM,
-                salt: base64::engine::general_purpose::STANDARD.encode(salt),
-            };
+            let kdf = new_kdf();
             let key = derive(passphrase, &kdf)?;
             let plain = Zeroizing::new(serde_json::to_vec(contents)?);
             let nonce: [u8; 12] = rand::random();

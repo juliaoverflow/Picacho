@@ -1843,9 +1843,6 @@ impl Backend {
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<LocalOutcome> {
-        let dir = self.local_dir(folder)?;
-        let mut messages = self.local_messages(folder)?;
-        messages.sort_by_key(|m| m.date);
         let partial = path.with_extension(format!("{}.partial", uuid::Uuid::new_v4().simple()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -1862,12 +1859,30 @@ impl Backend {
         }
         let mut cleanup = Partial(&partial, false);
         let mut out = std::io::BufWriter::new(file);
+        let outcome = self.write_local_mbox(folder, &mut out, cancel)?;
+        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        std::fs::rename(&partial, path)?;
+        cleanup.1 = true;
+        Ok(outcome)
+    }
+
+    /// Writes a local folder's messages (not its folders') to `out` in mbox
+    /// form, oldest first: `export_local`, and full archives
+    /// (`backup::profile_archive`).
+    pub(crate) fn write_local_mbox(
+        &self,
+        folder: &FolderPath,
+        mut out: &mut dyn std::io::Write,
+        cancel: &AtomicBool,
+    ) -> Result<LocalOutcome> {
+        let dir = self.local_dir(folder)?;
+        let mut messages = self.local_messages(folder)?;
+        messages.sort_by_key(|m| m.date);
         let mut outcome = LocalOutcome::default();
         let uniques: Vec<String> = messages.iter().map(|m| m.unique.clone()).collect();
         let found = locate(&dir, &uniques);
         for m in &messages {
             if cancel.load(Ordering::Relaxed) {
-                drop(out);
                 bail!(t!("manage-archive-the-export-was-stopped"));
             }
             let raw = found
@@ -1883,9 +1898,6 @@ impl Backend {
                 Err(_) => outcome.skipped += 1,
             }
         }
-        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(&partial, path)?;
-        cleanup.1 = true;
         Ok(outcome)
     }
 }

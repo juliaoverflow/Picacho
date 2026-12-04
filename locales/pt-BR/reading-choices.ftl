@@ -1,0 +1,51 @@
+# Picacho in Brazilian Portuguese: a community translation of locales/en/reading-choices.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+reading-choices-always-load-from = Sempre carregar conteúdo remoto de { $sender }
+
+reading-choices-always-load-from-everyone-at = Sempre carregar conteúdo remoto de todos em { $domain }
+
+reading-choices-stop-loading-from = Parar de carregar conteúdo remoto de { $sender }
+
+reading-choices-load-remote-content-from = Carregar conteúdo remoto de
+
+reading-choices-load-remote-content-from-about = Os e-mails destes remetentes, ou de todos nestes domínios, mostram suas imagens enquanto as dos demais são bloqueadas. Qualquer pessoa pode escrever o endereço de um remetente, então adicione apenas remetentes cujo rastreamento não incomode você.
+
+reading-choices-add = Adicionar
+
+reading-choices-as-the-message-says = Como a mensagem indica
+
+reading-choices-only-mail-from-an-account = Somente e-mails de uma conta podem ser lidos em outra codificação.
+
+reading-choices-this-message-is-too-large = Esta mensagem é grande demais para ser guardada, então não pode ser lida de novo em outra codificação.
+
+reading-choices-unicode = Unicode ({ $encoding })
+
+reading-choices-western = Ocidental ({ $encoding })
+
+reading-choices-central-european = Europeu central ({ $encoding })
+
+reading-choices-cyrillic = Cirílico ({ $encoding })
+
+reading-choices-greek = Grego ({ $encoding })
+
+reading-choices-turkish = Turco ({ $encoding })
+
+reading-choices-hebrew = Hebraico ({ $encoding })
+
+reading-choices-arabic = Árabe ({ $encoding })
+
+reading-choices-baltic = Báltico ({ $encoding })
+
+reading-choices-vietnamese = Vietnamita ({ $encoding })
+
+reading-choices-thai = Tailandês ({ $encoding })
+
+reading-choices-japanese = Japonês ({ $encoding })
+
+reading-choices-chinese-simplified = Chinês simplificado ({ $encoding })
+
+reading-choices-chinese-traditional = Chinês tradicional ({ $encoding })
+
+reading-choices-korean = Coreano ({ $encoding })

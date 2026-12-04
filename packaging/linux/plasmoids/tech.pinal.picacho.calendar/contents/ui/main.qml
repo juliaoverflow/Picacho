@@ -86,6 +86,12 @@ PlasmoidItem {
         return label;
     }
 
+    // A meeting's link as Picacho writes it: https, nothing else.
+    function isMeetingLink(url) {
+        return typeof url === "string" && url.length > 8 && url.length <= 2048
+            && url.substring(0, 8).toLowerCase() === "https://";
+    }
+
     function applySnapshot(snap) {
         root.snapshot = snap;
         root.accentColor = rgb24ToColor(isDarkTheme() ? (snap.accent_dark || 0x86cfaa) : (snap.accent_light || 0x246846));
@@ -293,6 +299,21 @@ PlasmoidItem {
                                 opacity: 0.62
                                 elide: Text.ElideRight
                             }
+                        }
+
+                        // The event's video meeting (Zoom, Meet, Teams…),
+                        // opened in one click; only https links are written.
+                        PlasmaComponents.ToolButton {
+                            visible: root.isMeetingLink(modelData.join_url)
+                            icon.name: "camera-video"
+                            text: word("join", "Join")
+                            display: PlasmaComponents.AbstractButton.TextBesideIcon
+                            Layout.alignment: Qt.AlignVCenter
+                            onClicked: Qt.openUrlExternally(modelData.join_url)
+                            PlasmaComponents.ToolTip.text: modelData.join_service
+                                ? word("join-service", "Join %1", modelData.join_service)
+                                : word("join-meeting", "Join Meeting")
+                            PlasmaComponents.ToolTip.visible: hovered
                         }
                     }
                 }

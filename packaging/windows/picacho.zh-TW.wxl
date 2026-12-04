@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer's words (picacho.wxs), in Traditional Chinese: a
+  translation of picacho.en-US.wxl. Language is Traditional Chinese's
+  Windows LCID (1028, Taiwan). Codepage 950 (Big5) holds its characters.
+-->
+<WixLocalization Culture="zh-TW" Codepage="950" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1028" />
+  <String Id="SummaryDescription" Value="Picacho 電子郵件" />
+  <String Id="NewerInstalled" Value="已安裝較新版本的 Picacho。" />
+  <String Id="OpenPicacho" Value="開啟 Picacho" />
+  <String Id="EmailMessage" Value="電子郵件" />
+  <String Id="OutlookEmailMessage" Value="Outlook 電子郵件" />
+  <String Id="ApplicationDescription" Value="快速、原生的電子郵件，適用於你的所有收件匣" />
+  <String Id="ShortcutDescription" Value="電子郵件" />
+</WixLocalization>

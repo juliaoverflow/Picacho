@@ -23,6 +23,8 @@ mod watch;
 use watch::{ProtonNotice, Watcher};
 #[path = "offline.rs"]
 pub(crate) mod offline;
+#[path = "outbox.rs"]
+pub mod outbox;
 #[path = "snooze.rs"]
 pub(crate) mod snooze;
 pub use snooze::Snoozed;
@@ -2306,6 +2308,7 @@ impl Backend {
         if retention.follow_renames(&a.id, moved) {
             retention.save(&self.store)?;
         }
+        crate::manage::offline_policy::follow_renames(&self.store, &a.id, moved)?;
         Ok(())
     }
     /// The account's folders renamed by another client whose cache was
@@ -3397,7 +3400,15 @@ impl Backend {
                 Provider::Proton | Provider::Jmap => None,
                 _ => self.with_imap(a, |c| {
                     c.select_for(m)?;
-                    let leaves = structure(&mut c.session, m.uid)?;
+                    // A structure that can't be read: the message
+                    // downloads whole instead.
+                    let leaves = match structure(&mut c.session, m.uid) {
+                        Ok(leaves) => leaves,
+                        Err(e) if crate::sync::transport::unreadable_reply(&e) => {
+                            return Ok(None);
+                        }
+                        Err(e) => return Err(e),
+                    };
                     if !carries_files(&leaves) {
                         return Ok(None);
                     }
@@ -3475,11 +3486,8 @@ impl Backend {
                     c.select_for(chunk[0])?;
                     let uids: Vec<u32> = chunk.iter().map(|m| m.uid).collect();
                     let mut got = 0;
-                    for f in c
-                        .session
-                        .uid_fetch(uid_set(&uids), "(UID BODY.PEEK[])")?
-                        .iter()
-                    {
+                    let fetched = crate::sync::transport::fetch_sources(&mut c.session, &uids)?;
+                    for f in fetched.iter().flat_map(|f| f.iter()) {
                         let (Some(uid), Some(raw)) = (f.uid, f.body()) else {
                             continue;
                         };
@@ -4169,6 +4177,7 @@ impl Backend {
         if retention.follow_renames(&a.id, &change.moved) {
             retention.save(&self.store)?;
         }
+        crate::manage::offline_policy::follow_renames(&self.store, &a.id, &change.moved)?;
         Ok(change)
     }
     fn rename_remote_folder_now(
@@ -4327,6 +4336,7 @@ impl Backend {
         if retention.follow_renames(&a.id, &change.moved) {
             retention.save(&self.store)?;
         }
+        crate::manage::offline_policy::follow_renames(&self.store, &a.id, &change.moved)?;
         Ok(change)
     }
     /// Subscribes to one of the account's own folders on its server, or
@@ -4387,6 +4397,7 @@ impl Backend {
         if retention.forget_folder(&a.id, name) {
             retention.save(&self.store)?;
         }
+        crate::manage::offline_policy::forget_folder(&self.store, &a.id, name)?;
         Ok(folders)
     }
     fn delete_remote_folder_now(&self, a: &Account, name: &str) -> Result<Vec<RemoteFolder>> {
@@ -5291,45 +5302,78 @@ impl Backend {
         if a.provider == Provider::Pop3 {
             return Ok(0);
         }
-        // Only mail inside the account's offline range downloads ahead of
-        // time; the rest downloads when it is opened.
-        let Some(since) = a.sync.offline_since(chrono::Utc::now().timestamp()) else {
+        // Only mail inside the account's offline range, or its folder's,
+        // downloads ahead of time; the rest downloads when it is opened.
+        let plan = self.offline_plan(a);
+        if !plan.downloads_any() {
+            self.trim_offline(a, &plan);
             return Ok(0);
-        };
-        let prefetch = prefetch_for(a);
+        }
+        let stored = self.download_batch_planned(a, max, &plan)?;
+        // Caught up: what fell out of range lets go of its space.
+        if stored == 0 {
+            self.trim_offline(a, &plan);
+        }
+        Ok(stored)
+    }
+    /// How `a`'s mail downloads ahead of time now, folder by folder.
+    pub fn offline_plan(&self, a: &Account) -> crate::manage::offline_policy::Plan {
+        use crate::manage::offline_policy::{OfflinePolicies, Plan};
+        Plan::for_account(
+            a,
+            &OfflinePolicies::load(&self.store),
+            chrono::Utc::now().timestamp(),
+        )
+    }
+    /// Lets go of a batch of what `a` downloaded of mail now outside the
+    /// range its plan keeps, where it says to. IMAP's mail without a UID
+    /// is kept: it may be only here.
+    fn trim_offline(&self, a: &Account, plan: &crate::manage::offline_policy::Plan) {
+        if a.provider == Provider::Pop3 || !plan.trims_any() {
+            return;
+        }
+        let need_uid = !Self::uses_api(a);
+        let batch = crate::manage::offline_policy::TRIM_BATCH;
+        if let Err(e) = self.store.trim_sources(&a.id, plan, need_uid, batch) {
+            eprintln!("Picacho: offline contents couldn't be let go: {e:#}");
+        }
+    }
+    fn download_batch_planned(
+        &self,
+        a: &Account,
+        max: usize,
+        plan: &crate::manage::offline_policy::Plan,
+    ) -> Result<usize> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.ensure_background(a)?;
         if a.provider == Provider::Proton {
-            return self.download_batch_proton(a, max, since);
+            return self.download_batch_proton(a, max, plan);
         }
         if a.zero_access() {
-            return self.download_batch_za(a, max, since);
+            return self.download_batch_za(a, max, plan);
         }
         if a.provider == Provider::Jmap {
-            return self.download_batch_jmap(a, max, since);
+            return self.download_batch_jmap(a, max, plan);
         }
         if a.gmail_api() {
-            return self.download_batch_gmail(a, max, since);
+            return self.download_batch_gmail(a, max, plan);
         }
         if a.graph() {
-            return self.download_batch_graph(a, max, since);
+            return self.download_batch_graph(a, max, plan);
         }
         if a.ews() {
-            return self.download_batch_ews(a, max, since);
+            return self.download_batch_ews(a, max, plan);
         }
         // A Gmail message appears once per label; download it only once.
         let mut shared = if a.provider == Provider::Gmail {
-            self.store.share_gmail_raw(&a.id)?
+            self.store.share_gmail_raw_planned(&a.id, plan)?
         } else {
             0
         };
         let mut budget = 12 * 1024 * 1024usize;
         let mut pending: Vec<Mail> = Vec::new();
-        for m in self
-            .store
-            .missing(&a.id, MAX_MESSAGE, max, since, prefetch)?
-        {
+        for m in self.store.missing_planned(&a.id, MAX_MESSAGE, max, plan)? {
             if !pending.is_empty() && m.size as usize > budget {
                 break;
             }
@@ -5379,9 +5423,15 @@ impl Backend {
                     // has its text alone read now (`Prefetch::Text`), and
                     // the rest downloads when it is opened.
                     let mut whole: Vec<u32> = chunk.to_vec();
-                    if prefetch == Prefetch::Text {
-                        let parts = structures(&mut c.session, chunk)?;
+                    if plan.prefetch_of(group[0]) == Prefetch::Text {
+                        // A message whose structure can't be read downloads
+                        // whole instead.
+                        let (parts, unreadable) = crate::sync::transport::structures_or_unreadable(
+                            &mut c.session,
+                            chunk,
+                        )?;
                         whole.clear();
+                        whole.extend(unreadable);
                         let mut rows = Vec::new();
                         for &uid in chunk {
                             let Some(m) = group.iter().find(|m| m.uid == uid) else {
@@ -5406,10 +5456,10 @@ impl Backend {
                     if whole.is_empty() {
                         continue;
                     }
-                    let fetched = c.session.uid_fetch(uid_set(&whole), "(UID BODY.PEEK[])")?;
+                    let fetched = fetch_sources(&mut c.session, &whole)?;
                     // The chunk saved in one transaction, not two for each.
                     let mut saving: Vec<(&str, &[u8], Option<Mail>)> = Vec::new();
-                    for f in fetched.iter() {
+                    for f in fetched.iter().flat_map(|f| f.iter()) {
                         let (Some(uid), Some(raw)) = (f.uid, f.body()) else {
                             continue;
                         };

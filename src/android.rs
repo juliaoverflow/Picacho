@@ -1028,7 +1028,65 @@ impl SaveDocument {
     }
 }
 
+/// Asks for a folder backups go in from now on, with the system's document
+/// picker, and keeps access to it past restarts (a persistable grant):
+/// its URI (`SaveFolder::from_uri` again later), `Ok(None)` when the
+/// person cancelled. Blocks until they answer: call it off the UI thread.
+pub fn pick_lasting_folder() -> anyhow::Result<Option<String>> {
+    if JAVA.get().is_none() {
+        anyhow::bail!(t!("android-saving-isnt-available-yet"));
+    }
+    let answer = call_java("SaveFile.pickLastingFolder", |env, java| {
+        let uri = env
+            .call_static_method(
+                &java.save_file,
+                jni_str!("pickLastingFolder"),
+                jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"),
+                &[JValue::Object(java.context.as_obj())],
+            )?
+            .l()?;
+        Ok(rust_string(env, uri))
+    })
+    .flatten();
+    picked(answer)
+}
+
 impl SaveFolder {
+    /// The folder a picker gave earlier (`pick_lasting_folder`).
+    pub fn from_uri(uri: &str) -> Self {
+        Self {
+            uri: uri.to_owned(),
+        }
+    }
+
+    /// The names of the files (not folders) in it (`SaveFile.list`).
+    pub fn file_names(&self) -> Vec<String> {
+        call_java("SaveFile.list", |env, java| {
+            let parent = env.new_string(&self.uri)?;
+            let names = env
+                .call_static_method(
+                    &java.save_file,
+                    jni_str!("list"),
+                    jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                    &[
+                        JValue::Object(java.context.as_obj()),
+                        JValue::Object(&parent),
+                    ],
+                )?
+                .l()?;
+            Ok(rust_string(env, names))
+        })
+        .flatten()
+        .map(|names| {
+            names
+                .split('\n')
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// The name it is shown by.
     pub fn name(&self) -> Option<String> {
         display_name(&self.uri)

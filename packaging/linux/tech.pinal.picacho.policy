@@ -21,8 +21,14 @@
   <action id="tech.pinal.picacho.unlock">
     <description>Unlock Picacho</description>
     <description xml:lang="es">Desbloquear Picacho</description>
+    <description xml:lang="ja">Picacho のロックを解除</description>
+    <description xml:lang="zh_TW">解鎖 Picacho</description>
+    <description xml:lang="zh_CN">解锁 Picacho</description>
     <message>Authenticate to unlock your mail in Picacho</message>
     <message xml:lang="es">Autentícate para desbloquear tu correo en Picacho</message>
+    <message xml:lang="ja">Picacho でメールのロックを解除するには認証してください</message>
+    <message xml:lang="zh_TW">請驗證身分以解鎖你在 Picacho 中的郵件</message>
+    <message xml:lang="zh_CN">请验证身份以解锁你在 Picacho 中的邮件</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

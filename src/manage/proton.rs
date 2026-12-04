@@ -898,15 +898,14 @@ impl Backend {
         &self,
         a: &Account,
         max: usize,
-        since: i64,
+        plan: &crate::manage::offline_policy::Plan,
     ) -> Result<usize> {
         let mut stored = 0;
-        let prefetch = prefetch_for(a);
         // Saved a few megabytes at a time, each in one transaction.
         let mut saving = self.store.source_batch();
         for m in self
             .store
-            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?
+            .missing_planned(&a.id, MAX_MESSAGE, max.min(20), plan)?
         {
             // Someone is opening a message: let them go first.
             if stored > 0 && self.someone_waiting(&a.id) {
@@ -914,7 +913,7 @@ impl Backend {
             }
             // Mail with attachments: its text alone now, the attachments
             // when it is opened (`Prefetch::Text`).
-            if prefetch == Prefetch::Text && m.has_attachments {
+            if plan.prefetch_of(&m) == Prefetch::Text && m.has_attachments {
                 let next = self.read_proton_parts(a, &m)?;
                 if let Some(row) = text_only_row(&m, next) {
                     self.store.save_messages(std::slice::from_ref(&row))?;
@@ -1520,6 +1519,31 @@ impl ProtonDriveSharer<'_> {
     /// Checks Proton Drive can be reached and written to.
     pub fn check(&self) -> Result<()> {
         self.backend.with_proton(&self.account, |s| s.drive_check())
+    }
+    /// Works on the Drive folder `folder` (its parts, made where missing).
+    fn in_folder<T>(
+        &self,
+        folder: &[String],
+        work: impl FnOnce(&proton::drive::DriveShare) -> Result<T>,
+    ) -> Result<T> {
+        self.backend.with_proton(&self.account, |s| {
+            let share = s.drive_sharer(folder.to_vec(), 0)?;
+            work(&share)
+        })
+    }
+    /// Uploads `local` as `name` in `folder` (a backup: no link is made).
+    pub fn put(&self, local: &std::path::Path, folder: &[String], name: &str) -> Result<()> {
+        let name = crate::manage::backend::opened::safe_file_name(name);
+        let upload = crate::manage::cloud::Upload::open(local)?;
+        self.in_folder(folder, |share| share.put(upload, &name))
+    }
+    /// The names of the files in `folder`.
+    pub fn list(&self, folder: &[String]) -> Result<Vec<String>> {
+        self.in_folder(folder, |share| share.list())
+    }
+    /// Moves the file `name` in `folder` to Proton Drive's trash.
+    pub fn delete(&self, folder: &[String], name: &str) -> Result<()> {
+        self.in_folder(folder, |share| share.delete(name))
     }
 }
 

@@ -23,6 +23,8 @@ pub const APP_KEY: &str = "PICACHO_DROPBOX_APP_KEY";
 /// Bytes sent in each request of an upload session: a multiple of 4 MiB,
 /// as Dropbox prefers, and what a request holds in memory.
 const PIECE: usize = 8 * 1024 * 1024;
+/// The most pages of a folder's listing read.
+const MAX_LIST_PAGES: usize = 20;
 
 /// What the keychain keeps for Dropbox (`outgoing::CLOUD_SECRET`, as
 /// JSON): the refresh token, and the app it was given to.
@@ -302,15 +304,93 @@ impl Dropbox {
         self.share_upload(Upload::open(local)?, name)
     }
 
-    fn share_upload(&self, mut upload: Upload, name: &str) -> Result<String> {
+    fn share_upload(&self, upload: Upload, name: &str) -> Result<String> {
         let name = crate::manage::backend::opened::safe_file_name(name);
-        let mut path = String::new();
-        for segment in self.folder().iter().chain(std::iter::once(&name)) {
-            path.push('/');
-            path.push_str(segment);
+        let file = self.upload(upload, &self.folder(), &name)?;
+        let target = file["id"]
+            .as_str()
+            .or(file["path_lower"].as_str())
+            .filter(|s| !s.is_empty())
+            .context(t!("manage-outgoing-cloud-no-link"))?
+            .to_owned();
+        self.link(&target)
+    }
+
+    /// Uploads `local` as `name` in `folder` (a backup: no link is made).
+    pub fn put(&self, local: &Path, folder: &[String], name: &str) -> Result<()> {
+        let name = crate::manage::backend::opened::safe_file_name(name);
+        self.upload(Upload::open(local)?, folder, &name).map(drop)
+    }
+
+    /// The names of the files directly in `folder` (none where it isn't
+    /// there yet).
+    pub fn list(&self, folder: &[String]) -> Result<Vec<String>> {
+        let mut names = Vec::new();
+        let first = self.rpc(
+            "files/list_folder",
+            &serde_json::json!({"path": path_of(folder, None), "recursive": false}),
+        );
+        let mut page = match first {
+            Ok(page) => page,
+            Err(e)
+                if e.downcast_ref::<Refused>()
+                    .is_some_and(|r| r.summary().contains("not_found")) =>
+            {
+                return Ok(names);
+            }
+            Err(e) => return Err(explain(e)),
+        };
+        for _ in 0..MAX_LIST_PAGES {
+            if let Some(entries) = page["entries"].as_array() {
+                names.extend(
+                    entries
+                        .iter()
+                        .filter(|e| e[".tag"] == "file")
+                        .filter_map(|e| e["name"].as_str())
+                        .map(str::to_owned),
+                );
+            }
+            let cursor = page["cursor"].as_str().unwrap_or_default().to_owned();
+            if page["has_more"] != true || cursor.is_empty() {
+                break;
+            }
+            page = self
+                .rpc(
+                    "files/list_folder/continue",
+                    &serde_json::json!({"cursor": cursor}),
+                )
+                .map_err(explain)?;
         }
+        Ok(names)
+    }
+
+    /// Deletes the file `name` in `folder` (one already gone is no error).
+    pub fn delete(&self, folder: &[String], name: &str) -> Result<()> {
+        match self.rpc(
+            "files/delete_v2",
+            &serde_json::json!({"path": path_of(folder, Some(name))}),
+        ) {
+            Ok(_) => Ok(()),
+            Err(e)
+                if e.downcast_ref::<Refused>()
+                    .is_some_and(|r| r.summary().contains("not_found")) =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(explain(e)),
+        }
+    }
+
+    /// Uploads `upload` as `name` in `folder` (renamed where one is there
+    /// already); returns the file's metadata.
+    fn upload(
+        &self,
+        mut upload: Upload,
+        folder: &[String],
+        name: &str,
+    ) -> Result<serde_json::Value> {
         let commit = serde_json::json!({
-            "path": path,
+            "path": path_of(folder, Some(name)),
             "mode": "add",
             "autorename": true,
             "mute": true,
@@ -351,13 +431,7 @@ impl Dropbox {
             })()
         }
         .map_err(explain)?;
-        let target = file["id"]
-            .as_str()
-            .or(file["path_lower"].as_str())
-            .filter(|s| !s.is_empty())
-            .context(t!("manage-outgoing-cloud-no-link"))?
-            .to_owned();
-        self.link(&target)
+        Ok(file)
     }
 
     /// A public, view-only link to the file at `target` (its id or path):
@@ -420,6 +494,16 @@ impl Dropbox {
             anyhow::anyhow!(t!("manage-outgoing-cloud-no-link"))
         })))
     }
+}
+
+/// A Dropbox path: `/` and each of `folder`'s parts, then `name`'s.
+fn path_of(folder: &[String], name: Option<&str>) -> String {
+    let mut path = String::new();
+    for segment in folder.iter().map(String::as_str).chain(name) {
+        path.push('/');
+        path.push_str(segment);
+    }
+    path
 }
 
 fn link_url(answer: &serde_json::Value) -> Result<String> {
@@ -582,6 +666,64 @@ mod tests {
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen[1], "POST /2/files/upload 300 bearer");
         assert!(seen[2].starts_with("POST /2/sharing/create_shared_link_with_settings "));
+    }
+
+    /// Backups go in the folder given without a link, are listed page by
+    /// page (none where the folder isn't there yet), and old ones deleted.
+    #[test]
+    fn backups_are_put_listed_and_deleted() {
+        let (base, seen) = test_server(|_, path, _| {
+            match path {
+            "/2/files/upload" => ("200 OK".into(), String::new(), r#"{"id":"id:b"}"#.into()),
+            "/2/files/list_folder" => (
+                "200 OK".into(),
+                String::new(),
+                r#"{"entries":[{".tag":"file","name":"a.picacho-backup"},{".tag":"folder","name":"sub"}],"cursor":"C1","has_more":true}"#.into(),
+            ),
+            "/2/files/list_folder/continue" => (
+                "200 OK".into(),
+                String::new(),
+                r#"{"entries":[{".tag":"file","name":"b.picacho-backup"}],"cursor":"C2","has_more":false}"#.into(),
+            ),
+            "/2/files/delete_v2" => (
+                "409 Conflict".into(),
+                String::new(),
+                r#"{"error_summary":"path_lookup/not_found/.."}"#.into(),
+            ),
+            _ => ("404 Not Found".into(), String::new(), String::new()),
+        }
+        });
+        let dropbox =
+            Dropbox::new(&storage(), http(), "sl.A".to_owned().into(), &base, &base).unwrap();
+        let folder = crate::manage::cloud::backup_folder("Mail");
+        dropbox
+            .upload(
+                Upload::from_bytes(vec![1u8; 5]),
+                &folder,
+                "a.picacho-backup",
+            )
+            .unwrap();
+        assert_eq!(
+            dropbox.list(&folder).unwrap(),
+            ["a.picacho-backup", "b.picacho-backup"]
+        );
+        // Already gone: no error.
+        dropbox.delete(&folder, "a.picacho-backup").unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], "POST /2/files/upload 5 bearer");
+        assert_eq!(seen.len(), 4, "no link is made: {seen:?}");
+        assert_eq!(path_of(&folder, Some("x")), "/Mail/Backups/x");
+
+        let (base, _) = test_server(|_, _, _| {
+            (
+                "409 Conflict".into(),
+                String::new(),
+                r#"{"error_summary":"path/not_found/.."}"#.into(),
+            )
+        });
+        let dropbox =
+            Dropbox::new(&storage(), http(), "sl.A".to_owned().into(), &base, &base).unwrap();
+        assert!(dropbox.list(&folder).unwrap().is_empty());
     }
 
     #[test]

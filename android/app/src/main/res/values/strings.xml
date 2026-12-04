@@ -54,6 +54,7 @@
     <string name="widget_empty_unread">All caught up</string>
     <string name="widget_empty_accounts">Open Picacho to add an account</string>
     <string name="widget_empty_calendar">No upcoming events</string>
+    <string name="widget_join">Join</string>
     <string name="widget_no_calendar">Connect a calendar in Settings</string>
     <string name="widget_empty_packages">No recent packages</string>
     <string name="widget_empty_receipts">No recent receipts</string>

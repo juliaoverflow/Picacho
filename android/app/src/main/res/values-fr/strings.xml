@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Texte qu'Android affiche en dehors des écrans propres à Picacho, en
+  français : une traduction de values/strings.xml, avec les mêmes noms.
+-->
+<resources>
+    <string name="channel_mail">Nouveau courrier</string>
+    <string name="channel_mail_description">Nouveaux messages dans vos boîtes de réception et avis de votre fournisseur de messagerie.</string>
+    <string name="channel_background">Vérification du courrier</string>
+    <string name="channel_background_description">Affiché pendant que Picacho vérifie le nouveau courrier en arrière-plan.</string>
+    <string name="channel_sign_in">Connexion</string>
+    <string name="channel_sign_in_description">Affiché pendant que vous vous connectez à un compte dans le navigateur.</string>
+
+    <string name="notification_checking">Vérification du nouveau courrier</string>
+    <string name="notification_checking_text">Picacho vous prévient quand du nouveau courrier arrive.</string>
+    <string name="notification_stop">Arrêter</string>
+    <string name="notification_signing_in">Connexion en cours</string>
+    <string name="notification_signing_in_text">Terminez la connexion dans le navigateur, puis revenez dans Picacho.</string>
+
+    <string name="verify_title">Vérifiez que c\'est bien vous</string>
+
+    <string name="widget_inbox_label">Boîte de réception</string>
+    <string name="widget_inbox_description">Messages récents de la boîte de réception, nombre de non-lus et rédaction rapide</string>
+    <string name="widget_unread_label">Courrier non lu</string>
+    <string name="widget_unread_description">Nombre de non-lus, dernier message et rédaction rapide</string>
+    <string name="widget_calendar_label">Agenda</string>
+    <string name="widget_calendar_description">Prochains événements de l\'agenda</string>
+    <string name="widget_packages_label">Colis</string>
+    <string name="widget_packages_description">Vos colis suivis récemment et l\'avancement de leur livraison</string>
+    <string name="widget_receipts_label">Reçus</string>
+    <string name="widget_receipts_description">Vos reçus et remboursements récents</string>
+    <plurals name="widget_view_all">
+        <item quantity="one">Tout voir (%1$d)</item>
+        <item quantity="many">Tout voir (%1$d)</item>
+        <item quantity="other">Tout voir (%1$d)</item>
+    </plurals>
+    <string name="widget_all_inboxes">Toutes les boîtes de réception</string>
+    <string name="widget_all_accounts">Tous les comptes</string>
+    <string name="widget_inbox_title">Boîte de réception</string>
+    <string name="widget_unread_title">Non lus</string>
+    <string name="widget_compose">Rédiger</string>
+    <string name="widget_refresh">Actualiser</string>
+    <string name="widget_empty_inbox">Aucun message dans la boîte de réception</string>
+    <string name="widget_empty_unread">Tout est à jour</string>
+    <string name="widget_empty_accounts">Ouvrez Picacho pour ajouter un compte</string>
+    <string name="widget_empty_calendar">Aucun événement à venir</string>
+    <string name="widget_join">Rejoindre</string>
+    <string name="widget_no_calendar">Connectez un agenda dans les Réglages</string>
+    <string name="widget_empty_packages">Aucun colis récent</string>
+    <string name="widget_empty_receipts">Aucun reçu récent</string>
+    <string name="widget_refund_tag">Remboursement</string>
+    <string name="widget_config_title">Réglages du widget</string>
+    <string name="widget_config_account">Compte</string>
+    <string name="widget_config_unread_only">Afficher uniquement les messages non lus</string>
+    <string name="widget_config_done">Enregistrer</string>
+    <string name="widget_config_cancel">Annuler</string>
+    <string name="widget_unknown_sender">(Expéditeur inconnu)</string>
+    <string name="widget_no_subject">(Sans objet)</string>
+    <string name="widget_package">Colis</string>
+    <string name="widget_receipt">Reçu</string>
+    <string name="widget_expected">Prévu %1$s</string>
+    <string name="widget_order">Commande %1$s</string>
+    <string name="widget_today">Aujourd\'hui</string>
+    <string name="widget_tomorrow">Demain</string>
+    <string name="widget_all_day">Toute la journée</string>
+    <string name="widget_config_account_name">%1$s (%2$s)</string>
+</resources>

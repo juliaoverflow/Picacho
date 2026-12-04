@@ -1,0 +1,52 @@
+# Picacho in Simplified Chinese: a community translation of locales/en/attachments.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+attachments-attachments = 附件
+attachments-browse-attachments = 浏览附件
+attachments-search = 搜索名称、发件人和内容
+attachments-all-accounts = 所有账号
+attachments-every-mailbox = 所有邮箱
+attachments-with-person = 与 { $person }
+attachments-all-kinds = 全部
+attachments-kind-images = 图片
+attachments-kind-pdfs = PDF
+attachments-kind-documents = 文档
+attachments-kind-spreadsheets = 试算表
+attachments-kind-presentations = 演示文稿
+attachments-kind-archives = 压缩文件
+attachments-kind-audio = 音频
+attachments-kind-video = 视频
+attachments-kind-calendar = 邀请与名片
+attachments-kind-emails = 邮件
+attachments-kind-other = 其他
+attachments-newest-first = 最新的在前
+attachments-oldest-first = 最旧的在前
+attachments-largest-first = 最大的在前
+attachments-by-name = 依名称
+attachments-loading = 加载中…
+attachments-loading-preview = 正在加载预览…
+attachments-count = { $shown } 个附件 · { $size }
+attachments-unlisted = 另有 { $shown } 封邮件的附件，下载后才会列出。
+attachments-none = 这里没有附件
+attachments-none-match = 没有符合的附件
+attachments-pick = 选取
+attachments-pick-all = 全选
+attachments-pick-none = 清除选取
+attachments-picked = 已选取 { $shown } 个
+attachments-save-picked = 保存到文件夹…
+attachments-saving-short = 保存中…
+attachments-save-here = 保存到这里
+attachments-delete-picked = 从邮件中删除…
+attachments-deleting-short = 删除中…
+attachments-delete-picked-title = 要从邮件中删除 { $shown } 个附件吗？
+attachments-delete-picked-body = { $size } 会从 { $shown } 封邮件中永久移除（服务器上也一并移除），并在每个附件的原处留下简短的注记。此操作无法复原，所以请先保存想保留的内容。
+attachments-delete-picked-button = 删除
+attachments-deleted-some = 有 { $shown } 封邮件的附件无法删除。“{ $subject }”：{ $e }
+attachments-saving = 正在保存 { $shown } 个附件…
+attachments-saved = 已保存 { $shown } 个附件
+attachments-saved-some = 已保存 { $shown } 个附件中的 { $saved } 个。无法保存 { $name }：{ $e }
+attachments-show-message = 显示邮件
+attachments-preview = 预览
+attachments-close-preview = @关闭预览
+attachments-no-preview = 此类文件没有预览

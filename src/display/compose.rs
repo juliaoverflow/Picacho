@@ -8,7 +8,7 @@ use crate::manage::composing::{self, Signature};
 /// A message handed to the outbox: waiting out its undo delay, then sent.
 pub(super) struct Outgoing {
     pub(super) id: u64,
-    composer: Entity<Composer>,
+    pub(super) composer: Entity<Composer>,
     /// Where it was written, to put it back on Undo or failure.
     placement: Placement,
     pub(super) delivering: bool,
@@ -1048,6 +1048,11 @@ impl MailApp {
     fn queue_send(&mut self, composer: Entity<Composer>, cx: &mut Context<Self>) {
         let placement = composer.read(cx).placement;
         composer.update(cx, |c, cx| {
+            // Sent again from the Outbox: it goes now, or back there, but
+            // isn't left due should this try fail for good.
+            if c.draft.outbox.is_some() {
+                crate::manage::backend::outbox::take_out(&mut c.draft);
+            }
             c.save_now(cx);
             c.sending = true;
             c.error = None;
@@ -1154,6 +1159,11 @@ impl MailApp {
                         }
                     }
                     (Err(_), Some(gone)) => this.alias_gone(id, gone, cx),
+                    // Offline, or the server's away: nothing went, and it
+                    // waits in the Outbox for a connection.
+                    (Err(e), None) if crate::sync::retry::later(&e) => {
+                        this.send_to_outbox(id, format!("{e:#}"), cx)
+                    }
                     (Err(e), None) => this.send_failed(id, format!("{e:#}"), cx),
                 }
                 this.sending = this.outbox.iter().any(|o| o.delivering);
@@ -1455,6 +1465,7 @@ impl MailApp {
                 let Ok(drafts) = result else {
                     return;
                 };
+                this.outbox_listed(&drafts, cx);
                 let now = chrono::Utc::now().timestamp();
                 let moment = std::time::Instant::now();
                 // Retry times of drafts no longer scheduled (sent, deleted,
@@ -1476,7 +1487,8 @@ impl MailApp {
         );
     }
 
-    fn send_scheduled(&mut self, d: Draft, cx: &mut Context<Self>) {
+    pub(super) fn send_scheduled(&mut self, d: Draft, cx: &mut Context<Self>) {
+        let outbox = d.outbox.clone();
         let Some(a) = self.accounts.iter().find(|a| a.id == d.account).cloned() else {
             self.schedule_failed(d.id, t!("compose-its-account-was-removed").into(), cx);
             return;
@@ -1501,26 +1513,39 @@ impl MailApp {
                     Ok(None) => this.refresh_drafts(cx),
                     Ok(Some((_, notes))) => {
                         this.scheduled_retry.remove(&id);
-                        this.notice(
+                        let text = if outbox.is_some() {
+                            t!("outbox-message-sent", notes = notes.join(" "))
+                        } else {
                             t!("compose-scheduled-message-sent", notes = notes.join(" "))
-                                .trim()
-                                .to_owned(),
-                            false,
-                            cx,
-                        );
+                        };
+                        this.notice(text.trim().to_owned(), false, cx);
+                        this.outbox_items.retain(|d| d.id != id);
                         this.alias_routes = fwd::routes(&this.backend.store);
                         this.refresh_drafts(cx);
                         this.sync_drafts_soon(&account_id, cx);
                         this.recheck_follow_ups(cx);
                     }
                     // Offline, or the server's away: nothing went; try again
-                    // in a few minutes.
+                    // in a few minutes (one in the Outbox, sooner at first,
+                    // noting the try).
                     Err(e) if crate::sync::retry::later(&e) => {
+                        let wait = match &outbox {
+                            Some(o) => {
+                                this.backend.outbox_deferred(&id, &format!("{e:#}"));
+                                crate::manage::backend::outbox::retry_after(
+                                    o.attempts.saturating_add(1),
+                                )
+                            }
+                            None => Duration::from_secs(5 * 60),
+                        };
                         this.scheduled_retry
-                            .insert(id, std::time::Instant::now() + Duration::from_secs(5 * 60));
+                            .insert(id, std::time::Instant::now() + wait);
+                        this.load_outbox(cx);
                     }
+                    Err(e) if outbox.is_some() => this.outbox_failed(id, format!("{e:#}"), cx),
                     Err(e) => this.schedule_failed(id, format!("{e:#}"), cx),
                 }
+                cx.notify();
             },
         );
     }

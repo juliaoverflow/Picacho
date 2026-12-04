@@ -477,7 +477,7 @@ impl MailApp {
                     ))
                 } else {
                     let choices = self
-                        .segmented(
+                        .dropdown(
                             "cloud-account",
                             accounts
                                 .iter()

@@ -198,11 +198,28 @@ refreshing other folders cannot postpone inbox checks indefinitely.
 
 Each account has its own body-download worker, with account locks released
 between small batches. Only messages inside the account's offline range
-(Settings → "Download for offline reading": one month by default, one year,
-all, or only when opened) download ahead of time; the rest download when
-opened. Attachments don't download ahead of time unless the account's
-"Download attachments too" is on (`SyncSettings::offline_attachments`,
-`Prefetch` in `store.rs`, `prefetch_for` in `backend.rs`):
+(Settings → "Download for offline reading": one month by default, three
+months, one year, all, or only when opened) download ahead of time; the rest
+download when opened. Attachments don't download ahead of time unless the
+account's "Download attachments too" is on (`SyncSettings::offline_attachments`,
+`Prefetch` in `store.rs`, `prefetch_for` in `backend.rs`).
+
+A folder can have a policy of its own instead (`manage/offline_policy.rs`,
+the `offline_policies` preference, this device's own): its range and
+whether its attachments come too. Each batch reads the account's `Plan`
+(its range and each folder's), which `Store::missing_planned` turns into
+one condition on the cache's `folder` and `date` columns, and how much of
+each message to read is its folder's (`Plan::prefetch_of`); the sidebar's
+counts use the same plan (`download_counts_planned`). With "Free up space
+from older mail" (`SyncSettings::offline_trim`, or a folder policy's
+`trim`), once a worker has nothing left to download it removes, a batch at
+a time, the saved sources of mail older than the range
+(`Store::trim_sources`): their text stays in `message_bodies`, the row is
+no longer downloaded, and opening it downloads it again. Starred mail,
+drafts and POP3 accounts are never trimmed, nor IMAP mail without a UID;
+Gmail's copies under other labels aren't refilled from a downloaded one
+when out of range (`share_gmail_raw_planned`). How each protocol reads a
+message's text alone:
 
 - IMAP fetches BODYSTRUCTURE for each batch. Mail with attachments (or
   pictures) has its header and text parts alone fetched (`read_parts_of`,
@@ -583,6 +600,8 @@ More recent additions:
 Notes on messages (`manage/message_notes.rs`, `store_notes.rs`'s `message_notes` and `message_notes_gone`) are a `shared::ListKind` like follow-ups and snoozes, keyed by Message-ID (`<id>`; a message without one is kept by its id here only): the METADATA entry `/private/vendor/tech.pinal.picacho/message-notes` on the inbox, or the note kind `message-notes` ("Picacho: notes on messages") in the Picacho folder. Each note is at most 8 KB and an account's notes at most 2 MB together (so the list, written as ASCII JSON, stays inside the 8 MB a list is read up to); a list from another computer with anything larger is refused before it merges. On an IMAP server with ANNOTATE, a note written while the server can't be reached goes in the list (empty text: a removal) and is written to the annotation when the message is next opened, then taken out of the list; the annotation last read is kept (`message_note_cache`, at most 64 KB) for showing offline.
 
 The Notes view's notebooks (`manage/journal.rs`, `sync/caldav/journal.rs`) are kept on this computer (`local:…`) or are CalDAV calendars that take VJOURNAL (those listing it in `supported-calendar-component-set`, or listing none), in any calendar source whose server is CalDAV's own. New notebooks there are made with MKCALENDAR for VJOURNAL alone. A notebook is read with a `calendar-query` for VJOURNAL (no time range), through `dav::read_collection`: nothing where its sync token or ctag is unchanged, else the changes by sync-collection and calendar-multiget, else whole; at most 10,000 entries of at most 1 MB each, only hrefs in the calendar. Changes made here are kept at once (`journal_notes.state`: written, to write, to remove) and written before each read: PUT with `If-Match` (`If-None-Match: *` for a new entry, POSTed to `add-member` where the server won't take the name), DELETE with `If-Match`. A 412 (`dav::Changed`) keeps the server's version (the notebook is read whole again) and writes the change made here as a new entry. An entry is written back from what was read, replacing only SUMMARY, DESCRIPTION, CATEGORIES, URL, LAST-MODIFIED, DTSTAMP and SEQUENCE, so other apps' properties, components and time zones stay; a new one also gets CREATED and DTSTART (a date). Notebooks no longer on the server are forgotten unless they hold changes still to write; those of a source removed go with it.
+
+Notebooks on this computer travel with encrypted Settings Sync's Notebooks group (`manage/journal_share.rs`, `settings_sync_notebooks.rs`): a sealed `shared::ListKind` like the other encrypted groups, under the METADATA entry `/private/vendor/tech.pinal.picacho/notebooks-sealed`, or the note kind `encrypted-notebooks` ("Picacho: notebooks (encrypted)") in the Picacho folder of the Settings Sync account, so any account but POP3 carries it (Gmail's and Microsoft's APIs, Exchange, JMAP, iCloud's IMAP, Proton). Entries are `nb:<id>` (a notebook's name, stamped when it was made or renamed here, `Notebook::changed`) and `note:<notebook>/<uid>` (the note's entry without its server's iCalendar source, stamped with its LAST-MODIFIED in milliseconds; two entries with the same stamp, changed on two computers within a second, are settled by `Stampable::wins_tie`, the greater as JSON, the same way on each). Notes and notebooks removed here leave removals (`notebooks_shared_gone`, kept 60 days, at most 5,000) stamped after their last change. What merges is applied as changes, never the whole list: a note changed here since is newer and stays, one removed here since isn't brought back (its removal is looked at again under the same lock edits take). A note arriving for a notebook not here makes the notebook again (stamped removal + 1), and a notebook removed elsewhere that still holds notes is kept (stamped removal + 2, so its name wins over one made again elsewhere); where taking the merge leaves the list here other than what was written, it's shared again at once. The newest notes go, as many as fit in 2 MB deflated (counted as they're deflated, newest first, with 96 KB of slack; at most 12 MB as JSON): written out as base64 that stays inside Microsoft Graph's 4 MB request, the note's text going in a JSON body, and the 8 MB a list is read up to. How many fit is kept for the notes' revision, so the list isn't deflated at every look; the rest are counted for Settings (`shared_notebooks_left_out`); a list with an entry out of bounds (a title past 1 KB, text past 256 KB, more than 32 tags, a key not of a notebook on this computer, a stamp not the note's) is refused before it merges.
 
 CalDAV and CardDAV also make calendars (MKCALENDAR) and address books (extended MKCOL) in the user's home set. They read open tasks with a VTODO query (`COMPLETED` not defined), keep VALARM reminders (shown as notifications once, up to a day late), and ask free/busy of the scheduling outbox (a VFREEBUSY POST, RFC 6638 §5). Cards keep ADR, BDAY, PHOTO and groups (vCard 4's KIND/MEMBER, written as Apple's X-ADDRESSBOOKSERVER-KIND/-MEMBER, which vCard 3 servers keep).
 

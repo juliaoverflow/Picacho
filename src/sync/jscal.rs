@@ -2881,16 +2881,21 @@ pub fn free_busy(
                 .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
                 .map(|t| t.timestamp())
         };
-        let busy = v["list"]
+        // "confirmed" and "tentative" are busy; "unavailable" is outside
+        // their working hours (JMAP Calendars' BusyPeriod).
+        let (away, busy): (Vec<_>, Vec<_>) = v["list"]
             .as_array()
             .into_iter()
             .flatten()
-            // "unavailable", "confirmed" and "tentative" all count as busy.
-            .filter_map(|b| Some((parse(&b["utcStart"])?, parse(&b["utcEnd"])?)))
-            .collect();
+            .filter_map(|b| {
+                let away = b["busyStatus"].as_str() == Some("unavailable");
+                Some((away, (parse(&b["utcStart"])?, parse(&b["utcEnd"])?)))
+            })
+            .partition(|(away, _)| *away);
         out.push(ical::FreeBusy {
             attendee: email.clone(),
-            busy,
+            busy: busy.into_iter().map(|(_, p)| p).collect(),
+            away: away.into_iter().map(|(_, p)| p).collect(),
         });
     }
     Ok(out)

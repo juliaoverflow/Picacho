@@ -1,8 +1,8 @@
 //! Settings shared across computers: Picacho on each computer keeps the
 //! same appearance, reading and privacy choices, rules and inbox control,
 //! and, encrypted, workspaces, folder cleanup rules, what Local AI and the
-//! junk filter learned, through one mail account chosen in Settings →
-//! Backup & Sync.
+//! junk filter learned, and notebooks on this computer, through one mail
+//! account chosen in Settings → Backup & Sync.
 //!
 //! The settings are kept on that account's server as follow-ups and
 //! snoozes are (`shared`): a private annotation on the inbox where the
@@ -39,6 +39,8 @@ use std::collections::BTreeMap;
 
 #[path = "settings_sync_learning.rs"]
 mod learning;
+#[path = "settings_sync_notebooks.rs"]
+mod notebooks;
 #[path = "settings_sync_portable.rs"]
 mod portable;
 #[path = "settings_sync_seal.rs"]
@@ -110,10 +112,13 @@ pub enum Group {
     /// The junk filter's settings and the messages it was taught.
     /// Encrypted only.
     Junk,
+    /// Notebooks on this computer and their notes (`journal::share`).
+    /// Encrypted only.
+    Notebooks,
 }
 
 impl Group {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Appearance,
         Self::Reading,
         Self::Organizing,
@@ -121,6 +126,7 @@ impl Group {
         Self::Cleanup,
         Self::LocalAi,
         Self::Junk,
+        Self::Notebooks,
     ];
     /// The groups shared with or without encryption.
     pub const PLAIN: [Self; 3] = [Self::Appearance, Self::Reading, Self::Organizing];
@@ -132,7 +138,7 @@ impl Group {
     }
 
     /// The settings it shares as settings (Local AI's learning is shared
-    /// apart, `learning`).
+    /// apart, `learning`, and notebooks, `notebooks`).
     pub fn keys(self) -> &'static [&'static str] {
         match self {
             Self::Appearance => &[
@@ -164,6 +170,7 @@ impl Group {
             Self::Cleanup => &[retention::PREFERENCE],
             Self::LocalAi => &[],
             Self::Junk => &[crate::manage::junk::PREFERENCE],
+            Self::Notebooks => &[],
         }
     }
 
@@ -766,6 +773,8 @@ impl Backend {
         }
         if !account.is_empty() {
             self.store.remove_preference(&sealed_state_key(account))?;
+            self.store
+                .remove_preference(&notebooks::state_key(account))?;
             for key in learning::state_keys(account) {
                 self.store.remove_preference(&key)?;
             }
@@ -1017,7 +1026,7 @@ impl Backend {
         let settings: Vec<Group> = active
             .iter()
             .copied()
-            .filter(|g| *g != Group::LocalAi)
+            .filter(|g| !matches!(g, Group::LocalAi | Group::Notebooks))
             .collect();
         self.sync_joining(
             a,
@@ -1043,6 +1052,18 @@ impl Backend {
             && self.sync_list_outcome(a, &learning::JUNK_LIST, force)?.ran
         {
             learning::apply_lessons(self)?;
+        }
+        if active.contains(&Group::Notebooks) {
+            let out = self.sync_list_outcome(a, &notebooks::NOTEBOOKS_LIST, force)?;
+            // What was taken changed the list here past what was written (a
+            // notebook kept, or made again, for a note in it): written now,
+            // rather than at the next look.
+            if out.changed
+                && self.list_state_of(notebooks::state_key(&a.id)).shared
+                    != notebooks::load(self, &a.id).fingerprint()
+            {
+                self.sync_list_outcome(a, &notebooks::NOTEBOOKS_LIST, true)?;
+            }
         }
         if self.store.preference(RETIRED).as_deref() != Some(a.id.as_str())
             && self.retire_plain_settings(a)?

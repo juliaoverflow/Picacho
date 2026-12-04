@@ -27,6 +27,12 @@
 //! A queue is a row per change in `offline_changes`, read a page at a time
 //! (`PAGE`), and bounded (`MOST_ROWS`, `MOST_COUNTED`): past that, a change
 //! fails as it would without a queue rather than growing it without end.
+//!
+//! Two other parts of working offline live apart: messages sent while
+//! offline wait in the Outbox, with the drafts, and go as soon as a
+//! connection lets them (`outbox`); and what each folder keeps for
+//! reading offline, how far back and with or without attachments, is its
+//! policy's (`manage::offline_policy`).
 use super::pim_sources::{self, Pim};
 use super::*;
 use crate::sync::caldav::Stored;
@@ -1514,6 +1520,7 @@ impl Backend {
         if retention.follow_renames(&a.id, &pairs) {
             retention.save(&self.store)?;
         }
+        crate::manage::offline_policy::follow_renames(&self.store, &a.id, &pairs)?;
         Ok(())
     }
 

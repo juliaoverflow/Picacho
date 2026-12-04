@@ -1,0 +1,15 @@
+# Picacho in Arabic: a community translation of locales/en/links.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+links-not-secure-the-page-isnt-encrypted = غير آمن: الصفحة غير مشفّرة (http).
+links-it-goes-to-a-bare-ip = يؤدي إلى عنوان IP مجرّد، وليس إلى موقع له اسم.
+links-its-address-uses-look-alike-letters = يستخدم عنوانه أحرفًا متشابهة الشكل من أبجديات أخرى.
+links-its-address-is-unusually-long-the = عنوانه طويل على غير المعتاد؛ والموقع الحقيقي في نهايته.
+links-its-address-hides-the-real-site = يُخفي عنوانه الموقع الحقيقي بعد الرمز @.
+links-that-message-isnt-in-your-mailbox = هذه الرسالة غير موجودة في صندوق بريدك.
+links-picacho-only-opens-web-and-email = لا يفتح Picacho إلا روابط الويب والبريد الإلكتروني.
+links-no-app-on-this-phone-can = لا يوجد تطبيق على هذا الهاتف يستطيع فتح هذا الرابط.
+links-links-to-open-without-asking = تُفتح روابط { $site } دون سؤال
+links-link-copied = تم نسخ الرابط
+links-its-text-shows-but-it-goes-to = يعرض نصه { $shown }، لكنه يؤدي إلى { $site }.

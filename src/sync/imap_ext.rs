@@ -1060,11 +1060,120 @@ pub(crate) fn structures(
     }
     Ok(out)
 }
+/// Whether `error` is a reply the IMAP parser couldn't read. The patched
+/// imap crate (its patch 0002) reads the rest of such a reply, so the
+/// connection can still be used.
+pub(crate) fn unreadable_reply(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<imap::Error>(),
+            Some(imap::Error::Parse(imap::error::ParseError::Invalid(_)))
+        )
+    })
+}
+/// Messages' leaves, by UID (`structures`).
+pub(crate) type Structures = std::collections::HashMap<u32, Vec<Leaf>>;
+/// `structures`, for a server that describes some messages in a way that
+/// can't be read. Outlook's does this for some messages, such as ones with
+/// raw 8-bit attachment names or empty parameter lists. When the whole
+/// set can't be read, each message is asked about alone. Messages that
+/// still can't be read are listed apart, so they can be downloaded whole.
+pub(crate) fn structures_or_unreadable(
+    session: &mut ImapSession,
+    uids: &[u32],
+) -> Result<(Structures, Vec<u32>)> {
+    match structures(session, uids) {
+        Ok(found) => Ok((found, Vec::new())),
+        Err(e) if unreadable_reply(&e) && uids.len() > 1 => {
+            let mut found = std::collections::HashMap::new();
+            let mut unreadable = Vec::new();
+            for &uid in uids {
+                match structures(session, &[uid]) {
+                    Ok(one) => found.extend(one),
+                    Err(e) if unreadable_reply(&e) => {
+                        note_unreadable("structure", uid, &e);
+                        unreadable.push(uid);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok((found, unreadable))
+        }
+        Err(e) if unreadable_reply(&e) => {
+            if let Some(&uid) = uids.first() {
+                note_unreadable("structure", uid, &e);
+            }
+            Ok((Default::default(), uids.to_vec()))
+        }
+        Err(e) => Err(e),
+    }
+}
+/// Messages' sources (`BODY.PEEK[]`), by UID. When the reply can't be read,
+/// each message is asked for alone. A message that still can't be read is
+/// left out and noted in the log, so one bad reply doesn't stop the rest
+/// from downloading.
+pub(crate) fn fetch_sources(
+    session: &mut ImapSession,
+    uids: &[u32],
+) -> Result<Vec<imap::types::ZeroCopy<Vec<imap::types::Fetch>>>> {
+    const ITEMS: &str = "(UID BODY.PEEK[])";
+    match session.uid_fetch(super::imap::uid_set(uids), ITEMS) {
+        Ok(fetched) => Ok(vec![fetched]),
+        Err(e) => {
+            let e = anyhow::Error::from(e);
+            if !unreadable_reply(&e) {
+                return Err(e);
+            }
+            if uids.len() == 1 {
+                note_unreadable("source", uids[0], &e);
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            for &uid in uids {
+                match session.uid_fetch(uid.to_string(), ITEMS) {
+                    Ok(fetched) => out.push(fetched),
+                    Err(e) => {
+                        let e = anyhow::Error::from(e);
+                        if !unreadable_reply(&e) {
+                            return Err(e);
+                        }
+                        note_unreadable("source", uid, &e);
+                    }
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+/// Notes in the log a reply about message `uid` that couldn't be read, with
+/// its start, so the server's quirk can be found.
+fn note_unreadable(what: &str, uid: u32, error: &anyhow::Error) {
+    let reply = error
+        .chain()
+        .find_map(|cause| match cause.downcast_ref::<imap::Error>() {
+            Some(imap::Error::Parse(imap::error::ParseError::Invalid(data))) => Some(data),
+            _ => None,
+        });
+    let start = reply.map_or_else(String::new, |data| {
+        String::from_utf8_lossy(&data[..data.len().min(400)])
+            .escape_debug()
+            .to_string()
+    });
+    eprintln!(
+        "Picacho: IMAP: the server's reply about message {uid}'s {what} couldn't be read: {start}"
+    );
+}
 impl Leaf {
     /// Whether this part is what a message says (its text or HTML) rather
     /// than something it carries.
     pub(crate) fn is_text(&self) -> bool {
         !self.attachment && self.filename.is_none() && self.mime.starts_with("text/")
+    }
+    /// A multipart the server described as one part, without its parts.
+    /// Outlook does this for some mail, such as `multipart/byteranges` with
+    /// a size of -1. What it holds is only known from its source.
+    pub(crate) fn is_undescribed(&self) -> bool {
+        self.mime.starts_with("multipart/")
     }
     /// A signature's own part (`signature_part`).
     pub(crate) fn is_signature(&self) -> bool {
@@ -1097,9 +1206,12 @@ pub(crate) fn encrypted_part(mime: &str, filename: Option<&str>) -> bool {
 }
 /// Whether a message of these parts carries attachments (or pictures)
 /// besides its text and signature: its text then downloads apart from them
-/// ahead of time. Encrypted mail is read whole, as its text is inside.
+/// ahead of time. Encrypted mail is read whole, as its text is inside, and
+/// so is mail the server didn't break into its parts (`is_undescribed`).
 pub(crate) fn carries_files(leaves: &[Leaf]) -> bool {
-    !leaves.iter().any(Leaf::is_encrypted)
+    !leaves
+        .iter()
+        .any(|l| l.is_encrypted() || l.is_undescribed())
         && leaves.iter().any(|l| !l.is_text() && !l.is_signature())
 }
 fn leaves(bs: &imap_proto::BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>) {
@@ -1458,6 +1570,14 @@ mod tests {
         );
         assert_eq!(leaves[1].filename.as_deref(), Some("minutes.pdf"));
         assert!(leaves[1].attachment && carries_files(&leaves));
+        // Outlook's multipart described as one part, its size -1: read
+        // whole, not taken for an attachment.
+        let outlook = leaves_of_text(
+            r#"("multipart" "byteranges" ("boundary" "5CE2J7j04uDWc-7O9r7xJDxI") NIL NIL "7BIT" -1 NIL NIL NIL NIL)"#,
+        )
+        .expect("read");
+        assert_eq!(outlook.len(), 1);
+        assert!(outlook[0].is_undescribed() && !carries_files(&outlook));
         // Anything else that could be read as more than one structure: not.
         assert!(leaves_of_text("").is_none());
         assert!(leaves_of_text(&format!("{text})\r\n* BYE")).is_none());

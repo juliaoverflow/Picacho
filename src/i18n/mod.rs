@@ -15,17 +15,26 @@
 //! variables is kept once per language, so `t!("id")` is a `&'static str`
 //! and fits wherever a literal did.
 //!
-//! Picacho has English and Spanish (`locales/es`). Adding a language: a
-//! folder in `locales/` with every file English has (and `store/listing.ftl`
-//! for app stores), a `files!` constant for it in `catalog.rs` listed in
+//! Picacho is translated throughout into Spanish (`locales/es`), German
+//! (`locales/de`), Japanese and Traditional Chinese: with English, the
+//! languages of `catalog::COMPLETE`, the only ones chosen from the system's.
+//! French, Brazilian Portuguese, Simplified Chinese, Arabic and Hebrew are
+//! community translations
+//! under way (translated on Weblate, see docs/TRANSLATING.md): Settings
+//! offers them with how much is translated (`translated_percent`), and
+//! English shows where they lack a message. Adding a language: a folder in
+//! `locales/` with every file English has (each may start with only its
+//! header), a `files!` constant for it in `catalog.rs` listed in
 //! `catalog::LANGUAGES` with its name in `catalog::NAMES`, and the
-//! platforms' own lists and words, which `tests` name
-//! (`the_platforms_list_the_languages_picacho_has`,
-//! `every_language_has_the_platforms_own_words`). They check that every
-//! id the code names exists in English, that every English message is
-//! used, and that each translation has every English message, with no
-//! variable English lacks, the same variant keys where they aren't plural
-//! forms, and dates chrono can write.
+//! platforms' lists of languages (`the_platforms_list_the_languages_picacho_has`).
+//! A translation joins `catalog::COMPLETE` once it has every message and
+//! the platforms' own words (`every_complete_language_has_the_platforms_own_words`).
+//! The tests check that every id the code names exists in English, that
+//! every English message is used, and that each translation has only
+//! English's messages (every one, where complete), with no variable
+//! English lacks, the same variant keys where they aren't plural forms,
+//! and dates chrono can write. `scripts/l10n/coverage.py` reports each
+//! language's coverage, and CI runs it.
 //!
 //! Right-to-left languages (Arabic, Hebrew, Persian, Urdu…) lay the whole
 //! interface out mirrored: `direction` is the shown language's, unless
@@ -228,7 +237,7 @@ pub fn set_outgoing(chosen: Option<&str>) {
     let language = chosen
         .map(str::trim)
         .filter(|c| !c.is_empty())
-        .and_then(|c| negotiate([c]));
+        .and_then(|c| negotiate([c], &codes()));
     *OUTGOING.write().unwrap_or_else(|e| e.into_inner()) = language;
 }
 
@@ -260,7 +269,7 @@ pub fn set_preference(chosen: Option<&str>) {
     let language = chosen
         .map(str::trim)
         .filter(|c| !c.is_empty())
-        .and_then(|c| negotiate([c]))
+        .and_then(|c| negotiate([c], &codes()))
         .unwrap_or_else(system_language);
     if language == current().language {
         return;
@@ -372,13 +381,75 @@ fn settle_isolation(text: String, language: &str) -> String {
     }
 }
 
-/// The system's preferred language Picacho has, or English.
+/// The system's preferred language Picacho is translated into throughout,
+/// or English: a community translation under way is shown only when
+/// Settings chooses it.
 fn system_language() -> &'static str {
     // Tests read English, whatever the machine's language.
     if cfg!(test) {
         return catalog::SOURCE;
     }
-    negotiate(sys_locale::get_locales()).unwrap_or(catalog::SOURCE)
+    negotiate(sys_locale::get_locales(), catalog::COMPLETE).unwrap_or(catalog::SOURCE)
+}
+
+/// Every language's code, in `catalog::LANGUAGES`' order.
+fn codes() -> Vec<&'static str> {
+    catalog::LANGUAGES.iter().map(|(code, _)| *code).collect()
+}
+
+/// Whether `language` (one of `languages()`' codes) is translated
+/// throughout, rather than a community translation under way.
+pub fn is_complete(language: &str) -> bool {
+    catalog::COMPLETE.contains(&language)
+}
+
+/// How much of English's messages `language` (one of `languages()`'
+/// codes) has, in whole percent: 100 for the complete languages, and at
+/// most 99 for one that lacks any, however few.
+pub fn translated_percent(language: &str) -> u8 {
+    static ALL: LazyLock<Vec<(&'static str, u8)>> = LazyLock::new(|| {
+        let english = message_ids(catalog::SOURCE);
+        catalog::LANGUAGES
+            .iter()
+            .map(|&(code, _)| {
+                if is_complete(code) {
+                    return (code, 100);
+                }
+                let ours = message_ids(code);
+                let have = english.iter().filter(|id| ours.contains(*id)).count();
+                (code, percent_of(have, english.len()))
+            })
+            .collect()
+    });
+    ALL.iter()
+        .find(|(code, _)| *code == language)
+        .map_or(0, |(_, percent)| *percent)
+}
+
+/// `have` of `all` in whole percent, rounded down so that only all of
+/// them is 100.
+fn percent_of(have: usize, all: usize) -> u8 {
+    if all == 0 || have >= all {
+        return 100;
+    }
+    (have * 100 / all).min(99) as u8
+}
+
+/// The ids of the messages in `language`'s files.
+fn message_ids(language: &str) -> std::collections::HashSet<String> {
+    use fluent_syntax::ast::Entry;
+    catalog::files(language)
+        .flat_map(|source| {
+            let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(r, _)| r);
+            resource
+                .entries()
+                .filter_map(|entry| match entry {
+                    Entry::Message(m) if m.value.is_some() => Some(m.id.name.to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The longest language tag `negotiate` reads: BCP 47's longest useful
@@ -387,10 +458,14 @@ fn system_language() -> &'static str {
 const MAX_TAG: usize = 64;
 
 /// The first of `wanted` (BCP 47 tags, or POSIX locales such as
-/// `es_ES.UTF-8@euro`; most preferred first) that Picacho has, matching by
+/// `es_ES.UTF-8@euro`; most preferred first) that is `among` Picacho's
+/// languages, matching by
 /// language with region and script where they decide (es-MX → es, pt-BR,
 /// zh-Hant).
-fn negotiate<S: AsRef<str>>(wanted: impl IntoIterator<Item = S>) -> Option<&'static str> {
+fn negotiate<S: AsRef<str>>(
+    wanted: impl IntoIterator<Item = S>,
+    among: &[&'static str],
+) -> Option<&'static str> {
     use fluent_langneg::{NegotiationStrategy, negotiate_languages};
     let wanted: Vec<LanguageIdentifier> = wanted
         .into_iter()
@@ -399,19 +474,28 @@ fn negotiate<S: AsRef<str>>(wanted: impl IntoIterator<Item = S>) -> Option<&'sta
             if tag.is_empty() || tag.len() > MAX_TAG {
                 return None;
             }
-            tag.replace('_', "-").parse().ok()
+            let mut id: LanguageIdentifier = tag.replace('_', "-").parse().ok()?;
+            // Hebrew's old code, which Java's locales still give.
+            if id.language.as_str() == "iw" {
+                id.language = "he".parse().ok()?;
+            }
+            // Chinese by its script, where only a region is named: Taiwan's,
+            // Hong Kong's and Macau's is Traditional, elsewhere Simplified.
+            if id.language.as_str() == "zh" && id.script.is_none() {
+                let traditional = matches!(
+                    id.region.as_ref().map(|r| r.as_str()),
+                    Some("TW" | "HK" | "MO")
+                );
+                id.script = (if traditional { "Hant" } else { "Hans" }).parse().ok();
+            }
+            Some(id)
         })
         .collect();
-    let available: Vec<LanguageIdentifier> = catalog::LANGUAGES
-        .iter()
-        .filter_map(|(code, _)| code.parse().ok())
-        .collect();
+    let available: Vec<LanguageIdentifier> =
+        among.iter().filter_map(|code| code.parse().ok()).collect();
     let chosen = negotiate_languages(&wanted, &available, None, NegotiationStrategy::Lookup);
     let chosen = chosen.first()?.to_string();
-    catalog::LANGUAGES
-        .iter()
-        .map(|(code, _)| *code)
-        .find(|code| *code == chosen)
+    among.iter().copied().find(|code| *code == chosen)
 }
 
 impl Catalog {

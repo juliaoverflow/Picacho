@@ -1,4 +1,5 @@
 use crate::manage::model::*;
+use crate::manage::offline_policy::{Plan, Reach};
 use crate::manage::settings_file::{self, SettingsFile};
 use crate::manage::vault::{self, DatabaseKey, KeyStore};
 use anyhow::{Context, Result, ensure};
@@ -227,7 +228,7 @@ mod store_digests;
 mod store_local;
 #[path = "store_notes.rs"]
 mod store_notes;
-pub use store_notes::{JournalRow, JournalState, journal_revision};
+pub use store_notes::{JournalRow, JournalState, MOST_JOURNAL_NOTES, journal_revision};
 #[path = "store_rules.rs"]
 mod store_rules;
 #[path = "store_summaries.rs"]
@@ -4268,6 +4269,7 @@ impl Store {
     /// Messages dated `since` or later still to download in the background
     /// as `prefetch` says, newest first: those whose source isn't saved,
     /// less those already read as far as `prefetch` goes.
+    #[cfg(test)]
     pub fn missing(
         &self,
         account: &str,
@@ -4276,36 +4278,145 @@ impl Store {
         since: i64,
         prefetch: Prefetch,
     ) -> Result<Vec<Mail>> {
+        self.missing_planned(account, max_size, limit, &Plan::uniform(since, prefetch))
+    }
+    /// `missing`, each folder as far as `plan` says (`offline_policy`).
+    pub fn missing_planned(
+        &self,
+        account: &str,
+        max_size: usize,
+        limit: usize,
+        plan: &Plan,
+    ) -> Result<Vec<Mail>> {
+        let Some((reached, values)) = plan_condition(plan, 4) else {
+            return Ok(Vec::new());
+        };
         let db = self.read();
-        let skipped = prefetch.skipped();
         let mut q = db.prepare(&format!(
-            "SELECT {FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND {NOT_DOWNLOADED} AND date >= ?4
-             AND json_extract(data,'$.size') <= ?2 {skipped} ORDER BY date DESC, id DESC LIMIT ?3"
+            "SELECT {FULL_DATA} FROM messages {BODIES} WHERE account=?1 AND {NOT_DOWNLOADED}
+             AND json_extract(data,'$.size') <= ?2 AND {reached} ORDER BY date DESC, id DESC LIMIT ?3"
         ))?;
-        q.query_map(params![account, max_size, limit, since], |r| {
-            r.get::<_, String>(0)
-        })?
-        .map(|r| Ok(serde_json::from_str(&r?)?))
-        .collect()
+        let mut all: Vec<rusqlite::types::Value> = vec![
+            account.to_owned().into(),
+            (max_size as i64).into(),
+            (limit as i64).into(),
+        ];
+        all.extend(values);
+        q.query_map(rusqlite::params_from_iter(all), |r| r.get::<_, String>(0))?
+            .map(|r| Ok(serde_json::from_str(&r?)?))
+            .collect()
+    }
+    /// Lets go of up to `limit` downloaded sources of `account`'s mail that
+    /// `plan` keeps no longer (older than its folder's range, where it says
+    /// to trim): their attachments and the rest download again when opened;
+    /// their text stays. Starred mail and drafts are kept, and, with
+    /// `need_uid`, mail without a server UID (IMAP: kept only here).
+    /// Returns how many went.
+    pub fn trim_sources(
+        &self,
+        account: &str,
+        plan: &Plan,
+        need_uid: bool,
+        limit: usize,
+    ) -> Result<usize> {
+        let Some((outside, values)) = trim_condition(plan, 3) else {
+            return Ok(0);
+        };
+        let uid = if need_uid {
+            "AND coalesce(json_extract(data,'$.uid'),0) > 0"
+        } else {
+            ""
+        };
+        let ids: Vec<String> = {
+            let db = self.read();
+            let mut q = db.prepare(&format!(
+                "SELECT id FROM messages WHERE account=?1 AND {DOWNLOADED} AND folder<>'drafts'
+                 AND NOT coalesce(json_extract(data,'$.starred'),0) {uid} AND {outside}
+                 ORDER BY date LIMIT ?2"
+            ))?;
+            let mut all: Vec<rusqlite::types::Value> =
+                vec![account.to_owned().into(), (limit as i64).into()];
+            all.extend(values);
+            q.query_map(rusqlite::params_from_iter(all), |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        let mut gone = 0;
+        {
+            // The triggers mark the row not downloaded, and note a Maildir
+            // file to remove.
+            let mut q = tx.prepare_cached("DELETE FROM message_sources WHERE id=?1")?;
+            for id in &ids {
+                gone += q.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(gone)
+    }
+    /// Lets go of the downloaded sources of messages `ids` (their text
+    /// stays; they download again when opened), as `trim_sources` does:
+    /// what a full archive downloaded only to write it
+    /// (`backup::profile_archive`). Returns how many went.
+    pub fn forget_sources(&self, ids: &[String]) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        let mut gone = 0;
+        {
+            let mut q = tx.prepare_cached("DELETE FROM message_sources WHERE id=?1")?;
+            for id in ids {
+                gone += q.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(gone)
     }
     /// Messages that download in the background, and how many of those have
     /// not yet, across accounts. `since` gives each account's oldest date,
     /// and how far its downloads go (`missing`); accounts that download
     /// only on open are left out.
+    #[cfg(test)]
     pub fn download_counts(
         &self,
         max_size: usize,
         since: &[(String, i64, Prefetch)],
     ) -> Result<(usize, usize)> {
+        let plans: Vec<(String, Plan)> = since
+            .iter()
+            .map(|(account, since, prefetch)| (account.clone(), Plan::uniform(*since, *prefetch)))
+            .collect();
+        self.download_counts_planned(max_size, &plans)
+    }
+    /// `download_counts`, each account's folders as far as its plan says.
+    pub fn download_counts_planned(
+        &self,
+        max_size: usize,
+        plans: &[(String, Plan)],
+    ) -> Result<(usize, usize)> {
         let db = self.read();
         let mut totals = (0, 0);
-        for (account, since, prefetch) in since {
-            let skipped = prefetch.skipped();
+        for (account, plan) in plans {
+            let (Some((reached, values)), Some((pending, more))) = (
+                plan_condition_counted(plan, 3, false),
+                plan_condition_counted(plan, 3, true),
+            ) else {
+                continue;
+            };
             let mut q = db.prepare_cached(&format!(
-                "SELECT COUNT(*), COALESCE(SUM({NOT_DOWNLOADED} {skipped}),0) FROM messages
-                 WHERE account=?1 AND date >= ?3 AND json_extract(data,'$.size') <= ?2"
+                "SELECT COUNT(*), COALESCE(SUM({NOT_DOWNLOADED} AND {pending}),0) FROM messages
+                 WHERE account=?1 AND json_extract(data,'$.size') <= ?2 AND {reached}"
             ))?;
-            let (total, missing) = q.query_row(params![account, max_size, since], |r| {
+            debug_assert_eq!(values, more, "both conditions take the same values");
+            let mut all: Vec<rusqlite::types::Value> =
+                vec![account.clone().into(), (max_size as i64).into()];
+            all.extend(values);
+            let (total, missing) = q.query_row(rusqlite::params_from_iter(all), |r| {
                 Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize))
             })?;
             totals.0 += total;
@@ -4315,7 +4426,16 @@ impl Store {
     }
     /// Copies already-downloaded content to other copies of the same Gmail
     /// message (one per label). Returns how many copies were filled.
+    #[cfg(test)]
     pub fn share_gmail_raw(&self, account: &str) -> Result<usize> {
+        self.share_gmail_raw_planned(account, &Plan::uniform(i64::MIN, Prefetch::Whole))
+    }
+    /// `share_gmail_raw`, only for copies `plan` keeps offline: a copy
+    /// whose contents were let go as out of range isn't filled again.
+    pub fn share_gmail_raw_planned(&self, account: &str, plan: &Plan) -> Result<usize> {
+        let Some((reached, values)) = plan_condition_counted(plan, 2, false) else {
+            return Ok(0);
+        };
         // Only the copies not downloaded are visited (on a reading
         // connection, so the cache stays free for writes meanwhile), and the
         // downloaded copy of each is looked up by the `gmail` index. Before,
@@ -4325,14 +4445,16 @@ impl Store {
             let db = self.read();
             let mut missing = db.prepare_cached(&format!(
                 "SELECT id, json_extract(data,'$.gmail_id') FROM messages
-                 WHERE account=?1 AND {NOT_DOWNLOADED} AND {GMAIL_ID} > 0"
+                 WHERE account=?1 AND {NOT_DOWNLOADED} AND {GMAIL_ID} > 0 AND {reached}"
             ))?;
             let mut donor = db.prepare_cached(&format!(
                 "SELECT id FROM messages WHERE account=?1 AND {GMAIL_ID} > 0
                  AND {GMAIL_ID}=?2 AND {DOWNLOADED} LIMIT 1"
             ))?;
+            let mut all: Vec<rusqlite::types::Value> = vec![account.to_owned().into()];
+            all.extend(values);
             let wanted = missing
-                .query_map([account], |r| {
+                .query_map(rusqlite::params_from_iter(all), |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -5260,6 +5382,109 @@ impl Prefetch {
             Prefetch::Text => "AND NOT coalesce(json_extract(messages.data,'$.partial'),0)",
         }
     }
+}
+
+/// Values bound to a statement's numbered parameters from `start` on, as
+/// a condition built for it names them.
+struct Binds {
+    start: usize,
+    values: Vec<rusqlite::types::Value>,
+}
+impl Binds {
+    fn new(start: usize) -> Self {
+        Self {
+            start,
+            values: Vec::new(),
+        }
+    }
+    /// `value` bound: its parameter, as the condition names it.
+    fn bind(&mut self, value: impl Into<rusqlite::types::Value>) -> String {
+        self.values.push(value.into());
+        format!("?{}", self.start + self.values.len() - 1)
+    }
+    /// The folders `plan` has policies for, as `folder NOT IN (…) AND `;
+    /// empty without any.
+    fn other_folders(&mut self, plan: &Plan) -> String {
+        if plan.folders.is_empty() {
+            return String::new();
+        }
+        let listed: Vec<String> = plan
+            .folders
+            .iter()
+            .map(|f| self.bind(f.folder.clone()))
+            .collect();
+        format!("folder NOT IN ({}) AND ", listed.join(","))
+    }
+}
+
+/// The condition (on `messages`' columns, parameters from `start`) of
+/// mail `plan` downloads ahead of time, less what needs no more
+/// downloading as far as each folder's goes (`Prefetch::skipped`), with
+/// the values it binds. None when nothing downloads ahead of time.
+fn plan_condition(plan: &Plan, start: usize) -> Option<(String, Vec<rusqlite::types::Value>)> {
+    plan_condition_counted(plan, start, true)
+}
+
+/// `plan_condition`; without `skipping`, of all the mail in range,
+/// whatever was read of it.
+fn plan_condition_counted(
+    plan: &Plan,
+    start: usize,
+    skipping: bool,
+) -> Option<(String, Vec<rusqlite::types::Value>)> {
+    let mut binds = Binds::new(start);
+    let reached = |binds: &mut Binds, reach: &Reach| {
+        let skipped = if skipping {
+            reach.prefetch.skipped()
+        } else {
+            ""
+        };
+        format!("date >= {} {skipped}", binds.bind(reach.since))
+    };
+    let mut parts = Vec::new();
+    for f in &plan.folders {
+        if let Some(reach) = &f.reach {
+            let folder = binds.bind(f.folder.clone());
+            let when = reached(&mut binds, reach);
+            parts.push(format!("(folder={folder} AND {when})"));
+        }
+    }
+    if let Some(reach) = &plan.default {
+        let others = binds.other_folders(plan);
+        let when = reached(&mut binds, reach);
+        parts.push(format!("({others}{when})"));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some((format!("({})", parts.join(" OR ")), binds.values))
+}
+
+/// The condition (parameters from `start`) of mail whose downloaded
+/// contents `plan` lets go: older than its folder's range, where it says
+/// to. None when it lets nothing go.
+fn trim_condition(plan: &Plan, start: usize) -> Option<(String, Vec<rusqlite::types::Value>)> {
+    let mut binds = Binds::new(start);
+    let mut parts = Vec::new();
+    for f in &plan.folders {
+        if let Some(reach) = f.reach.filter(|r| f.trim && r.since > i64::MIN) {
+            let folder = binds.bind(f.folder.clone());
+            let since = binds.bind(reach.since);
+            parts.push(format!("(folder={folder} AND date < {since})"));
+        }
+    }
+    if let Some(reach) = plan
+        .default
+        .filter(|r| plan.default_trim && r.since > i64::MIN)
+    {
+        let others = binds.other_folders(plan);
+        let since = binds.bind(reach.since);
+        parts.push(format!("({others}date < {since})"));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some((format!("({})", parts.join(" OR ")), binds.values))
 }
 /// How messages are read for parcels (see `Store::parcels`): what was
 /// found by an earlier way is found again. Raise it whenever `parcels`
@@ -7845,6 +8070,104 @@ mod tests {
         let counts = |prefetch| s.download_counts(1 << 20, &[("demo".into(), i64::MIN, prefetch)]);
         assert_eq!(counts(Prefetch::Whole)?, (3, 3));
         assert_eq!(counts(Prefetch::Text)?, (3, 2));
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+    /// Each folder downloads as far as its policy says, others as their
+    /// account does; what falls out of a trimmed range lets go of its
+    /// source, starred mail and drafts aside.
+    #[test]
+    fn folders_policies_plan_downloads_and_trimming() -> Result<()> {
+        use crate::manage::offline_policy::{FolderReach, Plan, Reach};
+        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let s = Store::open(&p)?;
+        let now = 1_000_000_000;
+        let day = 86_400;
+        let mail = |id: &str, folder: Folder, remote: &str, age: i64, starred: bool| Mail {
+            id: id.into(),
+            account: "demo".into(),
+            folder,
+            remote_folder: remote.into(),
+            uid: 1,
+            date: now - age * day,
+            starred,
+            size: 100,
+            message_id: format!("<{id}@x>"),
+            ..Mail::default()
+        };
+        let ms = vec![
+            mail("in-new", Folder::Inbox, "INBOX", 1, false),
+            mail("in-old", Folder::Inbox, "INBOX", 60, false),
+            mail("in-old-star", Folder::Inbox, "INBOX", 60, true),
+            mail("arch-old", Folder::Archive, "Archive", 400, false),
+            mail("news-new", Folder::Other, "News", 1, false),
+        ];
+        s.save_messages(&ms)?;
+        let news = Mailbox::Remote("News".into()).key();
+        assert_eq!(ms[4].mailbox().key(), news);
+        let whole = |since| {
+            Some(Reach {
+                since,
+                prefetch: Prefetch::Whole,
+            })
+        };
+        // The account keeps a month; Archive all of it; News nothing.
+        let mut plan = Plan {
+            default: whole(now - 30 * day),
+            default_trim: false,
+            folders: vec![
+                FolderReach {
+                    folder: "archive".into(),
+                    reach: whole(i64::MIN),
+                    trim: false,
+                },
+                FolderReach {
+                    folder: news.clone(),
+                    reach: None,
+                    trim: false,
+                },
+            ],
+        };
+        let mut ids: Vec<String> = s
+            .missing_planned("demo", 1 << 20, 100, &plan)?
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["arch-old", "in-new"]);
+        assert_eq!(
+            s.download_counts_planned(1 << 20, &[("demo".into(), plan.clone())])?,
+            (2, 2)
+        );
+        // Nothing downloads ahead of time: nothing is missing.
+        let none = Plan::default();
+        assert!(s.missing_planned("demo", 1 << 20, 100, &none)?.is_empty());
+        assert_eq!(
+            s.download_counts_planned(1 << 20, &[("demo".into(), none)])?,
+            (0, 0)
+        );
+
+        // Everything downloaded, then the account's month kept to.
+        for m in &ms {
+            s.save_raw(&m.id, format!("Subject: {}\r\n\r\nbody", m.id).as_bytes())?;
+        }
+        assert_eq!(
+            s.trim_sources("demo", &plan, true, 100)?,
+            0,
+            "nothing trims yet"
+        );
+        plan.default_trim = true;
+        assert_eq!(s.trim_sources("demo", &plan, true, 100)?, 1);
+        assert!(!s.has_raw("in-old")?, "out of range: let go");
+        assert!(s.has_raw("in-old-star")?, "starred: kept");
+        assert!(s.has_raw("arch-old")?, "its folder keeps everything");
+        assert!(s.has_raw("in-new")? && s.has_raw("news-new")?);
+        // Let go, it isn't wanted again.
+        assert!(
+            s.missing_planned("demo", 1 << 20, 100, &plan)?
+                .iter()
+                .all(|m| m.id != "in-old")
+        );
         let _ = std::fs::remove_dir_all(p);
         Ok(())
     }

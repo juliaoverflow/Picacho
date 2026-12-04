@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The widgets' names and descriptions (AppxManifest.xml's ms-resource:
+  names) in Japanese: a translation of Strings/en-US/Resources.resw.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="PackageName" xml:space="preserve">
+    <value>Picacho ウィジェット</value>
+    <comment>The widgets' package, in Windows' settings</comment>
+  </data>
+  <data name="PackageDescription" xml:space="preserve">
+    <value>Picacho の受信トレイ、未読メール、カレンダー、荷物、領収書のウィジェット</value>
+  </data>
+  <data name="ProviderName" xml:space="preserve">
+    <value>Picacho</value>
+    <comment>Names the widgets' maker in the Widgets Board</comment>
+  </data>
+  <data name="InboxName" xml:space="preserve">
+    <value>Picacho 受信トレイ</value>
+    <comment>A widget's name, in the Widgets Board's list</comment>
+  </data>
+  <data name="InboxDescription" xml:space="preserve">
+    <value>受信トレイの最近のメッセージ、未読数、すばやいメール作成</value>
+  </data>
+  <data name="UnreadName" xml:space="preserve">
+    <value>Picacho 未読メール</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="UnreadDescription" xml:space="preserve">
+    <value>未読数、最新の未読メッセージ、すばやいメール作成</value>
+  </data>
+  <data name="CalendarName" xml:space="preserve">
+    <value>Picacho カレンダー</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="CalendarDescription" xml:space="preserve">
+    <value>今後のカレンダーの予定</value>
+  </data>
+  <data name="PackagesName" xml:space="preserve">
+    <value>Picacho 荷物</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="PackagesDescription" xml:space="preserve">
+    <value>最近追跡している荷物と配送状況</value>
+  </data>
+  <data name="ReceiptsName" xml:space="preserve">
+    <value>Picacho 領収書</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="ReceiptsDescription" xml:space="preserve">
+    <value>最近の領収書と返金</value>
+  </data>
+</root>

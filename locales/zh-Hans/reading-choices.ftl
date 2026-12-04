@@ -1,0 +1,28 @@
+# Picacho in Simplified Chinese: a community translation of locales/en/reading-choices.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+reading-choices-always-load-from = 一律加载 { $sender } 的远程内容
+reading-choices-always-load-from-everyone-at = 一律加载 { $domain } 所有人的远程内容
+reading-choices-stop-loading-from = 停止加载 { $sender } 的远程内容
+reading-choices-load-remote-content-from = 加载远程内容的来源
+reading-choices-load-remote-content-from-about = 这些发件人或这些域名所有人发来的邮件会显示图片，其他人的则会封锁。任何人都可以伪造发件人地址，因此请只添加你不介意其追踪的发件人。
+reading-choices-add = 添加
+reading-choices-as-the-message-says = 依邮件指定
+reading-choices-only-mail-from-an-account = 只有账号中的邮件才能以其他编码读取。
+reading-choices-this-message-is-too-large = 这封邮件太大而无法保存，因此无法以其他编码重新读取。
+reading-choices-unicode = Unicode（{ $encoding }）
+reading-choices-western = 西欧语系（{ $encoding }）
+reading-choices-central-european = 中欧语系（{ $encoding }）
+reading-choices-cyrillic = 斯拉夫语系（{ $encoding }）
+reading-choices-greek = 希腊文（{ $encoding }）
+reading-choices-turkish = 土耳其文（{ $encoding }）
+reading-choices-hebrew = 希伯来文（{ $encoding }）
+reading-choices-arabic = 阿拉伯文（{ $encoding }）
+reading-choices-baltic = 波罗的海语系（{ $encoding }）
+reading-choices-vietnamese = 越南文（{ $encoding }）
+reading-choices-thai = 泰文（{ $encoding }）
+reading-choices-japanese = 日文（{ $encoding }）
+reading-choices-chinese-simplified = 简体中文（{ $encoding }）
+reading-choices-chinese-traditional = 繁体中文（{ $encoding }）
+reading-choices-korean = 韩文（{ $encoding }）

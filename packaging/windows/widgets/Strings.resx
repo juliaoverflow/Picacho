@@ -161,4 +161,8 @@
     <value>Cancel</value>
     <comment>Button: leaves a widget's settings unchanged</comment>
   </data>
+  <data name="Join" xml:space="preserve">
+    <value>Join</value>
+    <comment>Button on a calendar event: joins its video meeting (Zoom, Google Meet, Teams…)</comment>
+  </data>
 </root>

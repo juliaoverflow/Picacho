@@ -71,6 +71,18 @@
               "spacing": "None",
               "wrap": false,
               "isVisible": "${location != ''}"
+            },
+            {
+              "type": "ActionSet",
+              "spacing": "Small",
+              "isVisible": "${joinUrl != ''}",
+              "actions": [
+                {
+                  "type": "Action.OpenUrl",
+                  "title": "${joinText}",
+                  "url": "${joinUrl}"
+                }
+              ]
             }
           ]
         }

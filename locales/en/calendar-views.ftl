@@ -76,6 +76,8 @@ calendar-views-multi-week = 4 Weeks
 
 calendar-views-year = Year
 
+calendar-views-by-calendar = By Calendar
+
 calendar-views-today = Today
 
 calendar-views-more = { $more } more

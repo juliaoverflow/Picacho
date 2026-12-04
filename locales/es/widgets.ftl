@@ -13,6 +13,7 @@ widgets-show-unread-messages-only = Mostrar solo mensajes sin leer
 widgets-title-unread = { $title } · Sin leer
 
 widgets-refresh = Actualizar
+widgets-join = Unirse
 
 widgets-compose = Redactar
 

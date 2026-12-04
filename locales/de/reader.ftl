@@ -1,0 +1,259 @@
+# Picacho auf Deutsch (übersetzt aus locales/en; dort stehen die Kommentare
+# zu jeder Nachricht).
+
+reader-names-and-more = { $count ->
+        [one] { $names } und { $shown } weitere Person
+       *[other] { $names } und { $shown } weitere
+    }
+
+reader-message = Nachricht
+
+reader-messages-selected = { $count ->
+        [one] { $shown } Nachricht ausgewählt
+       *[other] { $shown } Nachrichten ausgewählt
+    }
+
+reader-unread-from = { $count ->
+       *[other] { $shown } ungelesen · von { $who }
+    }
+
+reader-from = Von { $who }
+
+reader-mark-as-read = Als gelesen markieren
+
+reader-mark-as-unread = Als ungelesen markieren
+
+reader-unstar = Markierung entfernen
+
+reader-star = Markieren
+
+reader-archive = Archivieren
+
+reader-move-to-inbox = In den Posteingang verschieben
+
+reader-move-to-spam = In Spam verschieben
+
+reader-move-to-trash = In den Papierkorb verschieben
+
+reader-move-to-folder = In Ordner verschieben …
+
+reader-copy-to-folder = In Ordner kopieren …
+
+reader-clear-selection = Auswahl aufheben
+
+reader-no-message-selected = Keine Nachricht ausgewählt
+
+reader-message-actions = Nachrichtenaktionen
+
+reader-back-to-messages = @Zurück zu den Nachrichten
+
+reader-reply = Antworten
+
+reader-reply-all = @Allen antworten
+
+reader-reply-all-2 = Allen antworten
+
+reader-reply-list = @An Liste antworten
+
+reader-reply-list-2 = An Liste antworten
+
+reader-mailing-list = Mailingliste
+
+reader-list-help = Hilfe
+
+reader-list-subscribe = Abonnieren
+
+reader-list-unsubscribe = Abmelden
+
+reader-list-post = Beitrag senden
+
+reader-list-owner = Inhaber
+
+reader-list-archive = Archiv
+
+reader-list-on-the-web = { $kind } (Web)
+
+reader-list-by-email = { $kind } (E-Mail)
+
+reader-forward = Weiterleiten
+
+reader-open-in-new-window = @In neuem Fenster öffnen
+
+reader-archive-message = @Nachricht archivieren
+
+reader-snooze-until = @Zurückstellen bis …
+
+reader-remind-me-if-no-reply = @Erinnern, wenn keine Antwort kommt …
+
+reader-mark-read-unread = @Als gelesen / ungelesen markieren
+
+reader-move-to-trash-2 = @In den Papierkorb verschieben
+
+reader-delete-permanently = @Endgültig löschen …
+
+reader-preview = Vorschau
+
+reader-save = Sichern
+
+reader-failed = Fehlgeschlagen
+
+reader-delayed = Verzögert
+
+reader-delivered = Zugestellt
+
+reader-relayed = Weitergereicht
+
+reader-expanded = Erweitert
+
+reader-transferred = Weitergegeben
+
+reader-opaque = Unbekannt
+
+reader-unknown = Unbekannt
+
+reader-delivery-report = Zustellbericht
+
+reader-this-message-is-encrypted = Diese Nachricht ist verschlüsselt
+
+reader-enter-your-pinal-password-to-read = Geben Sie Ihr Pinal-Passwort ein, um verschlüsselte E-Mails auf diesem Gerät zu lesen. Nach dem Zurücksetzen des Passworts verwenden Sie Ihr vorheriges Passwort oder Ihren Wiederherstellungsschlüssel.
+
+reader-password-or-recovery-key = Passwort oder Wiederherstellungsschlüssel
+
+reader-unlocking = Wird entsperrt …
+
+reader-unlock = Entsperren
+
+reader-loading-message = Nachricht wird geladen …
+
+reader-hide-details = Details ausblenden
+
+reader-show-details = Details anzeigen
+
+reader-message-details = Nachrichtendetails
+
+reader-checking-the-sender = Absender wird geprüft …
+
+reader-check-sender = Absender prüfen
+
+reader-looks-up-spf-dkim-and-dmarc = Fragt SPF, DKIM, DMARC und das Markenlogo ab; das DNS des Absenders kann sehen, wann.
+
+reader-couldnt-check-the-sender-no-dns = Absender konnte nicht geprüft werden (keine DNS-Antwort)
+
+reader-show-raw = Quelltext anzeigen
+
+reader-light-email = Helle E-Mail
+
+reader-dark-email = Dunkle E-Mail
+
+reader-formatted = Formatiert
+
+reader-show-the-senders-formatting = Die Formatierung des Absenders anzeigen
+
+reader-plain-text = Nur Text
+
+reader-show-the-plain-text-version = Die Nur-Text-Version anzeigen
+
+reader-remote-images-and-styles-load-from = Externe Bilder und Stile werden von den Servern des Absenders geladen
+
+reader-remote-images-are-blocked-so-senders = Externe Bilder sind blockiert, damit Absender nicht erfahren, dass Sie dies geöffnet haben
+
+reader-remote-images = Externe Bilder
+
+reader-view-headers = Header anzeigen
+
+reader-view-html = HTML anzeigen
+
+reader-view-raw = Quelltext anzeigen
+
+reader-couldnt-verify-the-signing-key-may = Konnte nicht verifiziert werden (der Signaturschlüssel hat sich seitdem vielleicht geändert)
+
+reader-with-domain = { $to_uppercase } mit Domain { $d }
+
+reader-not-checked-use-check-sender-in = Nicht geprüft (verwenden Sie „Absender prüfen“ in den Details der Nachricht)
+
+reader-not-recorded = Nicht aufgezeichnet
+
+reader-message-id = Nachrichten-ID
+
+reader-created-at = Erstellt um
+
+reader-from-2 = Von
+
+reader-sent-by = Gesendet von
+
+reader-to = An
+
+reader-subject = Betreff
+
+reader-domain-asks-to-failures = { $verdict } (Domain verlangt, Fehlschläge zu behandeln mit: { $p })
+
+reader-note = Hinweis
+
+reader-only-the-start-of-the-message = Nur der Anfang der Nachricht ist signiert; Text danach könnte hinzugefügt worden sein.
+
+reader-security = Sicherheit
+
+reader-copy-to-clipboard = In die Zwischenablage kopieren
+
+reader-download-raw = Quelltext herunterladen
+
+reader-this-message-has-no-html-part = Diese Nachricht hat keinen HTML-Teil; sie ist reiner Text.
+
+reader-suggested-replies = Vorgeschlagene Antworten
+
+reader-suggested-by-local-ai-right-click = Von der lokalen KI vorgeschlagen. Rechtsklick, um diesen Vorschlag nicht mehr zu machen.
+
+reader-couldnt-verify-key-may-have-changed = { $name } konnte nicht verifiziert werden (Schlüssel hat sich vielleicht geändert)
+
+reader-conversation-messages = UNTERHALTUNG · { $count } NACHRICHTEN
+
+reader-to-2 = an { $to }
+
+reader-more-messages = { $hidden } weitere Nachrichten
+
+reader-to-undisclosed-recipients = an nicht genannte Empfänger
+
+reader-to-cc = an { $to } · Cc { $cc }
+
+reader-cc-only = an nicht genannte Empfänger · Cc { $cc }
+
+reader-this-message-has-no-text-body = Diese Nachricht hat keinen Textinhalt.
+
+reader-hide-quoted-text = Zitierten Text ausblenden
+
+reader-show-quoted-text = Zitierten Text anzeigen
+
+reader-show-mail-labeled = E-Mails mit dem Label „{ $shown }“ anzeigen
+
+reader-me = mich
+
+reader-server-check = Server:
+
+reader-the-server-verified-the-signature = Der Mailserver hat die S/MIME-Signatur verifiziert.
+
+reader-the-server-found-the-signature-isnt-valid = Der Mailserver hat festgestellt, dass die S/MIME-Signatur ungültig ist.
+
+reader-signed-the-server-hasnt-checked-it = Mit S/MIME signiert; der Mailserver hat sie noch nicht geprüft.
+
+reader-the-server-couldnt-check-the-signature = Der Mailserver konnte die Signatur nicht prüfen.
+
+reader-tls-report = TLS-Bericht
+
+reader-tls-report-from = TLS-Bericht von { $organization }, { $start } bis { $end }
+
+reader-tls-report-no-policy = keine Richtlinie
+
+reader-tls-report-sessions = { $successes } über TLS zugestellt, { $failures } fehlgeschlagen
+
+reader-converted-by = { $known ->
+        [both] { $by } hat am { $date } einen Teil von { $was } in { $now } umgewandelt.
+        [date] { $by } hat am { $date } einen Teil von { $was } umgewandelt.
+        [now] { $by } hat einen Teil von { $was } in { $now } umgewandelt.
+       *[neither] { $by } hat einen Teil von { $was } umgewandelt.
+    }
+
+reader-converted-a-server = Ein Server
+
+reader-converted-another-form = einer anderen Form
+
+reader-remote-content-for-this-sender = Externe Inhalte für diesen Absender

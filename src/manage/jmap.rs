@@ -1087,11 +1087,15 @@ impl Backend {
     }
 
     /// Background downloads: up to `max` messages only listed so far.
-    pub(super) fn download_batch_jmap(&self, a: &Account, max: usize, since: i64) -> Result<usize> {
-        let prefetch = prefetch_for(a);
+    pub(super) fn download_batch_jmap(
+        &self,
+        a: &Account,
+        max: usize,
+        plan: &crate::manage::offline_policy::Plan,
+    ) -> Result<usize> {
         let pending = self
             .store
-            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?;
+            .missing_planned(&a.id, MAX_MESSAGE, max.min(20), plan)?;
         if pending.is_empty() {
             return Ok(0);
         }
@@ -1099,7 +1103,7 @@ impl Backend {
         // attachments when it is opened (`Prefetch::Text`).
         let (mut pending, texts): (Vec<Mail>, Vec<Mail>) = pending
             .into_iter()
-            .partition(|m| prefetch != Prefetch::Text || !m.has_attachments);
+            .partition(|m| plan.prefetch_of(m) != Prefetch::Text || !m.has_attachments);
         let mut stored = 0;
         for m in texts {
             if stored > 0 && self.someone_waiting(&a.id) {

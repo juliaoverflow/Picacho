@@ -57,6 +57,46 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
 /// A `dateTimeTimeZone` asked for in UTC, as Unix seconds.
+/// The time over `from`..`to` outside a schedule's `workingHours` (its
+/// days, start and end times, in its zone: an IANA or Windows name).
+/// Empty where they aren't given or their zone isn't known.
+fn working_hours_away(hours: &Value, from: i64, to: i64) -> Vec<(i64, i64)> {
+    use chrono::TimeZone;
+    let Some(zone) = crate::sync::ical::iana_zone(&text(&hours["timeZone"]["name"]))
+        .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+    else {
+        return Vec::new();
+    };
+    // "08:00:00.0000000": minutes after midnight.
+    let minutes = |v: &Value| {
+        let t = v.as_str()?;
+        let mut parts = t.split(':');
+        let h: u32 = parts.next()?.parse().ok()?;
+        let m: u32 = parts.next()?.parse().ok()?;
+        Some(h * 60 + m)
+    };
+    let (Some(start), Some(end)) = (minutes(&hours["startTime"]), minutes(&hours["endTime"]))
+    else {
+        return Vec::new();
+    };
+    let days = hours["daysOfWeek"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.as_str()?.parse::<chrono::Weekday>().ok())
+        .collect();
+    crate::sync::ical::away_from_work(
+        from,
+        to,
+        &[crate::sync::ical::WorkWeek { days, start, end }],
+        |t| {
+            zone.from_local_datetime(&t)
+                .earliest()
+                .map(|d| d.timestamp())
+        },
+    )
+}
+
 fn utc(v: &Value) -> i64 {
     let date = v["dateTime"].as_str().unwrap_or_default();
     let date = date.split('.').next().unwrap_or(date);
@@ -695,6 +735,7 @@ impl Session {
                     .filter(|i| i["status"].as_str() != Some("free"))
                     .map(|i| (utc(&i["start"]), utc(&i["end"])))
                     .collect(),
+                away: working_hours_away(&s["workingHours"], from, to),
             })
             .collect())
     }
@@ -913,7 +954,8 @@ pub(crate) mod tests {
             }
             ("POST", ["me", "calendar", "getSchedule"]) => ok(
                 json!({"value": r.json()["schedules"].as_array().unwrap().iter().map(|s| json!({
-                "scheduleId": s, "scheduleItems": [{"status": "busy", "start": {"dateTime": "2026-12-01T10:00:00.0000000", "timeZone": "UTC"}, "end": {"dateTime": "2026-12-01T11:00:00.0000000", "timeZone": "UTC"}}]
+                "scheduleId": s, "scheduleItems": [{"status": "busy", "start": {"dateTime": "2026-12-01T10:00:00.0000000", "timeZone": "UTC"}, "end": {"dateTime": "2026-12-01T11:00:00.0000000", "timeZone": "UTC"}}],
+                "workingHours": {"daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"], "startTime": "08:00:00.0000000", "endTime": "17:00:00.0000000", "timeZone": {"name": "W. Europe Standard Time"}}
             })).collect::<Vec<_>>()}),
             ),
             ("GET", ["me", "contacts"]) => ok(json!({"value": f.contacts})),

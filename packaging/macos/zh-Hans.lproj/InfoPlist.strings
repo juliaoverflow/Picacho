@@ -1,0 +1,7 @@
+/* Info.plist 文字（packaging/Info.plist）的简体中文翻译。 */
+
+/* Why Picacho asks to use Bluetooth: a passkey on a phone, by QR code */
+"NSBluetoothAlwaysUsageDescription" = "Picacho 会使用蓝牙，在你以手机上的密码密钥登录时确认手机就在附近。";
+
+/* The kind of file an .eml or .msg file is, in Finder */
+"Email Message" = "电子邮件";

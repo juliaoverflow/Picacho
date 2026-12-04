@@ -1,0 +1,95 @@
+# Picacho בעברית: תרגום של locales/en/mobile.ftl
+
+mobile-chrome-back = חזרה
+mobile-chrome-new-message = הודעה חדשה
+mobile-chrome-undo = ביטול
+mobile-chrome-dismiss = סגירה
+mobile-compose-close = סגירה
+mobile-compose-close-and-save = סגירה ושמירה בטיוטות
+mobile-compose-edit = עריכה
+mobile-compose-preview = תצוגה מקדימה
+mobile-list-read = נקרא
+mobile-list-unread = לא נקרא
+mobile-list-archive = ארכיון
+mobile-list-trash = אשפה
+mobile-list-delete = מחיקה
+mobile-list-none = ללא
+mobile-list-all = הכול
+mobile-list-done = סיום
+mobile-list-select = בחירה
+mobile-list-select-messages = בחירת הודעות
+mobile-list-selected =
+    { $count ->
+       *[other] { $shown } נבחרו
+    }
+mobile-list-listing-mail = מפרט דואר…
+mobile-list-listing-mail-of = מפרט דואר · { $listed } מתוך { $total }
+mobile-list-settings = הגדרות
+mobile-list-starred = מסומן בכוכב
+mobile-list-attachments = קבצים מצורפים
+mobile-list-sort = מיון
+mobile-list-pull-down-to-refresh = משכו למטה לרענון
+mobile-list-refreshing = מרענן…
+mobile-list-search = חיפוש
+mobile-list-cancel = ביטול
+mobile-list-mark-as-unread = סימון כלא נקרא
+mobile-list-mark-as-read = סימון כנקרא
+mobile-list-unstar = הסרת כוכב
+mobile-list-star = כוכב
+mobile-list-move-to-folder = העברה לתיקייה
+mobile-list-move-to-trash = העברה לאשפה
+mobile-list-more = עוד
+mobile-mailboxes-settings = הגדרות
+mobile-mailboxes-mailboxes = תיבות דואר
+mobile-mailboxes-calendar = יומן
+mobile-mailboxes-contacts = אנשי קשר
+mobile-mailboxes-add-account = הוספת חשבון
+mobile-mailboxes-subscriptions = מנויים
+mobile-mailboxes-waiting-for = ממתינים לתשובה
+mobile-mailboxes-summary = סיכום
+mobile-mailboxes-account-actions = פעולות חשבון
+mobile-mailboxes-actions = פעולות
+mobile-mailboxes-checking-for-mail = בודק דואר…
+mobile-mailboxes-downloading-of = מוריד { $done } מתוך { $total }
+mobile-mailboxes-offline = לא מקוון
+mobile-mailboxes-unread =
+    { $count ->
+       *[other] { $shown } שלא נקראו
+    }
+mobile-mailboxes-up-to-date = מעודכן
+mobile-mailboxes-hide-folders = הסתרת תיקיות
+mobile-mailboxes-show-folders = הצגת תיקיות
+mobile-mod-no-message-selected = לא נבחרה הודעה
+mobile-reader-previous-message = ההודעה הקודמת
+mobile-reader-next-message = ההודעה הבאה
+mobile-reader-reply = תשובה
+mobile-reader-reply-all = תשובה לכולם
+mobile-reader-reply-list = תשובה לרשימה
+mobile-reader-forward = העברה
+mobile-reader-archive = ארכיון
+mobile-reader-move-to-trash = העברה לאשפה
+mobile-reader-move-to-folder = העברה לתיקייה
+mobile-reader-snooze = נודניק
+mobile-reader-remind-me-if-no-reply = תזכורת אם אין תשובה
+mobile-reader-more = עוד
+mobile-reader-message-details = פרטי ההודעה
+mobile-reorder-done = סיום
+mobile-reorder-edit = עריכה
+mobile-reorder-accounts = חשבונות
+mobile-reorder-drag-to-change-the-order-all = גררו את ≡ כדי לשנות את הסדר. "כל החשבונות" נשאר ראשון.
+mobile-settings-mailbox = תיבת דואר
+mobile-settings-needs-attention = דורש תשומת לב
+mobile-settings-something-didnt-work = משהו השתבש
+mobile-settings-settings = הגדרות
+mobile-settings-subscriptions = מנויים
+mobile-settings-summary = סיכום
+mobile-settings-source-code = קוד מקור
+mobile-settings-website = אתר
+mobile-sheets-cancel = ביטול
+mobile-sheets-be-careful-with-this-link = היזהרו מהקישור הזה
+mobile-sheets-links-in-email-are-the-most = קישורים בדואר אלקטרוני הם הדרך הנפוצה ביותר לגנוב סיסמאות וכסף. הקישור הזה מוביל אל:
+mobile-sheets-open-it-only-if-you-expected = פתחו אותו רק אם ציפיתם להודעה הזו ואתם מכירים את האתר. לעולם אל תיכנסו או תשלמו בדף שקישור הוביל אליו: היכנסו לאתר בעצמכם.
+mobile-sheets-go-back = חזרה
+mobile-sheets-open-anyway = פתיחה בכל זאת
+mobile-sheets-always-trust = אמון תמידי ב-{ $site }
+mobile-sheets-copy-link = העתקת הקישור

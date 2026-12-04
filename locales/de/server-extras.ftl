@@ -1,0 +1,93 @@
+# Picacho auf Deutsch (übersetzt aus locales/en; dort stehen die Kommentare
+# zu jeder Nachricht).
+
+server-extras-show = Anzeigen
+
+server-extras-save = Speichern
+
+server-extras-remove = Entfernen
+
+server-extras-cancel = Abbrechen
+
+server-extras-edit = Bearbeiten
+
+server-extras-check = Prüfen
+
+server-extras-folder-notes = Ordnernotizen
+
+server-extras-folder-notes-caption = Notizen, die der Server zu den Ordnern dieses Kontos speichert, hier oder in anderen E-Mail-Apps geschrieben.
+
+server-extras-no-folder-has-a-note = Kein Ordner hat eine Notiz.
+
+server-extras-junk-filter = Filter für nach Junk verschobene E-Mails
+
+server-extras-junk-filter-caption = Ein Filter auf dem Server (nach seinem Namen), der ausgeführt wird, wenn E-Mails nach Junk verschoben werden, etwa einer, der den Spamfilter des Servers trainiert.
+
+server-extras-junk-filter-now = Der Server führt „{ $script }“ aus, wenn E-Mails nach Junk verschoben werden.
+
+server-extras-filter-name = Filtername
+
+server-extras-write-the-filters-name = Geben Sie zuerst den Namen des Filters ein.
+
+server-extras-junk-filter-saved = Der Filter wird jetzt auf nach Junk verschobene E-Mails angewendet.
+
+server-extras-junk-filter-removed = Jetzt wird kein Filter mehr auf nach Junk verschobene E-Mails angewendet.
+
+server-extras-saved-searches-on-the-server = Gespeicherte Suchen auf dem Server
+
+server-extras-saved-searches-caption = Suchen, die auf dem Server dieses Kontos gespeichert sind, wo auch andere E-Mail-Apps sie finden: Kopieren Sie Ihre gespeicherten Suchen dorthin und führen Sie eine über das Filtermenü der Nachrichtenliste in einem Ordner aus.
+
+server-extras-copy-to-server = Auf den Server kopieren
+
+server-extras-copied-searches = { $n ->
+        [one] 1 Suche auf den Server kopiert.
+       *[other] { $n } Suchen auf den Server kopiert.
+    }
+
+server-extras-mail-waiting-at-a-relay = E-Mails, die bei einem Relay warten
+
+server-extras-relay-caption = Für eine Domain, deren eigener Mailserver nicht immer verbunden ist: Ihre E-Mails warten beim Postausgangsserver dieses Kontos. Geben Sie die Domains durch Kommas getrennt ein.
+
+server-extras-relay-domains-now = E-Mails für { $domains } warten beim Postausgangsserver dieses Kontos.
+
+server-extras-relay-domains-saved = Relay-Domains gespeichert.
+
+server-extras-ask-to-send-it = Zustellung anfordern
+
+server-extras-take-it-now = Jetzt abholen
+
+server-extras-the-relay-is-sending-it = Das Relay stellt die wartenden E-Mails jetzt zu.
+
+server-extras-took-relayed-mail = { $n ->
+        [0] Es warteten keine E-Mails.
+        [one] 1 Nachricht in den Posteingang übernommen.
+       *[other] { $n } Nachrichten in den Posteingang übernommen.
+    }
+
+server-extras-tls-reports-for = TLS-Berichte für { $domain }
+
+server-extras-tls-reports-caption = Ob Mailserver, die an Ihre Domain zustellen, gebeten werden zu berichten, wie die Verschlüsselung verlief (TLS-RPT).
+
+server-extras-tls-reports-go-to = Mailserver senden ihre Berichte an { $to }.
+
+server-extras-no-tls-reports = { $domain } fordert keine TLS-Berichte an. Um sie zu erhalten, veröffentlichen Sie einen TXT-Eintrag unter _smtp._tls.{ $domain }, etwa „v=TLSRPTv1; rua=mailto:reports@{ $domain }“.
+
+server-extras-add-note = Notiz hinzufügen
+
+server-extras-note = Notiz
+
+server-extras-the-server-kept-no-note = Der Server hat die Notiz nicht gespeichert.
+
+server-extras-read-again = Erneut lesen
+
+server-extras-no-searches-are-kept-on-the-server = Auf dem Server dieses Kontos sind noch keine Suchen gespeichert.
+
+server-extras-kept-search-in-menu = Auf dem Server: { $name }
+
+server-extras-shared-search-in-menu = Auf dem Server geteilt: { $name }
+
+server-extras-shared-with-everyone = Mit allen geteilt
+
+server-extras-the-server-kept-the-search = Der Server hat die Suche nicht entfernt.
+
+server-extras-search-removed-from-the-server = „{ $name }“ vom Server entfernt.

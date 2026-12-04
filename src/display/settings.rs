@@ -133,6 +133,128 @@ impl MailApp {
             );
         div().w_full().min_w_0().child(track)
     }
+    /// A choice from a list whose length depends on what is set up (the
+    /// languages, accounts, calendars, lists…): a button showing the
+    /// chosen one that opens a menu of them all, where `segmented` would
+    /// grow without end. It takes the same options as `segmented`; the
+    /// button is `id`, and the menu's items are `menu-item-{i}`.
+    pub(super) fn dropdown(
+        &self,
+        id: &str,
+        options: Vec<(String, Action, bool)>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let c = self.colors();
+        let phone = self.mobile.on;
+        let id: SharedString = id.to_owned().into();
+        let label = options
+            .iter()
+            .find(|(_, _, on)| *on)
+            .map(|(label, _, _)| label.clone());
+        let set = label.is_some();
+        let label = label.unwrap_or_else(|| t!("settings-dropdown-unset").to_owned());
+        let open = self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.owner.as_ref() == Some(&id));
+        let entries: Vec<Entry> = options
+            .into_iter()
+            .map(|(label, action, on)| checked(label, on, action))
+            .collect();
+        let anchor = Rc::new(Cell::new(Bounds::default()));
+        let label_selector = format!("{id}-label");
+        let button = div()
+            .id(id.clone())
+            .debug_selector({
+                let id = id.to_string();
+                move || id
+            })
+            .role(Role::ComboBox)
+            .aria_label(label.clone())
+            .aria_expanded(open)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(move |s| s.border_color(rgb(c.accent)))
+            .relative()
+            // As wide as it may be, so it doesn't change size with what
+            // is chosen.
+            .w_full()
+            .max_w(px(if phone { 300. } else { 340. }))
+            .min_w_0()
+            .h(px(if phone { 40. } else { 30. }))
+            .pl_3()
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(radius_md()))
+            .border_1()
+            .border_color(rgb(if open { c.accent } else { c.border }))
+            .bg(rgb(c.bg))
+            .cursor_pointer()
+            .hover(move |s| s.border_color(rgb(c.muted)))
+            .text_size(c.ts(if phone { 14. } else { 12.5 }))
+            .text_color(rgb(if set { c.text } else { c.muted }))
+            .when(super::has_address(&label), |d| {
+                let full = label.clone();
+                d.tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(super::one_line(label).debug_selector(move || label_selector)),
+            )
+            .child(icon_el("chevrons-up-down", 13., c.muted))
+            .child(
+                canvas(
+                    {
+                        let anchor = anchor.clone();
+                        move |bounds, _, _| anchor.set(bounds)
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.open_dropdown(id.clone(), anchor.get(), entries.clone(), w, cx)
+            }));
+        div().w_full().min_w_0().flex().child(button)
+    }
+    /// Opens a dropdown's menu under it (from its leading edge), in the
+    /// window it is in; choosing it again closes it.
+    fn open_dropdown(
+        &mut self,
+        id: SharedString,
+        b: Bounds<Pixels>,
+        entries: Vec<Entry>,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.owner.as_ref() == Some(&id))
+        {
+            self.menu = None;
+            cx.notify();
+            return;
+        }
+        let x = if crate::i18n::direction().is_rtl() {
+            b.right()
+        } else {
+            b.left()
+        };
+        self.open_menu(point(x, b.bottom() + px(4.)), entries, cx);
+        let here = w.window_handle().window_id();
+        if let Some(menu) = &mut self.menu {
+            menu.owner = Some(id);
+            if self.settings_window.is_some_and(|h| h.window_id() == here) {
+                menu.window = Some(here);
+            }
+        }
+    }
     pub(super) fn switch(
         &self,
         id: String,
@@ -757,7 +879,7 @@ impl MailApp {
             ))
             .chain(crate::i18n::languages().iter().map(|(code, name)| {
                 (
-                    (*name).to_owned(),
+                    language_choice(code, name),
                     Action::SetLanguage((*code).to_owned()),
                     chosen == *code,
                 )
@@ -775,7 +897,7 @@ impl MailApp {
             ))
             .chain(crate::i18n::languages().iter().map(|(code, name)| {
                 (
-                    (*name).to_owned(),
+                    language_choice(code, name),
                     Action::SetOutgoingLanguage((*code).to_owned()),
                     outgoing == *code,
                 )
@@ -800,7 +922,7 @@ impl MailApp {
                 .row(self.setting(
                     t!("settings-language"),
                     "",
-                    self.segmented("language", choices, cx),
+                    self.dropdown("language", choices, cx),
                 ))
                 .row(self.setting(
                     t!("settings-layout-direction"),
@@ -810,7 +932,7 @@ impl MailApp {
                 .row(self.setting(
                     t!("settings-outgoing-language"),
                     t!("settings-outgoing-language-caption"),
-                    self.segmented("outgoing-language", outgoing_choices, cx),
+                    self.dropdown("outgoing-language", outgoing_choices, cx),
                 ))
         });
         let all_mail = self
@@ -1833,6 +1955,7 @@ impl MailApp {
                             format!("offline-{}", a.id),
                             [
                                 (30, t!("settings-1-month")),
+                                (90, t!("settings-3-months")),
                                 (365, t!("settings-1-year")),
                                 (0, t!("settings-all")),
                                 (OFFLINE_WHEN_OPENED, t!("settings-when-opened")),
@@ -1866,7 +1989,26 @@ impl MailApp {
                         }),
                         cx,
                     ))
-                });
+                })
+                // A range of days can let go of what falls out of it.
+                .when(
+                    !matches!(sync.offline_days, 0 | OFFLINE_WHEN_OPENED),
+                    |rows| {
+                        rows.row(self.switch_setting(
+                            t!("offline-policy-free-older"),
+                            t!("offline-policy-free-older-help"),
+                            format!("offline-trim-{}", a.id),
+                            sync.offline_trim,
+                            set(SyncSettings {
+                                offline_trim: !sync.offline_trim,
+                                ..sync
+                            }),
+                            cx,
+                        ))
+                    },
+                )
+                // Folders keeping more, or less, than the account does.
+                .rows(self.offline_folder_rows(a, cx));
         }
         sync_rows = sync_rows
             .row(
@@ -3187,4 +3329,17 @@ impl MailApp {
             Page::About => self.general_page(cx),
         }
     }
+}
+
+/// A language's name as Settings offers it: with how much is translated
+/// where it's a community translation under way ("Français (42%)").
+fn language_choice(code: &str, name: &str) -> String {
+    if crate::i18n::is_complete(code) {
+        return name.to_owned();
+    }
+    t!(
+        "settings-language-partly-translated",
+        name = name,
+        percent = crate::i18n::translated_percent(code)
+    )
 }

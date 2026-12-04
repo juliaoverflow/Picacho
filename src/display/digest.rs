@@ -133,6 +133,7 @@ impl MailApp {
                         message: Some(link.id),
                         messages: Vec::new(),
                         action: None,
+                        join: None,
                     },
                     w,
                     cx,

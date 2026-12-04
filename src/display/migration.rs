@@ -3,6 +3,8 @@
 //! and Outlook (`importers`), settings shared across computers
 //! (`settings_sync`), and Maildir storage (`maildir`).
 use super::*;
+use crate::manage::backend::backup::profile_archive::{self, ArchiveOptions, ArchiveProgress};
+use crate::manage::backend::backup::schedule::{self, Destination, Frequency, Schedule, What};
 use crate::manage::backend::backup::{self, ExportOptions, ExtraFiles, ImportOptions};
 use crate::manage::backend::importers::{FoundAccount, FoundProfile, ImportInto};
 use crate::manage::backend::settings_sync::{self, Group, SyncProblem, SyncStatus};
@@ -41,6 +43,21 @@ pub(super) enum MigrationAction {
     RestoreSettings(bool),
     RestoreAccounts(bool),
     RestoreCredentials(bool),
+    // Full archives.
+    ExportArchive,
+    StopArchive,
+    /// Opens a sealed archive into its ZIP file, with the passphrase typed.
+    OpenArchive,
+    // Scheduled backups.
+    ScheduleFrequency(Frequency),
+    ScheduleContents(What),
+    ScheduleDestination(Destination),
+    ScheduleFolder,
+    ScheduleKeep(u32),
+    ScheduleCredentials(bool),
+    SaveSchedulePassphrase,
+    ForgetSchedulePassphrase,
+    BackUpNow,
     // Other apps.
     Scan,
     ScanPath,
@@ -98,6 +115,19 @@ pub(super) struct MigrationUi {
     restore: ImportOptions,
     /// A backup chosen that needs its passphrase.
     pending: Option<PathBuf>,
+    /// A full archive being written: how far it has got, and its Stop.
+    archiving: Option<Arc<ArchiveProgress>>,
+    archive_cancel: Arc<AtomicBool>,
+    /// Scheduled backups: as set, how the last one went, whether one is
+    /// being made, and whether their passphrase is in the keychain.
+    schedule: Schedule,
+    schedule_status: schedule::Status,
+    schedule_making: bool,
+    schedule_passphrase_kept: bool,
+    schedule_passphrase_known: bool,
+    schedule_passphrase: Entity<InputState>,
+    /// Stops a backup the window started (never set while it's open).
+    schedule_cancel: Arc<AtomicBool>,
     found: Vec<FoundProfile>,
     scanned: bool,
     /// Mailboxes left out of an import (profile, mailbox).
@@ -124,6 +154,9 @@ pub(super) struct MigrationUi {
     /// What the last action said, and whether it went wrong.
     status: Option<(bool, String)>,
     sync_status: SyncStatus,
+    /// How many notes are too many for Settings Sync's Notebooks group,
+    /// staying on this computer (counted while the page is open).
+    notebooks_left_out: usize,
     /// Settings Sync's passphrase, as typed.
     sync_passphrase: Entity<InputState>,
     /// When settings of each group were last taken from another computer,
@@ -146,6 +179,15 @@ impl MigrationUi {
             credentials: false,
             restore: ImportOptions::default(),
             pending: None,
+            archiving: None,
+            archive_cancel: Arc::new(AtomicBool::new(false)),
+            schedule: Schedule::load(store),
+            schedule_status: schedule::Status::load(store),
+            schedule_making: false,
+            schedule_passphrase_kept: false,
+            schedule_passphrase_known: false,
+            schedule_passphrase: input(t!("migration-schedule-passphrase"), true, window, cx),
+            schedule_cancel: Arc::new(AtomicBool::new(false)),
             found: Vec::new(),
             scanned: false,
             excluded: HashSet::new(),
@@ -161,6 +203,7 @@ impl MigrationUi {
             busy: false,
             status: None,
             sync_status: SyncStatus::default(),
+            notebooks_left_out: 0,
             sync_passphrase: input(t!("migration-sync-passphrase"), true, window, cx),
             applied: settings_sync::applied_at(store),
             maildir: store.maildir_status().unwrap_or_default(),
@@ -434,6 +477,154 @@ impl MailApp {
         );
     }
 
+    /// Saves the backup schedule as set, with where this computer keeps
+    /// the shortcuts and themes (for backups the background makes).
+    fn save_schedule(&mut self, cx: &mut Context<Self>) {
+        let files = self.backup_files();
+        let path = |p: Option<PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
+        let s = &mut self.migration.schedule;
+        s.shortcuts = path(files.shortcuts);
+        s.themes = path(files.themes);
+        if let Err(e) = s.save(&self.backend.store) {
+            self.migration_status(false, format!("{e:#}"), cx);
+        }
+        cx.notify();
+    }
+
+    /// Writes a full archive where the person chooses, sealed with the
+    /// passphrase typed (and with passwords and keys where switched on).
+    fn export_archive(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.migration.archiving.is_some() || self.migration.busy {
+            return;
+        }
+        let passphrase = zeroize::Zeroizing::new(Self::value(&self.migration.passphrase, cx));
+        let credentials = self.migration.credentials;
+        if credentials && passphrase.is_empty() {
+            self.migration_status(false, t!("manage-backup-credentials-need-passphrase"), cx);
+            return;
+        }
+        if !passphrase.is_empty() && passphrase.chars().count() < backup::MIN_PASSPHRASE {
+            self.migration_status(
+                false,
+                t!(
+                    "manage-backup-passphrase-too-short",
+                    min = backup::MIN_PASSPHRASE
+                ),
+                cx,
+            );
+            return;
+        }
+        let name = format!(
+            "{} {}.{}",
+            t!("manage-archive-folder-name"),
+            chrono::Local::now().format("%Y-%m-%d"),
+            if passphrase.is_empty() {
+                profile_archive::ZIP_EXTENSION
+            } else {
+                profile_archive::SEALED_EXTENSION
+            }
+        );
+        let files = self.backup_files();
+        Self::set(&self.migration.passphrase, "", w, cx);
+        let start = self.save_start();
+        self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+            let progress = Arc::new(ArchiveProgress::default());
+            this.migration.archiving = Some(progress.clone());
+            this.migration.archive_cancel = Arc::new(AtomicBool::new(false));
+            this.migration.status = None;
+            let cancel = this.migration.archive_cancel.clone();
+            // The count shown as it goes.
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(500))
+                        .await;
+                    let going = this
+                        .update(cx, |this, cx| {
+                            cx.notify();
+                            this.migration.archiving.is_some()
+                        })
+                        .unwrap_or(false);
+                    if !going {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            this.task(
+                cx,
+                move |b| {
+                    let options = ArchiveOptions {
+                        passphrase: (!passphrase.is_empty()).then(|| passphrase.clone()),
+                        credentials,
+                    };
+                    let made =
+                        b.export_archive(target.path(), &options, &files, &progress, &cancel)?;
+                    target.commit()?;
+                    Ok(made)
+                },
+                |this, result, cx| {
+                    this.migration.archiving = None;
+                    match result {
+                        Ok(made) => this.migration_status(true, made.notice(), cx),
+                        Err(e) => this.migration_status(false, format!("{e:#}"), cx),
+                    }
+                },
+            );
+        });
+    }
+
+    /// Opens a sealed archive the person chooses into its ZIP file, with
+    /// the passphrase typed.
+    fn open_archive(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.migration.busy {
+            return;
+        }
+        let passphrase = zeroize::Zeroizing::new(Self::value(&self.migration.passphrase, cx));
+        if passphrase.is_empty() {
+            self.migration_status(false, t!("manage-archive-needs-passphrase"), cx);
+            return;
+        }
+        Self::set(&self.migration.passphrase, "", w, cx);
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t!("migration-archive-open").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !profile_archive::is_sealed(&path) {
+                    this.migration_status(false, t!("manage-archive-not-sealed-archive"), cx);
+                    return;
+                }
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| t!("manage-archive-folder-name").to_owned());
+                let name = format!("{stem}.{}", profile_archive::ZIP_EXTENSION);
+                let start = path
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_else(|| this.save_start());
+                this.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+                    this.migration_run(cx, move |_| {
+                        profile_archive::open_sealed(&path, target.path(), &passphrase)?;
+                        target.commit()?;
+                        Ok(t!("migration-archive-opened").to_owned())
+                    });
+                });
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn migration_action(
         &mut self,
         action: MigrationAction,
@@ -640,6 +831,161 @@ impl MailApp {
             M::RestoreSettings(on) => self.migration.restore.settings = on,
             M::RestoreAccounts(on) => self.migration.restore.accounts = on,
             M::RestoreCredentials(on) => self.migration.restore.credentials = on,
+            M::ExportArchive => self.export_archive(w, cx),
+            M::StopArchive => self.migration.archive_cancel.store(true, Ordering::Relaxed),
+            M::OpenArchive => self.open_archive(w, cx),
+            M::ScheduleFrequency(f) => {
+                self.migration.schedule.frequency = f;
+                self.save_schedule(cx);
+            }
+            M::ScheduleContents(what) => {
+                self.migration.schedule.contents = what;
+                self.save_schedule(cx);
+            }
+            M::ScheduleDestination(to) => {
+                self.migration.schedule.destination = to;
+                self.save_schedule(cx);
+            }
+            M::ScheduleKeep(keep) => {
+                self.migration.schedule.keep = keep;
+                self.save_schedule(cx);
+            }
+            M::ScheduleCredentials(on) => {
+                self.migration.schedule.credentials = on;
+                self.save_schedule(cx);
+            }
+            M::ScheduleFolder => {
+                // Android: the document picker, keeping access past restarts.
+                #[cfg(target_os = "android")]
+                self.task(
+                    cx,
+                    |_| {
+                        Ok(crate::android::pick_lasting_folder()?.map(|uri| {
+                            let name = crate::android::SaveFolder::from_uri(&uri)
+                                .name()
+                                .unwrap_or_default();
+                            (uri, name)
+                        }))
+                    },
+                    |this, result, cx| match result {
+                        Ok(Some((uri, name))) => {
+                            this.migration.schedule.folder = uri;
+                            this.migration.schedule.folder_label = name;
+                            this.migration.schedule.destination = Destination::Folder;
+                            this.save_schedule(cx);
+                        }
+                        Ok(None) => {}
+                        Err(e) => this.migration_status(false, format!("{e:#}"), cx),
+                    },
+                );
+                #[cfg(not(target_os = "android"))]
+                {
+                    let picker = cx.prompt_for_paths(PathPromptOptions {
+                        files: false,
+                        directories: true,
+                        multiple: false,
+                        prompt: Some(t!("migration-schedule-choose-folder").into()),
+                    });
+                    cx.spawn(async move |this, cx| {
+                        if let Ok(Ok(Some(paths))) = picker.await
+                            && let Some(path) = paths.into_iter().next()
+                        {
+                            let _ = this.update(cx, |this, cx| {
+                                this.migration.schedule.folder = path.display().to_string();
+                                this.migration.schedule.folder_label.clear();
+                                this.migration.schedule.destination = Destination::Folder;
+                                this.save_schedule(cx);
+                            });
+                        }
+                    })
+                    .detach();
+                }
+            }
+            M::SaveSchedulePassphrase => {
+                let passphrase =
+                    zeroize::Zeroizing::new(Self::value(&self.migration.schedule_passphrase, cx));
+                if passphrase.chars().count() < backup::MIN_PASSPHRASE {
+                    self.migration_status(
+                        false,
+                        t!(
+                            "manage-backup-passphrase-too-short",
+                            min = backup::MIN_PASSPHRASE
+                        ),
+                        cx,
+                    );
+                    return;
+                }
+                Self::set(&self.migration.schedule_passphrase, "", w, cx);
+                self.task(
+                    cx,
+                    move |_| schedule::set_passphrase(Some(&passphrase)),
+                    |this, result, cx| match result {
+                        Ok(()) => {
+                            this.migration.schedule_passphrase_kept = true;
+                            this.migration_status(
+                                true,
+                                t!("migration-schedule-passphrase-saved"),
+                                cx,
+                            );
+                        }
+                        Err(e) => this.migration_status(false, format!("{e:#}"), cx),
+                    },
+                );
+            }
+            M::ForgetSchedulePassphrase => {
+                self.task(
+                    cx,
+                    |_| schedule::set_passphrase(None),
+                    |this, result, cx| match result {
+                        Ok(()) => {
+                            this.migration.schedule_passphrase_kept = false;
+                            this.migration.status = None;
+                            cx.notify();
+                        }
+                        Err(e) => this.migration_status(false, format!("{e:#}"), cx),
+                    },
+                );
+            }
+            M::BackUpNow => {
+                if self.migration.schedule_making {
+                    return;
+                }
+                self.migration.schedule_making = true;
+                self.migration.status = None;
+                let cancel = self.migration.schedule_cancel.clone();
+                self.task(
+                    cx,
+                    move |b| {
+                        let (tell, told) = std::sync::mpsc::channel();
+                        ensure!(
+                            schedule::start(b, cancel, move |result| {
+                                let _ = tell.send(result);
+                            }),
+                            t!("migration-schedule-already-running")
+                        );
+                        told.recv().unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!(t!("migration-schedule-stopped")))
+                        })
+                    },
+                    |this, result, cx| {
+                        this.migration.schedule_making = false;
+                        this.migration.schedule_status =
+                            schedule::Status::load(&this.backend.store);
+                        match result {
+                            Ok(status) => this.migration_status(
+                                true,
+                                t!(
+                                    "migration-schedule-made",
+                                    name = status.last_name,
+                                    place = status.last_place
+                                ),
+                                cx,
+                            ),
+                            Err(e) => this.migration_status(false, format!("{e:#}"), cx),
+                        }
+                    },
+                );
+            }
             M::Scan => {
                 if self.migration.busy {
                     return;
@@ -1025,9 +1371,18 @@ impl MailApp {
         // What the page shows is counted only while it's open, or sources
         // are moving.
         let count = moving || (self.page == Page::Backup && self.modal == Some(Modal::Settings));
+        let backup_cancel = self.migration.schedule_cancel.clone();
+        // The keychain is asked once, then while the page is open.
+        let ask_keychain = !cfg!(test) && (count || !self.migration.schedule_passphrase_known);
         self.task(
             cx,
             move |b| {
+                // A scheduled backup that's due, on a thread of its own.
+                schedule::start_if_due(b.clone(), backup_cancel, |result| {
+                    if let Err(e) = result {
+                        eprintln!("Picacho: the scheduled backup couldn't be made: {e:#}");
+                    }
+                });
                 if let Err(e) = b.sync_settings(false) {
                     eprintln!("Picacho: couldn't share settings: {e:#}");
                 }
@@ -1042,13 +1397,32 @@ impl MailApp {
                 } else {
                     None
                 };
-                Ok((b.settings_sync_status(), maildir))
+                let notebooks = b.settings_sync();
+                let left_out =
+                    (count && notebooks.on() && notebooks.active().contains(&Group::Notebooks))
+                        .then(|| b.shared_notebooks_left_out());
+                let kept = ask_keychain.then(schedule::has_passphrase);
+                let backups = (
+                    schedule::Status::load(&b.store),
+                    schedule::making_anywhere(&b.store),
+                    kept,
+                );
+                Ok((b.settings_sync_status(), maildir, backups, left_out))
             },
             |this, result, cx| {
-                if let Ok((sync, maildir)) = result {
+                if let Ok((sync, maildir, (status, making, kept), left_out)) = result {
                     this.migration.sync_status = sync;
+                    if let Some(left_out) = left_out {
+                        this.migration.notebooks_left_out = left_out;
+                    }
                     if let Some(maildir) = maildir {
                         this.migration.maildir = maildir;
+                    }
+                    this.migration.schedule_status = status;
+                    this.migration.schedule_making = making;
+                    if let Some(kept) = kept {
+                        this.migration.schedule_passphrase_kept = kept;
+                        this.migration.schedule_passphrase_known = true;
                     }
                     cx.notify();
                 }
@@ -1104,6 +1478,9 @@ impl MailApp {
                     }
                     self.reload_sort_learning(cx);
                 }
+                // Taken in another process, maybe: the Notes view reads
+                // its notebooks again.
+                Group::Notebooks => self.notes.forget_shown(),
             }
         }
         cx.notify();
@@ -1142,6 +1519,8 @@ impl MailApp {
             );
         }
         column = column.child(self.settings_group(t!("migration-backup"), self.backup_rows(cx)));
+        column =
+            column.child(self.settings_group(t!("migration-schedule"), self.schedule_rows(cx)));
         if !self.mobile.on {
             column = column
                 .child(self.settings_group(t!("migration-other-apps"), self.other_app_rows(cx)));
@@ -1458,6 +1837,331 @@ impl MailApp {
                     cx,
                 )),
         )
+        .row(self.archive_row(cx))
+    }
+
+    /// A full archive: what it holds, and making one (or how far it has
+    /// got), or opening a sealed one.
+    fn archive_row(&self, cx: &Context<Self>) -> Div {
+        let ui = &self.migration;
+        let c = self.colors();
+        let act = |a: MigrationAction| Action::Migration(a);
+        let control = match &ui.archiving {
+            Some(progress) => div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .child(
+                    div()
+                        .id("migration-archiving")
+                        .debug_selector(|| "migration-archiving".into())
+                        .role(Role::Status)
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!(
+                            "migration-archiving",
+                            at = (progress.done.load(Ordering::Relaxed) + 1)
+                                .min(progress.total.load(Ordering::Relaxed).max(1)),
+                            total = progress.total.load(Ordering::Relaxed).max(1)
+                        )),
+                )
+                .child(self.button(
+                    "migration-stop-archive",
+                    t!("migration-stop"),
+                    "close",
+                    act(MigrationAction::StopArchive),
+                    false,
+                    cx,
+                )),
+            None => div()
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap_2()
+                .child(self.button(
+                    "migration-open-archive",
+                    t!("migration-archive-open"),
+                    "download",
+                    act(MigrationAction::OpenArchive),
+                    false,
+                    cx,
+                ))
+                .child(self.button(
+                    "migration-export-archive",
+                    t!("migration-archive-export"),
+                    "upload",
+                    act(MigrationAction::ExportArchive),
+                    true,
+                    cx,
+                )),
+        };
+        self.setting(
+            t!("migration-archive"),
+            t!("migration-archive-caption"),
+            control,
+        )
+    }
+
+    /// Settings → Backup & Sync → Scheduled Backups.
+    fn schedule_rows(&self, cx: &Context<Self>) -> Rows {
+        let ui = &self.migration;
+        let s = &ui.schedule;
+        let c = self.colors();
+        let act = |a: MigrationAction| Action::Migration(a);
+        let caption = |text: String| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(text)
+        };
+        let mut rows = Rows::new()
+            .row(caption(t!("migration-schedule-caption").to_owned()))
+            .row(
+                self.setting(
+                    t!("migration-schedule-how-often"),
+                    "",
+                    self.segmented(
+                        "migration-schedule-frequency",
+                        Frequency::ALL
+                            .into_iter()
+                            .map(|f| {
+                                (
+                                    f.label().to_owned(),
+                                    act(MigrationAction::ScheduleFrequency(f)),
+                                    s.frequency == f,
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                ),
+            )
+            .row(
+                self.setting(
+                    t!("migration-schedule-what"),
+                    match s.contents {
+                        What::Settings => t!("migration-schedule-settings-caption"),
+                        What::Everything => t!("migration-schedule-everything-caption"),
+                    },
+                    self.segmented(
+                        "migration-schedule-contents",
+                        What::ALL
+                            .into_iter()
+                            .map(|what| {
+                                (
+                                    what.label().to_owned(),
+                                    act(MigrationAction::ScheduleContents(what)),
+                                    s.contents == what,
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                ),
+            );
+        // Where: a folder, or the cloud storage set up for large
+        // attachments where it's one that keeps backups.
+        let cloud = &self.compose_options.cloud;
+        let cloud_ok = cloud.configured()
+            && cloud.kind.available_here()
+            && schedule::cloud_keeps_backups(cloud.kind);
+        let cloud_label = if cloud_ok {
+            cloud.host_label(|id| {
+                self.accounts
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(|a| a.email.clone())
+            })
+        } else {
+            t!("migration-schedule-cloud").to_owned()
+        };
+        let where_caption = match s.destination {
+            Destination::Folder if s.folder.trim().is_empty() => {
+                if schedule::default_folder().is_some() {
+                    t!("migration-schedule-device-folder").to_owned()
+                } else {
+                    t!("migration-schedule-no-folder").to_owned()
+                }
+            }
+            Destination::Folder
+                if schedule::is_document_folder(&s.folder) && !s.folder_label.trim().is_empty() =>
+            {
+                s.folder_label.clone()
+            }
+            Destination::Folder => s.folder.clone(),
+            Destination::Cloud if cloud_ok => t!(
+                "migration-schedule-cloud-caption",
+                place = cloud_label.clone()
+            ),
+            Destination::Cloud => t!("migration-schedule-cloud-none").to_owned(),
+        };
+        let mut place = div().flex().flex_col().gap_2().child(self.segmented(
+            "migration-schedule-destination",
+            vec![
+                (
+                    t!("migration-schedule-folder").to_owned(),
+                    act(MigrationAction::ScheduleDestination(Destination::Folder)),
+                    s.destination == Destination::Folder,
+                ),
+                (
+                    cloud_label,
+                    act(MigrationAction::ScheduleDestination(Destination::Cloud)),
+                    s.destination == Destination::Cloud,
+                ),
+            ],
+            cx,
+        ));
+        // An iPhone or iPad keeps them in the app's own Documents.
+        if s.destination == Destination::Folder && !cfg!(target_os = "ios") {
+            place = place.child(div().flex().justify_end().child(self.button(
+                "migration-schedule-choose-folder",
+                t!("migration-schedule-choose-folder"),
+                "folder-open",
+                act(MigrationAction::ScheduleFolder),
+                false,
+                cx,
+            )));
+        }
+        rows = rows.row(self.setting(t!("migration-schedule-where"), &where_caption, place));
+        rows = rows.row(
+            self.setting(
+                t!("migration-schedule-keep"),
+                t!("migration-schedule-keep-caption"),
+                self.segmented(
+                    "migration-schedule-keep",
+                    [3u32, 7, 14, 30, 0]
+                        .into_iter()
+                        .map(|n| {
+                            (
+                                if n == 0 {
+                                    t!("migration-schedule-keep-all").to_owned()
+                                } else {
+                                    n.to_string()
+                                },
+                                act(MigrationAction::ScheduleKeep(n)),
+                                s.keep == n,
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ),
+            ),
+        );
+        rows = rows.row(self.switch_setting(
+            t!("migration-include-credentials"),
+            t!("migration-schedule-credentials-caption"),
+            "migration-schedule-credentials".into(),
+            s.credentials,
+            act(MigrationAction::ScheduleCredentials(!s.credentials)),
+            cx,
+        ));
+        let field = div()
+            .id("migration-schedule-passphrase")
+            .debug_selector(|| "migration-schedule-passphrase".into())
+            .w(px(260.))
+            .max_w_full()
+            .child(super::field(Input::new(&ui.schedule_passphrase), c, false));
+        let mut passphrase = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(field)
+            .child(self.button(
+                "migration-schedule-save-passphrase",
+                if ui.schedule_passphrase_kept {
+                    t!("migration-schedule-change-passphrase")
+                } else {
+                    t!("migration-schedule-save-passphrase")
+                },
+                "lock",
+                act(MigrationAction::SaveSchedulePassphrase),
+                false,
+                cx,
+            ));
+        if ui.schedule_passphrase_kept {
+            passphrase = passphrase.child(self.button(
+                "migration-schedule-forget-passphrase",
+                t!("migration-schedule-forget-passphrase"),
+                "trash",
+                act(MigrationAction::ForgetSchedulePassphrase),
+                false,
+                cx,
+            ));
+        }
+        rows = rows.row(self.setting(
+            t!("migration-schedule-passphrase"),
+            if ui.schedule_passphrase_kept {
+                t!("migration-schedule-passphrase-kept")
+            } else {
+                t!("migration-schedule-passphrase-needed")
+            },
+            passphrase,
+        ));
+        // How the last one went, and Back Up Now.
+        let status = &ui.schedule_status;
+        let when = |ts: i64| {
+            chrono::DateTime::from_timestamp(ts, 0)
+                .map(|d| {
+                    crate::i18n::dates::format(&d.with_timezone(&chrono::Local), t!("dates-full"))
+                })
+                .unwrap_or_default()
+        };
+        let (state, failed) = if ui.schedule_making {
+            (t!("migration-schedule-making").to_owned(), false)
+        } else if !status.error.is_empty() && status.last_try >= status.last_ok {
+            (
+                t!(
+                    "migration-schedule-failed",
+                    when = when(status.last_try),
+                    error = status.error.clone()
+                ),
+                true,
+            )
+        } else if status.last_ok > 0 {
+            (
+                t!(
+                    "migration-schedule-last",
+                    when = when(status.last_ok),
+                    place = status.last_place.clone()
+                ),
+                false,
+            )
+        } else {
+            (t!("migration-schedule-never").to_owned(), false)
+        };
+        rows.row(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id("migration-schedule-status")
+                        .debug_selector(|| "migration-schedule-status".into())
+                        .role(if failed { Role::Alert } else { Role::Status })
+                        .flex_1()
+                        .min_w(px(200.))
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(if failed { c.danger } else { c.muted }))
+                        .child(state),
+                )
+                .child(self.button(
+                    "migration-back-up-now",
+                    if ui.schedule_making {
+                        t!("migration-working")
+                    } else {
+                        t!("migration-schedule-now")
+                    },
+                    "upload",
+                    act(MigrationAction::BackUpNow),
+                    true,
+                    cx,
+                )),
+        )
     }
 
     fn other_app_rows(&self, cx: &Context<Self>) -> Rows {
@@ -1685,7 +2389,7 @@ impl MailApp {
                     .row(self.setting(
                         t!("migration-into"),
                         t!("migration-into-caption"),
-                        self.segmented(&format!("migration-target-{p}"), targets.clone(), cx),
+                        self.dropdown(&format!("migration-target-{p}"), targets.clone(), cx),
                     ))
                     .row(div().flex().justify_end().child(control));
             }
@@ -1815,7 +2519,7 @@ impl MailApp {
                     chosen.as_deref() == Some(href.as_str()),
                 )
             }));
-            self.segmented(id, list, cx)
+            self.dropdown(id, list, cx)
         };
         if events > 0 {
             out.push(
@@ -1914,7 +2618,7 @@ impl MailApp {
             .row(self.setting(
                 t!("migration-sync-through"),
                 t!("migration-sync-through-caption"),
-                self.segmented("migration-sync-account", choices, cx),
+                self.dropdown("migration-sync-account", choices, cx),
             ));
         if !config.on() {
             return rows;
@@ -1961,11 +2665,24 @@ impl MailApp {
                     t!("migration-sync-local-ai-caption"),
                 ),
                 Group::Junk => (t!("migration-sync-junk"), t!("migration-sync-junk-caption")),
+                Group::Notebooks => (
+                    t!("migration-sync-notebooks"),
+                    t!("migration-sync-notebooks-caption"),
+                ),
+            };
+            // Notes too many to share, said where they're chosen.
+            let caption: String = if group == Group::Notebooks && ui.notebooks_left_out > 0 {
+                t!(
+                    "migration-sync-notebooks-left-out",
+                    count = ui.notebooks_left_out
+                )
+            } else {
+                caption.to_owned()
             };
             let on = config.groups.contains(&group);
             rows = rows.row(self.switch_setting(
                 title,
-                caption,
+                &caption,
                 format!("migration-sync-{group:?}").to_lowercase(),
                 on,
                 act(MigrationAction::SyncGroup(group)),

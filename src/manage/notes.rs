@@ -35,6 +35,7 @@ fn title(kind: &str) -> String {
         "encrypted-learning" => "Picacho: Local AI learning (encrypted)".to_owned(),
         "encrypted-junk-filter" => "Picacho: junk filter (encrypted)".to_owned(),
         "message-notes" => "Picacho: notes on messages".to_owned(),
+        "encrypted-notebooks" => "Picacho: notebooks (encrypted)".to_owned(),
         other => format!("Picacho: {other}"),
     }
 }
@@ -74,6 +75,7 @@ pub(crate) fn note_message(kind: &str, email: &str, data: &str) -> Vec<u8> {
             "encrypted-junk-filter" =>
                 "junk filter's lessons, encrypted with your Settings Sync passphrase",
             "message-notes" => "notes on your messages",
+            "encrypted-notebooks" => "notebooks, encrypted with your Settings Sync passphrase",
             other => other,
         }
     );

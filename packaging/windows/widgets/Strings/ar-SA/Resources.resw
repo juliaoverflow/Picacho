@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The widgets' names and descriptions (AppxManifest.xml's ms-resource:
+  names) in Arabic: a translation of Strings/en-US/Resources.resw.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="PackageName" xml:space="preserve">
+    <value>أدوات Picacho</value>
+    <comment>The widgets' package, in Windows' settings</comment>
+  </data>
+  <data name="PackageDescription" xml:space="preserve">
+    <value>أدوات الوارد والبريد غير المقروء والتقويم والطرود والإيصالات لـ Picacho</value>
+  </data>
+  <data name="ProviderName" xml:space="preserve">
+    <value>Picacho</value>
+    <comment>Names the widgets' maker in the Widgets Board</comment>
+  </data>
+  <data name="InboxName" xml:space="preserve">
+    <value>وارد Picacho</value>
+    <comment>A widget's name, in the Widgets Board's list</comment>
+  </data>
+  <data name="InboxDescription" xml:space="preserve">
+    <value>أحدث رسائل الوارد وعدد غير المقروءة وإنشاء سريع لرسالة</value>
+  </data>
+  <data name="UnreadName" xml:space="preserve">
+    <value>البريد غير المقروء في Picacho</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="UnreadDescription" xml:space="preserve">
+    <value>عدد غير المقروءة وأحدث رسالة غير مقروءة وإنشاء سريع لرسالة</value>
+  </data>
+  <data name="CalendarName" xml:space="preserve">
+    <value>تقويم Picacho</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="CalendarDescription" xml:space="preserve">
+    <value>أحداث التقويم القادمة</value>
+  </data>
+  <data name="PackagesName" xml:space="preserve">
+    <value>طرود Picacho</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="PackagesDescription" xml:space="preserve">
+    <value>طرودك المتتبَّعة حديثًا وتقدم توصيلها</value>
+  </data>
+  <data name="ReceiptsName" xml:space="preserve">
+    <value>إيصالات Picacho</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="ReceiptsDescription" xml:space="preserve">
+    <value>إيصالاتك الأخيرة ومبالغ استردادك</value>
+  </data>
+</root>

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Text Android shows outside Picacho's own screens, in Russian: a
+  translation of values/strings.xml, with the same names.
+-->
+<resources>
+    <string name="channel_mail">Новая почта</string>
+    <string name="channel_mail_description">Новые письма во входящих и уведомления от вашего почтового провайдера.</string>
+    <string name="channel_background">Проверка почты</string>
+    <string name="channel_background_description">Показывается, пока Picacho проверяет новую почту в фоне.</string>
+    <string name="channel_sign_in">Вход</string>
+    <string name="channel_sign_in_description">Показывается, пока вы входите в учётную запись в браузере.</string>
+
+    <string name="notification_checking">Проверка новой почты</string>
+    <string name="notification_checking_text">Picacho сообщит вам, когда придёт новая почта.</string>
+    <string name="notification_stop">Остановить</string>
+    <string name="notification_signing_in">Вход</string>
+    <string name="notification_signing_in_text">Завершите вход в браузере и вернитесь в Picacho.</string>
+
+    <string name="verify_title">Подтвердите, что это вы</string>
+
+    <string name="widget_inbox_label">Входящие</string>
+    <string name="widget_inbox_description">Последние письма во входящих, число непрочитанных и быстрое создание письма</string>
+    <string name="widget_unread_label">Непрочитанные</string>
+    <string name="widget_unread_description">Число непрочитанных, последнее письмо и быстрое создание письма</string>
+    <string name="widget_calendar_label">Календарь</string>
+    <string name="widget_calendar_description">Ближайшие события календаря</string>
+    <string name="widget_packages_label">Посылки</string>
+    <string name="widget_packages_description">Недавно отслеживаемые посылки и ход их доставки</string>
+    <string name="widget_receipts_label">Чеки</string>
+    <string name="widget_receipts_description">Последние чеки и возвраты</string>
+    <plurals name="widget_view_all">
+        <item quantity="one">Показать все (%1$d)</item>
+        <item quantity="few">Показать все (%1$d)</item>
+        <item quantity="many">Показать все (%1$d)</item>
+        <item quantity="other">Показать все (%1$d)</item>
+    </plurals>
+    <string name="widget_all_inboxes">Все входящие</string>
+    <string name="widget_all_accounts">Все учётные записи</string>
+    <string name="widget_inbox_title">Входящие</string>
+    <string name="widget_unread_title">Непрочитанные</string>
+    <string name="widget_compose">Написать</string>
+    <string name="widget_refresh">Обновить</string>
+    <string name="widget_empty_inbox">Во входящих нет писем</string>
+    <string name="widget_empty_unread">Всё прочитано</string>
+    <string name="widget_empty_accounts">Откройте Picacho, чтобы добавить учётную запись</string>
+    <string name="widget_empty_calendar">Нет предстоящих событий</string>
+    <string name="widget_join">Подключиться</string>
+    <string name="widget_no_calendar">Подключите календарь в настройках</string>
+    <string name="widget_empty_packages">Нет недавних посылок</string>
+    <string name="widget_empty_receipts">Нет недавних чеков</string>
+    <string name="widget_refund_tag">Возврат</string>
+    <string name="widget_config_title">Настройки виджета</string>
+    <string name="widget_config_account">Учётная запись</string>
+    <string name="widget_config_unread_only">Показывать только непрочитанные</string>
+    <string name="widget_config_done">Сохранить</string>
+    <string name="widget_config_cancel">Отмена</string>
+    <string name="widget_unknown_sender">(Неизвестный отправитель)</string>
+    <string name="widget_no_subject">(Без темы)</string>
+    <string name="widget_package">Посылка</string>
+    <string name="widget_receipt">Чек</string>
+    <string name="widget_expected">Ожидается %1$s</string>
+    <string name="widget_order">Заказ %1$s</string>
+    <string name="widget_today">Сегодня</string>
+    <string name="widget_tomorrow">Завтра</string>
+    <string name="widget_all_day">Весь день</string>
+    <string name="widget_config_account_name">%1$s (%2$s)</string>
+</resources>

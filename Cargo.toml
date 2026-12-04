@@ -226,6 +226,10 @@ fluent-bundle = "0.16"
 unicode-bidi = "0.3.18"
 unic-langid = "0.9"
 fluent-langneg = "0.13"
+# The message files' syntax: which messages each language has, for how much
+# of a community translation is done (src/i18n), and the tests' checks.
+# The version fluent-bundle uses.
+fluent-syntax = "0.12"
 sha2 = "0.11"
 unicode-normalization = "0.1"
 url = "2"
@@ -252,8 +256,6 @@ icu_calendar = { version = "2.3", default-features = false, features = ["compile
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
-# The i18n tests read the message files' syntax (src/i18n/tests.rs).
-fluent-syntax = "0.12"
 
 [features]
 # Offers a fictional sample inbox from onboarding, for development and screenshots.
@@ -648,11 +650,14 @@ stylo_derive = { path = "../Picacho-Patches/stylo_derive/crate" }
 # BINARY, ESEARCH, SORT, THREAD and QRESYNC's VANISHED (its patch 0004),
 # and STATUS's MAILBOXID, for renames seen in the listing (patch 0012);
 # literals in extension replies, STATUS's APPENDLIMIT, any METADATA entry
-# and FETCH's ANNOTATION (patches 0008-0011).
+# and FETCH's ANNOTATION (patches 0008-0011); Outlook's -1 for a size or
+# line count it doesn't know in BODYSTRUCTURE (patch 0013).
 imap-proto = { path = "../Picacho-Patches/imap-proto/crate" }
 # Reads each response whole, by its literals' sizes, and parses it once:
 # upstream parsed it again after every line, which a reply with many
-# literals made take hours (its patch 0001).
+# literals made take hours (its patch 0001). A response that doesn't parse
+# is an error once the rest of the reply is read, so the connection can
+# still be used (patch 0002).
 imap = { path = "../Picacho-Patches/imap/crate" }
 # Maximized windows' content is no longer a resize edge. Inputs align
 # their text to the start of a right-to-left (mirrored) window.

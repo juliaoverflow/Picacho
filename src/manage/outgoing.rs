@@ -449,13 +449,7 @@ impl Cloud {
             "{today}-{}",
             &uuid::Uuid::new_v4().simple().to_string()[..8]
         ));
-        for depth in 1..=segments.len() {
-            let response = self
-                .request("MKCOL", self.dav(&segments[..depth])?)?
-                .send()?;
-            // 405: it's there already.
-            Self::check_status(response, &[201, 405])?;
-        }
+        self.make_folders(&segments)?;
         *self.folder.borrow_mut() = Some(segments.clone());
         Ok(segments)
     }
@@ -503,6 +497,60 @@ impl Cloud {
                 Ok(link.to_string())
             }
         }
+    }
+
+    /// Makes the folder `segments` (each of its parents too) where missing.
+    fn make_folders(&self, segments: &[String]) -> Result<()> {
+        for depth in 1..=segments.len() {
+            let response = self
+                .request("MKCOL", self.dav(&segments[..depth])?)?
+                .send()?;
+            // 405: it's there already.
+            Self::check_status(response, &[201, 405])?;
+        }
+        Ok(())
+    }
+
+    /// Uploads `local` as `name` in `folder` (a backup: no link is made).
+    pub fn put(&self, local: &Path, folder: &[String], name: &str) -> Result<()> {
+        let name = crate::manage::backend::opened::safe_file_name(name);
+        self.make_folders(folder)?;
+        let mut segments = folder.to_vec();
+        segments.push(name.clone());
+        let upload = crate::manage::cloud::Upload::open(local)?;
+        let response = self
+            .request("PUT", self.dav(&segments)?)?
+            .header("Content-Type", "application/octet-stream")
+            .body(upload.body())
+            .send()?;
+        Self::check_status(response, &[200, 201, 204]).map(drop)
+    }
+
+    /// The names of the files directly in `folder` (PROPFIND, depth 1);
+    /// none where it isn't there yet.
+    pub fn list(&self, folder: &[String]) -> Result<Vec<String>> {
+        let url = self.dav(folder)?;
+        let response = self
+            .request("PROPFIND", url.clone())?
+            .header("Depth", "1")
+            .header("Content-Type", "application/xml")
+            .body(
+                "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>",
+            )
+            .send()?;
+        if response.status().as_u16() == 404 {
+            return Ok(Vec::new());
+        }
+        let text = crate::manage::cloud::answer_text(Self::check_status(response, &[207])?)?;
+        Ok(dav_file_names(&text, url.path()))
+    }
+
+    /// Deletes the file `name` in `folder` (one already gone is no error).
+    pub fn delete(&self, folder: &[String], name: &str) -> Result<()> {
+        let mut segments = folder.to_vec();
+        segments.push(name.to_owned());
+        let response = self.request("DELETE", self.dav(&segments)?)?.send()?;
+        Self::check_status(response, &[404]).map(drop)
     }
 
     /// A public, read-only link to a file Nextcloud has (its sharing API).
@@ -559,6 +607,58 @@ impl Cloud {
         }
         nextcloud_url(&answer).with_context(|| t!("manage-outgoing-cloud-no-link"))
     }
+}
+
+/// The names of the files (not folders) a PROPFIND's answer lists directly
+/// in the folder at `folder_path` (the folder itself left out).
+fn dav_file_names(xml: &str, folder_path: &str) -> Vec<String> {
+    let Ok(doc) = roxmltree::Document::parse(xml.trim()) else {
+        return Vec::new();
+    };
+    let decode = |s: &str| {
+        percent_encoding::percent_decode_str(s)
+            .decode_utf8_lossy()
+            .into_owned()
+    };
+    let folder = decode(folder_path).trim_end_matches('/').to_owned();
+    let mut names = Vec::new();
+    for response in doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "response" && n.tag_name().namespace() == Some("DAV:"))
+    {
+        let Some(href) = response
+            .descendants()
+            .find(|n| n.tag_name().name() == "href")
+            .and_then(|n| n.text())
+        else {
+            continue;
+        };
+        let collection = response
+            .descendants()
+            .any(|n| n.tag_name().name() == "collection");
+        // An href may be a whole address or a path.
+        let path = url::Url::parse(href.trim())
+            .map(|u| u.path().to_owned())
+            .unwrap_or_else(|_| href.trim().to_owned());
+        let path = decode(&path);
+        let path = path.trim_end_matches('/');
+        if collection || path == folder {
+            continue;
+        }
+        if let Some(name) = path
+            .strip_prefix(folder.as_str())
+            .and_then(|r| r.strip_prefix('/'))
+            .filter(|n| !n.is_empty() && !n.contains('/'))
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+/// `text` inside a Drive query's quotes.
+fn drive_quoted(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
 /// Google Drive's and Microsoft Graph's addresses.
@@ -706,6 +806,32 @@ impl AccountCloud {
 
     fn share_drive(&self, name: &str, upload: crate::manage::cloud::Upload) -> Result<String> {
         let folder = self.drive_folder()?;
+        let file = self.drive_upload(name, upload, &folder)?;
+        let id = file["id"]
+            .as_str()
+            .context(t!("manage-outgoing-cloud-no-link"))?
+            .to_owned();
+        Self::send(
+            self.http
+                .post(format!("{}/drive/v3/files/{id}/permissions", self.base))
+                .bearer_auth(&self.token)
+                .json(&serde_json::json!({"role": "reader", "type": "anyone"})),
+        )?;
+        Ok(file["webViewLink"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("https://drive.google.com/file/d/{id}/view")))
+    }
+
+    /// Uploads `upload` to Drive as `name` in the folder `parent` (its id);
+    /// returns the file's details (`id`, `webViewLink`).
+    fn drive_upload(
+        &self,
+        name: &str,
+        upload: crate::manage::cloud::Upload,
+        parent: &str,
+    ) -> Result<serde_json::Value> {
+        let folder = parent;
         // A resumable upload: the file's details, then its bytes where told.
         let response = self
             .http
@@ -739,33 +865,222 @@ impl AccountCloud {
             (same && session.scheme() == base.scheme()) || google,
             t!("manage-outgoing-cloud-no-link")
         );
-        let file = Self::send(
+        Self::send(
             self.http
                 .put(session)
                 .bearer_auth(&self.token)
                 .body(upload.body()),
-        )?;
-        let id = file["id"]
-            .as_str()
-            .context(t!("manage-outgoing-cloud-no-link"))?
-            .to_owned();
-        Self::send(
-            self.http
-                .post(format!("{}/drive/v3/files/{id}/permissions", self.base))
-                .bearer_auth(&self.token)
-                .json(&serde_json::json!({"role": "reader", "type": "anyone"})),
-        )?;
-        Ok(file["webViewLink"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("https://drive.google.com/file/d/{id}/view")))
+        )
     }
 
-    fn share_onedrive(
+    /// The Drive folder `name` in `parent` (anywhere Picacho's files are,
+    /// for none), found or made: its id.
+    fn drive_child_folder(&self, parent: Option<&str>, name: &str) -> Result<String> {
+        let mut query = format!(
+            "name = '{}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+            drive_quoted(name)
+        );
+        if let Some(p) = parent {
+            query.push_str(&format!(" and '{}' in parents", drive_quoted(p)));
+        }
+        let mut url = url::Url::parse(&format!("{}/drive/v3/files", self.base))?;
+        url.query_pairs_mut()
+            .append_pair("q", &query)
+            .append_pair("fields", "files(id)")
+            .append_pair("spaces", "drive");
+        let found = Self::send(self.http.get(url).bearer_auth(&self.token))?;
+        if let Some(id) = found["files"][0]["id"].as_str() {
+            return Ok(id.to_owned());
+        }
+        let mut asked = serde_json::json!({
+            "name": name,
+            "mimeType": "application/vnd.google-apps.folder",
+        });
+        if let Some(p) = parent {
+            asked["parents"] = serde_json::json!([p]);
+        }
+        let made = Self::send(
+            self.http
+                .post(format!("{}/drive/v3/files?fields=id", self.base))
+                .bearer_auth(&self.token)
+                .json(&asked),
+        )?;
+        Ok(made["id"]
+            .as_str()
+            .context(t!("manage-outgoing-cloud-no-link"))?
+            .to_owned())
+    }
+
+    /// The Drive folder `folder` (its parts), found or made: its id.
+    fn drive_path(&self, folder: &[String]) -> Result<String> {
+        let mut parent: Option<String> = None;
+        for name in folder {
+            parent = Some(self.drive_child_folder(parent.as_deref(), name)?);
+        }
+        parent.context(t!("manage-outgoing-cloud-not-set-up"))
+    }
+
+    /// The files in the Drive folder `parent` (its id): (id, name).
+    fn drive_files(&self, parent: &str, name: Option<&str>) -> Result<Vec<(String, String)>> {
+        let mut query = format!(
+            "'{}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'",
+            drive_quoted(parent)
+        );
+        if let Some(n) = name {
+            query.push_str(&format!(" and name = '{}'", drive_quoted(n)));
+        }
+        let mut out = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..20 {
+            let mut url = url::Url::parse(&format!("{}/drive/v3/files", self.base))?;
+            url.query_pairs_mut()
+                .append_pair("q", &query)
+                .append_pair("fields", "nextPageToken,files(id,name)")
+                .append_pair("pageSize", "1000")
+                .append_pair("spaces", "drive");
+            if let Some(t) = &token {
+                url.query_pairs_mut().append_pair("pageToken", t);
+            }
+            let page = Self::send(self.http.get(url).bearer_auth(&self.token))?;
+            if let Some(files) = page["files"].as_array() {
+                out.extend(files.iter().filter_map(|f| {
+                    Some((f["id"].as_str()?.to_owned(), f["name"].as_str()?.to_owned()))
+                }));
+            }
+            token = page["nextPageToken"].as_str().map(str::to_owned);
+            if token.is_none() {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// `/me/drive/root:/<folder>/<name…>` with `tail` after it, for OneDrive.
+    fn onedrive_url(
         &self,
-        name: &str,
-        mut upload: crate::manage::cloud::Upload,
-    ) -> Result<String> {
+        folder: &[String],
+        name: Option<&str>,
+        tail: &[&str],
+    ) -> Result<url::Url> {
+        let mut url = url::Url::parse(&self.base)?;
+        {
+            let mut path = url
+                .path_segments_mut()
+                .map_err(|_| anyhow::anyhow!(t!("manage-outgoing-cloud-the-address-isnt-valid")))?;
+            path.pop_if_empty().extend(["me", "drive", "root:"]);
+            let mut parts: Vec<String> = folder.to_vec();
+            if let Some(n) = name {
+                parts.push(n.to_owned());
+            }
+            if !tail.is_empty()
+                && let Some(last) = parts.pop()
+            {
+                parts.push(format!("{last}:"));
+            }
+            path.extend(&parts);
+            path.extend(tail);
+        }
+        Ok(url)
+    }
+
+    /// Uploads `local` as `name` in `folder` (a backup: no link is made).
+    pub fn put(&self, local: &Path, folder: &[String], name: &str) -> Result<()> {
+        let name = crate::manage::backend::opened::safe_file_name(name);
+        let upload = crate::manage::cloud::Upload::open(local)?;
+        match self.storage.kind {
+            CloudKind::GoogleDrive => {
+                let parent = self.drive_path(folder)?;
+                self.drive_upload(&name, upload, &parent).map(drop)
+            }
+            _ => self.onedrive_upload(folder, &name, upload).map(drop),
+        }
+    }
+
+    /// The names of the files directly in `folder` (none where it isn't
+    /// there yet).
+    pub fn list(&self, folder: &[String]) -> Result<Vec<String>> {
+        match self.storage.kind {
+            CloudKind::GoogleDrive => {
+                let parent = self.drive_path(folder)?;
+                Ok(self
+                    .drive_files(&parent, None)?
+                    .into_iter()
+                    .map(|(_, name)| name)
+                    .collect())
+            }
+            _ => {
+                let mut url = self.onedrive_url(folder, None, &["children"])?;
+                url.query_pairs_mut()
+                    .append_pair("$select", "name,file")
+                    .append_pair("$top", "999");
+                let base = url::Url::parse(&self.base)?;
+                let mut names = Vec::new();
+                let mut next = Some(url);
+                let mut pages = 0;
+                while let Some(url) = next.take() {
+                    let response = self.http.get(url).bearer_auth(&self.token).send()?;
+                    if response.status().as_u16() == 404 {
+                        break;
+                    }
+                    if !response.status().is_success() {
+                        return Err(Self::refused(response));
+                    }
+                    let page = crate::manage::cloud::answer_json(response);
+                    if let Some(items) = page["value"].as_array() {
+                        names.extend(
+                            items
+                                .iter()
+                                .filter(|i| i["file"].is_object())
+                                .filter_map(|i| i["name"].as_str())
+                                .map(str::to_owned),
+                        );
+                    }
+                    pages += 1;
+                    // The token goes only to Graph itself.
+                    next = page["@odata.nextLink"]
+                        .as_str()
+                        .and_then(|l| url::Url::parse(l).ok())
+                        .filter(|l| {
+                            l.host_str() == base.host_str()
+                                && l.port_or_known_default() == base.port_or_known_default()
+                        })
+                        .filter(|_| pages < 20);
+                }
+                Ok(names)
+            }
+        }
+    }
+
+    /// Deletes the file `name` in `folder` (one already gone is no error).
+    pub fn delete(&self, folder: &[String], name: &str) -> Result<()> {
+        match self.storage.kind {
+            CloudKind::GoogleDrive => {
+                let parent = self.drive_path(folder)?;
+                for (id, _) in self.drive_files(&parent, Some(name))? {
+                    let response = self
+                        .http
+                        .delete(format!("{}/drive/v3/files/{id}", self.base))
+                        .bearer_auth(&self.token)
+                        .send()?;
+                    if !response.status().is_success() && response.status().as_u16() != 404 {
+                        return Err(Self::refused(response));
+                    }
+                }
+                Ok(())
+            }
+            _ => {
+                let url = self.onedrive_url(folder, Some(name), &[])?;
+                let response = self.http.delete(url).bearer_auth(&self.token).send()?;
+                if response.status().is_success() || response.status().as_u16() == 404 {
+                    Ok(())
+                } else {
+                    Err(Self::refused(response))
+                }
+            }
+        }
+    }
+
+    fn share_onedrive(&self, name: &str, upload: crate::manage::cloud::Upload) -> Result<String> {
         let folder = {
             let mut f = self.folder.borrow_mut();
             f.get_or_insert_with(|| {
@@ -785,16 +1100,20 @@ impl AccountCloud {
             })
             .clone()
         };
+        let item = self.onedrive_upload(&folder, name, upload)?;
+        self.onedrive_link(&item)
+    }
+
+    /// Uploads `upload` to OneDrive as `name` in `folder` (made where
+    /// missing; renamed apart from a file there already): its item.
+    fn onedrive_upload(
+        &self,
+        folder: &[String],
+        name: &str,
+        mut upload: crate::manage::cloud::Upload,
+    ) -> Result<serde_json::Value> {
         // /me/drive/root:/<folder>/<name>:/createUploadSession
-        let mut url = url::Url::parse(&self.base)?;
-        {
-            let mut path = url
-                .path_segments_mut()
-                .map_err(|_| anyhow::anyhow!(t!("manage-outgoing-cloud-the-address-isnt-valid")))?;
-            path.pop_if_empty().extend(["me", "drive", "root:"]);
-            path.extend(&folder);
-            path.extend([format!("{name}:"), "createUploadSession".to_owned()]);
-        }
+        let url = self.onedrive_url(folder, Some(name), &["createUploadSession"])?;
         let session =
             Self::send(self.http.post(url).bearer_auth(&self.token).json(
                 &serde_json::json!({"item": {"@microsoft.graph.conflictBehavior": "rename"}}),
@@ -837,6 +1156,12 @@ impl AccountCloud {
                 break;
             }
         }
+        Ok(item)
+    }
+
+    /// A view link to OneDrive item `item`: anyone's, else the
+    /// organization's where only those are allowed.
+    fn onedrive_link(&self, item: &serde_json::Value) -> Result<String> {
         let id = item["id"]
             .as_str()
             .context(t!("manage-outgoing-cloud-no-link"))?
@@ -897,6 +1222,39 @@ impl Sharer<'_> {
             Sharer::Dropbox(c) => c.share(local, name),
             Sharer::ICloud(c) => c.share(local, name),
             Sharer::ProtonDrive(c) => c.share(local, name),
+        }
+    }
+    /// Uploads a backup file to `folder` as `name` (`backup_schedule`).
+    pub fn put_backup(&self, local: &Path, folder: &[String], name: &str) -> Result<()> {
+        match self {
+            Sharer::Dav(c) => c.put(local, folder, name),
+            Sharer::Account(c) => c.put(local, folder, name),
+            Sharer::S3(c) => c.put(local, folder, name),
+            Sharer::Dropbox(c) => c.put(local, folder, name),
+            Sharer::ICloud(c) => c.put(local, folder, name),
+            Sharer::ProtonDrive(c) => c.put(local, folder, name),
+        }
+    }
+    /// The names of the files in `folder`.
+    pub fn list_backups(&self, folder: &[String]) -> Result<Vec<String>> {
+        match self {
+            Sharer::Dav(c) => c.list(folder),
+            Sharer::Account(c) => c.list(folder),
+            Sharer::S3(c) => c.list(folder),
+            Sharer::Dropbox(c) => c.list(folder),
+            Sharer::ICloud(c) => c.list(folder),
+            Sharer::ProtonDrive(c) => c.list(folder),
+        }
+    }
+    /// Deletes the file `name` in `folder`.
+    pub fn remove_backup(&self, folder: &[String], name: &str) -> Result<()> {
+        match self {
+            Sharer::Dav(c) => c.delete(folder, name),
+            Sharer::Account(c) => c.delete(folder, name),
+            Sharer::S3(c) => c.delete(folder, name),
+            Sharer::Dropbox(c) => c.delete(folder, name),
+            Sharer::ICloud(c) => c.delete(folder, name),
+            Sharer::ProtonDrive(c) => c.delete(folder, name),
         }
     }
     pub fn check(&self) -> Result<()> {
@@ -1110,6 +1468,210 @@ mod tests {
         let prepared = prepare(&dir, &options, &encrypted, Some(1), &share).unwrap();
         assert!(prepared.shared.is_empty() && prepared.resized == 0);
         assert_eq!(prepared.draft.attachments, encrypted.attachments);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Backups go in a WebDAV folder (made where missing), its files are
+    /// read from PROPFIND (folders and the folder itself left out), and old
+    /// ones deleted.
+    #[test]
+    fn backups_are_kept_in_a_webdav_folder() {
+        let listing = r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">
+<d:response><d:href>/dav/Mail/Backups/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+<d:response><d:href>/dav/Mail/Backups/Picacho%20Backup%202000-01-01%20000000.picacho-backup</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+<d:response><d:href>https://dav.test/dav/Mail/Backups/notes.txt</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+<d:response><d:href>/dav/Mail/Backups/old/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+</d:multistatus>"#;
+        assert_eq!(
+            dav_file_names(listing, "/dav/Mail/Backups"),
+            [
+                "Picacho Backup 2000-01-01 000000.picacho-backup",
+                "notes.txt"
+            ]
+        );
+        let (base, seen) = test_server(move |method, _, _| match method {
+            "PROPFIND" => ("207 Multi-Status".into(), String::new(), listing.into()),
+            "MKCOL" => (
+                "405 Method Not Allowed".into(),
+                String::new(),
+                String::new(),
+            ),
+            "DELETE" => ("404 Not Found".into(), String::new(), String::new()),
+            _ => ("201 Created".into(), String::new(), String::new()),
+        });
+        let storage = CloudStorage {
+            kind: CloudKind::WebDav,
+            url: format!("{base}/dav"),
+            user: "sam".into(),
+            folder: "Mail".into(),
+            ..CloudStorage::default()
+        };
+        let cloud = Cloud::new(&storage, "pw", native_tls::TlsConnector::new().unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("picacho-dav-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b"), b"backup").unwrap();
+        let folder = crate::manage::cloud::backup_folder("Mail");
+        cloud
+            .put(&dir.join("b"), &folder, "b.picacho-backup")
+            .unwrap();
+        assert_eq!(cloud.list(&folder).unwrap().len(), 2);
+        cloud.delete(&folder, "gone.picacho-backup").unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], "MKCOL /dav/Mail 0 basic");
+        assert_eq!(seen[1], "MKCOL /dav/Mail/Backups 0 basic");
+        assert_eq!(seen[2], "PUT /dav/Mail/Backups/b.picacho-backup 6 basic");
+        assert!(
+            seen[3].starts_with("PROPFIND /dav/Mail/Backups "),
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen[4],
+            "DELETE /dav/Mail/Backups/gone.picacho-backup 0 basic"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Backups go in Google Drive's folders found (or made) by name, inside
+    /// one another; their files are listed and deleted by id.
+    #[test]
+    fn backups_are_kept_in_google_drive() {
+        let (base, seen) = test_server(|method, path, own| match (method, path) {
+            ("GET", p) if p.starts_with("/drive/v3/files?") && p.contains("mimeType+%3D") => {
+                // Picacho's folder is there; Backups isn't yet.
+                if p.contains("Backups") {
+                    ("200 OK".into(), String::new(), r#"{"files":[]}"#.into())
+                } else {
+                    (
+                        "200 OK".into(),
+                        String::new(),
+                        r#"{"files":[{"id":"top"}]}"#.into(),
+                    )
+                }
+            }
+            ("GET", p) if p.starts_with("/drive/v3/files?") => (
+                "200 OK".into(),
+                String::new(),
+                r#"{"files":[{"id":"f1","name":"a.picacho-backup"}]}"#.into(),
+            ),
+            ("POST", "/drive/v3/files?fields=id") => {
+                ("200 OK".into(), String::new(), r#"{"id":"backups"}"#.into())
+            }
+            ("POST", p) if p.starts_with("/upload/drive/v3/files?uploadType=resumable") => (
+                "200 OK".into(),
+                format!("Location: {own}/upload/session/1\r\n"),
+                String::new(),
+            ),
+            ("PUT", "/upload/session/1") => {
+                ("200 OK".into(), String::new(), r#"{"id":"f2"}"#.into())
+            }
+            ("DELETE", "/drive/v3/files/f1") => {
+                ("204 No Content".into(), String::new(), String::new())
+            }
+            _ => ("404 Not Found".into(), String::new(), String::new()),
+        });
+        let storage = CloudStorage {
+            kind: CloudKind::GoogleDrive,
+            account: "g1".into(),
+            ..CloudStorage::default()
+        };
+        let cloud = AccountCloud::new(
+            &storage,
+            "tok",
+            &base,
+            native_tls::TlsConnector::new().unwrap(),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("picacho-drive-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b"), b"backup").unwrap();
+        let folder = crate::manage::cloud::backup_folder("");
+        cloud
+            .put(&dir.join("b"), &folder, "b.picacho-backup")
+            .unwrap();
+        assert_eq!(cloud.list(&folder).unwrap(), ["a.picacho-backup"]);
+        cloud.delete(&folder, "a.picacho-backup").unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen.iter()
+                .any(|r| r.starts_with("PUT /upload/session/1 6 bearer")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|r| r == "DELETE /drive/v3/files/f1 0 bearer"),
+            "{seen:?}"
+        );
+        // No link for a backup.
+        assert!(!seen.iter().any(|r| r.contains("/permissions")), "{seen:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Backups go in OneDrive by path, are listed page by page (none where
+    /// the folder isn't there yet) and deleted by path.
+    #[test]
+    fn backups_are_kept_in_onedrive() {
+        let (base, seen) = test_server(|method, path, own| match (method, path) {
+            ("POST", p) if p.ends_with(":/createUploadSession") => (
+                "200 OK".into(),
+                String::new(),
+                format!(r#"{{"uploadUrl":"{own}/up/1"}}"#),
+            ),
+            ("PUT", "/up/1") => ("201 Created".into(), String::new(), r#"{"id":"i1"}"#.into()),
+            ("GET", p) if p.contains("skip") => (
+                "200 OK".into(),
+                String::new(),
+                r#"{"value":[{"name":"b.picacho-backup","file":{}}]}"#.into(),
+            ),
+            ("GET", _) => (
+                "200 OK".into(),
+                String::new(),
+                format!(
+                    r#"{{"value":[{{"name":"a.picacho-backup","file":{{}}}},{{"name":"sub","folder":{{}}}}],"@odata.nextLink":"{own}/me/drive/next?skip=1"}}"#
+                ),
+            ),
+            ("DELETE", _) => ("204 No Content".into(), String::new(), String::new()),
+            _ => ("404 Not Found".into(), String::new(), String::new()),
+        });
+        let storage = CloudStorage {
+            kind: CloudKind::OneDrive,
+            account: "o1".into(),
+            folder: "Mail".into(),
+            ..CloudStorage::default()
+        };
+        let cloud = AccountCloud::new(
+            &storage,
+            "tok",
+            &base,
+            native_tls::TlsConnector::new().unwrap(),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("picacho-onedrive-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b"), b"backup").unwrap();
+        let folder = crate::manage::cloud::backup_folder("Mail");
+        cloud
+            .put(&dir.join("b"), &folder, "b.picacho-backup")
+            .unwrap();
+        assert_eq!(
+            cloud.list(&folder).unwrap(),
+            ["a.picacho-backup", "b.picacho-backup"]
+        );
+        cloud.delete(&folder, "a.picacho-backup").unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen[0].starts_with(
+                "POST /me/drive/root:/Mail/Backups/b.picacho-backup:/createUploadSession "
+            ),
+            "{seen:?}"
+        );
+        assert!(
+            seen[2].starts_with("GET /me/drive/root:/Mail/Backups:/children?"),
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen[4],
+            "DELETE /me/drive/root:/Mail/Backups/a.picacho-backup 0 bearer"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

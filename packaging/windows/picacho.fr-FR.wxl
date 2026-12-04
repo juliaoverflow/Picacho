@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Les mots du programme d'installation de Windows (picacho.wxs), en
+  français : une traduction de picacho.en-US.wxl. Language est le LCID
+  Windows du français (1036, France). La page de code 1252 contient ses
+  lettres accentuées.
+-->
+<WixLocalization Culture="fr-FR" Codepage="1252" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1036" />
+  <String Id="SummaryDescription" Value="Messagerie Picacho" />
+  <String Id="NewerInstalled" Value="Une version plus récente de Picacho est déjà installée." />
+  <String Id="OpenPicacho" Value="Ouvrir Picacho" />
+  <String Id="EmailMessage" Value="Message e-mail" />
+  <String Id="OutlookEmailMessage" Value="Message e-mail Outlook" />
+  <String Id="ApplicationDescription" Value="Un courriel rapide et natif pour toutes vos boîtes de réception" />
+  <String Id="ShortcutDescription" Value="Messagerie" />
+</WixLocalization>

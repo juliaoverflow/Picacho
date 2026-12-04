@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer's words (picacho.wxs), in Russian: a translation of
+  picacho.en-US.wxl. Language is Russian's Windows LCID (1049, Russia).
+  Codepage 1251 (Windows Cyrillic) holds its letters.
+-->
+<WixLocalization Culture="ru-RU" Codepage="1251" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1049" />
+  <String Id="SummaryDescription" Value="Почта Picacho" />
+  <String Id="NewerInstalled" Value="Более новая версия Picacho уже установлена." />
+  <String Id="OpenPicacho" Value="Открыть Picacho" />
+  <String Id="EmailMessage" Value="Электронное письмо" />
+  <String Id="OutlookEmailMessage" Value="Письмо Outlook" />
+  <String Id="ApplicationDescription" Value="Быстрая нативная почта для всех ваших ящиков" />
+  <String Id="ShortcutDescription" Value="Почта" />
+</WixLocalization>

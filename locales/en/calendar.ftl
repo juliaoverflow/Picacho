@@ -164,7 +164,9 @@ calendar-invitations-sent-again-to = { $n ->
 
 calendar-looking = Looking…
 
-calendar-everyone-is-free-that-day = Everyone is free that day.
+calendar-find-a-time-free = Everyone is free:
+
+calendar-find-a-time-none = No time in working hours suits everyone that day.
 
 calendar-is-free = { $attendee } is free
 
@@ -336,7 +338,7 @@ calendar-time-zone-the-times-above-are = Time zone (the times above are in it)
 
 calendar-guests-invited-by-mail = Guests (invited by mail)
 
-calendar-when-are-they-free = When Are They Free?
+calendar-find-a-time = Find a Time
 
 calendar-remind-me = Remind me
 

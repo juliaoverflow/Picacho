@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer's words (picacho.wxs), in German: a translation of
+  picacho.en-US.wxl. Language is German's Windows LCID (1031, Germany).
+  Codepage 1252 holds its umlauts and ß.
+-->
+<WixLocalization Culture="de-DE" Codepage="1252" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1031" />
+  <String Id="SummaryDescription" Value="Picacho E-Mail" />
+  <String Id="NewerInstalled" Value="Eine neuere Version von Picacho ist bereits installiert." />
+  <String Id="OpenPicacho" Value="Picacho öffnen" />
+  <String Id="EmailMessage" Value="E-Mail-Nachricht" />
+  <String Id="OutlookEmailMessage" Value="Outlook-E-Mail-Nachricht" />
+  <String Id="ApplicationDescription" Value="Schnelle, native E-Mail für all Ihre Posteingänge" />
+  <String Id="ShortcutDescription" Value="E-Mail" />
+</WixLocalization>

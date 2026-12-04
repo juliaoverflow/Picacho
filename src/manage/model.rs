@@ -276,6 +276,11 @@ pub struct SyncSettings {
     /// it is opened (`Prefetch`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offline_attachments: bool,
+    /// What was downloaded of mail older than the offline range is let go
+    /// again, freeing its space (its text kept; see `offline_policy`).
+    /// Folders with a policy of their own say for themselves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offline_trim: bool,
     /// Proton Direct: seconds between asking Proton for changes (new mail,
     /// moves, notices); 0 doesn't ask, leaving new mail to the regular
     /// check (`refresh_minutes`).
@@ -332,6 +337,7 @@ impl Default for SyncSettings {
             notify: true,
             offline_days: default_offline_days(),
             offline_attachments: false,
+            offline_trim: false,
             proton_events_seconds: default_proton_events_seconds(),
             proton_push: false,
             subscribed_only: false,
@@ -1902,6 +1908,11 @@ pub struct Draft {
     /// Why it couldn't be sent when it was scheduled to be, if it couldn't.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub send_error: String,
+    /// It was sent while its server couldn't be reached and waits in the
+    /// Outbox (`backend::outbox`): `send_at` is when it was put there, so it
+    /// goes as soon as a connection lets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbox: Option<crate::manage::backend::outbox::Outboxed>,
     /// "Remind me if no reply": how long after it is sent (seconds) to
     /// remind, if nobody has replied by then (`backend::follow_up`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

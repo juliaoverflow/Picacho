@@ -292,6 +292,12 @@ migration-sync-local-ai = Aprendizaje de la IA local
 migration-sync-local-ai-caption = Cómo ordenaste el correo en las categorías de la bandeja de entrada, y las respuestas sugeridas que elegiste o rechazaste.
 migration-sync-junk = Filtro de correo no deseado
 migration-sync-junk-caption = Los ajustes del filtro de correo no deseado y el correo que marcaste como no deseado o no: cada ordenador aprende de su propia copia.
+migration-sync-notebooks = Cuadernos
+migration-sync-notebooks-caption = Los cuadernos de este ordenador y sus notas, las más recientes primero, tantas como quepan (2 MB comprimidos). Los cuadernos de servidores CalDAV ya tienen su servidor.
+migration-sync-notebooks-left-out = { $count ->
+        [one] Los cuadernos de este ordenador y sus notas. 1 nota antigua no cabe (2 MB comprimidos) y se queda en este ordenador.
+       *[other] Los cuadernos de este ordenador y sus notas. { $count } notas antiguas no caben (2 MB comprimidos) y se quedan en este ordenador.
+    }
 
 migration-storage = Almacenamiento
 migration-maildir = Guardar el correo descargado como archivos Maildir
@@ -313,3 +319,95 @@ migration-maildir-kept = { $count ->
 migration-maildir-in-database = El correo descargado se guarda en la base de datos de Picacho.
 migration-show-folder = Mostrar carpeta
 migration-restore-or-import = Restaurar una copia de seguridad o importar desde otra aplicación
+
+# Full archives (manage/profile_archive.rs) and scheduled backups
+# (manage/backup_schedule.rs), and their rows in Settings → Backup & Sync.
+manage-archive-folder-name = Archivo de Picacho
+manage-archive-calendar = Calendario
+manage-archive-untitled-note = Nota sin título
+manage-archive-readme = Este archivo lo hizo Picacho. El correo está en «Mail», una carpeta por cuenta, cada carpeta de correo un archivo mbox (sus subcarpetas en una carpeta del mismo nombre a su lado), que Thunderbird, Apple Mail, mutt y Picacho pueden importar. «Local Folders» contiene el correo guardado en ese ordenador, del mismo modo. Los calendarios y tareas son archivos iCalendar (.ics), los contactos son archivos vCard (.vcf) y las notas son archivos de diario iCalendar y archivos Markdown. «settings.picacho-backup» restaura los ajustes y las cuentas en Ajustes → Copia de seguridad y sincronización. «manifest.json» indica qué hay en cada sitio.
+manage-archive-made = Se archivaron { $messages ->
+        [one] 1 mensaje
+       *[other] { $messages } mensajes
+    } en { $mailboxes ->
+        [one] 1 buzón
+       *[other] { $mailboxes } buzones
+    }, { $events ->
+        [one] 1 evento o tarea
+       *[other] { $events } eventos y tareas
+    }, { $contacts ->
+        [one] 1 contacto
+       *[other] { $contacts } contactos
+    } y { $notes ->
+        [one] 1 nota
+       *[other] { $notes } notas
+    }.
+manage-archive-left-out = { $count ->
+        [one] 1 mensaje no se pudo leer y se dejó fuera.
+       *[other] { $count } mensajes no se pudieron leer y se dejaron fuera.
+    }
+manage-archive-not-listed = { $count ->
+        [one] El servidor no pudo listar 1 mensaje, que no está en el archivo.
+       *[other] Los servidores no pudieron listar { $count } mensajes, que no están en el archivo.
+    }
+manage-archive-offline = { $count ->
+        [one] No se pudo contactar con el servidor de 1 cuenta: se archivó el correo de este ordenador.
+       *[other] No se pudo contactar con los servidores de { $count } cuentas: se archivó el correo de este ordenador.
+    }
+manage-archive-not-sealed-archive = Esto no es un archivo cifrado de Picacho.
+manage-archive-damaged = Este archivo está dañado o no está completo.
+manage-archive-newer-version = Este archivo lo hizo un Picacho más reciente ({ $version }). Actualiza Picacho para abrirlo.
+manage-archive-needs-passphrase = Escribe primero la frase de contraseña del archivo en Frase de contraseña.
+manage-archive-wrong-passphrase = Esa frase de contraseña no abre este archivo.
+
+manage-backup-schedule-off = Desactivadas
+manage-backup-schedule-daily = A diario
+manage-backup-schedule-weekly = Cada semana
+manage-backup-schedule-settings = Ajustes y cuentas
+manage-backup-schedule-everything = Todo
+manage-backup-schedule-needs-passphrase = Las copias programadas se cifran: guarda primero una frase de contraseña para ellas.
+manage-backup-schedule-choose-folder = Elige una carpeta para las copias de seguridad.
+manage-backup-schedule-folder-unwritable = No se puede escribir en la carpeta de las copias de seguridad.
+manage-backup-schedule-no-cloud = No hay ningún almacenamiento en la nube configurado. Configúralo en Ajustes → Redacción → Adjuntos grandes.
+manage-backup-schedule-cloud-unsupported = Este almacenamiento en la nube no se puede usar en este dispositivo.
+
+migration-archive = Archivo completo
+migration-archive-caption = Todo en un archivo ZIP: el correo de todas tus cuentas en cada carpeta, en su mismo árbol, con los adjuntos, las carpetas locales, los calendarios y tareas, los contactos, las notas y los ajustes. El correo aún no descargado se descarga para el archivo y se vuelve a liberar una vez escrito. Con una frase de contraseña el archivo se cifra, y se vuelve a abrir aquí en su archivo ZIP.
+migration-archive-export = Exportar archivo…
+migration-archive-open = Abrir archivo cifrado…
+migration-archive-opened = El archivo se abrió en un archivo ZIP.
+migration-archiving = Archivando el buzón { $at } de { $total }…
+
+migration-schedule = Copias de seguridad programadas
+migration-schedule-caption = Picacho hace copias de seguridad por su cuenta, cifradas con la frase de contraseña guardada aquí, mientras está abierto o en segundo plano, y conserva las más recientes.
+migration-schedule-how-often = Frecuencia
+migration-schedule-what = Qué
+migration-schedule-settings-caption = Ajustes, reglas, firmas, contactos y calendarios guardados aquí, y las cuentas: pequeña y rápida.
+migration-schedule-everything-caption = Un archivo completo: todo el correo, calendarios, contactos, notas y ajustes. Puede ser grande y tardar un rato.
+migration-schedule-where = Dónde
+migration-schedule-folder = Carpeta
+migration-schedule-cloud = Almacenamiento en la nube
+migration-schedule-no-folder = Aún no se ha elegido ninguna carpeta.
+migration-schedule-device-folder = En Archivos › En mi iPhone › Picacho › Backups.
+migration-schedule-choose-folder = Elegir carpeta…
+migration-schedule-cloud-caption = En la carpeta «Backups» de { $place }.
+migration-schedule-cloud-none = Configura primero un almacenamiento en la nube en Ajustes → Redacción → Adjuntos grandes.
+migration-schedule-keep = Conservar
+migration-schedule-keep-caption = Cuántas copias se conservan; las más antiguas se eliminan.
+migration-schedule-keep-all = Todas
+migration-schedule-credentials-caption = Las contraseñas e inicios de sesión de tus cuentas, y tus claves, en cada copia.
+migration-schedule-passphrase = Frase de contraseña de las copias
+migration-schedule-passphrase-kept = Hay una frase de contraseña guardada en el llavero de este ordenador. Restaurar una copia la necesita, así que guárdala también en un lugar seguro.
+migration-schedule-passphrase-needed = Las copias programadas siempre se cifran. Guarda la frase de contraseña con la que se cifran; restaurar una la necesita.
+migration-schedule-save-passphrase = Guardar frase de contraseña
+migration-schedule-change-passphrase = Cambiar frase de contraseña
+migration-schedule-forget-passphrase = Olvidar frase de contraseña
+migration-schedule-passphrase-saved = La frase de contraseña se guardó para las copias programadas.
+migration-schedule-now = Hacer copia ahora
+migration-schedule-making = Haciendo la copia…
+migration-schedule-never = Aún no se ha hecho ninguna copia.
+migration-schedule-last = Última copia { $when }, en { $place }.
+migration-schedule-failed = La copia de { $when } no se pudo hacer: { $error }
+migration-schedule-made = Copia guardada como { $name }, en { $place }.
+migration-schedule-already-running = Ya se está haciendo una copia.
+migration-schedule-stopped = La copia se detuvo.

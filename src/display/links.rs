@@ -371,6 +371,17 @@ impl MailApp {
         self.open_external(parsed.as_str(), cx);
     }
 
+    /// Opens an event's video meeting: its link, as `Event::meeting` found
+    /// it, if it is still one that may be opened (`meeting::joinable`).
+    pub(super) fn join_meeting(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.menu = None;
+        match crate::sync::ical::meeting::joinable(url) {
+            Some(url) => self.open_external(&url, cx),
+            None => self.notice(t!("ui-picacho-only-opens-web-and-email"), true, cx),
+        }
+        cx.notify();
+    }
+
     /// Hands `url` to the system: the browser, or the mail app.
     pub(super) fn open_external(&mut self, url: &str, cx: &mut Context<Self>) {
         // GPUI's `open_url` does nothing on Android.

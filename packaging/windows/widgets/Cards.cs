@@ -226,7 +226,9 @@ internal static class Cards
             .Select(e => new EventRow(
                 Title: NonEmpty(e.Title, Word(snap, "no-title", "NoTitle")),
                 Time: FormatEventTime(snap, e),
-                Location: size == CardSize.Small ? "" : e.Location))
+                Location: size == CardSize.Small ? "" : e.Location,
+                JoinUrl: size == CardSize.Small ? "" : MeetingLink(e.JoinUrl),
+                JoinText: Word(snap, "join", "Join")))
             .ToList();
         return new CalendarCard(
             Heading: Word(snap, "calendar", "Calendar"),
@@ -386,6 +388,16 @@ internal static class Cards
     private static string TitleUnread(WidgetSnapshot snap, string title) =>
         snap.Label("title-unread")?.Replace("%1", title, StringComparison.Ordinal) ?? L.Format("TitleUnread", title);
 
+    /// <summary>A meeting's link as Picacho writes it (https only, bounded), else empty.</summary>
+    internal static string MeetingLink(string? url) =>
+        !string.IsNullOrEmpty(url)
+        && url.Length <= 2048
+        && Uri.TryCreate(url, UriKind.Absolute, out var parsed)
+        && parsed.Scheme == Uri.UriSchemeHttps
+        && string.IsNullOrEmpty(parsed.UserInfo)
+            ? url
+            : "";
+
     private static string NonEmpty(string? s, string fallback) => string.IsNullOrWhiteSpace(s) ? fallback : s;
 
     private static string Badge(int count) =>
@@ -476,7 +488,7 @@ internal sealed record UnreadCard(
     string LatestSubject,
     string LatestUrl);
 
-internal sealed record EventRow(string Title, string Time, string Location);
+internal sealed record EventRow(string Title, string Time, string Location, string JoinUrl, string JoinText);
 
 internal sealed record CalendarCard(
     string Heading,

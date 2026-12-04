@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer's words (picacho.wxs), in Japanese: a translation of
+  picacho.en-US.wxl. Language is Japanese's Windows LCID (1041, Japan).
+  Codepage 932 (Shift JIS) holds its kana and kanji.
+-->
+<WixLocalization Culture="ja-JP" Codepage="932" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1041" />
+  <String Id="SummaryDescription" Value="Picacho メール" />
+  <String Id="NewerInstalled" Value="新しいバージョンの Picacho がすでにインストールされています。" />
+  <String Id="OpenPicacho" Value="Picacho を開く" />
+  <String Id="EmailMessage" Value="メール メッセージ" />
+  <String Id="OutlookEmailMessage" Value="Outlook メール メッセージ" />
+  <String Id="ApplicationDescription" Value="すべての受信トレイのための、高速でネイティブなメール" />
+  <String Id="ShortcutDescription" Value="メール" />
+</WixLocalization>

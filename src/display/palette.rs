@@ -596,6 +596,18 @@ impl MailApp {
             }
         }
         items.extend(self.commands(cx));
+        // The Outbox, while anything waits there.
+        if !self.outbox_items.is_empty() {
+            items.push(
+                Item::new(
+                    Kind::Folder,
+                    t!("outbox-title"),
+                    "send",
+                    Run::action(Action::Outbox(outbox::OutboxAction::Show)),
+                )
+                .detail(t!("outbox-status", count = self.outbox_items.len())),
+            );
+        }
         // Folders: every account's, and All Accounts' standard ones.
         if self.shows_all_mail() {
             for folder in Folder::ALL {

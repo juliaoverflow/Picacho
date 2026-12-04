@@ -410,6 +410,7 @@ impl Backend {
         d.uploaded.clear();
         d.send_at = None;
         d.send_error.clear();
+        d.outbox = None;
         Ok(d)
     }
     /// `draft_as_new` of mail too large to download whole: its text and

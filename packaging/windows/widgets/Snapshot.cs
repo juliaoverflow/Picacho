@@ -100,6 +100,8 @@ internal sealed class WidgetEvent
     [JsonPropertyName("start")] public long Start { get; set; }
     [JsonPropertyName("end")] public long End { get; set; }
     [JsonPropertyName("all_day")] public bool AllDay { get; set; }
+    /// <summary>Its video meeting's link (Zoom, Google Meet, Teams…); empty for none.</summary>
+    [JsonPropertyName("join_url")] public string JoinUrl { get; set; } = "";
 }
 
 internal sealed class WidgetPackage
@@ -225,6 +227,8 @@ internal static class SnapshotReader
         {
             e.Title = Text(e.Title);
             e.Location = Text(e.Location);
+            // A link, not text: kept as written where it's an https one.
+            e.JoinUrl = Cards.MeetingLink(e.JoinUrl);
         }
         foreach (var p in snap.Packages)
         {

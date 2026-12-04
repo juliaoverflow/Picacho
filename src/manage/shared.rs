@@ -31,6 +31,14 @@ pub(crate) trait Stampable:
     /// When it last changed, on any computer (milliseconds since the
     /// epoch); 0 in entries from before changes were dated.
     fn changed(&self) -> i64;
+    /// Whether this entry wins over `other`, of the same key and changed
+    /// at the same time: a list whose entries can change on two computers
+    /// within the same stamp says so the same way on each, so both keep
+    /// the same one. By default neither wins, and the list being merged
+    /// into keeps its own.
+    fn wins_tie(&self, _other: &Self) -> bool {
+        false
+    }
 }
 
 /// An entry removed (a wait stopped or answered, a message back from
@@ -90,13 +98,16 @@ pub(crate) fn now_ms() -> i64 {
 
 impl<T: Stampable> Stamped<T> {
     /// Two computers' lists as one: for each key, whichever change is newer,
-    /// the entry or its removal (a removal wins a tie). Removals older than
+    /// the entry or its removal (a removal wins a tie; of two entries
+    /// changed at once, the one `Stampable::wins_tie` says). Removals older than
     /// `GONE_FOR_MS` are forgotten.
     pub(crate) fn merge(self, theirs: Self, now: i64) -> Self {
         let mut entries: HashMap<String, T> = HashMap::new();
         for e in self.entries.into_iter().chain(theirs.entries) {
             match entries.get(e.key()) {
-                Some(x) if x.changed() >= e.changed() => {}
+                Some(x)
+                    if x.changed() > e.changed()
+                        || (x.changed() == e.changed() && !e.wins_tie(x)) => {}
                 _ => {
                     entries.insert(e.key().to_owned(), e);
                 }

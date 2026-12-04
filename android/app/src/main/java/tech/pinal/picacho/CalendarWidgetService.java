@@ -64,6 +64,14 @@ public final class CalendarWidgetService extends RemoteViewsService {
             row.setOnClickFillInIntent(
                     R.id.widget_cal_item_root,
                     WidgetStore.fillInIntent(context, WidgetStore.calendarUri()));
+            if (ev.joinable()) {
+                row.setViewVisibility(R.id.widget_cal_join, View.VISIBLE);
+                row.setOnClickFillInIntent(
+                        R.id.widget_cal_join,
+                        WidgetStore.fillInIntent(context, WidgetStore.joinUri(ev.uid, ev.start)));
+            } else {
+                row.setViewVisibility(R.id.widget_cal_join, View.GONE);
+            }
             return row;
         }
 

@@ -462,8 +462,19 @@ struct WidgetEvent: Codable, Hashable, Identifiable, Sendable {
     let allDay: Bool
     let calendarName: String
     let calendarColor: String
+    /// Its video meeting's link (Zoom, Google Meet, Teams…), for a Join
+    /// button; absent where it has none, and in snapshots of older versions.
+    var joinUrl: String? = nil
+    /// The meeting's service ("Zoom"…), not translated.
+    var joinService: String? = nil
 
     var id: String { "\(uid)@\(start)" }
+
+    /// Whether it has a meeting to join: Picacho writes only https links.
+    var joinable: Bool {
+        guard let joinUrl, joinUrl.count <= 2048 else { return false }
+        return joinUrl.lowercased().hasPrefix("https://")
+    }
 
     enum CodingKeys: String, CodingKey {
         case uid
@@ -474,6 +485,8 @@ struct WidgetEvent: Codable, Hashable, Identifiable, Sendable {
         case allDay = "all_day"
         case calendarName = "calendar_name"
         case calendarColor = "calendar_color"
+        case joinUrl = "join_url"
+        case joinService = "join_service"
     }
 }
 
@@ -634,6 +647,17 @@ enum WidgetLinks {
 
     static var calendar: URL {
         URL(string: "picacho://widget/calendar")!
+    }
+
+    /// Joins an event's video meeting: Picacho looks the link up in its
+    /// calendar by the event's UID and the occurrence's start.
+    static func join(uid: String, start: Int64) -> URL {
+        var components = URLComponents(string: "picacho://widget/join")!
+        components.queryItems = [
+            URLQueryItem(name: "uid", value: uid),
+            URLQueryItem(name: "start", value: String(start)),
+        ]
+        return components.url ?? calendar
     }
 
     static func packages(accountId: String?) -> URL {

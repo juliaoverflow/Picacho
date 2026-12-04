@@ -1,0 +1,7 @@
+/* Слова Info.plist (packaging/Info.plist) на русском. */
+
+/* Why Picacho asks to use Bluetooth: a passkey on a phone, by QR code */
+"NSBluetoothAlwaysUsageDescription" = "Picacho использует Bluetooth, чтобы убедиться, что ваш телефон рядом, когда вы входите с помощью сохранённого на нём ключа доступа.";
+
+/* The kind of file an .eml or .msg file is, in Finder */
+"Email Message" = "Электронное письмо";

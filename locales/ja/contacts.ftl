@@ -1,0 +1,259 @@
+# Picacho の日本語訳（locales/en から翻訳。各メッセージのコメントは
+# そちらを参照してください）。
+
+contacts-contacts = 連絡先
+
+contacts-in-your-address-book-the-composer = { $count ->
+        [0] 保存されたアドレスはありません。
+       *[other] { $count } 件のアドレスが保存されています。
+    }
+
+contacts-contacts-server-carddav = 連絡先サーバー（CardDAV または LDAP）
+
+contacts-signed-in-as-read-read-again = { $how ->
+        [account] { $user }（{ $email } アカウント経由）· 読み込み: { $synced }
+        [anonymous] サインインなし · 読み込み: { $synced }
+        [kerberos] Kerberos を使用 · 読み込み: { $synced }
+       *[password] { $user } · 読み込み: { $synced }
+    }
+
+contacts-reading = 読み込み中…
+
+contacts-read-now = 今すぐ読み込む
+
+contacts-disconnect = 切断
+
+contacts-new-address-book = 新しいアドレス帳
+
+contacts-make-address-book = アドレス帳を作成
+
+contacts-read-and-edit-your-address-books = Fastmail、iCloud、Nextcloud、Radicale、その他の CardDAV サーバー、または Active Directory や OpenLDAP などの LDAP ディレクトリ。
+
+contacts-server = サーバー
+
+contacts-user-name = ユーザー名
+
+contacts-password = パスワード
+
+contacts-connecting = 接続中…
+
+contacts-connect = 接続
+
+contacts-files = ファイル
+
+contacts-vcard-files = vCard、CSV、LDIF ファイル
+
+contacts-files-hint = 「インポート」は vCard、CSV（Google、Outlook、Thunderbird から書き出したもの）、LDIF ファイルを読み込みます。
+
+contacts-import = インポート…
+
+contacts-export = エクスポート…
+
+contacts-export-csv = CSV をエクスポート…
+
+contacts-export-ldif = LDIF をエクスポート…
+
+contacts-remove-those-on-this-computer = このデバイス上の連絡先を削除
+
+contacts-read-contacts = { $n } 件の連絡先を読み込みました
+
+contacts-import-2 = インポート
+
+contacts-imported-contacts = { $n } 件の連絡先をインポートしました
+
+contacts-contacts-vcf = 連絡先.vcf
+
+contacts-contacts-csv = 連絡先.csv
+
+contacts-contacts-ldif = 連絡先.ldif
+
+contacts-exported-contacts = { $n } 件の連絡先をエクスポートしました
+
+contacts-read-contacts-from = { $email } から { $n } 件の連絡先を読み込みました
+
+contacts-the-server-has-no-one-else = サーバーにはほかに該当する人はいません。
+
+contacts-found-1-more-on-the-server = サーバーでさらに 1 件見つかりました
+
+contacts-found-more-on-the-server = サーバーでさらに { $n } 件見つかりました
+
+contacts-write-the-new-name-in-the = 先にフィールドに新しい名前を入力してください。
+
+contacts-renamed-the-address-book = アドレス帳の名前を { $name } に変更しました
+
+contacts-deleted-the-address-book = アドレス帳を削除しました
+
+contacts-made-the-address-book = アドレス帳 { $name } を作成しました
+
+contacts-saved = { $name } を保存しました
+
+contacts-address-books = アドレス帳
+
+contacts-rename-or-delete-the-servers-address = サーバーのアドレス帳の名前を変更または削除します。
+
+contacts-show = 表示
+
+contacts-new-contacts-go-here = { $name }（新しい連絡先の追加先）
+
+contacts-rename = 名前を変更
+
+contacts-delete = 削除
+
+contacts-the-server-keeps-mb-of-yours = { $used } MB 使用中、残り { $left } MB。
+
+contacts-rename-uses-the-name-written-in = 「名前を変更」は上のフィールドの名前を使います。
+
+contacts-new-contact = 新しい連絡先
+
+contacts-edit-contact = 連絡先を編集
+
+contacts-new-contact-2 = 新しい連絡先
+
+contacts-edit-contact-2 = 連絡先を編集
+
+contacts-name = 名前
+
+contacts-email-addresses = メールアドレス
+
+contacts-phone-numbers = 電話番号
+
+contacts-organization = 組織
+
+contacts-note = メモ
+
+contacts-postal-addresses = 住所
+
+contacts-birthday = 誕生日
+
+contacts-job-title = 役職
+
+contacts-nicknames = ニックネーム
+
+contacts-web-and-chat = Web とチャット
+
+contacts-anniversary = 記念日
+
+contacts-members-makes-it-a-group = メンバー（グループになります）
+
+contacts-saved-to-your-contacts-server = 連絡先サーバーに保存しました。
+
+contacts-saved-on-this-computer = このデバイスに保存しました。
+
+contacts-save = 保存
+
+contacts-cancel = キャンセル
+
+contacts-no-contacts-yet = 連絡先はまだありません。
+
+contacts-no-one-matches = 一致する人はいません。
+
+contacts-search-the-server = サーバーを検索
+
+contacts-people = 人物
+
+contacts-showing-200-of-type-to-narrow = { $total } 件中 200 件を表示しています。入力して絞り込んでください。
+
+contacts-never = 未読み込み
+
+contacts-more-address-books = その他のアドレス帳
+
+contacts-add-another-account = 別のアカウントの連絡先をここに追加します。サインイン済みのメールアカウントのプロバイダーか、別の連絡先サーバーを使えます。
+
+contacts-add-address-books = アドレス帳を追加
+
+contacts-address-book-removed = アドレス帳を削除しました
+
+contacts-remove = 削除
+
+contacts-source-caption = { $kind ->
+        [google] Google コンタクト · 読み込み: { $synced }
+        [proton] Proton Contacts · 読み込み: { $synced }
+        [exchange] Exchange · 読み込み: { $synced }
+        [jmap] JMAP · 読み込み: { $synced }
+        [ldap] ディレクトリ（LDAP）· 読み込み: { $synced }
+       *[carddav] CardDAV · 読み込み: { $synced }
+    }
+
+contacts-delete-address-book-title = アドレス帳を削除しますか？
+
+contacts-delete-address-book-body = 「{ $name }」とその中のすべての連絡先がサーバーから削除されます。この操作は元に戻せません。
+
+contacts-delete-contact-title = 連絡先を削除しますか？
+
+contacts-delete-contact-body = 「{ $name }」が連絡先から削除されます。この操作は元に戻せません。
+
+contacts-server-disconnected = 連絡先サーバーを切断しました
+
+contacts-imported-removed = インポートした連絡先を削除しました
+
+contacts-contact-deleted = 連絡先を削除しました
+
+## 連絡先ビュー
+
+contacts-contacts-settings = 連絡先の設定
+
+contacts-optional = 任意
+
+contacts-pronouns = 代名詞
+
+contacts-grammatical-gender = 文法上の性
+
+contacts-gender-placeholder = feminine、masculine、neuter、common…（任意）
+
+contacts-grammatical-gender-is-one-of = 文法上の性は animate、common、feminine、inanimate、masculine、neuter のいずれかです。
+
+contacts-language = 言語
+
+contacts-language-placeholder = ja、en、de-CH…（任意）
+
+contacts-contact-uris = 問い合わせフォーム
+
+contacts-social-profiles = ソーシャルプロフィール
+
+contacts-birthplace = 出生地
+
+contacts-place-of-death = 死亡地
+
+contacts-date-of-death = 死亡日
+
+contacts-address-book = アドレス帳
+
+contacts-all-address-books = すべて
+
+## 設定 → 連絡先: 重複している人
+
+contacts-duplicates = 重複
+contacts-duplicates-title = 重複している連絡先
+contacts-duplicates-hint = すべてのアドレス帳から、同じメールアドレス、電話番号、フルネームを持つ、複数回登録されている人を探します。
+contacts-find-duplicates = 重複を検索
+contacts-no-duplicates = 重複して登録されている人はいません。
+contacts-duplicates-found = { $n } 人が複数回登録されています。それぞれ最初に表示されているカードに統合されます。
+contacts-duplicates-close = 完了
+contacts-merge = 統合
+contacts-merge-all = すべて統合
+contacts-merge-all-title = すべての重複を統合しますか？
+contacts-merge-all-body = { $n } 人のカードがそれぞれ 1 枚にまとめられ、ほかのカードは削除されます。
+contacts-merged = { $n } 枚のカードを { $name } に統合しました
+contacts-merged-all = { $n } 人のカードを統合しました
+
+contacts-ldap-hint = ディレクトリの場合: ldaps://ldap.example.com/dc=example,dc=com（StartTLS を使う ldap:// も可）、または DNS でサーバーを探す ldap:///dc=example,dc=com。DN または user@domain、Kerberos でサインインするか、どちらも使わずにサインインなしで読み取ります。
+
+contacts-ldap-kept-offline = このデバイスに保存する人
+
+contacts-ldap-kept-offline-hint = 入力時の候補用に、ディレクトリ内のアドレスを持つ人を保存します。それ以外の人はディレクトリを検索してください。
+
+contacts-ldap-search-only = 検索のみ
+
+contacts-ldap-people = { $n }
+
+contacts-ldap-kerberos = Kerberos でサインイン
+
+contacts-ldap-kerberos-hint = ディレクトリの場合: パスワードの代わりに、このコンピューターの Kerberos チケット（kinit または Windows ドメインのサインイン）を使います。
+
+contacts-ldap-live = 入力中に検索
+
+contacts-ldap-live-hint = このデバイスに保存している人に加えて、宛先の入力中にディレクトリに問い合わせます。
+
+contacts-ldap-live-on = 入力中にディレクトリに問い合わせます。
+
+contacts-ldap-live-off = 入力中にディレクトリに問い合わせなくなりました。

@@ -1,0 +1,32 @@
+# Picacho בעברית: תרגום של locales/en/templates.ftl
+
+templates-name-as-thanks-for-applying = שם, כמו תודה על הגשת המועמדות
+templates-subject-optional = נושא (לא חובה)
+templates-what-the-template-writes-as-hi = מה שהתבנית כותבת, כמו שלום {"{"}first_name{"}"},
+templates-saved-the-template = התבנית “{ $name }” נשמרה
+templates-a-template-needs-a-name-and = לתבנית נדרשים שם וטקסט
+templates-every-mailbox = כל תיבות הדואר
+templates-templates = תבניות
+templates-placeholders-fill-in-as-a-template = { $placeholders }
+templates-remove-template = @הסרת התבנית
+templates-add-template = הוספת תבנית
+templates-placeholders = מציינים
+templates-placeholder-name = שם הנמען
+templates-placeholder-first-name = שמו הפרטי
+templates-placeholder-last-name = שם משפחתו
+templates-placeholder-email = כתובתו
+templates-placeholder-my-name = שמכם
+templates-placeholder-my-first-name = שמכם הפרטי
+templates-placeholder-my-email = כתובתכם
+templates-placeholder-date = תאריך היום
+templates-placeholder-time = השעה
+templates-placeholder-weekday = היום בשבוע
+templates-placeholder-subject = הנושא
+templates-snippets = קטעי טקסט
+templates-snippets-explained = קטעי טקסט שמוכנסים במקום הסמן: הקלידו "/" ואת שמם בהודעה מעוצבת, או בחרו אותם מתפריט התבניות. הם יכולים להשתמש במציינים של התבניות וב-Markdown לעיצוב.
+templates-snippet-name = שם, כמו שעות קבלה
+templates-snippet-text = מה שקטע הטקסט כותב
+templates-add-snippet = הוספת קטע טקסט
+templates-remove-snippet = הסרת קטע הטקסט
+templates-a-snippet-needs-a-name-and = לקטע טקסט נדרשים שם וטקסט.
+templates-saved-the-snippet = קטע הטקסט “{ $name }” נשמר

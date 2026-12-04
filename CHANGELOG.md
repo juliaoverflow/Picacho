@@ -13,6 +13,110 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Find a Time.** The event editor's **Find a Time** shows a grid of the
+  event's day, in the event's time zone, with a row for you and each guest:
+  everyone's busy time, the time outside their working hours shaded, and
+  the event's time over every row (red where someone is busy, yellow where
+  it's outside their hours). Press a slot to move the event there, keeping
+  its length, or pick one of the times everyone is free and at work. The
+  event being moved doesn't count against you. Free/busy and working hours
+  come from the calendar's server: CalDAV free-busy queries and scheduling
+  (BUSY-UNAVAILABLE, and your RFC 7953 working hours), Microsoft Graph's
+  and EWS's schedules with each person's working hours, Google's and JMAP's.
+- **Day view by calendar.** The Day view's **By Calendar** shows a column
+  for each calendar shown, side by side, and remembers the choice.
+- **One-click Join Meeting.** Events with a Zoom, Google Meet, Microsoft
+  Teams, Jitsi Meet, Webex or BigBlueButton meeting (found in RFC 7986's
+  CONFERENCE, Google's, Microsoft's and Proton's meeting properties, or a
+  link in the place, URL or notes) show a **Join** button in the event
+  editor, invitation cards, the Agenda, Summary's Coming Up, the desktop
+  widget window and the Calendar widgets on KDE Plasma, Windows, Android and
+  iOS, and on the event's reminder notification. Only `https` links open.
+- **Picacho in German.** The whole interface, the mail it writes (reply
+  and forward headers, invitations, read receipts), dates, notifications,
+  widgets, the installer and the app-store listing are in German, and
+  Picacho follows a German system language by itself.
+- **Picacho in Japanese.** The whole interface, the mail it writes (reply
+  and forward headers, invitations, read receipts), dates, notifications,
+  widgets, the installer and the app-store listing are in Japanese, and
+  Picacho follows a Japanese system language by itself.
+- **Picacho in Traditional Chinese.** The whole interface, the mail it
+  writes, dates, notifications, widgets, the installer and the app-store
+  listing are in Traditional Chinese, and Picacho follows a Traditional
+  Chinese system language (zh-TW, zh-HK, zh-Hant) by itself.
+- **Picacho in Russian.** The whole interface, the mail it writes (reply
+  and forward headers, invitations, read receipts), dates, notifications,
+  widgets, the installer and the app-store listing are in Russian, and
+  Picacho follows a Russian system language by itself.
+- **Picacho in Arabic.** The whole interface, the mail it writes (reply
+  and forward headers, invitations, read receipts), dates, notifications,
+  widgets, the installer and the app-store listing are in Arabic, laid out
+  right to left, and Picacho follows an Arabic system language by itself.
+- **Five more languages, translated by the community.** French,
+  Brazilian Portuguese, Simplified Chinese, Arabic and
+  Hebrew join Settings → General → Language (and Android's and
+  iOS's per-app language settings), each with how much of Picacho it
+  translates so far; English fills in the rest. Arabic and Hebrew lay the
+  whole interface out right to left. Picacho follows the system's
+  language only for languages translated throughout (English, Spanish,
+  German, Japanese, Traditional Chinese and Russian). Translations are written on Weblate and arrive as pull
+  requests; CI checks every language's messages against English's and
+  reports each one's coverage. See docs/TRANSLATING.md to help.
+
+- **Notebooks on every computer, whatever the account.** Settings →
+  Backup & Sync → Settings Sync, encrypted, has a **Notebooks** group:
+  the Notes view's notebooks on this computer and their notes go to your
+  other computers sealed with the sync passphrase, through the sync
+  account's server, so notes follow you with Gmail, Outlook, Exchange,
+  iCloud and JMAP too, whose calendars keep no journals. Changes merge
+  note by note (the newer wins, the same on each computer even for
+  changes within one second) and deletions follow; the newest notes are
+  shared, as many as fit in 2 MB compressed, and Settings says how many
+  older ones stay on the computer they're on.
+- **Full archives and scheduled backups.** Settings → Backup & Sync →
+  **Export Archive…** writes everything in one ZIP file: every account's
+  mail in all its folders (as mbox files, in the folders' tree, every
+  message the server has, downloaded whole with its attachments and let
+  go again once written), Local
+  Folders, calendars and tasks (`.ics`), contacts (`.vcf`), notes
+  (iCalendar journals and Markdown files), the notes on messages and a
+  backup of the settings and accounts, with a `manifest.json`. With a
+  passphrase the archive is encrypted as it's written (Argon2id, then
+  AES-256-GCM in 64 KiB chunks), never touching the disk unencrypted;
+  **Open Encrypted Archive…** opens one back into its ZIP file. **Scheduled
+  Backups** makes backups on its own, daily or weekly, of the settings and
+  accounts or of everything, always encrypted with a passphrase kept in
+  the keychain, into a folder (on an iPhone or iPad the app's Documents,
+  shown in Files; on Android a folder chosen with the document picker) or
+  whichever cloud storage is set up for large attachments (its `Backups`
+  folder), keeping the newest
+  3, 7, 14, 30 or all; the window and the background each make them when
+  due, on a thread of their own, and Settings says how the last one went,
+  with **Back Up Now**.
+- **An Outbox for mail sent offline.** A message sent with no connection
+  (or with its server down) no longer comes back to its composer with an
+  error: it waits in the Outbox, kept with the drafts, and is sent as soon
+  as a connection lets it, whether the window is open (at once when one
+  of the account's checks gets through, otherwise a minute later, then
+  less often, up to every quarter hour) or Picacho runs in the background.
+  The sidebar (and, on a phone, the mailboxes) says how many wait and how
+  many the server refused; the Outbox dialog lists each with where it
+  stands (waiting since when, how often tried and why it didn't go, or
+  why the server refused it) and offers **Send Now** / **Try Again**,
+  **Edit** (it isn't sent while open), **Move to Drafts** and **Delete**.
+  A message the server refuses stays in the Outbox, saying why, until it's
+  changed and sent again.
+- **Offline reading per folder.** A folder's menu in the sidebar has
+  **Offline Reading…**, and an account's Settings lists its folders' own
+  policies: how far back the folder's mail downloads for reading offline
+  (the last 30 or 90 days, a year, all of it, or only when opened), with
+  or without attachments, in place of the account's. **Free up space from
+  older mail** (for an account, or a folder) removes from the device what
+  was downloaded of mail that falls out of the range, keeping its text and
+  starred mail; the rest downloads again when opened. The account's own
+  range offers 3 months too. Policies follow folders renamed and go with
+  folders deleted, and are this device's own (not shared by Settings
+  Sync).
 - **Large attachments from Proton Drive, Dropbox, S3-compatible storage
   and iCloud Drive** (Settings → Composing → Large attachments). Proton
   Drive uses a Proton account's own sign-in: files are encrypted on the
@@ -1051,6 +1155,14 @@ same version in `Cargo.toml`.
 
 ### Changed
 
+- **Choices from a list that grows are dropdowns**: the language and
+  outgoing language, Sync Settings Through, where imported mail, events
+  and tasks go, the account for cloud storage and Proton forwarding, the
+  calendar new events go to, a workspace's Write From, the signature
+  being edited, an auto-reply rule's template, and the notebook or task
+  list for a new note, task or list are each a button that opens a menu,
+  rather than a row of choices that grew with every language, account or
+  calendar.
 - **Event and task notes are several lines**: Calendar's event editor
   (and the note sent with a proposed time), the Tasks editor and
   Calendar's task editor take notes in a field that grows with them (3 to
@@ -1136,6 +1248,15 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- Outlook mail stopped downloading with "Unable to parse status
+  response" when the server described a message in a way Picacho couldn't
+  read (a malformed BODYSTRUCTURE). Outlook's -1 for a size it doesn't
+  know, given when it describes a multipart message as a single part, is
+  now read, and such a message downloads whole. Any other description that
+  can't be read also falls back to downloading the message whole.
+  A message whose source can't be read is skipped and noted in the log,
+  and the rest of the mail keeps downloading. The connection is no longer
+  thrown away when such a reply comes.
 - On Linux, the BSDs, Windows and macOS, every notification opens what it
   tells of when clicked, and its buttons (Mark as Read, Archive, Delete,
   Reply) work, however many are shown. Past 32 notifications waiting at

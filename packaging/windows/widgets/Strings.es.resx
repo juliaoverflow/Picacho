@@ -133,4 +133,7 @@
   <data name="Cancel" xml:space="preserve">
     <value>Cancelar</value>
   </data>
+  <data name="Join" xml:space="preserve">
+    <value>Unirse</value>
+  </data>
 </root>

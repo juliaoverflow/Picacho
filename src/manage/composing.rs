@@ -616,7 +616,9 @@ fn attributions() -> &'static [(String, String)] {
         });
         // A line naming only the date and name would match any line.
         all.retain(|(before, after)| !before.is_empty() || !after.is_empty());
-        all.dedup();
+        // Once each: a translation under way may write English's.
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|line| seen.insert(line.clone()));
         all
     });
     &ALL
@@ -639,7 +641,8 @@ pub fn starts_forward(line: &str) -> bool {
     static ALL: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
         let mut all =
             crate::i18n::in_every_language(|| t!("outgoing-forwarded-message").trim().to_owned());
-        all.dedup();
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|marker| seen.insert(marker.clone()));
         all
     });
     let line = line.trim();

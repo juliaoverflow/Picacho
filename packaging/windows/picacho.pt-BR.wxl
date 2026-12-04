@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  As palavras do instalador do Windows (picacho.wxs), em português do
+  Brasil: uma tradução de picacho.en-US.wxl. Language é o LCID do Windows
+  do português do Brasil (1046). A página de código 1252 contém as letras
+  acentuadas.
+-->
+<WixLocalization Culture="pt-BR" Codepage="1252" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1046" />
+  <!-- The installer file's description, in its properties -->
+  <String Id="SummaryDescription" Value="E-mail Picacho" />
+  <String Id="NewerInstalled" Value="Uma versão mais recente do Picacho já está instalada." />
+  <!-- A check box on the installer's last page -->
+  <String Id="OpenPicacho" Value="Abrir o Picacho" />
+  <!-- File types, in Windows' "Open with" -->
+  <String Id="EmailMessage" Value="Mensagem de e-mail" />
+  <String Id="OutlookEmailMessage" Value="Mensagem de e-mail do Outlook" />
+  <!-- Picacho, in Windows' default apps settings -->
+  <String Id="ApplicationDescription" Value="E-mail rápido e nativo para todas as suas caixas de entrada" />
+  <!-- The Start menu shortcut's tooltip -->
+  <String Id="ShortcutDescription" Value="E-mail" />
+</WixLocalization>

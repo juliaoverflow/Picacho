@@ -1,0 +1,274 @@
+# Picacho in Arabic: a community translation of locales/en/calendar.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+calendar-when-in-its-zone = { $when } ({ $start } – { $end } في { $zone })
+calendar-all-day = { $first } – { $last }، طوال اليوم
+calendar-all-day-2 = { $day }، طوال اليوم
+calendar-cancelled = ملغى
+calendar-answer-to-your-invitation = رد على دعوتك
+calendar-new-time-proposed = اقتُرح وقت جديد
+calendar-your-proposed-time-wasnt-taken = لم يُؤخذ بالوقت الذي اقترحته
+calendar-a-guest-asks-for-the-latest = يطلب أحد الضيوف أحدث نسخة
+calendar-more-times-added = أُضيفت أوقات أخرى
+calendar-event = حدث
+calendar-updated-invitation = دعوة محدّثة
+calendar-invitation = دعوة
+calendar-optional = { $name }، اختياري
+calendar-yes = { $name } (نعم)
+calendar-no = { $name } (لا)
+calendar-maybe = { $name } (ربما)
+calendar-delegated = { $name } (مفوَّض)
+calendar-no-title = (بلا عنوان)
+calendar-when = متى
+calendar-repeats = التكرار
+calendar-yes-on-a-schedule-of-its = نعم، بجدول خاص به (يُدرج كل موعد في تقويمك)
+calendar-yes-2 = نعم
+calendar-where = أين
+calendar-organizer = المنظِّم
+calendar-guests = الضيوف
+calendar-accept = قبول
+calendar-maybe-2 = ربما
+calendar-decline = رفض
+calendar-remove-from-calendar = إزالة من التقويم
+calendar-add-to-calendar = إضافة إلى التقويم
+calendar-was = كان { $when }
+calendar-was-at = كان في { $location }
+calendar-changed-since-its-in-your-calendar = تغيّر منذ أن صار في تقويمك.
+calendar-changed = تغيّر: { $changes }.
+calendar-update-my-calendar = تحديث تقويمي
+calendar-propose-a-new-time = اقتراح وقت جديد…
+calendar-note-their-answer = تسجيل ردّهم
+calendar-now = الآن: { $before }
+calendar-move-the-event = نقل الحدث
+calendar-keep-the-time = إبقاء الوقت
+calendar-send-it-again = إرساله مرة أخرى
+calendar-note = تسجيل
+calendar-you-answered = ردّك: { $verb }
+calendar-the-organizer-was-told = { $verb } — أُبلغ المنظِّم
+calendar-removed-from-your-calendar = أُزيل من تقويمك
+calendar-write-the-times-as-2026-11 = اكتب الأوقات بصيغة 2026-11-24 10:00.
+calendar-your-proposed-time-was-sent-to = أُرسل الوقت الذي اقترحته إلى المنظِّم
+calendar-the-event-moved-told = { $n ->
+        [one] نُقل الحدث؛ وأُبلغ ضيف واحد
+        [two] نُقل الحدث؛ وأُبلغ ضيفان
+        [few] نُقل الحدث؛ وأُبلغ { $n } ضيوف
+        [many] نُقل الحدث؛ وأُبلغ { $n } ضيفًا
+       *[other] نُقل الحدث؛ وأُبلغ { $n } ضيف
+    }
+calendar-added-to-your-calendar = أُضيف إلى تقويمك
+calendar-read-events = { $n ->
+        [one] قُرئ حدث واحد
+        [two] قُرئ حدثان
+        [few] قُرئت { $n } أحداث
+        [many] قُرئ { $n } حدثًا
+       *[other] قُرئ { $n } حدث
+    }
+calendar-isnt-a-time-zone-picacho-knows = «{ $trim }» ليست منطقة زمنية يعرفها Picacho. اكتبها بصيغة Europe/Berlin أو America/New_York، أو اسم مدينة مثل Tokyo.
+calendar-picacho-couldnt-tell-when-it-starts = تعذّر على Picacho معرفة موعد البدء. جرّب «غدًا الساعة 10»، أو 2026-11-24 10:00.
+calendar-write-the-start-as-2026-11 = اكتب البداية بصيغة 2026-11-24 10:00، أو 2026-11-24 ليوم كامل. (الإعدادات ← الذكاء الاصطناعي المحلي ← فهم التواريخ يقرأ «غدًا الساعة 10» أيضًا.)
+calendar-write-the-end-the-same-way = اكتب النهاية بالطريقة نفسها كالبداية، أو اتركها فارغة لمدة ساعة.
+calendar-add-an-email-account-first-invitations = أضف حساب بريد إلكتروني أولًا: تُرسل الدعوات منه.
+calendar-event-saved-and-invited = { $n ->
+        [one] حُفظ الحدث، ودُعي ضيف واحد
+        [two] حُفظ الحدث، ودُعي ضيفان
+        [few] حُفظ الحدث، ودُعي { $n } ضيوف
+        [many] حُفظ الحدث، ودُعي { $n } ضيفًا
+       *[other] حُفظ الحدث، ودُعي { $n } ضيف
+    }
+calendar-event-saved = حُفظ الحدث
+calendar-event-deleted-told-its-cancelled = حُذف الحدث؛ وأُبلغ { $told } بإلغائه
+calendar-event-deleted = حُذف الحدث
+calendar-read-events-from = { $n ->
+        [one] قُرئ حدث واحد من { $email }
+        [two] قُرئ حدثان من { $email }
+        [few] قُرئت { $n } أحداث من { $email }
+        [many] قُرئ { $n } حدثًا من { $email }
+       *[other] قُرئ { $n } حدث من { $email }
+    }
+calendar-write-the-new-name-in-the = اكتب الاسم الجديد في الحقل أولًا.
+calendar-renamed-the-calendar = أُعيدت تسمية التقويم { $name }
+calendar-attach = إرفاق
+calendar-attached-the-file-to-the-event = أُرفق الملف بالحدث
+calendar-removed-the-attachment = أُزيل المرفق
+calendar-deleted-the-calendar = حُذف التقويم
+calendar-made-the-calendar = أُنشئ التقويم { $name }
+calendar-write-the-due-date-as-2026 = اكتب موعد الاستحقاق بصيغة 2026-11-24 17:00 أو 2026-11-24، أو اتركه فارغًا. (الإعدادات ← الذكاء الاصطناعي المحلي ← فهم التواريخ يقرأ «غدًا 5 مساءً» أيضًا.)
+calendar-added-the-task = أُضيفت المهمة { $summary }
+calendar-saved-the-task = حُفظت المهمة { $summary }
+calendar-the-calendar-server-now-sends-your = يرسل خادم التقويم دعواتك الآن
+calendar-picacho-emails-your-invitations-again = يرسل Picacho دعواتك بالبريد الإلكتروني مرة أخرى
+calendar-invitations-sent-again-to = { $n ->
+        [one] أُعيد إرسال الدعوات إلى ضيف واحد
+        [two] أُعيد إرسال الدعوات إلى ضيفين
+        [few] أُعيد إرسال الدعوات إلى { $n } ضيوف
+        [many] أُعيد إرسال الدعوات إلى { $n } ضيفًا
+       *[other] أُعيد إرسال الدعوات إلى { $n } ضيف
+    }
+calendar-looking = جارٍ البحث…
+calendar-find-a-time-free = الجميع متاحون:
+calendar-find-a-time-none = لا يوجد وقت ضمن ساعات العمل يناسب الجميع في ذلك اليوم.
+calendar-is-free = { $attendee } متاح
+calendar-is-busy = { $attendee } مشغول { $times }
+calendar-taken-back-its-in-drafts = تم التراجع عنها؛ وهي في المسودات
+calendar-it-had-already-been-sent = كانت قد أُرسلت بالفعل
+calendar-file-and-size = { $name } ({ $kb } كيلوبايت)
+calendar-attachment = مرفق
+calendar-remove = إزالة
+calendar-the-server-couldnt-deliver-the-invitation = تعذّر على الخادم تسليم الدعوة إلى { $addresses }.
+calendar-send-again = إرسال مرة أخرى
+calendar-thats-here = هذا { $here } هنا.
+calendar-propose-a-new-time-2 = اقتراح وقت جديد
+calendar-starts = يبدأ
+calendar-ends = ينتهي
+calendar-note-to-the-organizer-optional = ملاحظة إلى المنظِّم (اختيارية)
+calendar-send-proposal = إرسال الاقتراح
+calendar-cancel = إلغاء
+calendar-or-use-your-email-providers-signed = أو استخدم تقويم مزوّد بريدك، المسجّل الدخول إليه كما هو الحساب بالفعل (تطلب Google الإذن مرة واحدة):
+calendar-calendar-server-caldav = خادم التقويم (CalDAV)
+calendar-fastmail-icloud-nextcloud-radicale-mailbox-org = Fastmail أو iCloud أو Nextcloud أو Radicale أو mailbox.org أو خادم CalDAV آخر.
+calendar-server = الخادم
+calendar-user-name = اسم المستخدم
+calendar-password = كلمة المرور
+calendar-connecting = جارٍ الاتصال…
+calendar-connect = اتصال
+calendar-calendar-server-jmap = خادم التقويم (JMAP)
+calendar-read-read-again-each-time-picacho = { $how ->
+        [jmap] { $user } · قُرئ { $synced }
+        [account] { $user }، عبر حساب { $email } الخاص بك · قُرئ { $synced }
+       *[password] { $user } · قُرئ { $synced }
+    }
+calendar-reading = جارٍ القراءة…
+calendar-read-now = اقرأ الآن
+calendar-disconnect = قطع الاتصال
+calendar-shared-calendars = التقويمات المشتركة
+calendar-dismiss = تجاهل
+calendar-new-events-go-to = تذهب الأحداث الجديدة إلى
+calendar-let-the-server-send-invitations = السماح للخادم بإرسال الدعوات
+calendar-new-calendar-or-task = تقويم أو مهمة جديدة
+calendar-make-calendar = إنشاء تقويم
+calendar-add-task = إضافة مهمة
+calendar-rename = إعادة تسمية
+calendar-delete = حذف
+calendar-the-server-keeps-mb-of-yours = المستخدم { $used } ميغابايت، والمتبقي { $left } ميغابايت.
+calendar-calendars = التقويمات
+calendar-files = ملفات التقويم
+calendar-files-hint = يضيف الاستيراد الأحداث في ملفات iCalendar (‎.ics) إلى حيث تذهب الأحداث الجديدة، أو إلى تقويم أدناه. ويكتب التصدير الأحداث في ملف .ics واحد.
+calendar-import = استيراد…
+calendar-import-prompt = استيراد
+calendar-export = تصدير…
+calendar-export-all = تصدير الكل…
+calendar-imported-events = { $n ->
+        [one] استُورد حدث واحد
+        [two] استُورد حدثان
+        [few] استُوردت { $n } أحداث
+        [many] استُورد { $n } حدثًا
+       *[other] استُورد { $n } حدث
+    }
+calendar-imported-some-failed = { $n ->
+        [one] تعذّر حفظ حدث واحد: { $e }
+        [two] تعذّر حفظ حدثين. الأول: { $e }
+        [few] تعذّر حفظ { $n } أحداث. الأول: { $e }
+        [many] تعذّر حفظ { $n } حدثًا. الأول: { $e }
+       *[other] تعذّر حفظ { $n } حدث. الأول: { $e }
+    }
+calendar-exported-events = { $n ->
+        [one] صُدّر حدث واحد
+        [two] صُدّر حدثان
+        [few] صُدّرت { $n } أحداث
+        [many] صُدّر { $n } حدثًا
+       *[other] صُدّر { $n } حدث
+    }
+calendar-rename-uses-the-name-written-in = تستخدم إعادة التسمية الاسم المكتوب في الحقل أعلاه.
+calendar-tasks = المهام
+calendar-no-due-date = بلا موعد استحقاق
+calendar-due = { $summary }، الاستحقاق { $due }
+calendar-no-due-date-2 = بلا موعد استحقاق
+calendar-overdue = متأخرة: { $due }
+calendar-due-2 = الاستحقاق { $due }
+calendar-edit = تحرير
+calendar-done = تم
+calendar-edit-task = تحرير المهمة
+calendar-edit-task-2 = تحرير المهمة
+calendar-task = مهمة
+calendar-due-2026-11-24-17-00 = الاستحقاق (2026-11-24 17:00، أو تاريخ، أو كلمات مثل «غدًا 5 مساءً» مع فهم التواريخ، أو فارغ لعدمه)
+calendar-notes = الملاحظات
+calendar-notes-too-long = الملاحظات أطول من أن تُحفظ: اجعلها أقل من 1 ميغابايت.
+calendar-save = حفظ
+calendar-held-to-send-later = محتجزة للإرسال لاحقًا
+calendar-messages-handed-to-the-server-to = رسائل يحتجزها الخادم لإرسالها لاحقًا.
+calendar-nothing-is-waiting = لا شيء بالانتظار.
+calendar-waiting = { $count } بالانتظار.
+calendar-show = إظهار
+calendar-no-subject = (بلا موضوع)
+calendar-goes = تُرسل { $when }
+calendar-take-back = تراجع
+calendar-new-event = حدث جديد
+calendar-edit-event = تحرير الحدث
+calendar-new-event-2 = حدث جديد
+calendar-edit-event-2 = تحرير الحدث
+calendar-title = العنوان
+calendar-starts-2026-11-24-10-00 = البداية (2026-11-24 10:00، أو تاريخ ليوم كامل، أو كلمات مثل «غدًا الساعة 10» مع فهم التواريخ)
+calendar-ends-empty-an-hour-later = النهاية (فارغة: بعد ساعة)
+calendar-time-zone-the-times-above-are = المنطقة الزمنية (الأوقات أعلاه بحسبها)
+calendar-guests-invited-by-mail = الضيوف (يُدعون بالبريد)
+calendar-find-a-time = إيجاد وقت
+calendar-remind-me = ذكّرني
+calendar-never = أبدًا
+calendar-10-minutes-before = قبل 10 دقائق
+calendar-an-hour-before = قبل ساعة
+calendar-a-day-before = قبل يوم
+calendar-this-event-repeats-change = هذا الحدث يتكرر. تغيير
+calendar-only-this-one = هذا فقط
+calendar-every-repeat = كل التكرارات
+calendar-daily = يوميًا
+calendar-weekly = أسبوعيًا
+calendar-monthly = شهريًا
+calendar-yearly = سنويًا
+calendar-as-it-was = كما كان
+calendar-attach-file = إرفاق ملف
+calendar-locked-while-you-edit = لا يستطيع أحد آخر تغيير هذا الحدث على الخادم أثناء تحريرك له.
+calendar-someone-else-is-editing-it = شخص آخر يحرر هذا الحدث على الخادم. قد لا ينجح حفظه حتى ينتهي.
+calendar-also-in = وفي أيضًا
+calendar-also-in-working = جارٍ التغيير…
+calendar-the-same-event-in-each = الحدث نفسه في كل تقويم: التغيير في أحدها يظهر في كلها.
+calendar-coming-up = قريبًا
+calendar-coming-events = الأحداث القادمة
+calendar-nothing-coming-up = لا شيء قادم.
+calendar-never-read = أبدًا
+calendar-more-calendars = مزيد من التقويمات
+calendar-add-another-account = أضف تقويمات حساب آخر بجانب هذه: مزوّد حساب بريد، مسجّل الدخول إليه كما هو، أو خادم تقويم آخر.
+calendar-add-calendars = إضافة تقويمات
+calendar-calendar-removed = أُزيل التقويم
+calendar-calendars-google = التقويمات (Google)
+calendar-calendars-proton = التقويمات (Proton)
+calendar-source-caption = { $kind ->
+        [feed] تغذية مشترَك فيها، للقراءة فقط · قُرئت { $synced }
+        [google] تقويم Google · قُرئ { $synced }
+        [proton] تقويم Proton · قُرئ { $synced }
+        [exchange] Exchange · قُرئ { $synced }
+        [jmap] JMAP · قُرئ { $synced }
+       *[caldav] CalDAV · قُرئ { $synced }
+    }
+calendar-subscribe-caption = اشترك في تقويم منشور على عنوان (webcal:// أو ‎.ics): العطل الرسمية أو مباريات رياضية أو جدول فريق. يُعرض بجانب تقويماتك، ويُعاد قراءته بالوتيرة التي تختارها، ولا يتغيّر هنا أبدًا.
+calendar-subscribe = اشتراك
+calendar-write-the-feeds-address = اكتب عنوان التقويم (webcal:// أو https://…ics) أولًا.
+calendar-every-hour = كل ساعة
+calendar-every-6-hours = كل 6 ساعات
+calendar-every-day = يوميًا
+calendar-every-week = أسبوعيًا
+calendar-delete-calendar-title = هل تريد حذف التقويم؟
+calendar-delete-calendar-body = ستُحذف «{ $name }» وكل حدث فيها من خادم التقويم. لا يمكن التراجع عن ذلك.
+calendar-delete-task-title = هل تريد حذف المهمة؟
+calendar-delete-task-body = ستُحذف «{ $name }». لا يمكن التراجع عن ذلك.
+calendar-delete-event-title = هل تريد حذف الحدث؟
+calendar-delete-event-body = سيُحذف «{ $name }» من تقويمك، ويُبلَّغ الضيوف الذين دعوتهم بإلغائه. لا يمكن التراجع عن ذلك.
+calendar-told-time-stays = أُبلغوا ببقاء الوقت
+calendar-sent-event-as-it-is = أُرسل إليهم الحدث كما هو الآن
+calendar-added-times-in-calendar = الأوقات المضافة في تقويمك
+calendar-has-new-version = تقويمك فيه النسخة الجديدة
+calendar-server-disconnected = قُطع الاتصال بخادم التقويم
+calendar-repeat-changed = تغيّر هذا التكرار
+calendar-repeat-deleted = حُذف هذا التكرار
+calendar-task-done = أُنجزت المهمة
+calendar-task-deleted = حُذفت المهمة

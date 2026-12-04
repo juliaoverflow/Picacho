@@ -293,6 +293,8 @@ public final class WidgetStore {
         final boolean allDay;
         final String calendarName;
         final String calendarColor;
+        /** Its video meeting's link (empty: none), for the row's Join. */
+        final String joinUrl;
 
         Event(
                 String uid,
@@ -302,7 +304,8 @@ public final class WidgetStore {
                 long end,
                 boolean allDay,
                 String calendarName,
-                String calendarColor) {
+                String calendarColor,
+                String joinUrl) {
             this.uid = uid;
             this.title = title;
             this.location = location;
@@ -311,6 +314,12 @@ public final class WidgetStore {
             this.allDay = allDay;
             this.calendarName = calendarName;
             this.calendarColor = calendarColor;
+            this.joinUrl = joinUrl;
+        }
+
+        /** Whether it has a meeting to join: Picacho writes only https links. */
+        boolean joinable() {
+            return joinUrl.length() <= 2048 && joinUrl.regionMatches(true, 0, "https://", 0, 8);
         }
     }
 
@@ -471,7 +480,8 @@ public final class WidgetStore {
                                 o.optLong("end", 0L),
                                 o.optBoolean("all_day", false),
                                 o.optString("calendar_name", ""),
-                                o.optString("calendar_color", "")));
+                                o.optString("calendar_color", ""),
+                                o.optString("join_url", "")));
                     }
                 }
             }
@@ -756,6 +766,14 @@ public final class WidgetStore {
 
     static String calendarUri() {
         return "picacho://widget/calendar";
+    }
+
+    /**
+     * Joins an event's video meeting: Picacho looks its link up in the
+     * calendar by the event's UID and the occurrence's start.
+     */
+    static String joinUri(String uid, long start) {
+        return "picacho://widget/join?uid=" + Uri.encode(uid) + "&start=" + start;
     }
 
     static String packagesUri(String accountId) {

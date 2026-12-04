@@ -32,6 +32,18 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+  # Every language's files in step with English's, the complete ones
+  # translated throughout, and how far each community translation has come
+  # (in the run's summary). Weblate's pull requests are checked here first;
+  # Test's `cargo test` reads the messages themselves (src/i18n/tests.rs).
+  l10n:
+    name: Translations
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fluent key coverage
+        run: python3 scripts/l10n/coverage.py --check --markdown "$GITHUB_STEP_SUMMARY"
+
   windows:
     name: Windows (${{ matrix.arch }})
     runs-on: windows-2025

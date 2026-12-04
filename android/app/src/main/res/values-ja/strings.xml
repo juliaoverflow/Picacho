@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Text Android shows outside Picacho's own screens, in Japanese: a
+  translation of values/strings.xml, with the same names.
+-->
+<resources>
+    <string name="channel_mail">新着メール</string>
+    <string name="channel_mail_description">受信トレイの新しいメッセージと、メールプロバイダーからのお知らせ。</string>
+    <string name="channel_background">メールの確認</string>
+    <string name="channel_background_description">Picacho がバックグラウンドで新着メールを確認している間に表示されます。</string>
+    <string name="channel_sign_in">サインイン</string>
+    <string name="channel_sign_in_description">ブラウザーでアカウントにサインインしている間に表示されます。</string>
+
+    <string name="notification_checking">新着メールを確認中</string>
+    <string name="notification_checking_text">新着メールが届くと Picacho がお知らせします。</string>
+    <string name="notification_stop">停止</string>
+    <string name="notification_signing_in">サインイン中</string>
+    <string name="notification_signing_in_text">ブラウザーでサインインを完了してから、Picacho に戻ってください。</string>
+
+    <string name="verify_title">本人確認</string>
+
+    <string name="widget_inbox_label">受信トレイ</string>
+    <string name="widget_inbox_description">受信トレイの最近のメッセージ、未読数、すばやいメール作成</string>
+    <string name="widget_unread_label">未読メール</string>
+    <string name="widget_unread_description">未読数、最新のメッセージ、すばやいメール作成</string>
+    <string name="widget_calendar_label">カレンダー</string>
+    <string name="widget_calendar_description">今後のカレンダーの予定</string>
+    <string name="widget_packages_label">荷物</string>
+    <string name="widget_packages_description">最近追跡している荷物と配送状況</string>
+    <string name="widget_receipts_label">領収書</string>
+    <string name="widget_receipts_description">最近の領収書と返金</string>
+    <plurals name="widget_view_all">
+        <item quantity="other">%1$d 件をすべて表示</item>
+    </plurals>
+    <string name="widget_all_inboxes">すべての受信トレイ</string>
+    <string name="widget_all_accounts">すべてのアカウント</string>
+    <string name="widget_inbox_title">受信トレイ</string>
+    <string name="widget_unread_title">未読</string>
+    <string name="widget_compose">作成</string>
+    <string name="widget_refresh">更新</string>
+    <string name="widget_empty_inbox">受信トレイにメッセージはありません</string>
+    <string name="widget_empty_unread">すべて確認済み</string>
+    <string name="widget_empty_accounts">アカウントを追加するには Picacho を開いてください</string>
+    <string name="widget_empty_calendar">今後の予定はありません</string>
+    <string name="widget_join">参加</string>
+    <string name="widget_no_calendar">設定でカレンダーを接続してください</string>
+    <string name="widget_empty_packages">最近の荷物はありません</string>
+    <string name="widget_empty_receipts">最近の領収書はありません</string>
+    <string name="widget_refund_tag">返金</string>
+    <string name="widget_config_title">ウィジェットの設定</string>
+    <string name="widget_config_account">アカウント</string>
+    <string name="widget_config_unread_only">未読のメッセージのみ表示</string>
+    <string name="widget_config_done">保存</string>
+    <string name="widget_config_cancel">キャンセル</string>
+    <string name="widget_unknown_sender">（不明な差出人）</string>
+    <string name="widget_no_subject">（件名なし）</string>
+    <string name="widget_package">荷物</string>
+    <string name="widget_receipt">領収書</string>
+    <string name="widget_expected">到着予定 %1$s</string>
+    <string name="widget_order">注文 %1$s</string>
+    <string name="widget_today">今日</string>
+    <string name="widget_tomorrow">明日</string>
+    <string name="widget_all_day">終日</string>
+    <string name="widget_config_account_name">%1$s（%2$s）</string>
+</resources>

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The widgets' names and descriptions in the Widgets Board and in Windows'
+  settings, in Traditional Chinese: a translation of
+  Strings/en-US/Resources.resw, with the same names.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="PackageName" xml:space="preserve">
+    <value>Picacho 小工具</value>
+    <comment>The widgets' package, in Windows' settings</comment>
+  </data>
+  <data name="PackageDescription" xml:space="preserve">
+    <value>Picacho 的收件匣、未讀郵件、行事曆、包裹和收據小工具</value>
+  </data>
+  <data name="ProviderName" xml:space="preserve">
+    <value>Picacho</value>
+    <comment>Names the widgets' maker in the Widgets Board</comment>
+  </data>
+  <data name="InboxName" xml:space="preserve">
+    <value>Picacho 收件匣</value>
+    <comment>A widget's name, in the Widgets Board's list</comment>
+  </data>
+  <data name="InboxDescription" xml:space="preserve">
+    <value>最近的收件匣郵件、未讀數量和快速撰寫</value>
+  </data>
+  <data name="UnreadName" xml:space="preserve">
+    <value>Picacho 未讀郵件</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="UnreadDescription" xml:space="preserve">
+    <value>未讀數量、最新的未讀郵件和快速撰寫</value>
+  </data>
+  <data name="CalendarName" xml:space="preserve">
+    <value>Picacho 行事曆</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="CalendarDescription" xml:space="preserve">
+    <value>即將到來的行事曆活動</value>
+  </data>
+  <data name="PackagesName" xml:space="preserve">
+    <value>Picacho 包裹</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="PackagesDescription" xml:space="preserve">
+    <value>你最近追蹤的包裹和配送進度</value>
+  </data>
+  <data name="ReceiptsName" xml:space="preserve">
+    <value>Picacho 收據</value>
+    <comment>A widget's name</comment>
+  </data>
+  <data name="ReceiptsDescription" xml:space="preserve">
+    <value>你最近的收據和退款</value>
+  </data>
+</root>

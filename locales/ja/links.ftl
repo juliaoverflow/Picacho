@@ -1,0 +1,24 @@
+# Picacho の日本語訳（locales/en から翻訳。各メッセージのコメントは
+# そちらを参照してください）。
+
+links-not-secure-the-page-isnt-encrypted = 安全ではありません: ページが暗号化されていません（http）。
+
+links-it-goes-to-a-bare-ip = 名前の付いたサイトではなく、IP アドレスに直接移動します。
+
+links-its-address-uses-look-alike-letters = アドレスにほかの文字体系の紛らわしい文字が使われています。
+
+links-its-address-is-unusually-long-the = アドレスが異常に長くなっています。実際のサイトは末尾にあります。
+
+links-its-address-hides-the-real-site = アドレスの @ の後に実際のサイトが隠されています。
+
+links-that-message-isnt-in-your-mailbox = そのメッセージはメールボックスにありません。
+
+links-picacho-only-opens-web-and-email = Picacho が開けるのは Web とメールのリンクだけです。
+
+links-no-app-on-this-phone-can = このスマートフォンには、このリンクを開けるアプリがありません。
+
+links-links-to-open-without-asking = { $site } へのリンクを確認なしで開きます
+
+links-link-copied = リンクをコピーしました
+
+links-its-text-shows-but-it-goes-to = テキストには { $shown } と表示されていますが、実際のリンク先は { $site } です。

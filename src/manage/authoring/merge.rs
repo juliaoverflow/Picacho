@@ -218,6 +218,7 @@ pub fn personalize(
         uploaded: String::new(),
         send_at: None,
         send_error: String::new(),
+        outbox: None,
         ..draft.clone()
     })
 }

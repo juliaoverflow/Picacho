@@ -45,6 +45,7 @@ notify-archive = Archive
 notify-delete = Delete
 
 notify-reply = Reply
+notify-join-meeting = Join Meeting
 
 # Buttons on a notification of several new messages.
 notify-mark-all-as-read = Mark All as Read
@@ -69,3 +70,11 @@ notify-digest-ready-needs = { $needs ->
     [one] Your digest of { $count } conversations and messages is ready; 1 needs you.
    *[other] Your digest of { $count } conversations and messages is ready; { $needs } need you.
 }
+
+notify-outbox-message-sent = Message from the Outbox sent
+
+notify-an-outbox-message-wasnt-sent = A message in the Outbox couldn't be sent
+
+notify-its-in-the-outbox = It's waiting in the Outbox.
+
+notify-its-in-the-outbox-2 = { $subject }: { $error } It's waiting in the Outbox.

@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows widgets' text in Japanese: a translation of Strings.resx, with
+  the same names. Keep {0} and {1}, which Picacho fills in.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Inbox" xml:space="preserve">
+    <value>受信トレイ</value>
+  </data>
+  <data name="AllInboxes" xml:space="preserve">
+    <value>すべての受信トレイ</value>
+  </data>
+  <data name="AllAccounts" xml:space="preserve">
+    <value>すべてのアカウント</value>
+  </data>
+  <data name="UnknownSender" xml:space="preserve">
+    <value>（不明な差出人）</value>
+  </data>
+  <data name="NoSubject" xml:space="preserve">
+    <value>（件名なし）</value>
+  </data>
+  <data name="NoTitle" xml:space="preserve">
+    <value>（タイトルなし）</value>
+  </data>
+  <data name="OpenToAddAccount" xml:space="preserve">
+    <value>アカウントを追加するには Picacho を開いてください</value>
+  </data>
+  <data name="NoMessagesInInbox" xml:space="preserve">
+    <value>受信トレイにメッセージはありません</value>
+  </data>
+  <data name="AllCaughtUp" xml:space="preserve">
+    <value>すべて確認済み</value>
+  </data>
+  <data name="UnreadMessage" xml:space="preserve">
+    <value>未読メッセージ</value>
+  </data>
+  <data name="UnreadMessages" xml:space="preserve">
+    <value>未読メッセージ</value>
+  </data>
+  <data name="Compose" xml:space="preserve">
+    <value>作成</value>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>更新</value>
+  </data>
+  <data name="Calendar" xml:space="preserve">
+    <value>カレンダー</value>
+  </data>
+  <data name="OpenCalendar" xml:space="preserve">
+    <value>カレンダーを開く</value>
+  </data>
+  <data name="NoUpcomingEvents" xml:space="preserve">
+    <value>今後の予定はありません</value>
+  </data>
+  <data name="ConnectCalendar" xml:space="preserve">
+    <value>設定でカレンダーを接続してください</value>
+  </data>
+  <data name="Today" xml:space="preserve">
+    <value>今日</value>
+  </data>
+  <data name="Tomorrow" xml:space="preserve">
+    <value>明日</value>
+  </data>
+  <data name="AllDay" xml:space="preserve">
+    <value>終日</value>
+  </data>
+  <data name="Packages" xml:space="preserve">
+    <value>荷物</value>
+  </data>
+  <data name="Package" xml:space="preserve">
+    <value>荷物</value>
+  </data>
+  <data name="Expected" xml:space="preserve">
+    <value>到着予定 {0}</value>
+  </data>
+  <data name="NoRecentPackages" xml:space="preserve">
+    <value>最近の荷物はありません</value>
+  </data>
+  <data name="AllPackages" xml:space="preserve">
+    <value>すべての荷物</value>
+  </data>
+  <data name="Receipts" xml:space="preserve">
+    <value>領収書</value>
+  </data>
+  <data name="Receipt" xml:space="preserve">
+    <value>領収書</value>
+  </data>
+  <data name="Order" xml:space="preserve">
+    <value>注文 {0}</value>
+  </data>
+  <data name="NoRecentReceipts" xml:space="preserve">
+    <value>最近の領収書はありません</value>
+  </data>
+  <data name="AllReceipts" xml:space="preserve">
+    <value>すべての領収書</value>
+  </data>
+  <data name="ViewAll" xml:space="preserve">
+    <value>{0} 件をすべて表示</value>
+  </data>
+  <data name="NoUnreadMessages" xml:space="preserve">
+    <value>未読のメッセージはありません</value>
+  </data>
+  <data name="TitleUnread" xml:space="preserve">
+    <value>{0} · 未読</value>
+  </data>
+  <data name="UnreadMail" xml:space="preserve">
+    <value>未読メール</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>アカウント:</value>
+  </data>
+  <data name="AccountName" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
+  <data name="ShowUnreadOnly" xml:space="preserve">
+    <value>未読のメッセージのみ表示</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="Join" xml:space="preserve">
+    <value>参加</value>
+  </data>
+</root>

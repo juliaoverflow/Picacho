@@ -4441,7 +4441,7 @@ fn encrypted_settings_sync_between_two_computers() -> Result<()> {
         b.store.save_account(&a)?;
         Ok((b, a, path))
     };
-    let groups = [Group::Appearance, Group::Workspaces];
+    let groups = [Group::Appearance, Group::Workspaces, Group::Notebooks];
     let passphrase = "correct horse battery staple";
     let value_of = |entry: &str| {
         state
@@ -4462,10 +4462,20 @@ fn encrypted_settings_sync_between_two_computers() -> Result<()> {
     ws.get_mut(&work).unwrap().accounts = Some([a1.id.clone()].into());
     b1.store
         .set_preference("workspaces", &serde_json::to_string(&ws)?)?;
+    let plans = b1.add_user_note(&crate::manage::backend::journal::NoteDraft {
+        title: "Secret plans".into(),
+        body: "Surprise party".into(),
+        ..Default::default()
+    })?;
     b1.set_settings_sync_passphrase(passphrase)?;
     b1.sync_settings(true)?;
     b1.disconnect(&a1.id);
     assert_eq!(b1.settings_sync_status().problem, None);
+    let notebooks = value_of("/notebooks-sealed").expect("notebooks kept sealed");
+    assert!(notebooks.starts_with("PICACHO-SYNC1."), "{notebooks}");
+    for secret in ["Secret", "Surprise"] {
+        assert!(!notebooks.contains(secret), "{secret} readable");
+    }
     let sealed = value_of("/settings-sealed").expect("kept sealed");
     assert!(sealed.starts_with("PICACHO-SYNC1."), "{sealed}");
     for secret in ["dark", "qa@example.com", "Work"] {
@@ -4493,6 +4503,53 @@ fn encrypted_settings_sync_between_two_computers() -> Result<()> {
     b2.disconnect(&a2.id);
     assert_eq!(b2.settings_sync_status().problem, None);
     assert_eq!(b2.store.preference("theme").as_deref(), Some("dark"));
+    // The first computer's notes, in its "Notes" on this computer; one
+    // deleted here is deleted there.
+    let local = crate::manage::backend::journal::DEFAULT_LOCAL;
+    let taken_note = b2.user_note(local, plans.uid()).expect("note taken");
+    assert_eq!(taken_note.journal.description, "Surprise party");
+    b2.delete_user_note(local, plans.uid())?;
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    b1.sync_settings(true)?;
+    b1.disconnect(&a1.id);
+    assert!(b1.user_note(local, plans.uid()).is_none());
+    // A notebook deleted on the second while the first added a note to it:
+    // the first keeps it and writes it at once, so the second takes it
+    // back by its own name, in one look.
+    let trip = b1.create_notebook(crate::manage::backend::journal::LOCAL_SOURCE, "Trip")?;
+    b1.add_user_note(&crate::manage::backend::journal::NoteDraft {
+        title: "Day 1".into(),
+        notebook: trip.id.clone(),
+        ..Default::default()
+    })?;
+    b1.sync_settings(true)?;
+    b1.disconnect(&a1.id);
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    assert_eq!(b2.user_notes(Some(&trip.id)).len(), 1);
+    b2.delete_notebook(&trip.id)?;
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    b1.add_user_note(&crate::manage::backend::journal::NoteDraft {
+        title: "Day 2".into(),
+        notebook: trip.id.clone(),
+        ..Default::default()
+    })?;
+    b1.sync_settings(true)?;
+    b1.disconnect(&a1.id);
+    b2.sync_settings(true)?;
+    b2.disconnect(&a2.id);
+    assert_eq!(
+        b2.notebook(&trip.id).map(|nb| nb.name).as_deref(),
+        Some("Trip")
+    );
+    let titles: Vec<String> = b2
+        .user_notes(Some(&trip.id))
+        .iter()
+        .map(|n| n.title())
+        .collect();
+    assert_eq!(titles, ["Day 2"]);
     let taken = Workspaces::load(&b2.store);
     assert_eq!(
         taken.get(&work).unwrap().accounts,

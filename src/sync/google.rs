@@ -788,6 +788,8 @@ impl Session {
                     .flatten()
                     .filter_map(|b| Some((at(&b["start"])?, at(&b["end"])?)))
                     .collect(),
+                // Google's free/busy doesn't say anyone's working hours.
+                away: Vec::new(),
             })
             .collect())
     }

@@ -1,0 +1,476 @@
+# Picacho по-русски (перевод locales/en; там же комментарии к каждому
+# сообщению).
+
+settings-gb = { $size } ГБ
+
+settings-mb = { $size } МБ
+
+settings-checking-with-the-server = Проверка на сервере…
+
+settings-the-server-doesnt-limit-this-mailboxs = Ограничение хранилища не сообщается.
+
+settings-used = Использовано: { $used }
+
+settings-of-used = Использовано { $used } из { $limit } ({ $percent }%)
+
+settings-settings = Настройки
+
+settings-general = Основные
+
+settings-reading = Чтение
+
+settings-composing = Создание писем
+
+settings-forwarding = Пересылка
+
+settings-contacts = Контакты
+
+settings-calendar = Календарь
+
+settings-encryption = Шифрование
+
+settings-privacy = Конфиденциальность
+
+settings-network = Сеть
+
+settings-local-ai = Локальный ИИ
+
+settings-rules-layout = Правила и вид
+
+settings-keyboard-shortcuts = Сочетания клавиш
+
+settings-add-account = Добавить учётную запись
+
+settings-automatic = Автоматически
+
+settings-light = Светлая
+
+settings-dark = Тёмная
+
+settings-appearance = Оформление
+
+settings-theme = Тема
+
+settings-appearance-mode = Светлая или тёмная
+
+settings-accent-color = Акцентный цвет
+
+settings-accessibility = Анимация и контраст
+
+settings-theme-color-overridden = Тема задаёт собственный акцентный цвет, поэтому эти настройки не действуют.
+
+settings-reduce-motion = Уменьшить анимацию
+
+settings-contrast-in-emails = Контраст в письмах
+
+settings-mailboxes = Почтовые ящики
+
+settings-mailboxes-heading = ПОЧТОВЫЕ ЯЩИКИ
+
+settings-all-accounts = Все учётные записи
+
+settings-with-more-than-one-account-list = Показывать почту всех учётных записей вместе вверху боковой панели.
+
+settings-picacho-is-currently-your-default-email = Picacho открывает ссылки mailto: и файлы .eml.
+
+settings-manage-in-default-apps = Управлять в «Приложениях по умолчанию»…
+
+settings-open-default-apps = Открыть «Приложения по умолчанию»…
+
+settings-choose-default-email-reader = Выбрать почтовую программу по умолчанию…
+
+settings-reapply-as-default-email-app = Назначить почтовой программой по умолчанию снова
+
+settings-set-as-default-email-app = Назначить почтовой программой по умолчанию
+
+settings-default-email-app = Почтовая программа по умолчанию
+
+settings-about-picacho = О программе Picacho
+
+settings-mailbox-needs-attention = Почтовому ящику требуется внимание
+
+settings-something-didnt-work = Что-то пошло не так
+
+settings-dismiss = Скрыть
+
+settings-checking = Проверка…
+
+settings-try-again = Повторить
+
+settings-sign-in-again = Войти снова
+
+settings-match-app = Как в приложении
+
+settings-render-html = Отображать HTML
+
+settings-email-colors = Цвета писем
+
+settings-block-remote-content = Блокировать внешнее содержимое
+
+settings-prevent-images-stylesheets-and-fonts-from = Загрузка изображений может выдать, что вы открыли письмо.
+
+settings-proxy-blocks-local-network = Прокси блокирует локальную сеть
+
+settings-proxy-blocks-local-network-explained = Включайте, только если ваш прокси отклоняет запросы к вашей собственной сети. Пока выключено, изображения и другие запросы, которые выбирают отправители, не отправляются через прокси.
+
+settings-proxy-blocks-local-network-set-by-environment = Задано для этого компьютера переменной PICACHO_PROXY_BLOCKS_LOCAL_NETWORK.
+
+settings-proxy-blocks-local-network-tor = Tor сам отклоняет запросы к вашей собственной сети («Настройки → Сеть»).
+
+settings-remove-tracking-from-links = Удалять слежение из ссылок
+
+settings-take-campaign-and-click-identifiers-such = Удаляет параметры отслеживания и известные перенаправления.
+
+settings-warn-before-opening-links = Предупреждать перед открытием ссылок
+
+settings-trusted-sites = Доверенные сайты
+
+settings-links-to-sites-you-trust-open = Доверяйте сайту из предупреждения о ссылке.
+
+settings-remove = Удалить
+
+settings-below-the-message = Под сообщением
+
+settings-in-a-compose-window = В окне создания письма
+
+settings-floating-panel = Плавающая панель
+
+settings-full-size = На весь экран
+
+settings-new-window = Новое окно
+
+settings-formatted = С форматированием
+
+settings-plain-text = Простой текст
+
+settings-off = Выключено
+
+settings-replies = Ответы
+
+settings-new-messages-open = Новые сообщения открываются
+
+settings-message-format = Формат сообщения
+
+settings-reply-to-everyone-by-default = Отвечать всем по умолчанию
+
+settings-include-the-original-message = Включать исходное сообщение
+
+settings-write-replies = Писать ответы
+
+settings-write-replies-caption = Над цитируемым сообщением или под ним, как просят многие списки рассылки
+
+settings-above-the-quote = Над цитатой
+
+settings-below-the-quote = Под цитатой
+
+settings-paste-with-formatting = Вставлять с форматированием
+
+settings-check-spelling = Проверять орфографию
+
+settings-sending = Отправка
+
+settings-undo-send = Отмена отправки
+
+settings-attachment-reminder = Напоминание о вложении
+
+settings-missing-subject-warning = Предупреждение об отсутствии темы
+
+settings-external-recipients-warning = Предупреждать о получателях вне вашей организации
+
+settings-organization-domains = Домены организации
+
+settings-organization-domains-caption = Через запятую; их поддомены тоже учитываются. Если пусто — домен, с которого вы отправляете, кроме публичных сервисов вроде Gmail.
+
+settings-organization-domains-placeholder = example.com, example.org
+
+settings-confirm-large-replies = Подтверждать ответы многим людям
+
+settings-confirm-large-replies-caption = Спрашивает перед ответом (например, «Ответить всем») стольким людям или более.
+
+settings-signature = Подпись
+
+settings-markdown-bold-links-https-pictures-https = Markdown или HTML.
+
+settings-sign-replies-and-forwards = Подписывать ответы и пересылки
+
+settings-signature-in-replies = Подпись в ответах и пересылках
+
+settings-signature-in-replies-caption = Ответы, написанные под цитатой, всегда подписываются в конце
+
+settings-signature-separator = Разделитель подписи
+
+settings-signature-separator-caption = Начинает подпись строкой «-- », чтобы почтовые программы отличали её от сообщения
+
+settings-signed-in-with-pinal = Вход выполнен через Pinal
+
+settings-browser-sign-in = Вход через браузер
+
+settings-nickname = Псевдоним
+
+settings-sign-in-name = Имя для входа
+
+settings-reply-to = Адрес для ответа
+
+settings-this-isnt-a-valid-address-messages = Недопустимый адрес; сообщения нельзя отправлять, пока это не исправлено.
+
+settings-automatic-cc = Автоматическая копия
+
+settings-automatic-bcc = Автоматическая скрытая копия
+
+settings-added-to-each-message-written-from = Добавляется в каждое новое сообщение с этого адреса, откуда её можно убрать
+
+settings-these-arent-valid-addresses-automatic = Недопустимые адреса (до 20, через запятую); ни один не добавляется, пока это не исправлено.
+
+settings-ask-for-read-receipts = Запрашивать уведомления о прочтении
+
+settings-ask-for-delivery-receipts = Запрашивать уведомления о доставке
+
+settings-receipts-each-message = Что запрашивают новые сообщения: каждое сообщение может запросить иначе, из меню «Ещё» в редакторе.
+
+settings-report-delivery = Сообщать о доставке
+
+settings-report-failure = Сообщать о сбое
+
+settings-report-delays = Сообщать о задержках
+
+settings-return-the-full-message = Возвращать сообщение целиком
+
+settings-single-sign-on = Единый вход
+
+settings-signed-in-through-in-the-browser = Вход выполнен через { $issuer }.
+
+settings-sign-in-with-kerberos = Войти через Kerberos
+
+settings-allow-basic-sign-in = Разрешить обычный вход
+
+settings-basic-sign-in-sends-your-password = Отправляет сам пароль на сервер Exchange по HTTPS. Только для серверов, которые не предлагают ничего другого.
+
+settings-require-encryption-in-transit = Требовать шифрование при передаче
+
+settings-give-up-on-delivery-after = Отказаться от доставки через
+
+settings-days-as-usual = Дни, как обычно
+
+settings-4-hours = 4 часа
+
+settings-1-day = 1 день
+
+settings-if-its-late = Если опаздывает
+
+settings-return-it = Вернуть
+
+settings-deliver-and-tell-me = Доставить и сообщить мне
+
+settings-trace-its-delivery = Отслеживать доставку
+
+settings-let-the-server-send-scheduled-messages = Разрешить серверу отправлять запланированные сообщения
+
+settings-storage = Хранилище
+
+settings-filters-vacation = Фильтры и автоответ
+
+settings-change-picture = Изменить изображение
+
+settings-change-picture-2 = Изменить изображение
+
+settings-zero-access-encryption = Шифрование с нулевым доступом
+
+settings-your-mail-is-stored-encrypted-open = Откройте зашифрованное сообщение, чтобы разблокировать его.
+
+settings-forget-key = Забыть ключ
+
+settings-sync = Синхронизация
+
+settings-keep-mail-from = Хранить почту за
+
+settings-2-weeks = 2 недели
+
+settings-1-month = 1 месяц
+
+settings-3-months = 3 месяца
+
+settings-1-year = 1 год
+
+settings-all = Всё время
+
+settings-download-for-offline-reading = Загружать для чтения без подключения
+
+settings-when-opened = При открытии
+
+settings-download-attachments-for-offline = Загружать и вложения
+
+settings-download-attachments-for-offline-help = Иначе заранее загружается только текст, а вложения — когда вы открываете письмо.
+
+settings-remove-from-the-server = Удалять с сервера
+
+settings-never = Никогда
+
+settings-after-download = После загрузки
+
+settings-after-1-week = Через 1 неделю
+
+settings-after-1-month = Через 1 месяц
+
+settings-delete-on-the-server-too = Удалять и на сервере
+
+settings-check-for-new-mail = Проверять новую почту
+
+settings-1-min = 1 мин
+
+settings-5-min = 5 мин
+
+settings-15-min = 15 мин
+
+settings-30-min = 30 мин
+
+settings-1-hour = 1 час
+
+settings-manually = Вручную
+
+settings-check-proton-for-changes = Проверять изменения в Proton
+
+settings-15-sec = 15 с
+
+settings-30-sec = 30 с
+
+settings-notifications = Уведомления
+
+settings-announce-new-inbox-mail-only-works = Требуются автоматические проверки новой почты.
+
+settings-only-subscribed-folders = Только подписанные папки
+
+settings-account = Учётная запись
+
+settings-removing-this-account-deletes-its-mail = Удаляет её почту с этого устройства. Сервер её сохраняет.
+
+settings-remove-account = Удалить учётную запись
+
+settings-looking = Поиск…
+
+settings-look-for-shared-accounts = Найти общие учётные записи
+
+settings-nothing-else-is-shared-with-this = С этим входом больше ничем не поделились, либо всё уже добавлено.
+
+settings-adding = Добавление…
+
+settings-add = Добавить
+
+settings-shared-with-you = Предоставлено вам
+
+settings-this-copy-of-picacho-was-built = Недоступно в этой сборке.
+
+settings-turn-on-notifications-to-receive-protons = Сначала включите уведомления.
+
+settings-through = Через { $host }
+
+settings-through-s-server = Через сервер { $email }
+
+settings-edit = Изменить
+
+settings-remove-address = @Удалить адрес
+
+settings-other-addresses = Другие адреса
+
+settings-add-address = Добавить адрес
+
+settings-address = Адрес
+
+settings-name = Имя
+
+settings-reply-to-optional = Адрес для ответа (необязательно)
+
+settings-use-its-own-outgoing-server = Использовать собственный сервер исходящей почты
+
+settings-outgoing-server = Сервер исходящей почты
+
+settings-port = Порт
+
+settings-password-empty-keeps-the-saved-one = Пароль (если пусто, остаётся сохранённый)
+
+settings-password = Пароль
+
+settings-tls-from-the-start = TLS с самого начала
+
+settings-on-for-servers-that-encrypt-from = Обычно порт 465. Выключено для STARTTLS (587).
+
+settings-cancel = Отмена
+
+settings-save-address = Сохранить адрес
+
+settings-background = Фоновый режим
+
+settings-check-for-mail-in-the-background = Проверять почту в фоне
+
+settings-keep-running-in-the-background = Продолжать работу в фоне
+
+settings-show-tray-icon-while-open = Показывать значок в трее, пока открыто
+
+settings-start-in-the-background-at-sign-in = Запускать в фоне при входе в систему
+
+settings-picacho-starts-with-your-computer = Picacho запускается вместе с компьютером, без окна, и продолжает проверять почту.
+
+settings-autostart-reason = Запускать Picacho в фоне при входе в систему, чтобы продолжать проверять почту.
+
+settings-autostart-not-allowed = Запуск Picacho при входе в систему не был разрешён.
+
+settings-couldnt-change-starting-at-sign-in = Не удалось изменить запуск при входе в систему: { $error }
+
+settings-exit-full-size = @Выйти из полноэкранного режима
+
+settings-full-size-2 = @На весь экран
+
+settings-open-in-new-window = @Открыть в новом окне
+
+settings-close-dialog = @Закрыть диалог
+
+settings-choose-a-picture = Выбрать изображение
+
+settings-move-into-main-window = Вернуть в главное окно
+
+settings-push-notifications = Push-уведомления
+
+settings-links = Ссылки
+
+settings-delivery = Доставка
+
+settings-new-mail-scheduled-mail-and-snoozes = Продолжать проверять почту, отправлять запланированную почту и возвращать отложенные сообщения.
+
+settings-instant-notifications = Мгновенные уведомления
+
+settings-instant-notifications-caption = О новой почте сообщается сразу при её поступлении для учётных записей JMAP, Microsoft 365, Outlook и Gmail через ваш push-ретранслятор и push-службу Apple, которые узнают, когда пришла почта, но не её содержание.
+
+settings-instant-notifications-encrypted = Недоступно, пока локальная база данных зашифрована («Настройки → Конфиденциальность»).
+
+settings-instant-notifications-no-relay = Недоступно: push-ретранслятор не задан («Настройки → Разработчик → Конфигурация»).
+
+settings-instant-notifications-desktop-caption = О новой почте в учётных записях JMAP сообщается сразу при её поступлении через push-службу рабочего стола ({ $distributor }), которая держит одно соединение для всех приложений и узнаёт, когда пришла почта, но не её содержание. При включённом «Продолжать работу в фоне» push запускает Picacho в фоне.
+
+settings-instant-notifications-no-relay-fcm = Недоступно: проект Firebase push-ретранслятора не задан («Настройки → Разработчик → Конфигурация»).
+
+settings-instant-notifications-relay-fcm-caption = О новой почте в учётных записях JMAP, Microsoft 365, Outlook и Gmail сообщается сразу при её поступлении через ваш push-ретранслятор и Firebase Cloud Messaging по одному соединению для всех учётных записей. Они узнают, когда пришла почта, но не её содержание.
+
+settings-instant-notifications-relay-fcm-api-caption = О новой почте в учётных записях Microsoft 365, Outlook и Gmail сообщается сразу при её поступлении через ваш push-ретранслятор и Firebase Cloud Messaging по одному соединению для всех учётных записей. Они узнают, когда пришла почта, но не её содержание.
+
+settings-instant-notifications-desktop-relay-caption = О новой почте в учётных записях JMAP, Microsoft 365, Outlook и Gmail сообщается сразу при её поступлении через push-службу рабочего стола ({ $distributor }) и ваш push-ретранслятор, которые узнают, когда пришла почта, но не её содержание. При включённом «Продолжать работу в фоне» push запускает Picacho в фоне.
+
+settings-instant-notifications-no-distributor = Недоступно: на этом рабочем столе не запущен дистрибьютор UnifiedPush (в KDE Plasma он есть: «Системные настройки → Push-уведомления»).
+
+settings-instant-notifications-no-session-bus = Недоступно: Picacho не может подключиться к сеансовой шине рабочего стола.
+
+settings-switching-signs-in-again = Вместо IMAP и SMTP. При переключении выполняется повторный вход в браузере и почта учётной записи читается заново; черновики сохраняются.
+
+settings-inbox-control = Управление входящими
+
+settings-workspaces = Рабочие области
+
+settings-markdown-shortcuts = Сочетания Markdown
+
+settings-markdown-shortcuts-caption = Ввод "- ", "1. ", "> " или "## " начинает список, цитату или заголовок, а **полужирный**, *курсив*, `код` и ~~зачёркнутый~~ текст форматируются по мере ввода. Введите "/", чтобы увидеть больше.
+
+settings-send-pictures-at = Отправлять изображения в размере
+
+settings-send-pictures-at-caption = Фотографии крупнее этого уменьшаются при отправке, без сведений о месте съёмки. Каждое сообщение может выбрать иначе.
+
+settings-large-attachments = Большие вложения
+
+settings-backup-sync = Резервное копирование и синхронизация

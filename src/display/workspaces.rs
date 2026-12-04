@@ -1495,7 +1495,7 @@ impl MailApp {
             behavior = behavior.row(self.setting(
                 t!("workspaces-write-from"),
                 t!("workspaces-write-from-caption"),
-                self.segmented("workspace-from", options, cx),
+                self.dropdown("workspace-from", options, cx),
             ));
         }
         column = column.child(self.settings_group(t!("workspaces-behavior"), behavior));

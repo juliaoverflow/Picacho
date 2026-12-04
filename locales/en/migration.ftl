@@ -297,6 +297,12 @@ migration-sync-local-ai = Local AI Learning
 migration-sync-local-ai-caption = How you sorted mail into inbox categories, and the suggested replies you chose or turned away.
 migration-sync-junk = Junk Filter
 migration-sync-junk-caption = The junk filter’s settings, and the mail you marked as junk or not: each computer learns from its own copy.
+migration-sync-notebooks = Notebooks
+migration-sync-notebooks-caption = The notebooks on this computer and their notes, the newest first, as many as fit (2 MB compressed). Notebooks on CalDAV servers have their server.
+migration-sync-notebooks-left-out = { $count ->
+        [one] The notebooks on this computer and their notes. 1 older note doesn’t fit (2 MB compressed) and stays on this computer.
+       *[other] The notebooks on this computer and their notes. { $count } older notes don’t fit (2 MB compressed) and stay on this computer.
+    }
 
 migration-storage = Storage
 migration-maildir = Keep downloaded mail as Maildir files
@@ -318,3 +324,95 @@ migration-maildir-kept = { $count ->
 migration-maildir-in-database = Downloaded mail is kept in Picacho’s database.
 migration-show-folder = Show Folder
 migration-restore-or-import = Restore a backup or import from another app
+
+# Full archives (manage/profile_archive.rs) and scheduled backups
+# (manage/backup_schedule.rs), and their rows in Settings → Backup & Sync.
+manage-archive-folder-name = Picacho Archive
+manage-archive-calendar = Calendar
+manage-archive-untitled-note = Untitled Note
+manage-archive-readme = This archive was made by Picacho. Mail is in “Mail”, one folder per account, each mail folder an mbox file (its subfolders in a folder of the same name beside it), which Thunderbird, Apple Mail, mutt and Picacho can import. “Local Folders” holds the mail kept on that computer, in the same way. Calendars and tasks are iCalendar files (.ics), contacts are vCard files (.vcf), and notes are iCalendar journal files and Markdown files. “settings.picacho-backup” restores the settings and accounts in Settings → Backup & Sync. “manifest.json” says what is where.
+manage-archive-made = Archived { $messages ->
+        [one] 1 message
+       *[other] { $messages } messages
+    } in { $mailboxes ->
+        [one] 1 mailbox
+       *[other] { $mailboxes } mailboxes
+    }, { $events ->
+        [one] 1 event or task
+       *[other] { $events } events and tasks
+    }, { $contacts ->
+        [one] 1 contact
+       *[other] { $contacts } contacts
+    } and { $notes ->
+        [one] 1 note
+       *[other] { $notes } notes
+    }.
+manage-archive-left-out = { $count ->
+        [one] 1 message couldn’t be read and was left out.
+       *[other] { $count } messages couldn’t be read and were left out.
+    }
+manage-archive-not-listed = { $count ->
+        [one] The server couldn’t list 1 message, which isn’t in the archive.
+       *[other] The servers couldn’t list { $count } messages, which aren’t in the archive.
+    }
+manage-archive-offline = { $count ->
+        [one] 1 account’s server couldn’t be reached: the mail on this computer was archived.
+       *[other] { $count } accounts’ servers couldn’t be reached: the mail on this computer was archived.
+    }
+manage-archive-not-sealed-archive = This isn’t an encrypted Picacho archive.
+manage-archive-damaged = This archive is damaged, or isn’t complete.
+manage-archive-newer-version = This archive was made by a newer Picacho ({ $version }). Update Picacho to open it.
+manage-archive-needs-passphrase = Type the archive’s passphrase in Passphrase first.
+manage-archive-wrong-passphrase = That passphrase doesn’t open this archive.
+
+manage-backup-schedule-off = Off
+manage-backup-schedule-daily = Daily
+manage-backup-schedule-weekly = Weekly
+manage-backup-schedule-settings = Settings and Accounts
+manage-backup-schedule-everything = Everything
+manage-backup-schedule-needs-passphrase = Scheduled backups are encrypted: save a passphrase for them first.
+manage-backup-schedule-choose-folder = Choose a folder for the backups.
+manage-backup-schedule-folder-unwritable = The backups’ folder can’t be written to.
+manage-backup-schedule-no-cloud = No cloud storage is set up. Set one up in Settings → Composing → Large attachments.
+manage-backup-schedule-cloud-unsupported = This cloud storage can’t be used on this device.
+
+migration-archive = Full Archive
+migration-archive-caption = Everything in one ZIP file: all your accounts’ mail in every folder, kept in its tree, with the attachments, Local Folders, calendars and tasks, contacts, notes and settings. Mail not yet downloaded is downloaded for it, and let go again once written. With a passphrase the archive is encrypted, and opens here again into its ZIP file.
+migration-archive-export = Export Archive…
+migration-archive-open = Open Encrypted Archive…
+migration-archive-opened = The archive was opened into a ZIP file.
+migration-archiving = Archiving mailbox { $at } of { $total }…
+
+migration-schedule = Scheduled Backups
+migration-schedule-caption = Picacho backs up on its own, encrypted with the passphrase saved here, while it’s open or running in the background, and keeps the newest backups.
+migration-schedule-how-often = How Often
+migration-schedule-what = What
+migration-schedule-settings-caption = Settings, rules, signatures, contacts and calendars kept here, and accounts: small and quick.
+migration-schedule-everything-caption = A full archive: all mail, calendars, contacts, notes and settings. It can be large and take a while.
+migration-schedule-where = Where
+migration-schedule-folder = Folder
+migration-schedule-cloud = Cloud Storage
+migration-schedule-no-folder = No folder chosen yet.
+migration-schedule-device-folder = In Files › On My iPhone › Picacho › Backups.
+migration-schedule-choose-folder = Choose Folder…
+migration-schedule-cloud-caption = In the “Backups” folder of { $place }.
+migration-schedule-cloud-none = Set up a cloud storage in Settings → Composing → Large attachments first.
+migration-schedule-keep = Keep
+migration-schedule-keep-caption = How many backups are kept; older ones are deleted.
+migration-schedule-keep-all = All
+migration-schedule-credentials-caption = Your accounts’ passwords and sign-ins, and your keys, in each backup.
+migration-schedule-passphrase = Backup Passphrase
+migration-schedule-passphrase-kept = A passphrase is saved in this computer’s keychain. Restoring a backup needs it, so keep it somewhere safe too.
+migration-schedule-passphrase-needed = Scheduled backups are always encrypted. Save the passphrase they’re encrypted with; restoring one needs it.
+migration-schedule-save-passphrase = Save Passphrase
+migration-schedule-change-passphrase = Change Passphrase
+migration-schedule-forget-passphrase = Forget Passphrase
+migration-schedule-passphrase-saved = The passphrase is saved for scheduled backups.
+migration-schedule-now = Back Up Now
+migration-schedule-making = Backing up…
+migration-schedule-never = No backup made yet.
+migration-schedule-last = Last backup { $when }, to { $place }.
+migration-schedule-failed = The backup of { $when } couldn’t be made: { $error }
+migration-schedule-made = Backed up as { $name }, to { $place }.
+migration-schedule-already-running = A backup is being made already.
+migration-schedule-stopped = The backup was stopped.

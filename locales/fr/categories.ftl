@@ -1,0 +1,89 @@
+# Picacho in French: a community translation of locales/en/categories.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+categories-primary = Principal
+
+categories-transactions = Transactions
+
+categories-travel = Voyages
+
+categories-finance = Finances
+
+categories-updates = Mises à jour
+
+categories-newsletters = Lettres d'information
+
+categories-promotions = Promotions
+
+categories-social = Réseaux sociaux
+
+categories-forums = Forums
+
+categories-primary-about = Le courrier de personnes, et tout ce qui n'est pas trié ailleurs
+
+categories-transactions-about = Reçus, commandes et suivis de colis
+
+categories-updates-about = Notifications, alertes et rappels
+
+categories-travel-about = Vols, trains, hôtels et autres réservations
+
+categories-finance-about = Banques, cartes, factures, relevés et paiements
+
+categories-newsletters-about = Lettres d'information et synthèses à lire
+
+categories-all-mail = Tout le courrier
+
+categories-all-mail-about = Tout ce qui est dans la boîte de réception, chaque message étant étiqueté de sa catégorie
+
+categories-more-tabs = Autres catégories
+
+categories-earlier-tabs = Catégories précédentes
+
+categories-promotions-about = Offres, bons plans et publicités
+
+categories-social-about = Réseaux sociaux, sites de rencontres et de partage
+
+categories-forums-about = Listes de discussion et groupes en ligne
+
+categories-tabs = Catégories de la boîte de réception
+
+categories-unread =
+    { $count ->
+        [one] { $shown } non lu
+       *[other] { $shown } non lus
+    }
+
+categories-nothing-in = Rien dans { $category }
+
+categories-move-to-category = Déplacer vers une catégorie…
+
+categories-move-to = Déplacer vers { $category }
+
+categories-moved-sender = Le courrier de { $from } ira désormais dans { $category }
+
+categories-moved-senders =
+    { $count ->
+        [one] Le courrier de { $count } expéditeur ira désormais dans { $category }
+       *[other] Le courrier de { $count } expéditeurs ira désormais dans { $category }
+    }
+
+categories-show-categories = Afficher les catégories
+
+categories-section = Catégories de la boîte de réception
+
+categories-sort-the-inbox = Trier la boîte de réception en catégories
+
+categories-sort-the-inbox-caption = Des onglets au-dessus de la boîte de réception : Principal, Promotions, Réseaux sociaux et d'autres, puis Tout le courrier. Une catégorie sans onglet s'affiche dans celui auquel elle appartient.
+
+categories-all-mail-first = Ouvrir la boîte de réception sur Tout le courrier
+
+categories-all-mail-first-caption = Tout le courrier devient le premier onglet, avant Principal
+
+categories-senders = Expéditeurs triés
+
+categories-senders-none = Faites un clic droit sur un message et choisissez Déplacer vers une catégorie… pour toujours y trier son expéditeur.
+
+categories-sender-goes-to = { $from } → { $category }
+
+categories-forget-sender = Oublier

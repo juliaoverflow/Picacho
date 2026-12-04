@@ -143,6 +143,42 @@ impl ICloud {
             .clone()
     }
 
+    /// The folder `parts` inside iCloud Drive's.
+    fn folder_at(&self, parts: &[String]) -> PathBuf {
+        let mut f = self.root.clone();
+        for part in parts {
+            f.push(part);
+        }
+        f
+    }
+
+    /// Puts `local` in iCloud Drive's `folder` as `name` (a backup: no
+    /// link is made, nor waited for); iCloud uploads it in its own time.
+    pub fn put(&self, local: &Path, folder: &[String], name: &str) -> Result<()> {
+        let name = crate::manage::backend::opened::safe_file_name(name);
+        place(&self.folder_at(folder), &name, Upload::open(local)?).map(drop)
+    }
+
+    /// The names of the files directly in `folder`.
+    pub fn list(&self, folder: &[String]) -> Result<Vec<String>> {
+        let Ok(entries) = std::fs::read_dir(self.folder_at(folder)) else {
+            return Ok(Vec::new());
+        };
+        Ok(entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect())
+    }
+
+    /// Deletes the file `name` in `folder` (one already gone is no error).
+    pub fn delete(&self, folder: &[String], name: &str) -> Result<()> {
+        match std::fs::remove_file(self.folder_at(folder).join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
     /// Puts `local` in iCloud Drive as `name`, waits for iCloud to upload
     /// it, and returns the link iCloud makes.
     pub fn share(&self, local: &Path, name: &str) -> Result<String> {

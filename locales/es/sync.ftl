@@ -374,6 +374,8 @@ sync-ical-completed = Completado
 sync-ical-in-progress = En curso
 
 sync-ical-join = Unirse
+sync-ical-join-meeting = Unirse a la reunión
+sync-ical-join-service = Unirse a { $service }
 
 sync-ical-where = Dónde
 

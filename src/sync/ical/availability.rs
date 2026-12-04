@@ -283,6 +283,73 @@ pub fn working_hours(tzid: &str, days: &[&str], from: u32, until: u32, since: i6
     }
 }
 
+/// Working hours as a server gives them (Exchange's): on each of `days`,
+/// from `start` until `end` minutes after midnight, wall time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkWeek {
+    pub days: Vec<chrono::Weekday>,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The time over `from`..`to` outside `weeks`' working hours, in order:
+/// `at` gives a wall time's Unix seconds in the person's own zone (`None`
+/// where it doesn't exist there). Empty where no hours are given.
+pub fn away_from_work(
+    from: i64,
+    to: i64,
+    weeks: &[WorkWeek],
+    at: impl Fn(chrono::NaiveDateTime) -> Option<i64>,
+) -> Vec<(i64, i64)> {
+    use chrono::Datelike;
+    if to <= from || weeks.iter().all(|w| w.days.is_empty() || w.end <= w.start) {
+        return Vec::new();
+    }
+    let wall = |day: chrono::NaiveDate, minutes: u32| {
+        let t = day.and_time(chrono::NaiveTime::MIN) + chrono::Duration::minutes(minutes as i64);
+        // A wall time a clock change skips: an hour on.
+        at(t).or_else(|| at(t + chrono::Duration::hours(1)))
+    };
+    // Every day any zone's could fall in the range on (zones are within a
+    // day of UTC either way).
+    let utc_day = |t: i64| {
+        chrono::DateTime::from_timestamp(t, 0)
+            .unwrap_or_default()
+            .date_naive()
+    };
+    let mut working: Vec<(i64, i64)> = Vec::new();
+    let mut day = utc_day(from) - chrono::Duration::days(1);
+    while day <= utc_day(to) + chrono::Duration::days(1) {
+        for w in weeks.iter().filter(|w| w.days.contains(&day.weekday())) {
+            if let (Some(s), Some(e)) = (wall(day, w.start), wall(day, w.end.max(w.start)))
+                && e > s
+            {
+                working.push((s, e));
+            }
+        }
+        day += chrono::Duration::days(1);
+    }
+    outside(from, to, &working)
+}
+
+/// What of `from`..`to` none of `periods` covers, in order.
+pub fn outside(from: i64, to: i64, periods: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let mut sorted: Vec<(i64, i64)> = periods.iter().copied().filter(|(s, e)| e > s).collect();
+    sorted.sort_unstable();
+    let mut out = Vec::new();
+    let mut at = from;
+    for (s, e) in sorted {
+        if s > at && at < to {
+            out.push((at, s.min(to)));
+        }
+        at = at.max(e);
+    }
+    if at < to {
+        out.push((at, to));
+    }
+    out
+}
+
 /// When `list` makes someone busy over `from`..`to` (RFC 7953 §4): each
 /// component's time is busy of its BUSYTYPE outside its available
 /// periods, stronger priorities overriding weaker. Periods in order, each
@@ -350,6 +417,54 @@ fn paint(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn time_away_is_outside_each_days_working_hours() {
+        use chrono::{TimeZone, Weekday};
+        let zone = chrono_tz::Europe::Stockholm;
+        let at = |t: chrono::NaiveDateTime| {
+            zone.from_local_datetime(&t)
+                .earliest()
+                .map(|d| d.timestamp())
+        };
+        let local = |d: u32, h: u32| {
+            zone.with_ymd_and_hms(2026, 12, d, h, 0, 0)
+                .unwrap()
+                .timestamp()
+        };
+        let week = [WorkWeek {
+            days: vec![
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+            ],
+            start: 8 * 60,
+            end: 17 * 60,
+        }];
+        // Thursday 3 December, its local day: away until 8:00 and from 17:00.
+        let (from, to) = (local(3, 0), local(4, 0));
+        assert_eq!(
+            away_from_work(from, to, &week, at),
+            vec![(from, local(3, 8)), (local(3, 17), to)]
+        );
+        // Saturday: away all day.
+        let (from, to) = (local(5, 0), local(6, 0));
+        assert_eq!(away_from_work(from, to, &week, at), vec![(from, to)]);
+        // No hours given: nothing known.
+        assert!(away_from_work(from, to, &[], at).is_empty());
+    }
+
+    #[test]
+    fn outside_is_what_the_periods_leave() {
+        assert_eq!(
+            outside(0, 100, &[(10, 20), (15, 30), (90, 120)]),
+            vec![(0, 10), (30, 90)]
+        );
+        assert_eq!(outside(0, 100, &[]), vec![(0, 100)]);
+        assert!(outside(0, 100, &[(-5, 100)]).is_empty());
+    }
+
     use super::*;
 
     fn at(s: &str) -> i64 {

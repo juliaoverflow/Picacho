@@ -104,6 +104,8 @@ impl MailApp {
                 .into_any_element(),
             ])));
         }
+        // The Outbox, while messages sent offline wait there.
+        body = body.children(self.mobile_outbox_section(cx));
         // Favorite folders first, as atop the desktop's sidebar.
         body = body.children(self.mobile_favorites_section(cx));
         if self.shows_all_mail() {
@@ -543,6 +545,36 @@ impl MailApp {
                         .child(t!("organize-saved-searches")),
                 )
                 .child(self.group(rows))
+                .into_any_element(),
+        )
+    }
+
+    /// The row opening the Outbox, as the desktop's sidebar says what
+    /// waits there: messages sent offline, and those the server refused.
+    fn mobile_outbox_section(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.outbox_items.is_empty() {
+            return None;
+        }
+        let c = self.colors();
+        let failed = self
+            .outbox_items
+            .iter()
+            .filter(|d| !d.send_error.is_empty())
+            .count();
+        let cell = self.cell(
+            "mobile-outbox",
+            icon_el("send", 22., if failed > 0 { c.danger } else { c.accent }).into_any_element(),
+            t!("outbox-title").to_owned(),
+            self.badge(self.outbox_items.len()),
+            true,
+            false,
+            act(Action::Outbox(outbox::OutboxAction::Show)),
+            cx,
+        );
+        Some(
+            div()
+                .pt_4()
+                .child(self.group(vec![cell.into_any_element()]))
                 .into_any_element(),
         )
     }

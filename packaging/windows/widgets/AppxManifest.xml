@@ -48,6 +48,15 @@
   <Resources>
     <Resource Language="en-us" />
     <Resource Language="es-es" />
+    <Resource Language="fr-fr" />
+    <Resource Language="de-de" />
+    <Resource Language="ja-jp" />
+    <Resource Language="zh-tw" />
+    <Resource Language="zh-cn" />
+    <Resource Language="ar-sa" />
+    <Resource Language="he-il" />
+    <Resource Language="ru-ru" />
+    <Resource Language="pt-br" />
   </Resources>
 
   <Capabilities>

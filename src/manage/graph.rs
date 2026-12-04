@@ -503,17 +503,16 @@ impl Backend {
         &self,
         a: &Account,
         max: usize,
-        since: i64,
+        plan: &crate::manage::offline_policy::Plan,
     ) -> Result<usize> {
-        let prefetch = prefetch_for(a);
         let pending = self
             .store
-            .missing(&a.id, MAX_MESSAGE, max.min(20), since, prefetch)?;
+            .missing_planned(&a.id, MAX_MESSAGE, max.min(20), plan)?;
         // Mail listed with attachments: its text alone now, in batches; the
         // attachments when it is opened (`Prefetch::Text`).
         let (texts, pending): (Vec<Mail>, Vec<Mail>) = pending
             .into_iter()
-            .partition(|m| prefetch == Prefetch::Text && m.has_attachments);
+            .partition(|m| plan.prefetch_of(m) == Prefetch::Text && m.has_attachments);
         let (mut stored, whole) = self.keep_api_texts(a, texts)?;
         for m in pending.into_iter().chain(whole) {
             if stored > 0 && self.someone_waiting(&a.id) {

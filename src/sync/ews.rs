@@ -1796,6 +1796,10 @@ impl Session {
                     .filter(|e| text(*e, "BusyType") != "Free")
                     .map(|e| (at(text(e, "StartTime")), at(text(e, "EndTime"))))
                     .collect(),
+                away: r
+                    .descendants()
+                    .find(|n| named(*n, "WorkingHours"))
+                    .map_or_else(Vec::new, |w| working_hours_away(w, from, to)),
             })
             .collect())
     }
@@ -2257,6 +2261,113 @@ fn item_parts(item: Node) -> Parts {
         // the message.
     }
     parts
+}
+
+/// One of a SerializableTimeZone's yearly changes (StandardTime or
+/// DaylightTime): from the `order`th (5: the last) `weekday` of `month` at
+/// `time` (minutes, wall time), UTC is wall time plus `bias` more minutes.
+struct ZoneChange {
+    bias: i64,
+    month: u32,
+    order: u32,
+    weekday: chrono::Weekday,
+    time: u32,
+}
+
+impl ZoneChange {
+    fn read(n: Option<Node>) -> Option<Self> {
+        let n = n?;
+        let month: u32 = text(n, "Month")
+            .trim()
+            .parse()
+            .ok()
+            .filter(|m| (1..=12).contains(m))?;
+        let time = text(n, "Time");
+        let mut hm = time
+            .trim()
+            .split(':')
+            .map(|p| p.parse::<u32>().unwrap_or(0));
+        Some(Self {
+            bias: text(n, "Bias").trim().parse().unwrap_or(0),
+            month,
+            order: text(n, "DayOrder").trim().parse().unwrap_or(1).clamp(1, 5),
+            weekday: text(n, "DayOfWeek")
+                .trim()
+                .parse()
+                .unwrap_or(chrono::Weekday::Sun),
+            time: hm.next().unwrap_or(0) * 60 + hm.next().unwrap_or(0),
+        })
+    }
+    /// When it happens in `year`, wall time.
+    fn in_year(&self, year: i32) -> Option<chrono::NaiveDateTime> {
+        let day = chrono::NaiveDate::from_weekday_of_month_opt(
+            year,
+            self.month,
+            self.weekday,
+            self.order as u8,
+        )
+        .or_else(|| {
+            chrono::NaiveDate::from_weekday_of_month_opt(year, self.month, self.weekday, 4)
+        })?;
+        Some(day.and_time(chrono::NaiveTime::MIN) + chrono::Duration::minutes(self.time as i64))
+    }
+}
+
+/// A wall time in Exchange's SerializableTimeZone (`zone`) as Unix seconds.
+fn exchange_wall_time(zone: Node, t: chrono::NaiveDateTime) -> Option<i64> {
+    use chrono::Datelike;
+    let bias: i64 = text(zone, "Bias").trim().parse().unwrap_or(0);
+    let standard = ZoneChange::read(child(zone, "StandardTime"));
+    let daylight = ZoneChange::read(child(zone, "DaylightTime"));
+    let extra = match (&standard, &daylight) {
+        (Some(s), Some(d)) => {
+            let (ds, ss) = (d.in_year(t.year())?, s.in_year(t.year())?);
+            // Northern zones' summer is inside a year; southern ones' spans its turn.
+            let summer = if ds < ss {
+                t >= ds && t < ss
+            } else {
+                t >= ds || t < ss
+            };
+            if summer { d.bias } else { s.bias }
+        }
+        (Some(s), None) => s.bias,
+        _ => 0,
+    };
+    Some(
+        (t + chrono::Duration::minutes(bias + extra))
+            .and_utc()
+            .timestamp(),
+    )
+}
+
+/// The time over `from`..`to` outside a FreeBusyView's WorkingHours: its
+/// WorkingPeriods (days, and minutes after midnight) in its own TimeZone.
+fn working_hours_away(hours: Node, from: i64, to: i64) -> Vec<(i64, i64)> {
+    use chrono::Weekday::*;
+    let Some(zone) = child(hours, "TimeZone") else {
+        return Vec::new();
+    };
+    let weeks: Vec<crate::sync::ical::WorkWeek> = hours
+        .descendants()
+        .filter(|n| named(*n, "WorkingPeriod"))
+        .filter_map(|p| {
+            let days = text(p, "DayOfWeek")
+                .split_whitespace()
+                .flat_map(|d| match d {
+                    "Day" => vec![Mon, Tue, Wed, Thu, Fri, Sat, Sun],
+                    "Weekday" => vec![Mon, Tue, Wed, Thu, Fri],
+                    "WeekendDay" => vec![Sat, Sun],
+                    d => d.parse().into_iter().collect(),
+                })
+                .collect();
+            Some(crate::sync::ical::WorkWeek {
+                days,
+                start: text(p, "StartTimeInMinutes").trim().parse().ok()?,
+                end: text(p, "EndTimeInMinutes").trim().parse().ok()?,
+            })
+        })
+        .collect();
+    crate::sync::ical::away_from_work(from, to, &weeks, |t| exchange_wall_time(zone, t))
 }
 
 fn text_of_any(n: Node, names: &[&str]) -> String {

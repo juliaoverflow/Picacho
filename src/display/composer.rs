@@ -1679,10 +1679,12 @@ impl Composer {
         self.later_subscription = None;
     }
 
-    /// Sends the draft when it was going to, no more: it stays a draft.
+    /// Sends the draft when it was going to, no more: it stays a draft
+    /// (one in the Outbox goes back to Drafts).
     fn unschedule(&mut self, cx: &mut Context<Self>) {
         self.draft.send_at = None;
         self.draft.send_error.clear();
+        self.draft.outbox = None;
         self.changed(cx);
     }
 
@@ -1692,14 +1694,16 @@ impl Composer {
         let c = self.colors;
         let when = crate::manage::composing::describe_later(at, chrono::Local::now());
         let failed = !self.draft.send_error.is_empty();
-        let text = if failed {
-            t!(
+        let outbox = self.draft.outbox.is_some();
+        let text = match (outbox, failed) {
+            (true, true) => t!("outbox-banner-failed", send_error = self.draft.send_error),
+            (true, false) => t!("outbox-banner-waiting").to_owned(),
+            (false, true) => t!(
                 "composer-not-sent",
                 when = when,
                 send_error = self.draft.send_error
-            )
-        } else {
-            t!("composer-scheduled-to-send-it-waits-in", when = when)
+            ),
+            (false, false) => t!("composer-scheduled-to-send-it-waits-in", when = when),
         };
         Some(
             div()
@@ -1714,7 +1718,13 @@ impl Composer {
                 .bg(rgb(c.soft))
                 .text_size(px(12.))
                 .child(icon_el(
-                    if failed { "warning" } else { "clock" },
+                    if failed {
+                        "warning"
+                    } else if outbox {
+                        "send"
+                    } else {
+                        "clock"
+                    },
                     14.,
                     if failed { c.danger } else { c.accent },
                 ))
@@ -1731,7 +1741,11 @@ impl Composer {
                         .text_color(rgb(c.accent))
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(c.border)))
-                        .child(t!("composer-dont-send-later"))
+                        .child(if outbox {
+                            t!("outbox-move-to-drafts")
+                        } else {
+                            t!("composer-dont-send-later")
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.unschedule(cx))),
                 ),
         )

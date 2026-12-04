@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Text Android shows outside Picacho's own screens, in Arabic: a
+  translation of values/strings.xml, with the same names.
+-->
+<resources>
+    <string name="channel_mail">بريد جديد</string>
+    <string name="channel_mail_description">رسائل جديدة في صناديق الوارد لديك، وإشعارات من مزوّد بريدك.</string>
+    <string name="channel_background">التحقق من البريد</string>
+    <string name="channel_background_description">يظهر أثناء تحقق Picacho من البريد الجديد في الخلفية.</string>
+    <string name="channel_sign_in">تسجيل الدخول</string>
+    <string name="channel_sign_in_description">يظهر أثناء تسجيل دخولك إلى حساب في المتصفح.</string>
+
+    <string name="notification_checking">جارٍ التحقق من البريد الجديد</string>
+    <string name="notification_checking_text">سيُعلمك Picacho عند وصول بريد جديد.</string>
+    <string name="notification_stop">إيقاف</string>
+    <string name="notification_signing_in">جارٍ تسجيل الدخول</string>
+    <string name="notification_signing_in_text">أكمل تسجيل الدخول في المتصفح، ثم عُد إلى Picacho.</string>
+
+    <string name="verify_title">تأكيد أنك أنت</string>
+
+    <string name="widget_inbox_label">الوارد</string>
+    <string name="widget_inbox_description">أحدث رسائل الوارد وعدد غير المقروءة وإنشاء سريع لرسالة</string>
+    <string name="widget_unread_label">البريد غير المقروء</string>
+    <string name="widget_unread_description">عدد غير المقروءة وأحدث رسالة وإنشاء سريع لرسالة</string>
+    <string name="widget_calendar_label">التقويم</string>
+    <string name="widget_calendar_description">أحداث التقويم القادمة</string>
+    <string name="widget_packages_label">الطرود</string>
+    <string name="widget_packages_description">طرودك المتتبَّعة حديثًا وتقدم توصيلها</string>
+    <string name="widget_receipts_label">الإيصالات</string>
+    <string name="widget_receipts_description">إيصالاتك الأخيرة ومبالغ استردادك</string>
+    <plurals name="widget_view_all">
+        <item quantity="zero">عرض الكل (%1$d)</item>
+        <item quantity="one">عرض الكل (%1$d)</item>
+        <item quantity="two">عرض الكل (%1$d)</item>
+        <item quantity="few">عرض الكل (%1$d)</item>
+        <item quantity="many">عرض الكل (%1$d)</item>
+        <item quantity="other">عرض الكل (%1$d)</item>
+    </plurals>
+    <string name="widget_all_inboxes">كل صناديق الوارد</string>
+    <string name="widget_all_accounts">كل الحسابات</string>
+    <string name="widget_inbox_title">الوارد</string>
+    <string name="widget_unread_title">غير مقروءة</string>
+    <string name="widget_compose">إنشاء</string>
+    <string name="widget_refresh">تحديث</string>
+    <string name="widget_empty_inbox">لا رسائل في الوارد</string>
+    <string name="widget_empty_unread">لا جديد</string>
+    <string name="widget_empty_accounts">افتح Picacho لإضافة حساب</string>
+    <string name="widget_empty_calendar">لا أحداث قادمة</string>
+    <string name="widget_join">انضمام</string>
+    <string name="widget_no_calendar">اربط تقويمًا من الإعدادات</string>
+    <string name="widget_empty_packages">لا طرود حديثة</string>
+    <string name="widget_empty_receipts">لا إيصالات حديثة</string>
+    <string name="widget_refund_tag">استرداد</string>
+    <string name="widget_config_title">إعدادات الأداة</string>
+    <string name="widget_config_account">الحساب</string>
+    <string name="widget_config_unread_only">إظهار الرسائل غير المقروءة فقط</string>
+    <string name="widget_config_done">حفظ</string>
+    <string name="widget_config_cancel">إلغاء</string>
+    <string name="widget_unknown_sender">(مرسل غير معروف)</string>
+    <string name="widget_no_subject">(بلا موضوع)</string>
+    <string name="widget_package">طرد</string>
+    <string name="widget_receipt">إيصال</string>
+    <string name="widget_expected">المتوقع %1$s</string>
+    <string name="widget_order">الطلب %1$s</string>
+    <string name="widget_today">اليوم</string>
+    <string name="widget_tomorrow">غدًا</string>
+    <string name="widget_all_day">طوال اليوم</string>
+    <string name="widget_config_account_name">%1$s (%2$s)</string>
+</resources>

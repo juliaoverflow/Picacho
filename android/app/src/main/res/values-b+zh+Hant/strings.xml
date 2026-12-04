@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Text Android shows outside Picacho's own screens, in Traditional Chinese: a
+  translation of values/strings.xml, with the same names.
+-->
+<resources>
+    <string name="channel_mail">新郵件</string>
+    <string name="channel_mail_description">你收件匣中的新郵件，以及來自郵件服務供應商的通知。</string>
+    <string name="channel_background">檢查郵件</string>
+    <string name="channel_background_description">Picacho 在背景檢查新郵件時顯示。</string>
+    <string name="channel_sign_in">登入中</string>
+    <string name="channel_sign_in_description">你在瀏覽器中登入帳號時顯示。</string>
+    <string name="notification_checking">正在檢查新郵件</string>
+    <string name="notification_checking_text">有新郵件時，Picacho 會通知你。</string>
+    <string name="notification_stop">停止</string>
+    <string name="notification_signing_in">登入中</string>
+    <string name="notification_signing_in_text">請在瀏覽器中完成登入，然後回到 Picacho。</string>
+    <string name="verify_title">確認是你本人</string>
+    <string name="widget_inbox_label">收件匣</string>
+    <string name="widget_inbox_description">最近的收件匣郵件、未讀數量和快速撰寫</string>
+    <string name="widget_unread_label">未讀郵件</string>
+    <string name="widget_unread_description">未讀數量、最新郵件和快速撰寫</string>
+    <string name="widget_calendar_label">行事曆</string>
+    <string name="widget_calendar_description">即將到來的行事曆活動</string>
+    <string name="widget_packages_label">包裹</string>
+    <string name="widget_packages_description">你最近追蹤的包裹和配送進度</string>
+    <string name="widget_receipts_label">收據</string>
+    <string name="widget_receipts_description">你最近的收據和退款</string>
+    <string name="widget_all_inboxes">所有收件匣</string>
+    <string name="widget_all_accounts">所有帳號</string>
+    <string name="widget_inbox_title">收件匣</string>
+    <string name="widget_unread_title">未讀</string>
+    <string name="widget_compose">撰寫</string>
+    <string name="widget_refresh">重新整理</string>
+    <string name="widget_empty_inbox">收件匣中沒有郵件</string>
+    <string name="widget_empty_unread">已全部處理完</string>
+    <string name="widget_empty_accounts">開啟 Picacho 以新增帳號</string>
+    <string name="widget_empty_calendar">沒有即將到來的活動</string>
+    <string name="widget_join">加入</string>
+    <string name="widget_no_calendar">請在「設定」中連接行事曆</string>
+    <string name="widget_empty_packages">最近沒有包裹</string>
+    <string name="widget_empty_receipts">最近沒有收據</string>
+    <string name="widget_refund_tag">退款</string>
+    <string name="widget_config_title">小工具設定</string>
+    <string name="widget_config_account">帳號</string>
+    <string name="widget_config_unread_only">只顯示未讀郵件</string>
+    <string name="widget_config_done">儲存</string>
+    <string name="widget_config_cancel">取消</string>
+    <string name="widget_unknown_sender">（未知寄件人）</string>
+    <string name="widget_no_subject">（無主旨）</string>
+    <string name="widget_package">包裹</string>
+    <string name="widget_receipt">收據</string>
+    <string name="widget_expected">預計 %1$s</string>
+    <string name="widget_order">訂單 %1$s</string>
+    <string name="widget_today">今天</string>
+    <string name="widget_tomorrow">明天</string>
+    <string name="widget_all_day">全天</string>
+    <string name="widget_config_account_name">%1$s（%2$s）</string>
+    <plurals name="widget_view_all">
+        <item quantity="other">檢視全部 %1$d</item>
+    </plurals>
+</resources>

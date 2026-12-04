@@ -7,6 +7,28 @@ use crate::manage::backend::importers::{App as OtherApp, FoundAccount, FoundProf
 use crate::manage::profiles::Registry;
 use std::prelude::v1::test;
 
+/// Scrolls Settings to `selector` and clicks it, returning where it was.
+fn click_in_settings(
+    view: &Entity<MailApp>,
+    selector: &'static str,
+    cx: &mut VisualTestContext,
+) -> Bounds<Pixels> {
+    frame(cx);
+    let b = cx.debug_bounds(selector).expect(selector);
+    view.update(cx, |this, _| {
+        let page = this.settings_scroll.bounds();
+        let offset = this.settings_scroll.offset();
+        let by = b.top() - page.top() - px(40.);
+        this.settings_scroll
+            .set_offset(point(offset.x, offset.y - by));
+    });
+    frame(cx);
+    let b = cx.debug_bounds(selector).expect(selector);
+    cx.simulate_click(b.center(), Modifiers::none());
+    frame(cx);
+    b
+}
+
 fn open_page(view: &Entity<MailApp>, cx: &mut VisualTestContext) {
     cx.simulate_resize(size(px(1440.), px(1200.)));
     act(view, Action::Settings, cx);
@@ -24,13 +46,66 @@ fn the_page_shows_backup_import_sync_and_storage(cx: &mut TestAppContext) {
         "migration-import-backup",
         "migration-scan",
         "migration-scan-path",
-        "migration-sync-account-0",
+        "migration-sync-account",
         "migration-maildir",
     ] {
         assert!(cx.debug_bounds(s).is_some(), "{s}");
     }
     // Tests keep away from this computer's own profiles.
     assert!(cx.debug_bounds("migration-new-profile").is_none());
+}
+
+/// Full archives and scheduled backups have their rows; the schedule is
+/// saved as chosen, and stays out of backups.
+#[gpui::test]
+fn archives_and_scheduled_backups_are_offered(cx: &mut TestAppContext) {
+    use crate::manage::backend::backup::schedule::{Destination, Frequency, Schedule, What};
+    let (view, cx, store) = two_accounts(cx);
+    open_page(&view, cx);
+    for s in [
+        "migration-export-archive",
+        "migration-open-archive",
+        "migration-schedule-frequency-0",
+        "migration-schedule-contents-1",
+        "migration-schedule-destination-0",
+        "migration-schedule-keep-0",
+        "migration-schedule-passphrase",
+        "migration-schedule-status",
+        "migration-back-up-now",
+    ] {
+        assert!(cx.debug_bounds(s).is_some(), "{s}");
+    }
+    act(
+        &view,
+        Action::Migration(M::ScheduleFrequency(Frequency::Weekly)),
+        cx,
+    );
+    act(
+        &view,
+        Action::Migration(M::ScheduleContents(What::Everything)),
+        cx,
+    );
+    act(
+        &view,
+        Action::Migration(M::ScheduleDestination(Destination::Cloud)),
+        cx,
+    );
+    act(&view, Action::Migration(M::ScheduleKeep(14)), cx);
+    let saved = Schedule::load(&store);
+    assert_eq!(saved.frequency, Frequency::Weekly);
+    assert_eq!(saved.contents, What::Everything);
+    assert_eq!(saved.destination, Destination::Cloud);
+    assert_eq!(saved.keep, 14);
+    assert!(
+        !saved.themes.is_empty(),
+        "where the themes are, for the background"
+    );
+    // Without cloud storage set up, it says where to set it up.
+    frame(cx);
+    assert!(
+        cx.debug_bounds("migration-schedule-choose-folder")
+            .is_none()
+    );
 }
 
 #[gpui::test]
@@ -131,8 +206,19 @@ fn found_mail_imports_into_local_folders(cx: &mut TestAppContext) {
     };
     view.update(cx, |this, _| this.migration_found_for_test(vec![found]));
     open_page(&view, cx);
-    // The two accounts, then Local Folders; none chosen yet.
-    assert!(cx.debug_bounds("migration-target-0-2").is_some());
+    // A dropdown of the two accounts, then Local Folders; none chosen yet.
+    assert!(cx.debug_bounds("migration-target-0").is_some());
+    click_in_settings(&view, "migration-target-0", cx);
+    view.read_with(cx, |this, _| {
+        let menu = this.menu.as_ref().expect("its menu");
+        assert_eq!(menu.entries.len(), 3);
+        assert!(
+            menu.entries
+                .iter()
+                .all(|e| matches!(e, Entry::Item { checked: false, .. }))
+        );
+    });
+    view.update(cx, |this, _| this.menu = None);
     act(&view, Action::Migration(M::ImportMail(0)), cx);
     view.read_with(cx, |this, _| {
         let (ok, text) = this.migration_status_for_test().expect("said");
@@ -206,8 +292,9 @@ fn profiles_are_made_and_removed_from_settings(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A long address is cut to fit Sync Settings Through's choices, whatever
-/// the window's width, rather than spilling out of the page.
+/// Sync Settings Through is a dropdown of the accounts: a long address is
+/// cut to fit its button, and its menu stays in the window, whatever the
+/// window's width.
 #[gpui::test]
 fn long_addresses_stay_inside_sync_settings_through(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
@@ -225,29 +312,38 @@ fn long_addresses_stay_inside_sync_settings_through(cx: &mut TestAppContext) {
         act(&view, Action::SettingsPage(Page::Backup), cx);
         frame(cx);
         let page = cx.debug_bounds("settings-page").expect("the page");
-        let track = cx
-            .debug_bounds("migration-sync-account-track")
-            .or_else(|| cx.debug_bounds("migration-sync-account-0"))
-            .expect("the choices");
+        let b = cx
+            .debug_bounds("migration-sync-account")
+            .expect("the dropdown");
         assert!(
-            track.right() <= page.right(),
-            "{width}: {track:?} in {page:?}"
+            b.left() >= page.left() && b.right() <= page.right(),
+            "{width}: {b:?} in {page:?}"
         );
-        for i in 0..3 {
-            let s: &'static str = Box::leak(format!("migration-sync-account-{i}").into_boxed_str());
-            let b = cx.debug_bounds(s).unwrap_or_else(|| panic!("{s}"));
-            assert!(
-                b.left() >= page.left() && b.right() <= page.right(),
-                "{width}: {s} {b:?} in {page:?}"
-            );
-            // Its text is cut to the choice, not laid out past it.
-            let l: &'static str = Box::leak(format!("{s}-label").into_boxed_str());
-            let label = cx.debug_bounds(l).unwrap_or_else(|| panic!("{l}"));
-            assert!(
-                label.left() >= b.left() && label.right() <= b.right(),
-                "{width}: {l} {label:?} in {b:?}"
-            );
-        }
+        let label = cx
+            .debug_bounds("migration-sync-account-label")
+            .expect("its label");
+        assert!(
+            label.left() >= b.left() && label.right() <= b.right(),
+            "{width}: {label:?} in {b:?}"
+        );
+        // Off, then each account.
+        let b = click_in_settings(&view, "migration-sync-account", cx);
+        view.read_with(cx, |this, _| {
+            let menu = this.menu.as_ref().expect("its menu");
+            assert_eq!(menu.entries.len(), 3, "{width}");
+        });
+        let panel = cx.debug_bounds("menu-panel").expect("the menu");
+        assert!(
+            panel.left() >= px(0.) && panel.right() <= px(width),
+            "{width}: {panel:?}"
+        );
+        // Under the button, from its leading edge, not where it was
+        // clicked.
+        assert!(
+            panel.top() > b.center().y && panel.left() < b.center().x,
+            "{width}: {panel:?} under {b:?}"
+        );
+        view.update(cx, |this, _| this.menu = None);
     }
 }
 
@@ -395,8 +491,8 @@ fn found_calendars_filters_and_keys_are_offered(cx: &mut TestAppContext) {
     open_page(&view, cx);
     for s in [
         "migration-import-calendars-0",
-        "migration-calendar-target-0-0",
-        "migration-task-target-0-0",
+        "migration-calendar-target-0",
+        "migration-task-target-0",
         "migration-import-rules-0",
         "migration-import-keys-0",
         "migration-key-password",

@@ -897,7 +897,7 @@ impl MailApp {
             // accounts).
             let sources = match &naming {
                 ListNaming::New(chosen) if list_sources.len() > 1 => Some(
-                    self.segmented(
+                    self.dropdown(
                         "tasks-list-source",
                         list_sources
                             .iter()
@@ -2033,7 +2033,7 @@ impl MailApp {
             } else {
                 self.tasks.target.clone()
             };
-            self.segmented(
+            self.dropdown(
                 "task-list",
                 lists
                     .iter()

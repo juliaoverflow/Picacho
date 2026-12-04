@@ -30,6 +30,14 @@ struct World {
     throttle: bool,
     /// Offer QRESYNC (RFC 7162), and resynchronize on SELECT.
     qresync: bool,
+    /// Messages whose BODYSTRUCTURE is malformed, as Outlook's can be (an
+    /// empty parameter list).
+    unreadable_structure: Vec<u32>,
+    /// Messages whose source comes in a malformed reply.
+    unreadable_source: Vec<u32>,
+    /// Messages Outlook describes as a multipart without its parts, its
+    /// size -1.
+    outlook_structure: Vec<u32>,
 }
 fn header(uid: u32) -> String {
     format!(
@@ -196,9 +204,28 @@ fn serve(
                                     " BODY[HEADER.FIELDS (FROM REPLY-TO TO CC SUBJECT DATE MESSAGE-ID CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)] {{{}}}\r\n{h}",
                                     h.len()
                                 );
+                            } else if upper.contains("BODY.PEEK[]")
+                                && w.unreadable_source.contains(&m.uid)
+                            {
+                                items += " BODY[] (\"garbled\")";
                             } else if upper.contains("BODY.PEEK[]") {
                                 let body = raw(m.uid);
                                 items += &format!(" BODY[] {{{}}}\r\n{body}", body.len());
+                            }
+                            if upper.contains("BODYSTRUCTURE")
+                                && w.outlook_structure.contains(&m.uid)
+                            {
+                                items += " BODYSTRUCTURE (\"multipart\" \"byteranges\" (\"boundary\" \"5CE2J7j04uDWc-7O9r7xJDxI\") NIL NIL \"7BIT\" -1 NIL NIL NIL NIL)";
+                            } else if upper.contains("BODYSTRUCTURE") {
+                                let params = if w.unreadable_structure.contains(&m.uid) {
+                                    "()"
+                                } else {
+                                    "(\"charset\" \"us-ascii\")"
+                                };
+                                items += &format!(
+                                    " BODYSTRUCTURE (\"text\" \"plain\" {params} NIL NIL \"7bit\" {} 1 NIL NIL NIL NIL)",
+                                    raw(m.uid).len() - header(m.uid).len()
+                                );
                             }
                             if since.is_some() {
                                 items += &format!(" MODSEQ ({})", m.modseq);
@@ -400,6 +427,107 @@ fn placeholders_fill_on_demand_and_gmail_mail_downloads_once() -> Result<()> {
         assert_eq!(
             fetched, 5,
             "copies under another label are not downloaded again"
+        );
+        Ok(())
+    })();
+    b.disconnect(&a.id);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    result
+}
+
+/// Outlook describes some messages in a way the IMAP parser can't read.
+/// Those messages download whole instead, and a source that can't be read
+/// is skipped, so neither stops the rest of the mail from downloading.
+#[test]
+fn unreadable_replies_dont_stop_downloads() -> Result<()> {
+    let world = Arc::new(StdMutex::new(World::default()));
+    {
+        let mut w = world.lock().unwrap();
+        w.boxes
+            .insert("INBOX".into(), mailbox(&[1, 2, 3, 4, 5, 6], 1000));
+        w.unreadable_structure = vec![2, 5];
+        w.unreadable_source = vec![6];
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let (cert, port, server) = serve(world.clone(), stop.clone())?;
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    a.sync.offline_days = 0;
+    // Text ahead of time, attachments when opened (`Prefetch::Text`): the
+    // structures are asked for first.
+    a.sync.offline_attachments = false;
+    let result = (|| -> Result<()> {
+        b.sync(&a, Folder::Inbox, 300)?;
+        commands(&world);
+        let mut downloaded = 0;
+        for _ in 0..5 {
+            let n = b.download_batch(&a, 25)?;
+            if n == 0 {
+                break;
+            }
+            downloaded += n;
+        }
+        let log = commands(&world);
+        assert!(
+            log.iter().any(|c| c.contains("BODYSTRUCTURE")),
+            "the structures were asked for: {log:?}"
+        );
+
+        let (rows, _) = b.listed(&a.id, &Folder::Inbox.into())?;
+        let missing: Vec<u32> = rows
+            .iter()
+            .filter(|m| b.store.raw(&m.id).ok().flatten().is_none())
+            .map(|m| m.uid)
+            .collect();
+        assert_eq!(missing, [6], "{log:?}");
+        assert!(downloaded >= 5);
+        Ok(())
+    })();
+    b.disconnect(&a.id);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    result
+}
+
+/// Outlook describes some mail as a multipart without its parts, its size
+/// -1. That reads, and the message downloads whole, in the same request
+/// as the rest.
+#[test]
+fn outlooks_undescribed_multiparts_download_whole() -> Result<()> {
+    let world = Arc::new(StdMutex::new(World::default()));
+    {
+        let mut w = world.lock().unwrap();
+        w.boxes.insert("INBOX".into(), mailbox(&[1, 2, 3], 1000));
+        w.outlook_structure = vec![2];
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let (cert, port, server) = serve(world.clone(), stop.clone())?;
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    a.sync.offline_days = 0;
+    a.sync.offline_attachments = false;
+    let result = (|| -> Result<()> {
+        b.sync(&a, Folder::Inbox, 300)?;
+        commands(&world);
+        while b.download_batch(&a, 25)? > 0 {}
+        let log = commands(&world);
+        assert_eq!(
+            log,
+            [
+                "UID FETCH 3,2,1 (UID BODYSTRUCTURE)",
+                "UID FETCH 3,2,1 (UID BODY.PEEK[])"
+            ],
+            "asked once, not message by message"
+        );
+        let (rows, _) = b.listed(&a.id, &Folder::Inbox.into())?;
+        assert!(
+            rows.iter()
+                .all(|m| b.store.raw(&m.id).ok().flatten().is_some())
         );
         Ok(())
     })();

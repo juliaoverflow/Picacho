@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer's words (picacho.wxs), in Hebrew: a translation of
+  picacho.en-US.wxl. Language is Hebrew's Windows LCID (1037, Israel).
+  Codepage 1255 (Windows Hebrew) holds its letters.
+-->
+<WixLocalization Culture="he-IL" Codepage="1255" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Language" Value="1037" />
+  <String Id="SummaryDescription" Value="דואר אלקטרוני של Picacho" />
+  <String Id="NewerInstalled" Value="גרסה חדשה יותר של Picacho כבר מותקנת." />
+  <String Id="OpenPicacho" Value="פתיחת Picacho" />
+  <String Id="EmailMessage" Value="הודעת דואר אלקטרוני" />
+  <String Id="OutlookEmailMessage" Value="הודעת דואר אלקטרוני של Outlook" />
+  <String Id="ApplicationDescription" Value="דואר אלקטרוני מהיר ומקורי לכל תיבת דואר נכנס שיש לכם" />
+  <String Id="ShortcutDescription" Value="דואר אלקטרוני" />
+</WixLocalization>

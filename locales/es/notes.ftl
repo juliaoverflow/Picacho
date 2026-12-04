@@ -17,6 +17,7 @@ manage-journal-that-notebook-is-no-longer-there = Ese cuaderno ya no está.
 manage-journal-that-notebook-cant-take-notes = Ese cuaderno no admite notas: es de solo lectura.
 manage-journal-that-server-cant-keep-notebooks = Los cuadernos se guardan en este equipo o en un servidor CalDAV configurado en Ajustes → Calendario.
 manage-journal-this-notebook-stays = El cuaderno Notas de este equipo no se puede eliminar.
+manage-journal-shared-notebooks-cant-be-read = No se pueden leer los cuadernos compartidos por tus otros equipos.
 
 manage-message-notes-the-note-is-too-long = Una nota en un mensaje puede tener como máximo { $most } KB.
 manage-message-notes-the-shared-notes-cant-be-read = No se pueden leer las notas de mensajes guardadas en el servidor.

@@ -1,0 +1,475 @@
+# Picacho の日本語訳（locales/en から翻訳。各メッセージのコメントは
+# そちらを参照してください）。
+
+settings-gb = { $size } GB
+
+settings-mb = { $size } MB
+
+settings-checking-with-the-server = サーバーに確認中…
+
+settings-the-server-doesnt-limit-this-mailboxs = ストレージの上限は報告されていません。
+
+settings-used = { $used } 使用中
+
+settings-of-used = { $limit } 中 { $used } 使用中（{ $percent }%）
+
+settings-settings = 設定
+
+settings-general = 一般
+
+settings-reading = 閲覧
+
+settings-composing = 作成
+
+settings-forwarding = 転送
+
+settings-contacts = 連絡先
+
+settings-calendar = カレンダー
+
+settings-encryption = 暗号化
+
+settings-privacy = プライバシー
+
+settings-network = ネットワーク
+
+settings-local-ai = ローカル AI
+
+settings-rules-layout = ルールとレイアウト
+
+settings-keyboard-shortcuts = キーボードショートカット
+
+settings-add-account = アカウントを追加
+
+settings-automatic = 自動
+
+settings-light = ライト
+
+settings-dark = ダーク
+
+settings-appearance = 外観
+
+settings-theme = テーマ
+
+settings-appearance-mode = ライトまたはダーク
+
+settings-accent-color = アクセントカラー
+
+settings-accessibility = モーションとコントラスト
+
+settings-theme-color-overridden = テーマが独自のアクセントカラーを設定しているため、これらは適用されません。
+
+settings-reduce-motion = 動きを減らす
+
+settings-contrast-in-emails = メール内のコントラスト
+
+settings-mailboxes = メールボックス
+
+settings-mailboxes-heading = メールボックス
+
+settings-all-accounts = すべてのアカウント
+
+settings-with-more-than-one-account-list = すべてのアカウントのメールをまとめてサイドバーの先頭に表示します。
+
+settings-picacho-is-currently-your-default-email = Picacho が mailto: リンクと .eml ファイルを開きます。
+
+settings-manage-in-default-apps = 既定のアプリで管理…
+
+settings-open-default-apps = 既定のアプリを開く…
+
+settings-choose-default-email-reader = デフォルトのメールリーダーを選択…
+
+settings-reapply-as-default-email-app = デフォルトのメールアプリとして再適用
+
+settings-set-as-default-email-app = デフォルトのメールアプリに設定
+
+settings-default-email-app = デフォルトのメールアプリ
+
+settings-about-picacho = Picacho について
+
+settings-mailbox-needs-attention = メールボックスに対応が必要です
+
+settings-something-didnt-work = 問題が発生しました
+
+settings-dismiss = 閉じる
+
+settings-checking = 確認中…
+
+settings-try-again = 再試行
+
+settings-sign-in-again = もう一度サインイン
+
+settings-match-app = アプリに合わせる
+
+settings-render-html = HTML を表示
+
+settings-email-colors = メールの色
+
+settings-block-remote-content = リモートコンテンツをブロック
+
+settings-prevent-images-stylesheets-and-fonts-from = 画像を読み込むと、メールを開いたことが知られる可能性があります。
+
+settings-proxy-blocks-local-network = プロキシがローカルネットワークをブロック
+
+settings-proxy-blocks-local-network-explained = プロキシが自分のネットワークへのリクエストを拒否する場合にのみオンにしてください。オンにするまで、画像など差出人が指定するリクエストはプロキシを経由しません。
+
+settings-proxy-blocks-local-network-set-by-environment = PICACHO_PROXY_BLOCKS_LOCAL_NETWORK によってこのコンピューターに設定されています。
+
+settings-proxy-blocks-local-network-tor = Tor は自身で自分のネットワークへのリクエストを拒否します（設定 → ネットワーク）。
+
+settings-remove-tracking-from-links = リンクから追跡を削除
+
+settings-take-campaign-and-click-identifiers-such = 追跡用のパラメーターと既知のリダイレクトを取り除きます。
+
+settings-warn-before-opening-links = リンクを開く前に警告
+
+settings-trusted-sites = 信頼済みサイト
+
+settings-links-to-sites-you-trust-open = リンクの警告からサイトを信頼できます。
+
+settings-remove = 削除
+
+settings-below-the-message = メッセージの下
+
+settings-in-a-compose-window = 作成ウィンドウ
+
+settings-floating-panel = フローティングパネル
+
+settings-full-size = 全画面表示
+
+settings-new-window = 新しいウィンドウ
+
+settings-formatted = 書式付き
+
+settings-plain-text = プレーンテキスト
+
+settings-off = オフ
+
+settings-replies = 返信
+
+settings-new-messages-open = 新規メッセージを開く場所
+
+settings-message-format = メッセージの形式
+
+settings-reply-to-everyone-by-default = デフォルトで全員に返信
+
+settings-include-the-original-message = 元のメッセージを含める
+
+settings-write-replies = 返信を書く位置
+
+settings-write-replies-caption = 引用されたメッセージの上、または多くのメーリングリストが求めるように下
+
+settings-above-the-quote = 引用の上
+
+settings-below-the-quote = 引用の下
+
+settings-paste-with-formatting = 書式付きで貼り付け
+
+settings-check-spelling = スペルチェック
+
+settings-sending = 送信
+
+settings-undo-send = 送信の取り消し
+
+settings-attachment-reminder = 添付ファイルのリマインダー
+
+settings-missing-subject-warning = 件名がない場合に警告
+
+settings-external-recipients-warning = 組織外の宛先について警告
+
+settings-organization-domains = 組織のドメイン
+
+settings-organization-domains-caption = カンマ区切りで指定し、サブドメインも含まれます。空欄の場合は、Gmail などの公開サービスを除き、送信元のドメインになります。
+
+settings-organization-domains-placeholder = example.com, example.org
+
+settings-confirm-large-replies = 多人数への返信を確認
+
+settings-confirm-large-replies-caption = 返信（全員に返信など）がこの人数以上に送信される前に確認します。
+
+settings-signature = 署名
+
+settings-markdown-bold-links-https-pictures-https = Markdown または HTML。
+
+settings-sign-replies-and-forwards = 返信と転送に署名を付ける
+
+settings-signature-in-replies = 返信と転送の署名
+
+settings-signature-in-replies-caption = 引用の下に書いた返信には、常に末尾に署名が付きます
+
+settings-signature-separator = 署名の区切り線
+
+settings-signature-separator-caption = 署名を「-- 」の行で始め、メールアプリがメッセージと区別できるようにします
+
+settings-signed-in-with-pinal = Pinal でサインイン済み
+
+settings-browser-sign-in = ブラウザーでサインイン
+
+settings-nickname = ニックネーム
+
+settings-sign-in-name = サインイン名
+
+settings-reply-to = 返信先
+
+settings-this-isnt-a-valid-address-messages = 有効なアドレスではありません。修正するまでメッセージを送信できません。
+
+settings-automatic-cc = 自動 Cc
+
+settings-automatic-bcc = 自動 Bcc
+
+settings-added-to-each-message-written-from = このアドレスからの新規メッセージごとに追加されます（削除することもできます）
+
+settings-these-arent-valid-addresses-automatic = 有効なアドレスではありません（カンマ区切りで最大 20 個）。修正するまで何も追加されません。
+
+settings-ask-for-read-receipts = 開封確認を要求
+
+settings-ask-for-delivery-receipts = 配信確認を要求
+
+settings-receipts-each-message = 新規メッセージで要求する内容です。メッセージごとに、作成画面の「その他」メニューから変更できます。
+
+settings-report-delivery = 配信を報告
+
+settings-report-failure = 失敗を報告
+
+settings-report-delays = 遅延を報告
+
+settings-return-the-full-message = メッセージ全体を返送
+
+settings-single-sign-on = シングルサインオン
+
+settings-signed-in-through-in-the-browser = { $issuer } 経由でサインインしました。
+
+settings-sign-in-with-kerberos = Kerberos でサインイン
+
+settings-allow-basic-sign-in = 基本認証を許可
+
+settings-basic-sign-in-sends-your-password = HTTPS 経由で、パスワードそのものを Exchange サーバーに送信します。ほかの方法を提供していないサーバーの場合にのみ使用してください。
+
+settings-require-encryption-in-transit = 転送中の暗号化を必須にする
+
+settings-give-up-on-delivery-after = 配信をあきらめるまでの時間
+
+settings-days-as-usual = 通常どおり数日
+
+settings-4-hours = 4 時間
+
+settings-1-day = 1 日
+
+settings-if-its-late = 遅れた場合
+
+settings-return-it = 返送する
+
+settings-deliver-and-tell-me = 配信して知らせる
+
+settings-trace-its-delivery = 配信を追跡
+
+settings-let-the-server-send-scheduled-messages = 予約メッセージをサーバーに送信させる
+
+settings-storage = ストレージ
+
+settings-filters-vacation = フィルターと不在時の返信
+
+settings-change-picture = 画像を変更
+
+settings-change-picture-2 = 画像を変更
+
+settings-zero-access-encryption = ゼロアクセス暗号化
+
+settings-your-mail-is-stored-encrypted-open = ロックを解除するには、暗号化されたメッセージを開いてください。
+
+settings-forget-key = 鍵を消去
+
+settings-sync = 同期
+
+settings-keep-mail-from = 保持するメールの期間
+
+settings-2-weeks = 2 週間
+
+settings-1-month = 1 か月
+
+settings-3-months = 3 か月
+
+settings-1-year = 1 年
+
+settings-all = すべて
+
+settings-download-for-offline-reading = オフライン閲覧用にダウンロード
+
+settings-when-opened = 開いたとき
+
+settings-download-attachments-for-offline = 添付ファイルもダウンロード
+
+settings-download-attachments-for-offline-help = オフの場合は本文だけが先にダウンロードされ、添付ファイルはメールを開いたときにダウンロードされます。
+
+settings-remove-from-the-server = サーバーから削除
+
+settings-never = しない
+
+settings-after-download = ダウンロード後
+
+settings-after-1-week = 1 週間後
+
+settings-after-1-month = 1 か月後
+
+settings-delete-on-the-server-too = サーバー上でも削除
+
+settings-check-for-new-mail = 新着メールの確認
+
+settings-1-min = 1 分
+
+settings-5-min = 5 分
+
+settings-15-min = 15 分
+
+settings-30-min = 30 分
+
+settings-1-hour = 1 時間
+
+settings-manually = 手動
+
+settings-check-proton-for-changes = Proton の変更を確認
+
+settings-15-sec = 15 秒
+
+settings-30-sec = 30 秒
+
+settings-notifications = 通知
+
+settings-announce-new-inbox-mail-only-works = 新着メールの自動確認が必要です。
+
+settings-only-subscribed-folders = 購読中のフォルダーのみ
+
+settings-account = アカウント
+
+settings-removing-this-account-deletes-its-mail = このデバイスからメールを削除します。サーバーには残ります。
+
+settings-remove-account = アカウントを削除
+
+settings-looking = 探しています…
+
+settings-look-for-shared-accounts = 共有アカウントを探す
+
+settings-nothing-else-is-shared-with-this = このサインインでほかに共有されているものはないか、すべて追加済みです。
+
+settings-adding = 追加中…
+
+settings-add = 追加
+
+settings-shared-with-you = 共有されたアカウント
+
+settings-this-copy-of-picacho-was-built = このビルドでは利用できません。
+
+settings-turn-on-notifications-to-receive-protons = 先に通知をオンにしてください。
+
+settings-through = { $host } 経由
+
+settings-through-s-server = { $email } のサーバー経由
+
+settings-edit = 編集
+
+settings-remove-address = @アドレスを削除
+
+settings-other-addresses = その他のアドレス
+
+settings-add-address = アドレスを追加
+
+settings-address = アドレス
+
+settings-name = 名前
+
+settings-reply-to-optional = 返信先（任意）
+
+settings-use-its-own-outgoing-server = 独自の送信サーバーを使用
+
+settings-outgoing-server = 送信サーバー
+
+settings-port = ポート
+
+settings-password-empty-keeps-the-saved-one = パスワード（空欄の場合は保存済みのものを使用）
+
+settings-password = パスワード
+
+settings-tls-from-the-start = 最初から TLS
+
+settings-on-for-servers-that-encrypt-from = 通常はポート 465。STARTTLS（587）の場合はオフ。
+
+settings-cancel = キャンセル
+
+settings-save-address = アドレスを保存
+
+settings-background = バックグラウンド
+
+settings-check-for-mail-in-the-background = バックグラウンドでメールを確認
+
+settings-keep-running-in-the-background = バックグラウンドで実行し続ける
+
+settings-show-tray-icon-while-open = 開いている間はトレイアイコンを表示
+
+settings-start-in-the-background-at-sign-in = サインイン時にバックグラウンドで起動
+
+settings-picacho-starts-with-your-computer = Picacho はコンピューターと同時にウィンドウなしで起動し、メールの確認を続けます。
+
+settings-autostart-reason = サインイン時に Picacho をバックグラウンドで起動して、メールの確認を続けます。
+
+settings-autostart-not-allowed = サインイン時の Picacho の起動が許可されませんでした。
+
+settings-couldnt-change-starting-at-sign-in = サインイン時の起動の設定を変更できませんでした: { $error }
+
+settings-exit-full-size = @全画面表示を終了
+
+settings-full-size-2 = @全画面表示
+
+settings-open-in-new-window = @新しいウィンドウで開く
+
+settings-close-dialog = @ダイアログを閉じる
+
+settings-choose-a-picture = 画像を選択
+
+settings-move-into-main-window = メインウィンドウに移動
+
+settings-push-notifications = プッシュ通知
+
+settings-links = リンク
+
+settings-delivery = 配信
+
+settings-new-mail-scheduled-mail-and-snoozes = メールの確認、予約メールの送信、スヌーズの解除を続けます。
+
+settings-instant-notifications = 即時通知
+
+settings-instant-notifications-caption = JMAP、Microsoft 365、Outlook、Gmail のアカウントでは、プッシュリレーと Apple のプッシュサービスを通じて、新着メールが届きしだい通知されます。これらのサービスにはメールが届いたタイミングは伝わりますが、内容は伝わりません。
+
+settings-instant-notifications-encrypted = ローカルデータベースが暗号化されている間は利用できません（設定 → プライバシー）。
+
+settings-instant-notifications-no-relay = 利用できません: プッシュリレーが設定されていません（設定 → 開発者 → 構成）。
+
+settings-instant-notifications-desktop-caption = JMAP アカウントでは、デスクトップのプッシュサービス（{ $distributor }）を通じて、新着メールが届きしだい通知されます。このサービスはすべてのアプリで 1 つの接続を使い、メールが届いたタイミングは把握しますが、内容は把握しません。「バックグラウンドで実行し続ける」がオンの場合、プッシュを受けると Picacho がバックグラウンドで起動します。
+
+settings-instant-notifications-no-relay-fcm = 利用できません: プッシュリレーの Firebase プロジェクトが設定されていません（設定 → 開発者 → 構成）。
+
+settings-instant-notifications-relay-fcm-caption = JMAP、Microsoft 365、Outlook、Gmail のアカウントでは、プッシュリレーと Firebase Cloud Messaging を通じて、すべてのアカウントで 1 つの接続を使い、新着メールが届きしだい通知されます。これらのサービスにはメールが届いたタイミングは伝わりますが、内容は伝わりません。
+
+settings-instant-notifications-relay-fcm-api-caption = Microsoft 365、Outlook、Gmail のアカウントでは、プッシュリレーと Firebase Cloud Messaging を通じて、すべてのアカウントで 1 つの接続を使い、新着メールが届きしだい通知されます。これらのサービスにはメールが届いたタイミングは伝わりますが、内容は伝わりません。
+
+settings-instant-notifications-desktop-relay-caption = JMAP、Microsoft 365、Outlook、Gmail のアカウントでは、デスクトップのプッシュサービス（{ $distributor }）とプッシュリレーを通じて、新着メールが届きしだい通知されます。これらのサービスにはメールが届いたタイミングは伝わりますが、内容は伝わりません。「バックグラウンドで実行し続ける」がオンの場合、プッシュを受けると Picacho がバックグラウンドで起動します。
+
+settings-instant-notifications-no-distributor = 利用できません: このデスクトップでは UnifiedPush ディストリビューターが実行されていません（KDE Plasma にはあります: システム設定 → プッシュ通知）。
+
+settings-instant-notifications-no-session-bus = 利用できません: Picacho がデスクトップのセッションバスにアクセスできません。
+
+settings-switching-signs-in-again = IMAP と SMTP の代わりに使用します。切り替えるとブラウザーでもう一度サインインし、アカウントのメールを読み込み直します。下書きは保持されます。
+
+settings-inbox-control = 受信トレイの管理
+
+settings-workspaces = ワークスペース
+
+settings-markdown-shortcuts = Markdown のショートカット
+
+settings-markdown-shortcuts-caption = 「- 」「1. 」「> 」「## 」と入力するとリスト、引用、見出しが始まり、**太字**、*斜体*、`コード`、~~取り消し線~~ は入力したとおりに書式設定されます。「/」と入力するとさらに表示されます。
+
+settings-send-pictures-at = 画像の送信サイズ
+
+settings-send-pictures-at-caption = これより大きい写真は送信時に縮小され、撮影場所の情報は削除されます。メッセージごとに変更できます。
+
+settings-large-attachments = 大きな添付ファイル
+settings-backup-sync = バックアップと同期

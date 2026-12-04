@@ -347,6 +347,10 @@ impl MailApp {
                         *source == IssueSource::Send || issue.access.is_none()
                     });
                 }
+                // Connected again: the Outbox's messages go now.
+                if matches!(source, IssueSource::Sync(_)) {
+                    self.outbox_online(id, cx);
+                }
             }
             Err(error) if !error.is::<crate::manage::crypto::Locked>() => {
                 let issue = AccountIssue::new(error);

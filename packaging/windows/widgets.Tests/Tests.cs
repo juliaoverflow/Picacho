@@ -31,6 +31,7 @@ internal static partial class Program
         Test("Packages and Receipts follow the account and the workspace", PackagesAndReceipts);
         Test("the customization card offers every account and unread mail for the Inbox", Customize);
         Test("Picacho's own words are used where it gave them", PicachosWords);
+        Test("an event's video meeting is joined from the Calendar, https links only", MeetingsAreJoined);
         Test("every template's data is there", TemplatesHaveTheirData);
         Test("the snapshot file is read again only when it changes, keeping the last good one", SnapshotSourceFollowsTheFile);
 
@@ -325,6 +326,24 @@ internal static partial class Program
         var custom = Cards.Customize(snap, Cards.InboxDefinition, WidgetState.Default);
         Equal("Alle", custom.Choices[0].Title, "All Inboxes");
         Equal("A <a@x>", custom.Choices[1].Title, "an account");
+    }
+
+    private static void MeetingsAreJoined()
+    {
+        var snap = Snapshot("""
+        { "events": [
+            { "title": "Standup", "start": 4102444800, "end": 4102446600, "join_url": "https://zoom.us/j/555?pwd=q" },
+            { "title": "Lunch", "start": 4102448400, "end": 4102452000 },
+            { "title": "Odd", "start": 4102455600, "end": 4102459200, "join_url": "javascript:alert(1)" }
+          ],
+          "labels": { "join": "Beitreten" } }
+        """);
+        var card = Cards.Calendar(snap, CardSize.Medium);
+        Equal("https://zoom.us/j/555?pwd=q", card.Events[0].JoinUrl, "the meeting");
+        Equal("Beitreten", card.Events[0].JoinText, "Picacho's word");
+        Equal("", card.Events[1].JoinUrl, "no meeting");
+        Equal("", card.Events[2].JoinUrl, "not a web link");
+        Equal("", Cards.Calendar(snap, CardSize.Small).Events[0].JoinUrl, "no room on a small card");
     }
 
     [GeneratedRegex(@"\$\{([^}]*)\}")]

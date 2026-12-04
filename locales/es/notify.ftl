@@ -48,6 +48,7 @@ notify-archive = Archivar
 notify-delete = Eliminar
 
 notify-reply = Responder
+notify-join-meeting = Unirse a la reunión
 
 notify-mark-all-as-read = Marcar todo como leído
 
@@ -68,3 +69,11 @@ notify-digest-ready-needs = { $needs ->
     [one] Tu resumen de { $count } conversaciones y mensajes está listo; 1 te necesita.
    *[other] Tu resumen de { $count } conversaciones y mensajes está listo; { $needs } te necesitan.
 }
+
+notify-outbox-message-sent = Mensaje de la Bandeja de salida enviado
+
+notify-an-outbox-message-wasnt-sent = No se pudo enviar un mensaje de la Bandeja de salida
+
+notify-its-in-the-outbox = Espera en la Bandeja de salida.
+
+notify-its-in-the-outbox-2 = { $subject }: { $error } Espera en la Bandeja de salida.

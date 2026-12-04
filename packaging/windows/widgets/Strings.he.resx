@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows widgets' text in Hebrew: a translation of Strings.resx, with
+  the same names. Keep {0} and {1}, which Picacho fills in.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Inbox" xml:space="preserve">
+    <value>דואר נכנס</value>
+  </data>
+  <data name="AllInboxes" xml:space="preserve">
+    <value>כל תיבות הדואר הנכנס</value>
+  </data>
+  <data name="AllAccounts" xml:space="preserve">
+    <value>כל החשבונות</value>
+  </data>
+  <data name="UnknownSender" xml:space="preserve">
+    <value>(שולח לא ידוע)</value>
+  </data>
+  <data name="NoSubject" xml:space="preserve">
+    <value>(ללא נושא)</value>
+  </data>
+  <data name="NoTitle" xml:space="preserve">
+    <value>(ללא כותרת)</value>
+  </data>
+  <data name="OpenToAddAccount" xml:space="preserve">
+    <value>פתחו את Picacho כדי להוסיף חשבון</value>
+  </data>
+  <data name="NoMessagesInInbox" xml:space="preserve">
+    <value>אין הודעות בדואר הנכנס</value>
+  </data>
+  <data name="AllCaughtUp" xml:space="preserve">
+    <value>אין חדש</value>
+  </data>
+  <data name="UnreadMessage" xml:space="preserve">
+    <value>הודעה שלא נקראה</value>
+  </data>
+  <data name="UnreadMessages" xml:space="preserve">
+    <value>הודעות שלא נקראו</value>
+  </data>
+  <data name="Compose" xml:space="preserve">
+    <value>כתיבה</value>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>רענון</value>
+  </data>
+  <data name="Calendar" xml:space="preserve">
+    <value>יומן</value>
+  </data>
+  <data name="OpenCalendar" xml:space="preserve">
+    <value>פתיחת היומן</value>
+  </data>
+  <data name="NoUpcomingEvents" xml:space="preserve">
+    <value>אין אירועים קרובים</value>
+  </data>
+  <data name="ConnectCalendar" xml:space="preserve">
+    <value>חברו יומן בהגדרות</value>
+  </data>
+  <data name="Today" xml:space="preserve">
+    <value>היום</value>
+  </data>
+  <data name="Tomorrow" xml:space="preserve">
+    <value>מחר</value>
+  </data>
+  <data name="AllDay" xml:space="preserve">
+    <value>כל היום</value>
+  </data>
+  <data name="Packages" xml:space="preserve">
+    <value>חבילות</value>
+  </data>
+  <data name="Package" xml:space="preserve">
+    <value>חבילה</value>
+  </data>
+  <data name="Expected" xml:space="preserve">
+    <value>צפויה {0}</value>
+  </data>
+  <data name="NoRecentPackages" xml:space="preserve">
+    <value>אין חבילות אחרונות</value>
+  </data>
+  <data name="AllPackages" xml:space="preserve">
+    <value>כל החבילות</value>
+  </data>
+  <data name="Receipts" xml:space="preserve">
+    <value>קבלות</value>
+  </data>
+  <data name="Receipt" xml:space="preserve">
+    <value>קבלה</value>
+  </data>
+  <data name="Order" xml:space="preserve">
+    <value>הזמנה {0}</value>
+  </data>
+  <data name="NoRecentReceipts" xml:space="preserve">
+    <value>אין קבלות אחרונות</value>
+  </data>
+  <data name="AllReceipts" xml:space="preserve">
+    <value>כל הקבלות</value>
+  </data>
+  <data name="ViewAll" xml:space="preserve">
+    <value>הצגת כל {0}</value>
+  </data>
+  <data name="NoUnreadMessages" xml:space="preserve">
+    <value>אין הודעות שלא נקראו</value>
+  </data>
+  <data name="TitleUnread" xml:space="preserve">
+    <value>{0} · לא נקרא</value>
+  </data>
+  <data name="UnreadMail" xml:space="preserve">
+    <value>דואר שלא נקרא</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>חשבון:</value>
+  </data>
+  <data name="AccountName" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="ShowUnreadOnly" xml:space="preserve">
+    <value>הצגת הודעות שלא נקראו בלבד</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>שמירה</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>ביטול</value>
+  </data>
+  <data name="Join" xml:space="preserve">
+    <value>הצטרפות</value>
+  </data>
+</root>

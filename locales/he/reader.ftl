@@ -1,0 +1,147 @@
+# Picacho בעברית: תרגום של locales/en/reader.ftl
+
+reader-names-and-more =
+    { $count ->
+        [one] { $names } ועוד { $shown }
+       *[other] { $names } ועוד { $shown }
+    }
+reader-message = הודעה
+reader-messages-selected =
+    { $count ->
+        [one] הודעה אחת נבחרה
+       *[other] { $shown } הודעות נבחרו
+    }
+reader-unread-from =
+    { $count ->
+       *[other] { $shown } שלא נקראו · מאת { $who }
+    }
+reader-from = מאת { $who }
+reader-mark-as-read = סימון כנקרא
+reader-mark-as-unread = סימון כלא נקרא
+reader-unstar = הסרת כוכב
+reader-star = כוכב
+reader-archive = ארכיון
+reader-move-to-inbox = העברה לדואר הנכנס
+reader-move-to-spam = העברה לספאם
+reader-move-to-trash = העברה לאשפה
+reader-move-to-folder = העברה לתיקייה…
+reader-copy-to-folder = העתקה לתיקייה…
+reader-clear-selection = ניקוי הבחירה
+reader-no-message-selected = לא נבחרה הודעה
+reader-message-actions = פעולות הודעה
+reader-back-to-messages = @חזרה להודעות
+reader-reply = תשובה
+reader-reply-all = @תשובה לכולם
+reader-reply-all-2 = תשובה לכולם
+reader-reply-list = @תשובה לרשימה
+reader-reply-list-2 = תשובה לרשימה
+reader-mailing-list = רשימת תפוצה
+reader-list-help = עזרה
+reader-list-subscribe = הרשמה
+reader-list-unsubscribe = ביטול הרשמה
+reader-list-post = פרסום
+reader-list-owner = בעלים
+reader-list-archive = ארכיון
+reader-list-on-the-web = { $kind } (אינטרנט)
+reader-list-by-email = { $kind } (דואר אלקטרוני)
+reader-forward = העברה
+reader-open-in-new-window = @פתיחה בחלון חדש
+reader-archive-message = @העברת ההודעה לארכיון
+reader-snooze-until = @נודניק עד…
+reader-remind-me-if-no-reply = @תזכורת אם אין תשובה…
+reader-mark-read-unread = @סימון כנקרא / כלא נקרא
+reader-move-to-trash-2 = @העברה לאשפה
+reader-delete-permanently = @מחיקה לצמיתות…
+reader-preview = תצוגה מקדימה
+reader-save = שמירה
+reader-failed = נכשלה
+reader-delayed = התעכבה
+reader-delivered = נמסרה
+reader-relayed = הועברה הלאה
+reader-expanded = הורחבה
+reader-transferred = הועברה
+reader-opaque = לא ידוע
+reader-unknown = לא ידוע
+reader-delivery-report = דוח מסירה
+reader-this-message-is-encrypted = ההודעה הזו מוצפנת
+reader-enter-your-pinal-password-to-read = הזינו את סיסמת Pinal שלכם כדי לקרוא דואר מוצפן במכשיר הזה. לאחר איפוס סיסמה, השתמשו בסיסמה הקודמת או במפתח השחזור שלכם.
+reader-password-or-recovery-key = סיסמה או מפתח שחזור
+reader-unlocking = מבטל נעילה…
+reader-unlock = ביטול נעילה
+reader-loading-message = טוען הודעה…
+reader-hide-details = הסתרת פרטים
+reader-show-details = הצגת פרטים
+reader-message-details = פרטי ההודעה
+reader-checking-the-sender = בודק את השולח…
+reader-check-sender = בדיקת השולח
+reader-looks-up-spf-dkim-and-dmarc = בודק SPF, DKIM, DMARC ואת לוגו המותג; ה-DNS של השולח יכול לראות מתי.
+reader-couldnt-check-the-sender-no-dns = לא ניתן לבדוק את השולח (אין תשובת DNS)
+reader-show-raw = הצגת המקור הגולמי
+reader-light-email = הודעה בהירה
+reader-dark-email = הודעה כהה
+reader-formatted = מעוצב
+reader-show-the-senders-formatting = הצגת העיצוב של השולח
+reader-plain-text = טקסט פשוט
+reader-show-the-plain-text-version = הצגת גרסת הטקסט הפשוט
+reader-remote-images-and-styles-load-from = תמונות וסגנונות מרוחקים נטענים מהשרתים של השולח
+reader-remote-images-are-blocked-so-senders = תמונות מרוחקות חסומות כדי ששולחים לא יידעו שפתחתם את ההודעה
+reader-remote-images = תמונות מרוחקות
+reader-view-headers = הצגת כותרות
+reader-view-html = הצגת HTML
+reader-view-raw = הצגת המקור הגולמי
+reader-couldnt-verify-the-signing-key-may = לא ניתן לאמת (ייתכן שמפתח החתימה השתנה מאז)
+reader-with-domain = { $to_uppercase } עם הדומיין { $d }
+reader-not-checked-use-check-sender-in = לא נבדק (השתמשו ב"בדיקת השולח" בפרטי ההודעה)
+reader-not-recorded = לא נרשם
+reader-message-id = מזהה ההודעה
+reader-created-at = נוצרה ב
+reader-from-2 = מאת
+reader-sent-by = נשלחה על ידי
+reader-to = אל
+reader-subject = נושא
+reader-domain-asks-to-failures = { $verdict } (הדומיין מבקש { $p } כשלים)
+reader-note = הערה
+reader-only-the-start-of-the-message = רק תחילת ההודעה חתומה; ייתכן שהטקסט שאחריה נוסף.
+reader-security = אבטחה
+reader-copy-to-clipboard = העתקה ללוח
+reader-download-raw = הורדת המקור הגולמי
+reader-this-message-has-no-html-part = להודעה הזו אין חלק HTML; היא טקסט פשוט.
+reader-suggested-replies = תשובות מוצעות
+reader-suggested-by-local-ai-right-click = מוצע על ידי בינה מלאכותית מקומית. לחצו לחיצה ימנית כדי להפסיק להציע זאת.
+reader-couldnt-verify-key-may-have-changed = { $name } לא ניתן לאמת (ייתכן שהמפתח השתנה)
+reader-conversation-messages = שיחה · { $count } הודעות
+reader-to-2 = אל { $to }
+reader-more-messages = עוד { $hidden } הודעות
+reader-to-undisclosed-recipients = אל נמענים שלא נחשפו
+
+reader-to-cc = אל { $to } · עותק אל { $cc }
+
+reader-cc-only = אל נמענים שלא נחשפו · עותק אל { $cc }
+reader-this-message-has-no-text-body = להודעה הזו אין גוף טקסט.
+reader-hide-quoted-text = הסתרת טקסט מצוטט
+reader-show-quoted-text = הצגת טקסט מצוטט
+reader-show-mail-labeled = הצגת דואר עם התווית “{ $shown }”
+
+reader-me = אני
+
+reader-server-check = שרת:
+reader-the-server-verified-the-signature = שרת הדואר אימת את חתימת ה-S/MIME.
+reader-the-server-found-the-signature-isnt-valid = שרת הדואר מצא שחתימת ה-S/MIME אינה תקינה.
+reader-signed-the-server-hasnt-checked-it = חתום ב-S/MIME; שרת הדואר עדיין לא בדק אותה.
+reader-the-server-couldnt-check-the-signature = שרת הדואר לא הצליח לבדוק את החתימה.
+
+reader-tls-report = דוח TLS
+reader-tls-report-from = דוח TLS מאת { $organization }, { $start } עד { $end }
+reader-tls-report-no-policy = ללא מדיניות
+reader-tls-report-sessions = { $successes } נמסרו ב-TLS, { $failures } נכשלו
+
+reader-converted-by =
+    { $known ->
+        [both] { $by } המיר חלק ב-{ $date }, מ-{ $was } ל-{ $now }.
+        [date] { $by } המיר חלק ב-{ $date }, מ-{ $was }.
+        [now] { $by } המיר חלק מ-{ $was } ל-{ $now }.
+       *[neither] { $by } המיר חלק מ-{ $was }.
+    }
+reader-converted-a-server = שרת
+reader-converted-another-form = צורה אחרת
+reader-remote-content-for-this-sender = תוכן מרוחק עבור השולח הזה

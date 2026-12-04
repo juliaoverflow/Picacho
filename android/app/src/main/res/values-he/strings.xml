@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Text Android shows outside Picacho's own screens, in Hebrew: a
+  translation of values/strings.xml, with the same names.
+-->
+<resources>
+    <string name="channel_mail">דואר חדש</string>
+    <string name="channel_mail_description">הודעות חדשות בתיבות הדואר הנכנס שלכם, והודעות מספק הדואר שלכם.</string>
+    <string name="channel_background">בדיקת דואר</string>
+    <string name="channel_background_description">מוצג בזמן ש-Picacho בודק דואר חדש ברקע.</string>
+    <string name="channel_sign_in">כניסה</string>
+    <string name="channel_sign_in_description">מוצג בזמן שאתם נכנסים לחשבון בדפדפן.</string>
+
+    <string name="notification_checking">בודק דואר חדש</string>
+    <string name="notification_checking_text">Picacho יודיע לכם כשיגיע דואר חדש.</string>
+    <string name="notification_stop">עצירה</string>
+    <string name="notification_signing_in">נכנס</string>
+    <string name="notification_signing_in_text">סיימו את הכניסה בדפדפן, ואז חזרו אל Picacho.</string>
+
+    <string name="verify_title">אימות זהות</string>
+
+    <string name="widget_inbox_label">דואר נכנס</string>
+    <string name="widget_inbox_description">הודעות אחרונות בדואר הנכנס, ספירת הודעות שלא נקראו וכתיבה מהירה</string>
+    <string name="widget_unread_label">דואר שלא נקרא</string>
+    <string name="widget_unread_description">ספירת הודעות שלא נקראו, ההודעה האחרונה וכתיבה מהירה</string>
+    <string name="widget_calendar_label">יומן</string>
+    <string name="widget_calendar_description">אירועים קרובים ביומן</string>
+    <string name="widget_packages_label">חבילות</string>
+    <string name="widget_packages_description">החבילות האחרונות שבמעקב והתקדמות המשלוח שלהן</string>
+    <string name="widget_receipts_label">קבלות</string>
+    <string name="widget_receipts_description">הקבלות וההחזרים האחרונים שלכם</string>
+    <plurals name="widget_view_all">
+        <item quantity="one">הצגת %1$d</item>
+        <item quantity="two">הצגת כל %1$d</item>
+        <item quantity="other">הצגת כל %1$d</item>
+    </plurals>
+    <string name="widget_all_inboxes">כל תיבות הדואר הנכנס</string>
+    <string name="widget_all_accounts">כל החשבונות</string>
+    <string name="widget_inbox_title">דואר נכנס</string>
+    <string name="widget_unread_title">לא נקרא</string>
+    <string name="widget_compose">כתיבה</string>
+    <string name="widget_refresh">רענון</string>
+    <string name="widget_empty_inbox">אין הודעות בדואר הנכנס</string>
+    <string name="widget_empty_unread">אין חדש</string>
+    <string name="widget_empty_accounts">פתחו את Picacho כדי להוסיף חשבון</string>
+    <string name="widget_empty_calendar">אין אירועים קרובים</string>
+    <string name="widget_join">הצטרפות</string>
+    <string name="widget_no_calendar">חברו יומן בהגדרות</string>
+    <string name="widget_empty_packages">אין חבילות אחרונות</string>
+    <string name="widget_empty_receipts">אין קבלות אחרונות</string>
+    <string name="widget_refund_tag">החזר</string>
+    <string name="widget_config_title">הגדרות ווידג\'ט</string>
+    <string name="widget_config_account">חשבון</string>
+    <string name="widget_config_unread_only">הצגת הודעות שלא נקראו בלבד</string>
+    <string name="widget_config_done">שמירה</string>
+    <string name="widget_config_cancel">ביטול</string>
+    <string name="widget_unknown_sender">(שולח לא ידוע)</string>
+    <string name="widget_no_subject">(ללא נושא)</string>
+    <string name="widget_package">חבילה</string>
+    <string name="widget_receipt">קבלה</string>
+    <string name="widget_expected">צפויה %1$s</string>
+    <string name="widget_order">הזמנה %1$s</string>
+    <string name="widget_today">היום</string>
+    <string name="widget_tomorrow">מחר</string>
+    <string name="widget_all_day">כל היום</string>
+    <string name="widget_config_account_name">%1$s (%2$s)</string>
+</resources>

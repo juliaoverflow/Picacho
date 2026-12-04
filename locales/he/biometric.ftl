@@ -1,0 +1,37 @@
+# Picacho בעברית: תרגום של locales/en/biometric.ftl
+
+biometric-touch-id = Touch ID
+biometric-face-id = Face ID
+biometric-optic-id = Optic ID
+biometric-fingerprint-or-face = טביעת אצבע או פנים
+biometric-fingerprint-or-face-2 = טביעת אצבע או פנים
+biometric-this-computer-has-no-biometrics-picacho = במכשיר הזה אין אמצעים ביומטריים ש-Picacho יכול להשתמש בהם.
+biometric-windows-hello = Windows Hello
+biometric-fingerprint = טביעת אצבע
+biometric-fingerprint-2 = טביעת אצבע
+biometric-system-authentication = הכניסה למחשב שלכם
+biometric-system-authentication-2 = כניסה למחשב
+biometric-too-many-tries-enter-passcode = יותר מדי ניסיונות. הזינו את קוד הגישה.
+biometric-touch-the-reader = געו בקורא טביעות האצבע.
+biometric-swipe-your-finger = העבירו את האצבע על הקורא.
+biometric-not-recognized = טביעת האצבע לא זוהתה.
+biometric-not-recognized-try-again = טביעת האצבע לא זוהתה. נסו שוב.
+biometric-scan-again = לא ניתן היה לקרוא את האצבע. נסו שוב.
+biometric-swipe-too-short = ההעברה הייתה קצרה מדי. נסו שוב.
+biometric-finger-not-centered = מקמו את האצבע במרכז הקורא ונסו שוב.
+biometric-remove-and-retry = הרימו את האצבע ונסו שוב.
+biometric-reader-disconnected = קורא טביעות האצבע נותק.
+biometric-reader-couldnt-read = קורא טביעות האצבע לא הצליח לקרוא את האצבע.
+biometric-reader-not-answering = קורא טביעות האצבע אינו מגיב.
+biometric-reader-in-use = קורא טביעות האצבע בשימוש אפליקציה אחרת.
+biometric-reader-not-allowed = המערכת אינה מאפשרת ל-Picacho להשתמש בקורא טביעות האצבע.
+biometric-no-fingerprints-enrolled = לא נרשמו טביעות אצבע. הוסיפו אחת בהגדרות המערכת.
+biometric-reader-couldnt-be-used = לא ניתן היה להשתמש בקורא טביעות האצבע.
+biometric-polkit-grants = הגדרות המחשב שלכם מאפשרות ביטול נעילה בלי כניסה, ולכן Picacho לא ישתמש בהן. הזינו את קוד הגישה.
+biometric-polkit-denies = המחשב שלכם לא אישר שזה אתם.
+biometric-polkit-not-answering = הכניסה למחשב שלכם אינה מגיבה.
+biometric-polkit-couldnt-be-used = לא ניתן היה להשתמש בכניסה למחשב שלכם.
+biometric-hello-busy = Windows Hello עסוק. נסו שוב בעוד רגע.
+biometric-hello-not-set-up = Windows Hello אינו מוגדר. הגדירו אותו בהגדרות ← חשבונות ← אפשרויות כניסה.
+biometric-hello-disabled-by-policy = Windows Hello כבוי על ידי הארגון שלכם.
+biometric-hello-couldnt-be-used = לא ניתן היה להשתמש ב-Windows Hello.

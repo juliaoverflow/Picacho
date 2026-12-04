@@ -1,0 +1,52 @@
+# Picacho in Traditional Chinese: a community translation of locales/en/attachments.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+attachments-attachments = 附件
+attachments-browse-attachments = 瀏覽附件
+attachments-search = 搜尋名稱、寄件人和內容
+attachments-all-accounts = 所有帳號
+attachments-every-mailbox = 所有信箱
+attachments-with-person = 與 { $person }
+attachments-all-kinds = 全部
+attachments-kind-images = 圖片
+attachments-kind-pdfs = PDF
+attachments-kind-documents = 文件
+attachments-kind-spreadsheets = 試算表
+attachments-kind-presentations = 簡報
+attachments-kind-archives = 壓縮檔
+attachments-kind-audio = 音訊
+attachments-kind-video = 影片
+attachments-kind-calendar = 邀請與名片
+attachments-kind-emails = 郵件
+attachments-kind-other = 其他
+attachments-newest-first = 最新的在前
+attachments-oldest-first = 最舊的在前
+attachments-largest-first = 最大的在前
+attachments-by-name = 依名稱
+attachments-loading = 載入中…
+attachments-loading-preview = 正在載入預覽…
+attachments-count = { $shown } 個附件 · { $size }
+attachments-unlisted = 另有 { $shown } 封郵件的附件，下載後才會列出。
+attachments-none = 這裡沒有附件
+attachments-none-match = 沒有符合的附件
+attachments-pick = 選取
+attachments-pick-all = 全選
+attachments-pick-none = 清除選取
+attachments-picked = 已選取 { $shown } 個
+attachments-save-picked = 儲存到資料夾…
+attachments-saving-short = 儲存中…
+attachments-save-here = 儲存到這裡
+attachments-delete-picked = 從郵件中刪除…
+attachments-deleting-short = 刪除中…
+attachments-delete-picked-title = 要從郵件中刪除 { $shown } 個附件嗎？
+attachments-delete-picked-body = { $size } 會從 { $shown } 封郵件中永久移除（伺服器上也一併移除），並在每個附件的原處留下簡短的註記。此操作無法復原，所以請先儲存想保留的內容。
+attachments-delete-picked-button = 刪除
+attachments-deleted-some = 有 { $shown } 封郵件的附件無法刪除。「{ $subject }」：{ $e }
+attachments-saving = 正在儲存 { $shown } 個附件…
+attachments-saved = 已儲存 { $shown } 個附件
+attachments-saved-some = 已儲存 { $shown } 個附件中的 { $saved } 個。無法儲存 { $name }：{ $e }
+attachments-show-message = 顯示郵件
+attachments-preview = 預覽
+attachments-close-preview = @關閉預覽
+attachments-no-preview = 此類檔案沒有預覽

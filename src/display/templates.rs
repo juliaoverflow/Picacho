@@ -189,7 +189,7 @@ impl MailApp {
                 ));
             }
         }
-        Some(self.segmented("signature-for", options, cx))
+        Some(self.dropdown("signature-for", options, cx))
     }
 
     /// The templates group of Settings → Composing: each saved one, then

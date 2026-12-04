@@ -1,0 +1,76 @@
+# Picacho in Arabic: a community translation of locales/en/security-keys.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+security-keys-no-reader = لا يوجد قارئ بطاقات ذكية أو مفتاح أمان متصل.
+security-keys-no-pcsc-service = خدمة البطاقات الذكية لا تعمل (pcscd على Linux).
+security-keys-no-card-in-reader = لا توجد بطاقة في القارئ.
+security-keys-pcsc-error = ردّت خدمة البطاقات الذكية بالرمز { $code }.
+security-keys-no-pcsc-library = خدمة البطاقات الذكية غير مثبّتة ({ $error }). على Linux، ثبّت pcsc-lite وشغّل pcscd؛ وفي Flatpak يحتاج Picacho إلى صلاحية الوصول إليها.
+security-keys-not-on-this-device = مفاتيح الأمان عبر USB غير متاحة على هذا الجهاز.
+security-keys-no-pinpad = القارئات التي لها لوحة PIN خاصة بها غير مدعومة.
+security-keys-insert-the-card = وصّل مفتاح الأمان { $ident }.
+security-keys-insert-the-token = وصّل مفتاح الأمان أو أدخل البطاقة الذكية.
+security-keys-enter-the-pin = أدخل رقم PIN لمفتاح الأمان.
+security-keys-wrong-pin = { $tries ->
+        [0] رقم PIN خاطئ، وقد حظره المفتاح. ألغِ حظره باستخدام PUK أو PIN المسؤول.
+        [one] رقم PIN خاطئ. تبقّت محاولة واحدة قبل أن يحظره المفتاح.
+        [two] رقم PIN خاطئ. تبقّت محاولتان قبل أن يحظره المفتاح.
+        [few] رقم PIN خاطئ. تبقّت { $tries } محاولات قبل أن يحظره المفتاح.
+        [many] رقم PIN خاطئ. تبقّت { $tries } محاولة قبل أن يحظره المفتاح.
+       *[other] رقم PIN خاطئ. تبقّت { $tries } محاولة قبل أن يحظره المفتاح.
+    }
+security-keys-the-card-refused-the-pin = رفض مفتاح الأمان رقم PIN. افتح قفله مرة أخرى.
+security-keys-the-token-refused-the-pin = رقم PIN خاطئ. تُحتسب كل محاولة خاطئة نحو حظره.
+security-keys-the-pin-is-blocked = رقم PIN محظور. ألغِ حظره بأدوات المفتاح نفسه.
+security-keys-unlock-to-use = افتح قفل مفتاح الأمان { $name } لاستخدامه.
+security-keys-the-card-doesnt-sign = ليس في مفتاح الأمان هذا مفتاح توقيع.
+security-keys-the-card-holds-another-key = يحتوي مفتاح الأمان على مفتاح غير الذي أُضيف. أزله وأضفه مرة أخرى.
+security-keys-the-certificate-isnt-the-cards = هذه الشهادة ليست للمفاتيح الموجودة على مفتاح الأمان هذا.
+security-keys-no-module-there = لا توجد وحدة PKCS#11 في { $path }.
+security-keys-module-wont-load = تعذّر تحميل وحدة PKCS#11: { $error }
+security-keys-no-identity-on-the-token = لا يحتوي مفتاح الأمان على شهادة S/MIME لعنوان بريد إلكتروني مع مفتاحها الخاص.
+security-keys-the-key-isnt-on-the-token = لم يعد المفتاح الخاص موجودًا على مفتاح الأمان.
+security-keys-paste-the-certificate = تعذّر على Picacho العثور على شهادة هذا المفتاح (مفتاحه العام) هنا، أو عند عنوان URL الخاص بالمفتاح، أو على keys.openpgp.org. استوردها عبر «استيراد المفاتيح» (مُصدَّرة من GnuPG أو تطبيق مفتاحك)، ثم أضف مفتاح الأمان مرة أخرى.
+security-keys-no-longer-added = مفتاح الأمان هذا لم يعد مضافًا.
+security-keys-title = مفاتيح الأمان
+security-keys-none-yet = لا مفاتيح أمان بعد. تُوقّع مفاتيحك على YubiKey أو Nitrokey أو بطاقة ذكية وتفكّ التشفير هناك، ولا تغادرها أبدًا.
+security-keys-pin = PIN
+security-keys-pin-caption = رقم PIN لمفتاح الأمان، لفتح قفله أو إضافته. يُحفظ في الذاكرة فقط، حتى يبقى دون استخدام 30 دقيقة أو يُقفل Picacho؛ وتُحتسب أرقام PIN الخاطئة نحو حظر المفتاح.
+security-keys-pin-placeholder = PIN
+security-keys-openpgp-cards = بطاقات OpenPGP
+security-keys-openpgp-cards-caption = YubiKey وNitrokey وGnuk وبطاقات OpenPGP الأخرى، عبر خدمة البطاقات الذكية. تُوجد شهادة مفتاحك هنا، أو عند عنوان URL الخاص بالبطاقة، أو على keys.openpgp.org.
+security-keys-find-cards = البحث عن مفاتيح الأمان
+security-keys-looking = جارٍ البحث…
+security-keys-no-new-cards = لا توجد بطاقة OpenPGP متصلة لم تُضف بعد.
+security-keys-card-facts = { $ident } · { $tries ->
+        [one] تبقّت محاولة PIN واحدة
+        [two] تبقّت محاولتا PIN
+        [few] تبقّت { $tries } محاولات PIN
+        [many] تبقّت { $tries } محاولة PIN
+       *[other] تبقّت { $tries } محاولة PIN
+    }
+security-keys-add = إضافة
+security-keys-added = أُضيف { $name }
+security-keys-pkcs11 = رموز PKCS#11 (S/MIME)
+security-keys-pkcs11-caption = تصل وحدة PKCS#11، مثل وحدة OpenSC أو ykcs11 من Yubico، إلى شهادات S/MIME على بطاقة ذكية أو PIV في YubiKey.
+security-keys-pkcs11-found = تصل وحدة PKCS#11، مثل وحدة OpenSC أو ykcs11 من Yubico، إلى شهادات S/MIME على بطاقة ذكية أو PIV في YubiKey. الموجود هنا: { $modules }
+security-keys-module-placeholder = مسار وحدة PKCS#11
+security-keys-add-from-token = إضافة الشهادات
+security-keys-certificates-added = { $count ->
+        [one] أُضيفت شهادة واحدة
+        [two] أُضيفت شهادتان
+        [few] أُضيفت { $count } شهادات
+        [many] أُضيفت { $count } شهادة
+       *[other] أُضيفت { $count } شهادة
+    }
+security-keys-kind-openpgp = بطاقة OpenPGP
+security-keys-kind-smime = رمز S/MIME
+security-keys-locked = مقفل
+security-keys-unlocked = مفتوح
+security-keys-unlock = فتح القفل
+security-keys-unlock-named = فتح قفل { $name }
+security-keys-lock = قفل
+security-keys-remove = إزالة
+security-keys-message-needs-key = هذه الرسالة مشفّرة لمفتاح الأمان لديك. أدخل رقم PIN الخاص به لقراءتها.
+security-keys-on-key = على { $name }

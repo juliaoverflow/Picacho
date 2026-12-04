@@ -41,7 +41,7 @@
 //! (`Backend::send_scheduled`). The thread then ends, dropping its
 //! share of the backend.
 use super::{
-    backend::Backend,
+    backend::{Backend, outbox},
     local_ai::{self, otp},
     model::*,
     status::AccessFailure,
@@ -134,12 +134,13 @@ pub enum Announcement<'a> {
         subject: &'a str,
         count: usize,
     },
-    /// A scheduled message went.
+    /// A scheduled message went, or one waiting in the Outbox (`outbox`).
     ScheduledSent {
         account: &'a str,
         account_id: &'a str,
         to: &'a str,
         subject: &'a str,
+        outbox: bool,
     },
     /// The daily digest was built: `scope` ("All inboxes", or an
     /// account's address) and `day` as they read, its overview (`None`
@@ -156,7 +157,8 @@ pub enum Announcement<'a> {
         needs_you: usize,
         action: &'a str,
     },
-    /// A scheduled message couldn't be sent; it stays in Drafts, saying why.
+    /// A scheduled message couldn't be sent; it stays in Drafts, saying why
+    /// (or in the Outbox, for one that waited there: `outbox`).
     /// `account_id` is `None` when its account was removed.
     ScheduledFailed {
         account: &'a str,
@@ -164,6 +166,7 @@ pub enum Announcement<'a> {
         draft: &'a str,
         subject: &'a str,
         error: &'a str,
+        outbox: bool,
     },
 }
 
@@ -645,6 +648,17 @@ fn run(
         }
         remind_follow_ups(shared, &accounts, &mut later, &mut codes, &announce);
         upkeep(shared);
+        // A scheduled backup that's due, on a thread of its own (an
+        // archive may take long); stopped with the monitor.
+        super::backend::backup::schedule::start_if_due(
+            backend.clone(),
+            shared.cancel.clone(),
+            |result| {
+                if let Err(e) = result {
+                    eprintln!("Picacho: the scheduled backup couldn't be made: {e:#}");
+                }
+            },
+        );
         // Accounts with mail back from snooze are checked now, so it lists.
         pushed.extend(later.returning.keys().cloned());
         let now = Instant::now();
@@ -829,7 +843,8 @@ fn remind_follow_ups(
     }
 }
 
-/// Sends the scheduled drafts whose time has come (`MailApp::send_due`).
+/// Sends the scheduled drafts whose time has come, and those waiting in
+/// the Outbox (`MailApp::send_due`).
 fn send_due(
     shared: &Shared,
     accounts: &[Account],
@@ -851,6 +866,7 @@ fn send_due(
         if !due || later.sends.get(&d.id).is_some_and(|t| *t > Instant::now()) {
             continue;
         }
+        let outbox = d.outbox.is_some();
         if shared.stopped() {
             return Err(Stopped);
         }
@@ -863,6 +879,7 @@ fn send_due(
                 draft: &d.id,
                 subject: &d.subject,
                 error,
+                outbox,
             });
             continue;
         };
@@ -882,13 +899,22 @@ fn send_due(
                     account_id: &a.id,
                     to: &sent.to,
                     subject: &sent.subject,
+                    outbox,
                 });
             }
             // The window sends it, or did; or it is no longer due.
             Ok(None) => {}
-            // Offline, or the server's away: nothing went.
+            // Offline, or the server's away: nothing went. One in the
+            // Outbox notes the try, and is tried again sooner at first.
             Err(e) if crate::sync::retry::later(&e) => {
-                later.sends.insert(d.id.clone(), Instant::now() + RETRY);
+                let wait = match &d.outbox {
+                    Some(o) => {
+                        backend.outbox_deferred(&d.id, &format!("{e:#}"));
+                        outbox::retry_after(o.attempts.saturating_add(1))
+                    }
+                    None => RETRY,
+                };
+                later.sends.insert(d.id.clone(), Instant::now() + wait);
             }
             Err(e) => {
                 let error = format!("{e:#}");
@@ -899,6 +925,7 @@ fn send_due(
                     draft: &d.id,
                     subject: &d.subject,
                     error: &error,
+                    outbox,
                 });
             }
         }

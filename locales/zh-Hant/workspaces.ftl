@@ -1,0 +1,79 @@
+# Picacho in Traditional Chinese: a community translation of locales/en/workspaces.ftl
+# (see that file for each message's comments). Messages missing here
+# show in English. Translated on Weblate: see docs/TRANSLATING.md.
+
+workspaces-workspaces = 工作區
+workspaces-everything = 全部
+workspaces-everything-caption = 所有帳號、行事曆和通訊錄
+workspaces-switch-workspace = 切換工作區
+workspaces-new-workspace = 新增工作區
+workspaces-edit-workspace = 編輯 { $name }…
+workspaces-all-workspaces = 所有工作區…
+workspaces-new-name = 工作區 { $number }
+workspaces-name-placeholder = 名稱，例如「工作」或「個人」
+workspaces-now-showing = 工作區：{ $name }
+workspaces-deleted = 已刪除工作區 { $name }。
+workspaces-unread-elsewhere =
+    此工作區隱藏的帳號中有 { $count } 封未讀郵件
+workspaces-next-workspace = 下一個工作區
+workspaces-previous-workspace = 上一個工作區
+workspaces-caption = 工作區會將一組帳號、行事曆和通訊錄一起顯示（例如「工作」或「個人」），並決定它開啟時哪些通知會顯示。可在側邊欄頂端切換。
+workspaces-on = 開啟
+workspaces-on-now = 這個工作區已開啟。
+workspaces-switch = 切換
+workspaces-switch-to-this = 切換到這個工作區
+workspaces-move-up = 上移
+workspaces-move-down = 下移
+workspaces-start-from = 起始範本
+workspaces-start-from-caption = 「工作」和「專注」會採用目前開啟的帳號；「個人」則採用其他帳號。之後可以隨意變更。
+workspaces-template-work = 工作
+workspaces-template-personal = 個人
+workspaces-template-focus = 專注
+workspaces-template-blank = 空白
+workspaces-every-account = 所有帳號
+workspaces-every-calendar = 所有行事曆
+workspaces-every-address-book = 所有通訊錄
+workspaces-only-these = 僅限這些
+workspaces-accounts =
+    { $count } 個帳號
+workspaces-calendars =
+    { $count } 個行事曆
+workspaces-all-notifications = 所有通知
+workspaces-no-notifications = 無通知
+workspaces-window = { $days } { $start }–{ $end }
+workspaces-all-day = { $days }，全天
+workspaces-follow-schedules = 依排程切換
+workspaces-follow-schedules-caption = 有排程的工作區會自動開啟。你手動選擇的工作區會一直保持開啟，直到下一個排程開始或結束。
+workspaces-color = 顏色 { $number }
+workspaces-shows = 顯示
+workspaces-accounts-title = 帳號
+workspaces-accounts-caption = 側邊欄和「所有帳號」會列出這些帳號，小工具也會計入它們。寄給其他帳號的郵件仍會持續送達。
+workspaces-keeps-one-account = 工作區至少要顯示一個帳號。
+workspaces-calendars-title = 行事曆
+workspaces-calendars-caption = 行事曆會顯示這些行事曆的活動、工作和提醒。
+workspaces-no-calendars = 尚未設定任何行事曆。請在「設定 → 行事曆」中新增。
+workspaces-task-list = { $name }（工作）
+workspaces-contacts-title = 通訊錄
+workspaces-contacts-caption = 「聯絡人」頁面和撰寫視窗的建議會使用這些通訊錄。
+workspaces-on-this-computer = 在這部裝置上
+workspaces-behavior = 通知與撰寫
+workspaces-notifications = 通知
+workspaces-alerts-workspace = 此工作區的
+workspaces-alerts-everything = 全部
+workspaces-alerts-nothing = 無
+workspaces-alerts-workspace-caption = 會通知寄給此工作區帳號的新郵件，以及其行事曆的提醒。
+workspaces-alerts-everything-caption = 會通知所有帳號的新郵件和所有提醒，就像沒有工作區時一樣。
+workspaces-alerts-nothing-caption = 此工作區開啟時，不會通知任何內容。
+workspaces-write-from = 在「所有帳號」中撰寫的新郵件寄件人
+workspaces-write-from-caption = 在單一信箱中，會使用該信箱的帳號撰寫。
+workspaces-from-the-open-mailbox = 目前開啟的信箱
+workspaces-schedule = 排程
+workspaces-schedule-caption = 在這些時間自動開啟此工作區。若兩個排程重疊，則以清單中位置較前的工作區為準。
+workspaces-preset-work-hours = 平日 9–5
+workspaces-preset-evenings = 晚上
+workspaces-preset-weekends = 週末
+workspaces-custom-time = 其他時間
+workspaces-delete-workspace = 刪除工作區
+workspaces-delete-question = 要刪除 { $name } 嗎？其帳號和郵件不會受到影響。
+workspaces-cancel = 取消
+workspaces-delete = 刪除

@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.Build;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -65,8 +66,10 @@ final class Notifier {
      * it opens Picacho at {@code target} (empty for none; see
      * {@link #targetOf}). {@code actions} are its buttons, a line each: the
      * action's key, its label and its own target, separated by tabs. Reply
-     * opens Picacho with its target, which says to reply; the others go to
-     * {@link MailService}, which hands them to Rust without opening anything.
+     * opens Picacho with its target, which says to reply; a reminder's Join
+     * opens its third part, a meeting's link ({@link #view}); the others go
+     * to {@link MailService}, which hands them to Rust without opening
+     * anything.
      */
     public static void show(
             Context context,
@@ -96,9 +99,19 @@ final class Notifier {
                 // Ids are at most 500,000,000 (android.rs's notification_id),
                 // so this doesn't overflow onto another notification's.
                 int requestCode = id * MAX_ACTIONS + i + 1;
-                PendingIntent pending = "reply".equals(parts[0])
-                        ? open(context, requestCode, parts[2])
-                        : quick(context, requestCode, id, parts[2]);
+                PendingIntent pending;
+                if ("join".equals(parts[0])) {
+                    // A reminder's Join Meeting: its third part is the
+                    // meeting's link, opened as any web link is.
+                    pending = view(context, requestCode, parts[2]);
+                    if (pending == null) {
+                        continue;
+                    }
+                } else if ("reply".equals(parts[0])) {
+                    pending = open(context, requestCode, parts[2]);
+                } else {
+                    pending = quick(context, requestCode, id, parts[2]);
+                }
                 Notification.Action.Builder action = new Notification.Action.Builder(
                         Icon.createWithResource(context, R.drawable.ic_notification),
                         parts[1],
@@ -179,6 +192,26 @@ final class Notifier {
                 .putExtra(EXTRA_KEY, key(context))
                 .putExtra(EXTRA_NOTIFICATION, id);
         return PendingIntent.getForegroundService(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /**
+     * Opens {@code url} (a video meeting's {@code https} link, which Rust
+     * checked) in whichever app takes it: the meeting service's own, or the
+     * browser. Null for anything that isn't such a link.
+     */
+    private static PendingIntent view(Context context, int requestCode, String url) {
+        Uri uri = Uri.parse(url);
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
+            return null;
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(
                 context,
                 requestCode,
                 intent,

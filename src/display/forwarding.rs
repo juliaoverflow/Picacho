@@ -656,7 +656,7 @@ impl MailApp {
             )
         } else {
             d.child(
-                self.segmented(
+                self.dropdown(
                     "forwarding-proton",
                     open.iter()
                         .map(|a| {

@@ -9,6 +9,9 @@ app-sentences = { $first } { $second }
 
 settings-language = Idioma
 settings-language-automatic = Automático
+settings-dropdown-unset = Elegir…
+
+settings-language-partly-translated = { $name } ({ $percent } %)
 
 settings-layout-direction = Dirección del diseño
 

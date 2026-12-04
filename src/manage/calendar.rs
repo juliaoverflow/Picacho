@@ -2685,7 +2685,7 @@ impl Backend {
             .partition(|a| a.eq_ignore_ascii_case(organizer));
         let mut out = Vec::new();
         if !me.is_empty() {
-            let mut busy = caldav::own_free_busy(
+            let own = caldav::own_free_busy(
                 &server,
                 &password,
                 self.calendar_tls(&server)?,
@@ -2693,23 +2693,32 @@ impl Backend {
                 from,
                 to,
             )?;
-            // RFC 7953 §4: outside working hours counts as busy too.
-            busy.extend(
-                ical::availability_busy(&self.working_hours_kept(), from, to)
-                    .into_iter()
-                    .map(|(s, e, _)| (s, e)),
-            );
-            busy.sort();
-            let mut merged: Vec<(i64, i64)> = Vec::new();
-            for (s, e) in busy {
-                match merged.last_mut() {
-                    Some(last) if s <= last.1 => last.1 = last.1.max(e),
-                    _ => merged.push((s, e)),
+            // RFC 7953 §4: your availability's time BUSY-UNAVAILABLE is
+            // outside your working hours (away); its BUSY and
+            // BUSY-TENTATIVE time is busy.
+            let (mut busy, mut away) = (own.busy, own.away);
+            for (s, e, kind) in ical::availability_busy(&self.working_hours_kept(), from, to) {
+                if kind.eq_ignore_ascii_case("BUSY-UNAVAILABLE") {
+                    away.push((s, e));
+                } else {
+                    busy.push((s, e));
                 }
             }
+            let merged = |mut periods: Vec<(i64, i64)>| {
+                periods.sort();
+                let mut out: Vec<(i64, i64)> = Vec::new();
+                for (s, e) in periods {
+                    match out.last_mut() {
+                        Some(last) if s <= last.1 => last.1 = last.1.max(e),
+                        _ => out.push((s, e)),
+                    }
+                }
+                out
+            };
             out.push(ical::FreeBusy {
                 attendee: organizer.to_owned(),
-                busy: merged,
+                busy: merged(busy),
+                away: merged(away),
             });
         }
         if !others.is_empty() {
@@ -3744,6 +3753,22 @@ impl Backend {
             .iter()
             .find(|s| s.event.uid == uid)
             .cloned()
+    }
+
+    /// The video meeting of event `uid` (`Event::meeting`): that of its
+    /// occurrence starting at `start` where that one was changed on its
+    /// own and names one, else the event's.
+    pub fn event_meeting(
+        &self,
+        uid: &str,
+        start: Option<i64>,
+    ) -> Option<crate::sync::ical::meeting::Meeting> {
+        let events = self.cached_events();
+        let s = events.iter().find(|s| s.event.uid == uid)?;
+        start
+            .and_then(|t| s.overrides.iter().find(|o| o.start == t))
+            .and_then(|o| o.meeting())
+            .or_else(|| s.event.meeting())
     }
 
     /// A guest's answer (REPLY) to an event you organize: their answer is
